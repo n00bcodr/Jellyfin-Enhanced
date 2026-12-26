@@ -1,6 +1,7 @@
 {
   "js/enhanced/bookmarks/bookmarks.js": "client/src/features/bookmarks/bookmarks.ts",
   "js/enhanced/bookmarks/bookmarks-library-styles.js": "client/src/features/bookmarks/library-styles.ts",
+  "js/enhanced/bookmarks/bookmarks-library-entry.js": "client/src/features/bookmarks/library-entry.ts",
   "js/enhanced/bookmarks/bookmarks-library-page.js": "client/src/features/bookmarks/library-page.ts",
   "js/enhanced/bookmarks/bookmarks-library-render.js": "client/src/features/bookmarks/library-render.ts",
   "js/enhanced/bookmarks/bookmarks-library-items.js": "client/src/features/bookmarks/library-items.ts",

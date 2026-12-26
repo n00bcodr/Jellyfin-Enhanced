@@ -8,12 +8,27 @@
     return host.JellyfinEnhanced;
   }
 
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
   // client/src/features/shared/dom.ts
   function createCustomElement(tag, is) {
     const create = document.createElement;
     const element = create.call(document, tag, is);
     if (element.getAttribute("is") !== is) element.setAttribute("is", is);
     return element;
+  }
+
+  // client/src/features/shared/osd-playback.ts
+  function activeOsdPage() {
+    return Array.from(document.querySelectorAll("#videoOsdPage")).find((page) => !page.classList.contains("hide")) || null;
+  }
+  function osdElement(selector) {
+    const page = activeOsdPage();
+    if (page) return page.querySelector(selector);
+    return document.getElementById("videoOsdPage") ? null : document.querySelector(selector);
   }
 
   // client/src/features/settings-panel/ui-entry-points.ts
@@ -44,7 +59,7 @@
           jellyfinEnhancedLink.id = "jellyfinEnhancedSettingsLink";
           jellyfinEnhancedLink.innerHTML = `
                     <span class="material-icons navMenuOptionIcon" aria-hidden="true">tune</span>
-                    <span class="sectionName navMenuOptionText">Enhanced Panel</span>
+                    <span class="sectionName navMenuOptionText">${escapeHtml(JE.t("panel_menu_link"))}</span>
                 `;
           jellyfinEnhancedLink.addEventListener("click", (e) => {
             e.preventDefault();
@@ -66,11 +81,11 @@
         menuLink = document.getElementById("jellyfinEnhancedSettingsLink");
         if (menuLink) return;
         addMenuButtonDebounced();
-      });
+      }, { outsideCards: true });
     };
     JE.addOsdSettingsButton = () => {
-      if (document.getElementById("enhancedSettingsBtn")) return;
-      const controlsContainer = document.querySelector(".videoOsdBottom .buttons.focuscontainer-x");
+      if (osdElement("#enhancedSettingsBtn")) return;
+      const controlsContainer = osdElement(".videoOsdBottom .buttons.focuscontainer-x");
       if (!controlsContainer) return;
       const nativeSettingsButton = controlsContainer.querySelector(".btnVideoOsdSettings");
       if (!nativeSettingsButton) return;
@@ -116,7 +131,7 @@
         settingsLink.insertAdjacentElement("afterend", link);
       };
       inject();
-      JE.helpers.onBodyMutation("user-menu-link", inject);
+      JE.helpers.onBodyMutation("user-menu-link", inject, { outsideCards: true });
     };
     let userPrefsViewHookInstalled = false;
     JE.addUserPreferencesLink = () => {
@@ -136,7 +151,7 @@
                 <div class="listItem">
                     <span class="material-icons listItemIcon listItemIcon-transparent tune" aria-hidden="true"></span>
                     <div class="listItemBody">
-                        <div class="listItemBodyText">Jellyfin Enhanced - User Settings</div>
+                        <div class="listItemBodyText">${escapeHtml(JE.t("panel_menu_link_user_settings"))}</div>
                     </div>
                 </div>
             `;
@@ -154,6 +169,17 @@
         if (!addLinkToMenu()) JE.core.dom.afterNextPaint(addLinkToMenu);
       });
     };
+    const rename = (selector, key) => {
+      for (const text of document.querySelectorAll(selector)) text.textContent = JE.t(key);
+    };
+    JE.live?.feature({
+      name: "settings-menu-links",
+      words: true,
+      apply() {
+        rename("#jellyfinEnhancedSettingsLink .navMenuOptionText", "panel_menu_link");
+        rename("#jellyfinEnhancedUserPrefsLink .listItemBodyText", "panel_menu_link_user_settings");
+      }
+    });
   }
   installUiEntryPoints(panelHost());
 })();

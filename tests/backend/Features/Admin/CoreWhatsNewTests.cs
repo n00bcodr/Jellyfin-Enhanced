@@ -81,6 +81,45 @@ public class CoreWhatsNewTests
         Assert.Equal(["config-schema-snapshot.json"], Directory.GetFiles(f.Core.ConfigRoot, "*.json*").Select(Path.GetFileName));
     }
 
+    // An acknowledged baseline that lacks one setting, as after an update that added it.
+    private static (WhatsNewService Service, string Path, string Missing) WithOnePendingSetting(ApiPluginFixture f)
+    {
+        var service = new WhatsNewService(f.Core.Paths.Object, f.Core.Logger);
+        service.Dismiss();
+        var path = Path.Combine(f.Core.ConfigRoot, "config-schema-snapshot.json");
+        var baseline = JsonConvert.DeserializeObject<ConfigSchemaSnapshot>(File.ReadAllText(path))!;
+        var missing = baseline.SettingIds[0];
+        baseline.SettingIds.RemoveAt(0);
+        File.WriteAllText(path, JsonConvert.SerializeObject(baseline));
+        service.CheckForNewSettings();
+        Assert.Equal([missing], service.GetState()!.NewSettings.Keys);
+        return (service, path, missing);
+    }
+
+    [Fact]
+    public void ABaselineThatCannotBeReadIsKeptAndCheckedAtTheNextStart()
+    {
+        using var f = new ApiPluginFixture();
+        var (service, path, missing) = WithOnePendingSetting(f);
+        var before = File.ReadAllText(path);
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None)) service.CheckForNewSettings();
+        Assert.Equal(before, File.ReadAllText(path));
+        Assert.Equal([missing], service.GetState()!.NewSettings.Keys);
+    }
+
+    [Theory]
+    [InlineData("")][InlineData("null")][InlineData("not json")][InlineData("{\"SettingIds\":null}")]
+    public void ACorruptBaselineIsSetAsideAndOnlyWhatWasPendingStaysNew(string content)
+    {
+        using var f = new ApiPluginFixture();
+        var (service, path, missing) = WithOnePendingSetting(f);
+        File.WriteAllText(path, content);
+        service.CheckForNewSettings();
+        Assert.Equal([missing], service.GetState()!.NewSettings.Keys);
+        Assert.Equal(content, File.ReadAllText(Assert.Single(Directory.GetFiles(f.Core.ConfigRoot, "config-schema-snapshot.json.corrupt-*"))));
+        Assert.NotEmpty(JsonConvert.DeserializeObject<ConfigSchemaSnapshot>(File.ReadAllText(path))!.SettingIds);
+    }
+
     [Theory]
     [InlineData("")][InlineData("null")][InlineData("not json")]
     public void CorruptNotificationStateDoesNotPreventStartup(string content)

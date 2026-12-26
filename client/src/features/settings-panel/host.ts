@@ -1,3 +1,4 @@
+import type { Live } from '../../core/live';
 import type { JsonValue } from '../../contracts/generated';
 import { featureContext, type FeatureContext, type SaveOptions, type SettingsDocument } from '../../host/context';
 import type { MediaLanguage, PosterColours, RatingSources, TagLayout, TagLook } from '../media-tags/public-api';
@@ -49,6 +50,8 @@ export interface HiddenContentSurface {
     addLibraryHideButtons(): void;
     removeLibraryHideButtons(): void;
     showManagementPanel(): void;
+    /** Ends a running "don't ask again for 15 minutes" of the hide confirmation. */
+    clearConfirmationSuppression(): void;
 }
 
 /** One rendered fact the tag modules publish for previews (opaque to the panel beyond these fields). */
@@ -86,13 +89,13 @@ export type PanelTagLayout = Pick<TagLayout,
     | 'TAG_SCALES' | 'TAG_GAPS' | 'TAG_KINDS' | 'KIND_LOOK_LIMITS' | 'readKindLooks' | 'kindLooksToWire' | 'singleChipGroup' | 'normalizeGroup' | 'promoteLegacySettings' | 'readScale'
     | 'readGap' | 'readEdge' | 'invalidateSettings' | 'normalizeSettings' | 'removeGroupEverywhere' | 'sizeLabel'
     | 'fitReveal' | 'isGroup' | 'CONTAINER_CLASS' | 'ensureHost' | 'setCardContext' | 'commitGroup' | 'removeGroup'
-    | 'refreshPresentation' | 'resolveLayout' | 'lookSource' | 'describe' | 'clearCard' | 'readShapeOverrides'
+    | 'placeTogether' | 'resolveLayout' | 'lookSource' | 'describe' | 'clearCard' | 'readShapeOverrides'
     | 'RECOMMENDED_SHAPES' | 'shapesToWire'>;
 
 export interface CoreSurface {
     navigation: { onNavigate(callback: () => void): () => void; onViewPage(callback: () => void): unknown };
     dom: { afterNextPaint(callback: () => void): unknown };
-    ui?: { injectCss?(id: string, css: string): unknown; toast?(message: string, duration?: number): unknown };
+    ui?: { injectCss?(id: string, css: string): unknown; removeCss?(id: string): unknown; toast?(message: string, duration?: number): unknown };
     tagLayout?: PanelTagLayout;
     tagLook?: TagLook;
     mediaLanguage?: MediaLanguage;
@@ -114,7 +117,7 @@ export interface Internals {
 export interface Helpers {
     debounce(callback: () => void, delay: number): () => void;
     getSidebarContainer(): Element | null;
-    onBodyMutation(name: string, callback: () => void): unknown;
+    onBodyMutation(name: string, callback: () => void, options?: { outsideCards?: boolean }): unknown;
     isAdmin?(): boolean | null;
 }
 
@@ -127,7 +130,7 @@ export interface TagPipeline {
 /** The facade members the panel and its sections read or provide. */
 export interface PanelBridge {
     t(key: string, params?: TranslationParams): string;
-    toast(message: string, duration?: number): void;
+    toast(message: string, duration?: number, options?: { failed?: boolean }): void;
     icon: Icons['icon'];
     IconName: Icons['IconName'];
     icons: Pick<Icons['icons'], 'wrapEmoji'>;
@@ -144,10 +147,15 @@ export interface PanelBridge {
     helpers: Helpers;
     core: CoreSurface;
     internals: Internals;
+    /** The component-group loader (bootstrap/loader): `state()` maps each group to how far it is. */
+    loader?: { ensure(ids: readonly string[], options?: { pace: 'background'; prefetch: true }): Promise<unknown>; state?(): Readonly<Record<string, string>> };
     session?: { getEpoch(): number; onUserChange?(name: string, callback: () => void): unknown };
 
     loadSettings?(): Settings;
-    getSettingsSaveState?(): { version: number; pending: number };
+    adoptSettings?(document: { settings: object; settingsRevision: string }): ReadonlySet<string>;
+    live?: Live;
+    getSettingsSaveState?(): { version: number; pending: number; current: boolean };
+    holdSettingsSaves?(until: Promise<unknown>): () => boolean;
     initializeShortcuts?(): void;
     keyListener: (event: KeyboardEvent) => void;
     keyCombo(event: KeyboardEvent): string;
@@ -167,7 +175,6 @@ export interface PanelBridge {
     applySubtitleStyles(textColor: string, bgColor: string, fontSize: number, fontFamily: string, textShadow: string): void;
     applySubtitlePosition?(): void;
     applySavedStylesWhenReady(): void;
-    pauseScreenInstance?: { pauseScreenDelayMs: number } | null;
     addRandomButton(): void;
 
     hiddenContent?: HiddenContentSurface;
@@ -192,7 +199,11 @@ export interface PanelBridge {
     addSubtitleSyncButton?(): void;
     /** player's facade: adds or removes the optional Picture-in-Picture and Jump to Last Position buttons. */
     addPlayerButtons?(): void;
-    reinitializeTagLayout?(): void;
+    /** player's facade: the pause screen as the settings say, on, off and its delay. */
+    initializePauseScreen?(): void;
+    /** downloads' facade: the badge on the Requests tab, while the administrator offers either count. */
+    requestsTabBadge?: { refresh(): void; settingChanged?(): void };
+    reinitializeTagLayout?(): unknown;
     reinitializeAgeRatingTags?(): void; reinitializeAwardsTags?(): void; reinitializeCustomTags?(): void;
 
     // Provided by this slice (public legacy facade).
@@ -214,7 +225,8 @@ export interface PanelApiClient {
     ajax(request: PanelAjax): Promise<unknown>;
     serverId?: string | (() => string);
     getItem(userId: string, itemId: string): Promise<unknown>;
-    getSessions(query: { ControllableByUserId: string }): Promise<unknown>;
+    deviceId?(): string;
+    getSessions(query: { DeviceId: string }): Promise<unknown>;
     getCurrentUser?(): unknown;
     accessToken?(): string;
 }
@@ -233,7 +245,7 @@ export type SettingsPanelOwn = Pick<Internals, 'enhancedUi'>;
 export type SettingsPanelPeers = Required<Pick<PanelBridge, 'hiddenContent' | 'tagPipeline'
     | 'initializeQualityTags' | 'initializeGenreTags' | 'initializeLanguageTags' | 'initializeRatingTags' | 'initializeAgeRatingTags'
     | 'initializeLogoTags' | 'initializeStatusTags' | 'initializeAwardsTags' | 'initializeCustomTags' | 'initializePeopleTags' | 'initializeTagStyles'
-    | 'reinitializeQualityTags' | 'reinitializeRatingTags' | 'reinitializeStatusTags' | 'reinitializeLogoTags' | 'reinitializeTagLayout' | 'addSubtitleSyncButton' | 'addPlayerButtons'>>
+    | 'reinitializeQualityTags' | 'reinitializeRatingTags' | 'reinitializeStatusTags' | 'reinitializeLogoTags' | 'reinitializeTagLayout' | 'addSubtitleSyncButton' | 'addPlayerButtons' | 'initializePauseScreen' | 'requestsTabBadge'>>
     & { spoilerBlur: SpoilerGuardSettings; canonicalCombo(value: string): string };
 export type SettingsPanelContext<Core extends Pick<PanelBridge, 'internals'> = PanelBridge> = FeatureContext<SettingsPanelOwn, SettingsPanelPeers, Core>;
 /** The context a panel module gets (step C3): `core` is the bridge `panelHost()` returned. */
@@ -248,33 +260,4 @@ export function settingsPanelContext<Core extends Pick<PanelBridge, 'internals'>
 export function registry(JE: Pick<PanelBridge, 'internals'>): EnhancedUi {
     JE.internals = JE.internals || {};
     return JE.internals.enhancedUi = JE.internals.enhancedUi || {};
-}
-
-/** The settings-document validator published by the contracts entry (js/contracts/bootstrap.js). */
-export interface SettingsDocumentContract {
-    /** Throws unless the value is a generated RevisionedSettingsResponse for this caller authority. */
-    parseSettingsDocument(value: unknown, isAdmin: boolean): ValidatedSettingsDocument;
-}
-/** The part of a validated RevisionedSettingsResponse the panel reads. */
-export interface ValidatedSettingsDocument { Revision: string; Settings: object }
-interface ContractHost { __JE_BOOTSTRAP_CONTRACT__?: { parseSettingsDocument?: unknown } }
-/** The loaded validator, or undefined when the contracts entry has not run. */
-export function settingsDocumentContract(): SettingsDocumentContract | undefined {
-    const host: Window & ContractHost = window;
-    const contract = host.__JE_BOOTSTRAP_CONTRACT__;
-    const parse = contract?.parseSettingsDocument;
-    if (!contract || typeof parse !== 'function') return undefined;
-    return {
-        parseSettingsDocument(value: unknown, isAdmin: boolean) {
-            const result: unknown = Reflect.apply(parse, contract, [value, isAdmin]);
-            if (!isRevisioned(result)) throw new TypeError('Settings validator returned an unexpected value');
-            return result;
-        }
-    };
-}
-/** Exactly the fields the panel reads from the validator's result. */
-function isRevisioned(value: unknown): value is ValidatedSettingsDocument {
-    if (value === null || typeof value !== 'object') return false;
-    const settings: unknown = Reflect.get(value, 'Settings');
-    return typeof Reflect.get(value, 'Revision') === 'string' && settings !== null && typeof settings === 'object';
 }

@@ -1,7 +1,9 @@
+using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Mvc;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
@@ -35,19 +37,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 return false;
             }
 
-            var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.Lines);
             var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
             httpClient.Timeout = TimeSpan.FromSeconds(15);
 
             foreach (var url in urls)
             {
-                var requestUri = $"{url.Trim().TrimEnd('/')}/api/v1/status";
+                var requestUri = $"{url}/api/v1/status";
                 try
                 {
-                    using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                        HttpMethod.Get, requestUri, config.JellyseerrApiKey);
+                    using var request = Infrastructure.Http.SilentServiceHandler.Checks(Shared.Seerr.SeerrHttpHelper.BuildRequest(
+                        HttpMethod.Get, requestUri, config.JellyseerrApiKey));
                     using var response = await httpClient.SendAsync(request);
-                    var (_, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
+                    var (_, error) = await Shared.Seerr.SeerrHttpHelper.ReadDocumentAsync(response, requestUri, "version");
                     if (error == null)
                     {
                         return true;
@@ -65,7 +67,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         }
 
         [HttpGet("jellyseerr/validate")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> ValidateJellyseerr([FromQuery] string url, [FromHeader(Name = "X-Arr-ApiKey")] string apiKey)
         {
             if (!IsAdminUser())
@@ -76,7 +78,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(apiKey))
                 return BadRequest(new { ok = false, message = "Missing url or apiKey" });
 
-            if (!ArrUrlGuard.IsAllowedUrl(url, _logger))
+            if (!await ArrUrlGuard.IsAllowedUrlAsync(url, _logger, HttpContext.RequestAborted))
                 return BadRequest(new { ok = false, message = "Invalid URL" });
 
             var http = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
@@ -90,10 +92,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             var requestUri = $"{url.TrimEnd('/')}/api/v1/user";
             try
             {
-                using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                    HttpMethod.Get, requestUri, apiKey);
+                using var request = Infrastructure.Http.SilentServiceHandler.Checks(Shared.Seerr.SeerrHttpHelper.BuildRequest(
+                    HttpMethod.Get, requestUri, apiKey));
                 using var resp = await http.SendAsync(request);
-                var (_, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(resp, requestUri);
+                var (_, error) = await Shared.Seerr.SeerrHttpHelper.ReadDocumentAsync(resp, requestUri, "results");
                 if (error == null) return Ok(new { ok = true });
 
                 _logger.Warning($"Seerr validate failed for {url}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
@@ -102,6 +104,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     Shared.Seerr.SeerrErrorCode.HtmlResponse => 502,
                     Shared.Seerr.SeerrErrorCode.UpstreamRedirect => 502,
                     Shared.Seerr.SeerrErrorCode.Cloudflare5xx => 502,
+                    Shared.Seerr.SeerrErrorCode.ParseError => 502, // Seerr's own status was 200
                     _ => error.HttpStatus > 0 ? error.HttpStatus : 502,
                 };
                 return StatusCode(httpCode, new
@@ -129,7 +132,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         // values currently in the form (which may not be saved yet), exactly like
         // the validate endpoint above.
         [HttpPost("jellyseerr/trigger-recently-added-scan")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> TriggerJellyseerrRecentlyAddedScan([FromQuery] string url, [FromHeader(Name = "X-Arr-ApiKey")] string apiKey)
         {
             if (!IsAdminUser())
@@ -140,7 +143,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(apiKey))
                 return BadRequest(new { ok = false, message = "Missing url or apiKey" });
 
-            if (!ArrUrlGuard.IsAllowedUrl(url, _logger))
+            if (!await ArrUrlGuard.IsAllowedUrlAsync(url, _logger, HttpContext.RequestAborted))
                 return BadRequest(new { ok = false, message = "Invalid URL" });
 
             var http = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
@@ -154,7 +157,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
                     HttpMethod.Post, requestUri, apiKey, bodyJson: "{}");
                 using var resp = await http.SendAsync(request);
-                var (_, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(resp, requestUri);
+                var (_, error) = await Shared.Seerr.SeerrHttpHelper.ReadDocumentAsync(resp, requestUri, "id");
                 if (error == null)
                 {
                     _logger.Info($"[SeerrScan] Manually triggered Seerr recently-added scan via admin button — {url}");
@@ -167,6 +170,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     Shared.Seerr.SeerrErrorCode.HtmlResponse => 502,
                     Shared.Seerr.SeerrErrorCode.UpstreamRedirect => 502,
                     Shared.Seerr.SeerrErrorCode.Cloudflare5xx => 502,
+                    Shared.Seerr.SeerrErrorCode.ParseError => 502, // Seerr's own status was 200
                     _ => error.HttpStatus > 0 ? error.HttpStatus : 502,
                 };
                 return StatusCode(httpCode, new
@@ -210,11 +214,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             // cached Seerr user to read canRequestAdvanced from).
             // GetSeerrUserId uses the user ID cache (30-min TTL).
             // A successful user lookup implicitly proves Seerr is reachable.
-            var jellyseerrUserId = await _seerrUserLookup.GetJellyseerrUserId(jellyfinUserId!);
+            var (jellyseerrUserId, lookupFailed) = await _seerrUserLookup.FindJellyseerrUserId(jellyfinUserId!, config);
             if (!string.IsNullOrEmpty(jellyseerrUserId))
             {
-                var seerrUser = await _seerrUserLookup.GetJellyseerrUser(jellyfinUserId!);
-                return Ok(LinkedSeerrUserStatus(jellyseerrUserId, CanRequestAdvanced(IsAdminUser(), seerrUser)));
+                var (seerrUser, _) = await _seerrUserLookup.FindJellyseerrUser(jellyfinUserId!, config);
+                return Ok(LinkedSeerrUserStatus(jellyseerrUserId, IsAdminUser(), seerrUser));
+            }
+
+            // No user list could be read (a refused key, a failing Seerr): whether the user is linked is not known.
+            if (lookupFailed)
+            {
+                return Ok(new { active = false, userFound = false, reason = "unreachable" });
             }
 
             // User not found — could be server unreachable, HTML challenge from
@@ -264,21 +274,54 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 return new { active = true, userFound = false, reason = "blocked" };
             }
 
-            var cachedId = Shared.Seerr.SeerrUserLookup.TryGetCachedJellyseerrUserId(jellyfinUserId);
+            var cachedId = Shared.Seerr.SeerrUserLookup.TryGetCachedJellyseerrUserId(jellyfinUserId, config);
             if (cachedId == null) return null;
 
             // canRequestAdvanced: an admin always may; anyone else needs their
             // Seerr user (permissions), which must already be in the user cache
             // for this answer to need no Seerr round trip.
-            if (isAdmin) return LinkedSeerrUserStatus(cachedId, true);
-            return TryGetCachedJellyseerrUser(jellyfinUserId, out var seerrUser)
-                ? LinkedSeerrUserStatus(cachedId, CanRequestAdvanced(false, seerrUser))
+            // autoApprove: from the Seerr user when it is already in the user cache, else left out (null).
+            var haveUser = TryGetCachedJellyseerrUser(jellyfinUserId, config, out var seerrUser);
+            // canViewIssues: likewise.
+            return haveUser || isAdmin
+                ? LinkedSeerrUserStatus(cachedId, isAdmin, haveUser ? seerrUser : null)
                 : null;
         }
 
         /// <summary>The <c>jellyseerr/user-status</c> answer for a linked user.</summary>
-        private static object LinkedSeerrUserStatus(string jellyseerrUserId, bool canRequestAdvanced)
-            => new { active = true, userFound = true, jellyseerrUserId = jellyseerrUserId, reason = "linked", canRequestAdvanced };
+        private static object LinkedSeerrUserStatus(string jellyseerrUserId, bool isAdmin, JellyseerrUser? seerrUser)
+            => new
+            {
+                active = true, userFound = true, jellyseerrUserId = jellyseerrUserId, reason = "linked",
+                canRequestAdvanced = CanRequestAdvanced(isAdmin, seerrUser), canViewIssues = CanViewIssues(isAdmin, seerrUser), autoApprove = AutoApproveFor(seerrUser)
+            };
+
+        /// <summary>
+        /// Whether reading issues (<c>GET jellyseerr/issue</c>) is answered for the user, so that a page need not ask for
+        /// what is refused. The rights the proxy asks for; it passes a Jellyfin administrator on, and Seerr itself also
+        /// answers somebody who may only report issues. Null when the Seerr user is not known.
+        /// </summary>
+        private static bool? CanViewIssues(bool isAdmin, JellyseerrUser? user)
+            => user == null ? null : JellyseerrPermissionHelper.HasAnyPermission(user.Permissions,
+                JellyseerrPermission.ADMIN | JellyseerrPermission.VIEW_ISSUES | JellyseerrPermission.MANAGE_ISSUES
+                | (isAdmin ? JellyseerrPermission.CREATE_ISSUES : JellyseerrPermission.NONE));
+
+        /// <summary>
+        /// Which of the user's requests Seerr approves without a manager, by the same permissions its request dialog
+        /// reads (managers and administrators included). Null when the Seerr user is not known, so nothing is claimed.
+        /// </summary>
+        private static object? AutoApproveFor(JellyseerrUser? user)
+        {
+            if (user == null) return null;
+            bool Has(JellyseerrPermission p) => JellyseerrPermissionHelper.HasAnyPermission(user.Permissions, JellyseerrPermission.ADMIN | JellyseerrPermission.MANAGE_REQUESTS | p);
+            return new
+            {
+                movie = Has(JellyseerrPermission.AUTO_APPROVE | JellyseerrPermission.AUTO_APPROVE_MOVIE),
+                tv = Has(JellyseerrPermission.AUTO_APPROVE | JellyseerrPermission.AUTO_APPROVE_TV),
+                movie4k = Has(JellyseerrPermission.AUTO_APPROVE_4K | JellyseerrPermission.AUTO_APPROVE_4K_MOVIE),
+                tv4k = Has(JellyseerrPermission.AUTO_APPROVE_4K | JellyseerrPermission.AUTO_APPROVE_4K_TV)
+            };
+        }
 
         /// <summary>
         /// Whether the request modals may offer the advanced options (server,
@@ -290,22 +333,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 || (seerrUser != null && JellyseerrPermissionHelper.HasAnyPermission(seerrUser.Permissions, AdvancedRequestPermissions));
 
         /// <summary>
-        /// The Seerr user GetJellyseerrUser would answer from its cache (an
+        /// The Seerr user FindJellyseerrUser would answer from its cache (an
         /// unexpired entry, positive or negative, cache not disabled), without
         /// contacting Seerr; false when it would have to look the user up.
         /// </summary>
-        private static bool TryGetCachedJellyseerrUser(string jellyfinUserId, out JellyseerrUser? user)
+        private static bool TryGetCachedJellyseerrUser(string jellyfinUserId, Configuration.PluginConfiguration config, out JellyseerrUser? user)
         {
             user = null;
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            if (config == null || config.JellyseerrDisableCache)
+            if (config.JellyseerrDisableCache)
             {
                 return false;
             }
 
             lock (_userCacheLock)
             {
-                if (_userCache.TryGetValue(jellyfinUserId, out var cached))
+                if (_userCache.TryGetValue(UserCacheKey(jellyfinUserId, config), out var cached))
                 {
                     var ttl = cached.User == null ? TimeSpan.FromSeconds(60) : GetUserIdCacheTtl();
                     if (DateTime.UtcNow - cached.CachedAt < ttl)
@@ -320,7 +362,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         }
 
         [HttpGet("jellyseerr/permission-audit")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> GetPermissionAudit()
         {
             if (!IsAdminUser()) return Forbid();
@@ -331,28 +373,41 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 string.IsNullOrEmpty(config.JellyseerrUrls))
                 return StatusCode(503, "Seerr integration is not configured or enabled.");
 
-            var jellyfinUsers = _userManager.GetUsers()
-                .GroupBy(u => u.Id)
-                .Select(g => g.First())
-                .ToList();
+            // The names are all this needs, also for the log lines of each lookup.
+            var jellyfinUsers = AllUsers.ReadNames(_dbContextFactory);
+            _userDisplayResolver.Know(jellyfinUsers.Select(user => (user.Id, user.Username)));
             var results = new List<object>();
+            // Each Seerr URL's user list is downloaded once for the whole audit, when the
+            // first user not found at an earlier URL needs it; a failed download or an unusual
+            // answer is tried once more by the next user, not by each of them.
+            var userLists = new SeerrUserListDownloads.AuditLists();
 
             foreach (var jfUser in jellyfinUsers)
             {
                 var userId = jfUser.Id.ToString("N");
                 // allowAutoImport: false — audit must be read-only and must not
                 // create Seerr users as a side effect.
-                var seerrUser = await _seerrUserLookup.GetJellyseerrUser(userId, bypassCache: true, allowAutoImport: false);
+                var (seerrUser, lookupFailed) = await _seerrUserLookup.FindJellyseerrUser(userId, config, bypassCache: true, allowAutoImport: false, userLists: userLists);
+
+                if (seerrUser == null && lookupFailed)
+                {
+                    results.Add(new
+                    {
+                        jellyfinUsername = jfUser.Username,
+                        jellyfinUserId   = userId,
+                        linked           = false,
+                        @checked         = false,
+                        permissions      = (int?)null,
+                        issues           = new[] { "Seerr's user list could not be read. The Jellyfin Enhanced log says why." }
+                    });
+                    continue;
+                }
 
                 if (seerrUser == null)
                 {
-                    // Null has 5 distinct causes: user genuinely unlinked, blocked
-                    // by JE config, every Seerr URL HTTP-failed, every URL threw,
-                    // or JSON shape mismatch. The UI renders them all as "Not
-                    // linked", which misleads admins during transient Seerr
-                    // outages. Leave a breadcrumb in the server log so the cause
-                    // can be correlated with the preceding WARN/ERROR lines
-                    // that GetJellyseerrUser already emits.
+                    // Unlinked, or blocked by JE's config. Leave a breadcrumb in the server
+                    // log so the cause can be correlated with the preceding lines
+                    // that the lookup already emits.
                     _logger.Info($"[audit] user {jfUser.Username} ({userId}): GetJellyseerrUser returned null — see preceding log lines for cause");
                     results.Add(new
                     {

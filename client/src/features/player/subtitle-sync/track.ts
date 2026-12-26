@@ -11,6 +11,7 @@ import type { PlayerBridge, PlayerFeatureContext, playerHost } from '../host';
 import { decodeItem, type PlayingSession, type Stream } from '../wire';
 import { normalizeId, parseTrackEvents, TICKS_PER_SECOND, withTimeout, type SubtitleLine } from './lines';
 import { videoSrc, type SubtitleWatch } from './watch';
+import { osdItemId } from '../../shared/osd-playback';
 
 const FETCH_TIMEOUT_MS = 30000;
 /**
@@ -141,7 +142,7 @@ export function createTrackLookup({ JE, ApiClient, ctx, watch }: TrackHost, isCu
      * jellyfin-web's subtitle menu.
      */
     async function resolveFromPage(state: LookupState, hint: string | null): Promise<TrackAnswer | null> {
-        const itemId = hint || normalizeId(document.querySelector('.videoOsdBottom .btnUserRating[data-id]')?.getAttribute('data-id'));
+        const itemId = hint || normalizeId(osdItemId());
         const read = ctx.own.player?.readActiveSubtitleIndex;
         if (!itemId || typeof read !== 'function') return { error: 'session' };
         const index = await read();

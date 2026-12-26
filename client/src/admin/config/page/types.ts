@@ -6,13 +6,12 @@ export type { AlertOptions };
 export type MediaTagsTabContext = MediaTagsContext;
 
 
-export type { CustomTabsConfig, OwnedFlagUpdate } from '../domain/custom-tabs';
 import type { OwnedFlagUpdate } from '../domain/custom-tabs';
-export interface CustomTabsSyncResult { ok: boolean; status: 'noop' | 'ok' | 'skipped' | 'failed'; detail: string; ownedUpdates: OwnedFlagUpdate[] }
+export interface CustomTabsSyncResult { ok: boolean; status: 'noop' | 'ok' | 'skipped' | 'unread' | 'failed'; detail: string; ownedUpdates: OwnedFlagUpdate[] }
 
 export type ArrType = 'sonarr' | 'radarr';
 /** One stored Sonarr or Radarr instance; fields this page does not know are kept. */
-export interface ArrInstance { Name?: string; Url?: string; ApiKey?: string; UrlMappings?: string; Enabled?: boolean; [extra: string]: JsonValue | undefined }
+export interface ArrInstance { Name?: string; Url?: string; ApiKey?: string; UrlMappings?: string; PathMappings?: string; Enabled?: boolean; [extra: string]: JsonValue | undefined }
 
 export type ElementAttributes = Readonly<Record<string, string | boolean | undefined>>;
 
@@ -31,7 +30,6 @@ export type ConnectionStatus = 'ok' | 'error' | 'warn' | 'amber' | 'pending';
 export interface ConnectionTestResult { status: ConnectionStatus; detail: string; at: number; generation?: number }
 
 export interface WhatsNewSetting { id: string; tab: string; selector: string; title: string; version: string }
-export type { MediaTagsPlace as MediaTagsLocation } from '../domain/whats-new';
 export interface ChecklistRowState { state: ConnectionStatus; detail: string }
 
 /** One banner line: a fieldset of the page, or a place on the Media Tags tab. */
@@ -55,12 +53,13 @@ export interface SectionDep {
     bannerTitle: string;
     bannerHint: string;
     lockHint?: string;
+    /** Title of the card that lists the locked cards by name; without it each locked card shows its own title. */
+    lockedList?: string;
     bannerId: string;
 }
 export interface IndividualDep { id: string; checkFn: () => boolean; hint: string; icon: string; label?: string; noHint?: boolean }
 export interface ParentDep { parent: string; label: string; children: readonly string[]; anyOf?: readonly string[]; noHint?: boolean }
 export interface MappingDef { id: string; service: string }
-export interface BannerGroup { banners: readonly HTMLElement[]; trigger: HTMLElement; parentCheckbox: HTMLInputElement | null }
 
 export interface ServiceUsage { remaining?: number | null; limit?: number | null; extra?: string; error?: string }
 export interface ServiceCard {

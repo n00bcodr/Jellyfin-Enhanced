@@ -12,11 +12,11 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 |---|---|---|
 | `auto-skip.ts` | `js/enhanced/player/auto-skip.js` | 41 |
 | `now-playing.ts` | `js/enhanced/player/now-playing.js` | 40 |
-| `osd-rating.ts` | `js/enhanced/player/osd-rating.js` | 89 |
-| `pausescreen.ts` | `js/enhanced/player/pausescreen.js` | 90 |
-| `playback-rating-badge.ts` | `js/enhanced/player/playback-rating-badge.js` | 91 |
+| `osd-rating.ts` | `js/enhanced/player/osd-rating.js` | 91 |
+| `pausescreen.ts` | `js/enhanced/player/pausescreen.js` | 92 |
+| `playback-rating-badge.ts` | `js/enhanced/player/playback-rating-badge.js` | 93 |
 | `playback.ts` | `js/enhanced/player/playback.js` | 39 |
-| `subtitles.ts` | `js/enhanced/player/subtitles.js` | 64 |
+| `subtitles.ts` | `js/enhanced/player/subtitles.js` | 65 |
 
 ## Public API and global slots
 

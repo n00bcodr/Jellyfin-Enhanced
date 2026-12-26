@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -33,7 +32,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private readonly Dictionary<string, CachedTitle> _titles = new(StringComparer.Ordinal);
         private readonly Dictionary<string, CachedList> _lists = new(StringComparer.Ordinal);
 
-        public AwardTagsService(IHttpClientFactory http, IApplicationPaths paths, MdblistService mdblist, WikidataAwardsService wikidata, Logger logger)
+        public AwardTagsService(IApplicationPaths paths, MdblistService mdblist, WikidataAwardsService wikidata, Logger logger)
         {
             _mdblist = mdblist;
             _wikidata = wikidata;
@@ -50,8 +49,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             catch (Exception ex) { _logger.Warning($"[AwardTags] Could not read snapshot: {ex.Message}"); }
         }
 
-        private static string Signature(PluginConfiguration config) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            $"{config.MdblistApiKey}|{config.AwardsTagsImdbList}|{config.AwardsTagsLetterboxdList}|{config.AwardsTagsImdb}|{config.AwardsTagsLetterboxd}|{config.AwardsTagsCertifiedFresh}|{config.AwardsTagsOscar}|{config.AwardsTagsEmmy}")));
+        // Every title of the library is looked up under it while the tag index is built, so it is worked out once per choice.
+        private static string Signature(PluginConfiguration config)
+        {
+            var choices = new Choices(config.MdblistApiKey, config.AwardsTagsImdbList, config.AwardsTagsLetterboxdList, config.AwardsTagsImdb, config.AwardsTagsLetterboxd, config.AwardsTagsCertifiedFresh, config.AwardsTagsOscar, config.AwardsTagsEmmy);
+            if (_signature is { } known && known.Of == choices) return known.Value;
+            var value = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                $"{choices.Key}|{choices.ImdbList}|{choices.LetterboxdList}|{choices.Imdb}|{choices.Letterboxd}|{choices.CertifiedFresh}|{choices.Oscar}|{choices.Emmy}")));
+            _signature = new(choices, value);
+            return value;
+        }
+
+        private static volatile SignatureOf? _signature;
+
+        private readonly record struct Choices(string? Key, string? ImdbList, string? LetterboxdList, bool Imdb, bool Letterboxd, bool CertifiedFresh, bool Oscar, bool Emmy);
+
+        private sealed record SignatureOf(Choices Of, string Value);
 
         /// <summary>Only Awards provider/gate changes need to republish facts on an admin save.</summary>
         internal static string ConfigurationIdentity(PluginConfiguration? config) => config == null ? "" : config.AwardsTagsEnabled + ":" + Signature(config);
@@ -78,29 +91,47 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             lock (_sync) return _titles.TryGetValue(Key(type, id, config), out var entry) ? entry.Facts : null;
         }
 
+        /// <summary>So many titles in a row without an answer from Wikidata end a refresh's questions to it.</summary>
+        internal const int FailuresToStopAt = 10;
+
+        // Whether the last refresh with a title to ask for could not read Wikidata (under _refresh).
+        private bool _wikidataUnread;
+
         /// <summary>Refresh a deduplicated title set sequentially, checking cancellation and TTL before each lookup.</summary>
-        public async Task RefreshAsync(IEnumerable<(string Type, string Id)> titles, PluginConfiguration config, IProgress<double>? progress, CancellationToken token)
+        /// <returns>
+        /// The services that could not be read completely, null when there is none. Nothing is asked for again for an hour after
+        /// that, and a refresh within it says the same. Stopping at the quota reserve is no failure.
+        /// </returns>
+        public async Task<string?> RefreshAsync(IEnumerable<(string Type, string Id)> titles, PluginConfiguration config, IProgress<double>? progress, CancellationToken token)
         {
-            if (!config.AwardsTagsEnabled) { progress?.Report(100); return; }
+            if (!config.AwardsTagsEnabled) { progress?.Report(100); return null; }
             await _refresh.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                var candidates = titles.Where(t => t.Type is "movie" or "tv" && t.Id.Length is > 0 and < 20 && t.Id.All(char.IsAsciiDigit)).Distinct().ToArray();
+                var candidates = titles.Where(t => t.Type is "movie" or "tv" && Shared.Tmdb.TmdbId.IsUsable(t.Id)).Distinct().ToArray();
                 var ttl = TimeSpan.FromHours(Math.Clamp(config.AwardsTagsRefreshHours, 1, 168));
                 var hasKey = !string.IsNullOrWhiteSpace(config.MdblistApiKey);
                 CachedList? imdb = null, letterboxd = null;
-                if (hasKey && config.AwardsTagsImdb) imdb = await GetListAsync(config.AwardsTagsImdbList, config, ttl, token).ConfigureAwait(false);
-                if (hasKey && config.AwardsTagsLetterboxd) letterboxd = await GetListAsync(config.AwardsTagsLetterboxdList, config, ttl, token).ConfigureAwait(false);
+                // What is kept says it as well: a list, or the ratings of some titles, that failed within the hour are not asked for again.
+                var mdblistAnswered = true;
+                void NoList() => mdblistAnswered = false;
+                if (hasKey && config.AwardsTagsImdb) imdb = await GetListAsync(config.AwardsTagsImdbList, config, ttl, NoList, token).ConfigureAwait(false);
+                if (hasKey && config.AwardsTagsLetterboxd) letterboxd = await GetListAsync(config.AwardsTagsLetterboxdList, config, ttl, NoList, token).ConfigureAwait(false);
                 if (hasKey && config.AwardsTagsCertifiedFresh)
-                    await _mdblist.WarmTagRatingsAsync(candidates.Select(t => (t.Type, t.Id)), token, config.MdblistFetchReserve, maxAge: ttl).ConfigureAwait(false);
+                    mdblistAnswered &= await _mdblist.WarmTagRatingsAsync(candidates.Select(t => (t.Type, t.Id)), token, config.MdblistFetchReserve, maxAge: ttl).ConfigureAwait(false);
                 var done = 0;
+                var due = 0;
+                var failures = 0;
+                var needed = 0;
+                var unanswered = 0;
                 foreach (var title in candidates)
                 {
                     token.ThrowIfCancellationRequested();
                     var key = Key(title.Type, title.Id, config);
                     CachedTitle? old;
                     lock (_sync) _titles.TryGetValue(key, out old);
-                    if (old?.NextRefresh > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) { progress?.Report(++done * 100d / candidates.Length); continue; }
+                    if (IsFresh(old?.NextRefresh, ttl)) { progress?.Report(++done * 100d / candidates.Length); continue; }
+                    due++;
                     var confirmed = true;
                     var facts = old?.Facts ?? new TagAwards();
                     if (hasKey)
@@ -118,22 +149,65 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     }
                     if (config.AwardsTagsOscar || config.AwardsTagsEmmy)
                     {
-                        var awards = await _wikidata.GetAwardsAsync(title.Type, title.Id, token).ConfigureAwait(false);
+                        // Out of reach (no way to the internet, an outage): the others are left for the next refresh. Asking on
+                        // took a large library hours, with a line in the log for every title.
+                        // What is on record costs no question: it is always used, and is no sign that Wikidata answers.
+                        var asks = _wikidata.NeedsFetch(title.Type, title.Id);
+                        var stopped = asks && failures >= FailuresToStopAt;
+                        var awards = stopped ? _wikidata.OnRecord(title.Type, title.Id) : await _wikidata.GetAwardsAfterPauseAsync(title.Type, title.Id, token).ConfigureAwait(false);
                         token.ThrowIfCancellationRequested();
-                        confirmed &= awards.Confirmed;
-                        if (awards.Confirmed) facts = MergeWinners(facts, awards, config);
+                        // Awards kept after a failed refresh are not fresh ones: ask again in an hour.
+                        var answered = !stopped && awards is { Confirmed: true, RetryAfterUnixMs: null };
+                        confirmed &= answered;
+                        if (awards is { Confirmed: true }) facts = MergeWinners(facts, awards, config);
+                        if (asks || !answered) needed++;
+                        if (!answered) unanswered++;
+                        if (asks && answered) failures = 0;
+                        else if (asks && !stopped && ++failures == FailuresToStopAt) _logger.Warning($"[AwardTags] Wikidata did not answer {failures} times in a row; the other titles are asked for at the next refresh.");
                     }
                     var expires = DateTimeOffset.UtcNow.Add(confirmed ? ttl : TimeSpan.FromHours(1)).ToUnixTimeMilliseconds();
                     lock (_sync) _titles[key] = new CachedTitle { Facts = facts, NextRefresh = expires };
                     progress?.Report(++done * 100d / candidates.Length);
                 }
+                DropUnused(candidates, config);
                 progress?.Report(100);
+                // A title or two that a busy Wikidata left out are no outage. What was on record says nothing about it.
+                if (due > 0) _wikidataUnread = failures >= FailuresToStopAt || unanswered * 2 > needed;
+                return (mdblistAnswered, _wikidataUnread) switch
+                {
+                    (true, false) => null,
+                    (false, false) => "MDBList",
+                    (true, true) => "Wikidata",
+                    _ => "MDBList and Wikidata",
+                };
             }
             finally
             {
                 Save(); // Includes completed titles when a task is cancelled.
                 _refresh.Release();
             }
+        }
+
+        /// <summary>
+        /// After a completed refresh, forget what no reader can ask for any more: everything another configuration
+        /// fetched, and titles that left the library. Titles are kept when the library listed none.
+        /// </summary>
+        private void DropUnused((string Type, string Id)[] titles, PluginConfiguration config)
+        {
+            var current = Signature(config) + ":";
+            var listed = titles.Select(title => current + title.Type + ":" + title.Id).ToHashSet(StringComparer.Ordinal);
+            lock (_sync)
+            {
+                foreach (var key in _titles.Keys.Where(key => !key.StartsWith(current, StringComparison.Ordinal) || (listed.Count > 0 && !listed.Contains(key))).ToArray()) _titles.Remove(key);
+                foreach (var key in _lists.Keys.Where(key => !key.StartsWith(current, StringComparison.Ordinal)).ToArray()) _lists.Remove(key);
+            }
+        }
+
+        /// <summary>Not due yet. What is due later than the hours between two refreshes allow was noted when they were longer: it is due.</summary>
+        private static bool IsFresh(long? nextRefresh, TimeSpan ttl)
+        {
+            var now = DateTimeOffset.UtcNow;
+            return nextRefresh > now.ToUnixTimeMilliseconds() && nextRefresh <= now.Add(ttl).ToUnixTimeMilliseconds();
         }
 
         private static int? Rank(CachedList list, (string Type, string Id) title) => list.Ranks.TryGetValue(title.Type + ":" + title.Id, out var rank) && rank is > 0 and <= 250 ? rank : null;
@@ -153,30 +227,43 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             };
         }
 
-        private async Task<CachedList?> GetListAsync(string id, PluginConfiguration config, TimeSpan ttl, CancellationToken token)
+        private async Task<CachedList?> GetListAsync(string id, PluginConfiguration config, TimeSpan ttl, Action failed, CancellationToken token)
         {
             if (!AwardLists.IsListId(id)) return null;
             var key = Signature(config) + ":" + id;
             CachedList? old;
             lock (_sync) _lists.TryGetValue(key, out old);
-            if (old?.NextRefresh > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) return old;
+            if (IsFresh(old?.NextRefresh, ttl))
+            {
+                if (old!.Failed) failed();
+                return old;
+            }
+
+            var away = false;
             try
             {
                 var ranks = await _mdblist.GetAwardListWithinReserveAsync(id, config.MdblistFetchReserve, token).ConfigureAwait(false);
-                if (ranks == null) throw new HttpRequestException("MDBList chart unavailable within quota reserve");
-                var fresh = new CachedList { Ranks = ranks, Confirmed = true, NextRefresh = DateTimeOffset.UtcNow.Add(ttl).ToUnixTimeMilliseconds() };
-                lock (_sync) _lists[key] = fresh;
-                return fresh;
+                if (ranks != null)
+                {
+                    var fresh = new CachedList { Ranks = ranks, Confirmed = true, NextRefresh = DateTimeOffset.UtcNow.Add(ttl).ToUnixTimeMilliseconds() };
+                    lock (_sync) _lists[key] = fresh;
+                    return fresh;
+                }
+
+                _logger.Info("[AwardTags] MDBList's quota reserve is reached; retaining the previous chart snapshot and retrying in one hour.");
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
             catch (Exception)
             {
                 // Do not log the request URI, which contains the server key.
                 _logger.Warning("[AwardTags] MDBList chart refresh failed; retaining the previous snapshot and retrying in one hour.");
-                var failed = new CachedList { Ranks = old?.Ranks ?? new(), Confirmed = false, NextRefresh = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds() };
-                lock (_sync) _lists[key] = failed;
-                return failed;
+                away = true;
+                failed();
             }
+
+            var kept = new CachedList { Ranks = old?.Ranks ?? new(), Confirmed = false, Failed = away, NextRefresh = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds() };
+            lock (_sync) _lists[key] = kept;
+            return kept;
         }
 
         private void Save()
@@ -194,7 +281,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         public sealed class CachedTitle { public TagAwards Facts { get; set; } = new(); public long NextRefresh { get; set; } }
-        public sealed class CachedList { public Dictionary<string, int> Ranks { get; set; } = new(); public bool Confirmed { get; set; } public long NextRefresh { get; set; } }
+        /// <summary>A chart as last read. Failed: MDBList did not give it when it was asked last, which is not the same as stopping at the quota reserve.</summary>
+        public sealed class CachedList { public Dictionary<string, int> Ranks { get; set; } = new(); public bool Confirmed { get; set; } public bool Failed { get; set; } public long NextRefresh { get; set; } }
         public sealed class Disk { public int Schema { get; set; } = 1; public Dictionary<string, CachedTitle> Titles { get; set; } = new(); public Dictionary<string, CachedList> Lists { get; set; } = new(); }
     }
 }

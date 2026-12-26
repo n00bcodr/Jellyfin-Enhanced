@@ -19,13 +19,23 @@ export interface WaitOptions {
     signal?: AbortSignal;
 }
 type BodyCallback = (records: MutationRecord[]) => void;
+export interface BodyOptions {
+    /** Above 0: called at once, before paint, highest first. 0 (the default): after the next paint, with what gathered. */
+    priority?: number;
+    /**
+     * For a subscriber that looks for nothing in a card: it is not called for a change inside a card (artwork,
+     * overlays, JE's own tags and buttons), in what has left the page since, or for cards joining or leaving a row. Those are nearly all of a page's
+     * changes, so a subscriber that can say this should.
+     */
+    outsideCards?: boolean;
+}
 interface Owner { disconnect(): void; managed: boolean }
 
 /** Owns the compatibility facade; browser effects are supplied by the host adapter. */
 export function createDom(host: DomHost) {
     const afterNextPaint = createPaintQueue(host);
     const body = createBodyDispatch<MutationRecord>(afterNextPaint,
-        (id, error) => host.report(`Error in body observer subscriber "${id}":`, error));
+        (id, error) => host.report(`Error in body observer subscriber "${id}":`, error), host.isCardChange);
     const owners = new Map<string, Owner>();
     const waits = new Set<() => void>();
     let observer: MutationObserver | null = null;
@@ -52,10 +62,10 @@ export function createDom(host: DomHost) {
         owner.disconnect();
         return true;
     }
-    function onBodyMutation(id: string, callback: BodyCallback, options?: { priority?: number }): SubscriptionHandle {
+    function onBodyMutation(id: string, callback: BodyCallback, options?: BodyOptions): SubscriptionHandle {
         // One name owns one resource, even when callers switch observation modes.
         disconnectObserver(id);
-        const sub = { callback, priority: typeof options?.priority === 'number' ? options.priority : 0 };
+        const sub = { callback, priority: typeof options?.priority === 'number' ? options.priority : 0, outsideCards: options?.outsideCards === true };
         const owner: Owner = { managed: false, disconnect() {
             if (owners.get(id) !== owner) return;
             owners.delete(id);
@@ -161,9 +171,12 @@ export function createDom(host: DomHost) {
             }, opts.timeout ?? 10000);
         });
     }
-    host.onUnload(disconnectAllObservers);
+    // Not tied to leaving the page: a real unload frees every observer, and one the viewer cancels must not.
     return { onBodyMutation, removeBodySubscriber, createObserver, disconnectObserver, disconnectAllObservers,
-        waitForElement, afterNextPaint, getObserverCount: () => [...owners.values()].filter(owner => owner.managed).length,
+        waitForElement, afterNextPaint,
+        /** The records waiting for the next flush to the priority-0 subscribers: what a subscriber hears next. */
+        pendingMutations: body.waiting,
+        getObserverCount: () => [...owners.values()].filter(owner => owner.managed).length,
         getBodySubscriberCount: () => body.subscribers.size };
 }
 export type Dom = ReturnType<typeof createDom>;

@@ -1,6 +1,9 @@
 import { apiClient, mediaTagsContext, type TagRuntimeBridge } from '../host';
 import { isRecord, text, type JsonRecord } from '../pipeline/dto';
+import { isMediaType, TAG_SETTING_KEYS } from '../pipeline/state';
 import { createCustomElement } from '../../shared/dom';
+import { addMenuRows, leavesHeld, noteMenu, pageItemType } from '../../shared/item-menu';
+import type { ItemEditorOptions } from './tag-item-editor';
 
 /** The item whose menu is about to open, captured from the press that opens it. */
 interface MenuContext {
@@ -8,7 +11,7 @@ interface MenuContext {
     itemId: string;
     /** The card's data-type, or the fetched item's. */
     type: string | null;
-    /** The detail page's item, being read. */
+    /** The detail page's item, being read when the page does not tell its type. */
     item: Promise<unknown> | null;
     /** The ⋮ button (focus returns there). */
     opener: HTMLElement | null;
@@ -17,7 +20,9 @@ interface MenuContext {
 // /js/tags/tag-item-menu.js
 //
 // "Media Tags" in Jellyfin's item menu (the ⋮ action sheet of the detail
-// page and of cards), which opens the per-item editor (tags/tag-item-editor.js).
+// page and of cards), which opens the per-item editor (tags/tag-item-editor.js,
+// a component group of its own: fetched when the row is there, what its
+// preview needs when somebody goes for the row).
 //
 // jellyfin-web 12.1 builds that sheet in itemContextMenu.show(): getCommands()
 // lists the rows, actionsheet.show() draws them as
@@ -62,20 +67,26 @@ export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) =>
         return id ? JE.core.tagLook?.normalizeId(id) || null : null;
     }
 
+    /** An item, as another part of the page has just read it or from the server; null when it cannot be read. */
+    async function readItem(itemId: string): Promise<unknown> {
+        try { return await (JE.helpers?.getItemCached?.(itemId) ?? apiClient().getItem(apiClient().getCurrentUserId(), itemId)); } catch { return null; }
+    }
+
     /**
      * Remember the item whose menu is about to open.
      */
     function capture(e: Event) {
         // The Maintainerr rows (same bundle) learn the menu's item from the same press.
         alsoCapture?.(e);
-        const el = e.target instanceof HTMLElement ? e.target : null;
+        if (leavesHeld(e, context?.opener)) context = null;
+        const el = e.target instanceof Element ? e.target : null; // (The ⋮ of a library poster is an svg.)
         if (!el || el.closest('.actionSheet, .dialogContainer, .je-tie-backdrop')) return;
         const more = el.closest<HTMLElement>('.btnMoreCommands');
         if (more && more.closest('#itemDetailPage')) {
             const itemId = detailItemId();
             if (!itemId) { context = null; return; }
-            const userId = apiClient().getCurrentUserId();
-            context = { itemId, type: null, item: apiClient().getItem(userId, itemId).catch(() => null), opener: more, ts: Date.now() };
+            const type = pageItemType(more.closest('#itemDetailPage'), itemId);
+            context = { itemId, type, item: type ? null : readItem(itemId), opener: more, ts: Date.now() };
             return;
         }
         const button = e.type === 'contextmenu' ? el : el.closest<HTMLElement>('button[data-action="menu"]');
@@ -83,7 +94,7 @@ export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) =>
         const card = button.closest<HTMLElement>('.card[data-id], .listItem[data-id], [data-id][data-type]');
         const itemId = card ? JE.core.tagLook?.normalizeId(card.dataset.id || '') : null;
         if (!itemId) { if (e.type !== 'contextmenu') context = null; return; }
-        context = { itemId, type: card?.dataset.type || null, item: null, opener: e.type === 'contextmenu' ? card : button, ts: Date.now() };
+        context = { itemId, type: card?.dataset.type || null, item: null, opener: e.type !== 'contextmenu' && button instanceof HTMLElement ? button : card, ts: Date.now() };
     }
 
     /**
@@ -126,18 +137,25 @@ export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) =>
         return button;
     }
 
-    /**
-     * Keep a sheet anchored to its button on screen after the row made it
-     * taller (Jellyfin placed it for its own rows): move it up as far as needed.
-     */
-    function fitSheet(scroller: HTMLElement) {
-        const sheet = scroller.closest<HTMLElement>('.actionSheet, .dialog');
-        if (!sheet) return;
-        const top = parseFloat(sheet.style.top);
-        if (!Number.isFinite(top)) return;
-        const viewport = document.documentElement.clientHeight || window.innerHeight || 0;
-        const overflow = top + sheet.offsetHeight - (viewport - 10);
-        if (overflow > 0) sheet.style.top = `${Math.max(10, top - overflow)}px`;
+    /** Fetch what the press will need: a finger is up again some 70 ms after it came down. Not where the user saves data. */
+    function fetchAhead(group: string): void {
+        if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+        // A failure is met again, and told, by the press.
+        JE.loader?.ensure([group], { pace: 'background', prefetch: true }).catch(() => undefined);
+    }
+
+    /** Load the editor the first time and open it, unless the user or the page is another one by then. */
+    async function openEditor(itemId: string, options: ItemEditorOptions): Promise<void> {
+        const epoch = JE.session?.getEpoch(), page = window.location.href;
+        try {
+            await JE.loader?.ensure(['tag-item-editor']);
+            if (epoch !== JE.session?.getEpoch() || page !== window.location.href) return;
+            if (!JE.tagItemEditor) throw new Error('its code did not arrive'); // `ensure` resolves all the same.
+            await JE.tagItemEditor.open(itemId, options);
+        } catch (err) {
+            console.warn('🪼 Jellyfin Enhanced [TagLook]: could not open the item editor:', err);
+            JE.toast?.(JE.t('panel_media_tags_load_failed'), undefined, { failed: true });
+        }
     }
 
     /**
@@ -147,7 +165,10 @@ export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) =>
     async function inject(): Promise<void> {
         const scroller = activeScroller();
         if (!scroller) return;
+        noteMenu(scroller);
         const existing = scroller.querySelector<HTMLElement>(`[data-id="${DATA_ID}"]`);
+        // The menu of several chosen items: the long press on the first of them began the choosing, it opened no menu of its own.
+        if (scroller.querySelector('[data-id="selectall"]')) context = null;
         const ctx = context;
         if (!scroller.querySelector(ITEM_ROW_SELECTOR) || !ctx || Date.now() - ctx.ts > CONTEXT_TTL_MS) {
             if (existing && (!ctx || existing.dataset.jeItemId !== ctx.itemId)) existing.remove();
@@ -166,8 +187,7 @@ export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) =>
         // One ⋮ press, one item menu: a later sheet (multi-select's, another
         // feature's) never gets a row for this item.
         context = null;
-        const editor = JE.tagItemEditor;
-        if (!editor?.anyTagsOn?.() || !type || !editor.TYPES.has(type)) return;
+        if (!isMediaType(type) || !TAG_SETTING_KEYS.some((key) => JE.currentSettings?.[key] === true)) return;
         if (scroller.querySelector(`[data-id="${DATA_ID}"]`)) return;
         const row = buildRow(scroller);
         row.dataset.jeItemId = ctx.itemId;
@@ -176,12 +196,11 @@ export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) =>
         // The sheet closes itself (it resolves with this row's id) and hands
         // focus back to its button; the editor opens right after.
         row.addEventListener('click', () => {
-            setTimeout(() => { void editor.open(itemId, { opener, ...(item ? { item } : {}) }); }, 0);
+            setTimeout(() => { void openEditor(itemId, { opener, ...(item ? { item } : {}) }); }, 0);
         });
-        const share = scroller.querySelector('[data-id="share"]');
-        if (share) share.before(row);
-        else scroller.appendChild(row);
-        fitSheet(scroller);
+        for (const near of ['pointerenter', 'pointerdown', 'focus']) row.addEventListener(near, () => { fetchAhead('settings-media-tags'); }, { once: true, passive: true });
+        addMenuRows(scroller, [row], scroller.querySelector('[data-id="share"]'));
+        fetchAhead('tag-item-editor');
     }
 
     let scheduled = false;
@@ -209,7 +228,7 @@ export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) =>
             scheduled = false;
             inject().catch((err) => console.warn('🪼 Jellyfin Enhanced [TagLook]: could not add Media Tags to the item menu:', err));
         });
-    }, { priority: 1 });
+    }, { priority: 1, outsideCards: true });
     JE.session?.onUserChange?.('tag-item-menu', () => { context = null; });
 
     JE.tagItemMenu = { inject, DATA_ID };

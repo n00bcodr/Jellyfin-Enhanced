@@ -10,7 +10,6 @@ export interface QualityCategory {
     defaultOrder: number;
     fallback?: boolean;
 }
-export interface QualityColour { bg: string; text: string }
 // Within-category sort orders (more important = lower index inside each category).
 export const resolutionOrder = ['8K', '4K', '1440p', '1080p', '1080i', '720p', '576p', '576i', '480p', '480i', 'LOW-RES', 'SD'];
 export const sourceOrder = ['REMUX', 'BluRay', 'WEB', 'HD DVD', 'DVD', 'VHS', 'HDTV', 'SDTV', 'Physical', 'CAM', 'TS', 'TC', 'SCR'];
@@ -138,7 +137,6 @@ const qualityColors = {
     'Physical': { bg: 'rgba(102, 102, 102, 0.9)', text: '#ffffff' },
     'Mixed': { bg: '#546e7a', text: '#ffffff' }
 };
-export const QUALITY_COLOURS: Readonly<Record<string, QualityColour>> = qualityColors;
 // The compound sound labels, longest name first: "Dolby Digital+ 5.1" is Dolby Digital+, not Dolby Digital.
 const audioBases = ['TRUEHD ATMOS', 'DD+ ATMOS', 'Dolby Digital+', 'Dolby Digital', 'ATMOS', 'DTS-X', 'TRUEHD', 'DTS-HD MA', 'DTS-HD HRA', 'DTS-HD', 'DTS', 'PCM', 'FLAC'];
 export const AUDIO_BASES: readonly string[] = audioBases;

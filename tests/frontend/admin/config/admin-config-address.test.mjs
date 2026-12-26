@@ -3,9 +3,16 @@
 // returns there. The page runs as the host runs it (bootGenerated): engine, sections, page script.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bootGenerated, settle } from '../../helpers/admin-config-page.mjs';
+import { readFileSync } from 'node:fs';
+import { bootGenerated, settle, sharePage } from '../../helpers/admin-config-page.mjs';
+import { linksIn, markdownFiles } from '../../helpers/markdown-links.mjs';
+import { advance } from '../../helpers/runtime/clock.mjs';
+import { sameElements } from '../../helpers/same-elements.mjs';
 
 const ICON_HREF = '#/configurationpage?name=Jellyfin%20Enhanced&tab=admin&card=usage-statistics';
+
+/** The sections of the Media Tags tab, as its source lists them (features/media-tags/admin/admin-tags.ts). */
+const MEDIA_TAGS_TABS = [.../const TABS: readonly TabDef\[\] = \[([\s\S]*?)\n\];/.exec(readFileSync(new URL('../../../../client/src/features/media-tags/admin/admin-tags.ts', import.meta.url), 'utf8'))[1].matchAll(/\bid: '(\w+)'/g)].map(m => m[1]);
 
 const params = window => new URLSearchParams(window.location.hash.split('?')[1] || '');
 const labelOf = (document, id) => document.getElementById(id).closest('label') || document.querySelector(`label[for="${id}"]`);
@@ -20,16 +27,19 @@ function reporting(names) {
   return request => (/\/JellyfinEnhanced\/usage\/fields$/.test(request.url) ? names : undefined);
 }
 
+const shown = sharePage();
+/** A page whose list of reported settings, read when it starts, names these. */
+const shownWithIcons = sharePage({ ajax: reporting(['ShowWatchProgress', 'IconStyle', 'NotASettingOnThisPage']) });
+
 test('settings the usage report carries get an icon that opens the Usage Statistics card, without changing the setting', async t => {
-  const h = bootGenerated({ ajax: reporting(['ShowWatchProgress', 'IconStyle', 'NotASettingOnThisPage']) });
-  t.after(h.close);
-  await h.ready();
+  const h = await shownWithIcons(t);
   const { document, window } = h;
-  assert.equal(h.calls.ajax.filter(r => /\/JellyfinEnhanced\/usage\/fields$/.test(r.url)).length, 1, 'the list is read once');
-  assert.equal(h.calls.ajax.find(r => /usage\/fields$/.test(r.url)).type, 'GET');
+  const { ajax } = h.started;
+  assert.equal([...ajax, ...h.calls.ajax].filter(r => /\/JellyfinEnhanced\/usage\/fields$/.test(r.url)).length, 1, 'the list is read once');
+  assert.equal(ajax.find(r => /usage\/fields$/.test(r.url)).type, 'GET');
 
   const badges = [...document.querySelectorAll('.jea-analytics')];
-  assert.deepEqual(badges.map(b => b.closest('label')).sort((a, b) => a.compareDocumentPosition(b) & 2 ? 1 : -1),
+  sameElements(badges.map(b => b.closest('label')).sort((a, b) => a.compareDocumentPosition(b) & 2 ? 1 : -1),
     [labelOf(document, 'showWatchProgress'), labelOf(document, 'iconStyle')], 'a toggle and a select, each once');
   for (const badge of badges) {
     assert.equal(badge.tagName, 'A');
@@ -65,9 +75,7 @@ test('no icon, and no error, when the list cannot be read or is not a list', asy
 });
 
 test('the address names the tab and the card shown, and loses the card when a whole tab is shown', async t => {
-  const h = bootGenerated();
-  t.after(h.close);
-  await h.ready();
+  const h = await shown(t);
   const { document, window } = h;
 
   tabButton(document, 'seerr').click();
@@ -113,12 +121,33 @@ test('an address with a tab and a card opens that card, also when the session ke
     assert.equal(params(h.window).get('tab'), 'admin');
     assert.equal(params(h.window).get('card'), 'usage-statistics');
   }
-  // A card is looked for on the tab the address names only.
-  const other = bootGenerated({ hash: '#/configurationpage?name=Jellyfin%20Enhanced&tab=display&card=usage-statistics' });
+  // A card is looked for on the tab the address names only; that tab opens, marked in the menu.
+  const other = bootGenerated({ hash: '#/configurationpage?name=Jellyfin%20Enhanced&tab=seerr&card=usage-statistics' });
   t.after(other.close);
   await other.ready();
-  assert.equal(activeTab(other.document), 'display');
+  assert.equal(activeTab(other.document), 'seerr');
+  sameElements([...other.document.querySelectorAll('.jea-nav .jellyfin-tab-button.active')], [tabButton(other.document, 'seerr')]);
   assert.deepEqual(focusedCards(other.document), []);
+});
+
+/** The cards of a tab as an address names them. A tab with one card has no list of them in the menu: opening the tab shows it. */
+const cardsOf = (document, tab) => [...document.querySelectorAll(`#${tab} > fieldset > legend`)].map(legend => slug([...legend.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('')));
+
+test('every "Open in Jellyfin" link of the documentation names a tab and a card this page has', async t => {
+  const { document } = await shown(t);
+  const wrong = [], seen = new Map();
+  for (const { file, line, target } of markdownFiles().filter(f => f.startsWith('docs/')).flatMap(linksIn)) {
+    const query = /\bopen-in-jellyfin\.md\?([^#]*)/.exec(target)?.[1];
+    if (!query) continue;
+    if (!seen.has(query)) {
+      const link = new URLSearchParams(query), tab = link.get('tab'), card = link.get('card');
+      seen.set(query, link.get('jeSection') === 'media-tags' ? !card && (!tab || MEDIA_TAGS_TABS.includes(tab))
+        : !link.has('jeSection') && !!tabButton(document, tab) && (!card || cardsOf(document, tab).includes(card)));
+    }
+    if (!seen.get(query)) wrong.push(`${file}:${line} ${query}`);
+  }
+  assert.ok(seen.size > 40, `the links are found (${seen.size})`);
+  assert.deepEqual(wrong, [], 'a card is named by its title: after a new title the links to it change too');
 });
 
 test('a link to a setting opens its tab, not the tab the session kept', async t => {
@@ -134,9 +163,7 @@ test('a link to a setting opens its tab, not the tab the session kept', async t 
 // Upstream 5201d47b: the address the page writes spells the page's name as Jellyfin's own links do (%20, not the `+`
 // URLSearchParams writes), so it stays the address the dashboard links to and the page compares with.
 test('the address the page writes keeps the page name as Jellyfin writes it', async t => {
-  const h = bootGenerated();
-  t.after(h.close);
-  await h.ready();
+  const h = await shown(t);
   const { document, window } = h;
   tabButton(document, 'seerr').click();
   await settle(window);
@@ -149,37 +176,33 @@ test('the address the page writes keeps the page name as Jellyfin writes it', as
 
 // Upstream 1952fa31: right after a reload the first read of the list can fail before the session is ready, which left
 // the page without icons. The page asks once more two seconds later, and only once.
-const poll = async (check, ms = 8000) => { for (const end = Date.now() + ms; !check() && Date.now() < end;) await new Promise(r => setTimeout(r, 25)); };
+const RETRY_MS = 2000;
 const fieldsReads = h => h.calls.ajax.filter(r => /\/JellyfinEnhanced\/usage\/fields$/.test(r.url)).length;
 
 test('a failed read of the list is tried once more, and its answer still draws the icons', async t => {
-  const answers = { recovers: [() => Promise.reject(new Error('session not ready')), () => ['ShowWatchProgress']], stays: [] };
-  const boot = name => {
-    let n = 0;
-    const h = bootGenerated({ ajax: request => (/usage\/fields$/.test(request.url) ? (answers[name][n++] ?? (() => Promise.reject(new Error('offline'))))() : undefined) });
+  const boot = async (...answers) => {
+    const h = bootGenerated({ ajax: request => (/usage\/fields$/.test(request.url) ? (answers.shift() ?? (() => Promise.reject(new Error('offline'))))() : undefined) });
     t.after(h.close);
+    await h.ready();
+    assert.equal(fieldsReads(h), 1, 'one read as the page starts');
+    assert.equal(h.document.querySelectorAll('.jea-analytics').length, 0);
+    await advance(RETRY_MS - 500);
+    assert.equal(fieldsReads(h), 1, 'not asked again right away');
+    await advance(600);
+    assert.equal(fieldsReads(h), 2, 'the second read');
+    await advance(2 * RETRY_MS);
+    assert.equal(fieldsReads(h), 2, 'no third read, whatever the second one answers');
     return h;
   };
-  const recovers = boot('recovers');
-  const stays = boot('stays');
-  await Promise.all([recovers.ready(), stays.ready()]);
-  assert.equal(fieldsReads(recovers), 1, 'one read as the page starts');
-  assert.equal(recovers.document.querySelectorAll('.jea-analytics').length, 0);
-
-  await poll(() => recovers.document.querySelector('.jea-analytics') && fieldsReads(stays) === 2);
-  assert.equal(fieldsReads(recovers), 2, 'the second read');
-  assert.deepEqual([...recovers.document.querySelectorAll('.jea-analytics')].map(b => b.closest('label')), [labelOf(recovers.document, 'showWatchProgress')]);
-  assert.equal(fieldsReads(stays), 2);
-  await new Promise(r => setTimeout(r, 2600));
-  assert.equal(fieldsReads(stays), 2, 'two failures: no third read');
+  const recovers = await boot(() => Promise.reject(new Error('session not ready')), () => ['ShowWatchProgress']);
+  sameElements([...recovers.document.querySelectorAll('.jea-analytics')].map(b => b.closest('label')), [labelOf(recovers.document, 'showWatchProgress')]);
+  const stays = await boot();
   assert.equal(stays.document.querySelectorAll('.jea-analytics').length, 0);
   assert.deepEqual(stays.logged.filter(line => /usage|analytics/i.test(line)), []);
 });
 
 test('the list is kept: a setting whose icon is gone gets it back when its card next changes', async t => {
-  const h = bootGenerated({ ajax: reporting(['ShowWatchProgress']) });
-  t.after(h.close);
-  await h.ready();
+  const h = await shownWithIcons(t);
   const { document, window } = h;
   const label = labelOf(document, 'showWatchProgress');
   label.querySelector('.jea-analytics').remove();

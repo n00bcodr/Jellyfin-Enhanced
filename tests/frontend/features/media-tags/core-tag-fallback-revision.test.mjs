@@ -37,7 +37,7 @@ async function page(t, group, store, prefetched, answer, responseStamp = prefetc
   const flush = async () => { for (let n=0;n<8;n++) {
     await new Promise(r => setImmediate(r));
     while (idle.length) idle.shift()({ timeRemaining: () => 50, didTimeout: false });
-    for (const [n,timer] of [...timers]) if (timer.ms === 150) { timers.delete(n); timer.f(); }
+    for (const [n,timer] of [...timers]) if (timer.ms === 50) { timers.delete(n); timer.f(); }
   } };
   await flush(); for (const save of saves) save();
   return { h, calls, chips: () => h.document.querySelectorAll(`.${chip}`).length, flush };

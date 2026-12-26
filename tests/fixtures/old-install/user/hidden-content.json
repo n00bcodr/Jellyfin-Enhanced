@@ -1,0 +1,62 @@
+{
+  "Items": {
+    "0000000000000000000000000abc0003": {
+      "ItemId": "0000000000000000000000000abc0003",
+      "Name": "Hidden Film",
+      "Type": "Movie",
+      "TmdbId": "900003",
+      "HiddenAt": "2025-04-11T08:30:00.000Z",
+      "PosterPath": "/hiddenfilm.jpg",
+      "SeriesId": "",
+      "SeriesName": "",
+      "SeasonNumber": null,
+      "EpisodeNumber": null,
+      "HideScope": "global"
+    },
+    "tmdb-900004": {
+      "ItemId": "",
+      "Name": "Hidden Request",
+      "Type": "Series",
+      "TmdbId": "900004",
+      "HiddenAt": "2025-04-11T08:30:00.000Z",
+      "PosterPath": "",
+      "SeriesId": "",
+      "SeriesName": "",
+      "SeasonNumber": null,
+      "EpisodeNumber": null,
+      "HideScope": "global"
+    },
+    "0000000000000000000000000abc0005": {
+      "ItemId": "0000000000000000000000000abc0005",
+      "Name": "Hidden Episode",
+      "Type": "Episode",
+      "TmdbId": "",
+      "HiddenAt": "2025-04-11T08:30:00.000Z",
+      "PosterPath": "",
+      "SeriesId": "0000000000000000000000000abc0002",
+      "SeriesName": "Old Series",
+      "SeasonNumber": 1,
+      "EpisodeNumber": 4,
+      "HideScope": "nextup"
+    }
+  },
+  "Settings": {
+    "Enabled": true,
+    "FilterLibrary": true,
+    "FilterDiscovery": true,
+    "FilterUpcoming": true,
+    "FilterCalendar": true,
+    "FilterSearch": true,
+    "FilterRecommendations": true,
+    "FilterRequests": true,
+    "FilterNextUp": true,
+    "FilterContinueWatching": true,
+    "ShowHideButtons": true,
+    "ShowHideConfirmation": false,
+    "ShowButtonJellyseerr": true,
+    "ShowButtonLibrary": false,
+    "ShowButtonDetails": true,
+    "ShowButtonCast": true,
+    "ExperimentalHideCollections": false
+  }
+}

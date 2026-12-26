@@ -202,6 +202,8 @@ export function createQualityTags(JE: TagRuntimeBridge) {
     let sourcePrefs = new Map<string, string>();
     let sourcePrefsMemoryOnly = false;
     let sourcePrefsOwner: string | null = null;
+    /** What `sourcePrefs` was read from: every card asks, and only another text is taken apart again. */
+    let sourcePrefsText: string | null = null;
     /** @returns The current user's valid picks, from the JSON object format. */
     function readSourcePrefs(): Map<string, string> {
         const key = sourcePrefKey();
@@ -209,12 +211,16 @@ export function createQualityTags(JE: TagRuntimeBridge) {
             // Another user (or none): nothing of the previous user's picks carries over.
             sourcePrefsOwner = key;
             sourcePrefs = new Map();
+            sourcePrefsText = null;
             sourcePrefsMemoryOnly = !key;
             try { localStorage.removeItem(SOURCE_PREF_KEY); } catch { /* storage unavailable */ }
         }
         if (sourcePrefsMemoryOnly) return sourcePrefs;
         try {
-            const parsed = JSON.parse(localStorage.getItem(key) || '{}');
+            const text = localStorage.getItem(key) || '{}';
+            if (text === sourcePrefsText) return sourcePrefs;
+            sourcePrefsText = text;
+            const parsed = JSON.parse(text);
             if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
                 sourcePrefs = new Map();
                 for (const [key, value] of Object.entries(parsed)) {
@@ -251,7 +257,9 @@ export function createQualityTags(JE: TagRuntimeBridge) {
         }
         if (sourcePrefsMemoryOnly || !sourcePrefsOwner) return;
         try {
-            localStorage.setItem(sourcePrefsOwner, JSON.stringify(Object.fromEntries(prefs)));
+            const text = JSON.stringify(Object.fromEntries(prefs));
+            localStorage.setItem(sourcePrefsOwner, text);
+            sourcePrefsText = text;
         } catch { sourcePrefsMemoryOnly = true; /* the pick lasts until reload */ }
     }
 
@@ -470,14 +478,12 @@ export function createQualityTags(JE: TagRuntimeBridge) {
             key: 'JellyfinEnhanced-qualityTagsCache',
             legacyPrefix: 'qualityOverlayCache',
             hotBucket: 'quality',
-            pruneOnSave: true,
         },
         buildCss() {
             return qualityCss(overlayClass, containerClass, JE.core.tagRenderer.chipBaseCss);
         },
         pipeline: {
             needsFirstEpisode: true,
-            needsParentSeries: false,
             render(ctx: TagCtx, el, item, extras) {
                 if (ctx.shouldIgnore(el)) return;
                 if (ctx.isTagged(el)) return;
@@ -552,7 +558,7 @@ export function createQualityTags(JE: TagRuntimeBridge) {
                 serverQualityCache.set(itemId, { audioLang, srcId, qualities, entry, namingVersion: CACHE_NAMING_VERSION, legacyAudio: legacyFullAudio(), displayModeKey: displayModeKey(), aggregationPolicy: aggregationPolicy(), aggregationCategories: aggregationCategoriesKey() });
                 if (qualities.length > 0) insertOverlay(ctx, el, qualities);
             },
-            onServerCacheRefresh(ctx: TagCtx, updatedIds) {
+            onServerCacheRefresh(_ctx: TagCtx, updatedIds) {
                 if (!updatedIds) { serverQualityCache.clear(); return; }
                 updatedIds.forEach(function(id) { serverQualityCache.delete(id); });
             },

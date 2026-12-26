@@ -44,6 +44,7 @@ export function createRatingView(host: RatingViewHost) {
         const icon = fact.id === 'community' || fact.id === 'critic' ? document.createElement('span') : logo(fact.id, fact.value);
         if (fact.id === 'community') {
             icon.className = 'material-icons rating-star-icon';
+            icon.setAttribute('translate', 'no');
             icon.textContent = 'star';
         }
         if (fact.id === 'critic')

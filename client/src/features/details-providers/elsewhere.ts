@@ -2,58 +2,72 @@
 import { api, bridge } from './host';
 import type { ElsewhereBridge } from './host';
 import type { ElsewhereSettings } from '../../contracts/generated';
+import type { LiveChange, Undo } from '../../core/live';
+import { answerFirst } from '../../core/answer-first';
+import { liveFeature } from '../shared/live-feature';
 import { sessionLease, hashItemId, lookupDetailsItem, visibleDetailPage } from './page';
-import { createAutocompleteInput } from './elsewhere-autocomplete';
+import { onDetailsDrawn, onDetailsRedrawn } from '../shared/details-drawn';
+import { errorBody } from '../shared/seerr-failure';
 import { externalLink, pathSegment, safeHref } from './links';
 import { brandingIcon, resolveBrandingIconUrl } from './elsewhere-branding';
+import { controlButton, createServiceBadge, element, INK, showPanel } from './elsewhere-elements';
+import { createElsewhereForm, isElsewhereDocument, said } from './elsewhere-form';
+import { searchResults } from './elsewhere-search';
 import { field, int, list, str, text } from './wire';
 import {
-    FALLBACK_PROVIDERS, FALLBACK_REGIONS, applyProviderFilters, decodeWatchProviders, groupSeasonsByProviders,
-    isDefaultSeasonOrder, joinRegionNames, mapWithLimit, parseProviderList, parseProviders, parseRegions,
-    readUserElsewhere, regionOf, seasonLabelParts, seerrWatchProviders, streamingErrorMessage
+    FALLBACK_PROVIDERS, FALLBACK_REGIONS, applyProviderFilters, askOnce, decodeWatchProviders, groupSeasonsByProviders,
+    isDefaultSeasonOrder, mapWithLimit, parseProviderList, parseProviders, parseRegions,
+    readUserElsewhere, regionOf, seasonLabel, seerrWatchProviders, streamingErrorText
 } from './elsewhere-domain';
 import type { ProviderFilters, SeasonEntry, StreamingService, WatchProviders } from './elsewhere-domain';
+import { focusWindow, holdFocus } from '../shared/modal-focus';
 
 const JE = bridge<ElsewhereBridge>('Jellyfin Elsewhere');
 const LOG = '🪼 Jellyfin Enhanced: 🎬 Jellyfin Elsewhere:';
 
 interface SeasonContext { kind: 'series' | 'season'; seriesId: string; tmdbId: string; seasonNumber: number | null }
+/** A panel on a page: what it is about, and what it is drawn from. `ofSeason`: it is there only because seasons have providers of their own. */
+interface Panel {
+    readonly tmdbId: string; readonly mediaType: string; readonly itemId: string | null; readonly ofSeason: boolean;
+    data?: WatchProviders | undefined;
+    /** Something is shown already: it stays until what takes its place is complete. Says whether that is for the person and the choices of now. */
+    drawn?: () => boolean;
+    /** The seasons Jellyfin has, asked for once per visit. */
+    seasonNumbers?: Promise<number[]> | undefined;
+}
 interface SeasonView { servicesOverride?: StreamingService[]; link?: string | undefined; groups?: { label: string; services: StreamingService[] }[] }
 
-/** Runs when the server reports TMDB is configured, or else the Seerr integration (whose title detail has the same data). */
-JE.initializeElsewhereScript = function initializeElsewhereScript() {
-    const config = JE.pluginConfig;
-    if (!config.ElsewhereEnabled) {
-        console.log(`${LOG} Feature is disabled in plugin settings.`);
-        return;
-    }
-    const TmdbEnabled = !!config.TmdbEnabled;
-    const DEFAULT_REGION = config.DEFAULT_REGION || 'US';
+const MODAL_ID = 'streaming-settings-modal';
+
+/** What the administrator chose. */
+function readAdmin() {
+    const config = JE.pluginConfig, tmdb = !!config.TmdbEnabled, seerr = !!config.JellyseerrEnabled;
     const filters: ProviderFilters = { defaults: parseProviderList(config.DEFAULT_PROVIDERS), ignore: parseProviderList(config.IGNORE_PROVIDERS) };
-    const BRANDING_TEXT = config.ElsewhereCustomBrandingText || '';
-    const BRANDING_ICON_UPLOADED = !!config.ElsewhereCustomBrandingIconVersion;
-    const BRANDING_IMAGE_URL = resolveBrandingIconUrl(config.ElsewhereCustomBrandingImageUrl, config.ElsewhereCustomBrandingIconVersion);
-    // Without a TMDB key, provider data comes from Seerr's movie/tv detail
-    // (its watchProviders field). Seerr has no per-season providers.
-    const UseSeerrProviders = !TmdbEnabled && !!config.JellyseerrEnabled;
-    const SEASON_PROVIDERS_ADMIN = TmdbEnabled && config.ElsewhereSeasonProviders !== false;
+    return {
+        region: config.DEFAULT_REGION || 'US',
+        filters,
+        brandingText: config.ElsewhereCustomBrandingText || '',
+        brandingIconUploaded: !!config.ElsewhereCustomBrandingIconVersion,
+        brandingImageUrl: resolveBrandingIconUrl(config.ElsewhereCustomBrandingImageUrl, config.ElsewhereCustomBrandingIconVersion),
+        // Without a TMDB key, provider data comes from Seerr's movie/tv detail
+        // (its watchProviders field). Seerr has no per-season providers.
+        askSeerr: !tmdb && seerr,
+        seasonProviders: tmdb && config.ElsewhereSeasonProviders !== false,
+        // The country is the user's Seerr "Streaming Region" instead of their own Elsewhere country or the Default
+        // Region. Until Seerr names one (or when it cannot be read) the saved/default country stays.
+        followSeerrRegion: !!config.ElsewhereUseSeerrRegion && seerr
+    };
+}
 
-    if (!TmdbEnabled && !UseSeerrProviders) {
-        console.log(`${LOG} Neither TMDB nor Seerr is configured, skipping initialization`);
-        return;
-    }
-
-    // Admin option: the country is the user's Seerr "Streaming Region" instead of
-    // their own Elsewhere country or the Default Region. Until Seerr names one
-    // (or when it cannot be read) the saved/default country stays.
-    const FollowSeerrRegion = !!config.ElsewhereUseSeerrRegion && !!config.JellyseerrEnabled;
+function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
+    let admin = readAdmin();
     let seerrRegion: string | null = null;
     let regionRequest = 0;
     /** True once Seerr's streaming region is the one in effect. */
-    const followingSeerrRegion = () => FollowSeerrRegion && seerrRegion !== null;
-    const effectiveRegion = (saved: string) => (FollowSeerrRegion && seerrRegion) || saved;
+    const followingSeerrRegion = () => admin.followSeerrRegion && seerrRegion !== null;
+    const effectiveRegion = (saved: string) => (admin.followSeerrRegion && seerrRegion) || saved;
 
-    let userRegion = DEFAULT_REGION;
+    let userRegion = admin.region;
     let userRegions: string[] = [];
     let userServices: string[] = [];
     let availableRegions: Record<string, string> = {};
@@ -61,36 +75,47 @@ JE.initializeElsewhereScript = function initializeElsewhereScript() {
     let userSeasonProviders = true;
     let settingsGeneration = 0;
     let formRequest = 0;
+    let stopped = false;
+    /** Choices that are on their way to the server, over the ones it has. */
+    const unsaved = new Set<Partial<ElsewhereSettings>>();
+    /** Choices it did not take: the form starts with them the next time. */
+    let refused: Partial<ElsewhereSettings> = {};
+    let saves = 0;
     const filterServices = (services: StreamingService[] | undefined) =>
-        applyProviderFilters(services, filters, error => console.error(`${LOG} Invalid regex in IGNORE_PROVIDERS.`, error));
-    const regionName = (code: string) => (Object.prototype.hasOwnProperty.call(availableRegions, code) ? availableRegions[code] : undefined) || code;
+        applyProviderFilters(services, admin.filters);
+    /** The country's name: from the list, or as the browser has it in English until that is here. */
+    const regionName = (code: string): string => {
+        const listed = [availableRegions, FALLBACK_REGIONS].find(names => Object.prototype.hasOwnProperty.call(names, code))?.[code];
+        if (listed) return listed;
+        try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) || code; } catch { return code; } // an old TV has none
+    };
 
     console.log('🪼 Jellyfin Enhanced: 🎬 Jellyfin Elsewhere starting...');
 
+    const catalog = (file: string) => fetch(JE.cdn.url('elsewhere-res', file))
+        .then(response => response.ok ? response.text() : Promise.reject(new Error(`HTTP ${response.status}`)));
     function loadRegionsAndProviders(): void {
-        fetch(JE.cdn.url('elsewhere-res', 'regions.txt'))
-            .then(response => response.ok ? response.text() : Promise.reject(new Error(`HTTP ${response.status}`)))
-            .then(body => { availableRegions = { ...availableRegions, ...parseRegions(body) }; })
-            .catch(() => { availableRegions = { ...FALLBACK_REGIONS }; });
-        fetch(JE.cdn.url('elsewhere-res', 'providers.txt'))
-            .then(response => response.ok ? response.text() : Promise.reject(new Error(`HTTP ${response.status}`)))
-            .then(body => { availableProviders = parseProviders(body); })
+        const takeNames = (names: Record<string, string>) => {
+            const before = regionName(userRegion);
+            availableRegions = names;
+            if (stopped || regionName(userRegion) === before) return;
+            // What is still on its way takes the name from here.
+            document.querySelectorAll<HTMLElement>('.streaming-lookup-container').forEach(container => {
+                const about = panels.get(container);
+                if (about?.drawn) void fillPanel(container, about);
+            });
+        };
+        catalog('providers.txt').then(body => { availableProviders = parseProviders(body); })
             .catch(() => { availableProviders = [...FALLBACK_PROVIDERS]; });
+        catalog('regions.txt').then(body => { takeNames(parseRegions(body)); }).catch(() => { takeNames({ ...FALLBACK_REGIONS }); });
     }
 
-    function createMaterialIcon(iconName: string, size = '18px'): HTMLSpanElement {
-        const icon = document.createElement('span');
-        icon.className = 'material-icons';
-        icon.textContent = iconName;
-        icon.style.fontSize = size;
-        icon.style.lineHeight = '1';
-        return icon;
-    }
-
-    const MODAL_ID = 'streaming-settings-modal';
+    let releaseFocus: (() => void) | null = null;
     function closeSettingsForm(): void {
         const modal = document.getElementById(MODAL_ID);
         if (modal instanceof HTMLElement) { modal.style.display = 'none'; modal.replaceChildren(); }
+        releaseFocus?.();
+        releaseFocus = null;
     }
     function settingsModal(): HTMLDivElement {
         const existing = document.getElementById(MODAL_ID);
@@ -111,329 +136,208 @@ JE.initializeElsewhereScript = function initializeElsewhereScript() {
             `;
         // Close on backdrop click
         modal.onclick = event => {
-            if (event.target === modal) modal.style.display = 'none';
+            if (event.target === modal) closeSettingsForm();
         };
         document.body.appendChild(modal);
         return modal;
     }
 
-    function element<K extends keyof HTMLElementTagNameMap>(tag: K, cssText: string, textContent?: string): HTMLElementTagNameMap[K] {
-        const node = document.createElement(tag);
-        node.style.cssText = cssText;
-        if (textContent !== undefined) node.textContent = textContent;
-        return node;
+    /** The settings as the server has them now. */
+    async function readStored(): Promise<object> {
+        const client = api(), user = client.getCurrentUserId();
+        if (!user) throw new Error('Nobody is signed in');
+        const answer: unknown = await client.ajax({ type: 'GET', url: client.getUrl(`/JellyfinEnhanced/user-settings/${user}/elsewhere.json?_=${Date.now()}`), dataType: 'json' });
+        if (!isElsewhereDocument(answer)) throw new Error('Invalid Elsewhere settings document');
+        return answer;
     }
-
+    const savedRegion = () => text(field(JE.userConfig.elsewhere, 'Region')) ?? '';
+    /** What the server has stored: the page follows where it is something else. */
+    function adopt(document: object | null | undefined): void {
+        const before = savedRegion();
+        JE.userConfig.elsewhere = document as Partial<ElsewhereSettings> | null;
+        followChoices();
+        if (savedRegion() !== before) window.dispatchEvent(new CustomEvent('je:elsewhere-region-changed'));
+    }
     /**
-     * (Re)renders the settings form from the current user's settings. Built
-     * on every open, so it shows the signed-in user's choices after an SPA
-     * account switch and regions loaded after start-up.
+     * Saves over what the server has, never over what was only known here: a page that could not read somebody's settings has
+     * stand-ins for them. The panels show the choices from the press on.
      */
-    function renderSettingsContent(modal: HTMLDivElement, source: object): void {
+    function save(changes: Partial<ElsewhereSettings>, read: Promise<object>, readAfter: number): void {
         const sameSession = sessionLease(JE.session);
-        const generation = settingsGeneration;
-        const current = () => sameSession() && generation === settingsGeneration;
-        let saving = false;
-        const content = element('div', `
-                background: #181818;
-                padding: 20px;
-                border-radius: 8px;
-                max-width: 500px;
-                width: 90%;
-                max-height: 80vh;
-                overflow-y: auto;
-                color: #fff;
-                border: 1px solid #333;
-                box-shadow: 0 8px 32px rgba(0,0,0,0.5);
-            `);
-        content.appendChild(element('h3', 'margin-top: 0; margin-bottom: 16px; color: #fff; font-size: 18px; font-weight: bolder;', JE.t('elsewhere_settings_title')));
-
-        const countryBlock = element('div', 'margin-bottom: 16px;');
-        const countryHeader = element('div', 'display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;');
-        countryHeader.appendChild(element('label', 'font-weight: 600; color: #ccc;', JE.t('elsewhere_settings_country')));
-        const resetRegionBtn = element('button', 'display: flex; align-items: center; justify-content: center; background: transparent; border: none; color: #999; cursor: pointer; padding: 2px; border-radius: 4px;');
-        resetRegionBtn.type = 'button';
-        resetRegionBtn.id = 'reset-region-btn';
-        resetRegionBtn.title = 'Reset to plugin default';
-        resetRegionBtn.appendChild(createMaterialIcon('restart_alt', '16px'));
-        countryHeader.appendChild(resetRegionBtn);
-        countryBlock.appendChild(countryHeader);
-        // Following Seerr: the picker is locked and says where the country comes from.
-        const following = followingSeerrRegion();
-        const seerrNote = element('div', 'display: none; margin-bottom: 6px; font-size: 12px; color: #999;');
-        seerrNote.id = 'seerr-region-note';
-        if (following && seerrRegion) {
-            seerrNote.textContent = JE.t('elsewhere_settings_seerr_region', { region: regionName(seerrRegion) });
-            seerrNote.style.display = '';
-        }
-        countryBlock.appendChild(seerrNote);
-        const regionSelect = element('select', 'width: 100%; padding: 12px; border: 1px solid #444; border-radius: 6px; background: #2a2a2a; color: #fff; font-size: 14px;');
-        regionSelect.id = 'region-select';
-        for (const [code, name] of Object.entries(availableRegions)) {
-            const option = document.createElement('option');
-            option.value = code;
-            option.textContent = name;
-            if (code === userRegion) option.selected = true;
-            regionSelect.appendChild(option);
-        }
-        // A CDN catalog is optional. Keep the actual stored selection, plus the
-        // admin default needed by Reset, even if that catalog is late/incomplete.
-        for (const code of new Set([userRegion, DEFAULT_REGION])) {
-            if (Array.from(regionSelect.options).some(option => option.value === code)) continue;
-            const option = document.createElement('option');
-            option.value = code;
-            option.textContent = code;
-            regionSelect.appendChild(option);
-        }
-        regionSelect.value = userRegion;
-        regionSelect.disabled = following;
-        countryBlock.appendChild(regionSelect);
-        content.appendChild(countryBlock);
-
-        const regionsBlock = element('div', 'margin-bottom: 16px;');
-        regionsBlock.appendChild(element('label', 'display: block; margin-bottom: 5px; font-weight: 600; color: #ccc;', JE.t('elsewhere_settings_other_countries')));
-        const regionsContainer = document.createElement('div');
-        regionsContainer.id = 'regions-autocomplete';
-        regionsBlock.appendChild(regionsContainer);
-        // "Other Countries" does not apply while Seerr's region is in effect.
-        if (following) regionsBlock.style.display = 'none';
-        content.appendChild(regionsBlock);
-
-        const servicesBlock = element('div', 'margin-bottom: 16px;');
-        servicesBlock.appendChild(element('label', 'display: block; margin-bottom: 6px; font-weight: 600; color: #ccc;', JE.t('elsewhere_settings_providers')));
-        const servicesContainer = document.createElement('div');
-        servicesContainer.id = 'services-autocomplete';
-        servicesBlock.appendChild(servicesContainer);
-        content.appendChild(servicesBlock);
-
-        let seasonCheckbox: HTMLInputElement | null = null;
-        if (SEASON_PROVIDERS_ADMIN) {
-            const seasonLabel = element('label', 'display: flex; align-items: center; gap: 8px; margin-bottom: 16px; color: #ccc; cursor: pointer;');
-            seasonCheckbox = element('input', 'width: 16px; height: 16px; cursor: pointer;');
-            seasonCheckbox.type = 'checkbox';
-            seasonCheckbox.id = 'season-providers-checkbox';
-            seasonCheckbox.checked = userSeasonProviders;
-            seasonLabel.append(seasonCheckbox, element('span', '', JE.t('elsewhere_settings_season_providers')));
-            content.appendChild(seasonLabel);
-        }
-
-        const buttons = element('div', 'display: flex; gap: 12px; justify-content: flex-end;');
-        const cancel = element('button', 'padding: 10px 18px; border: 1px solid #444; background: #2a2a2a; color: #fff; border-radius: 6px; cursor: pointer; font-size: 14px;', JE.t('elsewhere_settings_cancel'));
-        cancel.id = 'cancel-settings';
-        const save = element('button', 'padding: 10px 18px; border: none; background: #0078d4; color: white; border-radius: 6px; cursor: pointer; font-size: 14px;', JE.t('elsewhere_settings_save'));
-        save.id = 'save-settings';
-        buttons.append(cancel, save);
-        content.appendChild(buttons);
-
-        // Reset the region dropdown to the admin-configured default
-        resetRegionBtn.onmouseenter = () => { resetRegionBtn.style.color = '#fff'; };
-        resetRegionBtn.onmouseleave = () => { resetRegionBtn.style.color = '#999'; };
-        resetRegionBtn.onclick = () => { regionSelect.value = DEFAULT_REGION; };
-
-        const regionOptions = Object.entries(availableRegions).map(([code, name]) => `${name} (${code})`);
-        regionsContainer.appendChild(createAutocompleteInput(
-            JE.helpers, JE.t('elsewhere_settings_add_countries_placeholder'), regionOptions, userRegions.map(code => `${regionName(code)} (${code})`)));
-        servicesContainer.appendChild(createAutocompleteInput(
-            JE.helpers, JE.t('elsewhere_settings_add_providers_placeholder'), availableProviders, userServices.slice()));
-
-        cancel.onclick = () => { modal.style.display = 'none'; };
-        save.onclick = async () => {
-            if (saving || !current() || !modal.isConnected || modal.style.display === 'none') return;
-            saving = true;
-            save.disabled = true;
-            const region = regionSelect.value;
-            const selectedRegions: string[] = [];
-            regionsContainer.querySelectorAll<HTMLElement>('.selected-tag').forEach(tag => {
-                const match = (tag.dataset.value ?? '').match(/\(([A-Z]{2})\)$/);
-                if (match?.[1]) selectedRegions.push(match[1]);
-            });
-            const selectedServices: string[] = [];
-            servicesContainer.querySelectorAll<HTMLElement>('.selected-tag').forEach(tag => {
-                selectedServices.push((tag.dataset.value ?? '').trim());
-            });
-            const seasonProviders = seasonCheckbox?.checked ?? userSeasonProviders;
-            const elsewhereSettings: ElsewhereSettings = {
-                // The user's own pick stays saved while Seerr's region is shown.
-                ...source, Region: following ? text(field(source, 'Region')) ?? '' : region, Regions: selectedRegions, Services: selectedServices, SeasonProviders: seasonProviders
-            };
-            const regionChanged = (text(field(JE.userConfig.elsewhere, 'Region')) ?? '') !== (elsewhereSettings.Region ?? '');
-            try {
-                await JE.saveUserSettings('elsewhere.json', elsewhereSettings, { throwOnError: true, isCurrent: current });
-                if (!current()) return;
-                JE.userConfig.elsewhere = elsewhereSettings;
-                loadSettings();
-                if (regionChanged) window.dispatchEvent(new CustomEvent('je:elsewhere-region-changed'));
-            } catch (_) {
-                if (current() && modal.isConnected) {
-                    let error = content.querySelector('.je-elsewhere-save-error');
-                    if (!error) { error = document.createElement('p'); error.className = 'je-elsewhere-save-error'; error.setAttribute('role', 'alert'); buttons.before(error); }
-                    error.textContent = settingsText('elsewhere_settings_save_failed', 'Could not save your choices. Try again.');
-                }
-            } finally { saving = false; if (current()) save.disabled = false; }
-        };
-        modal.replaceChildren(content);
+        answerFirst(JE).press<ElsewhereSettings>({
+            key: 'elsewhere',
+            show() {
+                refused = {};
+                unsaved.add(changes);
+                followChoices();
+                return () => { unsaved.delete(changes); followChoices(); };
+            },
+            async send() {
+                const stored = readAfter === saves ? await read.catch(readStored) : await readStored();
+                if (!sameSession()) throw new Error('Another user has signed in');
+                const { regions, services, seasonProviders } = readUserElsewhere(stored, admin.region);
+                const document: ElsewhereSettings = {
+                    ...stored, Region: text(field(stored, 'Region')) ?? '', Regions: regions, Services: services, SeasonProviders: seasonProviders, ...changes
+                };
+                await JE.saveUserSettings('elsewhere.json', document, { throwOnError: true, isCurrent: sameSession });
+                return document;
+            },
+            done(document) { saves++; refused = {}; unsaved.delete(changes); adopt(document); },
+            failed() {
+                // Chosen again since, in a form that began with these: that is sent next.
+                if (unsaved.size) return null;
+                refused = changes;
+                return said(JE.t, 'elsewhere_settings_save_failed', 'Could not save your choices. Try again.');
+            }
+        });
     }
-    function validPreferenceDocument(value: unknown): value is object {
-        if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-        const region = field(value, 'Region');
-        const regions = field(value, 'Regions');
-        const services = field(value, 'Services');
-        const season = field(value, 'SeasonProviders');
-        return (region == null || typeof region === 'string')
-            && (regions == null || (Array.isArray(regions) && regions.every(x => typeof x === 'string')))
-            && (services == null || (Array.isArray(services) && services.every(x => typeof x === 'string')))
-            && (season == null || typeof season === 'boolean');
-    }
-    function settingsText(key: string, fallback: string): string {
-        const text = JE.t(key);
-        return text && text !== key ? text : fallback;
-    }
+    /** Opens with what is known here, and asks what the server has: that is what is saved over. */
     function openSettings(): void {
         const modal = settingsModal();
         const request = ++formRequest;
         const sameSession = sessionLease(JE.session);
         const current = () => request === formRequest && sameSession() && modal.isConnected && modal.style.display !== 'none';
-        modal.replaceChildren(element('p', 'color: #fff;', settingsText('elsewhere_settings_loading', 'Loading your settings…')));
         modal.style.display = 'flex';
-        const client = api();
-        const user = client.getCurrentUserId();
-        // A bootstrap fallback cannot prove the user's preferences were read.
-        // A form always requires its own acknowledged, identity-bound document.
-        void Promise.resolve().then(() => {
-            if (!current() || !user) throw new Error('Settings opening cancelled');
-            return client.ajax({ type: 'GET', url: client.getUrl(`/JellyfinEnhanced/user-settings/${user}/elsewhere.json?_=${Date.now()}`), dataType: 'json' });
-        }).then(response => {
+        modal.setAttribute('aria-label', JE.t('elsewhere_settings_title'));
+        // (Choices that are saved draw the panel with its button anew.)
+        releaseFocus ??= holdFocus(JE, modal, closeSettingsForm, () => document.querySelector('#itemDetailPage:not(.hide) .elsewhere-settings-button'));
+        const read = readStored(), readAfter = saves;
+        let form: ReturnType<typeof createElsewhereForm> | null = null;
+        const show = (stored: object) => {
+            form = createElsewhereForm(JE, {
+                document: stored, unsaved: Object.assign({}, refused, ...unsaved), adminRegion: admin.region, seerrRegion: followingSeerrRegion() ? seerrRegion : null,
+                regions: availableRegions, providers: availableProviders, regionName, seasons: admin.seasonProviders,
+                save(changes) {
+                    if (!current()) return;
+                    closeSettingsForm();
+                    save(changes, read, readAfter);
+                },
+                cancel() { refused = {}; closeSettingsForm(); }
+            });
+            modal.replaceChildren(form.content);
+            focusWindow(JE, modal);
+        };
+        const known = JE.userConfig.elsewhere;
+        if (isElsewhereDocument(known) && Object.keys(known).length) show(known);
+        else modal.replaceChildren(element('p', 'color: #fff;', said(JE.t, 'elsewhere_settings_loading', 'Loading your settings…')));
+        read.then(stored => {
             if (!current()) return;
-            if (!validPreferenceDocument(response)) throw new Error('Invalid Elsewhere settings document');
-            const settings = readUserElsewhere(response, DEFAULT_REGION);
-            userRegion = effectiveRegion(settings.region);
-            userRegions = settings.regions;
-            userServices = settings.services;
-            userSeasonProviders = settings.seasonProviders;
-            invalidateProviderPanels();
-            renderSettingsContent(modal, response);
-            addStreamingLookup();
+            // What was read before a save here had ended may not know of it.
+            const now = readAfter === saves ? stored : JE.userConfig.elsewhere ?? stored;
+            adopt(now);
+            if (form) form.stored(now);
+            else show(now);
         }).catch(() => {
-            if (!current()) return;
-            const message = element('div', 'padding: 24px; background: #181818; color: #fff;', settingsText('elsewhere_settings_load_failed', 'Your settings could not be loaded. No changes were saved.'));
-            const retry = element('button', '', settingsText('elsewhere_settings_retry', 'Retry'));
+            // Save asks again, and says so when there is no answer then either.
+            if (!current() || form) return;
+            const message = element('div', 'padding: 24px; background: #181818; color: #fff;', said(JE.t, 'elsewhere_settings_load_failed', 'Your settings could not be loaded. No changes were saved.'));
+            const retry = element('button', '', said(JE.t, 'elsewhere_settings_retry', 'Retry'));
             retry.type = 'button'; retry.onclick = openSettings;
             const cancel = element('button', '', JE.t('elsewhere_settings_cancel'));
-            cancel.type = 'button'; cancel.onclick = () => { modal.style.display = 'none'; formRequest++; };
+            cancel.type = 'button'; cancel.onclick = () => { closeSettingsForm(); formRequest++; };
             message.append(retry, cancel); modal.replaceChildren(message);
+            focusWindow(JE, modal);
         });
     }
 
-    function invalidateProviderPanels(): void {
+    /** What is on its way is not shown any more; with `known`, what was answered before is asked again. */
+    function forgetAnswers(known: boolean): void {
         settingsGeneration++;
-        document.querySelectorAll('.streaming-lookup-container').forEach(panel => panel.remove());
+        seasonFallbackInFlight.clear();
+        if (!known) return;
         seasonProvidersCache.clear();
         tmdbSeasonNumbersCache.clear();
-        seasonFallbackInFlight.clear();
     }
-    function loadSettings(rebuild = true): void {
-        const settings = readUserElsewhere(JE.userConfig.elsewhere, DEFAULT_REGION);
+    function invalidateProviderPanels(): void {
+        forgetAnswers(true);
+        document.querySelectorAll('.streaming-lookup-container').forEach(panel => panel.remove());
+    }
+    const panels = new WeakMap<Element, Panel>();
+    /**
+     * The panels as they are now by the settings. What they say stays until the new answer is there; a hidden page gets its
+     * panel when it is shown. `asked`: the answers can be others by now, not only what is chosen from them.
+     */
+    function refillPanels(asked = false): void {
+        forgetAnswers(asked);
+        const page = visibleDetailPage(), itemId = hashItemId();
+        document.querySelectorAll<HTMLElement>('.streaming-lookup-container').forEach(container => {
+            const about = panels.get(container);
+            if (!about || !page?.contains(container) || about.itemId !== itemId || (about.ofSeason && !(admin.seasonProviders && userSeasonProviders))) { container.remove(); return; }
+            if (asked) about.data = about.seasonNumbers = undefined;
+            void fillPanel(container, about);
+        });
+        addStreamingLookup();
+    }
+    const choices = () => readUserElsewhere(Object.assign({}, JE.userConfig.elsewhere, ...unsaved), admin.region);
+    const inEffect = () => JSON.stringify([userRegion, userRegions, userServices, userSeasonProviders]);
+    function readSettings(): void {
+        const settings = choices();
         userRegion = effectiveRegion(settings.region);
         userRegions = settings.regions;
         userServices = settings.services;
         userSeasonProviders = settings.seasonProviders;
-        if (!rebuild) return;
+    }
+    /** Draws the panels anew where the choices are others now. */
+    function followChoices(): void {
+        const before = inEffect();
+        readSettings();
+        if (inEffect() !== before) refillPanels();
+    }
+    function loadSettings(): void {
+        readSettings();
         formRequest++;
         closeSettingsForm();
-        invalidateProviderPanels();
-        if (rebuild) addStreamingLookup();
+        refillPanels();
     }
-    /** Reads the user's Seerr streaming region; the panels are rebuilt only when the country changes. */
+    /** Reads the user's Seerr streaming region; the panels change only when the country does. */
     function refreshSeerrRegion(): void {
-        if (!FollowSeerrRegion) return;
+        if (!admin.followSeerrRegion) return;
         const request = ++regionRequest;
         const sameSession = sessionLease(JE.session);
-        JE.core.api.fetch(api().getUrl('/JellyfinEnhanced/jellyseerr/streaming-region'))
+        JE.core.api.fetch(api().getUrl('/JellyfinEnhanced/jellyseerr/streaming-region'), { givesWay: true })
             .then(data => str(field(data, 'region')) ?? null, () => null)
             .then(region => {
                 if (request !== regionRequest || !sameSession()) return;
                 seerrRegion = region !== null && /^[A-Z]{2}$/.test(region) ? region : null;
-                if (effectiveRegion(readUserElsewhere(JE.userConfig.elsewhere, DEFAULT_REGION).region) !== userRegion) loadSettings();
+                if (effectiveRegion(choices().region) !== userRegion) loadSettings();
             });
     }
-    document.addEventListener('je:user-data-loaded', () => {
+    const userLoaded = () => {
         loadSettings();
         refreshSeerrRegion();
-    });
-    JE.session?.onUserChange('elsewhere', () => {
+    };
+    document.addEventListener('je:user-data-loaded', userLoaded);
+    undo(() => { document.removeEventListener('je:user-data-loaded', userLoaded); });
+    undo(JE.session?.onUserChange('elsewhere', () => {
         seerrRegion = null;
         regionRequest++;
-        userRegion = DEFAULT_REGION;
+        unsaved.clear();
+        refused = {};
+        userRegion = admin.region;
         userRegions = [];
         userServices = [];
         userSeasonProviders = true;
         formRequest++;
         closeSettingsForm();
         invalidateProviderPanels();
-    });
-
-    function createServiceBadge(service: StreamingService): HTMLDivElement {
-        const badge = element('div', `
-                display: inline-flex;
-                align-items: center;
-                padding: 6px 10px;
-                margin: 3px 5px 3px 0;
-                border-radius: 8px;
-                font-size: 13px;
-                font-weight: 500;
-                color: #fff;
-                white-space: nowrap;
-                transition: all 500ms ease;
-                background: rgba(255, 255, 255, 0.1);
-                border: 1px solid rgba(255, 255, 255, 0.2);
-                backdrop-filter: blur(10px);
-            `);
-        const logo = document.createElement('img');
-        logo.src = `https://image.tmdb.org/t/p/w92${service.logo_path}`;
-        logo.alt = service.provider_name;
-        logo.style.cssText = `
-                width: 20px;
-                height: 20px;
-                margin-right: 8px;
-                object-fit: contain;
-                border-radius: 4px;
-            `;
-        logo.onerror = () => { logo.style.display = 'none'; };
-        badge.appendChild(logo);
-        const label = document.createElement('span');
-        label.textContent = service.provider_name;
-        badge.appendChild(label);
-        badge.onmouseenter = () => {
-            badge.style.transform = 'translateY(-2px)';
-            badge.style.background = 'rgba(255, 255, 255, 0.2)';
-            badge.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.3)';
-        };
-        badge.onmouseleave = () => {
-            badge.style.transform = 'translateY(0)';
-            badge.style.background = 'rgba(255, 255, 255, 0.1)';
-            badge.style.boxShadow = 'none';
-        };
-        return badge;
-    }
+    }));
 
     // Kept in the core response cache (30 minutes, dropped on a user switch;
     // the same key the Seerr TMDB helper uses): a revisit costs no request.
-    function fetchStreamingData(tmdbId: string, mediaType: string, callback: (error: string | null, data: WatchProviders | null) => void): void {
-        const sameSession = sessionLease(JE.session);
-        const generation = settingsGeneration;
-        const current = () => sameSession() && generation === settingsGeneration;
-        if (UseSeerrProviders) {
+    /** Neither an error nor data: this user has none to get. */
+    function askStreamingData(tmdbId: string, mediaType: string): Promise<[error: string | null, data: WatchProviders | null]> {
+        if (admin.askSeerr) {
             const seerrUrl = api().getUrl(`/JellyfinEnhanced/jellyseerr/${mediaType}/${pathSegment(tmdbId)}`);
-            JE.core.api.fetch(seerrUrl, { cacheKey: `seerr-providers:${mediaType}:${tmdbId}` })
-                .then(detail => { if (current()) callback(null, seerrWatchProviders(detail)); })
-                .catch((error: unknown) => { if (current()) callback(str(field(error, 'message')) || 'Could not load streaming info from Seerr.', null); });
-            return;
+            return JE.core.api.fetch(seerrUrl, { cacheKey: `jellyseerr:/${mediaType}/${tmdbId}` }).then(detail => [null, seerrWatchProviders(detail)], (error: unknown) => {
+                const { code, message } = errorBody(error);
+                // Without a Seerr account of their own there is nothing Seerr could tell this user, now or on a retry.
+                const noAccount = code === 'unlinked' || code === 'blocked';
+                return [noAccount ? null : message ?? JE.t('elsewhere_error_seerr'), null];
+            });
         }
         const path = `/${mediaType}/${pathSegment(tmdbId)}/watch/providers`;
-        const url = api().getUrl(`/JellyfinEnhanced/tmdb${path}`);
-        JE.core.api.fetch(url, { cacheKey: `tmdb:${path}` })
-            .then(data => { if (current()) callback(null, decodeWatchProviders(data)); })
-            .catch((error: unknown) => { if (current()) callback(streamingErrorMessage(error), null); });
+        return JE.core.api.fetch(api().getUrl(`/JellyfinEnhanced/tmdb${path}`), { cacheKey: `tmdb:${path}` })
+            .then(data => [null, decodeWatchProviders(data)], (error: unknown) => [streamingErrorText(error, key => JE.t(key), JE.helpers?.isAdmin?.() === true), null]);
     }
 
     // Per-season providers. Only for the default (aired) season order: TMDB's
@@ -443,34 +347,14 @@ JE.initializeElsewhereScript = function initializeElsewhereScript() {
     const tmdbSeasonNumbersCache = new Map<string, Promise<Set<number> | null>>();
 
     function fetchSeasonProviders(tmdbId: string, seasonNumber: number): Promise<WatchProviders | null> {
-        const key = `${tmdbId}:${seasonNumber}`;
-        let pending = seasonProvidersCache.get(key);
-        if (!pending) {
-            const url = api().getUrl(`/JellyfinEnhanced/tmdb/tv/${pathSegment(tmdbId)}/season/${seasonNumber}/watch/providers`);
-            pending = JE.core.api.fetch(url).then(decodeWatchProviders).catch(() => {
-                seasonProvidersCache.delete(key);
-                return null;
-            });
-            seasonProvidersCache.set(key, pending);
-        }
-        return pending;
+        return askOnce(seasonProvidersCache, `${tmdbId}:${seasonNumber}`, () =>
+            JE.core.api.fetch(api().getUrl(`/JellyfinEnhanced/tmdb/tv/${pathSegment(tmdbId)}/season/${seasonNumber}/watch/providers`)).then(decodeWatchProviders));
     }
     function fetchTmdbSeasonNumbers(tmdbId: string): Promise<Set<number> | null> {
-        let pending = tmdbSeasonNumbersCache.get(tmdbId);
-        if (!pending) {
-            const url = api().getUrl(`/JellyfinEnhanced/tmdb/tv/${pathSegment(tmdbId)}`);
-            pending = JE.core.api.fetch(url)
-                .then(data => {
-                    const seasons = field(data, 'seasons');
-                    return Array.isArray(seasons) ? new Set(seasons.map(season => int(field(season, 'season_number'))).filter((n): n is number => n !== undefined)) : null;
-                })
-                .catch(() => {
-                    tmdbSeasonNumbersCache.delete(tmdbId);
-                    return null;
-                });
-            tmdbSeasonNumbersCache.set(tmdbId, pending);
-        }
-        return pending;
+        return askOnce(tmdbSeasonNumbersCache, tmdbId, async () => {
+            const seasons = field(await JE.core.api.fetch(api().getUrl(`/JellyfinEnhanced/tmdb/tv/${pathSegment(tmdbId)}`)), 'seasons');
+            return Array.isArray(seasons) ? new Set(seasons.map(season => int(field(season, 'season_number'))).filter((n): n is number => n !== undefined)) : null;
+        });
     }
     async function fetchJellyfinSeasonNumbers(seriesId: string): Promise<number[]> {
         const client = api();
@@ -482,12 +366,15 @@ JE.initializeElsewhereScript = function initializeElsewhereScript() {
             .sort((a, b) => a - b);
     }
 
-    async function resolveSeasonContext(expectedTmdbId?: string): Promise<SeasonContext | null> {
-        if (!SEASON_PROVIDERS_ADMIN || !userSeasonProviders) return null;
-        const itemId = hashItemId();
-        if (!itemId) return null;
+    /** The item last seen to be no season. It stays none, so an open page that changes does not ask Jellyfin for it again. */
+    let noSeason: string | null = null;
+    /** `itemId` is the item the panel was mounted for: by the time its answer arrives, the address can name the show or another season. */
+    async function resolveSeasonContext(itemId: string | null, expectedTmdbId?: string): Promise<SeasonContext | null> {
+        if (!admin.seasonProviders || !userSeasonProviders || !itemId) return null;
+        const sameSession = sessionLease(JE.session);
         const item = await lookupDetailsItem(JE.helpers, itemId, false);
-        if (!item) return null;
+        if (!item || !sameSession()) return null;
+        if (item.Type !== 'Season') noSeason = itemId;
         let series;
         let seasonNumber: number | null = null;
         if (item.Type === 'Series') {
@@ -504,75 +391,35 @@ JE.initializeElsewhereScript = function initializeElsewhereScript() {
         return { kind: seasonNumber === null ? 'series' : 'season', seriesId: series.Id, tmdbId, seasonNumber };
     }
 
-    function formatSeasonLabel(seasonNumbers: number[]): string {
-        const parts = seasonLabelParts(seasonNumbers);
-        if (parts.single !== null) return JE.t('elsewhere_season_label', { number: parts.single });
-        if (parts.specialsOnly) return JE.t('jellyseerr_season_specials');
-        const ranges = [...parts.ranges];
-        if (parts.hasSpecials) ranges.push(JE.t('jellyseerr_season_specials'));
-        return JE.t('elsewhere_seasons_label', { range: ranges.join(', ') });
+    /** TMDB's and Jellyfin's lists of the seasons, which do not wait for each other or for what is known about the show. */
+    function listSeasons(ctx: SeasonContext, about: Panel): Promise<[Set<number> | null, number[]]> {
+        const here = ctx.kind === 'season' && ctx.seasonNumber !== null ? [ctx.seasonNumber] : about.seasonNumbers ??= fetchJellyfinSeasonNumbers(ctx.seriesId).catch((error: unknown) => {
+            about.seasonNumbers = undefined;
+            throw error;
+        });
+        return Promise.all([fetchTmdbSeasonNumbers(ctx.tmdbId), here]);
     }
-
-    async function buildSeasonView(ctx: SeasonContext, seriesData: WatchProviders): Promise<SeasonView | null> {
+    /** Asks about nothing more once `current` says no: another user has signed in, or the settings have changed. */
+    async function buildSeasonView(ctx: SeasonContext, lists: ReturnType<typeof listSeasons>, seriesData: WatchProviders, current: () => boolean): Promise<SeasonView | null> {
         const seriesServices = filterServices(regionOf(seriesData, userRegion)?.flatrate);
-        const tmdbSeasons = await fetchTmdbSeasonNumbers(ctx.tmdbId);
-        const seasonNumbers = ctx.kind === 'season' && ctx.seasonNumber !== null
-            ? [ctx.seasonNumber]
-            : await fetchJellyfinSeasonNumbers(ctx.seriesId);
+        const [tmdbSeasons, seasonNumbers] = await lists;
+        if (!current()) return null;
         if (seasonNumbers.length === 0) return null;
 
         const entries = await mapWithLimit(seasonNumbers, SEASON_FETCH_CONCURRENCY, async (number): Promise<SeasonEntry | null> => {
-            const knownToTmdb = !tmdbSeasons || tmdbSeasons.has(number);
-            const data = knownToTmdb ? await fetchSeasonProviders(ctx.tmdbId, number) : null;
-            const own = filterServices(regionOf(data, userRegion)?.flatrate);
-            if (own.length > 0) return { number, services: own, link: regionOf(data, userRegion)?.link };
-            if (number === 0) return null;
-            return { number, services: seriesServices, link: undefined };
+            if (!current()) return null;
+            const data = !tmdbSeasons || tmdbSeasons.has(number) ? await fetchSeasonProviders(ctx.tmdbId, number) : null;
+            const own = regionOf(data, userRegion);
+            // What the season is on counts, also when the filters leave none of it: the series can be on more than this season is.
+            if (own?.flatrate?.length) return { number, services: filterServices(own.flatrate), link: own.link };
+            return number === 0 ? null : { number, services: seriesServices, link: undefined };
         });
-        const seasons = entries.filter((entry): entry is SeasonEntry => !!entry);
+        const seasons = entries.filter((entry): entry is SeasonEntry => !!entry && (entry.number !== 0 || entry.services.length > 0 || ctx.kind === 'season'));
         const [first] = seasons;
         if (!first) return null;
         if (ctx.kind === 'season') return { servicesOverride: first.services, link: first.link };
         const groups = groupSeasonsByProviders(seasons);
-        return groups ? { groups: groups.map(group => ({ label: formatSeasonLabel(group.numbers), services: group.services })) } : null;
-    }
-
-    function controlButton(className: string, icon: string, extraCss: string): HTMLButtonElement {
-        const button = document.createElement('button');
-        button.className = className;
-        button.appendChild(createMaterialIcon(icon, '16px'));
-        button.style.cssText = extraCss;
-        button.onmouseenter = () => { button.style.background = 'rgba(255, 255, 255, 0.2)'; };
-        button.onmouseleave = () => { button.style.background = 'rgba(255, 255, 255, 0.1)'; };
-        return button;
-    }
-    function closeButton(target: HTMLElement): HTMLButtonElement {
-        const button = document.createElement('button');
-        button.appendChild(createMaterialIcon('close', '16px'));
-        button.style.cssText = `
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                background: rgba(255, 255, 255, 0.1);
-                color: #fff;
-                border: 1px solid rgba(255, 255, 255, 0.2);
-                padding: 6px;
-                border-radius: 4px;
-                cursor: pointer;
-                transition: all 500ms ease;
-                width: 28px;
-                height: 28px;
-            `;
-        button.onmouseenter = () => {
-            button.style.background = 'rgba(255, 0, 0, 0.2)';
-            button.style.borderColor = 'rgba(255, 0, 0, 0.3)';
-        };
-        button.onmouseleave = () => {
-            button.style.background = 'rgba(255, 255, 255, 0.1)';
-            button.style.borderColor = 'rgba(255, 255, 255, 0.2)';
-        };
-        button.onclick = () => target.remove();
-        return button;
+        return groups ? { groups: groups.map(group => ({ label: seasonLabel(group.numbers, JE.t), services: group.services })) } : { servicesOverride: first.services };
     }
 
     // The default region's results (auto-loaded). userRegion is the effective
@@ -601,18 +448,18 @@ JE.initializeElsewhereScript = function initializeElsewhereScript() {
         const seasonGroups = seasonView.groups || null;
         const linkUrl = seasonView.link || regionData?.link || '';
         const hasFilteredServices = !!seasonGroups || filteredServices.length > 0;
-        const brandedEmpty = !hasFilteredServices && !!BRANDING_TEXT;
+        const brandedEmpty = !hasFilteredServices && !!admin.brandingText;
 
         // Clickable title linking to JustWatch
         const title = externalLink(JE.helpers, (hasFilteredServices && linkUrl) ? linkUrl : '#', { title: 'JustWatch' });
         if (hasFilteredServices) {
             title.textContent = JE.t('elsewhere_panel_available_in', { region: regionName(userRegion) });
-        } else if (BRANDING_TEXT) {
+        } else if (admin.brandingText) {
             // Custom branding when nothing is available and branding is configured
-            title.textContent = BRANDING_TEXT;
+            title.textContent = admin.brandingText;
             title.classList.add('elsewhere-custom-branding');
             title.style.cursor = 'default';
-            if (BRANDING_IMAGE_URL) title.appendChild(brandingIcon(BRANDING_IMAGE_URL, BRANDING_ICON_UPLOADED));
+            if (admin.brandingImageUrl) title.appendChild(brandingIcon(admin.brandingImageUrl, admin.brandingIconUploaded));
         } else {
             title.textContent = JE.t('elsewhere_panel_not_available_in', { region: regionName(userRegion) });
         }
@@ -621,7 +468,7 @@ JE.initializeElsewhereScript = function initializeElsewhereScript() {
                 font-size: 14px;
                 text-decoration: none;
                 cursor: pointer;
-                color: #fff;
+                color: ${INK};
                 flex: 1;
                 text-align: left;
                 display: flex;
@@ -646,36 +493,16 @@ JE.initializeElsewhereScript = function initializeElsewhereScript() {
                 gap: 8px;
                 align-items: center;
             `);
-        const searchButton = controlButton('elsewhere-search-button', 'search', `
-                display: flex;
-                align-items: center;
-                gap: 6px;
-                background: rgba(255, 255, 255, 0.1);
-                color: #fff;
-                border: 1px solid rgba(255, 255, 255, 0.2);
-                padding: 6px 12px;
-                border-radius: 4px;
-                font-size: 12px;
-                font-weight: 500;
-                cursor: pointer;
-                transition: all 500ms ease;
-                opacity: ${brandedEmpty ? '0' : '1'};
+        const searchButton = controlButton('elsewhere-search-button', 'search', JE.t('discovery_filter_search'), `
+                display: flex; align-items: center; gap: 6px; background: rgba(255, 255, 255, 0.1); color: ${INK};
+                border: 1px solid rgba(255, 255, 255, 0.2); padding: 6px 12px; border-radius: 4px; font-size: 12px; font-weight: 500; cursor: pointer;
+                transition: all 500ms ease; opacity: ${brandedEmpty ? '0' : '1'};
             `);
         searchButton.appendChild(document.createTextNode(''));
-        const settingsButton = controlButton('elsewhere-settings-button', 'settings', `
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                background: rgba(255, 255, 255, 0.1);
-                color: #fff;
-                border: 1px solid rgba(255, 255, 255, 0.2);
-                padding: 6px;
-                border-radius: 4px;
-                cursor: pointer;
-                transition: all 500ms ease;
-                width: 28px;
-                height: 28px;
-                opacity: ${brandedEmpty ? '0' : '1'};
+        const settingsButton = controlButton('elsewhere-settings-button', 'settings', JE.t('elsewhere_settings_title'), `
+                display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.1); color: ${INK};
+                border: 1px solid rgba(255, 255, 255, 0.2); padding: 6px; border-radius: 4px; cursor: pointer; transition: all 500ms ease;
+                width: 28px; height: 28px; opacity: ${brandedEmpty ? '0' : '1'};
             `);
         settingsButton.onclick = () => openSettings();
         controls.append(searchButton, settingsButton);
@@ -706,7 +533,7 @@ JE.initializeElsewhereScript = function initializeElsewhereScript() {
                 const servicesContainer = element('div', 'display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px;');
                 for (const service of filteredServices) servicesContainer.appendChild(createServiceBadge(service));
                 container.appendChild(servicesContainer);
-            } else if (filters.defaults.length > 0) {
+            } else if (admin.filters.defaults.length > 0) {
                 // Services exist but all were filtered out by the provider preferences
                 container.appendChild(element('div', 'color: #999; font-size: 13px; margin-bottom: 12px;', JE.t('elsewhere_panel_no_configured_services')));
             }
@@ -717,173 +544,92 @@ JE.initializeElsewhereScript = function initializeElsewhereScript() {
         resultContainer.id = 'streaming-result-container';
         container.appendChild(resultContainer);
 
+        // The answer the panel is drawn from has every country.
         searchButton.onclick = () => {
-            searchButton.disabled = true;
-            searchButton.replaceChildren();
-            const loadingIcon = createMaterialIcon('refresh', '16px');
-            loadingIcon.style.animation = 'spin 1s linear infinite';
-            searchButton.append(loadingIcon, document.createTextNode(' ' + JE.t('elsewhere_panel_search_button')));
-            searchButton.style.opacity = '0.7';
-            resultContainer.replaceChildren();
-            if (!document.querySelector('style[data-jellyfin-elsewhere]')) {
-                const style = document.createElement('style');
-                style.textContent = `
-                    @keyframes spin {
-                        0% { transform: rotate(0deg); }
-                        100% { transform: rotate(360deg); }
-                    }
-                `;
-                style.setAttribute('data-jellyfin-elsewhere', 'true');
-                document.head.appendChild(style);
-            }
-
-            fetchStreamingData(tmdbId, mediaType, (error, result) => {
-                searchButton.disabled = false;
-                searchButton.replaceChildren(createMaterialIcon('search', '16px'), document.createTextNode(''));
-                searchButton.style.opacity = '1';
-                if (error || !result) {
-                    resultContainer.replaceChildren(element('div', 'color: #ff6b6b; font-size: 13px; margin-top: 8px;', JE.t('elsewhere_panel_error', { error: error ?? '' })));
-                    return;
-                }
-                const regionsToSearch = !followingSeerrRegion() && userRegions.length > 0 ? userRegions : [userRegion];
-                let hasAnyResults = false;
-                const unavailableRegions: string[] = [];
-                regionsToSearch.forEach((region, index) => {
-                    const data = regionOf(result, region);
-                    const offered = data?.flatrate ?? [];
-                    const services = userServices.length > 0 ? offered.filter(service => userServices.includes(service.provider_name)) : offered;
-                    if (offered.length > 0 && services.length > 0) {
-                        hasAnyResults = true;
-                        const regionResult = processRegionData(result, region);
-                        if (regionResult) {
-                            if (index > 0 || unavailableRegions.length > 0) regionResult.style.marginTop = '6px';
-                            resultContainer.appendChild(regionResult);
-                        }
-                    } else {
-                        unavailableRegions.push(region);
-                    }
-                });
-                // Unavailable regions first
-                if (unavailableRegions.length > 0) {
-                    resultContainer.insertBefore(createUnavailableRegionsDisplay(unavailableRegions), resultContainer.firstChild);
-                }
-                if (!hasAnyResults && unavailableRegions.length === 0) {
-                    resultContainer.appendChild(element('div', 'color: #6c757d; font-size: 13px; margin-top: 8px;', JE.t('elsewhere_panel_no_services_in_regions')));
-                }
-            });
+            const regions = !followingSeerrRegion() && userRegions.length > 0 ? userRegions : [userRegion];
+            resultContainer.replaceChildren(...searchResults({ helpers: JE.helpers, t: JE.t, regionName }, data, regions, userServices));
         };
         return container;
     }
 
-    function createUnavailableRegionsDisplay(unavailableRegions: string[]): HTMLDivElement {
-        const container = element('div', `
-                margin: 0 0 6px 0;
-                padding: 12px;
-                border-radius: 8px;
-                border: 1px solid rgba(139, 19, 19, 0.6);
-                background: rgba(139, 19, 19, 0.3);
-                backdrop-filter: blur(10px);
-                position: relative;
-            `);
-        const header = element('div', `
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                margin-bottom: 0;
-            `);
-        const title = element('div', `
-                font-weight: 600;
-                font-size: 14px;
-                color: rgb(255, 20, 20);
-                flex: 1;
-            `, JE.t('elsewhere_panel_not_available_in_regions', { regions: joinRegionNames(unavailableRegions.map(regionName)) }));
-        const close = closeButton(container);
-        close.title = 'Close';
-        header.append(title, close);
-        container.appendChild(header);
-        return container;
-    }
-
-    // One region's results (manual search).
-    function processRegionData(data: WatchProviders, region: string): HTMLDivElement | null {
-        const regionData = regionOf(data, region);
-        if (!regionData?.flatrate) return null;
-        const services = regionData.flatrate.filter(service => userServices.length === 0 || userServices.includes(service.provider_name));
-        if (services.length === 0) return null;
-
-        const container = element('div', `
-                margin: 10px 0 0 0;
-                padding: 12px;
-                background: rgba(0, 0, 0, 0.3);
-                border-radius: 8px;
-                border: 1px solid rgba(255, 255, 255, 0.1);
-                backdrop-filter: blur(10px);
-                position: relative;
-            `);
-        const header = element('div', `
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                margin-bottom: 10px;
-            `);
-        const title = externalLink(JE.helpers, regionData.link || '#', { title: 'JustWatch' });
-        title.textContent = JE.t('elsewhere_panel_available_in_region', { region: regionName(region) });
-        title.style.cssText = `
-                font-weight: 600;
-                font-size: 14px;
-                text-decoration: none;
-                cursor: pointer;
-                color: #fff;
-                flex: 1;
-                text-align: left;
-            `;
-        if (regionData.link) {
-            title.classList.add('elsewhere-link-reset');
-            title.href = safeHref(regionData.link);
-            title.style.padding = '0';
-            title.style.margin = '0';
-        }
-        header.append(title, closeButton(container));
-        container.appendChild(header);
-        const servicesContainer = element('div', 'display: flex; flex-wrap: wrap; gap: 3px;');
-        for (const service of services) servicesContainer.appendChild(createServiceBadge(service));
-        container.appendChild(servicesContainer);
-        return container;
-    }
-
-    function autoLoadStreamingData(tmdbId: string, mediaType: string, container: HTMLElement): void {
+    /** Fills the panel with what is known, or else asks for it. What it says stays until then. */
+    async function fillPanel(container: HTMLElement, about: Panel): Promise<void> {
+        const { tmdbId, mediaType } = about;
         const sameSession = sessionLease(JE.session);
         const generation = settingsGeneration;
         const current = () => sameSession() && generation === settingsGeneration && container.isConnected;
-        fetchStreamingData(tmdbId, mediaType, async (error, data) => {
+        const seasons = mediaType === 'tv' && admin.seasonProviders && userSeasonProviders
+            ? resolveSeasonContext(about.itemId, tmdbId).then(ctx => ctx && current() ? { ctx, lists: listSeasons(ctx, about) } : null) : null;
+        // They are looked at after the answer about the show: what fails until then is no news to the console.
+        seasons?.then(known => known?.lists).catch(() => {});
+        const [error, data] = about.data ? [null, about.data] : await askStreamingData(tmdbId, mediaType);
+        if (!current()) return;
+        if (!error && !data) {
+            // Emptied, not removed: a page without the panel is asked about again whenever Jellyfin redraws it.
+            container.replaceChildren();
+            container.style.display = 'none';
+            return;
+        }
+        if (error || !data) {
+            showPanel(container, element('div', 'font-size: 13px; margin-top: 8px; color: #ff6b6b;', JE.t('elsewhere_panel_error', { error: error ?? '' })));
+            return;
+        }
+        about.data = data;
+        const draw = (view: SeasonView = {}) => {
+            about.drawn = current;
+            showPanel(container, processDefaultRegionData(data, tmdbId, mediaType, view));
+        };
+        const ofShow = filterServices(regionOf(data, userRegion)?.flatrate);
+        let view: SeasonView | null = null, isShown = false;
+        try {
+            const known = await seasons;
             if (!current()) return;
-            if (error || !data) {
-                container.appendChild(element('div', 'font-size: 13px; margin-top: 8px; color: #ff6b6b;', JE.t('elsewhere_panel_error', { error: error ?? '' })));
-                return;
-            }
-            let seasonView: SeasonView = {};
-            if (mediaType === 'tv' && SEASON_PROVIDERS_ADMIN && userSeasonProviders) {
-                try {
-                    const ctx = await resolveSeasonContext(tmdbId);
+            if (known) {
+                const asked = buildSeasonView(known.ctx, known.lists, data, current);
+                // Seasons are asked about one by one. Until they have answered, a show's page says what the show as a whole is on.
+                if (known.ctx.kind === 'series' && !about.drawn && ofShow.length && await isLaterThanAFrame(asked)) {
                     if (!current()) return;
-                    if (ctx) seasonView = (await buildSeasonView(ctx, data)) || {};
-                } catch (e) {
-                    console.warn(`${LOG} Per-season providers unavailable, using series providers.`, e);
+                    draw();
+                    isShown = true;
                 }
+                view = await asked;
             }
-            if (current()) container.appendChild(processDefaultRegionData(data, tmdbId, mediaType, seasonView));
-        });
+        } catch (e) {
+            console.warn(`${LOG} Per-season providers unavailable, using series providers.`, e);
+        }
+        if (!current() || (isShown && (!view || isTheSame(view, ofShow)))) return;
+        const found = about.drawn?.() ? container.querySelector('#streaming-result-container') : null, held = found?.contains(document.activeElement) ? document.activeElement : null;
+        draw(view ?? {});
+        // Somebody has searched other countries meanwhile.
+        if (found?.childElementCount) container.querySelector('#streaming-result-container')?.replaceWith(found);
+        if (held instanceof HTMLElement) held.focus({ preventScroll: true });
+    }
+    /** Whether the seasons have nothing else to say than what the show is on. */
+    const isTheSame = (view: SeasonView, services: readonly StreamingService[]): boolean => !view.groups
+        && JSON.stringify(view.servicesOverride?.map(service => service.provider_id)) === JSON.stringify(services.map(service => service.provider_id));
+    /** Whether it takes longer than until the browser draws the page next: what is known already is shown in one go. */
+    async function isLaterThanAFrame(answer: Promise<unknown>): Promise<boolean> {
+        let isThere = false;
+        const settled = answer.then(() => { isThere = true; }, () => { isThere = true; });
+        await Promise.race([settled, new Promise(resolve => { requestAnimationFrame(resolve); })]);
+        return !isThere;
     }
 
-    function mountStreamingLookup(section: Element, tmdbId: string, mediaType: string): void {
-        const container = document.createElement('div');
+    function mountStreamingLookup(section: Element, tmdbId: string, mediaType: string, ofSeason = false): void {
+        const container = element('div', 'margin: 16px 0;');
         container.className = 'streaming-lookup-container';
-        container.style.cssText = 'margin: 16px 0;';
-        autoLoadStreamingData(tmdbId, mediaType, container);
+        const about: Panel = { tmdbId, mediaType, itemId: hashItemId(), ofSeason };
+        panels.set(container, about);
+        // The answer can take its time: until then, and after, the panel's place is as high as one that names a row of services.
+        const place = processDefaultRegionData({ results: {} }, tmdbId, mediaType);
+        place.style.cssText += 'visibility: hidden; padding-bottom: 60px;';
+        container.appendChild(place);
+        requestAnimationFrame(() => { container.style.minHeight = `${container.getBoundingClientRect().height}px`; });
         // Insert after external links or at the end
         const externalLinks = section.querySelector('.itemExternalLinks');
         if (externalLinks?.parentNode) externalLinks.parentNode.insertBefore(container, externalLinks.nextSibling);
         else section.appendChild(container);
+        void fillPanel(container, about);
     }
 
     /**
@@ -893,21 +639,21 @@ JE.initializeElsewhereScript = function initializeElsewhereScript() {
      */
     const seasonFallbackInFlight = new Set<string>();
     function mountSeasonPageFallback(section: Element): void {
-        if (!SEASON_PROVIDERS_ADMIN || !userSeasonProviders) return;
+        if (!admin.seasonProviders || !userSeasonProviders) return;
         const page: ParentNode = section.closest('#itemDetailPage') ?? document;
         if (page !== document && page !== visibleDetailPage()) return;
         if (page.querySelector('.streaming-lookup-container')) return;
         if (section !== page.querySelector('.detailSectionContent')) return;
         const itemId = hashItemId();
-        if (!itemId || seasonFallbackInFlight.has(itemId)) return;
+        if (!itemId || itemId === noSeason || seasonFallbackInFlight.has(itemId)) return;
         seasonFallbackInFlight.add(itemId);
         const sameSession = sessionLease(JE.session);
         const generation = settingsGeneration;
-        resolveSeasonContext()
+        resolveSeasonContext(itemId)
             .then(ctx => {
                 if (!sameSession() || generation !== settingsGeneration || !ctx || ctx.kind !== 'season') return;
                 if (!section.isConnected || hashItemId() !== itemId || page.querySelector('.streaming-lookup-container')) return;
-                mountStreamingLookup(section, ctx.tmdbId, 'tv');
+                mountStreamingLookup(section, ctx.tmdbId, 'tv', true);
             })
             .catch(() => { /* not a season page / item unavailable */ })
             .finally(() => seasonFallbackInFlight.delete(itemId));
@@ -931,31 +677,56 @@ JE.initializeElsewhereScript = function initializeElsewhereScript() {
     }
 
     // --- Initialization ---
+    readSettings();
     loadRegionsAndProviders();
-    loadSettings(false);
     refreshSeerrRegion();
-    const idle = (callback: () => void, timeout: number, fallbackDelay: number) => {
-        if (typeof requestIdleCallback !== 'undefined') requestIdleCallback(callback, { timeout });
-        else setTimeout(callback, fallbackDelay);
-    };
+    const idle = (callback: () => void, timeout: number) =>
+        (typeof requestIdleCallback === 'undefined' ? setTimeout(callback, timeout) : requestIdleCallback(callback, { timeout }));
     // The hidden modal exists from start-up; its form is rendered when opened.
-    idle(() => { settingsModal(); }, 2000, 2000);
+    idle(() => { if (!stopped) settingsModal(); }, 2000);
 
     let processingElsewhere = false;
-    const scheduleStreamingLookup = () => {
+    // Jellyfin can draw the page's links again in place.
+    undo(onDetailsRedrawn(JE.helpers, 'elsewhere', () => {
         if (processingElsewhere) return;
         processingElsewhere = true;
         idle(() => {
-            addStreamingLookup();
             processingElsewhere = false;
-        }, 500, 100);
-    };
-    // childList-only routes this through the shared body observer; a cached
-    // detail page re-shown by a class toggle is covered by the view-show hook.
-    JE.helpers.createObserver('elsewhere', scheduleStreamingLookup, document.body, { childList: true, subtree: true });
-    JE.helpers.onViewPage(scheduleStreamingLookup);
-    // Initial check
-    idle(() => addStreamingLookup(), 1000, 1000);
+            if (!stopped) addStreamingLookup();
+        }, 500);
+    }));
+    undo(onDetailsDrawn(JE.helpers, addStreamingLookup));
+    undo(() => {
+        stopped = true;
+        regionRequest++;
+        formRequest++;
+        invalidateProviderPanels();
+        closeSettingsForm();
+        document.getElementById(MODAL_ID)?.remove();
+    });
 
     console.log('🪼 Jellyfin Enhanced: 🎬 Jellyfin Elsewhere loaded!');
-};
+
+    return change => {
+        const { config, documents, stored } = change;
+        admin = readAdmin();
+        if (!admin.followSeerrRegion) { seerrRegion = null; regionRequest++; }
+        // Of a user who has just signed in everything is in place, and `je:user-data-loaded` has been here.
+        if (documents.has('elsewhere') && !change.user) adopt(stored.elsewhere as object | null);
+        if (!config.size && !change.answers && !change.words) return;
+        readSettings();
+        refillPanels(config.size > 0 || change.answers);
+        if (change.answers || config.has('ElsewhereUseSeerrRegion') || config.has('JellyseerrEnabled')) refreshSeerrRegion();
+    };
+}
+
+/** For when the server has a TMDB key, or else the Seerr integration (whose title detail has the same data). */
+JE.initializeElsewhereScript = liveFeature(JE, {
+    name: 'elsewhere',
+    config: ['Elsewhere*', 'DEFAULT_REGION', 'DEFAULT_PROVIDERS', 'IGNORE_PROVIDERS', 'JellyseerrEnabled'],
+    documents: ['elsewhere'], answers: true, words: true,
+    enabled: () => !!JE.pluginConfig.ElsewhereEnabled && !!(JE.pluginConfig.TmdbEnabled || JE.pluginConfig.JellyseerrEnabled),
+    // The choices being made in the form are not saved yet.
+    busy: () => { const form = document.getElementById(MODAL_ID); return !!form?.childElementCount && form.style.display !== 'none'; },
+    start: initializeElsewhereScript
+});

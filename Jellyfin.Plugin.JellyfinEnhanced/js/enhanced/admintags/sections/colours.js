@@ -43,6 +43,75 @@
     if (A) register(A, JE);
   }
 
+  // client/src/features/media-tags/pipeline/dto.ts
+  var EMPTY = Object.freeze({});
+  function isRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  function either(value, key) {
+    return isRecord(value) ? value[key] ?? value[key.charAt(0).toUpperCase() + key.slice(1)] : void 0;
+  }
+  function hasOwn(value, key) {
+    return Object.prototype.hasOwnProperty.call(value, key);
+  }
+  function own(table, key) {
+    return hasOwn(table, key) ? table[key] : void 0;
+  }
+
+  // client/src/features/media-tags/pipeline/tag-hidden.ts
+  var HIDDEN_GROUPS = ["quality", "ageRating", "rating", "genre", "status", "language", "awards", "logos", "custom"];
+  var GROUP_ALIASES = { agerating: "ageRating" };
+  var groupId = (group) => (Object.prototype.hasOwnProperty.call(GROUP_ALIASES, group) ? GROUP_ALIASES[group] : void 0) ?? group;
+  function createTagHidden(plugin) {
+    let memo = { doc: void 0, ages: void 0, sets: /* @__PURE__ */ new Map(), ratings: /* @__PURE__ */ new Set() };
+    function labels(group) {
+      const doc = plugin()?.TagHiddenValues;
+      const ages = plugin()?.TagHiddenAgeRatings;
+      if (memo.doc !== doc || memo.ages !== ages) memo = { doc, ages, sets: /* @__PURE__ */ new Map(), ratings: new Set(Array.isArray(ages) ? ages.map(String) : []) };
+      let set = memo.sets.get(group);
+      if (!set) {
+        const list = either(doc, group);
+        set = new Set(Array.isArray(list) ? list.map(String) : []);
+        memo.sets.set(group, set);
+      }
+      return set;
+    }
+    return {
+      GROUPS: HIDDEN_GROUPS,
+      hides: (group, label) => label !== null && label !== void 0 && labels(groupId(group)).has(String(label)),
+      any(group) {
+        const id = groupId(group);
+        return labels(id).size > 0 || id === "ageRating" && memo.ratings.size > 0;
+      },
+      hidesAgeRating(rating) {
+        labels("ageRating");
+        return rating !== null && rating !== void 0 && memo.ratings.has(String(rating));
+      }
+    };
+  }
+
+  // client/src/features/media-tags/pipeline/tag-text.ts
+  function createTagText(plugin) {
+    let memo = { doc: void 0, map: {} };
+    return {
+      of(group, label) {
+        const doc = plugin()?.TagTextOverrides;
+        if (memo.doc !== doc) {
+          let map = {};
+          try {
+            map = typeof doc === "string" && doc ? JSON.parse(doc) : {};
+          } catch {
+          }
+          memo = { doc, map: isRecord(map) ? map : {} };
+        }
+        if (label === null || label === void 0) return null;
+        const labels = own(memo.map, group);
+        const text2 = isRecord(labels) ? own(labels, String(label)) : null;
+        return typeof text2 === "string" && text2 ? text2 : null;
+      }
+    };
+  }
+
   // client/src/features/media-tags/admin/sections/quality-images.ts
   var API = "JellyfinEnhanced/quality-tag-images";
   var GROUPS = [
@@ -104,12 +173,24 @@
   var states = /* @__PURE__ */ new WeakMap();
   function stateOf(ctx) {
     let state = states.get(ctx);
-    if (!state) states.set(ctx, state = { labels: null, failed: false, filter: "", maxFileBytes: null, busy: /* @__PURE__ */ new Set(), showAll: false, closed: /* @__PURE__ */ new Set() });
+    if (!state) states.set(ctx, state = {
+      labels: null,
+      failed: false,
+      filter: "",
+      maxFileBytes: null,
+      busy: /* @__PURE__ */ new Set(),
+      showAll: false,
+      opened: /* @__PURE__ */ new Set(),
+      openedBefore: /* @__PURE__ */ new Set(),
+      focus: null,
+      hidden: createTagHidden(() => ctx.config),
+      texts: createTagText(() => ctx.config)
+    });
     return state;
   }
   var authHeaders = () => ({ Authorization: `MediaBrowser Token="${apiClient().accessToken?.() ?? ""}"` });
   var imageUrl = (entry) => apiClient().getUrl(`JellyfinEnhanced/quality-tag-image/${entry.Slug}`, { v: entry.Version || "" });
-  function installQualityImages() {
+  function installQualityImages(coloursOf) {
     installSection((A, JE) => {
       async function errorOf(response) {
         try {
@@ -181,16 +262,33 @@
           ctx.snack(A.fmt("The file is larger than {size} KB.", { size: Math.round(max / 1024) }));
           return;
         }
+        const replaces = !!entry.Version;
         const before = await snapshot(entry);
         if (!ctx.isCurrent()) return;
         const ok = await change(ctx, entry.Slug, () => upload(entry.Slug, file));
-        if (ok) ctx.snack(A.fmt(before ? "{name} image replaced" : "{name} now shows an image", { name: entry.Label }), () => restore(ctx, entry.Slug, before));
+        if (ok) ctx.snack(A.fmt(replaces ? "{name} image replaced" : "{name} now shows an image", { name: entry.Label }), replaces && !before ? null : () => restore(ctx, entry.Slug, before));
       }
       async function clear(ctx, entry) {
         const before = await snapshot(entry);
         if (!ctx.isCurrent()) return;
         const ok = await change(ctx, entry.Slug, () => remove(entry.Slug));
         if (ok) ctx.snack(A.fmt("{name} shows its text again", { name: entry.Label }), before ? () => restore(ctx, entry.Slug, before) : null);
+      }
+      function paintChip(ctx, chip, label) {
+        const { background = "", text: text2 = "", border = "" } = coloursOf(label);
+        Object.assign(chip.style, { background, color: text2, borderColor: border });
+        const { hidden: tagHidden, texts } = stateOf(ctx);
+        chip.textContent = texts.of("quality", label) ?? label;
+        const hidden = tagHidden.hides("quality", label);
+        chip.classList.toggle("je-qti-text--hidden", hidden);
+        chip.title = hidden ? A.fmt("Hidden for everyone") : "";
+      }
+      function repaint(ctx) {
+        const labels = new Map(stateOf(ctx).labels?.map((entry) => [entry.Slug, entry.Label]));
+        for (const chip of ctx.root.querySelectorAll('[data-section="quality-images"] .je-qti-text')) {
+          const label = labels.get(chip.closest(".je-qti-slot")?.dataset.slug ?? "");
+          if (label) paintChip(ctx, chip, label);
+        }
       }
       function tileOf(ctx, entry, busy) {
         const doc = ctx.root.ownerDocument;
@@ -213,7 +311,7 @@
         } else {
           const chip = doc.createElement("span");
           chip.className = "je-qti-text";
-          chip.textContent = entry.Label;
+          paintChip(ctx, chip, entry.Label);
           preview.appendChild(chip);
         }
         const name = doc.createElement("div");
@@ -292,17 +390,22 @@
           more.textContent = state.showAll ? A.fmt("Show only common tags") : A.fmt("Show all {total} tags ({hidden} more)", { total, hidden: total - shown.length });
           more.setAttribute("aria-expanded", String(state.showAll));
         }
-        body.replaceChildren(...groupsOf(shown).map((group) => {
-          const all = labels.filter((l) => groupOf(l) === group.key);
+        const pressed = doc.activeElement;
+        const slot = pressed?.closest(".je-qti-slot");
+        const within = pressed?.closest(".je-qti-group")?.dataset.qtiGroup;
+        if (within) state.focus = { group: within, slug: slot?.dataset.slug ?? "", remove: !!slot && pressed !== slot.querySelector("button") };
+        else if (pressed && pressed !== doc.body) state.focus = null;
+        body.replaceChildren(...groupsOf(shown).map((group2) => {
+          const all = labels.filter((l) => groupOf(l) === group2.key);
           const withImage = all.filter((l) => l.Version).length;
           const details = doc.createElement("details");
           details.className = "je-qti-group";
-          details.dataset.qtiGroup = group.key;
-          details.open = !!filter || !state.closed.has(group.key);
+          details.dataset.qtiGroup = group2.key;
+          details.open = !!filter || state.opened.has(group2.key);
           details.addEventListener("toggle", () => {
-            if (filter) return;
-            if (details.open) state.closed.delete(group.key);
-            else state.closed.add(group.key);
+            if (filter || !details.isConnected) return;
+            if (details.open) state.opened.add(group2.key);
+            else state.opened.delete(group2.key);
           });
           const summary = doc.createElement("summary");
           summary.className = "je-qti-group-toggle";
@@ -312,17 +415,25 @@
           icon.textContent = "expand_more";
           const title = doc.createElement("span");
           title.className = "je-qti-group-name";
-          title.textContent = A.fmt(group.name);
+          title.textContent = A.fmt(group2.name);
           const counted = doc.createElement("span");
           counted.className = "je-qti-group-count";
-          counted.textContent = A.fmt("{count} {count|tag|tags}", { count: all.length }) + (withImage ? A.fmt(", {used} with an image", { used: withImage }) : "") + (group.labels.length < all.length ? A.fmt(", {shown} shown", { shown: group.labels.length }) : "");
+          counted.textContent = A.fmt("{count} {count|tag|tags}", { count: all.length }) + (withImage ? A.fmt(", {used} with an image", { used: withImage }) : "") + (group2.labels.length < all.length ? A.fmt(", {shown} shown", { shown: group2.labels.length }) : "");
           summary.append(icon, title, counted);
           const grid = doc.createElement("div");
           grid.className = "je-qti-slots";
-          grid.append(...group.labels.map((entry) => tileOf(ctx, entry, state.busy.has(entry.Slug))));
+          grid.append(...group2.labels.map((entry) => tileOf(ctx, entry, state.busy.has(entry.Slug))));
           details.append(summary, grid);
           return details;
         }));
+        if (!state.focus) return;
+        const { group, slug, remove: dropped } = state.focus;
+        const buttons = body.querySelectorAll(`.je-qti-slot[data-slug="${slug}"] button`);
+        const button = dropped && buttons[1] || buttons[0];
+        if (button?.disabled) return;
+        const place = button ?? body.querySelector(`[data-qti-group="${group}"] summary`) ?? more;
+        place?.focus({ preventScroll: true });
+        state.focus = null;
       }
       A.registerSection({
         id: "quality-images",
@@ -349,8 +460,13 @@
           }
           body.querySelector("[data-qti-all]")?.addEventListener("click", () => {
             state.showAll = !state.showAll;
+            if (state.showAll) state.openedBefore = state.opened;
+            state.opened = state.showAll ? new Set(GROUP_KEYS) : state.openedBefore;
             draw(ctx);
           });
+          ctx.root.addEventListener("je-tag-colours", () => {
+            if (ctx.isCurrent()) repaint(ctx);
+          }, { signal: ctx.signal });
           draw(ctx);
           apiClient().ajax({ type: "GET", url: apiClient().getUrl(API), dataType: "json" }).then((list) => {
             if (!ctx.isCurrent()) return;
@@ -365,7 +481,8 @@
             state.failed = true;
             draw(ctx);
           });
-        }
+        },
+        refresh: repaint
       });
     });
   }
@@ -411,13 +528,17 @@
     for (const [group, list] of Object.entries(value)) if (Array.isArray(list)) doc[group] = list.map(String);
     return doc;
   }
+  var RESTS_MS = 150;
+  var editor = null;
   installSection((A, JE) => {
-    let editor = null;
     let last = "";
+    let marked = "";
+    const marksOf = (ctx) => JSON.stringify([ctx.config.TagHiddenValues, ctx.config.TagTextOverrides]);
     function load(ctx) {
       if (!editor) return;
       editor.load(ctx.config.TagStyleOverrides, ctx.config.TagStylePreset);
       last = editor.snapshot();
+      marked = marksOf(ctx);
     }
     A.registerSection({
       id: "colours",
@@ -480,8 +601,8 @@
           return [...new Set(labels)];
         };
         const setHiddenDoc = (doc, ages) => {
-          ctx.setMany({ TagHiddenValues: doc }, { redraw: false });
           if (JE.pluginConfig) Object.assign(JE.pluginConfig, { TagHiddenValues: doc, TagHiddenAgeRatings: ages });
+          ctx.setMany({ TagHiddenValues: doc }, { redraw: false });
           for (const name of RENDERERS) JE.core.tagRenderer?.reinitialize?.(name);
         };
         const hiddenStore = {
@@ -494,12 +615,12 @@
             ctx.snack(message, () => {
               setHiddenDoc(before, beforeAges);
               editor?.refreshHidden();
-            });
+            }, () => find(ctx.root, "#tagStyleHide"));
           }
         };
         const setTextDoc = (docText) => {
-          ctx.setMany({ TagTextOverrides: docText }, { redraw: false });
           if (JE.pluginConfig) Object.assign(JE.pluginConfig, { TagTextOverrides: docText });
+          ctx.setMany({ TagTextOverrides: docText }, { redraw: false });
           for (const name of TEXT_RENDERERS) JE.core.tagRenderer?.reinitialize?.(name);
         };
         const textStore = {
@@ -516,37 +637,39 @@
             ctx.snack(text2 ? A.fmt('{name} now reads "{text}"', { name: label2.name, text: text2 }) : A.fmt("{name} shows its own text again", { name: label2.name }), () => {
               setTextDoc(before);
               editor?.refreshHidden();
-            });
+            }, () => find(ctx.root, "#tagStyleText"));
           }
         };
-        const own = create(ctx.root, customLabels, () => ctx.isCurrent(), hiddenStore, textStore);
-        editor = own;
+        const own2 = create(ctx.root, customLabels, () => ctx.isCurrent(), hiddenStore, textStore);
+        editor = own2;
         ctx.root.addEventListener("je-custom-labels", () => {
-          if (ctx.isCurrent()) own.refreshLabels();
+          if (ctx.isCurrent()) own2.refreshLabels();
         }, { signal: ctx.signal });
         ctx.root.addEventListener("click", (e) => {
           const link = e.target instanceof Element ? e.target.closest("[data-je-colours-group]") : null;
           if (link && ctx.isCurrent()) setTimeout(() => editor?.openGroup(link.dataset.jeColoursGroup || ""));
         }, { signal: ctx.signal });
-        const changed = () => {
-          const now = own.snapshot();
+        let resting;
+        const changed = (live) => {
+          const now = own2.snapshot();
           if (now === last) return;
           last = now;
-          ctx.setMany({ TagStyleOverrides: own.serialize(), TagStylePreset: own.settings().preset }, { redraw: false });
+          ctx.setMany({ TagStyleOverrides: own2.serialize(), TagStylePreset: own2.settings().preset }, { redraw: false, live });
+          clearTimeout(resting);
+          if (live) resting = setTimeout(() => ctx.refresh({ controls: false }), RESTS_MS);
         };
         const editorEl = find(body, "#tagStyleEditor");
-        editorEl?.addEventListener("click", changed);
-        editorEl?.addEventListener("input", changed);
+        for (const type of ["click", "input", "change"]) editorEl?.addEventListener(type, () => changed(type === "input"));
         body.querySelector("#tagStyleResetAll")?.addEventListener("click", async () => {
           const ok = await ctx.confirm(A.fmt("Every group and label colour goes back to the Default preset."), A.fmt("Reset all colours"));
           if (!ok) return;
           const before = { json: ctx.config.TagStyleOverrides || "", preset: ctx.config.TagStylePreset || "default" };
-          own.load("", "default");
-          last = own.snapshot();
+          own2.load("", "default");
+          last = own2.snapshot();
           ctx.setMany({ TagStyleOverrides: "", TagStylePreset: "default" }, { redraw: false });
           ctx.snack(A.fmt("All colours reset"), () => {
-            own.load(before.json, before.preset);
-            last = own.snapshot();
+            own2.load(before.json, before.preset);
+            last = own2.snapshot();
             ctx.setMany({ TagStyleOverrides: before.json, TagStylePreset: before.preset }, { redraw: false });
           });
         });
@@ -560,11 +683,13 @@
           input?.scrollIntoView?.({ block: "center" });
           input?.focus();
         });
-        editor?.refreshHidden();
+        const marks = marksOf(ctx);
+        if (marks !== marked) editor?.refreshHidden();
+        marked = marks;
       }
     });
   });
-  installQualityImages();
+  installQualityImages((label) => editor?.coloursOf("quality", label) ?? {});
 })();
 })();
 //# sourceMappingURL=colours.js.map

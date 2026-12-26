@@ -1,6 +1,7 @@
 // R9 "fail open, late beats never": a failed fetch surfaces an error; it is never returned, cached or rendered as an
 // empty answer (error-empty.mjs). Ratcheted by error-as-empty-guard-baseline.json. Adapted from Jellyfin Canopy's
 // src/test/error-as-empty-guard.test.ts and CONTRIBUTING.md rule R9 (GPL-3.0).
+// je-test: with client-sources
 import test from 'node:test';
 import { guard } from './guards.mjs';
 import { clientProject } from './lib.mjs';

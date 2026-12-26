@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHarness } from '../helpers/harness.mjs';
+import { createApiClient, createHarness } from '../helpers/harness.mjs';
+import { sharedWindow } from '../helpers/shared-window.mjs';
+import { liveFixture } from '../helpers/live.mjs';
 
 // Media Tags import, export and presets in the settings panel hub
 // (settingspanel/ui-panel-tag-portable.js): the real panel host, hub and
@@ -20,6 +22,60 @@ const convert = (first) => function walk(obj) {
 
 const CINEPHILE = { v: 1, kind: 'je-media-tags-preset', id: 'cinephile', name: 'Cinephile', description: 'English text', settings: { TagLayout: 'corners', AwardsTagsEnabled: true } };
 
+const settle = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
+const page = otherToggles.map(id => `<input type="checkbox" id="${id}">`).join('') + '<input id="pauseScreenDelayInput"><button id="releaseNotesBtn"></button>';
+
+/** JE as each test finds it (what the modules published stays). */
+const bridge = (settings = {}, plugin = {}) => ({
+  pluginConfig: { HelpPanelAutocloseDelay: 60000, ...plugin },
+  userConfig: { settings: convert(c => c.toLowerCase())(settings), shortcuts: { Shortcuts: [] }, settingsRevision: 'fixture-loaded' },
+  currentSettings: {},
+  t: (key, params) => (params ? `${key}:${Object.values(params).join('|')}` : key),
+  toast() {}, keyListener() {}, initializeShortcuts() {}, state: { activeShortcuts: {} }, pauseScreenInstance: {},
+  themer: { getThemeVariables: () => ({ panelBg: '#000', secondaryBg: '#111', primaryAccent: '#0af', altAccent: '#222', blur: '0px', textColor: '#fff', logo: '' }) },
+});
+
+/** The panel host with the real hub, settings save path and session, signed in as nobody yet. */
+function openPage() {
+  const h = createHarness({ html: page, JE: bridge(), globals: { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) } });
+  h.window.Element.prototype.getClientRects = function () { return [{ width: 1, height: 1 }]; };
+  h.window.Element.prototype.scrollIntoView = function () {};
+  h.window.URL.createObjectURL = () => 'blob:je-test';
+  h.window.URL.revokeObjectURL = () => {};
+  h.JE.toCamelCase = convert(c => c.toLowerCase());
+  h.JE.toPascalCase = convert(c => c.toUpperCase());
+  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js', 'tags/tag-layout-styles.js', 'tags/rating-sources.js', 'enhanced/config.js', 'enhanced/icons.js', 'enhanced/helpers.js']) h.load(file);
+  h.JE.currentSettings = h.JE.loadSettings();
+  h.JE.core.navigation = { onNavigate: () => () => {} };
+  h.window.ApiClient = signedOut;
+  h.load('core/session.js');
+  h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
+  for (const file of ['ui-panel-settings.js', 'ui-panel-tag-editor.js', 'ui-panel-tag-looks.js', 'ui-panel-tag-preview.js', 'ui-panel-tag-portable.js', 'ui-panel-media-tags.js']) h.load(`enhanced/settingspanel/${file}`);
+  const ui = h.JE.internals.enhancedUi;
+  ui.buildPanelHtml = ctx => '<div class="panel-header"><div id="jePanelTitle">JE</div><button id="closeSettingsPanel">x</button></div>'
+    + '<div class="je-panel-dock"><select id="jePanelSection"></select></div><div class="je-panel-body"><nav class="je-panel-nav"><input id="jePanelSearch" type="search"><ul id="jePanelSearchResults" hidden></ul><div class="je-panel-nav-items"></div></nav>'
+    + `<div class="je-panel-main"><button id="jePanelBack"></button>${ui.buildMediaTagsHubHtml(ctx)}</div></div>`;
+  for (const name of ['wireShortcutEditor', 'wireHiddenContentListeners', 'wireLanguageControls']) ui[name] = () => {};
+  h.load('enhanced/settingspanel/ui-panel.js');
+  return h;
+}
+
+/**
+ * The modules are loaded once for the file. Between two tests the panel closes and the user signs out, which ends all
+ * that the modules keep for a session (the Undo offer, the queued saves); the page, JE's state and the server are each
+ * test's own.
+ */
+const signedOut = createApiClient({ getCurrentUserId: () => null, serverId: () => null });
+const shared = sharedWindow({
+  open: openPage,
+  async leave(h) {
+    h.document.getElementById('closeSettingsPanel')?.click();
+    h.window.ApiClient = signedOut;
+    h.JE.session.checkNow('next-test');
+    await settle();
+  },
+});
+
 /**
  * The panel with the hub, over a server that stores settings.json (PascalCase)
  * and answers the media-tags endpoints.
@@ -27,9 +83,10 @@ const CINEPHILE = { v: 1, kind: 'je-media-tags-preset', id: 'cinephile', name: '
  * Each user (and server) has its own store; `flags` hold or fail requests:
  * saveGate holds settings.json POSTs until it resolves, failSave answers them
  * with a 500, exportGate answers the export with what it resolves to.
- * @param {{stored?: object, plugin?: object, mine?: object[], offered?: object[], preview?: (doc: object) => object}} [options]
+ * @param {{stored?: object, plugin?: object, mine?: object[], offered?: object[], preview?: (doc: object) => object, refuse?: () => object}} [options]
+ * `refuse` gives the failed answer to every document sent.
  */
-function setup(t, { stored = {}, plugin = {}, mine = [], offered = [], preview } = {}) {
+function setup(t, { stored = {}, plugin = {}, mine = [], offered = [], preview, refuse } = {}) {
   const requests = [];
   const server = {
     settings: { TagLayoutSettingsVersion: 1, QualityTagsEnabled: true, RatingTagsEnabled: true, StatusTagsEnabled: true, TagLayout: 'corners', ...stored },
@@ -56,85 +113,60 @@ function setup(t, { stored = {}, plugin = {}, mine = [], offered = [], preview }
   };
   const copies = [];
   const clicks = [];
-  const h = createHarness({
-    html: otherToggles.map(id => `<input type="checkbox" id="${id}">`).join('') + '<input id="pauseScreenDelayInput"><button id="releaseNotesBtn"></button>',
-    JE: {
-      pluginConfig: { HelpPanelAutocloseDelay: 60000, ...plugin },
-      userConfig: { settings: convert(c => c.toLowerCase())(server.settings), shortcuts: { Shortcuts: [] } },
-      currentSettings: {},
-      t: (key, params) => (params ? `${key}:${Object.values(params).join('|')}` : key),
-      toast() {}, keyListener() {}, initializeShortcuts() {}, state: { activeShortcuts: {} }, pauseScreenInstance: {},
-      themer: { getThemeVariables: () => ({ panelBg: '#000', secondaryBg: '#111', primaryAccent: '#0af', altAccent: '#222', blur: '0px', textColor: '#fff', logo: '' }) },
-    },
-    apiClient: {
-      getCurrentUserId: () => identity.user,
-      serverId: () => identity.server,
-      getUrl: (path) => `http://jellyfin.test/${path.replace(/^\//, '')}`,
-      ajax: async (request) => {
-        const url = new URL(request.url);
-        const path = url.pathname;
-        const wire = request.data ? JSON.parse(request.data) : null;
-        // A GET carries no body (wire is null).
-        const body = path.endsWith('/settings-document') ? wire?.Settings : wire;
-        requests.push({ type: request.type, path, body, server: identity.server });
-        const account = accountOf(path);
-        if (path.endsWith('/settings-document')) {
-          if (request.type === 'POST') {
-            if (flags.saveGate) await flags.saveGate;
-            if (flags.failSave) throw { status: 500 };
-            account.settings = body;
-            return { Revision: 'fixture-saved' };
-          }
-          return structuredClone(account.settings);
-        }
-        if (path.endsWith('/media-tags/export')) {
-          if (flags.exportGate) return await flags.exportGate;
-          return { v: 1, kind: 'je-media-tags-user', settings: { TagLayout: account.settings.TagLayout, QualityTagsEnabled: account.settings.QualityTagsEnabled } };
-        }
-        if (path.endsWith('/media-tags/preview')) {
-          const answer = (preview || defaultPreview)(body);
-          if (answer.error) throw { status: 400, json: async () => answer };
-          return answer;
-        }
-        if (path.endsWith('/media-tags/presets') && request.type === 'GET') return { max: 10, builtIn: [CINEPHILE], offered, mine: structuredClone(account.mine) };
-        if (path.endsWith('/media-tags/presets') && request.type === 'POST') {
-          if (account.mine.length >= 10) throw { status: 400, json: async () => ({ error: 'full', max: 10 }) };
-          const preset = { v: 1, kind: 'je-media-tags-preset', id: `p${account.mine.length + 1}`, name: body.name.trim(), description: body.description || '', settings: body.settings };
-          account.mine.push(preset);
-          return { preset, skipped: body.settings.Foo !== undefined ? [{ field: 'Foo', reason: 'unknown', detail: null }] : [] };
-        }
-        if (request.type === 'DELETE' && path.includes('/media-tags/presets/')) {
-          account.mine = account.mine.filter(p => p.id !== decodeURIComponent(path.split('/').pop()));
+  const h = shared(t);
+  h.document.body.innerHTML = page;
+  Object.assign(h.JE, bridge(server.settings, plugin));
+  h.window.ApiClient = createApiClient({
+    getCurrentUserId: () => identity.user,
+    serverId: () => identity.server,
+    getUrl: (path) => `http://jellyfin.test/${path.replace(/^\//, '')}`,
+    ajax: async (request) => {
+      const url = new URL(request.url);
+      const path = url.pathname;
+      const wire = request.data ? JSON.parse(request.data) : null;
+      // A GET carries no body (wire is null).
+      const body = path.endsWith('/settings-document') ? wire?.Settings : wire;
+      requests.push({ type: request.type, path, body, server: identity.server });
+      const account = accountOf(path);
+      if (refuse && request.type === 'POST' && /\/media-tags\/(preview|presets)$/.test(path)) throw refuse();
+      if (path.endsWith('/settings-document')) {
+        if (request.type === 'POST') {
+          if (flags.saveGate) await flags.saveGate;
+          if (flags.failSave) throw { status: 500 };
+          account.settings = body;
           return { Revision: 'fixture-saved' };
         }
-        if (path.endsWith('/tag-styles')) return {};
-        return null;
-      },
+        return structuredClone(account.settings);
+      }
+      if (path.endsWith('/media-tags/export')) {
+        if (flags.exportGate) return await flags.exportGate;
+        return { v: 1, kind: 'je-media-tags-user', settings: { TagLayout: account.settings.TagLayout, QualityTagsEnabled: account.settings.QualityTagsEnabled } };
+      }
+      if (path.endsWith('/media-tags/preview')) {
+        const answer = (preview || defaultPreview)(body);
+        if (answer.error) throw { status: 400, json: async () => answer };
+        return answer;
+      }
+      if (path.endsWith('/media-tags/presets') && request.type === 'GET') return { max: 10, builtIn: [CINEPHILE], offered, mine: structuredClone(account.mine) };
+      if (path.endsWith('/media-tags/presets') && request.type === 'POST') {
+        if (account.mine.length >= 10) throw { status: 400, json: async () => ({ error: 'full', max: 10 }) };
+        const preset = { v: 1, kind: 'je-media-tags-preset', id: `p${account.mine.length + 1}`, name: body.name.trim(), description: body.description || '', settings: body.settings };
+        account.mine.push(preset);
+        return { preset, skipped: body.settings.Foo !== undefined ? [{ field: 'Foo', reason: 'unknown', detail: null }] : [] };
+      }
+      if (request.type === 'DELETE' && path.includes('/media-tags/presets/')) {
+        account.mine = account.mine.filter(p => p.id !== decodeURIComponent(path.split('/').pop()));
+        return { Revision: 'fixture-saved' };
+      }
+      if (path.endsWith('/tag-styles')) return {};
+      if (path.endsWith('/Localization/Cultures')) return [{ TwoLetterISOLanguageName: 'fr', DisplayName: 'French' }];
+      return null;
     },
-    globals: { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) },
   });
-  t.after(() => h.close());
-  h.window.Element.prototype.getClientRects = function () { return [{ width: 1, height: 1 }]; };
-  h.window.Element.prototype.scrollIntoView = function () {};
   Object.defineProperty(h.window.navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { copies.push(text); } } });
-  h.window.URL.createObjectURL = () => 'blob:je-test';
-  h.window.URL.revokeObjectURL = () => {};
   h.window.HTMLAnchorElement.prototype.click = function () { clicks.push(this.download); };
-  h.JE.toCamelCase = convert(c => c.toLowerCase());
-  h.JE.toPascalCase = convert(c => c.toUpperCase());
-  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js', 'tags/tag-layout-styles.js', 'tags/rating-sources.js', 'enhanced/config.js', 'enhanced/icons.js', 'enhanced/helpers.js']) h.load(file);
+  h.JE.session.checkNow('test-start');
   h.JE.currentSettings = h.JE.loadSettings();
-  h.JE.core.navigation = { onNavigate: () => () => {} };
-  h.load('core/session.js');
-  h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
-  for (const file of ['ui-panel-settings.js', 'ui-panel-tag-editor.js', 'ui-panel-tag-looks.js', 'ui-panel-tag-preview.js', 'ui-panel-tag-portable.js', 'ui-panel-media-tags.js']) h.load(`enhanced/settingspanel/${file}`);
-  const ui = h.JE.internals.enhancedUi;
-  ui.buildPanelHtml = ctx => '<div class="panel-header"><div id="jePanelTitle">JE</div><button id="closeSettingsPanel">x</button></div>'
-    + '<div class="je-panel-dock"><select id="jePanelSection"></select></div><div class="je-panel-body"><nav class="je-panel-nav"><input id="jePanelSearch" type="search"><ul id="jePanelSearchResults" hidden></ul><div class="je-panel-nav-items"></div></nav>'
-    + `<div class="je-panel-main"><button id="jePanelBack"></button>${ui.buildMediaTagsHubHtml(ctx)}</div></div>`;
-  for (const name of ['wireShortcutEditor', 'wireHiddenContentListeners', 'wireLanguageControls']) ui[name] = () => {};
-  h.load('enhanced/settingspanel/ui-panel.js');
-  const settle = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
   const $ = selector => h.document.querySelector(selector);
   const click = (el) => { assert.ok(el, 'control exists'); el.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true })); };
   const dialog = () => $('.je-pt-dialog');
@@ -188,6 +220,20 @@ test('the Layout tab lists built-in, offered and own presets and the import and 
   // The settings search finds the new controls too.
   const labels = h.JE.internals.enhancedUi.mediaTagsHub.searchIndex().map(e => e.label);
   for (const label of ['tag_portable_export', 'tag_portable_import', 'tag_presets_save', 'tag_presets_import']) assert.ok(labels.includes(label), label);
+});
+
+test('a preset saved on another device is in the list of a panel that is shown again', async t => {
+  const h = setup(t);
+  h.JE.live = liveFixture().live;
+  t.after(() => { delete h.JE.live; });
+  await h.open();
+  const panel = h.$('#jellyfin-enhanced-panel'), asked = () => h.requests.filter(r => r.path.endsWith('/media-tags/presets')).length;
+  assert.deepEqual([h.names('mine'), asked()], [[], 1]);
+  h.click(h.$('#closeSettingsPanel'));
+  h.server.mine.push({ id: 'p9', name: 'From the phone', description: '', settings: { TagGap: 'tight' } });
+  await h.open();
+  assert.equal(h.$('#jellyfin-enhanced-panel'), panel, 'the same panel');
+  assert.deepEqual([h.names('mine'), asked()], [['From the phone'], 2]);
 });
 
 test('export shows the server document, downloads it and copies it; Escape closes only the dialog', async t => {
@@ -246,7 +292,7 @@ test('import checks the document on the server, shows changes and skipped fields
   assert.deepEqual(h.server.settings.TagGroupCaps, { Genre: 2 });
   assert.equal(h.server.settings.QualityTagsEnabled, true);
   assert.equal(h.server.settings.Foo, undefined, 'skipped fields are never applied');
-  // The panel opened again on the new settings, with Undo.
+  // The open section shows the new settings, with Undo.
   assert.equal(h.dialog(), null);
   assert.equal(h.JE.currentSettings.tagLayout, 'bands');
   const undo = h.$('[data-tp-undo]');
@@ -262,6 +308,31 @@ test('import checks the document on the server, shows changes and skipped fields
   assert.equal(h.$('[data-tp-undo]').hidden, true, 'Undo is offered once');
 });
 
+test('on a phone, whose panel opens on the section list, an import leaves it in its section, at the Undo', async t => {
+  const h = setup(t);
+  const { matchMedia } = h.window;
+  h.window.matchMedia = (query) => ({ matches: query === '(max-width: 760px)', addEventListener() {}, removeEventListener() {} });
+  // As in production: the section's code is a group of its own, built in once the section is wanted.
+  h.JE.loader = { ensure: async () => {} };
+  t.after(() => { h.window.matchMedia = matchMedia; delete h.JE.loader; });
+  await h.open();
+  assert.equal(h.$('.je-pane.active'), null, 'on the section list');
+  h.click(h.$('.je-panel-nav-items [data-tab="media-tags"]'));
+  await h.settle();
+  h.click(h.$('[data-tp="import"]'));
+  await h.settle();
+  h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-user', settings: { TagLayout: 'bands' } }));
+  h.click(h.action('next'));
+  await h.settle();
+  h.click(h.action('apply'));
+  await h.settle(8);
+  assert.equal(h.server.settings.TagLayout, 'bands');
+  assert.ok(h.$('.je-panel-body').classList.contains('je-pane-open'));
+  assert.equal(h.$('.je-pane.active')?.dataset.pane, 'media-tags');
+  assert.equal(h.$('#jeMthPanel-layout').hidden, false);
+  assert.equal(h.document.activeElement, h.$('[data-tp-undo] button'), 'focus is on Undo');
+});
+
 test('a document the server refuses as a whole says why and applies nothing', async t => {
   const h = setup(t, { preview: () => ({ error: 'newer' }) });
   await h.open();
@@ -275,6 +346,26 @@ test('a document the server refuses as a whole says why and applies nothing', as
   // The panel's own settings are saved before the check (as for Export); nothing of the document is.
   assert.ok(!h.requests.some(r => r.type === 'POST' && r.path.endsWith('/settings-document') && r.body.TagLayout !== 'corners'));
   assert.equal(h.server.settings.TagLayout, 'corners');
+});
+
+test('a file over the size limit is called too large, not "something went wrong", whoever refuses it', async t => {
+  const document = length => ({ v: 1, kind: 'je-media-tags-preset', name: 'Long', settings: { TagLayout: 'x'.repeat(length) } });
+  // A proxy in front of the server has a limit of its own and answers with a page.
+  const page = () => ({ status: 413, json: async () => { throw new SyntaxError('<html>'); } });
+  const h = setup(t, { refuse: page });
+  await h.open();
+  for (const button of ['import', 'import-preset']) {
+    const sent = () => h.requests.filter(r => r.type === 'POST' && /media-tags\/(preview|presets)$/.test(r.path)).length;
+    h.click(h.$(`[data-tp="${button}"]`)); await h.settle();
+    h.paste(JSON.stringify(document(100))); h.click(h.action('next')); await h.settle();
+    assert.match(h.status(), /^tag_portable_error_too_large/, `${button}: the proxy`);
+    // The server hangs up in the middle of such an upload, and its answer is lost: it is not sent at all.
+    const before = sent();
+    h.paste(JSON.stringify(document(70_000))); h.click(h.action('next')); await h.settle();
+    assert.match(h.status(), /^tag_portable_error_too_large/, `${button}: longer than the server reads`);
+    assert.equal(sent(), before);
+    h.click(h.action('cancel')); await h.settle();
+  }
 });
 
 test('applying a preset previews it first; Share copies it under its shown name', async t => {
@@ -347,6 +438,41 @@ test('import preset adds a shared preset to your list and reports what it droppe
   assert.equal(h.dialog().querySelector('.je-pt-summary[data-je-summary]'), null);
 });
 
+test('a second click on Import preset while it is saved stores one preset; a refused one can be sent again', async t => {
+  const h = setup(t);
+  await h.open();
+  h.click(h.$('[data-tp="import-preset"]'));
+  h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-preset', name: 'Shared', settings: { TagScale: 'larger' } }));
+  const next = h.action('next');
+  const posts = () => h.requests.filter(r => r.type === 'POST' && r.path.endsWith('/media-tags/presets')).length;
+  h.server.mine = Array.from({ length: 10 }, (_, n) => ({ v: 1, kind: 'je-media-tags-preset', id: `p${n}`, name: `P${n}`, settings: {} }));
+  next.click(); next.click();
+  assert.equal(next.disabled, true, 'it shows that it is working');
+  await h.settle(8);
+  assert.equal(posts(), 1);
+  assert.equal(h.status(), 'tag_portable_error_full:10');
+  assert.equal(next.disabled, false);
+  h.server.mine = [];
+  next.click(); next.click();
+  await h.settle(8);
+  assert.equal(posts(), 2);
+  assert.deepEqual(h.names('mine'), ['Shared']);
+});
+
+test('Share pressed twice reads Copied for its time and then Share again', async t => {
+  const h = setup(t), wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  await h.open();
+  const share = h.$('[data-tp-source="builtIn"] [data-tp="share"]');
+  h.click(share); await h.settle();
+  assert.equal(share.textContent, 'tag_portable_copied');
+  await wait(1000);
+  h.click(share); await h.settle();
+  await wait(1000);
+  assert.equal(share.textContent, 'tag_portable_copied', 'the second click gets its full time');
+  await wait(1000);
+  assert.equal(share.textContent, 'tag_presets_share');
+});
+
 const pluginRoot = new URL('../../../Jellyfin.Plugin.JellyfinEnhanced/', import.meta.url);
 
 /**
@@ -407,7 +533,7 @@ async function importAndApply(h, settings) {
   await h.settle(12);
 }
 
-test('Undo of an import over an inherited aggregation leaves it inherited after the panel reopens and saves', async t => {
+test('Undo of an import over an inherited aggregation leaves it inherited, also after later saves', async t => {
   const h = setup(t, { stored: { SeriesQualityAggregation: null, TagGap: null }, plugin: { SeriesQualityAggregation: 'best' } });
   await h.open();
   assert.equal(h.JE.currentSettings.seriesQualityAggregation, 'best', 'shown as the administrator\'s');
@@ -416,7 +542,6 @@ test('Undo of an import over an inherited aggregation leaves it inherited after 
   assert.equal(h.server.settings.TagGap, 'roomy');
 
   h.click(h.$('[data-tp-undo] button'));
-  // The reopened panel opens the Media Tags pane, which saves the whole document.
   await h.settle(16);
   assert.equal(h.server.settings.SeriesQualityAggregation, null, 'inherited again, not pinned to "best"');
   assert.equal(h.server.settings.TagGap, null);
@@ -482,6 +607,120 @@ test('an import of the administrator\'s own value is kept as the user\'s choice'
   h.JE.currentSettings.tagsHideOnHover = true;
   await h.JE.saveUserSettings('settings.json', h.JE.currentSettings);
   assert.equal(h.server.settings.SeriesQualityAggregation, 'best');
+});
+
+// ── The open section takes over an import, and its Undo ───────────────
+
+/** All that the section shows of the settings: every control's state, and every text, in their order. */
+function shownBy(h) {
+  const own = '#jeMthPresets, #jeMthPortable, #jeMthLive, #jeMthPreview, #jeMthStrip, .je-tag-looks-side';
+  return Array.from(h.$('#jeMediaTagsHub').querySelectorAll('*')).filter(el => !el.closest(own)).map((el) => {
+    const text = el.children.length ? '' : el.textContent.trim();
+    const state = ['checked', 'value', 'disabled'].filter(key => key in el).map(key => `${key}=${el[key]}`);
+    return `${el.tagName}#${el.id}.${el.dataset.catKey ?? el.dataset.source ?? el.dataset.group ?? ''} ${state.join(' ')}${el.hidden ? ' hidden' : ''} ${text}`;
+  });
+}
+
+/** Where two of them differ, by their place, so that a failure names the control. */
+const differences = (a, b) => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => a[i] === b[i] ? null : `${a[i]} | ${b[i]}`).filter(Boolean).slice(0, 12);
+
+/** What an import can change beside the nullable fields. */
+const SWITCHES = {
+  QualityTagsEnabled: false, GenreTagsEnabled: true, StatusTagsEnabled: false, PeopleTagsEnabled: true, TagsHideOnHover: true,
+  TagLayout: 'bands', TagLabelDensity: 'compact', StatusTagsTrending: false, StatusTagsScenes: true, RatingTagsMinScore: 7, RatingTagsColorByScore: true,
+  LanguageTagsStyle: 'codes', LanguageTagsCountBadge: 'only', LanguageTagsShowSubtitles: true, QualityTagsPreferredAudioLanguage: 'ja',
+};
+
+test('an import and its Undo change the open section into exactly what a newly built one shows, without building it', async t => {
+  const h = setup(t, { stored: Object.fromEntries(nullablePortableFields().map(f => [f, null])), plugin: { ...ADMIN, NativePosterTagsEnabled: true, TagStylesAllowUserPreset: true } });
+  await h.open();
+  const before = shownBy(h), hub = h.$('#jeMediaTagsHub'), genre = h.$('.je-tge-row[data-group="genre"]');
+  h.click(genre.querySelector('.je-tge-expand'));
+  const built = [];
+  const build = h.JE.internals.enhancedUi.wireMediaTagsHub;
+  h.JE.internals.enhancedUi.wireMediaTagsHub = (ctx) => { built.push(1); build(ctx); };
+  t.after(() => { h.JE.internals.enhancedUi.wireMediaTagsHub = build; });
+  const asked = h.requests.length;
+  await importAndApply(h, { ...EXPLICIT, ...SWITCHES });
+  assert.equal(h.$('#jeMediaTagsHub'), hub, 'the same section');
+  assert.equal(h.$('.je-tge-row[data-group="genre"]'), genre, 'with the same rows');
+  assert.equal(genre.querySelector('.je-tge-body').hidden, false, 'and what was open is open');
+  assert.equal(built.length, 0);
+  // The settings before the check, the check itself, and the settings with the import.
+  assert.deepEqual(h.requests.slice(asked).map(r => `${r.type} ${r.path.split('/').pop()}`).filter(r => r !== 'POST settings-document'), ['POST preview']);
+  h.click(genre.querySelector('.je-tge-expand'));
+  const inPlace = shownBy(h);
+  assert.notDeepEqual(inPlace, before);
+  assert.ok(h.document.body.classList.contains('je-tags-hide-on-hover'), 'the cards follow too');
+
+  h.$('#closeSettingsPanel').click();
+  await h.open();
+  assert.equal(built.length, 1, 'this one is built');
+  assert.deepEqual(differences(inPlace, shownBy(h)), []);
+
+  const again = h.$('#jeMediaTagsHub');
+  h.click(h.$('[data-tp-undo] button'));
+  await h.settle(8);
+  assert.equal(h.$('#jeMediaTagsHub'), again);
+  assert.equal(built.length, 1);
+  assert.deepEqual(differences(shownBy(h), before), [], 'Undo leads back to where it began');
+  assert.equal(h.document.body.classList.contains('je-tags-hide-on-hover'), false);
+});
+
+test('an import is shown before the server has answered; refused, it is taken back, said, and offered again', async t => {
+  const h = setup(t);
+  await h.open();
+  await importDocument(h, { TagLayout: 'bands', AwardsTagsEnabled: true });
+  let answer;
+  h.flags.saveGate = new Promise(resolve => { answer = resolve; });
+  const chosen = () => h.$('input[name="jeTagLayout"]:checked').value;
+  h.click(h.action('apply'));
+  assert.equal(h.dialog(), null, 'the dialog goes with the press');
+  assert.match(h.$('[data-tp-undo]').textContent, /tag_portable_applied:2/);
+  assert.equal(h.document.activeElement, h.$('[data-tp-undo] [data-tp="undo"]'));
+  await h.settle();
+  assert.equal(chosen(), 'bands');
+  assert.equal(h.$('#awardsTagsToggle').checked, true);
+
+  h.flags.failSave = true;
+  answer();
+  await h.settle(8);
+  assert.equal(chosen(), 'corners', 'nothing stays that was not saved');
+  assert.equal(h.$('#awardsTagsToggle').checked, false);
+  assert.match(h.$('[data-tp-undo]').textContent, /tag_portable_apply_failed/);
+  assert.equal(h.document.activeElement, h.$('[data-tp-undo] [data-tp="again"]'), 'the focus stays on what is offered');
+
+  h.flags.failSave = false;
+  h.flags.saveGate = null;
+  h.click(h.$('[data-tp="again"]'));
+  await h.settle(8);
+  assert.equal(h.server.settings.TagLayout, 'bands');
+  assert.equal(chosen(), 'bands');
+  assert.ok(h.$('[data-tp-undo] [data-tp="undo"]'), 'with its Undo');
+});
+
+test('an import undone while it was on its way leaves the settings as they were, whatever the server answers', async t => {
+  for (const refused of [false, true]) {
+    const h = setup(t);
+    await h.open();
+    await importDocument(h, { TagLayout: 'bands' });
+    let answer;
+    h.flags.saveGate = new Promise(resolve => { answer = resolve; });
+    h.flags.failSave = refused;
+    h.click(h.action('apply'));
+    await h.settle();
+    h.click(h.$('[data-tp="undo"]'));
+    await h.settle();
+    assert.equal(h.$('input[name="jeTagLayout"]:checked').value, 'corners', 'undone with the press');
+    h.flags.saveGate = null;
+    answer();
+    await h.settle(12);
+    assert.equal(h.server.settings.TagLayout, 'corners');
+    assert.equal(h.JE.currentSettings.tagLayout, 'corners');
+    assert.equal(h.$('input[name="jeTagLayout"]:checked').value, 'corners');
+    assert.equal(h.$('[data-tp-undo]').hidden, true, 'nothing left to say');
+    h.$('#closeSettingsPanel').click();
+  }
 });
 
 // ── Late answers after a sign-in change (astra R4-1) ─────────────────
@@ -746,8 +985,7 @@ test('a failed import rolls back only its own fields: a layout chosen while its 
   };
   h.click(h.action('apply'));
   await h.settle(6);
-  // The dialog's own close: the Apply already posted goes on.
-  h.click(h.dialog().querySelector('[data-pt-close]'));
+  assert.equal(h.dialog(), null, 'the dialog does not wait for the server');
   await chooseLayout(h, 'minimal');
   release();
   await h.settle(20);
@@ -758,7 +996,7 @@ test('a failed import rolls back only its own fields: a layout chosen while its 
   assert.notEqual(h.server.settings.TagGap, 'tight');
   // The hub announces after 30 ms (a fresh text each time).
   await new Promise(resolve => setTimeout(resolve, 80));
-  assert.equal(h.$('#jeMthLive').textContent, 'tag_portable_apply_failed', 'the failure is said on the panel when the dialog is closed');
+  assert.equal(h.$('#jeMthLive').textContent, 'tag_portable_apply_failed', 'the failure is said on the panel');
 
   // The next unrelated edit saves the layout the panel shows.
   h.JE.currentSettings.tagScale = 'larger';
@@ -983,7 +1221,7 @@ test('the presets list redrawn when a preset saved from a closed dialog arrives 
   assert.equal(h.document.activeElement, share(), 'focus on the same preset\'s Share');
 });
 
-test('Undo used with the keyboard hands focus to Import while the panel opens again', async t => {
+test('Undo used with the keyboard hands focus to Import', async t => {
   const h = setup(t);
   await h.open();
   await importAndApply(h, { TagLayout: 'bands' });

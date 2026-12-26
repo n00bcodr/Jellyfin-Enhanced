@@ -1,7 +1,7 @@
 import type { PageModules } from './modules';
 import type { AdminConfig } from '../domain/config';
 import type { CustomTabsSyncResult } from './types';
-import { CUSTOM_TAB_MANAGED_ENTRIES, anyCustomTabIntent, isCustomTabsConfigShapeOk, planCustomTabsSync } from '../domain/custom-tabs';
+import { CUSTOM_TAB_MANAGED_ENTRIES, anyCustomTabIntent, isCustomTabsConfigShapeOk, planCustomTabsSync, type OthersEntries } from '../domain/custom-tabs';
 import { failureMessage, isAbortError } from '../domain/http';
 import type { WriteScope } from '../domain/write-scope';
 
@@ -9,7 +9,7 @@ import type { WriteScope } from '../domain/write-scope';
 export type CustomTabsDeps = Pick<PageModules, 'context' | 'overviewCards' | 'plugins'>;
 
 export function createCustomTabs(m: CustomTabsDeps) {
-    const { ApiClient } = m.context;
+    const { ApiClient, lifecycle } = m.context;
 
         // ---------------------------------------------------------------------
         // Custom Tabs auto-management
@@ -36,18 +36,23 @@ export function createCustomTabs(m: CustomTabsDeps) {
         // the entry to exist. Without masterKey in the predicate, disabling the
         // master feature would leave an orphan Custom Tabs entry that opens to
         // broken/empty content (the JE module behind it is off).
-        
 
-        
-        function checkCustomTabsConfigCompat() : void {
-            ApiClient.ajax({
+        /** The questions about its settings so far: asked again, an earlier one has no say. */
+        var asked = 0;
+
+        /** Of a copy of the page that was set aside only `customTabsCompatState` learns the answer. */
+        function checkCustomTabsConfigCompat() : Promise<void> {
+            const question = ++asked;
+            return ApiClient.ajax({
                 type: 'GET',
                 url: ApiClient.getUrl('/Plugins/' + CUSTOM_TABS_PLUGIN_ID + '/Configuration'),
                 dataType: 'json'
             }).then(function(cfg) {
+                if (question !== asked) return;
                 var ok = isCustomTabsConfigShapeOk(cfg);
-                document.body.classList.toggle('je-has-customtabs-compat', ok);
                 m.plugins.customTabsCompatState = ok ? 'ok' : 'incompatible';
+                if (lifecycle.disposed) return;
+                document.body.classList.toggle('je-has-customtabs-compat', ok);
                 if (!ok) {
                     console.warn('[JE] Custom Tabs config schema not recognized; auto-manage toggles hidden.');
                     m.plugins.setProbeWarning('customtabs', "Custom Tabs config has an unrecognized shape. Auto-create toggles disabled until Jellyfin Enhanced supports the new schema.");
@@ -58,8 +63,10 @@ export function createCustomTabs(m: CustomTabsDeps) {
                     console.warn('[JE] renderOptionalPluginsDashboard threw from checkCustomTabsConfigCompat (then):', e);
                 }
             }).catch(function(err) {
-                document.body.classList.remove('je-has-customtabs-compat');
+                if (question !== asked) return;
                 m.plugins.customTabsCompatState = 'probe-failed';
+                if (lifecycle.disposed) return;
+                document.body.classList.remove('je-has-customtabs-compat');
                 console.warn('[JE] Custom Tabs config probe failed; auto-manage toggles hidden:', err);
                 m.plugins.setProbeWarning('customtabs', "Couldn't read Custom Tabs config (check Jellyfin logs). Auto-create toggles disabled until the probe succeeds.");
                 try { m.overviewCards.renderOptionalPluginsDashboard(); } catch (e) {
@@ -74,7 +81,7 @@ export function createCustomTabs(m: CustomTabsDeps) {
          * Returns a promise resolving to `{ ok, status, detail, ownedUpdates }`:
          *  - `ok: true` → sync ran cleanly (or was a clean no-op)
          *  - `ok: false` → something failed; `detail` describes it (admin-visible)
-         *  - `status: 'noop' | 'ok' | 'skipped' | 'failed'`
+         *  - `status: 'noop' | 'ok' | 'skipped' | 'unread' | 'failed'`; 'unread' → nothing was written
          *  - `ownedUpdates: [{ ownedKey, value }]` — *JE-side* flag updates the caller
          *    must persist alongside the rest of the JE config so future syncs know
          *    which entries we created vs. which the admin added manually.
@@ -90,12 +97,13 @@ export function createCustomTabs(m: CustomTabsDeps) {
          * The single GET → mutate → single POST sequence avoids the race where
          * multiple per-entry round-trips would clobber each other.
          */
-        function syncAllManagedCustomTabs(savedConfig: AdminConfig, scope: WriteScope) : Promise<CustomTabsSyncResult> {
-            if (!document.body.classList.contains('je-has-customtabs-compat')) {
+        function syncAllManagedCustomTabs(savedConfig: AdminConfig, scope: WriteScope, others: OthersEntries) : Promise<CustomTabsSyncResult> {
+            // (The class is that of the copy that is shown; one set aside saves by what it learned itself.)
+            if ((lifecycle.disposed || !document.body.classList.contains('je-has-customtabs-compat')) && m.plugins.customTabsCompatState !== 'ok') {
                 // Bail early. If the admin has auto-create intent stored but we
                 // can't act on it (compat probe failed / detection unknown),
-                // return ok:false so the save-flow alert gate fires — otherwise
-                // the green "Saved!" toast masks the dropped intent.
+                // return ok:false so the administrator is told — otherwise
+                // the "saved" card masks the dropped intent.
                 // Mirror `shouldExist`: intent requires all three flags —
                 // master + parent + auto. A disabled-at-master feature with
                 // auto+parent still checked wouldn't have a real sync action
@@ -109,7 +117,7 @@ export function createCustomTabs(m: CustomTabsDeps) {
                 // native home tabs; the stored intent is deliberately kept so
                 // the entries sync again if the plugin is reinstalled. The
                 // auto-create toggles are hidden in this state, so an ok:false
-                // here would re-alert on every save with no way out.
+                // here would re-alert on every such change with no way out.
                 if (m.plugins.hasCustomTabs === false) {
                     return Promise.resolve({
                         ok: true,
@@ -125,7 +133,7 @@ export function createCustomTabs(m: CustomTabsDeps) {
                         ? (m.plugins.hasCustomTabs === true
                             ? 'Custom Tabs is installed, but its config could not be read or has an unrecognized shape, so the auto-create entry was skipped.'
                             : 'Plugin detection did not complete, so the auto-create entry was skipped.')
-                          + ' Use the Retry button on the "Plugin detection issue" banner at the top of this page (or reload the page), then save again.'
+                          + ' Use the Retry button on the "Plugin detection issue" banner at the top of this page, then switch the setting off and on again.'
                         : 'Custom Tabs compat probe not passed; nothing to sync.',
                     ownedUpdates: []
                 });
@@ -144,7 +152,7 @@ export function createCustomTabs(m: CustomTabsDeps) {
                         ownedUpdates: []
                     };
                 }
-                const { changed, ownedUpdates } = planCustomTabsSync(cfg, savedConfig);
+                const { changed, ownedUpdates } = planCustomTabsSync(cfg, savedConfig, others);
                 if (!changed) {
                     return { ok: true, status: 'noop', detail: 'Custom Tabs already in sync.', ownedUpdates: ownedUpdates };
                 }
@@ -169,20 +177,14 @@ export function createCustomTabs(m: CustomTabsDeps) {
                 if (isAbortError(err)) throw err;
                 return {
                     ok: false,
-                    status: 'failed',
+                    status: 'unread',
                     detail: 'Could not read Custom Tabs configuration: ' + failureMessage(err, 'see console'),
                     ownedUpdates: []
                 };
             });
         }
 
-    /** Runs this module's start-up work, in the page's original order. */
-    function wire(): void {
-
-    }
-
     return {
-        wire,
         CUSTOM_TAB_MANAGED_ENTRIES,
         checkCustomTabsConfigCompat,
         syncAllManagedCustomTabs,

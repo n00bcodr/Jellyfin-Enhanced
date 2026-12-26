@@ -6,6 +6,7 @@ using System.Runtime.Loader;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
@@ -58,6 +59,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
+            // Not disposed: a save may still be telling this as the server stops.
+            var saved = new SemaphoreSlim(0);
+            void Saved(string? user)
+            {
+                // The row was turned on: it is registered now, not at the next look.
+                if (user == null && _registered == null && Wanted(JellyfinEnhanced.Instance?.Configuration)) saved.Release();
+            }
+
+            LiveState.Current.Changed += Saved;
+            try { await RegisterWhenWantedAsync(saved, stoppingToken).ConfigureAwait(false); }
+            finally { LiveState.Current.Changed -= Saved; }
+        }
+
+        private async Task RegisterWhenWantedAsync(SemaphoreSlim saved, CancellationToken stoppingToken)
+        {
             // Plugins load before the host finishes starting; give HSS a moment before the first look.
             try { await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
             while (!stoppingToken.IsCancellationRequested)
@@ -87,7 +103,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     _logger.Warning($"[LeavingSoon] Home row registration failed: {ex.GetBaseException().Message}");
                 }
 
-                try { await Task.Delay(delay, stoppingToken).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+                try { await saved.WaitAsync(delay, stoppingToken).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
             }
         }
 
@@ -214,24 +230,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             if (user == null) return new QueryResult<BaseItemDto>(Array.Empty<BaseItemDto>());
             // HSS keeps its own Hide Watched checkbox disabled for a plugin section, so the row has its own switch.
             var hideWatched = config!.LeavingSoonHideWatched;
-            var items = Order(_leaving.MaintainerrItems(config), id => _library.GetItemById(id),
-                item => item.IsVisibleStandalone(user) && (!hideWatched || !item.IsPlayed(user, null)));
+            var items = Pick(_leaving.Listed(config, item => LeavingFilms.CanOpen(item, user, _leaving.Find)), id => _library.GetItemById(id),
+                item => LeavingFilms.CanOpen(item, user, _leaving.Find) && (!hideWatched || !item.IsPlayed(user, null)));
             var dtos = _dto.GetBaseItemDtos(items, new DtoOptions(), user);
             return new QueryResult<BaseItemDto>(dtos);
         }
 
         /// <summary>
-        /// The row's items: each member (or, for a season or episode, its series) the user can see
-        /// (<paramref name="visible"/>; one that throws is left out), once, soonest first (undated last),
-        /// up to the limit.
+        /// The row's items: each title of the list (or, for a season or episode, its series) the user can see
+        /// (<paramref name="visible"/>; one that throws is left out), once, in the list's order, up to the limit.
         /// </summary>
-        internal static List<BaseItem> Order(IReadOnlyList<(Guid ItemId, long? DeleteAt)> members, Func<Guid, BaseItem?> resolve, Func<BaseItem, bool> visible)
+        internal static List<BaseItem> Pick(IEnumerable<LeavingTitle> titles, Func<Guid, BaseItem?> resolve, Func<BaseItem, bool> visible)
         {
             var seen = new HashSet<Guid>();
-            var picked = new List<(BaseItem Item, long? DeleteAt)>();
-            foreach (var (id, at) in members.OrderBy(m => m.DeleteAt ?? long.MaxValue))
+            var picked = new List<BaseItem>();
+            foreach (var title in titles)
             {
-                var item = resolve(id);
+                var item = resolve(title.ItemId);
                 item = item switch
                 {
                     Episode e when e.SeriesId != Guid.Empty => resolve(e.SeriesId),
@@ -240,11 +255,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 };
                 if (item is not (Movie or Series) || !seen.Add(item.Id)) continue;
                 try { if (!visible(item)) continue; } catch { continue; }
-                picked.Add((item, at));
+                picked.Add(item);
                 if (picked.Count >= LeavingSoonHomeSection.Limit) break;
             }
 
-            return picked.Select(p => p.Item).ToList();
+            return picked;
         }
     }
 }

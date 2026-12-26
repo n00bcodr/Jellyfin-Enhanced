@@ -34,10 +34,28 @@ public class CoreSharedStoresTests
         using var f = new CoreFixture();
         var path = Path.Combine(f.ConfigRoot, "reviews.json");
         File.WriteAllText(path, content);
-        Assert.Empty(f.Manager.GetAllReviews().Reviews);
+        // Not "no reviews": the reader has to say that they could not be read.
+        Assert.ThrowsAny<Exception>(() => f.Manager.GetAllReviews());
         Assert.ThrowsAny<Exception>(() => f.Manager.UpsertReview("a", "movie", "1", "new", 4, "2021"));
+        Assert.ThrowsAny<Exception>(() => f.Manager.DeleteReview("a", "movie", "1", out _));
         Assert.Equal(content, File.ReadAllText(path));
         Assert.Equal(content, File.ReadAllText(Assert.Single(Directory.GetFiles(f.ConfigRoot, "reviews.json.corrupt-*"))));
+    }
+
+    [Fact]
+    public void RepeatedWritesToOneCorruptStoreKeepOneCopyAndANewCorruptionGetsItsOwn()
+    {
+        using var f = new CoreFixture();
+        var path = Path.Combine(f.ConfigRoot, "reviews.json");
+        File.WriteAllText(path, "garbage");
+        // The copy an attempt left before a restart.
+        File.WriteAllText(path + ".corrupt-20200101000000", "garbage");
+        Assert.ThrowsAny<Exception>(() => f.Manager.UpsertReview("a", "movie", "1", "new", 4, "2021"));
+        Assert.Single(Directory.GetFiles(f.ConfigRoot, "reviews.json.corrupt-*"));
+        // As long as the first one, but not the same.
+        File.WriteAllText(path, "GARBAGE");
+        Assert.ThrowsAny<Exception>(() => f.Manager.DeleteReview("a", "movie", "1", out _));
+        Assert.Equal(["GARBAGE", "garbage"], Directory.GetFiles(f.ConfigRoot, "reviews.json.corrupt-*").Select(File.ReadAllText).Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -59,6 +77,64 @@ public class CoreSharedStoresTests
         }
         Assert.Equal(["b:movie:1"], f.Manager.GetAllReviews().Reviews.Keys);
         Assert.Equal(["reviews.json"], Directory.GetFiles(f.ConfigRoot, "reviews.json*").Select(Path.GetFileName));
+    }
+
+    /// <summary>
+    /// Every screen of posters reads the reviews, and every rating and finished playback the activity: from memory, until the
+    /// file is another. What somebody already holds never changes under them.
+    /// </summary>
+    [Fact]
+    public void ASharedStoreIsReadAgainOnlyWhenItsFileIsAnother()
+    {
+        using var f = new CoreFixture();
+        var path = Path.Combine(f.ConfigRoot, "reviews.json");
+        void Edit(string text, DateTime written)
+        {
+            File.WriteAllText(path, text);
+            File.SetLastWriteTimeUtc(path, written);
+        }
+
+        f.Manager.UpsertReview("a", "movie", "1", "first", 4, "2020");
+        var first = f.Manager.GetAllReviews();
+        Assert.Same(first, f.Manager.GetAllReviews());
+        f.Manager.UpsertReview("a", "movie", "1", "other", 5, "2021");
+        var second = f.Manager.GetAllReviews();
+        Assert.Equal(("first", "other"), (first.Reviews["a:movie:1"].Content, second.Reviews["a:movie:1"].Content));
+        Assert.Same(second, f.Manager.GetAllReviews());
+        Assert.False(f.Manager.DeleteReview("nobody", "movie", "1", out _));
+        Assert.Same(second, f.Manager.GetAllReviews());
+
+        // Somebody edits the file, puts back a copy with an old date, damages it, repairs it, and takes it away.
+        var text = File.ReadAllText(path);
+        Edit(text.Replace("other", "third"), DateTime.UtcNow.AddMinutes(-1));
+        var third = f.Manager.GetAllReviews();
+        Assert.Equal("third", third.Reviews["a:movie:1"].Content);
+        Assert.Same(third, f.Manager.GetAllReviews());
+        Edit(text.Replace("other", "older"), DateTime.UtcNow.AddYears(-1));
+        Assert.Equal("older", f.Manager.GetAllReviews().Reviews["a:movie:1"].Content);
+        Edit("garbage", DateTime.UtcNow.AddMinutes(-2));
+        Assert.ThrowsAny<Exception>(() => f.Manager.GetAllReviews());
+        Assert.ThrowsAny<Exception>(() => f.Manager.GetAllReviews());
+        Edit(text, DateTime.UtcNow.AddMinutes(-3));
+        Assert.Equal("other", f.Manager.GetAllReviews().Reviews["a:movie:1"].Content);
+        File.Delete(path);
+        Assert.Empty(f.Manager.GetAllReviews().Reviews);
+
+        // Written just now, it can be written once more without looking any different.
+        // (A minute ahead, or a machine that stands still for two seconds here makes it an old file.)
+        var now = DateTime.UtcNow.AddMinutes(1);
+        Edit(text, now);
+        Assert.Equal("other", f.Manager.GetAllReviews().Reviews["a:movie:1"].Content);
+        Edit(text.Replace("other", "again"), now);
+        Assert.Equal("again", f.Manager.GetAllReviews().Reviews["a:movie:1"].Content);
+
+        f.Manager.RecordActivity("u", "i", "Watched", "2020", true, 1);
+        var activity = f.Manager.GetAllActivity();
+        f.Manager.RemoveActivity("u", "never a favorite", "Favorited");
+        Assert.Same(activity, f.Manager.GetAllActivity());
+        f.Manager.RecordActivity("u", "j", "Watched", "2021");
+        Assert.Single(activity.Entries);
+        Assert.Equal(2, f.Manager.GetAllActivity().Entries.Count);
     }
 
     [Fact]
@@ -125,7 +201,7 @@ public class CoreSharedStoresTests
     {
         using var f = new CoreFixture();
         var id = Guid.NewGuid();
-        f.Manager.SaveProcessedWatchlistItems(id, new ProcessedWatchlistItems { Items = [
+        f.Manager.SaveUserConfiguration(id.ToString(), "processed-watchlist-items.json", new ProcessedWatchlistItems { Items = [
             new() { TmdbId = 1, ProcessedAt = DateTime.UtcNow.AddDays(-400) },
             new() { TmdbId = 2, ProcessedAt = DateTime.UtcNow.AddDays(-1) }
         ] });

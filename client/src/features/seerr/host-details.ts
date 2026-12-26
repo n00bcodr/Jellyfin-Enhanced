@@ -7,7 +7,10 @@
  * `unknown` here: a consumer earns a shape by narrowing. Scripts load one at a time, so
  * every lookup happens when it is used, never while an entry loads.
  */
+import type { Live } from '../../core/live';
 import { featureContext, type FeatureContext } from '../../host/context';
+import type { Asked, AskPage } from './core/ask';
+import { captureOrigin } from './origin';
 import type { SpoilerBlurPeerApi } from '../spoiler-guard/public-api';
 import type { QrCode, QrErrorCorrectionLevel } from './details/moreinfo/qr-code';
 export type MediaType = 'movie' | 'tv';
@@ -17,13 +20,17 @@ export type UrlParams = Record<string, string | number | boolean>;
 export interface ApiClientFacade {
     getCurrentUserId(): string | null | undefined;
     accessToken(): string;
+    serverId?: unknown;
     getUrl(path: string, params?: UrlParams): string;
     ajax(request: { type: 'GET'; url: string; dataType: 'json'; headers?: Record<string, string> }): Promise<unknown>;
     getItem(userId: string, itemId: string): Promise<unknown>;
+    getCurrentUser?(): Promise<unknown>;
 }
 
 export interface SessionFacade {
     getEpoch?(): number;
+    /** `base` with the signed-in user's id: a storage key of their own. */
+    userScopedKey?(base: string): string;
     isCurrent?(epoch: number): boolean;
     onUserChange?(name: string, callback: () => void): unknown;
 }
@@ -35,6 +42,8 @@ export interface SeerrStatusFacade {
         readonly UNKNOWN: number; readonly PENDING: number; readonly PROCESSING: number; readonly PARTIALLY_AVAILABLE: number;
         readonly AVAILABLE: number; readonly BLOCKED: number; readonly DELETED: number;
     };
+    /** What a season of a request can be; the values are the whole set. */
+    readonly REQUEST: Readonly<Record<string, number>>;
     readonly DISPLAY: {
         readonly AVAILABLE: string; readonly PENDING: string; readonly PROCESSING: string;
         readonly REQUESTED: string; readonly BLOCKED: string;
@@ -49,23 +58,26 @@ export interface SeerrStatusFacade {
 }
 
 export interface FollowUpOptions { headers?: Record<string, string>; skipCache?: boolean }
-export interface IssueQuery { take: number; filter: 'all' | 'open' }
+export interface IssueQuery { take: number; skip?: number; filter: 'all' | 'open' }
 
 export interface SeerrApiFacade {
     followUpOptions?(details: unknown): FollowUpOptions | undefined;
-    fetchMovieDetails(id: TmdbId, options?: { skipCache: boolean }): Promise<unknown>;
-    fetchTvShowDetails(id: TmdbId, options?: { skipCache: boolean }): Promise<unknown>;
+    fetchMovieDetails(id: TmdbId, options?: { skipCache: boolean; throwOnError?: boolean }): Promise<unknown>;
+    fetchTvShowDetails(id: TmdbId, options?: { skipCache: boolean; throwOnError?: boolean }): Promise<unknown>;
     fetchTmdbTvDetails?(id: TmdbId, options?: FollowUpOptions): Promise<unknown>;
     fetchTvSeasonDetails?(id: TmdbId, season: number, options?: FollowUpOptions): Promise<unknown>;
     fetchUserQuota?(): Promise<unknown>;
+    fetchRequestSettings?(): Promise<unknown>;
+    knownRequestSettings?(): unknown;
     shouldShowAdvanced(): boolean;
     requestMedia(id: TmdbId, type: MediaType, advanced: Record<string, never>, is4k: boolean, details: unknown): Promise<unknown>;
+    requestsFromNow?(): <T extends object>(titles: T[]) => T[];
     resolveJellyseerrBaseUrl?(): string;
-    checkUserStatus(): Promise<unknown>;
-    fetchSimilarMovies(id: number, options: { signal: AbortSignal }): Promise<unknown>;
-    fetchSimilarTvShows(id: number, options: { signal: AbortSignal }): Promise<unknown>;
-    fetchRecommendedMovies(id: number, options: { signal: AbortSignal }): Promise<unknown>;
-    fetchRecommendedTvShows(id: number, options: { signal: AbortSignal }): Promise<unknown>;
+    checkUserStatus(options?: { again?: boolean }): Promise<unknown>;
+    fetchSimilarMovies(id: number, options: { signal: AbortSignal; throwOnError?: boolean }): Promise<unknown>;
+    fetchSimilarTvShows(id: number, options: { signal: AbortSignal; throwOnError?: boolean }): Promise<unknown>;
+    fetchRecommendedMovies(id: number, options: { signal: AbortSignal; throwOnError?: boolean }): Promise<unknown>;
+    fetchRecommendedTvShows(id: number, options: { signal: AbortSignal; throwOnError?: boolean }): Promise<unknown>;
     fetchIssuesForMedia(id: TmdbId, type: MediaType, query: IssueQuery): Promise<unknown>;
     fetchIssueById(id: unknown): Promise<unknown>;
     replyToIssue(id: number, message: string): Promise<unknown>;
@@ -80,16 +92,16 @@ export interface SeerrApiFacade {
 export interface SeerrUiFacade {
     /** The Seerr icon library (core contract `SeerrUiFacade.icons`); only what More Info draws. */
     icons?: { request?: string; error?: string };
-    showSeasonSelectionModal?(id: TmdbId, type: 'tv', title: string, details: unknown, is4k?: boolean): unknown;
+    showSeasonSelectionModal?(id: TmdbId, type: 'tv', title: string, details: unknown, is4k?: boolean, onScreen?: boolean): unknown;
     showMovieRequestModal?(id: TmdbId, title: string, details: unknown, is4k: boolean): unknown;
     showCollectionRequestModal?(id: number, name: string): unknown;
     isQuotaError?(error: unknown): boolean;
     showQuotaErrorDialog?(error: unknown, mediaType: 'movie'): Promise<unknown>;
-    buildQuotaChip?(quota: unknown, mediaType: MediaType): unknown;
+    showQuotaLine?(mount: HTMLElement, mediaType: MediaType, wanted: () => boolean, className?: string): Promise<void>;
     formatEtaText?(download: unknown): string | null;
     createJellyseerrCard?(item: unknown, active: boolean, userFound: boolean): HTMLElement | null;
     cardInputsKey?(items: readonly unknown[]): unknown;
-    releasePosters?(root: ParentNode): void;
+    releasePosters?(root?: ParentNode): void;
     addMainStyles?(): void;
 }
 
@@ -111,6 +123,7 @@ export interface PluginConfigFacade {
     JellyseerrEnabled?: boolean;
     JellyseerrShowDetailPageLink?: boolean;
     JellyseerrShowDetailPageLinkAsText?: boolean;
+    MetadataIconsEnabled?: boolean;
     JellyseerrUseMoreInfoModal?: boolean;
     JellyseerrExcludeLibraryItems?: boolean;
     JellyseerrExcludeBlocklistedItems?: boolean;
@@ -128,9 +141,8 @@ export interface RequestManagerFacade {
     endMeasurement?(name: string): void;
 }
 
-export interface LifecycleHandleFacade { onTeardown(callback: () => void): unknown; teardownOn(event: 'navigate'): unknown }
+export interface LifecycleHandleFacade { onTeardown(callback: () => void): unknown; teardownOn(event: 'navigate'): unknown; addListener(target: EventTarget, type: string, listener: (event: Event) => void): void }
 export interface BodySubscription { unsubscribe(): void }
-export interface ObserverFacade { disconnect(): void }
 
 export interface CoreFacade {
     ui?: {
@@ -139,32 +151,40 @@ export interface CoreFacade {
     };
     api?: {
         plugin(path: string, options: { skipRetry: boolean; signal?: AbortSignal }): Promise<unknown>;
-        fetch(url: string, options: { skipRetry: boolean; signal?: AbortSignal }): Promise<unknown>;
+        fetch(url: string, options: { skipRetry: boolean; signal?: AbortSignal; timeoutMs?: number }): Promise<unknown>;
     };
     lifecycle?: { register(name: string): LifecycleHandleFacade };
-    mediaLanguage?: { uiLocale?(): string | null | undefined };
+    mediaLanguage?: { dateLocale?(): string | undefined };
     navigation?: {
         onNavigate(callback: () => void): unknown;
-        onViewPage(callback: (view: unknown, element: unknown, hash: unknown, item: unknown, event: Event | null) => void): unknown;
+        onViewPage(callback: (view: unknown, element: unknown, hash: unknown, item: unknown, event: Event | null) => void,
+            options?: { pages?: readonly string[] | null; fetchItem?: boolean; immediate?: boolean }): (() => void) | undefined | void;
     };
 }
 
 export interface HelpersFacade {
     getItemCached?(id: string, options?: ItemCacheOptions): Promise<unknown>;
-    getExternalLinkIconSize?(): number;
     hydrateAvatarImages?(root: ParentNode): void;
     isAdmin?(): boolean;
-    createObserver?(id: string, callback: () => void, target: Node, config: MutationObserverInit): ObserverFacade;
-    onBodyMutation?(id: string, callback: () => void): BodySubscription;
+    onBodyMutation?(id: string, callback: () => void, options?: { outsideCards?: boolean }): BodySubscription;
+    onNavigate?(callback: () => void): (() => void) | undefined | void;
     throttle?(callback: () => void, wait: number): () => void;
 }
 
 export interface MoreInfoFacade {
-    open?(id: TmdbId, type: string): Promise<void>;
+    /** `known`: the title as its card has it, drawn while its details load. `jeLazyGroup` marks a stand-in of the component loader. */
+    open?: ((id: TmdbId, type: string, known?: unknown) => Promise<void>) & { readonly jeLazyGroup?: string };
     close?(): void;
     checkForUnrequestedSeasons?: UnrequestedSeasonsCheck;
 }
-export type UnrequestedSeasonsCheck = (details: unknown, signal?: AbortSignal) => Promise<boolean>;
+/** (`throwOnError`: a list that could not be read is an error, not "no season is left".) */
+export type UnrequestedSeasonsCheck = (details: unknown, signal?: AbortSignal, options?: { throwOnError?: boolean }) => Promise<boolean>;
+
+/** What More Info uses of the component loader (`JE.loader`): its own modules are a group of their own. */
+export interface GroupLoaderFacade {
+    ensure(ids: readonly string[], options?: { pace?: 'boot'; prefetch?: boolean }): Promise<unknown>;
+    settled(): Promise<unknown>;
+}
 
 export interface CdnFacade { selfhst(path: string): string; flagPng(code: string): string }
 
@@ -173,13 +193,14 @@ export interface SeerrDetailsBridge {
     pluginConfig?: PluginConfigFacade;
     userConfig?: { elsewhere?: { Region?: string } };
     t?(key: string, params?: Record<string, string | number>): string;
-    toast?(message: string, duration?: number): void;
-    escapeHtml?(value: unknown): string;
+    toast?(message: string, duration?: number, options?: { failed?: boolean }): void;
     icon?(name: string): string;
     IconName?: { VIDEO: string; AUDIO: string; SUBTITLES: string; QUESTION: string };
     cdn?: CdnFacade;
     core?: CoreFacade;
     session?: SessionFacade;
+    live?: Live | undefined;
+    loader?: GroupLoaderFacade;
     helpers?: HelpersFacade;
     requestManager?: RequestManagerFacade;
     seerrStatus?: SeerrStatusFacade;
@@ -255,7 +276,7 @@ export interface MoreInfoSurface {
     fetchRatings(tmdbId: TmdbId, mediaType: MediaType, details: unknown, signal?: AbortSignal): Promise<unknown>;
     fetchMediaDetails(tmdbId: TmdbId, mediaType: MediaType): Promise<unknown>;
     getContentRating(details: unknown, mediaType: MediaType): string;
-    showError(message: string): void;
+    showError(message: string, error?: unknown): void;
     formatCurrency(amount: unknown): string | null;
 
     backfillSeasonMetadata(tmdbId: TmdbId, details: unknown): Promise<void>;
@@ -269,17 +290,19 @@ export interface MoreInfoSurface {
 
     buildRatingLogos(ratings: unknown, details: unknown, mediaType: MediaType, tmdbId: TmdbId): string;
     buildMediaFacts(details: unknown, mediaType: MediaType, tmdbId: TmdbId): string;
+    /** Fills the ratings and the links into the window, which is drawn without them. */
+    placeRatings(modal: HTMLElement, data: Record<string, unknown>, mediaType: MediaType, ratings: unknown): void;
     /** The site a TV phone link opens (shown as a QR code), or null when the URL does not qualify. */
     phoneProvider(url: unknown): string | null;
     phoneLabel(provider: string): string;
     qrcode(typeNumber: number, errorCorrectionLevel: QrErrorCorrectionLevel): QrCode;
-    buildStatusChip(status: number, status4k: number, isMovie: boolean, downloads?: readonly unknown[], downloads4k?: readonly unknown[],
+    buildStatusChip(status: number, status4k: number, downloads?: readonly unknown[], downloads4k?: readonly unknown[],
         jellyfinId?: string | null, jellyfinId4k?: string | null, is4kChip?: boolean): HTMLElement;
-    resolveStatusLabel(status: number, status4k: number, isMovie: boolean, downloads?: readonly unknown[], downloads4k?: readonly unknown[],
+    resolveStatusLabel(status: number, status4k: number, downloads?: readonly unknown[], downloads4k?: readonly unknown[],
         is4kChip?: boolean): { text: string; className: string };
     buildDownloadBars(downloads?: readonly unknown[], downloads4k?: readonly unknown[]): HTMLElement | null;
 
-    buildModalContent(details: unknown, mediaType: MediaType): string;
+    buildModalContent(details: unknown, mediaType: MediaType, opening?: boolean): string;
     buildRightPanel(details: unknown, mediaType: MediaType, parts: { budget: string | null; revenue: string | null; releaseDate: string | undefined; tmdbId: TmdbId }): string;
     buildStreamingProviders(details: unknown): string;
     buildCollectionCard(collection: unknown): string;
@@ -294,16 +317,17 @@ export interface MoreInfoSurface {
     buildTvRequestMoreButton(details: unknown, show4k?: boolean, canRequest4k?: boolean, context?: ActionContext): HTMLElement;
 
     buildSingle4kButton(details: unknown, context?: ActionContext): HTMLElement;
-    buildMovieActions(details: unknown, actionMount: Element | null, chipMount: Element | null, show4k: boolean, context?: ActionContext): HTMLElement | null;
-    mountRequestedChip(details: unknown, mediaType: MediaType, is4k: boolean, response?: unknown, context?: ActionContext): void;
+    buildMovieActions(details: unknown, show4k: boolean, context?: ActionContext): HTMLElement | null;
+    showAsked(details: Record<string, unknown>, mediaType: MediaType, modal: MoreInfoModalElement): void;
     maybeRenderMoreInfoQuotaChip(mount: HTMLElement | null, mediaType: MediaType, context?: ActionContext): Promise<void>;
     renderActions(details: unknown, mediaType: MediaType, modal?: MoreInfoModalElement | null): void;
+    renderOpening(details: Record<string, unknown>, modal: MoreInfoModalElement): void;
 }
 
 export type MoreInfoRegistry = Partial<MoreInfoSurface> & { state: MoreInfoState };
 
 /** The details group's own `JE.internals` slot (frontend.md §2.3). Its `JE.<name>` facades stay on the typed bridge. */
-export type SeerrDetailsOwn = { moreInfoModal?: MoreInfoRegistry };
+export type SeerrDetailsOwn = { moreInfoModal?: MoreInfoRegistry; seerrAsked?: Asked[] };
 /** Other features' facades the details group reads (published by their owners; optional, they may load later). */
 export interface SeerrDetailsPeers {
     hiddenContent: { filterJellyseerrResults(results: readonly unknown[], surface: 'recommendations'): unknown[] };
@@ -319,7 +343,7 @@ export function seerrDetailsContext(JE: SeerrDetailsBridge): SeerrDetailsContext
     let ctx = detailsContexts.get(JE);
     if (!ctx) {
         ctx = featureContext<SeerrDetailsOwn, SeerrDetailsPeers, SeerrDetailsBridge>('seerr', JE, {
-            internalSlots: ['moreInfoModal'],
+            internalSlots: ['moreInfoModal', 'seerrAsked'],
             internalsObject: () => JE.internals ?? (JE.internals = {}),
         });
         detailsContexts.set(JE, ctx);
@@ -348,18 +372,17 @@ export function translator(JE: SeerrDetailsBridge) {
     };
 }
 
-/** HTML-escape through the shared kit, or strictly here before it has loaded. */
-export function escaper(JE: SeerrDetailsBridge): (value: unknown) => string {
-    return value => {
-        if (JE.escapeHtml) return JE.escapeHtml(value);
-        return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
-    };
+/**
+ * The account and server a piece of work started under, for checks before each write and after each await: false too
+ * when the host has another one that the session has not noticed yet.
+ */
+export function identityLease(JE: SeerrDetailsBridge): () => boolean {
+    const host: Window & { ApiClient?: ApiClientFacade } = window;
+    return captureOrigin({ JE, apiClient: () => host.ApiClient }).current;
 }
 
-/** The account a piece of work started under, for checks after each await. */
-export function identityLease(JE: SeerrDetailsBridge): () => boolean {
-    const epoch = JE.session?.getEpoch?.();
-    return () => epoch === undefined || typeof JE.session?.isCurrent !== 'function' || JE.session.isCurrent(epoch);
-}
+/** What a request that answers at once needs of the page. */
+export const askPage = (JE: SeerrDetailsBridge): AskPage =>
+    ({ JE, own: seerrDetailsContext(JE).own, lease: () => ({ current: identityLease(JE) }) });
 
 export const SEERR_LOG = '🪼 Jellyfin Enhanced:';

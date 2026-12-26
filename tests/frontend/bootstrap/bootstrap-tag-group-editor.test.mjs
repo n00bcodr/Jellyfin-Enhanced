@@ -1,11 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness } from '../helpers/harness.mjs';
+import { createApiClient, createHarness } from '../helpers/harness.mjs';
+import { sharedWindow } from '../helpers/shared-window.mjs';
 
 // Panel controls outside the Media Tags hub that the settings wiring binds by id.
 const otherToggles = ['autoPauseToggle', 'autoResumeToggle', 'autoPipToggle', 'autoSkipIntroToggle', 'autoSkipOutroToggle', 'autoSkipRecapToggle', 'autoSkipPreviewToggle', 'autoSkipCommercialToggle',
   'randomButtonToggle', 'randomUnwatchedOnly', 'randomScopeCurrentContainer', 'showWatchProgressToggle', 'showFileSizesToggle', 'showItemBitrateToggle', 'showAudioLanguagesToggle',
   'removeContinueWatchingToggle', 'pauseScreenToggle', 'disableCustomSubtitleStyles', 'longPress2xEnabled', 'pipButtonEnabled', 'jumpBackButtonEnabled', 'subtitleSyncButtonEnabled', 'randomIncludeMovies', 'randomIncludeShows'];
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const page = otherToggles.map(id => `<input type="checkbox" id="${id}">`).join('')
+  + '<input id="pauseScreenDelayInput"><button id="releaseNotesBtn"></button><div id="jellyfin-enhanced-panel"></div>';
+const text = (key, params) => (params ? `${key}${JSON.stringify(params)}` : key);
+
+/** The panel modules over the real layout controller; `looks` has the rules section too. */
+function openPage(looks) {
+  const h = createHarness({ html: page, JE: { pluginConfig: {}, userConfig: { settings: {}, shortcuts: { Shortcuts: [] } }, currentSettings: {}, t: text, toast() {}, pauseScreenInstance: {} } });
+  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/rating-sources.js', 'enhanced/config.js', 'enhanced/icons.js']) h.load(file);
+  h.JE.currentSettings = h.JE.loadSettings();
+  h.JE.cdn = { flagSvg: code => `/flags/${code}.svg` };
+  h.load('tags/languagetags.js');
+  h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
+  for (const file of ['ui-panel-settings.js', 'ui-panel-tag-editor.js', 'ui-panel-tag-preview.js', 'ui-panel-media-tags.js']) h.load(`enhanced/settingspanel/${file}`);
+  if (looks) {
+    h.load('core/tag-look.js');
+    h.load('enhanced/settingspanel/ui-panel-tag-looks.js');
+  }
+  return h;
+}
+/** What the open page has registered with its panel, as `ctx.onClose` of the panel host. */
+const closers = [];
+const closePanel = () => { for (const close of closers.splice(0)) close(); };
+const leave = async () => { closePanel(); await settle(); };
+const pages = { plain: sharedWindow({ open: () => openPage(false), leave }), looks: sharedWindow({ open: () => openPage(true), leave }) };
 
 /**
  * The real Media Tags hub (ui-panel-media-tags.js) with the real tag group
@@ -13,46 +40,36 @@ const otherToggles = ['autoPauseToggle', 'autoResumeToggle', 'autoPipToggle', 'a
  * (ui-panel-tag-preview.js), wired by the real settings panel modules over
  * the real layout controller and settings transport (writes are captured).
  * jsdom has no IntersectionObserver, so the hub builds its preview at once.
+ * The modules are loaded once for the file; the page, JE's state and the server are each call's own, and a second call
+ * in a test closes the panel of the first.
  * @param {import('node:test').TestContext} t
  * @param {{stored?: object, plugin?: object}} [options]
  */
 function setup(t, { stored = {}, plugin = {}, looks = false } = {}) {
   const writes = [], toasts = [], calls = [];
-  const html = otherToggles.map(id => `<input type="checkbox" id="${id}">`).join('')
-    + '<input id="pauseScreenDelayInput"><button id="releaseNotesBtn"></button><div id="jellyfin-enhanced-panel"></div>';
-  const h = createHarness({ html,
-    JE: { pluginConfig: plugin, userConfig: { settings: { ...stored }, shortcuts: { Shortcuts: [] } }, currentSettings: {},
-      t: (key, params) => (params ? `${key}${JSON.stringify(params)}` : key), toast: message => toasts.push(message), pauseScreenInstance: {} },
-    apiClient: {
-      getUrl: path => path,
-      ajax: async request => { if (request.type === 'GET') return []; writes.push(request); },
-    } });
-  t.after(() => h.close());
-  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/rating-sources.js', 'enhanced/config.js', 'enhanced/icons.js']) h.load(file);
+  closePanel();
+  const h = (looks ? pages.looks : pages.plain)(t);
+  h.document.body.innerHTML = page;
+  Object.assign(h.JE, { pluginConfig: plugin, userConfig: { settings: { ...stored }, shortcuts: { Shortcuts: [] }, settingsRevision: 'fixture-loaded' }, currentSettings: {},
+    toast: message => toasts.push(message), pauseScreenInstance: {} });
+  h.window.ApiClient = createApiClient({
+    getUrl: path => path,
+    ajax: async request => { if (request.type === 'GET') return []; writes.push(request); },
+  });
   h.JE.currentSettings = h.JE.loadSettings();
-  h.JE.cdn = { flagSvg: code => `/flags/${code}.svg` };
-  h.load('tags/languagetags.js');
-  h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
-  h.JE.toast = message => toasts.push(message);
   for (const name of ['reinitializeTagLayout', 'reinitializeRatingTags', 'reinitializeGenreTags', 'reinitializeLanguageTags']) {
     const real = h.JE[name];
     h.JE[name] = (...args) => { calls.push(name); return real?.(...args); };
   }
-  for (const file of ['ui-panel-settings.js', 'ui-panel-tag-editor.js', 'ui-panel-tag-preview.js', 'ui-panel-media-tags.js']) h.load(`enhanced/settingspanel/${file}`);
   const ui = h.JE.internals.enhancedUi;
-  const ctx = { createToast: (key, enabled) => `${key}:${enabled}`, resetAutoCloseTimer() {}, help: h.document.getElementById('jellyfin-enhanced-panel'),
+  const ctx = { createToast: (key, enabled) => `${key}:${enabled}`, resetAutoCloseTimer() {}, onClose: close => closers.push(close), help: h.document.getElementById('jellyfin-enhanced-panel'),
     primaryAccentColor: '#fff', toggleAccentColor: '#0af', detailsBackground: '#222', presetBoxBackground: '#111' };
   ctx.help.innerHTML = ui.buildMediaTagsHubHtml(ctx);
-  if (looks) {
-    h.load('core/tag-look.js');
-    h.load('enhanced/settingspanel/ui-panel-tag-looks.js');
-    ui.wireTagLooks(ctx);
-  }
+  if (looks) ui.wireTagLooks(ctx);
   ui.wireSettingsListeners(ctx);
   ui.wireMiscSettingsControls(ctx);
   ui.wireTagGroupEditor(ctx);
   ui.wireMediaTagsHub(ctx);
-  const settle = () => new Promise(resolve => setImmediate(resolve));
   const $ = selector => h.document.querySelector(selector);
   const row = group => $(`.je-tge-row[data-group="${group}"]`);
   return { ...h, writes, toasts, calls, settle, $, row,
@@ -463,7 +480,7 @@ test('the four further MDBList sources can be chosen in the hub, and the preview
 });
 
 test('quality row exposes all aggregation policies, inherits the admin default, and persists changes', async t => {
-  const h = setup(t, { plugin: { SeriesQualityAggregation: 'latest' } });
+  const h = setup(t, { stored: { qualityTagsEnabled: true }, plugin: { SeriesQualityAggregation: 'latest' } });
   let refreshed = 0; h.JE.reinitializeQualityTags = () => refreshed++;
   const select = h.$('#seriesQualityAggregationSelect');
   assert.equal(select.value, '', 'follows the server');
@@ -472,6 +489,7 @@ test('quality row exposes all aggregation policies, inherits the admin default, 
   assert.equal(select.labels[0].textContent, 'series_quality_aggregation_label');
   await h.change(select, 'mixed');
   assert.equal(h.saved().seriesQualityAggregation, 'mixed');
+  await new Promise(resolve => h.window.setTimeout(resolve, 25)); // The choice is painted first.
   assert.equal(refreshed, 1);
 });
 
@@ -606,6 +624,18 @@ test('priority save fails while a subtitles toggle save is queued: persisted doc
   assert.equal(h.JE.currentSettings.languageTagsShowSubtitles, true);
   assert.deepEqual(Array.from(h.$('[data-language-priority-list]').children, el => el.dataset.languagePriorityCode), oldList);
   assert.equal(h.$('[data-language-priority-status]').textContent, 'language_priority_save_failed');
+});
+
+test('a preferred language saved after the panel was closed still reaches the posters', async t => {
+  const h = setup(t, { stored: { languageTagsEnabled: true, languageTagsPriority: ['ja', 'fr'] } });
+  let answer;
+  h.window.ApiClient.ajax = () => new Promise(resolve => { answer = resolve; });
+  await h.click(h.$('[data-language-priority-code="fr"] [data-language-priority-action="up"]'));
+  h.JE.internals.enhancedUi.tagGroupEditor.dispose();
+  h.calls.length = 0;
+  answer({ Revision: 'fixture-saved' });
+  await h.settle();
+  assert.ok(h.calls.includes('reinitializeLanguageTags'));
 });
 
 test('two priority edits in quick succession where the first fails: pending edit is dropped and retry uses rolled-back state', async t => {
@@ -754,4 +784,20 @@ for (const maximum of [1, 2]) test(`single-chip group controls are hidden for a 
     assert.equal(h.row(group).querySelector('[data-je-cap-control]').hidden, fixed, group);
     if (fixed) assert.equal(h.row(group).querySelector('.je-tge-summary').textContent.includes('summary_up_to'), false, group);
   }
+});
+
+test('the settings search names every control by its own label without a walk over the page for each', t => {
+  const h = setup(t);
+  // A control's `labels` is searched for in the whole document by the browser, for every control and every letter typed.
+  let walks = 0;
+  const kinds = ['HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement'].map(name => h.window[name].prototype);
+  const own = kinds.map(kind => Object.getOwnPropertyDescriptor(kind, 'labels'));
+  kinds.forEach((kind, i) => Object.defineProperty(kind, 'labels', { ...own[i], get() { walks++; return own[i].get.call(this); } }));
+  let entries;
+  try { entries = h.JE.internals.enhancedUi.mediaTagsHub.searchIndex(); } finally { kinds.forEach((kind, i) => Object.defineProperty(kind, 'labels', own[i])); }
+  assert.equal(walks, 0);
+  const text = node => node.textContent.replace(/\s+/g, ' ').trim();
+  const labelled = entries.filter(({ el }) => el.labels?.length && !el.hasAttribute('aria-label') && !el.querySelector('[data-je-label]'));
+  assert.ok(labelled.length > 10, `${labelled.length} controls have a label of their own`);
+  for (const { el, label } of labelled) assert.equal(label, text(el.labels[0].querySelector('[data-je-label]') || el.labels[0]));
 });

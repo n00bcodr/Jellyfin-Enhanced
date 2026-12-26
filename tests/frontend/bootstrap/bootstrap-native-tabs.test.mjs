@@ -62,6 +62,23 @@ test('native tabs mount once, escape labels, and remain stable across duplicate 
   assert.equal(h.mountCounts.requests, 1); assertAligned(h);
 });
 
+test("a tab's own button has its page made ready when the pointer or the focus reaches it, and shows blocks at the press while the page is not there", async t => {
+  const h = setup(t), asked = [];
+  h.JE.nativeTabs.register('requests', 'Requests', panel => { panel.innerHTML = '<div class="jellyfinenhanced requests"></div>'; }, 'download', opened => asked.push(opened));
+  await until(() => h.button());
+  for (const type of ['pointerenter', 'pointerdown', 'focus']) h.button().dispatchEvent(new h.window.Event(type));
+  assert.deepEqual(asked, [false, false, false]);
+  // Jellyfin's tabs say at the press, before the tab changes, which one it was.
+  const press = () => { h.button().click(); h.tabs.dispatchEvent(new h.window.CustomEvent('beforetabchange', { detail: { selectedTabIndex: 2, previousIndex: 0 } })); };
+  press();
+  assert.deepEqual(asked.slice(3), [true]);
+  const place = h.panel().firstElementChild;
+  assert.ok(place.querySelector('.je-skeleton-block'));
+  place.textContent = 'Three requests';
+  press();
+  assert.equal(place.textContent, 'Three requests', 'what the page has drawn stays');
+});
+
 // JE tabs mount at once from the live tabs and are relabelled when the Custom Tabs count arrives
 // (native-tabs.ts: a hung optional request must never block JE's own navigation).
 test('Custom Tabs count reserves positional slots before JE tabs', async t => {
@@ -279,6 +296,19 @@ test("the Android app's Back on a JE tab selects the Home tab instead of exiting
   assert.equal(exits, 1); assert.equal(homeClicks, 1);
 });
 
+test("the Android app's Back on a JE tab selects Home also with an earlier page kept hidden in front of it", async t => {
+  let exits = 0;
+  const h = setup(t, { hash: '#/home?tab=2&jeTab=requests', appBack: () => { exits++; } });
+  h.document.body.insertAdjacentHTML('afterbegin', '<div class="page hide" id="moviesPage"><div class="tabContent pageTabContent is-active" data-index="0"></div></div>');
+  h.register();
+  await until(() => h.panel()?.classList.contains('is-active'));
+  await settled(h);
+  let homeClicks = 0;
+  h.document.querySelector('.emby-tab-button[data-index="0"]').addEventListener('click', () => { homeClicks++; });
+  h.window.NavigationHelper.goBack();
+  assert.deepEqual([exits, homeClicks], [0, 1]);
+});
+
 test("the Android app's Back closes an open category page by its back arrow and a More Info modal through history", async t => {
   let exits = 0;
   const h = setup(t, { appBack: () => { exits++; } }); h.register();
@@ -366,3 +396,24 @@ for (const fragment of ['', '#jeType=movies']) {
   });
 }
 
+test('registered again under another title, a tab says it where it is: same button, same page, same place', async t => {
+  const h = setup(t);
+  h.JE.nativeTabs.register('requests', 'Requests', panel => { panel.textContent = 'Mounted'; });
+  h.JE.nativeTabs.register('calendar', 'Calendar', () => {});
+  await until(() => h.panel('calendar'));
+  const button = h.button(), panel = h.panel();
+  const link = Object.assign(h.document.createElement('button'), { id: 'je-native-tab-link-requests', title: 'Requests' });
+  h.document.body.append(link);
+  button.focus();
+  // What the loader does after another language was chosen (group-triggers.ts registerPageTabs).
+  h.JE.nativeTabs.register('requests', 'Anfragen', () => assert.fail('the page is not made again'));
+  h.JE.nativeTabs.register('calendar', 'Calendar', () => assert.fail('the page is not made again'));
+  assert.equal(h.button(), button);
+  assert.equal(button.textContent, 'Anfragen');
+  assert.equal(link.title, 'Anfragen');
+  assert.equal(h.document.activeElement, button);
+  assert.equal(h.panel(), panel);
+  assert.equal(panel.textContent, 'Mounted');
+  assert.equal(h.button('calendar').textContent, 'Calendar');
+  assertAligned(h);
+});

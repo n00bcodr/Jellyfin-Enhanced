@@ -1,3 +1,4 @@
+import { createReturningCards } from '../../../layout/returning-cards';
 import { boxSizes, blurRgba } from './blur';
 import { fitImage, parseColour, parseGradient, placeLayer, snap, splitLayers, startsPixelGrid } from './css-values';
 import { createDraw } from './draw';
@@ -51,6 +52,8 @@ import {
  */
 export function createStatusTagBackdrop(JE: BackdropHost) {
     const st = createBackdropState();
+    /** The hosts in st.detached, to be found again once they are back (releasedBack). */
+    const returning = createReturningCards((host) => st.detached.has(host));
     const fns = {} as BackdropFns;
     const { read } = createRead(st, fns);
     const drawing = createDraw(st, fns);
@@ -280,7 +283,11 @@ export function createStatusTagBackdrop(JE: BackdropHost) {
         // Off the page (its view was dropped, or its row is being moved): should the same nodes come back, the tag has
         // the live filter, and resume() takes the card up again.
         if (host.isConnected) setBlur(host, true);
-        else { host.dataset.jeBlur = '1'; st.detached.add(host); }
+        else {
+            host.dataset.jeBlur = '1';
+            st.detached.add(host);
+            returning.note(host);
+        }
         card.sig = '';
         card.on = [];
         card.latest = null;
@@ -552,6 +559,13 @@ export function createStatusTagBackdrop(JE: BackdropHost) {
         track,
         release,
         resume,
+        /**
+         * Whether a card released while it was off the page is back on it, so
+         * resume() would take it up again (the tag pipeline then resumes every
+         * card it scanned; see layout/card-context.ts resumeDue). Null when that
+         * cannot be told (no WeakRef).
+         */
+        releasedBack: returning.anyBack,
         refresh,
         setActive,
         isActive: () => st.active,

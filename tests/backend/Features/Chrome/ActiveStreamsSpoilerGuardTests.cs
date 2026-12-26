@@ -11,6 +11,7 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -24,7 +25,8 @@ namespace JE.Tests.Features.Chrome;
 [Collection("Plugin singleton")]
 public class ActiveStreamsSpoilerGuardTests
 {
-    private sealed class Lab : IDisposable
+    /// <summary>A guarded or unguarded show with a watched and an unwatched episode, for an administrator.</summary>
+    internal sealed class Lab : IDisposable
     {
         public ApiPluginFixture Plugin { get; } = new();
         public User Viewer { get; } = new("admin", "default", "default") { Id = Guid.NewGuid() };
@@ -34,8 +36,12 @@ public class ActiveStreamsSpoilerGuardTests
         public Series Show { get; } = new() { Id = Guid.NewGuid(), Name = "Show" };
         public Episode Watched { get; }
         public Episode Unwatched { get; }
+
+        /// <summary>The episodes the viewer has watched.</summary>
+        public List<Episode> Seen { get; }
         public PluginConfiguration Config => Plugin.Plugin.Configuration;
-        private readonly SpoilerSeerrRedactor redactor;
+        public SpoilerSeerrRedactor Redactor { get; }
+        public SeriesProgressFake Progress { get; }
 
         public Lab()
         {
@@ -49,7 +55,11 @@ public class ActiveStreamsSpoilerGuardTests
             Library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => q.ItemIds.ToList());
             // The viewer has seen the pilot and not the second episode.
             Library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.ParentId == Show.Id && q.IsPlayed == null))).Returns([Watched, Unwatched]);
-            Library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.ParentId == Show.Id && q.IsPlayed == true))).Returns([Watched]);
+            Seen = [Watched];
+            Library.Setup(l => l.GetItemIds(It.Is<InternalItemsQuery>(q => q.IsPlayed == true))).Returns((InternalItemsQuery q) => Seen.Select(e => e.Id).Intersect(q.ItemIds).ToList());
+            // Or it is asked about listed episodes.
+            Library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.ItemIds.Length > 0))).Returns((InternalItemsQuery q) =>
+                q.ItemIds.Select(id => Library.Object.GetItemById(id)).OfType<Episode>().ToList<BaseItem>());
             // Two other devices are playing the two episodes.
             Sessions.SetupGet(s => s.Sessions).Returns(new[] { Playing(Watched), Playing(Unwatched) });
 
@@ -57,8 +67,9 @@ public class ActiveStreamsSpoilerGuardTests
                 new SpoilerIdentityService(Users.Object, Plugin.Core.Logger, Plugin.Core.Paths.Object), Plugin.Core.Logger);
             var resolver = new SpoilerUserResolver(Plugin.Core.Manager, Library.Object, Plugin.Core.Logger, identities);
             var data = new Mock<IUserDataManager>();
-            redactor = new SpoilerSeerrRedactor(resolver, Library.Object, Users.Object, data.Object,
-                new SpoilerNextUnwatchedService(Library.Object, Users.Object, data.Object, Plugin.Core.Logger));
+            Redactor = new SpoilerSeerrRedactor(resolver, Library.Object, Users.Object, data.Object,
+                SeriesProgressFake.Service(Library.Object, Users.Object, data.Object, Plugin.Core.Logger, out var progress));
+            Progress = progress;
         }
 
         private Episode Episode(int number, string name) => new()
@@ -77,6 +88,51 @@ public class ActiveStreamsSpoilerGuardTests
             }
         };
 
+        /// <summary>Someone plays on into the second file of the unwatched episode, or of the pilot.</summary>
+        public void PlaySecondFiles()
+        {
+            var parts = new[] { Watched, Unwatched }.Select(episode =>
+            {
+                var part = new Video { Id = Guid.NewGuid(), OwnerId = episode.Id, Name = episode.Name + " - part2", Path = "/media/" + episode.Name + " - part2.mkv" };
+                episode.AdditionalParts = [part.Path];
+                Library.Setup(l => l.GetItemById(part.Id)).Returns(part);
+                return new SessionInfo(Sessions.Object, NullLogger.Instance)
+                {
+                    UserId = Guid.NewGuid(), UserName = "someone", NowPlayingItem = new BaseItemDto { Id = part.Id, Type = BaseItemKind.Video, Name = part.Name }
+                };
+            }).ToArray();
+            Sessions.SetupGet(s => s.Sessions).Returns(parts);
+        }
+
+        /// <summary>
+        /// Someone plays a new episode since before Jellyfin had read it in: it is named by its file, in a season folder
+        /// of the show. The session keeps the item without a series and numbers for as long as it plays.
+        /// </summary>
+        public Episode PlayUnread()
+        {
+            var season = new Season { Id = Guid.NewGuid(), ParentId = Show.Id };
+            var arrived = new Episode { Id = Guid.NewGuid(), ParentId = season.Id, Name = "Show S01E03 The hero dies" };
+            foreach (var item in new BaseItem[] { season, arrived }) Library.Setup(l => l.GetItemById(item.Id)).Returns(item);
+            Sessions.SetupGet(s => s.Sessions).Returns([new SessionInfo(Sessions.Object, NullLogger.Instance)
+            {
+                UserId = Guid.NewGuid(), UserName = "someone", NowPlayingItem = new BaseItemDto { Id = arrived.Id, Type = BaseItemKind.Episode, Name = arrived.Name, SeriesId = Guid.Empty }
+            }]);
+            return arrived;
+        }
+
+        /// <summary>Someone plays the series' trailer, someone else a scene cut from the unwatched episode.</summary>
+        public void PlayExtras()
+            => Sessions.SetupGet(s => s.Sessions).Returns(new[] { (new Trailer(), Show.Id, ExtraType.Trailer), (new Video(), Unwatched.Id, ExtraType.DeletedScene) }.Select(row =>
+            {
+                var (extra, owner, kind) = row;
+                (extra.Id, extra.OwnerId, extra.ExtraType, extra.Name) = (Guid.NewGuid(), owner, kind, "The hero dies");
+                Library.Setup(l => l.GetItemById(extra.Id)).Returns(extra);
+                return new SessionInfo(Sessions.Object, NullLogger.Instance)
+                {
+                    UserId = Guid.NewGuid(), UserName = "someone", NowPlayingItem = new BaseItemDto { Id = extra.Id, Type = extra.GetBaseItemKind(), Name = extra.Name }
+                };
+            }).ToArray());
+
         public void GuardShow()
         {
             var state = new UserSpoilerBlur();
@@ -88,7 +144,7 @@ public class ActiveStreamsSpoilerGuardTests
         public List<string?> Names()
         {
             var controller = (JeChromeController)ApiAssetTests.Controller(typeof(JeChromeController), Plugin.Core,
-                Users.Object, Plugin.Core.Manager, Sessions.Object, redactor);
+                Users.Object, Plugin.Core.Manager, Sessions.Object, Redactor);
             controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
                 new Claim("Jellyfin-UserId", Viewer.Id.ToString()), new Claim(ClaimTypes.Role, "Administrator")], "test"));
             var body = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(controller.GetActiveSessions()).Value);
@@ -97,13 +153,16 @@ public class ActiveStreamsSpoilerGuardTests
 
         /// <summary>The same list as the bootstrap payload carries it.</summary>
         public List<string?> BootstrapNames()
+            => JsonSerializer.SerializeToElement(Bootstrap().Prefetched!.ActiveStreamSessions).EnumerateArray()
+                .Select(s => s.GetProperty("NowPlayingItem").GetProperty("Name").GetString()).ToList();
+
+        /// <summary>The bootstrap payload for the administrator.</summary>
+        public Jellyfin.Plugin.JellyfinEnhanced.Transport.BootstrapResponse Bootstrap()
         {
             var maintenance = new Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance.MaintenanceModeService(Users.Object, Sessions.Object, Plugin.Core.Paths.Object, Plugin.Core.Logger);
-            var controller = ApiAssetTests.Controller(Plugin.Core, maintenance, Plugin.Core.Manager, Users.Object, Sessions.Object, Library.Object, redactor);
+            var controller = ApiAssetTests.Controller(Plugin.Core, maintenance, Plugin.Core.Manager, Users.Object, Sessions.Object, Library.Object, Redactor);
             controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(Viewer.Id, true);
-            var body = Assert.IsType<Jellyfin.Plugin.JellyfinEnhanced.Transport.BootstrapResponse>(Assert.IsType<JsonResult>(controller.GetBootstrap()).Value);
-            return JsonSerializer.SerializeToElement(body.Prefetched!.ActiveStreamSessions).EnumerateArray()
-                .Select(s => s.GetProperty("NowPlayingItem").GetProperty("Name").GetString()).ToList();
+            return Assert.IsType<Jellyfin.Plugin.JellyfinEnhanced.Transport.BootstrapResponse>(Assert.IsType<JsonResult>(controller.GetBootstrap()).Value);
         }
 
         public void Dispose()
@@ -120,6 +179,47 @@ public class ActiveStreamsSpoilerGuardTests
         lab.GuardShow();
         Assert.Equal(["Pilot", "Season 1, Episode 2"], lab.Names());
         Assert.Equal(["Pilot", "Season 1, Episode 2"], lab.BootstrapNames());
+    }
+
+    [Fact]
+    public void TheSecondFileOfAGuardedEpisodeKeepsTheTitleItsFileNameCarriesOutOfTheList()
+    {
+        using var lab = new Lab();
+        lab.PlaySecondFiles();
+        Assert.Equal(["Pilot - part2", "The one where the hero dies - part2"], lab.Names());
+        lab.GuardShow();
+        Assert.Equal(["Pilot - part2", "Part 2"], lab.Names());
+        Assert.Equal(["Pilot - part2", "Part 2"], lab.BootstrapNames());
+        // A file whose title cannot be looked up is not named, and the list still comes.
+        lab.Library.Setup(l => l.GetItemById(It.IsAny<Guid>())).Throws(new InvalidOperationException("fixture: database is locked"));
+        Assert.Equal(["Part", "Part"], lab.Names());
+    }
+
+    [Fact]
+    public void AnEpisodeStartedBeforeJellyfinHasReadItInKeepsItsFileNameOutOfTheList()
+    {
+        using var lab = new Lab();
+        var arrived = lab.PlayUnread();
+        Assert.Equal([arrived.Name], lab.Names());
+        lab.GuardShow();
+        Assert.Equal([string.Empty], lab.Names());
+        Assert.Equal([string.Empty], lab.BootstrapNames());
+        lab.Library.Setup(l => l.GetItemById(arrived.Id)).Throws(new InvalidOperationException("fixture: database is locked"));
+        Assert.Equal([string.Empty], lab.Names());
+        // Another show's new episode keeps its name.
+        lab.Library.Setup(l => l.GetItemById(arrived.Id)).Returns(new Episode { Id = arrived.Id, ParentId = Guid.NewGuid(), Name = arrived.Name });
+        Assert.Equal([arrived.Name], lab.Names());
+    }
+
+    [Fact]
+    public void AnExtraOfAGuardedSeriesIsListedByItsKind()
+    {
+        using var lab = new Lab();
+        lab.PlayExtras();
+        Assert.Equal(["The hero dies", "The hero dies"], lab.Names());
+        lab.GuardShow();
+        Assert.Equal(["Trailer", "Deleted Scene"], lab.Names());
+        Assert.Equal(["Trailer", "Deleted Scene"], lab.BootstrapNames());
     }
 
     [Fact]

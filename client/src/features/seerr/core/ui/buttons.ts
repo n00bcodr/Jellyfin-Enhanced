@@ -1,12 +1,11 @@
-import type { SeerrCoreHost } from '../../host-core';
+import { askPage, type SeerrCoreHost } from '../../host-core';
 import type { SeasonAnalysis, SeerrUiFacade } from '../contract';
 import { isMediaItem } from '../decode';
 import { analyzeSeasonStatuses, hasDownloads } from '../display';
 import { DISPLAY, MEDIA, getButtonConfig, resolve4kDisplayStatus, resolveDisplayStatus } from '../status';
 import type { SeerrMediaItem } from '../types';
-import {
-    bindViewOrigin, isViewCurrent, captureOrigin, classifyFailure, errorBody, escapeWith, firstInstall, groupInternals, uncertainMessage
-} from '../runtime';
+import { askAtOnce } from '../ask';
+import { bindViewOrigin, isViewCurrent, firstInstall, groupInternals } from '../runtime';
 import { ICONS } from './icon-markup';
 
 const ARROW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M12.53 16.28a.75.75 0 01-1.06 0l-7.5-7.5a.75.75 0 011.06-1.06L12 14.69l6.97-6.97a.75.75 0 111.06 1.06l-7.5 7.5z" clip-rule="evenodd" /></svg>';
@@ -18,18 +17,16 @@ export function installButtons(host: SeerrCoreHost): void {
     const ui: Partial<SeerrUiFacade> = JE.jellyseerrUI ||= {};
     const internals = groupInternals(JE);
     const state = internals.state;
-    const escapeHtml = escapeWith(JE);
     const icons = () => internals.icons ?? ICONS;
     // The live submission handler of each button: a reconfigured button drops the old one,
-    // so one click cannot submit twice or with stale media, and a late answer is ignored.
-    const requestHandlers = new WeakMap<HTMLButtonElement, (event: MouseEvent) => Promise<void>>();
+    // so one click cannot submit twice or with stale media.
+    const requestHandlers = new WeakMap<HTMLButtonElement, (event: MouseEvent) => void>();
 
-    /** TV: older engines drop focus to <body> when the focused button is disabled; keep it on the card's poster. */
-    function disableKeepingFocus(button: HTMLButtonElement): void {
+    /** TV: older engines drop focus to <body> when the focused button is disabled, as it is from the press on; keep it on the card's poster. */
+    function keepFocus(button: HTMLButtonElement): void {
         if (document.activeElement === button && JE.core?.ui?.isTvLayout?.()) {
             button.closest('.jellyseerr-card')?.querySelector<HTMLElement>('.jellyseerr-poster-image')?.focus();
         }
-        button.disabled = true;
     }
 
     function configureRequestButton(button: HTMLButtonElement, value: unknown, isJellyseerrActive: boolean, jellyseerrUserFound: boolean): void {
@@ -88,10 +85,10 @@ export function installButtons(host: SeerrCoreHost): void {
         if (display4k === DISPLAY.AVAILABLE) {
             arrow.disabled = true;
             arrow.classList.add('jellyseerr-split-arrow-disabled', 'jellyseerr-4k-available');
-            arrow.title = '4K Available';
+            arrow.title = JE.t('jellyseerr_btn_available_4k');
         } else if (display4k === DISPLAY.PENDING || display4k === DISPLAY.REQUESTED || display4k === DISPLAY.PROCESSING) {
             arrow.classList.add('jellyseerr-4k-pending');
-            arrow.title = '4K Requested';
+            arrow.title = JE.t('jellyseerr_btn_requested_4k');
         } else {
             arrow.title = JE.t('jellyseerr_btn_request_4k');
         }
@@ -157,67 +154,34 @@ export function installButtons(host: SeerrCoreHost): void {
         }
     }
 
-    const idleRequestHtml = () => `${icons().request}<span>${JE.t('jellyseerr_btn_request')}</span>`;
-    /** The message for a definite rejection, as the card has always shown it. */
-    function rejectionMessage(error: unknown, kind: ReturnType<typeof classifyFailure>): string {
-        if (kind === 'user-not-found') return JE.t('jellyseerr_btn_user_not_found');
-        const { code, message } = errorBody(error);
-        if (kind === 'permission') {
-            return JE.t(code ? `jellyseerr_err_${code}` : 'jellyseerr_err_no_request_permission') || JE.t('jellyseerr_err_no_request_permission');
-        }
-        if (kind === 'uncertain') return uncertainMessage(JE);
-        return message || JE.t('jellyseerr_btn_error');
-    }
-    /**
-     * One movie submission from a card button. The account it started under
-     * owns the answer: a late answer for another account, or for a button that
-     * has been reconfigured since, changes nothing on screen.
-     */
-    function movieRequestHandler(target: HTMLButtonElement, item: SeerrMediaItem, preventDefault: boolean): (event: MouseEvent) => Promise<void> {
-        const handler = async (event: MouseEvent) => {
+    /** One press on a card's button asks for the movie: its cards say so at once (core/ask.ts). */
+    function movieRequestHandler(target: HTMLButtonElement, item: SeerrMediaItem, preventDefault: boolean): (event: MouseEvent) => void {
+        JE.jellyseerrAPI?.readRequestDefaults?.('movie');
+        return event => {
             if (preventDefault) event.preventDefault();
             event.stopPropagation();
             const api = JE.jellyseerrAPI;
             if (!api || !isViewCurrent(host, target)) return;
+            const title = item.title || item.name || '';
             if (api.shouldShowAdvanced()) {
-                void ui.showMovieRequestModal?.(item.id, item.title || item.name || '', item, false);
+                void ui.showMovieRequestModal?.(item.id, title, item, false);
                 return;
             }
-            const origin = captureOrigin(host);
-            disableKeepingFocus(target);
-            target.innerHTML = `<span>${JE.t('jellyseerr_btn_requesting')}</span><span class="jellyseerr-button-spinner"></span>`;
-            const live = () => requestHandlers.get(target) === handler;
-            try {
-                await api.requestMedia(item.id, 'movie', {}, false, item);
-                if (!live()) return;
-                if (!origin.current()) { target.disabled = false; target.innerHTML = idleRequestHtml(); return; }
+            keepFocus(target);
+            askAtOnce(askPage(host), {
+                mediaType: 'movie', tmdbId: item.id, is4k: false, title,
+                send: () => api.requestMedia(item.id, 'movie', {}, false, item),
                 // The cached result itself records the request, so a rebuilt card shows it.
-                if (!item.mediaInfo) item.mediaInfo = {};
-                item.mediaInfo.status = MEDIA.PROCESSING;
-                target.innerHTML = `<span>${JE.t('jellyseerr_btn_requested')}</span>${icons().requested}`;
-                target.classList.remove('jellyseerr-button-request');
-                target.classList.add('jellyseerr-button-pending');
-            } catch (error) {
-                if (!live()) return;
-                target.disabled = false;
-                if (!origin.current()) { target.innerHTML = idleRequestHtml(); return; }
-                if (ui.isQuotaError?.(error)) {
-                    await ui.showQuotaErrorDialog?.(error, 'movie');
-                    if (!live()) return;
-                    target.innerHTML = idleRequestHtml();
-                    return;
-                }
-                const kind = classifyFailure(error, JE.pluginConfig?.JellyseerrShowQuotaInfo !== false);
-                target.innerHTML = `<span>${escapeHtml(rejectionMessage(error, kind))}</span>${icons().error}`;
-                target.classList.add('jellyseerr-button-error');
-            }
+                done(status) { item.mediaInfo = { ...item.mediaInfo, status }; }
+            });
         };
-        return handler;
     }
 
     function configureMovieButton(button: HTMLButtonElement, item: SeerrMediaItem): void {
         bindViewOrigin(host, button);
         button.dataset.searchResultItem = JSON.stringify(item);
+        button.dataset.tmdbId = String(item.id);
+        button.dataset.mediaType = 'movie';
         const status = item.mediaInfo ? item.mediaInfo.status : 1;
         // A 4K download says nothing about a deleted non-4K copy.
         const downloads = status === MEDIA.DELETED ? (item.mediaInfo?.downloadStatus?.length ?? 0) > 0 : hasDownloads(item);

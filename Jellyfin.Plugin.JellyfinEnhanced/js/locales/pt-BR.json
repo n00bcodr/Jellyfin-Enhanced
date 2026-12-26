@@ -179,6 +179,7 @@
     "jellyseerr_modal_requesting": "Solicitando…",
     "jellyseerr_modal_toast_request_success": "{{icon:tv}} Solicitada(s) {count} temporada(s) de \"{title}\"",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} Falha ao solicitar temporadas",
+    "jellyseerr_not_requested": "\"{title}\" não foi solicitado.",
     "jellyseerr_modal_title_movie": "Solicitar Filme",
     "jellyseerr_modal_requested_by": "Solicitado por",
     "jellyseerr_modal_overview": "Visão geral",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "Próximo trailer",
     "tv_clip_auto_next": "Próximo automático",
     "tv_clip_pause": "Pausar",
-    "tv_clip_other": "Selecionar outro trailer"
+    "tv_clip_other": "Selecionar outro trailer",
+    "requests_pending_badge_label": "{count} solicitações pendentes",
+    "requests_pending_badge_label_one": "{count} solicitação pendente"
 }

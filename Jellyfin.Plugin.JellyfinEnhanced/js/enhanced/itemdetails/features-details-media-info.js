@@ -34,6 +34,8 @@
     externalLink: () => externalLink,
     navigateRoute: () => navigateRoute,
     pathSegment: () => pathSegment,
+    placeLinks: () => placeLinks,
+    removeLinks: () => removeLinks,
     safeHref: () => safeHref,
     tagListRoute: () => tagListRoute
   });
@@ -55,7 +57,7 @@
   var export3 = /* @__PURE__ */ sharedExport(shared, "currentUserId");
   var export4 = /* @__PURE__ */ sharedExport(shared, "dashboard");
   var export5 = /* @__PURE__ */ sharedExport(shared, "detailsContext");
-  var export9 = /* @__PURE__ */ sharedExport(shared, "serverId");
+  var export8 = /* @__PURE__ */ sharedExport(shared, "serverId");
 
   // client/src/features/shared/dom.ts
   function createCustomElement(tag, is) {
@@ -83,6 +85,20 @@
     if (typeof options.setup === "function") options.setup(anchor);
     return anchor;
   }
+  function removeLinks(selector, within = document) {
+    within.querySelectorAll(selector).forEach((link) => {
+      if (link.previousSibling?.nodeType === Node.TEXT_NODE) link.previousSibling.remove();
+      link.remove();
+    });
+  }
+  function placeLinks(row, selector, links) {
+    const first = row.querySelector(selector), space = first?.previousSibling;
+    if (!first && !links.hasChildNodes()) return;
+    const spot = document.createComment("");
+    row.insertBefore(spot, space?.nodeType === Node.TEXT_NODE ? space : first);
+    removeLinks(selector, row);
+    spot.replaceWith(links);
+  }
   function tagListRoute(tag, serverId) {
     return `list.html?type=tag&tag=${encodeURIComponent(tag)}&serverId=${serverId}`;
   }
@@ -100,7 +116,7 @@
 
   // client/generated-shared/stub/client/src/features/details-providers/page.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/details-providers/page");
-  var export8 = /* @__PURE__ */ sharedExport(shared2, "lookupItem");
+  var export32 = /* @__PURE__ */ sharedExport(shared2, "lookupItem");
 
   // client/generated-shared/stub/client/src/features/details-providers/wire.ts
   var shared3 = /* @__PURE__ */ sharedModule("features/details-providers/wire");
@@ -108,8 +124,9 @@
   var export52 = /* @__PURE__ */ sharedExport(shared3, "field");
   var export7 = /* @__PURE__ */ sharedExport(shared3, "isRecord");
   var export82 = /* @__PURE__ */ sharedExport(shared3, "list");
-  var export92 = /* @__PURE__ */ sharedExport(shared3, "num");
+  var export9 = /* @__PURE__ */ sharedExport(shared3, "num");
   var export11 = /* @__PURE__ */ sharedExport(shared3, "str");
+  var export122 = /* @__PURE__ */ sharedExport(shared3, "stringList");
 
   // client/src/features/details-providers/media-info-domain.ts
   function formatSize(bytes) {
@@ -220,70 +237,80 @@
   var itemStatsRequests = /* @__PURE__ */ new Map();
   var epochNow = () => JE.session ? JE.session.getEpoch() : 0;
   var isEpochCurrent = (epoch) => !JE.session || JE.session.isCurrent(epoch);
+  var progressChips = /* @__PURE__ */ new WeakMap();
+  var bitrateChips = /* @__PURE__ */ new WeakMap();
+  var languageChips = /* @__PURE__ */ new WeakMap();
+  var progressRevision = 0;
+  function forgetWatchProgress() {
+    progressRevision++;
+    watchProgressCache.clear();
+    itemStatsRequests.clear();
+    for (const chip of document.querySelectorAll(".mediaInfoItem-watchProgress")) {
+      const redraw = progressChips.get(chip);
+      if (redraw && !chip.closest(".hide")) redraw.ask();
+      else chip.remove();
+    }
+  }
+  var userData = null;
+  function stopUserData() {
+    const ending = userData;
+    userData = null;
+    if (typeof ending?.stop !== "function") return;
+    try {
+      ending.stop();
+    } catch {
+    }
+  }
+  function watchUserData() {
+    const client = export0();
+    if (!client.subscribe || userData?.client === client) return;
+    stopUserData();
+    try {
+      userData = { client, stop: client.subscribe(["UserDataChanged"], forgetWatchProgress) };
+    } catch (error) {
+      console.warn("🪼 Jellyfin Enhanced: no user data messages; watch progress is read again after the player closes:", error);
+      userData = { client, stop: null };
+    }
+  }
+  var inPlayer = () => /^#!?\/video/.test(window.location.hash);
+  var wasInPlayer = inPlayer();
+  JE.core?.navigation?.onNavigate(() => {
+    const left = wasInPlayer && !inPlayer();
+    wasInPlayer = inPlayer();
+    if (left) forgetWatchProgress();
+  });
   JE.session?.onUserChange("details-media-info", () => {
+    stopUserData();
+    progressRevision++;
     watchProgressCache.clear();
     fileSizeCache.clear();
     audioLanguageCache.clear();
-    for (const entry of itemStatsRequests.values()) {
-      if (entry.visit) entry.ctl?.abort();
-    }
     itemStatsRequests.clear();
   });
   function decodeStats(value) {
     return {
-      size: export92(export52(value, "size")) ?? 0,
-      progress: export92(export52(value, "progress")) ?? 0,
-      totalPlaybackTicks: export92(export52(value, "totalPlaybackTicks")) ?? 0,
-      totalRuntimeTicks: export92(export52(value, "totalRuntimeTicks")) ?? 0
+      size: export9(export52(value, "size")) ?? 0,
+      progress: export9(export52(value, "progress")) ?? 0,
+      totalPlaybackTicks: export9(export52(value, "totalPlaybackTicks")) ?? 0,
+      totalRuntimeTicks: export9(export52(value, "totalRuntimeTicks")) ?? 0
     };
   }
-  function fetchItemStats(itemId, mediaSourceId, prefetchVisit = null) {
+  function fetchItemStats(itemId, mediaSourceId) {
     const key = `${itemId}|${mediaSourceId || ""}`;
     const now = Date.now();
     const existing = itemStatsRequests.get(key);
-    if (existing && now - existing.ts < ITEMSTATS_CACHE_TTL) {
-      if (existing.prefetched && !prefetchVisit) {
-        existing.visit = null;
-        existing.ctl = null;
-        const claimEpoch = epochNow();
-        return existing.promise.catch((error) => {
-          if (!isEpochCurrent(claimEpoch)) throw error;
-          return fetchItemStats(itemId, mediaSourceId);
-        });
-      }
-      return existing.promise;
-    }
+    if (existing && now - existing.ts < ITEMSTATS_CACHE_TTL) return existing.promise;
     const path = `/item-stats/${export3()}/${itemId}${mediaSourceId ? `?mediaSourceId=${encodeURIComponent(mediaSourceId)}` : ""}`;
-    const ctl = prefetchVisit ? new AbortController() : null;
     const plugin = JE.core?.api?.plugin;
-    const promise = plugin ? plugin(path, ctl ? { skipRetry: true, signal: ctl.signal } : { skipRetry: true }) : export0().ajax({ type: "GET", url: export0().getUrl(`/JellyfinEnhanced${path}`), dataType: "json" });
-    const entry = { promise, ts: now, prefetched: !!prefetchVisit, visit: prefetchVisit, ctl };
+    const promise = plugin ? plugin(path, { skipRetry: true }) : export0().ajax({ type: "GET", url: export0().getUrl(`/JellyfinEnhanced${path}`), dataType: "json" });
+    const entry = { promise, ts: now };
     itemStatsRequests.set(key, entry);
     promise.catch(() => {
       if (itemStatsRequests.get(key) === entry) itemStatsRequests.delete(key);
     });
     return promise;
   }
-  function prefetchItemStats(itemId, mediaSourceId, { watchProgress, fileSize }, visit) {
-    if (!JE.core?.api?.plugin) return;
-    const now = Date.now();
-    const progress = watchProgressCache.get(itemId);
-    const size = fileSizeCache.get(`${itemId}|${mediaSourceId || ""}`);
-    const needed = watchProgress && !(progress && now - progress.ts < WATCHPROGRESS_CACHE_TTL) || fileSize && !(size && now - size.ts < FILESIZE_CACHE_TTL);
-    if (needed) fetchItemStats(itemId, mediaSourceId, visit).catch(() => {
-    });
-  }
-  function discardItemStatsPrefetch(visit) {
-    for (const [key, entry] of itemStatsRequests) {
-      if (entry.visit !== visit) continue;
-      entry.ctl?.abort();
-      itemStatsRequests.delete(key);
-    }
-  }
-  function nextFrame() {
-    return new Promise((resolve) => requestAnimationFrame(() => resolve()));
-  }
-  var LOADING_HTML = `<span class="material-icons" style="font-size: inherit; margin-right: 0.3em;">hourglass_empty</span> ...`;
+  var LOADING_HTML = `<span class="material-icons" aria-hidden="true" style="font-size: inherit; margin-right: 0.3em;">hourglass_empty</span> ...`;
   var timeFormat = () => JE.currentSettings?.watchProgressTimeFormat || "hours";
   function persistWatchProgressMode(mode) {
     const settings = JE.currentSettings ?? (JE.currentSettings = {});
@@ -291,32 +318,44 @@
     if (typeof JE.saveUserSettings === "function") JE.saveUserSettings("settings.json", settings);
   }
   async function displayWatchProgress(itemId, container, mediaSourceId = null) {
+    watchUserData();
     if (container.classList.contains("hide")) container.classList.remove("hide");
     const existing = container.querySelector(".mediaInfoItem-watchProgress");
     if (existing) {
-      if (existing.dataset.itemId === itemId) return;
+      if (existing.dataset.itemId === itemId) {
+        progressChips.get(existing)?.show();
+        return;
+      }
       existing.remove();
     }
     const now = Date.now();
     const cached = watchProgressCache.get(itemId);
     const placeholder = document.createElement("div");
-    placeholder.className = "mediaInfoItem mediaInfoItem-watchProgress";
+    placeholder.className = "mediaInfoItem mediaInfoItem-watchProgress focusable";
     placeholder.dataset.itemId = itemId;
     placeholder.title = JE.t("watch_progress_tooltip");
     placeholder.style.display = "flex";
     placeholder.style.verticalAlign = "middle";
     placeholder.style.alignItems = "center";
-    placeholder.style.margin = "0 1em 0 0 !important";
     placeholder.style.cursor = "pointer";
-    placeholder.addEventListener("click", () => {
+    const cycle = () => {
       const watchProgress = watchProgressCache.get(itemId);
       if (!watchProgress) return;
       const div = placeholder.querySelector(".mediaInfoItem-watchProgress-value");
       if (!div) return;
       const newMode = nextWatchProgressMode(div.dataset.type || "percentage");
       div.dataset.type = newMode;
+      div.dataset.format = timeFormat();
       div.innerHTML = watchProgressText(watchProgress, newMode, timeFormat());
       persistWatchProgressMode(newMode);
+    };
+    placeholder.addEventListener("click", cycle);
+    placeholder.setAttribute("role", "button");
+    placeholder.tabIndex = 0;
+    placeholder.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      cycle();
     });
     placeholder.innerHTML = LOADING_HTML;
     container.appendChild(placeholder);
@@ -325,10 +364,13 @@
       valueDiv.className = "mediaInfoItem-watchProgress-value";
       const mode = resolveWatchProgressMode(JE.currentSettings?.watchProgressMode);
       valueDiv.dataset.type = mode;
+      valueDiv.dataset.format = timeFormat();
       valueDiv.innerHTML = watchProgressText(watchProgress, mode, timeFormat());
       return valueDiv;
     };
+    let drawn = null;
     const render = (watchProgress) => {
+      drawn = watchProgress;
       placeholder.innerHTML = progressIconSvg(watchProgress.progress);
       placeholder.appendChild(valueElement(watchProgress));
     };
@@ -337,8 +379,8 @@
     const statsPromise = useCached ? null : fetchItemStats(itemId, mediaSourceId);
     statsPromise?.catch(() => {
     });
-    const performFetch = async () => {
-      if (cached && useCached) {
+    const performFetch = async (answer, redrawn = false) => {
+      if (cached && useCached && !redrawn) {
         if (!cached.progress) {
           renderUnavailable();
           return;
@@ -346,28 +388,40 @@
         render(cached);
         return;
       }
-      const requestEpoch = epochNow();
+      const requestEpoch = epochNow(), revision = progressRevision;
       try {
-        const stats = decodeStats(await statsPromise);
-        await nextFrame();
+        const stats = decodeStats(await answer);
         const watchProgress = {
           progress: stats.progress,
           totalPlaybackTicks: stats.totalPlaybackTicks,
           totalRuntimeTicks: stats.totalRuntimeTicks,
-          ts: now
+          ts: Date.now()
         };
-        if (!isEpochCurrent(requestEpoch)) return;
+        if (!isEpochCurrent(requestEpoch) || revision !== progressRevision) return;
         render(watchProgress);
         watchProgressCache.set(itemId, watchProgress);
       } catch (error) {
         console.error("🪼 Jellyfin Enhanced: Error fetching watch progress for ID %s:", itemId, error);
-        if (!isEpochCurrent(requestEpoch)) return;
+        if (!isEpochCurrent(requestEpoch) || revision !== progressRevision || redrawn && drawn) return;
         renderUnavailable();
       }
     };
-    void performFetch();
+    progressChips.set(placeholder, {
+      ask() {
+        const again = fetchItemStats(itemId, mediaSourceId);
+        again.catch(() => {
+        });
+        void performFetch(again, true);
+      },
+      // Another way to show it was chosen in the panel, on another device or by the administrator.
+      show() {
+        const value = placeholder.querySelector(".mediaInfoItem-watchProgress-value");
+        if (drawn && value && (value.dataset.type !== resolveWatchProgressMode(JE.currentSettings?.watchProgressMode) || value.dataset.format !== timeFormat())) value.replaceWith(valueElement(drawn));
+      }
+    });
+    void performFetch(statsPromise);
   }
-  var SAVE_ICON = `<span class="material-icons" style="font-size: inherit; margin-right: 0.3em;">save</span>`;
+  var SAVE_ICON = `<span class="material-icons" aria-hidden="true" style="font-size: inherit; margin-right: 0.3em;">save</span>`;
   async function displayItemSize(itemId, container, mediaSourceId = null) {
     const requestEpoch = epochNow();
     const isCurrent = () => isEpochCurrent(requestEpoch);
@@ -386,7 +440,6 @@
     placeholder.title = JE.t("file_size_tooltip");
     placeholder.style.display = "flex";
     placeholder.style.alignItems = "center";
-    placeholder.style.margin = "0 1em 0 0 !important";
     placeholder.innerHTML = LOADING_HTML;
     container.appendChild(placeholder);
     const renderUnavailable = () => {
@@ -411,7 +464,6 @@
       }
       try {
         const stats = decodeStats(await statsPromise);
-        await nextFrame();
         if (!isCurrent()) return;
         if (stats.size > 0) {
           renderSize(stats.size);
@@ -432,7 +484,10 @@
     const sourceKey = mediaSourceId || "";
     const existing = container.querySelector(".mediaInfoItem-bitrate");
     if (existing) {
-      if (existing.dataset.itemId === itemId && existing.dataset.sourceId === sourceKey) return;
+      if (existing.dataset.itemId === itemId && existing.dataset.sourceId === sourceKey) {
+        bitrateChips.get(existing)?.();
+        return;
+      }
       existing.remove();
     }
     const requestEpoch = epochNow();
@@ -445,11 +500,10 @@
     container.appendChild(chip);
     let item = null;
     try {
-      item = export12(await export8(JE.helpers, itemId, true));
+      item = export12(await export32(JE.helpers, itemId, true));
     } catch (error) {
       console.error("🪼 Jellyfin Enhanced: Error fetching bitrate for ID %s:", itemId, error);
     }
-    await nextFrame();
     if (!isEpochCurrent(requestEpoch)) return;
     const sources = item?.MediaSources || [];
     const source = sources.find((s) => s.Id === mediaSourceId) || sources[0];
@@ -468,13 +522,17 @@
       chip.title = JE.t(title);
       const glyph = document.createElement("span");
       glyph.className = "material-icons";
+      glyph.setAttribute("aria-hidden", "true");
       glyph.style.cssText = "font-size: inherit; margin-right: 0.3em;";
       glyph.textContent = icon;
       chip.replaceChildren(glyph, values[mode] ?? "");
     };
-    const saved = modes.find((mode) => mode === JE.currentSettings?.itemBitrateMode);
-    render(saved ?? modes[0] ?? "video");
+    const chosen = () => modes.find((mode) => mode === JE.currentSettings?.itemBitrateMode) ?? modes[0] ?? "video";
+    render(chosen());
     if (modes.length < 2) return;
+    bitrateChips.set(chip, () => {
+      if (chip.dataset.type !== chosen()) render(chosen());
+    });
     chip.style.cursor = "pointer";
     chip.addEventListener("click", () => {
       const next = modes[(modes.indexOf(chip.dataset.type) + 1) % modes.length] ?? "video";
@@ -494,7 +552,9 @@
       const client = export0();
       const response = await client.ajax({
         type: "POST",
-        url: client.getUrl(`/JellyfinEnhanced/tag-data/${userId}`, mediaSourceId ? { mediaSourceId } : {}),
+        // Without the Series/Season quality summary, which these chips never read and which walks every
+        // episode's media when the server tag cache holds no entry for the container (cache off or idle).
+        url: client.getUrl(`/JellyfinEnhanced/tag-data/${userId}`, { qualitySummary: false, ...mediaSourceId ? { mediaSourceId } : {} }),
         data: JSON.stringify([itemId]),
         contentType: "application/json",
         dataType: "json"
@@ -520,6 +580,7 @@
         SortBy: "PremiereDate",
         SortOrder: "Ascending",
         Limit: 1,
+        EnableTotalRecordCount: false,
         Fields: "MediaStreams,MediaSources",
         userId: userId ?? ""
       }),
@@ -539,7 +600,7 @@
       const unknown = codes.filter((code) => !languageTagNameCache.has(code));
       const client = export0();
       const [item, names] = await Promise.all([
-        export8(JE.helpers, itemId, false),
+        export32(JE.helpers, itemId, false),
         unknown.length ? client.ajax({ type: "GET", url: client.getUrl("/JellyfinEnhanced/audio-language-tags", { codes: unknown.join(",") }), dataType: "json" }) : Promise.resolve({})
       ]);
       if (export7(names)) {
@@ -562,7 +623,7 @@
     return map;
   }
   function createLanguageTagLink(tag) {
-    const route = tagListRoute(tag, export9());
+    const route = tagListRoute(tag, export8());
     const link = document.createElement("a");
     link.className = "audio-language-link";
     link.href = `#!/${route}`;
@@ -619,7 +680,6 @@
     placeholder.style.display = "flex";
     placeholder.style.verticalAlign = "middle";
     placeholder.style.alignItems = "center";
-    placeholder.style.margin = "0 1em 0 0 !important";
     placeholder.innerHTML = LOADING_HTML;
     container.appendChild(placeholder);
     const applyLangStyles = (el) => {
@@ -640,7 +700,7 @@
     };
     const renderUnavailable = () => {
       applyLangStyles(placeholder);
-      placeholder.innerHTML = `<span class="material-icons" style="font-size: inherit; margin-right: 0.3em;">translate</span> -`;
+      placeholder.innerHTML = `<span class="material-icons" aria-hidden="true" style="font-size: inherit; margin-right: 0.3em;">translate</span> -`;
     };
     const renderLanguages = (languages, tagMap = /* @__PURE__ */ new Map()) => {
       placeholder.innerHTML = "";
@@ -650,6 +710,7 @@
       placeholder.title = JE.t("audio_language_tooltip");
       const icon = document.createElement("span");
       icon.className = "material-icons";
+      icon.setAttribute("aria-hidden", "true");
       icon.style.fontSize = "inherit";
       icon.style.flexShrink = "0";
       icon.textContent = "translate";
@@ -698,7 +759,7 @@
         if (countryCode) {
           const flag = document.createElement("img");
           flag.src = mediaLanguage().flagSrc(countryCode);
-          flag.alt = `${language.name} flag`;
+          flag.alt = "";
           flag.style.width = "18px";
           flag.style.marginRight = "0.3em";
           flag.style.borderRadius = "2px";
@@ -724,15 +785,23 @@
       });
       placeholder.appendChild(scrollContainer);
     };
-    const renderUnavailableInFrame = () => nextFrame().then(() => {
-      if (isCurrent() && placeholder.isConnected) renderUnavailable();
-    });
-    const renderLanguagesInFrame = async (languages) => {
+    const showLanguages = async (languages) => {
+      renderLanguages(languages);
       const tagMap = await loadLanguageTagMap(itemId, languages);
-      await nextFrame();
-      if (isCurrent() && placeholder.isConnected) renderLanguages(languages, tagMap);
+      if (tagMap.size && isCurrent() && placeholder.isConnected) renderLanguages(languages, tagMap);
     };
-    const cacheUnavailable = () => audioLanguageCache.set(cacheKey, { languages: [], unavailable: true, ts: Date.now() });
+    languageChips.set(placeholder, () => {
+      const languages = audioLanguageCache.get(cacheKey)?.languages;
+      if (languages?.length) void loadLanguageTagMap(itemId, languages).then((tagMap) => {
+        if (isCurrent() && placeholder.isConnected) renderLanguages(languages, tagMap);
+      });
+    });
+    const keep = (languages) => {
+      audioLanguageCache.set(cacheKey, { languages, unavailable: !languages.length, ts: Date.now() });
+      if (!placeholder.isConnected) return;
+      if (languages.length) void showLanguages(languages);
+      else renderUnavailable();
+    };
     const performFetch = async () => {
       const now = Date.now();
       const cached = audioLanguageCache.get(cacheKey);
@@ -741,13 +810,18 @@
           renderUnavailable();
           return;
         }
-        const tagMap = await loadLanguageTagMap(itemId, cached.languages);
-        if (isCurrent() && placeholder.isConnected) renderLanguages(cached.languages, tagMap);
+        void showLanguages(cached.languages);
         return;
       }
       try {
+        const ahead = export52(await internal.knownAhead?.(itemId, "languages"), mediaSourceId || "");
+        if (!isCurrent()) return;
+        if (ahead) {
+          keep(collectLanguages([export122(ahead).map((Language) => ({ Type: "Audio", Language }))]));
+          return;
+        }
         const userId = export3();
-        const item = await fetchTagDataItem(userId, itemId, mediaSourceId) || export12(await export8(JE.helpers, itemId, true, userId));
+        const item = await fetchTagDataItem(userId, itemId, mediaSourceId) || export12(await export32(JE.helpers, itemId, true, userId));
         if (!isCurrent()) return;
         if (!item) throw new TypeError(`Item ${itemId} is unavailable`);
         let sourceItem = item;
@@ -755,9 +829,7 @@
           const episode = item.Id ? await fetchFirstEpisodeForLanguage(userId, item.Id, item.FirstEpisodeId ?? null) : null;
           if (!isCurrent()) return;
           if (!episode) {
-            await renderUnavailableInFrame();
-            if (!isCurrent()) return;
-            cacheUnavailable();
+            keep([]);
             return;
           }
           sourceItem = episode;
@@ -765,29 +837,27 @@
         const mediaSources = sourceItem.MediaSources;
         const selectedSource = mediaSourceId && mediaSources ? mediaSources.find((source) => source.Id === mediaSourceId) : void 0;
         const languages = selectedSource ? collectLanguages([selectedSource.MediaStreams ?? sourceItem.MediaStreams]) : collectLanguages([sourceItem.MediaStreams, ...(mediaSources ?? []).map((source) => source.MediaStreams)]);
-        if (languages.length > 0) {
-          await renderLanguagesInFrame(languages);
-          if (!isCurrent()) return;
-          audioLanguageCache.set(cacheKey, { languages, unavailable: false, ts: Date.now() });
-        } else {
-          await renderUnavailableInFrame();
-          if (!isCurrent()) return;
-          cacheUnavailable();
-        }
+        keep(languages);
       } catch (error) {
         if (!isCurrent()) return;
         console.error("🪼 Jellyfin Enhanced: Error fetching audio languages for %s:", itemId, error);
-        await renderUnavailableInFrame();
+        if (placeholder.isConnected) renderUnavailable();
       }
     };
     void performFetch();
   }
+  function refreshLanguageLinks() {
+    languageTagNameCache.clear();
+    for (const chip of document.querySelectorAll(".mediaInfoItem-audioLanguage")) languageChips.get(chip)?.();
+  }
+  internal.refreshLanguageLinks = refreshLanguageLinks;
+  internal.forgetLanguageNames = () => {
+    audioLanguageCache.clear();
+  };
   internal.displayWatchProgress = displayWatchProgress;
   internal.displayItemSize = displayItemSize;
   internal.displayItemBitrate = displayItemBitrate;
   internal.displayAudioLanguages = displayAudioLanguages;
-  internal.prefetchItemStats = prefetchItemStats;
-  internal.discardItemStatsPrefetch = discardItemStatsPrefetch;
 })();
 })();
 //# sourceMappingURL=features-details-media-info.js.map

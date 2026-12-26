@@ -47,6 +47,20 @@ test('a load that fails after teardown leaves no retry row and no unhandled fail
   assert.deepEqual(unhandled, []);
 });
 
+test('giving up is told to the feed once, before the retry row shows', async t => {
+  const h = setup(t);
+  h.window.console.warn = () => {};
+  const told = [];
+  h.P.setupInfiniteScroll(h.state, '#feed', () => Promise.reject(new Error('offline')), () => true, () => false,
+    { onGiveUp: () => told.push(h.document.querySelector('.je-retry-row')) });
+  await h.settle();
+  await h.release();
+  assert.deepEqual(told, []);
+  await h.release();
+  assert.deepEqual(told, [null]);
+  assert.ok(h.document.querySelector('.je-retry-row'));
+});
+
 test('teardown cancels a waiting retry, so nothing loads afterwards', async t => {
   const h = setup(t);
   h.window.console.warn = () => {};

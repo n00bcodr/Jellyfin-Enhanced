@@ -60,7 +60,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private Task<TrendingSnapshot>? _nativeFlight;
         private TrendingSnapshot? _nativeCached;
         private DateTime _nativeUntil;
+        // What the native list came from. Compared by its settings: every save replaces the configuration object,
+        // and the badges on every poster would go missing until the next refresh.
         private PluginConfiguration? _nativeConfig;
+        private string? _nativeSource;
 
         public StatusTagsTrendingService(IHttpClientFactory httpClientFactory, TmdbResponseCache tmdbResponseCache, Logger logger)
             : this(httpClientFactory, tmdbResponseCache, logger, TimeProvider.System)
@@ -79,8 +82,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         public static TrendingSnapshot Empty { get; } = new(null, new Dictionary<string, int>(), new Dictionary<string, int>());
 
         /// <summary>
-        /// Drop the cached list (config saved: the TMDB key, Seerr or the switches
-        /// may have changed). A fetch already running finishes but is not kept.
+        /// Drop the cached list (a save changed the TMDB key or Seerr, see
+        /// <see cref="ServiceAnswerSource"/>). A fetch already running finishes but is not kept.
         /// </summary>
         public static void Invalidate()
         {
@@ -129,32 +132,44 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         {
             cancellationToken.ThrowIfCancellationRequested();
             workerLifetime.ThrowIfCancellationRequested();
-            if (!config.StatusTagsEnabled || !config.StatusTagsTrending || (string.IsNullOrWhiteSpace(config.TMDB_API_KEY) && !SeerrConfigured(config))) return Task.FromResult(Empty);
+            if (!HasNativeSource(config)) return Task.FromResult(Empty);
             lock (_nativeLock)
             {
-                if (!ReferenceEquals(config, _nativeConfig))
-                {
-                    _nativeConfig = config;
-                    _nativeCached = null;
-                    _nativeFlight = null;
-                }
+                NoteNativeConfig(config);
                 if (_nativeCached != null && _nativeTime.GetUtcNow().UtcDateTime < _nativeUntil) return Task.FromResult(_nativeCached);
-                _nativeFlight ??= FetchNativeAsync(config, bypassResponseCache: _nativeCached?.Source == null && _nativeCached != null, workerLifetime);
+                _nativeFlight ??= FetchNativeAsync(config, _nativeSource!, bypassResponseCache: _nativeCached?.Source == null && _nativeCached != null, workerLifetime);
                 return _nativeFlight.WaitAsync(cancellationToken);
             }
+        }
+
+        private static bool HasNativeSource(PluginConfiguration config)
+            => config.StatusTagsEnabled && config.StatusTagsTrending && (!string.IsNullOrWhiteSpace(config.TMDB_API_KEY) || SeerrConfigured(config));
+
+        /// <summary>Drops the native list when <paramref name="config"/> asks other services than the one it came from. Under the native lock.</summary>
+        private void NoteNativeConfig(PluginConfiguration config)
+        {
+            if (ReferenceEquals(config, _nativeConfig)) return;
+            _nativeConfig = config;
+            var source = ServiceAnswerSource.Of(config);
+            if (source == _nativeSource) return;
+            _nativeSource = source;
+            _nativeCached = null;
+            _nativeFlight = null;
         }
 
         /// <summary>Cache-only image lookup. The background worker owns refreshes.</summary>
         public bool TryGetNative(PluginConfiguration config, out TrendingSnapshot snapshot)
         {
+            snapshot = Empty;
+            if (!HasNativeSource(config)) return false;
             lock (_nativeLock)
             {
-                if (ReferenceEquals(config, _nativeConfig) && _nativeCached != null && _nativeTime.GetUtcNow().UtcDateTime < _nativeUntil)
+                NoteNativeConfig(config);
+                if (_nativeCached != null && _nativeTime.GetUtcNow().UtcDateTime < _nativeUntil)
                 {
                     snapshot = _nativeCached;
                     return true;
                 }
-                snapshot = Empty;
                 return false;
             }
         }
@@ -162,7 +177,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private static bool SeerrConfigured(PluginConfiguration config)
             => config.JellyseerrEnabled && !string.IsNullOrEmpty(config.JellyseerrUrls) && !string.IsNullOrEmpty(config.JellyseerrApiKey);
 
-        private async Task<TrendingSnapshot> FetchNativeAsync(PluginConfiguration config, bool bypassResponseCache, CancellationToken workerLifetime)
+        private async Task<TrendingSnapshot> FetchNativeAsync(PluginConfiguration config, string source, bool bypassResponseCache, CancellationToken workerLifetime)
         {
             await Task.Yield();
             try
@@ -173,7 +188,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     TrendingSnapshot? found = null;
                     if (!string.IsNullOrWhiteSpace(config.TMDB_API_KEY))
                     {
-                        found = await FetchTmdbAsync(config.TMDB_API_KEY, bypassResponseCache, null, workerLifetime).ConfigureAwait(false);
+                        found = await FetchTmdbAsync(config.TMDB_API_KEY, bypassResponseCache, workerLifetime).ConfigureAwait(false);
                     }
 
                     if (found == null && SeerrConfigured(config))
@@ -189,7 +204,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 lock (_nativeLock)
                 {
                     workerLifetime.ThrowIfCancellationRequested();
-                    if (ReferenceEquals(config, _nativeConfig))
+                    if (source == _nativeSource)
                     {
                         _nativeCached = answer;
                         var now = _nativeTime.GetUtcNow().UtcDateTime;
@@ -202,7 +217,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             {
                 lock (_nativeLock)
                 {
-                    if (ReferenceEquals(config, _nativeConfig)) _nativeFlight = null;
+                    if (source == _nativeSource) _nativeFlight = null;
                 }
             }
         }
@@ -260,7 +275,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// empty page would otherwise outlive <see cref="EmptyCacheTtl"/> and
         /// keep every retry empty until it expired.
         /// </summary>
-        private async Task<TrendingSnapshot?> FetchTmdbAsync(string apiKey, bool bypassResponseCache, DateTimeOffset? notBefore = null, CancellationToken workerLifetime = default)
+        private async Task<TrendingSnapshot?> FetchTmdbAsync(string apiKey, bool bypassResponseCache, CancellationToken workerLifetime = default)
         {
             var ranks = new RankBuilder();
             for (var page = 1; page <= Pages && !ranks.Full; page++)
@@ -272,7 +287,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(workerLifetime);
                     timeout.CancelAfter(TmdbTimeout);
                     response = await _tmdbResponseCache
-                        .GetAsync("trending/all/day", "?page=" + page.ToString(CultureInfo.InvariantCulture), apiKey, timeout.Token, bypassCache: bypassResponseCache, notBefore: notBefore)
+                        .GetAsync("trending/all/day", "?page=" + page.ToString(CultureInfo.InvariantCulture), apiKey, timeout.Token, bypassCache: bypassResponseCache)
                         .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (workerLifetime.IsCancellationRequested) { throw; }
@@ -302,7 +317,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         {
             var httpClient = SeerrHttpHelper.CreateClient(_httpClientFactory);
             httpClient.Timeout = SeerrTimeout;
-            var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            var urls = SeerrAddresses.Parse(config.JellyseerrUrls, SeerrAddressSeparators.Lines);
 
             var ranks = new RankBuilder();
             for (var page = 1; page <= Pages && !ranks.Full; page++)
@@ -310,12 +325,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 var pageRead = false;
                 foreach (var url in urls)
                 {
-                    var requestUri = $"{url.Trim().TrimEnd('/')}/api/v1/discover/trending?page={page.ToString(CultureInfo.InvariantCulture)}";
+                    var requestUri = $"{url}/api/v1/discover/trending?page={page.ToString(CultureInfo.InvariantCulture)}";
                     try
                     {
                         using var request = SeerrHttpHelper.BuildRequest(HttpMethod.Get, requestUri, config.JellyseerrApiKey);
                         using var response = await httpClient.SendAsync(request).ConfigureAwait(false);
-                        var (body, error) = await SeerrHttpHelper.ReadResponseAsync(response, requestUri).ConfigureAwait(false);
+                        var (body, error) = await SeerrHttpHelper.ReadDocumentAsync(response, requestUri, "results").ConfigureAwait(false);
                         if (error != null || string.IsNullOrEmpty(body) || !response.IsSuccessStatusCode)
                         {
                             continue;

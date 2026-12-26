@@ -36,6 +36,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private static readonly string[] RemovedTypes = { "candidate.deleted", "candidate.moved" };
 
         private readonly IHttpClientFactory _http;
+        private readonly LeavingSoonService _leaving;
         private readonly Logger _logger;
         private readonly object _sync = new();
         private (string Key, DateTimeOffset At, IReadOnlyList<HeldEntry> Items)? _held;
@@ -47,9 +48,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>The clock (tests move it).</summary>
         internal Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
 
-        public ReclaimerrOverview(IHttpClientFactory http, Logger logger)
+        public ReclaimerrOverview(IHttpClientFactory http, LeavingSoonService leaving, Logger logger)
         {
             _http = http;
+            _leaving = leaving;
             _logger = logger;
         }
 
@@ -79,7 +81,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             [property: JsonPropertyName("size")] long? Size,
             [property: JsonPropertyName("at")] string? At,
             [property: JsonIgnore] IReadOnlyList<Guid> ItemIds,
-            [property: JsonPropertyName("itemId")] string? ItemId = null);
+            [property: JsonPropertyName("itemId")] string? ItemId = null,
+            [property: JsonIgnore] int? FilmId = null,
+            [property: JsonIgnore] int? FileId = null);
 
         /// <summary>
         /// A title Reclaimerr removed (<c>deleted</c>) or moved (<c>moved</c>), newest first. Reclaimerr's file events carry only the title,
@@ -94,7 +98,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             [property: JsonPropertyName("seasonNumber")] int? SeasonNumber,
             [property: JsonPropertyName("episodeNumber")] int? EpisodeNumber,
             [property: JsonIgnore] long? TmdbId = null,
-            [property: JsonPropertyName("version")] bool VersionOnly = false);
+            [property: JsonPropertyName("version")] bool VersionOnly = false,
+            [property: JsonIgnore] int? FileId = null);
 
         /// <summary>
         /// The deletions on hold: held cleanup candidates (<c>candidates:read</c>) and blocked or failed scheduled deletions
@@ -168,7 +173,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                         + (cursor == null ? string.Empty : "&cursor=" + Uri.EscapeDataString(cursor));
                     using var doc = await ReclaimerrApi.TokenAsync(_http, config, HttpMethod.Get, path, null, Timeout, null, token).ConfigureAwait(false);
                     var root = doc.RootElement;
-                    if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) throw new FormatException("Not a Reclaimerr event list.");
+                    if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) throw new NotToolAnswerException(config);
                     found.AddRange(ParseRemoved(items.EnumerateArray()));
                     var more = root.TryGetProperty("has_more", out var hm) && hm.ValueKind == JsonValueKind.True;
                     var next = root.TryGetProperty("next_cursor", out var nc) && nc.ValueKind == JsonValueKind.String ? nc.GetString() : null;
@@ -178,10 +183,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 }
             }
 
-            var result = Distinct(found).Take(RemovedMax).ToList();
+            // Each file by itself, and as far back as gives enough titles however WithVersionsAsync puts the files together.
+            var oldest = Distinct(found, _ => null).Skip(RemovedMax - 1).FirstOrDefault()?.At;
+            var result = Distinct(found, r => r.FileId).TakeWhile(r => oldest == null || string.CompareOrdinal(r.At, oldest) >= 0).ToList();
             // Not kept when an action asked for a fresh read while this one ran: it may be older than what that one will read.
             lock (_sync) { if (generation == _generation) _removed = (key, Now(), result); }
             return result;
+        }
+
+        /// <summary>
+        /// Both lists with "one version" only where another file of the film is known to stay on this server
+        /// (<see cref="LeavingFilms"/>, whoever may open it), else it is the film. Has the files of the films read that were not read since, and does not wait
+        /// long for them. Of a removal Reclaimerr says only which file and which TMDB id it was.
+        /// </summary>
+        internal async Task<(IReadOnlyList<HeldEntry> Held, IReadOnlyList<RemovedEntry> Removed)> WithVersionsAsync(PluginConfiguration config,
+            IReadOnlyList<HeldEntry> held, IReadOnlyList<RemovedEntry> removed, CancellationToken token)
+        {
+            static DateTimeOffset? At(RemovedEntry entry) => DateTimeOffset.TryParse(entry.At, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : null;
+            // What was read before a file was removed still has that file, and may have others that went with it.
+            static FilmAsked Film(RemovedEntry entry) => new(null, entry.MediaType is null or "movie" ? entry.TmdbId : null, At(entry));
+            var wanted = held.Where(h => h is { FilmId: not null, FileId: not null }).Select(h => new FilmAsked(h.FilmId)).Concat(removed.Where(r => r.FileId != null).Select(Film));
+            await _leaving.Films.WaitAsync(config, wanted, Now(), Timeout, token).ConfigureAwait(false);
+            // Two files on hold: neither of them is one that stays.
+            var rule = _leaving.Rule(config, held.Where(h => h.FilmId != null).Select(h => (h.FilmId!.Value, h.FileId)));
+            bool OneVersion(FilmAsked asked, int? file)
+                => rule != null && file is { } one && _leaving.Films.Last(config, asked, Now()) is { Film: { } film, Files: { } files } && rule.OneVersion(film, one, files, _leaving.Find, _ => true, asked.After);
+            return (held.Select(h => h.Scope == "version" && !OneVersion(new(h.FilmId), h.FileId) ? h with { Scope = "movie" } : h).ToList(),
+                Distinct(removed.Select(r => r with { VersionOnly = Film(r) is { After: not null } film && OneVersion(film, r.FileId) }), r => r.VersionOnly ? r.FileId : null).Take(RemovedMax).ToList());
         }
 
         /// <summary>Forget what was read (after an action that changes the lists); a read that was already running is not kept.</summary>
@@ -197,20 +225,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         /// <summary>
         /// Newest first, with one entry for what Reclaimerr reports once per file: a title kept in two copies, or with several versions,
-        /// sends an event for each path within moments of each other.
+        /// sends an event for each path within moments of each other. Those with different <paramref name="files"/> stay apart.
         /// </summary>
-        internal static IEnumerable<RemovedEntry> Distinct(IEnumerable<RemovedEntry> entries)
+        internal static IEnumerable<RemovedEntry> Distinct(IEnumerable<RemovedEntry> entries, Func<RemovedEntry, int?> files)
         {
             var kept = new List<(RemovedEntry Entry, DateTimeOffset At)>();
             foreach (var e in entries.OrderByDescending(x => x.At, StringComparer.Ordinal))
             {
-                if (!DateTimeOffset.TryParse(e.At, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)) { kept.Add((e, DateTimeOffset.MinValue)); continue; }
-                if (kept.Any(k => k.At != DateTimeOffset.MinValue && k.Entry.Action == e.Action && k.Entry.Title == e.Title && k.Entry.TmdbId == e.TmdbId && k.Entry.MediaType == e.MediaType
-                    && k.Entry.SeasonNumber == e.SeasonNumber && k.Entry.EpisodeNumber == e.EpisodeNumber && Math.Abs((k.At - at).TotalMinutes) <= 10)) continue;
+                if (!DateTimeOffset.TryParse(e.At, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)) { yield return e; continue; }
+                if (kept.Any(k => k.Entry.Action == e.Action && k.Entry.Title == e.Title && k.Entry.TmdbId == e.TmdbId && k.Entry.MediaType == e.MediaType
+                    && k.Entry.SeasonNumber == e.SeasonNumber && k.Entry.EpisodeNumber == e.EpisodeNumber && files(k.Entry) == files(e) && Math.Abs((k.At - at).TotalMinutes) <= 10)) continue;
                 kept.Add((e, at));
+                yield return e;
             }
-
-            return kept.Select(k => k.Entry);
         }
 
         private static string Describe(Exception ex) => MaintainerrHttp.Describe(ex);
@@ -238,7 +265,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 }
 
                 list.Add(new HeldEntry("candidate", id, Clip(title, 200), Num(e, "year"), Str(e, "media_type") ?? "movie", Str(e, "scope"), Num(e, "season_number"), Num(e, "episode_number"),
-                    "blocked", reasons, null, Long(e, "size_bytes"), Str(e, "auto_delete_eligible_at"), Array.Empty<Guid>()));
+                    "blocked", reasons, null, Long(e, "size_bytes"), Str(e, "auto_delete_eligible_at"), Array.Empty<Guid>(), null, Film(e), Num(e, "movie_version_id")));
             }
 
             return list;
@@ -262,7 +289,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 var ids = target.TryGetProperty("media_server_items", out var items) ? ReclaimerrApi.JellyfinIds(items, "source_item_id") : new List<Guid>();
                 var error = Str(e, "last_error");
                 list.Add(new HeldEntry("schedule", id, Clip(title, 200), Num(target, "year"), Str(target, "media_type") ?? "movie", Str(target, "scope"), Num(target, "season_number"), Num(target, "episode_number"),
-                    state, Array.Empty<HoldReason>(), string.IsNullOrWhiteSpace(error) ? null : Clip(error, 300), Long(target, "estimated_space_bytes"), Str(e, "scheduled_at"), ids));
+                    state, Array.Empty<HoldReason>(), string.IsNullOrWhiteSpace(error) ? null : Clip(error, 300), Long(target, "estimated_space_bytes"), Str(e, "scheduled_at"), ids, null, Film(target), Num(target, "movie_version_id")));
             }
 
             return list;
@@ -287,15 +314,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 if (string.IsNullOrWhiteSpace(title)) continue;
                 list.Add(new RemovedEntry(Str(e, "id") ?? at, type == "candidate.moved" ? "moved" : "deleted", at, Clip(title, 200), Str(payload, "media_type") ?? Str(inner, "media_type"),
                     Num(payload, "season_number") ?? Num(inner, "season_number"), Num(payload, "episode_number") ?? Num(inner, "episode_number"),
-                    Long(payload, "tmdb_id") ?? Long(inner, "tmdb_id"), (Long(payload, "movie_version_id") ?? Long(inner, "movie_version_id")) != null));
+                    Long(payload, "tmdb_id") ?? Long(inner, "tmdb_id"), false, Num(payload, "movie_version_id") ?? Num(inner, "movie_version_id")));
             }
 
             return list;
         }
 
+        /// <summary>Reclaimerr's number of the film an entry is about; a series has numbers of its own.</summary>
+        private static int? Film(JsonElement e) => Str(e, "media_type") is null or "movie" ? Num(e, "media_id") : null;
+
         private static string? Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-        private static int? Num(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) && n >= 0 ? n : null;
+        private static int? Num(JsonElement e, string name) => RemovalToolJson.Int(e, name) is { } n && n >= 0 ? n : null;
 
         private static long? Long(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) && n >= 0 ? n : null;
 

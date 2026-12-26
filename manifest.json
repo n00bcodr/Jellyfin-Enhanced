@@ -1447,6 +1447,22 @@
     "imageUrl": "https://raw.githubusercontent.com/n00bcodr/JellyfinTweaks/master/Jellyfin.Plugin.JellyTweaks/images/thumb.png",
     "versions": [
       {
+        "changelog": "**Build for Jellyfin 12.**\n\n- Require auth on the public-config and libraries endpoints",
+        "targetAbi": "12.0.0.0",
+        "version": "5.3.0.0",
+        "sourceUrl": "https://github.com/n00bcodr/JellyfinTweaks/releases/download/5.3.0.0/Jellyfin.Plugin.JellyTweaks_12.0.0.zip",
+        "checksum": "ABE776FEB581E2D979881DCF419A53A4",
+        "timestamp": "2026-12-23T04:34:24"
+      },
+      {
+        "changelog": "**Build for Jellyfin 10.11.** On Jellyfin 12 the catalog installs the Jellyfin 12 build of this version automatically.\n\n- Require auth on the public-config and libraries endpoints",
+        "targetAbi": "10.11.0.0",
+        "version": "5.3.0.0",
+        "sourceUrl": "https://github.com/n00bcodr/JellyfinTweaks/releases/download/5.3.0.0/Jellyfin.Plugin.JellyTweaks_10.11.0.zip",
+        "checksum": "537E0339407BFF9C08FC2C222B3FFD22",
+        "timestamp": "2026-12-23T04:34:22"
+      },
+      {
         "changelog": "**Build for Jellyfin 12.**\n\n- Add forced Media Segment Actions to Playback settings\n - Show forced settings on the user settings pages\n - Check settings page selectors in the upstream drift check",
         "targetAbi": "12.0.0.0",
         "version": "5.2.0.0",

@@ -1,6 +1,19 @@
 import { createSession } from '../core/session';
 import { coreHost, identityId, readIdentity, type JellyfinClient } from './core-host';
 
+/**
+ * What somebody looked up on a discovery page stays in the tab for a reload (features/seerr/discovery/session-cache.ts), not for the next user.
+ * A message on screen, and its Undo, is the last user's too.
+ */
+function forgetOthers(userId: string | null): void {
+    for (const toast of document.querySelectorAll('.jellyfin-enhanced-toast')) toast.remove();
+    try {
+        for (const key of Object.keys(sessionStorage)) {
+            if (key.startsWith('je-discovery-resolution') && !(userId && key.includes(`:${userId}:`))) sessionStorage.removeItem(key);
+        }
+    } catch { /* Storage unavailable: nothing was kept. */ }
+}
+
 /** Install the global bridge and Jellyfin's synchronous credential setter adapter. */
 export function installSession(): void {
     const host = coreHost();
@@ -9,6 +22,7 @@ export function installSession(): void {
     const runtime = createSession({
         readIdentity: () => readIdentity(host.ApiClient),
         createAbortController: () => new AbortController(),
+        forgetOthers,
         announce: change => document.dispatchEvent(new CustomEvent('je:user-changed', { detail: change })),
         report: (context, error) => console.error(`🪼 Jellyfin Enhanced: Session: ${context}:`, error)
     });

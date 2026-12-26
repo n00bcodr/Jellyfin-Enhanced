@@ -17,77 +17,67 @@
 
   // client/generated-shared/stub/client/src/features/details-providers/page.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/details-providers/page");
-  var export3 = /* @__PURE__ */ sharedExport(shared2, "hashItemId");
-  var export8 = /* @__PURE__ */ sharedExport(shared2, "lookupItem");
-  var export10 = /* @__PURE__ */ sharedExport(shared2, "sessionLease");
-  var export11 = /* @__PURE__ */ sharedExport(shared2, "visibleDetailPage");
+  var export12 = /* @__PURE__ */ sharedExport(shared2, "hashItemId");
+  var export3 = /* @__PURE__ */ sharedExport(shared2, "lookupItem");
+  var export5 = /* @__PURE__ */ sharedExport(shared2, "sessionLease");
+  var export6 = /* @__PURE__ */ sharedExport(shared2, "visibleDetailPage");
 
-  // client/src/features/shared/url-domain.ts
-  function safeExternalUrl(value, base) {
-    try {
-      const url = new URL(value, base);
-      return ["http:", "https:", "mailto:", "tel:", "ftp:", "blob:"].includes(url.protocol) ? value : "#";
-    } catch {
-      return "#";
-    }
-  }
+  // client/generated-shared/stub/client/src/features/shared/details-drawn.ts
+  var shared3 = /* @__PURE__ */ sharedModule("features/shared/details-drawn");
+  var export2 = /* @__PURE__ */ sharedExport(shared3, "onDetailsDrawn");
+  var export32 = /* @__PURE__ */ sharedExport(shared3, "onDetailsRedrawn");
 
-  // client/src/features/shared/dom.ts
-  function createCustomElement(tag, is) {
-    const create = document.createElement;
-    const element = create.call(document, tag, is);
-    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
-    return element;
+  // client/src/features/shared/external-link-size.ts
+  function externalLinkIconSize(fallback = 18) {
+    const native = document.querySelector("#itemDetailPage:not(.hide) .itemExternalLinks")?.querySelector("a:not(.letterboxd-link):not(.seerr-link):not(.arr-link):not(.arr-tag-link)");
+    if (!native) return fallback;
+    const { paddingTop, paddingBottom, borderTopWidth, borderBottomWidth } = getComputedStyle(native);
+    const around = [paddingTop, paddingBottom, borderTopWidth, borderBottomWidth].reduce((sum, width) => sum + parseFloat(width), 0);
+    const height = native.getBoundingClientRect().height - (Number.isFinite(around) ? around : 0);
+    return Number.isFinite(height) && height > 0 ? height : fallback;
   }
 
-  // client/src/features/details-providers/links.ts
-  function safeHref(url) {
-    return safeExternalUrl(url, window.location.href);
+  // client/src/features/shared/flat-link.ts
+  var flatLink = (link) => `[data-je-metadata-icons] .itemExternalLinks > ${link} { background: none !important; padding: 0 !important; border-radius: 0 !important; }`;
+
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE2, feature) {
+    let started = false;
+    return JE2.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
   }
-  function externalLink(helpers, url, options = {}) {
-    const shared4 = helpers?.createExternalLink;
-    if (shared4) return shared4(url, options);
-    const anchor = createCustomElement("a", "emby-linkbutton");
-    anchor.href = safeHref(url);
-    anchor.target = "_blank";
-    anchor.rel = "noopener noreferrer";
-    if (options.title) anchor.title = options.title;
-    if (options.className) anchor.className = [anchor.className, options.className].filter(Boolean).join(" ");
-    if (options.text) anchor.textContent = options.text;
-    if (options.resetStyle) anchor.style.cssText = "padding:0;background:none;border-radius:0;min-width:0;";
-    if (typeof options.setup === "function") options.setup(anchor);
-    return anchor;
-  }
-  function pathSegment(id) {
-    return encodeURIComponent(id);
-  }
+
+  // client/generated-shared/stub/client/src/features/details-providers/links.ts
+  var shared4 = /* @__PURE__ */ sharedModule("features/details-providers/links");
+  var export0 = /* @__PURE__ */ sharedExport(shared4, "externalLink");
+  var export22 = /* @__PURE__ */ sharedExport(shared4, "pathSegment");
+  var export4 = /* @__PURE__ */ sharedExport(shared4, "removeLinks");
 
   // client/generated-shared/stub/client/src/features/details-providers/wire.ts
-  var shared3 = /* @__PURE__ */ sharedModule("features/details-providers/wire");
-  var export12 = /* @__PURE__ */ sharedExport(shared3, "decodeDetailsItem");
+  var shared5 = /* @__PURE__ */ sharedModule("features/details-providers/wire");
+  var export13 = /* @__PURE__ */ sharedExport(shared5, "decodeDetailsItem");
 
   // client/src/features/details-providers/letterboxd-links.ts
   var JE = export1("Letterboxd links");
   function personSlug(name) {
     if (!name) return null;
-    const slug = name.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    const slug = name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
     return slug || null;
   }
-  JE.initializeLetterboxdLinksScript = async function initializeLetterboxdLinksScript() {
+  function startLetterboxdLinks(undo) {
     const logPrefix = "🪼 Jellyfin Enhanced: Letterboxd Links:";
-    if (!JE.pluginConfig?.LetterboxdEnabled) {
-      console.log(`${logPrefix} Integration disabled in plugin settings.`);
-      return;
-    }
-    console.log(`${logPrefix} Initializing...`);
+    let stopped = false;
     let isAddingLinks = false;
     let rescan = false;
     const processedItemIds = /* @__PURE__ */ new Set();
     let lastVisibleItemId = null;
-    JE.session?.onUserChange("letterboxd-links", () => {
+    undo(JE.session?.onUserChange("letterboxd-links", () => {
       processedItemIds.clear();
       lastVisibleItemId = null;
-    });
+    }));
     const LETTERBOXD_ICON_URL = JE.cdn.selfhst("svg/letterboxd.svg");
     const styleId = "letterboxd-links-styles";
     if (!document.getElementById(styleId)) {
@@ -105,17 +95,22 @@
                     vertical-align: middle;
                     margin-right: 5px;
                 }
+                ${flatLink(".letterboxd-link-icon")}
+                [data-je-metadata-icons] .itemExternalLinks > .letterboxd-link-icon::before { margin-right: 0; }
             `;
       document.head.appendChild(style);
+      undo(() => {
+        style.remove();
+      });
     }
     function createLinkButton(label, url) {
-      const button = externalLink(JE.helpers, url, { title: label });
+      const button = export0(JE.helpers, url, { title: label });
       if (JE.pluginConfig?.ShowLetterboxdLinkAsText) {
         button.textContent = label;
         button.className = "button-link emby-button letterboxd-link";
       } else {
         button.className = "button-link emby-button letterboxd-link letterboxd-link-icon";
-        button.style.setProperty("--je-icon-size", `${JE.helpers.getExternalLinkIconSize()}px`);
+        button.style.setProperty("--je-icon-size", `${externalLinkIconSize()}px`);
       }
       return button;
     }
@@ -124,24 +119,21 @@
         rescan = true;
         return;
       }
-      const visiblePage = export11();
+      const visiblePage = export6();
       if (!visiblePage) return;
-      const itemId = export3();
+      const itemId = export12();
       if (!itemId) return;
       if (processedItemIds.has(itemId)) return;
       if (lastVisibleItemId && lastVisibleItemId !== itemId) processedItemIds.clear();
       lastVisibleItemId = itemId;
       const anchorElement = visiblePage.querySelector(".itemExternalLinks");
-      document.querySelectorAll("#itemDetailPage.hide .letterboxd-link").forEach((staleLink) => {
-        if (staleLink.previousSibling?.nodeType === Node.TEXT_NODE) staleLink.previousSibling.remove();
-        staleLink.remove();
-      });
+      export4("#itemDetailPage.hide .letterboxd-link");
       if (!anchorElement || anchorElement.querySelector(".letterboxd-link")) return;
       isAddingLinks = true;
-      const session = export10(JE.session);
+      const session = export5(JE.session);
       try {
-        const item = export12(await export8(JE.helpers, itemId, false));
-        if (export3() !== itemId || !anchorElement.isConnected || export11() !== visiblePage || !session()) return;
+        const item = export13(await export3(JE.helpers, itemId, false));
+        if (stopped || export12() !== itemId || !anchorElement.isConnected || export6() !== visiblePage || !session()) return;
         if (!item?.Type) return;
         if (item.Type !== "Movie" && item.Type !== "Person") {
           console.log(`${logPrefix} Skipping ${item.Type} - Letterboxd links not supported.`);
@@ -164,7 +156,7 @@
             processedItemIds.add(itemId);
             return;
           }
-          letterboxdUrl = `https://letterboxd.com/imdb/${pathSegment(imdbId)}`;
+          letterboxdUrl = `https://letterboxd.com/imdb/${export22(imdbId)}`;
         }
         anchorElement.appendChild(document.createTextNode(" "));
         anchorElement.appendChild(createLinkButton("Letterboxd", letterboxdUrl));
@@ -179,28 +171,31 @@
       }
     }
     let processingLetterboxd = false;
-    let letterboxdObserver;
     function scheduleLetterboxdLinks() {
-      if (!JE.pluginConfig?.LetterboxdEnabled) {
-        letterboxdObserver?.disconnect();
-        console.log(`${logPrefix} Stopped - feature disabled`);
-        return;
-      }
-      if (processingLetterboxd) return;
+      if (processingLetterboxd || stopped) return;
       processingLetterboxd = true;
       const run = () => {
-        void addLetterboxdLinks();
         processingLetterboxd = false;
+        if (!stopped) void addLetterboxdLinks();
       };
       if (typeof requestIdleCallback !== "undefined") requestIdleCallback(run, { timeout: 500 });
       else setTimeout(run, 100);
     }
-    letterboxdObserver = JE.helpers.createObserver("letterboxd-links", scheduleLetterboxdLinks, document.body, { childList: true, subtree: true });
-    JE.helpers.onViewPage(scheduleLetterboxdLinks);
-    if (typeof requestIdleCallback !== "undefined") requestIdleCallback(() => addLetterboxdLinks(), { timeout: 1e3 });
-    else setTimeout(() => addLetterboxdLinks(), 500);
-    console.log(`${logPrefix} Letterboxd links integration initialized successfully.`);
-  };
+    undo(export32(JE.helpers, "letterboxd-links", scheduleLetterboxdLinks));
+    undo(export2(JE.helpers, () => {
+      void addLetterboxdLinks();
+    }));
+    undo(() => {
+      stopped = true;
+      export4(".letterboxd-link");
+    });
+  }
+  JE.initializeLetterboxdLinksScript = liveFeature(JE, {
+    name: "letterboxd-links",
+    config: ["LetterboxdEnabled", "ShowLetterboxdLinkAsText"],
+    enabled: () => !!JE.pluginConfig?.LetterboxdEnabled,
+    start: startLetterboxdLinks
+  });
 })();
 })();
 //# sourceMappingURL=letterboxd-links.js.map

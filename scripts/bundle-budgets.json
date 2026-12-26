@@ -1,32 +1,79 @@
 {
-  "description": "Budget for what a cold Home load downloads and runs under the component-group loader (client/src/bootstrap/loader/, built into js/plugin.js; js/component-groups.json); upstream abcaa16d's file, measured on this tree. Checked by tests/frontend/bootstrap/bootstrap-bundle-budget.test.mjs, which boots the real loader with the real manifest and groups file for each scenario and reads the groups it asks for before JE.initialized. Sizes are of the minified twins (min/js/) that GET /JellyfinEnhanced/bundle.js?g= serves. Per scenario: the exact list of groups, the module count, raw bytes (sum of the module files) and gzip bytes (level 9 of the module files concatenated in run order). Scenarios: allFeaturesOn (every user-facing feature on as on the performance-review lab, every poster tag type on, JE native Home tabs for the pages, administrator), defaults (PluginConfiguration.cs stock defaults, a user with no saved settings), tagsOnly (defaults plus the nine poster tag types). Also: core's raw bytes, allFeaturesOn's share of the whole manifest's raw bytes, and a ceiling for any one group other than core, tags, seerr and settings. HOW TO UPDATE: run `node scripts/bundle-budgets.mjs` to print today's numbers. When the group list of a scenario changes on purpose, copy it into measured.scenarios. To change a limit, add a history entry (date, change, measured, limits, reason) and copy its limits into `limits`: `limits` is always the last entry's. It is a ratchet: lowering a limit needs no reason; an entry that raises any limit must say why in `reason`. Headroom is about 3% over the measured value. (The whole bundle served without g has its own budget, client/bundle-budget.json.)",
+  "description": "Budget for what a cold Home load downloads and runs under the component-group loader (client/src/bootstrap/loader/, built into js/plugin.js; js/component-groups.json); upstream abcaa16d's file, measured on this tree. Checked by tests/frontend/bootstrap/bootstrap-bundle-budget.test.mjs, which boots the real loader with the real manifest and groups file for each scenario and reads the groups it asks for before JE.initialized. Sizes are of the minified twins (min/js/) that GET /JellyfinEnhanced/bundle.js?g= serves. Per scenario: the exact list of groups, the module count, raw bytes (sum of the module files) and gzip bytes (level 9 of the module files concatenated in run order). The files that a first load fetches beside the bundle, each by its own address, have limits in `limits.files`: the loader itself (plugin.js, which every browser loads before anything else), what checks the server's answers (contracts/bootstrap.js), the script and the files of the words (American English, which Jellyfin starts with, asks for en.json alone), on the sign-in page the two lists of scripts, and where the administrator has switched them on the splash screen (others/splashscreen.js) and the picture of who signs in (extras/login-image.js). A file that is new there needs a limit. `limits.firstLoad` is all that a first load of Home fetches with stock settings: the bundle of `defaults` and these files. It is always the sum of their limits, so an entry shows whether a visitor waits for more, or only for the same in another file. `limits.ahead` is what comes with stock settings once Home has shown, before anybody opens a title: the code of a title's page. Nobody waits for that part, so its limit is generous (150,000 raw, 50,000 gzip) and only catches an accident. The maintainer said of such limits: \"mostly remove these limits then if they don't really matter. Or set them to be quite high\". Scenarios: allFeaturesOn (every user-facing feature on as on the performance-review lab, every poster tag type on, JE native Home tabs for the pages, administrator), defaults (PluginConfiguration.cs stock defaults, a user with no saved settings), tagsOnly (defaults plus the nine poster tag types), standalonePages (defaults plus every JE page with its own address on and delivered standalone, behind its sidebar link, and Seerr on). Also: core's raw bytes, allFeaturesOn's share of the whole manifest's raw bytes, and a ceiling for any one group other than core, tags, seerr, seerr-discovery, settings and settings-media-tags. HOW TO UPDATE: run `node scripts/bundle-budgets.mjs` to print today's numbers. When the group list of a scenario changes on purpose, copy it into measured.scenarios. To change a limit, add a history entry (date, change, measured, limits, reason) and copy its limits into `limits`: `limits` is always the last entry's. It is a ratchet: lowering a limit needs no reason; an entry that raises any limit must say why in `reason`. What every visitor loads (defaults, core, the loader and the script of the words) has no headroom: its limits are the size it had at the last entry, to the byte, and whoever needs more takes it out somewhere else. Only the gzip limits of defaults and of the loader are 64 bytes over their gzip size: the same amount of code can pack some bytes larger (another name, another order), and real growth is caught by the raw bytes. The 64 are counted from the gzip size measured in the same entry each time a limit changes, never from the limit before, so they do not add up; the test checks that. The limits do not follow a saving by themselves: whoever saves something lowers them. The other scenarios have 21 to 41 per cent over the measured value. The files that get a line with each setting, text or script have 10 per cent, and so have the splash screen and the picture of who signs in. The gzip numbers are those of Node 24.22.2, which the suite runs with; Node 22.14.0 (the public workflow) and Node 26.2 give the same ones, one with another zlib (a Linux distribution's, Python's) some bytes more or some hundred less. (The whole bundle served without g has its own budget, client/bundle-budget.json.)",
   "limits": {
     "scenarios": {
       "allFeaturesOn": {
-        "maxModules": 74,
-        "maxRawBytes": 1011000,
-        "maxGzipBytes": 292000
+        "maxModules": 90,
+        "maxRawBytes": 1200000,
+        "maxGzipBytes": 350000
       },
       "defaults": {
-        "maxModules": 33,
-        "maxRawBytes": 416000,
-        "maxGzipBytes": 111000
+        "maxModules": 24,
+        "maxRawBytes": 228568,
+        "maxGzipBytes": 77416
       },
       "tagsOnly": {
-        "maxModules": 54,
-        "maxRawBytes": 884000,
-        "maxGzipBytes": 251000
+        "maxModules": 60,
+        "maxRawBytes": 950000,
+        "maxGzipBytes": 280000
+      },
+      "standalonePages": {
+        "maxModules": 60,
+        "maxRawBytes": 750000,
+        "maxGzipBytes": 190000
       }
     },
-    "coreMaxRawBytes": 308000,
+    "files": {
+      "plugin.js": {
+        "maxRawBytes": 92265,
+        "maxGzipBytes": 33670
+      },
+      "component-groups.json": {
+        "maxRawBytes": 29000,
+        "maxGzipBytes": 5200
+      },
+      "component-scripts.json": {
+        "maxRawBytes": 14000,
+        "maxGzipBytes": 3300
+      },
+      "contracts/bootstrap.js": {
+        "maxRawBytes": 68000,
+        "maxGzipBytes": 9700
+      },
+      "enhanced/translations.js": {
+        "maxRawBytes": 6089,
+        "maxGzipBytes": 2298
+      },
+      "extras/login-image.js": {
+        "maxRawBytes": 8000,
+        "maxGzipBytes": 3100
+      },
+      "others/splashscreen.js": {
+        "maxRawBytes": 11000,
+        "maxGzipBytes": 3300
+      },
+      "locales/en.json": {
+        "maxRawBytes": 142000,
+        "maxGzipBytes": 33700
+      }
+    },
+    "firstLoad": {
+      "maxRawBytes": 536922,
+      "maxGzipBytes": 156784
+    },
+    "ahead": {
+      "maxRawBytes": 150000,
+      "maxGzipBytes": 50000
+    },
+    "coreMaxRawBytes": 223554,
     "allFeaturesOnMaxShareOfManifestRaw": 0.45,
-    "groupMaxRawBytes": 116000
+    "groupMaxRawBytes": 160000
   },
   "measured": {
     "manifest": {
-      "modules": 183,
-      "rawBytes": 2815602,
-      "gzipBytes": 781380
+      "modules": 202,
+      "rawBytes": 3232638,
+      "gzipBytes": 947190
     },
     "scenarios": {
       "allFeaturesOn": {
@@ -41,38 +88,230 @@
           "theme-selector",
           "active-streams"
         ],
-        "modules": 71,
-        "rawBytes": 1006550,
-        "gzipBytes": 290456
+        "modules": 69,
+        "rawBytes": 935895,
+        "gzipBytes": 288964,
+        "loader": {
+          "rawBytes": 92265,
+          "gzipBytes": 33606
+        },
+        "files": [
+          "plugin.js",
+          "contracts/bootstrap.js",
+          "enhanced/translations.js",
+          "locales/en.json"
+        ],
+        "firstLoad": {
+          "rawBytes": 1224098,
+          "gzipBytes": 364224
+        },
+        "ahead": {
+          "groups": [
+            "tag-people",
+            "details",
+            "elsewhere",
+            "reviews",
+            "awards",
+            "seerr-styles",
+            "seerr",
+            "arr-tag-links",
+            "letterboxd"
+          ],
+          "rawBytes": 524159,
+          "gzipBytes": 151566
+        }
       },
       "defaults": {
         "groups": [
           "core",
-          "bookmarks",
-          "bookmarks-library"
+          "bookmarks-library-entry"
         ],
-        "modules": 32,
-        "rawBytes": 403160,
-        "gzipBytes": 110881
+        "modules": 24,
+        "rawBytes": 228568,
+        "gzipBytes": 77352,
+        "loader": {
+          "rawBytes": 92265,
+          "gzipBytes": 33606
+        },
+        "files": [
+          "plugin.js",
+          "contracts/bootstrap.js",
+          "enhanced/translations.js",
+          "locales/en.json"
+        ],
+        "firstLoad": {
+          "rawBytes": 516771,
+          "gzipBytes": 152612
+        },
+        "ahead": {
+          "groups": [
+            "details",
+            "elsewhere",
+            "arr-tag-links"
+          ],
+          "rawBytes": 79077,
+          "gzipBytes": 26424
+        }
       },
       "tagsOnly": {
         "groups": [
           "core",
           "tags",
-          "bookmarks",
-          "bookmarks-library"
+          "bookmarks-library-entry"
         ],
-        "modules": 52,
-        "rawBytes": 881646,
-        "gzipBytes": 250709
+        "modules": 43,
+        "rawBytes": 654024,
+        "gzipBytes": 205451,
+        "loader": {
+          "rawBytes": 92265,
+          "gzipBytes": 33606
+        },
+        "files": [
+          "plugin.js",
+          "contracts/bootstrap.js",
+          "enhanced/translations.js",
+          "locales/en.json"
+        ],
+        "firstLoad": {
+          "rawBytes": 942227,
+          "gzipBytes": 280711
+        },
+        "ahead": {
+          "groups": [
+            "details",
+            "elsewhere",
+            "arr-tag-links"
+          ],
+          "rawBytes": 79077,
+          "gzipBytes": 26424
+        }
+      },
+      "standalonePages": {
+        "groups": [
+          "core",
+          "hidden-content",
+          "hidden-content-page-entry",
+          "bookmarks-library-entry",
+          "seerr-api",
+          "seerr-styles",
+          "recommendations-entry",
+          "requests-page-entry",
+          "calendar-page-entry"
+        ],
+        "modules": 45,
+        "rawBytes": 551681,
+        "gzipBytes": 145561,
+        "loader": {
+          "rawBytes": 92265,
+          "gzipBytes": 33606
+        },
+        "files": [
+          "plugin.js",
+          "contracts/bootstrap.js",
+          "enhanced/translations.js",
+          "locales/en.json"
+        ],
+        "firstLoad": {
+          "rawBytes": 839884,
+          "gzipBytes": 220821
+        },
+        "ahead": {
+          "groups": [
+            "details",
+            "elsewhere",
+            "seerr",
+            "arr-tag-links"
+          ],
+          "rawBytes": 350225,
+          "gzipBytes": 111618
+        }
       }
     },
-    "coreRawBytes": 298152,
-    "largestOtherGroup": {
-      "id": "player",
-      "rawBytes": 112360
+    "files": {
+      "plugin.js": {
+        "rawBytes": 92265,
+        "gzipBytes": 33606
+      },
+      "component-groups.json": {
+        "rawBytes": 25564,
+        "gzipBytes": 4712
+      },
+      "component-scripts.json": {
+        "rawBytes": 12446,
+        "gzipBytes": 2954
+      },
+      "contracts/bootstrap.js": {
+        "rawBytes": 61138,
+        "gzipBytes": 8757
+      },
+      "enhanced/translations.js": {
+        "rawBytes": 6089,
+        "gzipBytes": 2298
+      },
+      "extras/login-image.js": {
+        "rawBytes": 7052,
+        "gzipBytes": 2743
+      },
+      "others/splashscreen.js": {
+        "rawBytes": 9135,
+        "gzipBytes": 2955
+      },
+      "locales/en.json": {
+        "rawBytes": 128711,
+        "gzipBytes": 30599
+      }
     },
-    "allFeaturesOnShareOfManifestRaw": 0.3575
+    "groups": {
+      "core": 223554,
+      "tags": 425456,
+      "tag-item-editor": 48179,
+      "tag-direct-play": 32620,
+      "tag-poster-colours": 11984,
+      "tag-status-backdrop": 28869,
+      "tag-people": 21912,
+      "spoiler-guard": 63521,
+      "details": 35681,
+      "player": 121031,
+      "subtitles": 10540,
+      "player-badge": 11773,
+      "hidden-content": 95422,
+      "hidden-content-page-entry": 22041,
+      "hidden-content-page": 66504,
+      "catchup": 57857,
+      "settings": 155221,
+      "settings-media-tags": 243726,
+      "bookmarks": 50067,
+      "bookmarks-library-entry": 5014,
+      "bookmarks-library": 84123,
+      "elsewhere": 39847,
+      "reviews": 46166,
+      "awards": 14765,
+      "mdblist": 11492,
+      "content-warnings": 18926,
+      "seerr-api": 38527,
+      "seerr-styles": 87438,
+      "seerr": 271148,
+      "seerr-more-info": 123356,
+      "seerr-discovery": 179779,
+      "recommendations-entry": 19943,
+      "recommendations": 55146,
+      "arr-links": 19376,
+      "arr-tag-links": 3549,
+      "arr-progress": 39660,
+      "arr-search": 44202,
+      "arr-search-dialogs": 25922,
+      "requests-page-entry": 28806,
+      "requests-page": 88653,
+      "requests-tab-badge": 6976,
+      "calendar-page-entry": 30936,
+      "calendar-page": 65835,
+      "dashboard": 35176,
+      "theme-selector": 12577,
+      "active-streams": 32234,
+      "activity-page": 31747,
+      "leavingsoon-page": 41708,
+      "letterboxd": 3653
+    }
   },
   "history": [
     {
@@ -311,6 +550,1445 @@
         "groupMaxRawBytes": 116000
       },
       "reason": "Core went 3,152 bytes over its 295,000-byte limit (291,388 to 298,152), and with it the defaults scenario, which is core plus the bookmarks groups, 1,160 bytes over its 402,000 raw bytes (396,429 to 403,160). Of the 6,764 bytes core gains, 5,483 are js/enhanced/themer.js (3,749 to 9,232): upstream 40984c1e teaches the themer ten more theme families and puts their table (9,022 raw bytes on its unminified files) in a new on-demand group, raising its own core ceiling by 3,000 bytes for the rest. This tree's shipped outputs are pinned, so the table is part of themer.js and every page loads it. The rest: native-tabs.js +789 (d1c2e104, a TV remote's Back on Home), config.js +515 (the new settings of 9cb01809 and 46160f06), events.js +29 (fd63ab32), and -52 in two others. Both raised limits are the new size plus about 3% headroom, rounded up to the next thousand, by this file's rule; every other limit is unchanged, and the other scenarios, the per-group ceiling (largest: player, 112,360) and the share of the manifest stay within theirs (measured with node scripts/bundle-budgets.mjs on 9b117ba7d)."
+    },
+    {
+      "date": "2026-12-23",
+      "change": "catch-up with upstream main to 18d6f959, and the repairs and clean-up that went with it",
+      "measured": {
+        "manifest": {
+          "modules": 202,
+          "rawBytes": 3038106,
+          "gzipBytes": 853599
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 71,
+            "rawBytes": 1000346,
+            "gzipBytes": 290007
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 26,
+            "rawBytes": 323833,
+            "gzipBytes": 90727
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 789527,
+            "gzipBytes": 227707
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 47,
+            "rawBytes": 620043,
+            "gzipBytes": 152438
+          }
+        },
+        "coreRawBytes": 299624,
+        "largestOtherGroup": {
+          "id": "player",
+          "rawBytes": 113807
+        },
+        "allFeaturesOnShareOfManifestRaw": 0.3293
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 74,
+            "maxRawBytes": 1011000,
+            "maxGzipBytes": 292000
+          },
+          "defaults": {
+            "maxModules": 27,
+            "maxRawBytes": 334000,
+            "maxGzipBytes": 94000
+          },
+          "tagsOnly": {
+            "maxModules": 48,
+            "maxRawBytes": 814000,
+            "maxGzipBytes": 235000
+          },
+          "standalonePages": {
+            "maxModules": 49,
+            "maxRawBytes": 639000,
+            "maxGzipBytes": 158000
+          }
+        },
+        "coreMaxRawBytes": 308000,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 116000
+      },
+      "reason": "Adds the scenario standalonePages (defaults plus every JE page with its own address, behind its sidebar link, and Seerr on), so its limits are new: measured 47 modules, 620,043 raw / 152,438 gzip-9 bytes, plus about 3% headroom by this file's rule. The JE pages now start from small entry groups and load the page itself when it is opened, so the other scenarios got smaller, and the limits of the first two go down with them: defaults 403,160 to 323,833 raw bytes, tagsOnly 881,646 to 789,527, allFeaturesOn 1,006,550 to 1,000,346. No existing limit is raised (measured with node scripts/bundle-budgets.mjs)."
+    },
+    {
+      "date": "2026-12-24",
+      "change": "live settings: features follow a change without a reload",
+      "measured": {
+        "manifest": {
+          "modules": 202,
+          "rawBytes": 3062667,
+          "gzipBytes": 865823
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 71,
+            "rawBytes": 992067,
+            "gzipBytes": 291753
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 26,
+            "rawBytes": 322345,
+            "gzipBytes": 93496
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 773399,
+            "gzipBytes": 227034
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 47,
+            "rawBytes": 618394,
+            "gzipBytes": 153457
+          }
+        },
+        "groups": {
+          "core": 296421,
+          "tags": 451054,
+          "tag-direct-play": 32620,
+          "tag-poster-colours": 11977,
+          "tag-status-backdrop": 28869,
+          "tag-people": 21446,
+          "spoiler-guard": 47205,
+          "details": 31936,
+          "player": 113917,
+          "player-badge": 10828,
+          "hidden-content": 76077,
+          "hidden-content-page-entry": 20966,
+          "hidden-content-page": 64716,
+          "catchup": 47745,
+          "settings": 146295,
+          "settings-media-tags": 229927,
+          "bookmarks": 43195,
+          "bookmarks-library-entry": 25924,
+          "bookmarks-library": 52196,
+          "elsewhere": 35633,
+          "reviews": 40665,
+          "awards": 14579,
+          "mdblist": 10595,
+          "content-warnings": 15609,
+          "seerr-api": 36431,
+          "seerr-styles": 86387,
+          "seerr": 233752,
+          "seerr-more-info": 115997,
+          "seerr-discovery": 173292,
+          "recommendations-entry": 19072,
+          "recommendations": 52233,
+          "arr-links": 17281,
+          "arr-tag-links": 3600,
+          "arr-progress": 38553,
+          "arr-search": 39842,
+          "arr-search-dialogs": 25736,
+          "requests-page-entry": 27497,
+          "requests-page": 83799,
+          "requests-tab-badge": 6030,
+          "calendar-page-entry": 29619,
+          "calendar-page": 62994,
+          "dashboard": 33932,
+          "theme-selector": 10394,
+          "active-streams": 29888,
+          "activity-page": 31350,
+          "leavingsoon-page": 30828,
+          "letterboxd": 3765
+        }
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 90,
+            "maxRawBytes": 1200000,
+            "maxGzipBytes": 350000
+          },
+          "defaults": {
+            "maxModules": 27,
+            "maxRawBytes": 334000,
+            "maxGzipBytes": 94000
+          },
+          "tagsOnly": {
+            "maxModules": 60,
+            "maxRawBytes": 950000,
+            "maxGzipBytes": 280000
+          },
+          "standalonePages": {
+            "maxModules": 60,
+            "maxRawBytes": 750000,
+            "maxGzipBytes": 190000
+          }
+        },
+        "coreMaxRawBytes": 308000,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 160000
+      },
+      "reason": "The project's owner does not want small limits to hold work up: these files are downloaded once per update and then come from the browser's cache. What every visitor loads (core, defaults) keeps its limit. With every feature on the start was 247 bytes under its limit after Spoiler Guard and Hidden Content learned to follow a change in an open page, and more features follow. The other three scenarios and the largest group get about 20% of room."
+    },
+    {
+      "date": "2026-12-24",
+      "change": "the settings service checks the server's answers with js/contracts/bootstrap.js, which every page has, instead of a second copy of the generated schema in core",
+      "measured": {
+        "manifest": {
+          "modules": 202,
+          "rawBytes": 3069683,
+          "gzipBytes": 868781
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 71,
+            "rawBytes": 936559,
+            "gzipBytes": 284666
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 26,
+            "rawBytes": 265403,
+            "gzipBytes": 85965
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 716457,
+            "gzipBytes": 219472
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 47,
+            "rawBytes": 561482,
+            "gzipBytes": 145829
+          }
+        },
+        "groups": {
+          "core": 239479,
+          "tags": 451054,
+          "tag-direct-play": 32620,
+          "tag-poster-colours": 11977,
+          "tag-status-backdrop": 28869,
+          "tag-people": 21446,
+          "spoiler-guard": 47205,
+          "details": 31936,
+          "player": 114410,
+          "player-badge": 11192,
+          "hidden-content": 76077,
+          "hidden-content-page-entry": 20966,
+          "hidden-content-page": 64716,
+          "catchup": 47745,
+          "settings": 147240,
+          "settings-media-tags": 229939,
+          "bookmarks": 102311,
+          "bookmarks-library-entry": 25924,
+          "bookmarks-library": 52196,
+          "elsewhere": 35394,
+          "reviews": 40665,
+          "awards": 14579,
+          "mdblist": 10595,
+          "content-warnings": 15609,
+          "seerr-api": 36461,
+          "seerr-styles": 86387,
+          "seerr": 234537,
+          "seerr-more-info": 115971,
+          "seerr-discovery": 173292,
+          "recommendations-entry": 19072,
+          "recommendations": 52233,
+          "arr-links": 17281,
+          "arr-tag-links": 3600,
+          "arr-progress": 38553,
+          "arr-search": 39842,
+          "arr-search-dialogs": 25736,
+          "requests-page-entry": 27497,
+          "requests-page": 83833,
+          "requests-tab-badge": 6030,
+          "calendar-page-entry": 29619,
+          "calendar-page": 62994,
+          "dashboard": 34972,
+          "theme-selector": 11339,
+          "active-streams": 30347,
+          "activity-page": 31350,
+          "leavingsoon-page": 30828,
+          "letterboxd": 3765
+        }
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 90,
+            "maxRawBytes": 1200000,
+            "maxGzipBytes": 350000
+          },
+          "defaults": {
+            "maxModules": 27,
+            "maxRawBytes": 274000,
+            "maxGzipBytes": 88600
+          },
+          "tagsOnly": {
+            "maxModules": 60,
+            "maxRawBytes": 950000,
+            "maxGzipBytes": 280000
+          },
+          "standalonePages": {
+            "maxModules": 60,
+            "maxRawBytes": 750000,
+            "maxGzipBytes": 190000
+          }
+        },
+        "coreMaxRawBytes": 247000,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 160000
+      }
+    },
+    {
+      "date": "2026-12-24",
+      "change": "the names of 486 languages, which only the settings panel's language search reads, moved from core/media-language.js into the panel (settings-media-tags). The limits of what every visitor loads, defaults and core, go down to its size with the changes in it that were waiting for this room (#5150, #5164, #5187, #5192, #5216), and nothing on top",
+      "measured": {
+        "manifest": {
+          "modules": 202,
+          "rawBytes": 3091664,
+          "gzipBytes": 890616
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 70,
+            "rawBytes": 908480,
+            "gzipBytes": 278028
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 26,
+            "rawBytes": 262201,
+            "gzipBytes": 83818
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 45,
+            "rawBytes": 681352,
+            "gzipBytes": 210003
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 47,
+            "rawBytes": 565770,
+            "gzipBytes": 145667
+          }
+        },
+        "groups": {
+          "core": 235426,
+          "tags": 419151,
+          "tag-item-editor": 43081,
+          "tag-direct-play": 32620,
+          "tag-poster-colours": 11984,
+          "tag-status-backdrop": 28869,
+          "tag-people": 21846,
+          "spoiler-guard": 49991,
+          "details": 35642,
+          "player": 116855,
+          "player-badge": 11276,
+          "hidden-content": 77834,
+          "hidden-content-page-entry": 22010,
+          "hidden-content-page": 63644,
+          "catchup": 48292,
+          "settings": 150765,
+          "settings-media-tags": 240030,
+          "bookmarks": 44949,
+          "bookmarks-library-entry": 26775,
+          "bookmarks-library": 52808,
+          "elsewhere": 37340,
+          "reviews": 41655,
+          "awards": 14765,
+          "mdblist": 10927,
+          "content-warnings": 16420,
+          "seerr-api": 36856,
+          "seerr-styles": 87349,
+          "seerr": 243973,
+          "seerr-more-info": 118055,
+          "seerr-discovery": 178750,
+          "recommendations-entry": 19888,
+          "recommendations": 54811,
+          "arr-links": 17679,
+          "arr-tag-links": 3549,
+          "arr-progress": 39644,
+          "arr-search": 43586,
+          "arr-search-dialogs": 25922,
+          "requests-page-entry": 28751,
+          "requests-page": 88299,
+          "requests-tab-badge": 6976,
+          "calendar-page-entry": 30881,
+          "calendar-page": 65122,
+          "dashboard": 35176,
+          "theme-selector": 12384,
+          "active-streams": 32234,
+          "activity-page": 31625,
+          "leavingsoon-page": 31546,
+          "letterboxd": 3653
+        }
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 90,
+            "maxRawBytes": 1200000,
+            "maxGzipBytes": 350000
+          },
+          "defaults": {
+            "maxModules": 27,
+            "maxRawBytes": 262900,
+            "maxGzipBytes": 84100
+          },
+          "tagsOnly": {
+            "maxModules": 60,
+            "maxRawBytes": 950000,
+            "maxGzipBytes": 280000
+          },
+          "standalonePages": {
+            "maxModules": 60,
+            "maxRawBytes": 750000,
+            "maxGzipBytes": 190000
+          }
+        },
+        "coreMaxRawBytes": 236100,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 160000
+      }
+    },
+    {
+      "date": "2026-12-24",
+      "change": "how subtitles look (enhanced/player/subtitles.js) loads with the player and with the settings panel (group subtitles), not with every page. The limits of what every visitor loads, defaults and core, go down by what the change takes away, with the longer search key and the single notice in it, and nothing on top",
+      "measured": {
+        "manifest": {
+          "modules": 202,
+          "rawBytes": 3095934,
+          "gzipBytes": 892350
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 69,
+            "rawBytes": 901349,
+            "gzipBytes": 276541
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 25,
+            "rawBytes": 254063,
+            "gzipBytes": 82016
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 44,
+            "rawBytes": 673541,
+            "gzipBytes": 208336
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 558312,
+            "gzipBytes": 144052
+          }
+        },
+        "groups": {
+          "core": 227288,
+          "tags": 419478,
+          "tag-item-editor": 43081,
+          "tag-direct-play": 32620,
+          "tag-poster-colours": 11984,
+          "tag-status-backdrop": 28869,
+          "tag-people": 21846,
+          "spoiler-guard": 49991,
+          "details": 35642,
+          "player": 117225,
+          "subtitles": 10491,
+          "player-badge": 11276,
+          "hidden-content": 78514,
+          "hidden-content-page-entry": 22010,
+          "hidden-content-page": 63644,
+          "catchup": 48292,
+          "settings": 150906,
+          "settings-media-tags": 240124,
+          "bookmarks": 44949,
+          "bookmarks-library-entry": 26775,
+          "bookmarks-library": 52808,
+          "elsewhere": 37340,
+          "reviews": 41655,
+          "awards": 14765,
+          "mdblist": 10927,
+          "content-warnings": 16420,
+          "seerr-api": 36856,
+          "seerr-styles": 87349,
+          "seerr": 244278,
+          "seerr-more-info": 118055,
+          "seerr-discovery": 178750,
+          "recommendations-entry": 19888,
+          "recommendations": 54811,
+          "arr-links": 17679,
+          "arr-tag-links": 3549,
+          "arr-progress": 39644,
+          "arr-search": 43586,
+          "arr-search-dialogs": 25922,
+          "requests-page-entry": 28751,
+          "requests-page": 88299,
+          "requests-tab-badge": 6976,
+          "calendar-page-entry": 30881,
+          "calendar-page": 65122,
+          "dashboard": 35176,
+          "theme-selector": 12384,
+          "active-streams": 32234,
+          "activity-page": 31625,
+          "leavingsoon-page": 31546,
+          "letterboxd": 3653
+        }
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 90,
+            "maxRawBytes": 1200000,
+            "maxGzipBytes": 350000
+          },
+          "defaults": {
+            "maxModules": 26,
+            "maxRawBytes": 254343,
+            "maxGzipBytes": 82137
+          },
+          "tagsOnly": {
+            "maxModules": 60,
+            "maxRawBytes": 950000,
+            "maxGzipBytes": 280000
+          },
+          "standalonePages": {
+            "maxModules": 60,
+            "maxRawBytes": 750000,
+            "maxGzipBytes": 190000
+          }
+        },
+        "coreMaxRawBytes": 227543,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 160000
+      }
+    },
+    {
+      "date": "2026-12-24",
+      "change": "what every page holds of Bookmarks, its entry, is a little smaller since Bookmarks shows a change before the server has answered. The limits of the first load go down by the same 222 raw and 64 packed bytes",
+      "measured": {
+        "manifest": {
+          "modules": 202,
+          "rawBytes": 3184957,
+          "gzipBytes": 928212
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 69,
+            "rawBytes": 918854,
+            "gzipBytes": 281948
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 25,
+            "rawBytes": 253892,
+            "gzipBytes": 81997
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 44,
+            "rawBytes": 676035,
+            "gzipBytes": 209198
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 560757,
+            "gzipBytes": 144937
+          }
+        },
+        "groups": {
+          "core": 227384,
+          "tags": 422143,
+          "tag-item-editor": 43083,
+          "tag-direct-play": 32620,
+          "tag-poster-colours": 11984,
+          "tag-status-backdrop": 28869,
+          "tag-people": 21912,
+          "spoiler-guard": 61920,
+          "details": 35642,
+          "player": 120334,
+          "subtitles": 10540,
+          "player-badge": 11640,
+          "hidden-content": 81418,
+          "hidden-content-page-entry": 21957,
+          "hidden-content-page": 65786,
+          "catchup": 57795,
+          "settings": 150958,
+          "settings-media-tags": 240168,
+          "bookmarks": 48350,
+          "bookmarks-library-entry": 26508,
+          "bookmarks-library": 66160,
+          "elsewhere": 39822,
+          "reviews": 46110,
+          "awards": 14765,
+          "mdblist": 11492,
+          "content-warnings": 18914,
+          "seerr-api": 36767,
+          "seerr-styles": 87362,
+          "seerr": 260591,
+          "seerr-more-info": 123149,
+          "seerr-discovery": 178750,
+          "recommendations-entry": 19835,
+          "recommendations": 55148,
+          "arr-links": 17679,
+          "arr-tag-links": 3549,
+          "arr-progress": 39660,
+          "arr-search": 43594,
+          "arr-search-dialogs": 25922,
+          "requests-page-entry": 28698,
+          "requests-page": 88580,
+          "requests-tab-badge": 6976,
+          "calendar-page-entry": 30828,
+          "calendar-page": 65176,
+          "dashboard": 35176,
+          "theme-selector": 12384,
+          "active-streams": 32234,
+          "activity-page": 31747,
+          "leavingsoon-page": 39225,
+          "letterboxd": 3653
+        }
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 90,
+            "maxRawBytes": 1200000,
+            "maxGzipBytes": 350000
+          },
+          "defaults": {
+            "maxModules": 26,
+            "maxRawBytes": 254121,
+            "maxGzipBytes": 82073
+          },
+          "tagsOnly": {
+            "maxModules": 60,
+            "maxRawBytes": 950000,
+            "maxGzipBytes": 280000
+          },
+          "standalonePages": {
+            "maxModules": 60,
+            "maxRawBytes": 750000,
+            "maxGzipBytes": 190000
+          }
+        },
+        "coreMaxRawBytes": 227543,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 160000
+      }
+    },
+    {
+      "date": "2026-12-24",
+      "change": "the loader (plugin.js), which every browser loads before anything else, and every other file a first load fetches beside the bundle have limits of their own, and so has all of it together, and what comes right after it; the bundle of the defaults and core have the size they have in main as their limit",
+      "measured": {
+        "manifest": {
+          "modules": 202,
+          "rawBytes": 3236814,
+          "gzipBytes": 948303
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 69,
+            "rawBytes": 936252,
+            "gzipBytes": 288951,
+            "loader": {
+              "rawBytes": 92265,
+              "gzipBytes": 33606
+            },
+            "files": [
+              "plugin.js",
+              "contracts/bootstrap.js",
+              "enhanced/translations.js",
+              "locales/en.json"
+            ],
+            "firstLoad": {
+              "rawBytes": 1224455,
+              "gzipBytes": 364211
+            },
+            "ahead": {
+              "groups": [
+                "tag-people",
+                "details",
+                "elsewhere",
+                "reviews",
+                "awards",
+                "seerr-styles",
+                "seerr",
+                "arr-tag-links",
+                "letterboxd"
+              ],
+              "rawBytes": 524159,
+              "gzipBytes": 151566
+            }
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 25,
+            "rawBytes": 250552,
+            "gzipBytes": 81365,
+            "loader": {
+              "rawBytes": 92265,
+              "gzipBytes": 33606
+            },
+            "files": [
+              "plugin.js",
+              "contracts/bootstrap.js",
+              "enhanced/translations.js",
+              "locales/en.json"
+            ],
+            "firstLoad": {
+              "rawBytes": 538755,
+              "gzipBytes": 156625
+            },
+            "ahead": {
+              "groups": [
+                "details",
+                "elsewhere",
+                "arr-tag-links"
+              ],
+              "rawBytes": 79077,
+              "gzipBytes": 26424
+            }
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 44,
+            "rawBytes": 675983,
+            "gzipBytes": 209692,
+            "loader": {
+              "rawBytes": 92265,
+              "gzipBytes": 33606
+            },
+            "files": [
+              "plugin.js",
+              "contracts/bootstrap.js",
+              "enhanced/translations.js",
+              "locales/en.json"
+            ],
+            "firstLoad": {
+              "rawBytes": 964186,
+              "gzipBytes": 284952
+            },
+            "ahead": {
+              "groups": [
+                "details",
+                "elsewhere",
+                "arr-tag-links"
+              ],
+              "rawBytes": 79077,
+              "gzipBytes": 26424
+            }
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 573665,
+            "gzipBytes": 150514,
+            "loader": {
+              "rawBytes": 92265,
+              "gzipBytes": 33606
+            },
+            "files": [
+              "plugin.js",
+              "contracts/bootstrap.js",
+              "enhanced/translations.js",
+              "locales/en.json"
+            ],
+            "firstLoad": {
+              "rawBytes": 861868,
+              "gzipBytes": 225774
+            },
+            "ahead": {
+              "groups": [
+                "details",
+                "elsewhere",
+                "seerr",
+                "arr-tag-links"
+              ],
+              "rawBytes": 350225,
+              "gzipBytes": 111618
+            }
+          }
+        },
+        "files": {
+          "plugin.js": {
+            "rawBytes": 92265,
+            "gzipBytes": 33606
+          },
+          "component-groups.json": {
+            "rawBytes": 25564,
+            "gzipBytes": 4706
+          },
+          "component-scripts.json": {
+            "rawBytes": 12446,
+            "gzipBytes": 2954
+          },
+          "contracts/bootstrap.js": {
+            "rawBytes": 61138,
+            "gzipBytes": 8757
+          },
+          "enhanced/translations.js": {
+            "rawBytes": 6089,
+            "gzipBytes": 2298
+          },
+          "extras/login-image.js": {
+            "rawBytes": 7052,
+            "gzipBytes": 2743
+          },
+          "others/splashscreen.js": {
+            "rawBytes": 9135,
+            "gzipBytes": 2955
+          },
+          "locales/en.json": {
+            "rawBytes": 128711,
+            "gzipBytes": 30599
+          }
+        },
+        "groups": {
+          "core": 223936,
+          "tags": 425431,
+          "tag-item-editor": 48179,
+          "tag-direct-play": 32620,
+          "tag-poster-colours": 11984,
+          "tag-status-backdrop": 28869,
+          "tag-people": 21912,
+          "spoiler-guard": 63521,
+          "details": 35681,
+          "player": 121031,
+          "subtitles": 10540,
+          "player-badge": 11773,
+          "hidden-content": 95422,
+          "hidden-content-page-entry": 22041,
+          "hidden-content-page": 66504,
+          "catchup": 57857,
+          "settings": 155221,
+          "settings-media-tags": 243726,
+          "bookmarks": 49931,
+          "bookmarks-library-entry": 26616,
+          "bookmarks-library": 66476,
+          "elsewhere": 39847,
+          "reviews": 46166,
+          "awards": 14765,
+          "mdblist": 11492,
+          "content-warnings": 18926,
+          "seerr-api": 38527,
+          "seerr-styles": 87438,
+          "seerr": 271148,
+          "seerr-more-info": 123356,
+          "seerr-discovery": 179779,
+          "recommendations-entry": 19943,
+          "recommendations": 55146,
+          "arr-links": 19376,
+          "arr-tag-links": 3549,
+          "arr-progress": 39660,
+          "arr-search": 44202,
+          "arr-search-dialogs": 25922,
+          "requests-page-entry": 28806,
+          "requests-page": 88653,
+          "requests-tab-badge": 6976,
+          "calendar-page-entry": 30936,
+          "calendar-page": 65835,
+          "dashboard": 35176,
+          "theme-selector": 12577,
+          "active-streams": 32234,
+          "activity-page": 31747,
+          "leavingsoon-page": 41708,
+          "letterboxd": 3653
+        }
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 90,
+            "maxRawBytes": 1200000,
+            "maxGzipBytes": 350000
+          },
+          "defaults": {
+            "maxModules": 25,
+            "maxRawBytes": 250552,
+            "maxGzipBytes": 81429
+          },
+          "tagsOnly": {
+            "maxModules": 60,
+            "maxRawBytes": 950000,
+            "maxGzipBytes": 280000
+          },
+          "standalonePages": {
+            "maxModules": 60,
+            "maxRawBytes": 750000,
+            "maxGzipBytes": 190000
+          }
+        },
+        "files": {
+          "plugin.js": {
+            "maxRawBytes": 92265,
+            "maxGzipBytes": 33670
+          },
+          "component-groups.json": {
+            "maxRawBytes": 29000,
+            "maxGzipBytes": 5200
+          },
+          "component-scripts.json": {
+            "maxRawBytes": 14000,
+            "maxGzipBytes": 3300
+          },
+          "contracts/bootstrap.js": {
+            "maxRawBytes": 68000,
+            "maxGzipBytes": 9700
+          },
+          "enhanced/translations.js": {
+            "maxRawBytes": 6089,
+            "maxGzipBytes": 2298
+          },
+          "extras/login-image.js": {
+            "maxRawBytes": 8000,
+            "maxGzipBytes": 3100
+          },
+          "others/splashscreen.js": {
+            "maxRawBytes": 11000,
+            "maxGzipBytes": 3300
+          },
+          "locales/en.json": {
+            "maxRawBytes": 142000,
+            "maxGzipBytes": 33700
+          }
+        },
+        "firstLoad": {
+          "maxRawBytes": 558906,
+          "maxGzipBytes": 160797
+        },
+        "ahead": {
+          "maxRawBytes": 150000,
+          "maxGzipBytes": 50000
+        },
+        "coreMaxRawBytes": 223936,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 160000
+      },
+      "reason": "First limits for files that nothing counted: the loader alone grew by 1,783 gzip bytes in half an hour. The two scripts have today's size and no room, but for 64 gzip bytes for the loader, as for the start bundle: the same amount of code can pack some bytes larger, and growth is caught by the raw bytes. What gets a line with each setting, text or script (the contract, the words, the two lists) has 10 per cent, and so have the two scripts that only a server with that switch on sends. What comes after Home has shown gets about twice today's size, since nobody waits for it. The start limit and core's go down to what main has, so that what was saved stays saved; no other limit that was there before changes."
+    },
+    {
+      "date": "2026-12-24",
+      "change": "the style rules of the bookmarks page (enhanced/bookmarks/bookmarks-library-styles.js) load with that page, not with every page: the bundle of the defaults, and with it a first load, has one module less and the size it has now as its limit",
+      "measured": {
+        "manifest": {
+          "modules": 202,
+          "rawBytes": 3232638,
+          "gzipBytes": 947190
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 69,
+            "rawBytes": 935895,
+            "gzipBytes": 288964,
+            "loader": {
+              "rawBytes": 92265,
+              "gzipBytes": 33606
+            },
+            "files": [
+              "plugin.js",
+              "contracts/bootstrap.js",
+              "enhanced/translations.js",
+              "locales/en.json"
+            ],
+            "firstLoad": {
+              "rawBytes": 1224098,
+              "gzipBytes": 364224
+            },
+            "ahead": {
+              "groups": [
+                "tag-people",
+                "details",
+                "elsewhere",
+                "reviews",
+                "awards",
+                "seerr-styles",
+                "seerr",
+                "arr-tag-links",
+                "letterboxd"
+              ],
+              "rawBytes": 524159,
+              "gzipBytes": 151566
+            }
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 24,
+            "rawBytes": 228568,
+            "gzipBytes": 77352,
+            "loader": {
+              "rawBytes": 92265,
+              "gzipBytes": 33606
+            },
+            "files": [
+              "plugin.js",
+              "contracts/bootstrap.js",
+              "enhanced/translations.js",
+              "locales/en.json"
+            ],
+            "firstLoad": {
+              "rawBytes": 516771,
+              "gzipBytes": 152612
+            },
+            "ahead": {
+              "groups": [
+                "details",
+                "elsewhere",
+                "arr-tag-links"
+              ],
+              "rawBytes": 79077,
+              "gzipBytes": 26424
+            }
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 43,
+            "rawBytes": 654024,
+            "gzipBytes": 205451,
+            "loader": {
+              "rawBytes": 92265,
+              "gzipBytes": 33606
+            },
+            "files": [
+              "plugin.js",
+              "contracts/bootstrap.js",
+              "enhanced/translations.js",
+              "locales/en.json"
+            ],
+            "firstLoad": {
+              "rawBytes": 942227,
+              "gzipBytes": 280711
+            },
+            "ahead": {
+              "groups": [
+                "details",
+                "elsewhere",
+                "arr-tag-links"
+              ],
+              "rawBytes": 79077,
+              "gzipBytes": 26424
+            }
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 45,
+            "rawBytes": 551681,
+            "gzipBytes": 145561,
+            "loader": {
+              "rawBytes": 92265,
+              "gzipBytes": 33606
+            },
+            "files": [
+              "plugin.js",
+              "contracts/bootstrap.js",
+              "enhanced/translations.js",
+              "locales/en.json"
+            ],
+            "firstLoad": {
+              "rawBytes": 839884,
+              "gzipBytes": 220821
+            },
+            "ahead": {
+              "groups": [
+                "details",
+                "elsewhere",
+                "seerr",
+                "arr-tag-links"
+              ],
+              "rawBytes": 350225,
+              "gzipBytes": 111618
+            }
+          }
+        },
+        "files": {
+          "plugin.js": {
+            "rawBytes": 92265,
+            "gzipBytes": 33606
+          },
+          "component-groups.json": {
+            "rawBytes": 25564,
+            "gzipBytes": 4712
+          },
+          "component-scripts.json": {
+            "rawBytes": 12446,
+            "gzipBytes": 2954
+          },
+          "contracts/bootstrap.js": {
+            "rawBytes": 61138,
+            "gzipBytes": 8757
+          },
+          "enhanced/translations.js": {
+            "rawBytes": 6089,
+            "gzipBytes": 2298
+          },
+          "extras/login-image.js": {
+            "rawBytes": 7052,
+            "gzipBytes": 2743
+          },
+          "others/splashscreen.js": {
+            "rawBytes": 9135,
+            "gzipBytes": 2955
+          },
+          "locales/en.json": {
+            "rawBytes": 128711,
+            "gzipBytes": 30599
+          }
+        },
+        "groups": {
+          "core": 223554,
+          "tags": 425456,
+          "tag-item-editor": 48179,
+          "tag-direct-play": 32620,
+          "tag-poster-colours": 11984,
+          "tag-status-backdrop": 28869,
+          "tag-people": 21912,
+          "spoiler-guard": 63521,
+          "details": 35681,
+          "player": 121031,
+          "subtitles": 10540,
+          "player-badge": 11773,
+          "hidden-content": 95422,
+          "hidden-content-page-entry": 22041,
+          "hidden-content-page": 66504,
+          "catchup": 57857,
+          "settings": 155221,
+          "settings-media-tags": 243726,
+          "bookmarks": 50067,
+          "bookmarks-library-entry": 5014,
+          "bookmarks-library": 84123,
+          "elsewhere": 39847,
+          "reviews": 46166,
+          "awards": 14765,
+          "mdblist": 11492,
+          "content-warnings": 18926,
+          "seerr-api": 38527,
+          "seerr-styles": 87438,
+          "seerr": 271148,
+          "seerr-more-info": 123356,
+          "seerr-discovery": 179779,
+          "recommendations-entry": 19943,
+          "recommendations": 55146,
+          "arr-links": 19376,
+          "arr-tag-links": 3549,
+          "arr-progress": 39660,
+          "arr-search": 44202,
+          "arr-search-dialogs": 25922,
+          "requests-page-entry": 28806,
+          "requests-page": 88653,
+          "requests-tab-badge": 6976,
+          "calendar-page-entry": 30936,
+          "calendar-page": 65835,
+          "dashboard": 35176,
+          "theme-selector": 12577,
+          "active-streams": 32234,
+          "activity-page": 31747,
+          "leavingsoon-page": 41708,
+          "letterboxd": 3653
+        }
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 90,
+            "maxRawBytes": 1200000,
+            "maxGzipBytes": 350000
+          },
+          "defaults": {
+            "maxModules": 24,
+            "maxRawBytes": 228568,
+            "maxGzipBytes": 77416
+          },
+          "tagsOnly": {
+            "maxModules": 60,
+            "maxRawBytes": 950000,
+            "maxGzipBytes": 280000
+          },
+          "standalonePages": {
+            "maxModules": 60,
+            "maxRawBytes": 750000,
+            "maxGzipBytes": 190000
+          }
+        },
+        "files": {
+          "plugin.js": {
+            "maxRawBytes": 92265,
+            "maxGzipBytes": 33670
+          },
+          "component-groups.json": {
+            "maxRawBytes": 29000,
+            "maxGzipBytes": 5200
+          },
+          "component-scripts.json": {
+            "maxRawBytes": 14000,
+            "maxGzipBytes": 3300
+          },
+          "contracts/bootstrap.js": {
+            "maxRawBytes": 68000,
+            "maxGzipBytes": 9700
+          },
+          "enhanced/translations.js": {
+            "maxRawBytes": 6089,
+            "maxGzipBytes": 2298
+          },
+          "extras/login-image.js": {
+            "maxRawBytes": 8000,
+            "maxGzipBytes": 3100
+          },
+          "others/splashscreen.js": {
+            "maxRawBytes": 11000,
+            "maxGzipBytes": 3300
+          },
+          "locales/en.json": {
+            "maxRawBytes": 142000,
+            "maxGzipBytes": 33700
+          }
+        },
+        "firstLoad": {
+          "maxRawBytes": 536922,
+          "maxGzipBytes": 156784
+        },
+        "ahead": {
+          "maxRawBytes": 150000,
+          "maxGzipBytes": 50000
+        },
+        "coreMaxRawBytes": 223554,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 160000
+      }
     }
   ]
 }

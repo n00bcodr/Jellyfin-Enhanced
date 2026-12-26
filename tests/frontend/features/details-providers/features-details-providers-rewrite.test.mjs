@@ -6,7 +6,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import vm from 'node:vm';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { createHarness, deferred, jsRoot, jsonResponse, plain } from '../../helpers/harness.mjs';
+import { createHarness, deferred, englishT, jsRoot, jsonResponse, plain } from '../../helpers/harness.mjs';
+import { checkWindow } from '../../helpers/window-keys.mjs';
+import { liveFixture } from '../../helpers/live.mjs';
+import { ignoredProviders } from '../../../../client/src/features/shared/ignored-providers.ts';
+import { everyPageCore } from '../../helpers/every-page-core.mjs';
 import sharedRuntime from '../../helpers/feature-context.cjs';
 const { provideSharedRuntime } = sharedRuntime;
 
@@ -80,8 +84,33 @@ for (const [name, file, init, selector, JE] of sectionCases) {
     first.resolve(movie('one'));
     await flush();
     assert.equal(h.document.querySelector(selector), null);
+    // The next account's own visit still renders, once.
+    await h.show(); await flush();
+    assert.equal(h.document.querySelectorAll(selector).length, 1);
   });
 }
+
+test('awards and MDBList escape every HTML character of provider text, also before the bridge has an escaper', async t => {
+  const text = `<img src=x onerror=bad> & "a" 'b'`;
+  const escaped = '&lt;img src=x onerror=bad&gt; &amp; &quot;a&quot; &#039;b&#039;';
+  for (const [file, init, selector, JE] of [
+    ['awards/awards.js', 'initializeAwardsScript', '.je-awards-section', { pluginConfig: { ShowAwards: true },
+      core: { api: { plugin: async () => ({ Found: true, Confirmed: true, Wins: 1, Nominations: 0, Awards: [{ Name: text, Result: 'Won', Year: 2020 }] }), manager: { clearCacheMatching() {} } } } }],
+    ['others/mdblist-ratings.js', 'initializeMdblistRatingsScript', '.je-mdblist-ratings-section', { pluginConfig: { MdblistRatingsEnabled: true, MdblistRatingsShowOnItemDetails: true },
+      cdn: { url: () => text },
+      core: { api: { plugin: async () => ({ Found: true, Confirmed: true, Ratings: [{ Source: 'imdb', Score: 72 }], Ids: { imdb: 'tt1' } }), manager: { clearCacheMatching() {} } } } }],
+  ]) {
+    const h = detailsHarness(t, { JE: { ...JE, escapeHtml: undefined }, getItem: async (_user, id) => movie(id) });
+    const written = [];
+    const { set, get } = Object.getOwnPropertyDescriptor(h.window.Element.prototype, 'innerHTML');
+    Object.defineProperty(h.window.Element.prototype, 'innerHTML', { configurable: true, get, set(html) { written.push(html); set.call(this, html); } });
+    h.load(file); h.JE[init]();
+    await h.show(); await flush();
+    assert.ok(h.document.querySelector(selector), `${file} drew its section`);
+    assert.equal(h.document.querySelector('[onerror]'), null, `${file} wrote no markup of the provider`);
+    assert.ok(written.some(html => html.includes(escaped)), `${file} escapes all five characters`);
+  }
+});
 
 test('DETAILS-PROVIDERS-012 provider ids are encoded into plugin request paths, cache keys keep the raw id', async t => {
   const paths = [];
@@ -99,6 +128,23 @@ test('DETAILS-PROVIDERS-008 TMDB review ratings are numbers, never markup', asyn
   assert.equal(h.document.querySelectorAll('.tmdb-review-card').length, 2);
   assert.equal(h.document.querySelector('img[src="x"]'), null);
   assert.deepEqual([...h.document.querySelectorAll('.tmdb-review-rating')].map(node => node.textContent.trim()), ['star 8']);
+});
+
+test('a web address in a review ends before its closing quote, and one in angle brackets is a link', async t => {
+  const written = {
+    '"https://a.test/x"': ['https://a.test/x', '"https://a.test/x"'],
+    "'https://a.test/x'.": ['https://a.test/x', "'https://a.test/x'."],
+    "see https://a.test/Ender's_Game.": ["https://a.test/Ender's_Game", "see https://a.test/Ender's_Game."],
+    'https://a.test/?a=1&b=2, yes': ['https://a.test/?a=1&b=2', 'https://a.test/?a=1&b=2, yes'],
+    '(<https://a.test/x>)': ['https://a.test/x', '(https://a.test/x)'],
+    'https://a.test/x>y': ['https://a.test/x', 'https://a.test/x>y']
+  };
+  const h = detailsHarness(t, { getItem: async () => movie('one'),
+    JE: { pluginConfig: { ShowReviews: true, TmdbEnabled: true }, core: { api: { plugin: async () => ({ reviews: [] }),
+      fetch: async () => ({ results: Object.keys(written).map(content => ({ author: 'A', content })) }) } } } });
+  h.load('elsewhere/reviews.js'); h.JE.initializeReviewsScript(); await h.show(); await flush();
+  const texts = [...h.document.querySelectorAll('.tmdb-review-text')];
+  assert.deepEqual(texts.map(text => [text.querySelector('a')?.getAttribute('href'), text.textContent.trim()]), Object.values(written));
 });
 
 test('DETAILS-PROVIDERS-014 read more expands each TMDB card to its own review, even with the same author', async t => {
@@ -120,16 +166,18 @@ test('DETAILS-PROVIDERS-013 MDBList scores render as text: a non-numeric upstrea
   const h = detailsHarness(t, { html: '<div class="itemMiscInfo"><div class="mediaInfoItem mediaInfoOfficialRating">PG</div></div><div class="itemExternalLinks"></div>', getItem: async () => movie('one'),
     JE: { pluginConfig: { MdblistRatingsEnabled: true, MdblistRatingsShowOnItemDetails: true, MdblistRatingsShowPercentSymbol: true }, t: key => key,
       core: { api: { plugin: async () => ({ Found: true, Confirmed: true, Ids: { imdb: 'tt42' },
-        Ratings: [{ Source: 'rogerebert', Value: '<img src=x onerror=alert(1)>', Score: null }, { Source: 'imdb', Score: 71.6, Votes: 10 }, { Source: 'tomatoes', Score: 55, Fresh: 1 }] }), manager: { clearCacheMatching() {} } } } } });
+        Ratings: [{ Source: 'rogerebert', Value: '<img src=x onerror=alert(1)>', Score: null }, { Source: 'imdb', Score: 71.6, Votes: 10 }, { Source: 'tomatoes', Score: 55, Fresh: 1, Url: 'https://elsewhere.test/m/film' }, { Source: 'letterboxd', Score: 80, Url: 'https://short.test/abc' }] }), manager: { clearCacheMatching() {} } } } } });
   h.load('others/mdblist-ratings.js'); h.JE.initializeMdblistRatingsScript(); await h.show(); await flush();
   const section = h.document.querySelector('.je-mdblist-ratings-section');
   assert.equal(section.nextElementSibling.className, 'itemExternalLinks');
   assert.equal(section.querySelector('img[src="x"]'), null);
   const badges = [...section.querySelectorAll('.je-mdblist-badge')];
-  assert.deepEqual(badges.map(b => b.textContent), ['55%', '72%']);
+  assert.deepEqual(badges.map(b => b.textContent), ['55%', '72%', '80%']);
   // RT rule: a score below 60 is Rotten whatever the fresh flag says.
   assert.match(badges[0].querySelector('img').src, /rottentomatoes_rotten\.png$/);
+  assert.doesNotMatch(String(badges[0].href), /elsewhere/, 'under the name of a site a link leads there and nowhere else');
   assert.equal(badges[1].href, 'https://www.imdb.com/title/tt42/');
+  assert.equal(badges[2].href, 'https://letterboxd.com/imdb/tt42', 'an address of another host gives way to the page of the same film');
   assert.equal(badges[1].title, 'IMDb: 71.6 (mdblist_ratings_votes)');
 });
 
@@ -194,7 +242,7 @@ test('DETAILS-PROVIDERS-009 picks that failed to load are retried and never over
 // ── Elsewhere ─────────────────────────────────────────────────────────────
 function elsewhereHarness(t, { html, watch = { results: { GB: { link: 'https://www.justwatch.com/gb', flatrate: [{ provider_id: 8, provider_name: 'Netflix', logo_path: '/n.png' }] } } }, getItem = async () => null,
   config = {}, elsewhere = { Region: 'GB', Regions: ['DE'], Services: ['Netflix'], SeasonProviders: true }, apiFetch, apiClient = {} } = {}) {
-  const idle = []; const saved = []; const { session, switchUser } = sessionStub();
+  const idle = []; const saved = []; const toasts = []; const { session, switchUser } = sessionStub(); let placeAgain;
   const h = createHarness({ url: 'http://jellyfin.test/web/index.html#!/details?id=one',
     html: html ?? '<div id="itemDetailPage"><div class="detailSectionContent"><div class="itemExternalLinks"><a href="https://www.themoviedb.org/movie/7">TMDB</a></div></div></div>',
     apiClient: { getItem, ajax: async () => h.JE.userConfig.elsewhere, ...apiClient },
@@ -204,13 +252,13 @@ function elsewhereHarness(t, { html, watch = { results: { GB: { link: 'https://w
     globals: { requestIdleCallback: fn => idle.push(fn) },
     JE: { session, pluginConfig: { ElsewhereEnabled: true, TmdbEnabled: true, DEFAULT_REGION: 'US', ...config },
       userConfig: { elsewhere },
-      saveUserSettings: async (file, doc) => { saved.push([file, doc]); },
+      saveUserSettings: async (file, doc) => { saved.push([file, doc]); }, toast: words => { toasts.push(words); },
       t: (key, params) => params ? `${key}:${Object.values(params).join(',')}` : key, cdn: { url: (source, file) => `/cdn/${source}/${file}` },
-      helpers: { createObserver() {}, onViewPage() {}, getItemCached: id => getItem('user-a', id) },
+      helpers: { onBodyMutation(_name, fn) { placeAgain = fn; }, onViewPage(fn, options) { if (options?.immediate) fn(); }, getItemCached: id => getItem('user-a', id) },
       core: { api: { fetch: apiFetch ?? (async url => { if (String(url).includes('/watch/providers')) return watch; throw new Error(`HTTP 404 ${url}`); }) } } } });
   t.after(() => h.close());
   h.load('elsewhere/elsewhere.js'); h.JE.initializeElsewhereScript();
-  return { ...h, saved, switchUser, async runIdle() { await flush(); while (idle.length) { idle.shift()(); await flush(); } } };
+  return { ...h, saved, toasts, switchUser, placeAgain: () => placeAgain(), async runIdle() { await flush(); while (idle.length) { idle.shift()(); await flush(); } } };
 }
 test('DETAILS-PROVIDERS-005 an upstream JustWatch link that is not navigable is neutralised', async t => {
   const h = elsewhereHarness(t, { watch: { results: { GB: { link: 'javascript:alert(1)', flatrate: [{ provider_id: 8, provider_name: 'Netflix', logo_path: '/n.png' }] } } } });
@@ -246,6 +294,7 @@ test('Elsewhere branding: a path to Jellyfin\'s own routes resolves under the ba
   ]) {
     const { icon } = await brandingIcon(t, { ElsewhereCustomBrandingImageUrl: configured, ElsewhereCustomBrandingIconVersion: '' });
     assert.equal(icon.getAttribute('src'), expected, configured);
+    assert.equal(icon.referrerPolicy, 'no-referrer', 'its host does not learn the address of this server');
   }
   const { title } = await brandingIcon(t, { ElsewhereCustomBrandingImageUrl: '', ElsewhereCustomBrandingIconVersion: '' });
   assert.equal(title.querySelector('img'), null, 'no URL and no upload: no icon');
@@ -289,23 +338,24 @@ test('DETAILS-PROVIDERS-002/003 the settings form shows remote names as text and
   assert.equal(modal.querySelector('#region-select').value, 'DE');
   assert.deepEqual([...modal.querySelectorAll('.selected-tag')].map(tag => tag.dataset.value), ['Hulu']);
   assert.equal(modal.querySelector('#season-providers-checkbox').checked, false);
-  modal.querySelector('#save-settings').click();
+  modal.querySelector('#save-settings').click(); await flush();
   assert.deepEqual(plain(h.saved), [['elsewhere.json', { Region: 'DE', Regions: [], Services: ['Hulu'], SeasonProviders: false }]]);
 });
-test('DETAILS-PROVIDERS-004 lookup errors are shown as text (automatic and manual search)', async t => {
-  const h = elsewhereHarness(t);
-  await h.runIdle();
-  h.JE.core.api.fetch = async () => { throw new Error('<img src=x onerror=alert(1)>'); };
-  h.document.querySelector('.elsewhere-search-button').click(); await flush();
-  const error = h.document.querySelector('#streaming-result-container div');
-  assert.equal(error.textContent, 'elsewhere_panel_error:<img src=x onerror=alert(1)>');
-  assert.equal(h.document.querySelector('img[src="x"]'), null);
-  assert.equal(h.document.querySelector('.elsewhere-search-button').disabled, false);
-  const auto = elsewhereHarness(t);
+test('DETAILS-PROVIDERS-004 a failed lookup is said in the user\'s language, and administrators get its status', async t => {
+  const said = async (error, isAdmin = false) => {
+    const h = elsewhereHarness(t, { apiFetch: async () => { throw typeof error === 'function' ? error(h) : error; } });
+    h.JE.helpers.isAdmin = () => isAdmin;
+    await h.runIdle();
+    assert.equal(h.document.querySelector('img[src="x"]'), null);
+    return h.document.querySelector('.streaming-lookup-container div').textContent;
+  };
+  assert.equal(await said(new Error('<img src=x onerror=alert(1)>')), 'elsewhere_panel_error:elsewhere_error_no_answer');
   // Browser fetch rejects with the page realm's TypeError.
-  auto.JE.core.api.fetch = async () => { throw new auto.window.TypeError('Failed to fetch'); };
-  await auto.runIdle();
-  assert.equal(auto.document.querySelector('.streaming-lookup-container div').textContent, 'elsewhere_panel_error:TMDB API is unreachable.');
+  assert.equal(await said(h => new h.window.TypeError('Failed to fetch')), 'elsewhere_panel_error:elsewhere_error_no_answer');
+  for (const [status, isAdmin, words] of [
+    [502, false, 'elsewhere_error_no_answer'], [502, true, 'elsewhere_error_no_answer (HTTP 502)'], [401, false, 'elsewhere_error_no_answer'],
+    [401, true, 'elsewhere_error_key'], [404, true, 'elsewhere_error_not_found'], [429, false, 'elsewhere_error_busy'],
+  ]) assert.equal(await said(Object.assign(new Error(`HTTP ${status}`), { status }), isAdmin), `elsewhere_panel_error:${words}`);
 });
 test('Elsewhere manual search lists the chosen regions, unavailable ones first, filtered by the chosen services', async t => {
   const h = elsewhereHarness(t, { watch: { results: {
@@ -317,6 +367,18 @@ test('Elsewhere manual search lists the chosen regions, unavailable ones first, 
   h.document.querySelector('.elsewhere-search-button').click(); await flush();
   const results = h.document.querySelector('#streaming-result-container');
   assert.deepEqual([...results.children].map(child => child.textContent.trim()), ['elsewhere_panel_not_available_in_regions:Germanyclose', 'elsewhere_panel_available_in_region:<img src=x onerror=alert(1)>closeNetflix']);
+});
+test('several regions where a title is not to be had are listed as the language writes a list', async t => {
+  const h = elsewhereHarness(t, { watch: { results: {} }, elsewhere: { Region: 'US', Regions: ['US', 'DE', 'FR'], Services: [], SeasonProviders: true } });
+  await h.runIdle();
+  const search = async language => {
+    h.JE.core.mediaLanguage = { dateLocale: () => language };
+    h.document.querySelector('.elsewhere-search-button').click(); await flush();
+    return h.document.querySelector('#streaming-result-container').textContent;
+  };
+  assert.match(await search('en-US'), /United States, Germany and France/);
+  assert.match(await search('de'), /United States, Germany und France/);
+  assert.match(await search('not a language'), /United States, Germany, France/);
 });
 // Upstream 79a90422 (#1058): Seerr's own watch-provider data stands in for TMDB, and an admin
 // option makes the country each user's Seerr streaming region.
@@ -355,6 +417,32 @@ test('Elsewhere without a TMDB key reads the providers from Seerr\'s title detai
   h.document.querySelector('.elsewhere-settings-button').click(); await flush();
   assert.ok(h.document.querySelector('#region-select'));
   assert.equal(h.document.querySelector('#season-providers-checkbox'), null, 'Seerr has no per-season providers');
+});
+// The server's answer to somebody without a Seerr account of their own (JeSeerrController.ProxyJellyseerrRequest).
+const refused = (status, code, message) => Object.assign(new Error(`HTTP ${status}`), { status, responseJSON: { error: true, code, message } });
+test('Elsewhere from Seerr leaves the title page alone for somebody without a Seerr account', async t => {
+  for (const [status, code] of [[404, 'unlinked'], [403, 'blocked']]) {
+    const asked = [];
+    const h = elsewhereHarness(t, { config: { TmdbEnabled: false, JellyseerrEnabled: true },
+      apiFetch: answering(asked, { '/JellyfinEnhanced/jellyseerr/movie/7': refused(status, code, 'Not for you.') }) });
+    await h.runIdle();
+    const panel = h.document.querySelector('.streaming-lookup-container');
+    assert.equal(panel.textContent, '', `${code}: nothing is said`);
+    assert.equal(panel.style.display, 'none', `${code}: and no gap is left`);
+    // Jellyfin draws the page's links again: that is no reason to ask again.
+    h.placeAgain(); await h.runIdle();
+    assert.equal(asked.filter(url => url.includes('/jellyseerr/movie/7')).length, 1);
+  }
+});
+test('Elsewhere says in words why Seerr did not answer, not with a number', async t => {
+  const said = async failure => {
+    const h = elsewhereHarness(t, { config: { TmdbEnabled: false, JellyseerrEnabled: true },
+      apiFetch: answering([], { '/JellyfinEnhanced/jellyseerr/movie/7': failure }) });
+    await h.runIdle();
+    return h.document.querySelector('.streaming-lookup-container').textContent;
+  };
+  assert.equal(await said(refused(502, 'unreachable', "Can't reach Seerr right now.")), "elsewhere_panel_error:Can't reach Seerr right now.");
+  assert.equal(await said(Object.assign(new Error('HTTP 500'), { status: 500 })), 'elsewhere_panel_error:elsewhere_error_seerr');
 });
 test('Elsewhere stays off with neither a TMDB key nor Seerr, and never asks for a Seerr region without Seerr', async t => {
   const asked = [];
@@ -452,6 +540,95 @@ test('DETAILS-PROVIDERS-006 a hidden cached season view never receives the visib
   assert.ok(visible.querySelector('.streaming-lookup-container'));
 });
 
+test('Elsewhere asks Jellyfin once what a page without a TMDB link shows, however often the page changes', async t => {
+  let answers = false, asked = 0;
+  const h = elsewhereHarness(t, { html: '<div id="itemDetailPage"><div class="detailSectionContent"></div></div>',
+    getItem: async (_user, id) => { asked++; return answers ? { Id: id, Type: 'MusicAlbum' } : null; } });
+  const changed = async () => { h.placeAgain(); await h.runIdle(); };
+  await h.runIdle();
+  const before = asked;
+  answers = true;
+  await changed();
+  assert.equal(asked, before + 1, 'one that could not be read is asked for again');
+  for (let i = 0; i < 5; i++) await changed();
+  assert.equal(asked, before + 1, 'an album stays an album');
+  h.window.location.hash = '#!/details?id=two';
+  await changed();
+  assert.equal(asked, before + 2, 'the next page is another item');
+});
+
+// ── Elsewhere per season ──────────────────────────────────────────────────
+const NETFLIX = { provider_id: 8, provider_name: 'Netflix', logo_path: '/n.png' }, HULU = { provider_id: 15, provider_name: 'Hulu', logo_path: '/h.png' };
+/** A show with TMDB id 9: `show` is what TMDB lists for it as a whole, `seasons` for each season Jellyfin has (undefined: nothing in this country). */
+function seasonHarness(t, { page = 'series', show = [NETFLIX, HULU], seasons, ...options }) {
+  const asked = [], offers = flatrate => ({ results: flatrate ? { GB: { flatrate } } : {} });
+  const items = { series: { Id: 'series', Type: 'Series', ProviderIds: { Tmdb: '9' } }, season: { Id: 'season', Type: 'Season', SeriesId: 'series', IndexNumber: 2 } };
+  const answer = path => {
+    const season = path.match(/\/season\/(\d+)\/watch/)?.[1];
+    if (season) return offers(seasons[season]);
+    if (path.endsWith('/watch/providers')) return offers(show);
+    if (path.includes('/Seasons')) return { Items: Object.keys(seasons).map(IndexNumber => ({ IndexNumber: Number(IndexNumber) })) };
+    return { seasons: Object.keys(seasons).map(season_number => ({ season_number: Number(season_number) })) };
+  };
+  const h = elsewhereHarness(t, { html: '<div id="itemDetailPage"><div class="detailSectionContent"><div class="itemExternalLinks"><a href="https://www.themoviedb.org/tv/9">TMDB</a></div></div></div>',
+    getItem: async (_user, id) => { asked.push(`item ${id}`); await options.item?.promise; return items[id === 'one' ? page : id]; }, config: { DEFAULT_PROVIDERS: 'Netflix' },
+    apiFetch: async url => { const path = String(url).replace(/^.*?(?=\/(?:tmdb|Shows)\/)/, ''); asked.push(path); return (options.answer ?? answer)(path, answer); } });
+  const panel = () => h.document.querySelector('.streaming-lookup-container');
+  return { ...h, asked, seasonsAsked: () => asked.filter(path => path.includes('/season/')).map(path => Number(path.match(/season\/(\d+)/)[1])),
+    services: () => [...panel().querySelectorAll('img')].map(logo => logo.alt), text: () => panel().textContent };
+}
+test('Elsewhere never names a provider for a season that the season is not on: what the filter leaves is nothing, not the series\' list', async t => {
+  const season = seasonHarness(t, { page: 'season', seasons: { 1: [NETFLIX], 2: [HULU] } });
+  await season.runIdle();
+  assert.deepEqual(season.services(), []); assert.match(season.text(), /elsewhere_panel_not_available_in/); assert.match(season.text(), /elsewhere_panel_no_configured_services/);
+  const only = seasonHarness(t, { seasons: { 2: [HULU], 3: [HULU] } });
+  await only.runIdle();
+  assert.deepEqual(only.services(), [], 'a library with only such seasons');
+  const some = seasonHarness(t, { seasons: { 0: [HULU], 1: [NETFLIX], 2: [HULU] } });
+  await some.runIdle();
+  assert.deepEqual(some.services(), ['Netflix']); assert.match(some.text(), /elsewhere_season_label:1/);
+});
+test('Elsewhere shows the series\' providers for a season TMDB has nothing for, and leaves specials without any out of the groups', async t => {
+  for (const options of [{ page: 'season', seasons: { 2: undefined } }, { seasons: { 1: undefined, 2: undefined } }, { seasons: { 0: [HULU], 1: [NETFLIX], 2: [NETFLIX] } }]) {
+    const h = seasonHarness(t, options); await h.runIdle();
+    assert.deepEqual(h.services(), ['Netflix']); assert.doesNotMatch(h.text(), /season/);
+  }
+});
+
+test('Elsewhere asks about no further season once another user has signed in', async t => {
+  const seasons = Object.fromEntries([1, 2, 3, 4, 5, 6].map(number => [number, [NETFLIX]])), old = deferred();
+  let held = true;
+  const h = seasonHarness(t, { seasons, answer: (path, answer) => held && path.includes('/season/') ? old.promise : answer(path) });
+  await h.runIdle(); assert.deepEqual(h.seasonsAsked(), [1, 2, 3, 4]);
+  h.switchUser(); old.reject(new Error('another user signed in')); await h.runIdle();
+  assert.deepEqual(h.seasonsAsked(), [1, 2, 3, 4], 'seasons 5 and 6 of the user before');
+  held = false; h.document.dispatchEvent(new h.window.CustomEvent('je:user-data-loaded')); await h.runIdle();
+  assert.deepEqual(h.seasonsAsked().slice(4), [1, 2, 3, 4, 5, 6]); assert.deepEqual(h.services(), ['Netflix'], 'the next user asks on their own');
+
+  for (const [waits, name] of [[path => path.endsWith('/tmdb/tv/9'), 'TMDB\'s list of seasons'], [path => path.includes('/Seasons'), 'Jellyfin\'s list of seasons']]) {
+    const list = deferred(), k = seasonHarness(t, { seasons, answer: async (path, answer) => { if (waits(path)) await list.promise; return answer(path); } });
+    await k.runIdle(); const before = k.asked.length; assert.ok(k.asked.some(waits), name); assert.deepEqual(k.seasonsAsked(), []);
+    k.switchUser(); list.resolve(); await k.runIdle();
+    assert.equal(k.asked.length, before, `nothing after ${name}`);
+  }
+  const item = deferred(), page = seasonHarness(t, { page: 'season', seasons, item });
+  await page.runIdle(); page.switchUser(); item.resolve(); await page.runIdle();
+  assert.deepEqual(page.asked.filter(path => path.startsWith('item ')), ['item one'], 'nor for the series of the season');
+});
+test('Elsewhere: a late failure of the user before does not throw away what the next user is waiting for', async t => {
+  const seasons = { 1: [NETFLIX], 2: [NETFLIX] }, answers = [];
+  const h = seasonHarness(t, { seasons, answer: (path, answer) => { if (!path.includes('/season/') && !path.endsWith('/tmdb/tv/9')) return answer(path); const reply = deferred(); answers.push([reply, () => answer(path)]); return reply.promise; } });
+  await h.runIdle(); assert.equal(answers.length, 1); const [[old]] = answers;
+  h.switchUser(); h.placeAgain(); await h.runIdle(); assert.equal(answers.length, 2, 'the next user\'s own');
+  old.reject(new Error('another user signed in')); await h.runIdle();
+  h.document.querySelector('.streaming-lookup-container').remove(); h.placeAgain(); await h.runIdle();
+  assert.equal(answers.length, 2, 'still the one on its way');
+});
+test('Elsewhere shows the series\' providers when TMDB cannot be asked about its seasons', async t => {
+  const h = seasonHarness(t, { seasons: { 1: [HULU], 2: [HULU] }, answer: (path, answer) => path.includes('/season/') || path.endsWith('/tmdb/tv/9') ? Promise.reject(new Error('HTTP 503')) : answer(path) });
+  await h.runIdle(); assert.deepEqual(h.services(), ['Netflix']);
+});
+
 // ── Media info chips ──────────────────────────────────────────────────────
 test('DETAILS-PROVIDERS-001 the watch-progress toggle changes the clicked chip, not another view\'s', async t => {
   const h = createHarness({ html: '<div id="hidden" class="hide"></div><div id="visible"></div>', globals: { requestAnimationFrame: fn => { fn(); return 1; } },
@@ -492,7 +669,7 @@ test('details page: the Hide button offers hiding the whole show on an episode, 
     JE: { t: key => key, currentSettings: {}, pluginConfig: {},
       hiddenContent: { getSettings: () => ({ enabled: true, showHideButtons: true }), isHidden: () => false, unhideItem() {},
         hideItem: item => hidden.push(item), confirmAndHide: (item, done, options) => confirms.push({ item, done, options }) },
-      helpers: { debounce: (fn, wait) => { debounced[wait] = fn; return () => {}; }, createObserver() {}, onViewPage() {} },
+      helpers: { debounce: (fn, wait) => { debounced[wait] = fn; return () => {}; }, onBodyMutation() {}, onViewPage() {} },
       core: { navigation: { onViewPage: fn => views.push(fn), onNavigate() {} } } } });
   t.after(() => h.close());
   h.load('enhanced/itemdetails/features-details-page.js');
@@ -514,9 +691,10 @@ function arrHarness(t, { admin = true, plugin, config = {}, session } = {}) {
   const h = createHarness({ url: 'http://jellyfin.test/web/index.html#!/details?id=film',
     html: '<div id="itemDetailPage"><div class="itemExternalLinks"><a href="https://www.themoviedb.org/movie/603">TMDB</a></div></div>',
     apiClient: { getItem: async () => ({ Id: 'film', Type: 'Movie', Name: 'Film', ProviderIds: { Tmdb: '603' } }), serverAddress: () => 'http://jellyfin.test' },
-    JE: { session, pluginConfig: { ArrLinksEnabled: true, ShowArrLinksAsText: true, ...config }, toast() {},
+    JE: { session, t: englishT, pluginConfig: { ArrLinksEnabled: true, ShowArrLinksAsText: true, ...config }, toast() {},
       cdn: { selfhst: path => `/cdn/${path}` }, core: { api: { plugin } },
-      helpers: { isAdmin: () => admin, getExternalLinkIconSize: () => 20, createObserver: (_name, fn) => { observe = fn; return { disconnect() {} }; } } } });
+      helpers: { isAdmin: () => admin, onViewPage(fn, options) { if (options?.immediate) fn(); return () => {}; },
+        onBodyMutation: (_name, fn) => { observe = fn; return { unsubscribe() {} }; } } } });
   t.after(() => h.close());
   h.load('arr/arr-links.js');
   return { ...h, async scan() { observe(); await new Promise(done => h.window.setTimeout(done, 120)); await flush(); } };
@@ -532,6 +710,8 @@ test('arr links: one Radarr match is a plain link, several are a dropdown; non-a
     plugin: async () => ({ matches: [{ instanceName: 'A', instanceUrl: 'http://a', hasFile: true }, { instanceName: 'B', instanceUrl: 'http://b', hasFile: false }] }) });
   await many.JE.initializeArrLinksScript(); await many.scan();
   assert.deepEqual([...many.document.querySelectorAll('.arr-dropdown-item')].map(a => [a.href, a.textContent]), [['http://a/movie/603', 'ADownloaded'], ['http://b/movie/603', 'BMissing']]);
+  const glyph = [...many.document.querySelectorAll('span')].find(node => node.textContent === '▾');
+  assert.equal(glyph.style.fontFamily, 'sans-serif', 'not in Jellyfin\'s web fonts: it names a family of its own');
   const user = arrHarness(t, { admin: false, config: { RadarrUrl: 'http://radarr' }, plugin: async () => { throw new Error('not admin'); } });
   await user.JE.initializeArrLinksScript();
   assert.equal(user.document.querySelector('.arr-link'), null);
@@ -545,6 +725,19 @@ test('DETAILS-PROVIDERS-016 an admin lookup in flight across an account switch a
   await flush();
   assert.equal(h.document.querySelector('.arr-link'), null);
 });
+test('arr links: the tooltips and badges are in another language at once', async t => {
+  const { live, change } = liveFixture(); let language = 'en';
+  const h = arrHarness(t, { config: { RadarrInstances: [{ Name: 'A', Url: 'http://a/' }, { Name: 'B', Url: 'http://b/' }] },
+    plugin: async () => ({ matches: [{ instanceName: 'A', instanceUrl: 'http://a', hasFile: true }, { instanceName: 'B', instanceUrl: 'http://b', hasFile: false }] }) });
+  h.JE.live = live; h.JE.t = (key, params) => `${language}:${key}${params ? `:${Object.values(params)}` : ''}`;
+  h.load('arr/arr-links.js');
+  await h.JE.initializeArrLinksScript(); await h.scan();
+  const shown = () => [h.document.querySelector('.arr-dropdown > .arr-link').title, ...[...h.document.querySelectorAll('.arr-badge')].map(badge => badge.textContent)];
+  assert.deepEqual(shown(), ['en:arr_links_instances:Radarr,2', 'en:arr_search_has_file', 'en:arr_links_missing']);
+  language = 'de'; change({ words: true }); await flush();
+  assert.deepEqual(shown(), ['de:arr_links_instances:Radarr,2', 'de:arr_search_has_file', 'de:arr_links_missing']);
+  assert.equal(h.document.querySelectorAll('.arr-dropdown').length, 1);
+});
 test('arr links: instance errors toast once, escaped', async t => {
   const toasts = [];
   const h = arrHarness(t, { config: { RadarrInstances: [{ Name: 'Main', Url: 'http://radarr.lan' }] },
@@ -554,12 +747,24 @@ test('arr links: instance errors toast once, escaped', async t => {
   assert.deepEqual(toasts, ['⚠ Radarr instance "&lt;b&gt;Main&lt;/b&gt;" failed: HTTP 401']);
 });
 
+test('arr links: the address mapped to the Jellyfin address in use replaces the configured one', async t => {
+  const linkFor = async urlMappings => {
+    const h = arrHarness(t, { config: { RadarrInstances: [{ Name: 'Main', Url: 'http://radarr.lan/' }] },
+      plugin: async () => ({ matches: [{ instanceName: 'Main', instanceUrl: 'http://radarr.lan/', urlMappings, hasFile: true }] }) });
+    await h.JE.initializeArrLinksScript(); await h.scan();
+    return h.document.querySelector('.arr-link').href;
+  };
+  assert.equal(await linkFor('http://other.test|https://other.example\n  HTTP://Jellyfin.test// | https://public.example/radarr/ '), 'https://public.example/radarr/movie/603');
+  assert.equal(await linkFor('http://other.test|https://other.example'), 'http://radarr.lan/movie/603', 'no line for this address');
+  assert.equal(await linkFor('http://jellyfin.test|https://a.example|https://b.example\nhttp://jellyfin.test|'), 'http://radarr.lan/movie/603', 'a line that is not a pair is no mapping');
+});
+
 // ── Arr tag links ─────────────────────────────────────────────────────────
 function tagHarness(t, getItem) {
   let view;
   const h = createHarness({ url: 'http://jellyfin.test/web/index.html#!/details?id=a', html: '<div id="itemDetailPage"><div class="itemExternalLinks"></div></div>',
-    JE: { pluginConfig: { ArrTagsShowAsLinks: true, ArrTagsLinksHideFilter: 'hidden' }, icon: () => '<i></i>', IconName: { TAG: 'tag' },
-      helpers: { getItemCached: getItem, debounce: fn => fn, createObserver() {} },
+    JE: { pluginConfig: { ArrTagsShowAsLinks: true, ArrTagsLinksHideFilter: 'hidden' }, t: key => key, icon: () => '<i></i>', IconName: { TAG: 'tag' },
+      helpers: { getItemCached: getItem, debounce: fn => fn, onBodyMutation() {} },
       core: { lifecycle: { register: () => ({ track: value => value }) }, navigation: { onNavigate() {}, onViewPage: fn => { view = fn; } } } } });
   t.after(() => h.close());
   h.load('arr/arr-tag-links.js');
@@ -590,18 +795,18 @@ test('DETAILS-PROVIDERS-010 a pending tag lookup cannot decorate the next item; 
 
 // ── Letterboxd ────────────────────────────────────────────────────────────
 test('DETAILS-PROVIDERS-011 a Letterboxd scan dropped while a stale lookup ran is retried for the current item', async t => {
-  const idle = [], views = [], first = deferred();
+  const idle = [], first = deferred();
+  let show;
   const h = createHarness({ url: 'http://jellyfin.test/web/#!/details?id=one', html: '<div id="itemDetailPage"><div class="itemExternalLinks"></div></div>', globals: { requestIdleCallback: fn => idle.push(fn) },
     JE: { pluginConfig: { LetterboxdEnabled: true, ShowLetterboxdLinkAsText: true }, cdn: { selfhst: path => `/cdn/${path}` },
-      helpers: { getItemCached: id => id === 'one' ? first.promise : Promise.resolve({ Type: 'Movie', ProviderIds: { Imdb: 'tt2' } }), getExternalLinkIconSize: () => 25,
-        createObserver: () => ({ disconnect() {} }), onViewPage: fn => views.push(fn) } } });
+      helpers: { getItemCached: id => id === 'one' ? first.promise : Promise.resolve({ Type: 'Movie', ProviderIds: { Imdb: 'tt2' } }),
+        onBodyMutation: () => ({ unsubscribe() {} }), onViewPage: fn => { show = fn; fn(); } } } });
   t.after(() => h.close());
-  h.load('others/letterboxd-links.js'); await h.JE.initializeLetterboxdLinksScript();
-  const stale = idle.shift()(); // item one's lookup is now pending
+  h.load('others/letterboxd-links.js'); await h.JE.initializeLetterboxdLinksScript(); await flush(); // item one's lookup is now pending
   // Jellyfin shows item two in the same view; its scan arrives while one's lookup runs.
   h.window.history.replaceState({}, '', '#!/details?id=two');
-  views[0](); idle.shift()();
-  first.resolve({ Type: 'Movie', ProviderIds: { Imdb: 'tt1' } }); await stale;
+  show(); await flush();
+  first.resolve({ Type: 'Movie', ProviderIds: { Imdb: 'tt1' } }); await flush();
   assert.equal(h.document.querySelector('.letterboxd-link'), null, 'the stale answer adds nothing');
   assert.equal(idle.length, 1, 'the dropped scan is scheduled again');
   idle.shift()(); await flush();
@@ -611,7 +816,7 @@ test('DETAILS-PROVIDERS-011 a Letterboxd scan dropped while a stale lookup ran i
 // ── Colored ratings ───────────────────────────────────────────────────────
 test('colored ratings normalize official ratings and decorate the details rating box', async t => {
   const h = createHarness({ html: '<div class="mediaInfoOfficialRating">DE-12</div><div class="mediaInfoOfficialRating" title="kept">Not Rated</div>',
-    JE: { pluginConfig: { ColoredRatingsEnabled: true }, cdn: { url: (source, file) => `/cdn/${source}/${file}` }, helpers: { createObserver: () => ({ disconnect() {} }) } } });
+    JE: { t: englishT, pluginConfig: { ColoredRatingsEnabled: true }, cdn: { url: (source, file) => `/cdn/${source}/${file}` }, helpers: { onBodyMutation: () => ({ unsubscribe() {} }) } } });
   t.after(() => h.close());
   h.load('extras/colored-ratings.js');
   const normalize = h.JE.normalizeOfficialRating;
@@ -623,6 +828,17 @@ test('colored ratings normalize official ratings and decorate the details rating
   assert.deepEqual([nr.getAttribute('rating'), nr.textContent, nr.title], ['NR', 'Not Rated', 'kept']);
   assert.equal(typeof h.JE.pauseRatingsPolling, 'function');
   h.JE.resumeRatingsPolling();
+});
+test('colored ratings keep following the page after an unload the viewer cancelled', async t => {
+  const stopped = [];
+  const h = createHarness({ html: '<div class="mediaInfoOfficialRating">PG</div>',
+    JE: { t: englishT, pluginConfig: { ColoredRatingsEnabled: true }, cdn: { url: (source, file) => `/cdn/${source}/${file}` },
+      helpers: { onBodyMutation: () => ({ unsubscribe() { stopped.push('observer'); } }), onNavigate: () => () => stopped.push('navigation') } } });
+  t.after(() => h.close());
+  h.load('extras/colored-ratings.js');
+  h.JE.initializeColoredRatings();
+  h.window.dispatchEvent(new h.window.Event('beforeunload', { cancelable: true }));
+  assert.deepEqual(stopped, []);
 });
 test('colored ratings still load in the poster-parity sandbox (minimal VM globals)', () => {
   const JE = { pluginConfig: {}, cdn: { url: (a, b) => `cdn/${a}/${b}` }, helpers: {} };
@@ -642,7 +858,7 @@ test('colored ratings still load in the poster-parity sandbox (minimal VM global
 test('DETAILS-PROVIDERS-015 a random pick made for the previous account is not opened', async t => {
   const pending = deferred(), toasts = [], { session, switchUser } = sessionStub();
   const h = createHarness({ html: '<div id="tray"></div>', apiClient: { ajax: () => pending.promise },
-    JE: { session, currentSettings: { randomButtonEnabled: true, randomIncludeMovies: true }, t: key => key, toast: text => toasts.push(text), icon: () => '!', IconName: { ERROR: 'e' }, escapeHtml, helpers: {} } });
+    JE: { core: everyPageCore(), session, currentSettings: { randomButtonEnabled: true, randomIncludeMovies: true }, t: key => key, toast: text => toasts.push(text), icon: () => '!', IconName: { ERROR: 'e' }, escapeHtml, helpers: {} } });
   t.after(() => h.close());
   h.JE.helpers.getHeaderButtonTray = () => h.document.getElementById('tray');
   h.load('enhanced/features-random-button.js'); h.JE.addRandomButton();
@@ -652,10 +868,23 @@ test('DETAILS-PROVIDERS-015 a random pick made for the previous account is not o
   assert.doesNotMatch(h.window.location.hash, /old-account-item/);
   assert.deepEqual(toasts, []);
 });
+test('DETAILS-PROVIDERS-015 a random pick that fails for the previous account says nothing to the next', async t => {
+  const pending = deferred(), toasts = [], { session, switchUser } = sessionStub();
+  const h = createHarness({ html: '<div id="tray"></div>', apiClient: { ajax: () => pending.promise },
+    JE: { core: everyPageCore(), session, currentSettings: { randomButtonEnabled: true, randomIncludeMovies: true }, t: key => key, toast: text => toasts.push(text), icon: () => '!', IconName: { ERROR: 'e' }, escapeHtml, helpers: {} } });
+  t.after(() => h.close());
+  h.JE.helpers.getHeaderButtonTray = () => h.document.getElementById('tray');
+  h.expectConsoleError(/Error fetching random item/);
+  h.load('enhanced/features-random-button.js'); h.JE.addRandomButton();
+  h.document.getElementById('randomItemButton').click();
+  switchUser();
+  pending.reject(new Error('offline')); await flush();
+  assert.deepEqual(toasts, []);
+});
 test('random button: a failure toast shows the error message as text', async t => {
   const toasts = [];
   const h = createHarness({ html: '<div id="tray"></div>', apiClient: { ajax: async () => { throw new Error('<img src=x onerror=alert(1)>'); } },
-    JE: { currentSettings: { randomButtonEnabled: true, randomIncludeShows: true }, t: key => key, toast: text => toasts.push(text), icon: () => '!', IconName: { ERROR: 'e' }, escapeHtml, helpers: {} } });
+    JE: { core: everyPageCore(), currentSettings: { randomButtonEnabled: true, randomIncludeShows: true }, t: key => key, toast: text => toasts.push(text), icon: () => '!', IconName: { ERROR: 'e' }, escapeHtml, helpers: {} } });
   t.after(() => h.close());
   h.expectConsoleError(/Error fetching random item/);
   h.JE.helpers.getHeaderButtonTray = () => h.document.getElementById('tray');
@@ -664,18 +893,6 @@ test('random button: a failure toast shows the error message as text', async t =
   assert.deepEqual(toasts, ['! &lt;img src=x onerror=alert(1)&gt;']);
 });
 
-// ── Release dates (decoding of the prefetch item) ────────────────────────
-test('release dates: a details visit hands the raw item to the prefetch, which decodes it', async t => {
-  const fetched = [];
-  const h = createHarness({ html: '<div id="info"></div>', fetch: async url => { fetched.push(String(url)); return jsonResponse({ next_episode_to_air: { air_date: '2030-01-02' } }); },
-    globals: { requestAnimationFrame: fn => { fn(); return 1; } }, JE: { pluginConfig: {}, t: key => key, helpers: { addCSS() {} } } });
-  t.after(() => h.close());
-  h.load('enhanced/itemdetails/features-release-dates.js');
-  h.JE.internals.features.prefetchReleaseDate('show', { Type: 'Series', ProviderIds: { Tmdb: 12 }, MediaSources: 'not-a-list' }, {});
-  h.JE.internals.features.displayReleaseDate('show', h.document.getElementById('info')); await flush();
-  assert.deepEqual(fetched, ['http://jellyfin.test/JellyfinEnhanced/tmdb/tv/12']);
-  assert.equal(h.document.querySelectorAll('.je-release-date-episode').length, 1);
-});
 
 
 // Independent-review remediation: exercise public controls in emitted scripts.
@@ -687,7 +904,7 @@ function dispatcherHarness(t,getItem){
  apiClient:{getCurrentUserId:()=>user,accessToken:()=>token,getItem},
  JE:{session:stub.session,t:k=>k,currentSettings:{},pluginConfig:{},
  hiddenContent:{getSettings:()=>({enabled:true,showHideButtons:true}),isHidden:()=>false,unhideItem(){},hideItem:item=>hidden.push(item),confirmAndHide:(item,done,options)=>confirms.push({item,done,options})},
- helpers:{debounce:(fn,wait)=>{debounced[wait]=fn;return()=>{};},createObserver(){},onViewPage(){}},
+ helpers:{debounce:(fn,wait)=>{debounced[wait]=fn;return()=>{};},onBodyMutation(){},onViewPage(){}},
  core:{navigation:{onViewPage(){},onNavigate(){}}}}});
  t.after(()=>h.close());h.load('enhanced/itemdetails/features-details-page.js');
  return {...h,confirms,hidden,scan:()=>debounced[100](),change(){user='user-b';stub.switchUser();},changeToken(){token='token-b';}};
@@ -698,6 +915,17 @@ for(const value of [null,{Id:'ep'}])test('R2 providers: absent item metadata doe
  const h=dispatcherHarness(t,async()=>++calls>=8?cap.promise:reply);h.scan();await flush();
  assert.equal(calls,1,'one lifecycle trigger makes one lookup');
  reply=episode;h.scan();await flush();assert.equal(calls,2);assert.ok(h.document.querySelector('.je-detail-hide-btn'),'later lifecycle trigger can recover');
+});
+// Undo in the message, or Unhide on the Hidden Content page, while another page is shown; then Back: Jellyfin shows the page it kept.
+test('the Hide button of a kept page says what the list says now, after a change on another page',async t=>{
+ const h=dispatcherHarness(t,async()=>episode);let hidden=true;h.JE.hiddenContent.isHidden=()=>hidden;h.scan();await flush();
+ const button=h.document.querySelector('.je-detail-hide-btn'),page=h.document.getElementById('itemDetailPage'),says=()=>button.classList.contains('je-already-hidden');
+ assert.equal(says(),true);
+ for(const now of [false,true]){
+  page.classList.add('hide');h.window.location.hash='#!/home';hidden=now;h.window.dispatchEvent(new h.window.Event('je-hidden-content-changed'));await flush();
+  page.classList.remove('hide');h.window.location.hash='#!/details?id=ep';h.scan();await flush();
+  assert.equal(h.document.querySelector('.je-detail-hide-btn'),button);assert.equal(says(),now);
+ }
 });
 test('R2 providers: a Hide click awaiting metadata cannot open a dialog under the incoming account',async t=>{
  const pending=deferred();let calls=0;const h=dispatcherHarness(t,async()=>++calls===1?episode:pending.promise);
@@ -717,19 +945,19 @@ test('R2 providers: a silently replaced token cannot reuse an old Hide button',a
 test('R2 providers: DDD failed POST retains its draft and acknowledged picks until retry succeeds',async t=>{
  const h=dddHarness(t,{triggers:()=>({Triggers:[1]})});await h.show();await flush();
  h.load('enhanced/config.js');h.JE.userConfig={settings:{},shortcuts:{Shortcuts:[]}};h.JE.currentSettings=h.JE.loadSettings();
- let fail=true;const stored={Triggers:[1]},posts=[];
+ let fail=true;const stored={Triggers:[1]},posts=[],toasts=[];h.JE.toast=words=>{toasts.push(words);};
  h.window.ApiClient.ajax=async req=>{if(req.type!=='POST')return stored;posts.push(JSON.parse(req.data));if(fail)throw Error('storage error');stored.Triggers=JSON.parse(req.data).Triggers;return {};};
- await h.openPicker();const boxes=[...h.document.querySelectorAll('.je-ddd-row input')];boxes[0].checked=true;boxes[0].dispatchEvent(new h.window.Event('change'));boxes[1].checked=false;boxes[1].dispatchEvent(new h.window.Event('change'));
- h.document.querySelector('.je-ddd-save').click();await flush();
- assert.ok(h.document.querySelector('.je-ddd-modal'));assert.match(h.document.querySelector('.je-ddd-save-error').textContent,/Could not save/);assert.deepEqual(stored.Triggers,[1]);
- assert.equal(h.document.querySelector('.je-ddd-save').disabled,false);assert.equal(h.document.querySelector('.je-ddd-sum').textContent,'ddd_summary_mine:{"hits":1,"total":1}');
- h.document.querySelector('.je-ddd-modal').remove();await h.openPicker();assert.deepEqual(h.checked(),[false,true],'reopened form starts from acknowledged picks');
- const retry=[...h.document.querySelectorAll('.je-ddd-row input')];retry[0].checked=true;retry[0].dispatchEvent(new h.window.Event('change'));retry[1].checked=false;retry[1].dispatchEvent(new h.window.Event('change'));
+ const swap=()=>{for(const box of h.document.querySelectorAll('.je-ddd-row input')){box.checked=!box.checked;box.dispatchEvent(new h.window.Event('change'));}};
+ await h.openPicker();swap();h.document.querySelector('.je-ddd-save').click();await flush();
+ assert.equal(h.document.querySelector('.je-ddd-modal'),null);assert.match(toasts.join(),/Could not save/);assert.deepEqual(stored.Triggers,[1]);
+ assert.equal(h.document.querySelector('.je-ddd-sum').textContent,'ddd_summary_mine:{"hits":1,"total":1}');assert.match(h.document.querySelector('.je-ddd-chip').textContent,/Dog dies/);
+ await h.openPicker();assert.deepEqual(h.checked(),[true,false],'the picks are there still');
  fail=false;h.document.querySelector('.je-ddd-save').click();await flush();
- assert.equal(h.document.querySelector('.je-ddd-modal'),null);assert.deepEqual(stored.Triggers,[2]);assert.equal(posts.length,2);
+ assert.equal(h.document.querySelector('.je-ddd-modal'),null);assert.deepEqual(stored.Triggers,[2]);assert.equal(posts.length,2);assert.match(h.document.querySelector('.je-ddd-chip').textContent,/Spiders/);
 });
-test('R2 providers: Elsewhere requires a successful settings read before exposing Save',async t=>{
- const h=elsewhereHarness(t);await h.runIdle();const load=deferred();h.window.ApiClient.ajax=()=>load.promise;
+test('R2 providers: Elsewhere requires a successful settings read before anything is saved over it',async t=>{
+ // {}: what the page has when it could not read the settings.
+ const h=elsewhereHarness(t,{elsewhere:{}});await h.runIdle();const load=deferred();h.window.ApiClient.ajax=()=>load.promise;
  h.document.querySelector('.elsewhere-settings-button').click();await flush();const modal=h.document.getElementById('streaming-settings-modal');
  assert.equal(modal.querySelector('#save-settings'),null);load.reject(Error('offline'));await flush();assert.equal(modal.querySelector('#save-settings'),null);assert.match(modal.textContent,/could not be loaded/);
  h.window.ApiClient.ajax=async()=>({Region:'US',Regions:[],Services:['Hulu'],SeasonProviders:false,Future:{keep:'exact'}});
@@ -755,10 +983,10 @@ test('R2 providers: incoming Elsewhere preferences rebuild the already mounted p
 test('R2 providers: failed Elsewhere POST preserves saved preferences and allows a retry',async t=>{
  const h=elsewhereHarness(t);await h.runIdle();h.load('enhanced/config.js');h.JE.currentSettings=h.JE.loadSettings();const stored={...h.JE.userConfig.elsewhere};let fail=true;
  h.window.ApiClient.ajax=async req=>{if(req.type!=='POST')return stored;if(fail)throw Error('storage error');Object.assign(stored,JSON.parse(req.data));return {};};
- h.document.querySelector('.elsewhere-settings-button').click();await flush();const modal=h.document.getElementById('streaming-settings-modal');
- modal.querySelector('#region-select').value='US';modal.querySelector('#save-settings').click();await flush();
- assert.equal(modal.style.display,'flex');assert.match(modal.querySelector('.je-elsewhere-save-error').textContent,/Could not save/);
- assert.equal(stored.Region,'GB');assert.equal(h.JE.userConfig.elsewhere.Region,'GB');assert.equal(modal.querySelector('#save-settings').disabled,false);
+ const modal=h.document.getElementById('streaming-settings-modal'),open=async()=>{h.document.querySelector('.elsewhere-settings-button').click();await flush();};
+ await open();modal.querySelector('#region-select').value='US';modal.querySelector('#save-settings').click();await flush();
+ assert.equal(modal.style.display,'none');assert.match(h.toasts.join(),/Could not save/);assert.equal(stored.Region,'GB');assert.equal(h.JE.userConfig.elsewhere.Region,'GB');
+ await open();assert.equal(modal.querySelector('#region-select').value,'US','the choice is there still');
  fail=false;modal.querySelector('#save-settings').click();await flush();assert.equal(stored.Region,'US');assert.equal(h.JE.userConfig.elsewhere.Region,'US');assert.equal(modal.style.display,'none');
 });
 function renderedReviewHarness(t,extra={}){
@@ -772,6 +1000,29 @@ function renderedReviewHarness(t,extra={}){
 test('R2 providers: a reused detail page replaces already-rendered reviews for its new item',async t=>{
  const h=renderedReviewHarness(t);await h.show();await flush();assert.match(h.page().textContent,/reviews\/movie\/7/);
  h.route('two');await h.show();await flush();assert.match(h.page().textContent,/reviews\/movie\/8/);assert.doesNotMatch(h.page().textContent,/reviews\/movie\/7/);
+});
+test('reviews opened while they are on their way are open, with the focus still on them, when they arrive', async t => {
+  let arrive; const reviews = new Promise(resolve => { arrive = resolve; });
+  const h = renderedReviewHarness(t, { core: { api: { plugin: () => reviews, fetch: async () => ({ results: [] }) } } });
+  await h.show(); await flush();
+  const waiting = h.document.querySelector('.tmdb-reviews-section');
+  assert.equal(waiting.open, false);
+  waiting.open = true; // what a click or Enter on its title does
+  waiting.querySelector('summary').tabIndex = 0; // jsdom focuses a title only then; a browser always does
+  waiting.querySelector('summary').focus();
+  const focused = []; h.window.HTMLElement.prototype.focus = function focus() { focused.push(this); };
+  arrive({ reviews: [{ userId: 'x', userName: 'Reviewer', content: 'Worth it' }] }); await flush();
+  const section = h.document.querySelector('.tmdb-reviews-section');
+  assert.match(section.textContent, /Worth it/);
+  assert.equal(section.open, true);
+  assert.deepEqual(focused, [section.querySelector('summary')]);
+  assert.equal(h.document.querySelectorAll('.tmdb-reviews-section').length, 1);
+});
+test('reviews nobody opened stay closed when they arrive', async t => {
+  const h = renderedReviewHarness(t); await h.show(); await flush();
+  assert.match(h.page().textContent, /Review of/);
+  assert.equal(h.document.querySelector('.tmdb-reviews-section').open, false);
+  assert.equal(h.document.activeElement, h.document.body, 'and the focus is left where it is');
 });
 test('R2 providers: account reset removes already-rendered review content synchronously',async t=>{
  const h=renderedReviewHarness(t);await h.show();await flush();assert.ok(h.document.querySelector('.tmdb-reviews-section'));h.switchUser();assert.equal(h.document.querySelector('.tmdb-reviews-section'),null);
@@ -802,4 +1053,107 @@ test('R2 providers: account reset removes the old average review rating as well 
  const stub=sessionStub();const h=detailsHarness(t,{html:'<div class="mediaInfoItems"></div><div class="tagline"></div>',getItem:async()=>movie('one'),JE:{session:stub.session,pluginConfig:{ShowUserReviews:true},core:{api:{plugin:async()=>({reviews:[{userId:'x',userName:'Reviewer',content:'A review',rating:5}]})}}}});
  h.load('elsewhere/reviews.js');h.JE.initializeReviewsScript();await h.show();await flush();assert.ok(h.document.querySelector('.je-avg-user-rating-chip'));
  stub.switchUser();assert.equal(h.document.querySelector('.je-avg-user-rating-chip'),null);assert.equal(h.document.querySelector('.tmdb-reviews-section'),null);
+});
+test('Elsewhere: a choice saved earlier is sent again when another device changed it meanwhile',async t=>{
+ const h=elsewhereHarness(t);await h.runIdle();h.load('enhanced/config.js');h.JE.currentSettings=h.JE.loadSettings();
+ let stored={...h.JE.userConfig.elsewhere};const posts=[];
+ h.window.ApiClient.ajax=async req=>{if(req.type!=='POST')return {...stored};posts.push(JSON.parse(req.data));stored=JSON.parse(req.data);return {};};
+ const choose=async region=>{h.document.querySelector('.elsewhere-settings-button').click();await flush();const modal=h.document.getElementById('streaming-settings-modal');
+  const shown=modal.querySelector('#region-select').value;modal.querySelector('#region-select').value=region;modal.querySelector('#save-settings').click();await flush();return shown;};
+ await choose('US');assert.equal(stored.Region,'US');
+ stored={...stored,Region:'DE'};
+ assert.equal(await choose('US'),'DE','the form shows what the other device chose');
+ assert.equal(posts.length,2);assert.equal(stored.Region,'US');assert.equal(h.JE.userConfig.elsewhere.Region,'US');
+});
+test('content warnings: picks saved earlier are sent again when another device changed them meanwhile',async t=>{
+ const h=dddHarness(t,{triggers:()=>({Triggers:[1]})});await h.show();await flush();
+ h.load('enhanced/config.js');h.JE.userConfig={settings:{},shortcuts:{Shortcuts:[]}};h.JE.currentSettings=h.JE.loadSettings();
+ let stored={Triggers:[1]};h.window.ApiClient.ajax=async req=>{if(req.type!=='POST')return {...stored};stored=JSON.parse(req.data);return {};};
+ const save=async change=>{await h.openPicker();if(change)for(const box of h.document.querySelectorAll('.je-ddd-row input')){box.checked=!box.checked;box.dispatchEvent(new h.window.Event('change'));}h.document.querySelector('.je-ddd-save').click();await flush();};
+ await save(true);assert.deepEqual(stored.Triggers,[2]);
+ stored={Triggers:[1]};await save(false);assert.deepEqual(stored.Triggers,[2],'saving the picks shown stores them');
+});
+for(const [first,then] of [['season','show'],['show','season']])test(`Elsewhere: the ${first} page still shows its own providers when their answer comes after the ${then} was opened`,async t=>{
+ const badge=name=>({provider_id:name.length,provider_name:name,logo_path:'/x.png'}),answer=(...names)=>({results:{GB:{link:'https://www.justwatch.com/gb',flatrate:names.map(badge)}}});
+ const items={season:{Id:'season',Type:'Season',SeriesId:'show',IndexNumber:3},show:{Id:'show',Type:'Series',ProviderIds:{Tmdb:'9'}}};
+ const waiting=[];
+ const view=(id,hidden)=>`<div id="itemDetailPage" data-view="${id}"${hidden?' class="hide"':''}><div class="detailSectionContent"><div class="itemExternalLinks">${hidden?'':'<a href="https://www.themoviedb.org/tv/9">TMDB</a>'}</div></div></div>`;
+ const h=elsewhereHarness(t,{html:view(first)+view(then,true),elsewhere:{Region:'GB',Regions:[],Services:[],SeasonProviders:true},getItem:async(_user,id)=>items[id]??null,
+  apiFetch:url=>{const path=String(url);
+   if(path.endsWith('/tv/9/watch/providers')){const pending=deferred();waiting.push(pending);return pending.promise;}
+   if(path.endsWith('/season/3/watch/providers'))return Promise.resolve(answer('Disney Plus'));
+   if(path.includes('/watch/providers'))return Promise.resolve(answer('Netflix'));
+   if(path.includes('/Seasons'))return Promise.resolve({Items:[{IndexNumber:1},{IndexNumber:3}]});
+   return Promise.resolve({seasons:[{season_number:1},{season_number:3}]});}});
+ const page=id=>h.document.querySelector(`[data-view="${id}"]`),open=(from,to)=>{page(from).classList.add('hide');page(to).classList.remove('hide');h.window.history.replaceState({},'',`#!/details?id=${to}`);};
+ h.window.history.replaceState({},'',`#!/details?id=${first}`);await h.runIdle();assert.equal(waiting.length,1,'the page has asked');
+ open(first,then);waiting[0].resolve(answer('Netflix','Hulu'));await flush();
+ const text=page(first).querySelector('.streaming-lookup-container').textContent;
+ if(first==='season'){assert.match(text,/Disney Plus/);assert.doesNotMatch(text,/Netflix|Hulu|elsewhere_season/);}
+ else assert.match(text,/elsewhere_season_label:1Netflixelsewhere_season_label:3Disney Plus/);
+});
+test('the windows of Elsewhere and of the content warnings hold the keyboard and give the focus back', async t => {
+  const h = elsewhereHarness(t); await h.runIdle();
+  const settings = () => h.document.querySelector('.elsewhere-settings-button');
+  const form = await checkWindow(h, { opener: settings(), open: async () => { settings().click(); await flush(); }, find: () => h.document.getElementById('streaming-settings-modal') });
+  assert.equal(h.document.activeElement, settings(), 'on the button of the panel drawn anew');
+  assert.ok(form);
+  const d = dddHarness(t, { triggers: () => ({ Triggers: [1] }) }); await d.show(); await flush();
+  const gear = d.document.querySelector('.je-ddd-gear');
+  (await checkWindow(d, { opener: gear, open: d.openPicker, find: () => d.document.querySelector('.je-ddd-modal') })).back();
+});
+test('the focus is on the button for Elsewhere\'s settings after they are saved, and stays when the answers come later', async t => {
+  const h = elsewhereHarness(t); await h.runIdle();
+  const settings = () => h.document.querySelector('.elsewhere-settings-button'), modal = () => h.document.getElementById('streaming-settings-modal');
+  const seen = element => !element.closest('[style*="visibility: hidden"]');
+  const open = async () => { settings().focus(); settings().click(); await flush(); };
+  await open(); modal().querySelector('#save-settings').focus(); modal().querySelector('#save-settings').click(); await flush();
+  assert.equal(modal().style.display, 'none');
+  assert.equal(h.document.activeElement, settings(), 'after saving');
+  // Opening asks again what is on; the window is closed before the answer is there.
+  const ask = h.JE.core.api.fetch, slow = deferred();
+  h.JE.core.api.fetch = async (...args) => { await slow.promise; return ask(...args); };
+  await open(); modal().querySelector('#cancel-settings').click();
+  assert.equal(h.document.activeElement, settings(), 'closed while the answers are on their way');
+  assert.ok(seen(settings()), 'the panel with the button is there meanwhile (a browser gives nothing hidden the focus)');
+  slow.resolve(); await flush();
+  assert.equal(h.document.activeElement, settings(), 'and when they are there');
+  // Somebody who has gone on is left alone.
+  const elsewhere = h.document.body.appendChild(h.document.createElement('button'));
+  await open(); modal().querySelector('#cancel-settings').click(); elsewhere.focus(); await flush();
+  assert.equal(h.document.activeElement, elsewhere);
+});
+test('the suggestions of Elsewhere are a list for a screen reader, take the first Escape, and a pick can be removed with a key', async t => {
+  const h = elsewhereHarness(t); await h.runIdle();
+  h.window.ApiClient.ajax = async () => ({ Region: 'GB', Regions: [], Services: ['Netflix', 'Hulu'], SeasonProviders: true });
+  h.window.Element.prototype.scrollIntoView = () => {}; // jsdom has none
+  h.document.querySelector('.elsewhere-settings-button').click(); await flush();
+  const modal = h.document.getElementById('streaming-settings-modal'), input = modal.querySelector('#services-autocomplete input');
+  const key = init => input.dispatchEvent(new h.window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+  const remove = modal.querySelector('#services-autocomplete .selected-tag button');
+  assert.equal(remove.getAttribute('aria-label'), 'remove_button_text: Netflix');
+  remove.focus(); remove.click();
+  const next = modal.querySelector('#services-autocomplete .selected-tag button');
+  assert.equal(next.getAttribute('aria-label'), 'remove_button_text: Hulu');
+  assert.equal(h.document.activeElement, next, 'the focus goes to the next pick');
+  next.click();
+  assert.equal(h.document.activeElement, input);
+  assert.equal(input.getAttribute('role'), 'combobox');
+  input.value = 'l'; input.oninput(); await new Promise(resolve => setTimeout(resolve, 350));
+  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  key({ key: 'ArrowDown' });
+  const option = h.document.getElementById(input.getAttribute('aria-activedescendant'));
+  assert.equal(option.getAttribute('role'), 'option');
+  // jellyfin-web's keyboardNavigation.js on a TV: an Escape that nobody took is Back, and the page with the form is left.
+  let back = 0;
+  h.window.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.defaultPrevented) back++; });
+  key({ key: 'Escape' });
+  assert.equal(back, 0, 'Jellyfin goes back a page as well');
+  assert.equal(input.getAttribute('aria-expanded'), 'false');
+  assert.notEqual(modal.style.display, 'none', 'the form stays');
+});
+
+test('a service to ignore is left out by its exact name too, whatever its signs mean in an expression', () => {
+  const ignored = ignoredProviders(['Disney+ Hotstar', '.*with Ads', 'hulu', '(broken']);
+  assert.deepEqual(['Disney+ Hotstar', 'Disney Plus', 'Netflix Standard with Ads', 'Hulu', 'Max (Broken)', 'Max'].filter(ignored), ['Disney+ Hotstar', 'Netflix Standard with Ads', 'Hulu', 'Max (Broken)']);
 });

@@ -5,10 +5,8 @@ import { createHarness, plain } from '../../helpers/harness.mjs';
 // hidden-content.json is saved whole. These tests drive the real data, save, dialog and filter
 // modules against a fake server that keeps the stored list, so what a save writes is observable.
 // Upstream's tests/frontend/features/features-hidden-save.test.mjs (n00bcodr/Jellyfin-Enhanced 7649dda9), run against
-// this tree's built modules. Differences, each marked where it is: an edit refused because the list is not loaded
-// throws here (after the same message), where upstream's returns false; and an unhide removes every entry stored for
-// the same item ID (this tree keeps one entry per item: `GUID unhide removes equivalent storage aliases` in
-// features-hidden-rewrite.test.mjs), so upstream's two tests that keep a second entry for the same item are not here.
+// this tree's built modules. One difference, marked where it is: an edit refused because the list is not loaded
+// throws here (after the same message), where upstream's returns false.
 
 /** Manual clock for the debounce and retry timers. */
 function clock() {
@@ -79,6 +77,7 @@ const list = (...ids) => ({ items: Object.fromEntries(ids.map(id => [id, item(id
 
 test('a hidden list that failed to load is not saved over the stored one', async t => {
   const h = setup(t, { loadedList: null, stored: list('a', 'b', 'c') });
+  h.api.failGets = Infinity;
   assert.equal(h.hc.getHiddenCount(), 0, 'nothing shows as hidden');
 
   // This tree's edits throw when refused (upstream's return false); the message is the same.
@@ -94,7 +93,31 @@ test('a hidden list that failed to load is not saved over the stored one', async
   assert.equal(hidden, false);
   assert.equal(h.document.querySelector('.je-hide-confirm-overlay'), null, 'nothing is asked');
   assert.equal(h.hc.getHiddenCount(), 0);
-  assert.ok(h.toasts.length >= 1 && h.toasts.every(message => message === 'hidden_content_not_loaded'), h.toasts.join());
+  assert.ok(h.toasts.length >= 1 && h.toasts.every(message => message === 'hidden_content_not_loaded_retry'), h.toasts.join());
+});
+
+test('a change refused because the list is not there asks for the list, so trying again works', async t => {
+  const h = setup(t, { loadedList: null, stored: list('a', 'b') });
+  assert.throws(() => h.hc.hideItem(item('new')), /unavailable/);
+  assert.throws(() => h.hc.hideItem(item('new')), /unavailable/);
+  await h.timers.advance(0);
+  assert.equal(h.api.requests.filter(request => request.type === 'GET').length, 1, 'asked for once');
+  assert.equal(h.hc.getHiddenCount(), 2);
+  h.hc.hideItem(item('new'));
+  await h.timers.advance(30000);
+  assert.deepEqual(Object.keys(h.api.stored.items), ['a', 'b', 'new']);
+});
+
+test("an administrator's request about another user's list that the server never answers counts as failed", async t => {
+  const h = setup(t), answers = {};
+  h.api.ajax = () => new Promise(() => {});
+  for (const [what, call] of Object.entries({ unhide: h.hc.adminUnhideForUser('user-b', ['a']), hide: h.hc.adminHideForUser('user-b', [item('a')]), read: h.hc.fetchUserHiddenItemsForAdmin('user-b'), users: h.hc.fetchHiddenContentUsers() })) {
+    void call.then(answer => { answers[what] = answer; });
+  }
+  await h.timers.advance(29000);
+  assert.deepEqual(answers, {});
+  await h.timers.advance(1000);
+  assert.deepEqual(answers, { unhide: false, hide: false, read: null, users: null }, 'the page then says so and draws its list again');
 });
 
 for (const loaded of [false, true]) test(`a settings panel switch ${loaded ? 'saves its change' : 'goes back when the change is refused'} (${loaded ? 'list loaded' : 'list not loaded'})`, async t => {
@@ -103,8 +126,9 @@ for (const loaded of [false, true]) test(`a settings panel switch ${loaded ? 'sa
   const h = setup(t, { loadedList: loaded ? list('a') : null, stored: list('a'), html });
   const calls = [];
   h.JE.hiddenContent = { updateSettings: h.hc.updateSettings, getSettings: h.hc.getSettings,
-    addLibraryHideButtons: () => calls.push('add'), removeLibraryHideButtons: () => calls.push('remove') };
-  h.window.localStorage.setItem('je_hide_confirm_suppressed_until', 'later');
+    addLibraryHideButtons: () => calls.push('add'), removeLibraryHideButtons: () => calls.push('remove'), clearConfirmationSuppression: h.hc.clearConfirmationSuppression };
+  const suppressed = () => h.window.localStorage.getItem('je_hide_confirm_suppressed_until:user-a') !== null;
+  assert.equal(suppressed(), true);
   h.load('enhanced/settingspanel/ui-panel-hidden-content.js');
   h.JE.internals.enhancedUi.wireHiddenContentListeners({ resetAutoCloseTimer() {}, closePanel() {} });
 
@@ -115,11 +139,13 @@ for (const loaded of [false, true]) test(`a settings panel switch ${loaded ? 'sa
   if (loaded) {
     assert.equal(h.api.stored.settings.filterSearch, true);
     assert.equal(h.api.stored.settings.enabled, false);
+    // Turning the confirmation off and on again also ends the "Don't ask again for 15 minutes".
+    assert.equal(suppressed(), false);
   } else {
     assert.deepEqual(h.api.stored, list('a'));
     assert.deepEqual(calls, [], 'no hide buttons added or removed');
-    assert.equal(h.window.localStorage.getItem('je_hide_confirm_suppressed_until'), 'later');
-    assert.ok(h.toasts.length >= 1 && h.toasts.every(message => message === 'hidden_content_not_loaded'), h.toasts.join());
+    assert.equal(suppressed(), true);
+    assert.ok(h.toasts.length >= 1 && h.toasts.every(message => message === 'hidden_content_not_loaded_retry'), h.toasts.join());
   }
 });
 
@@ -239,6 +265,22 @@ test('a save whose read fails writes nothing and retries onto the list stored th
   assert.deepEqual(keys(h.api.stored), ['a', 'b', 'c']);
 });
 
+test('a hidden list that is too large to be saved says why at once and goes out again with the next change', async t => {
+  const h = setup(t, { loadedList: list('a') }), ajax = h.api.ajax;
+  let tooLarge = true;
+  h.api.ajax = request => tooLarge && request.type === 'POST' ? Promise.reject(Object.assign(new Error('too large'), { status: 413 })) : ajax(request);
+  h.expectConsoleError(/save not possible/);
+  h.hc.hideItem(item('b'));
+  await h.timers.advance(0);
+  assert.deepEqual(h.toasts.filter(message => /large|not_saved/.test(message)), ['save_too_large']);
+  tooLarge = false;
+  await h.timers.advance(60000);
+  assert.deepEqual(h.api.stored, list('a'), 'the same list is not sent again by itself');
+  h.hc.hideItem(item('c'));
+  await h.timers.advance(1000);
+  assert.deepEqual(Object.keys(h.api.stored.items).sort(), ['a', 'b', 'c']);
+});
+
 test('a change undone before it is saved writes nothing', async t => {
   const h = setup(t, { loadedList: list('a') });
   h.hc.hideItem(item('b'));
@@ -249,17 +291,22 @@ test('a change undone before it is saved writes nothing', async t => {
 });
 
 /** Continue Watching removal through the real remove-home module and the server's scoped write. */
-function withContinueWatching(h) {
+function withContinueWatching(h, { answerEntry = false } = {}) {
   h.load('enhanced/homeremoval/features-remove-home.js');
   h.JE.hiddenContent = { flushPendingSave: h.hc.flushPendingSave, markScopedHidden: h.hc.markScopedHidden };
   const ajax = h.api.ajax;
   h.api.ajax = async request => {
-    const match = /\/JellyfinEnhanced\/continue-watching\/hide\/(\w+)$/.exec(new URL(request.url).pathname);
+    const match = /\/JellyfinEnhanced\/(?:continue-watching|next-up)\/hide\/(\w+)$/.exec(new URL(request.url).pathname);
     if (!match) return ajax(request);
     h.api.requests.push({ type: request.type, path: match[0] });
     // As the server does: a read-modify-write that stores the entry under the dashed id.
     const n = match[1], dashed = `${n.slice(0, 8)}-${n.slice(8, 12)}-${n.slice(12, 16)}-${n.slice(16, 20)}-${n.slice(20)}`;
     h.api.stored.items[dashed] = { itemId: dashed, name: 'Episode', type: 'Episode', hideScope: 'continuewatching', hiddenAt: '2026-11-13T00:00:00.0000000Z' };
+    if (answerEntry) {
+      // The route's answer, in the casing Jellyfin's serializer gives the entry.
+      return { success: true, key: dashed, entry: { ItemId: dashed, Name: 'Episode', Type: 'Episode', TmdbId: '', HiddenAt: '2026-11-13T00:00:00.0000000Z',
+        PosterPath: '', SeriesId: 'show', SeriesName: 'Show', SeasonNumber: 2, EpisodeNumber: 5, HideScope: 'continuewatching' } };
+    }
     return { success: true };
   };
   return h.JE.internals.features.removeFromHomeSurface;
@@ -276,6 +323,39 @@ test('a Continue Watching hide the server dropped on playback is not written bac
   await h.timers.advance(1000);
   assert.deepEqual(keys(h.api.stored), ['a', 'b']);
   assert.equal(h.hc.isHiddenOnSurface(episode, 'continuewatching'), false, 'the tab shows it in Continue Watching again');
+});
+
+test('a Continue Watching hide the server dropped is not written back when the clock moves while it is recorded', async t => {
+  const h = setup(t, { loadedList: list('a') });
+  const remove = withContinueWatching(h), RealDate = h.window.Date;
+  let reads = 0;
+  // Every read of the time is a millisecond later than the one before it.
+  h.window.Date = class extends RealDate { constructor(...args) { if (args.length) super(...args); else super(RealDate.UTC(2026, 0, 1) + ++reads); } };
+  assert.equal(await remove(episode, 'continuewatching'), true);
+  delete h.api.stored.items[episodeDashed];
+  h.hc.hideItem(item('b'));
+  await h.timers.advance(1000);
+  assert.deepEqual(keys(h.api.stored), ['a', 'b']);
+});
+
+test('an item just removed from Continue Watching is listed with its name, type and series', async t => {
+  const h = setup(t, { loadedList: list('a') });
+  const remove = withContinueWatching(h, { answerEntry: true });
+  assert.equal(await remove(episode, 'continuewatching'), true);
+  const listed = plain(h.hc.getAllHiddenItems().find(entry => entry._key === episode));
+  assert.deepEqual([listed.name, listed.type, listed.seriesName, listed.seasonNumber, listed.episodeNumber, listed.hideScope, listed.hiddenAt],
+    ['Episode', 'Episode', 'Show', 2, 5, 'continuewatching', '2026-11-13T00:00:00.0000000Z']);
+  await h.timers.advance(1000);
+  assert.equal(h.api.posts().filter(r => r.path.includes('user-settings')).length, 0, 'the entry is the server\'s: nothing to save');
+});
+
+test('removing an item from Next Up keeps what its hidden entry already says', async t => {
+  const own = { ...item(episode), name: 'My name', hideScope: 'continuewatching', posterPath: '/p.jpg', note: 'kept' };
+  const h = setup(t, { loadedList: { items: { [episode]: own }, settings: {} } });
+  const remove = withContinueWatching(h, { answerEntry: true });
+  assert.equal(await remove(episode, 'nextup'), true);
+  const listed = plain(h.hc.getHiddenData().items[episode]);
+  assert.deepEqual([listed.name, listed.posterPath, listed.note, listed.seriesName, listed.hideScope], ['My name', '/p.jpg', 'kept', 'Show', 'homesections']);
 });
 
 test('adding back to Continue Watching right after removing it sticks', async t => {
@@ -303,9 +383,6 @@ test('a save in flight when Continue Watching removal starts finishes first and 
 
 for (const step of ['GET', 'POST']) test(`a save whose ${step === 'GET' ? 'read' : 'write'} never gets an answer gives up, so later saves and Continue Watching removal go ahead`, async t => {
   const h = setup(t, { loadedList: list('a') });
-  const alerts = [];
-  // Set before remove-home loads: this tree's module reads Dashboard when it loads.
-  h.window.Dashboard = { alert: message => alerts.push(message) };
   const remove = withContinueWatching(h);
   holdNext(h, step); // never released
   h.hc.hideItem(item('b'));
@@ -316,7 +393,7 @@ for (const step of ['GET', 'POST']) test(`a save whose ${step === 'GET' ? 'read'
   assert.equal(removed, 'waiting', 'a removal waits for the save in flight');
   await h.timers.advance(1000); // 30 seconds without an answer
   assert.equal(removed, false, 'the removal is refused: that save may still land');
-  assert.deepEqual(alerts, ['remove_continue_watching_error_api']);
+  assert.deepEqual(h.toasts, ['remove_continue_watching_error_api']);
 
   await h.timers.advance(1000); // the save's retry
   assert.deepEqual(keys(h.api.stored), ['a', 'b']);
@@ -325,7 +402,7 @@ for (const step of ['GET', 'POST']) test(`a save whose ${step === 'GET' ? 'read'
   assert.deepEqual(keys(h.api.stored), ['a', 'b', 'c']);
   assert.equal(await remove(episode, 'continuewatching'), true);
   assert.deepEqual(keys(h.api.stored), [episodeDashed, 'a', 'b', 'c']);
-  assert.deepEqual(h.toasts, []);
+  assert.equal(h.toasts.length, 1);
 });
 
 test('a row-only hide made here does not replace a global hide another device stored for the same title', async t => {
@@ -337,8 +414,30 @@ test('a row-only hide made here does not replace a global hide another device st
   assert.equal(h.api.stored.items[episodeDashed].hideScope, 'global');
 });
 
-// Upstream's two tests here ("removing the Continue Watching entry keeps the separate hide of the same item" and the
-// reverse) are not ported: this tree's unhide removes every entry stored for one item ID (see the header).
+// A Continue Watching removal is stored under the dashed id; a later hide from a card is stored under the
+// undashed one. Both entries are listed, and each is removed on its own.
+for (const [removed, kept] of [[episodeDashed, episode], [episode, episodeDashed]]) {
+  const name = id => id === episode ? 'hide' : 'Continue Watching entry';
+  test(`removing the ${name(removed)} keeps the separate ${name(kept)} of the same item`, async t => {
+    const both = { items: { [episodeDashed]: { ...item(episodeDashed), hideScope: 'continuewatching' }, [episode]: item(episode) }, settings: {} };
+    const h = setup(t, { loadedList: both, html: `<div class="card je-hidden" data-id="${episode}"></div>` });
+    h.window.location.hash = '#/list?parentId=x';
+    const removedOne = h.hc.unhideItem(removed);
+    await h.timers.advance(1000);
+    assert.deepEqual(keys(h.api.stored), [kept]);
+    assert.equal(removedOne, true);
+    assert.deepEqual(plain(h.hc.getAllHiddenItems().map(entry => entry._key)), [kept]);
+    assert.equal(h.hc.isHidden(episode), kept === episode);
+    assert.equal(h.document.querySelector('.card').classList.contains('je-hidden'), kept === episode, 'the card shows what is left');
+  });
+}
+
+test('an unhide that matches no entry says so and writes nothing', async t => {
+  const h = setup(t, { loadedList: list('a') });
+  assert.equal(h.hc.unhideItem('missing'), false);
+  await h.timers.advance(1000);
+  assert.equal(h.api.posts().length, 0);
+});
 
 test('unhiding one entry leaves a separate TMDB entry for the same title alone', async t => {
   const h = setup(t, { loadedList: { items: { abc: item('abc'), 'tmdb-42': { ...item(''), tmdbId: '42', name: 'Seerr hide' } }, settings: {} } });
@@ -378,7 +477,7 @@ test('a name stored HTML-escaped reads as its title, and is not rewritten by oth
   assert.equal(h.hc.getAllHiddenItems().find(i => i._key === 'tmdb-7').name, 'Tom & Jerry\'s <Show> "Live" &amp;');
 });
 
-// A change not saved yet (the save waits 500 ms) stays when the list is read again before it is saved.
+// A change not saved yet (the save reads the list first) stays when the list is read again before it is saved.
 test('a refresh keeps a change this tab has not saved yet', async t => {
   const h = setup(t, { loadedList: list('a') });
   h.api.stored.items.c = item('c'); // another device, after this tab loaded
@@ -402,4 +501,145 @@ test('the hide confirmation closes on a TV remote Back key as well as Escape', a
     assert.equal(h.document.querySelector('.je-hide-confirm-overlay'), null, JSON.stringify(init));
     assert.equal(e.defaultPrevented, true);
   }
+});
+
+// The page may be left right after the "hidden" message: nothing can be sent safely then, so the save must be on its way.
+test('a single hide is saved at once', async t => {
+  const h = setup(t, { loadedList: list('a') });
+  h.hc.hideItem(item('b'));
+  await h.timers.advance(0);
+  assert.deepEqual(Object.keys(h.api.stored.items), ['a', 'b']);
+});
+
+test('changes made in quick succession share one save after the first', async t => {
+  const h = setup(t, { loadedList: list('a', 'b', 'c', 'd') });
+  for (const id of ['a', 'b']) h.hc.unhideItem(id); // one step, as Unhide All for a show
+  await h.timers.advance(0);
+  assert.equal(h.api.posts().length, 1);
+  for (const id of ['c', 'd', 'e']) { h.hc.hideItem(item(id)); await h.timers.advance(200); }
+  assert.equal(h.api.posts().length, 1);
+  await h.timers.advance(1000);
+  assert.equal(h.api.posts().length, 2);
+  assert.deepEqual(Object.keys(h.api.stored.items), ['c', 'd', 'e']);
+  h.hc.unhideItem('e');
+  await h.timers.advance(0);
+  assert.equal(h.api.posts().length, 3);
+});
+
+test('saving a long list writes it as text once, for the request, and works out no spelling per entry', async t => {
+  const stored = { Items: Object.fromEntries(Array.from({ length: 300 }, (_, n) => [`film${n}`, { ItemId: `film${n}`, Name: `Film ${n}`, Type: 'Movie', HideScope: 'global' }])), Settings: {} };
+  const h = setup(t, { loadedList: stored });
+  const texts = [], { JSON: json, String: { prototype: string } } = h.window, { stringify } = json, { toUpperCase } = string;
+  let spelled = 0;
+  json.stringify = (value, ...rest) => { const text = stringify(value, ...rest); if (text?.includes('Film 299')) texts.push(text); return text; };
+  string.toUpperCase = function () { spelled++; return toUpperCase.call(this); };
+  h.hc.hideItem(item('new'));
+  await h.timers.advance(5000);
+  assert.equal(h.api.posts().length, 1);
+  assert.equal(Object.keys(h.api.stored.items).length, 301);
+  assert.deepEqual(texts, [h.api.posts()[0].data]);
+  assert.ok(spelled < 300, `${spelled} spellings worked out for 300 entries`);
+});
+
+test('an entry changed on another device during a save shows here, and unchanged ones keep their objects', async t => {
+  const h = setup(t, { loadedList: list('a', 'b') });
+  h.api.stored.items.a.hideScope = 'nextup';
+  h.api.stored.items.c = item('c');
+  h.hc.hideItem(item('new'));
+  await h.timers.advance(5000);
+  assert.deepEqual(Object.keys(plain(h.hc.getHiddenData().items)).sort(), ['a', 'b', 'c', 'new']);
+  assert.equal(h.hc.getHiddenData().items.a.hideScope, 'nextup');
+  assert.equal(h.hc.isHidden('c'), true);
+  assert.equal(h.api.posts().length, 1, 'what came from the server is not sent back');
+});
+
+/** The page's JE.live over the server's count of this user's saves; an answer to a save carries it as ApiClient hands it out. */
+function counted(h, { others = () => {} } = {}) {
+  const live = { count: 0, shown: 0, looks: 0, saved: [] }, ajax = h.api.ajax;
+  h.api.ajax = async request => {
+    const body = await ajax(request);
+    if (request.type !== 'POST') return body;
+    live.count++;
+    others(live);
+    return request.dataType ? body : { headers: new Headers({ 'X-JE-Live': `b,c.0,u.${live.count}` }), json: async () => body };
+  };
+  h.JE.live = {
+    wrote: save => save, seen() {},
+    async unchanged(name) { assert.equal(name, 'hiddenContent'); live.looks++; return live.count === live.shown; },
+    saved(save) { live.saved.push(save); if (save.stamp === `b,c.0,u.${live.shown + 1}`) live.shown++; }
+  };
+  return live;
+}
+const kinds = h => h.api.requests.splice(0).map(request => request.type);
+
+test('a list the server still has as this page knows it is not read again before it is saved', async t => {
+  const escaped = { ...item('a'), name: 'Tom &amp; Jerry' };
+  const h = setup(t, { loadedList: { ...list('a', 'b'), items: { a: escaped, b: item('b') } } }), live = counted(h);
+  h.hc.hideItem(item('c'));
+  await h.timers.advance(1000);
+  assert.deepEqual(kinds(h), ['POST'], 'the list goes over the line once, not three times');
+  assert.deepEqual([Object.keys(h.api.stored.items), h.api.stored.items.a.name], [['a', 'b', 'c'], 'Tom &amp; Jerry'], 'a name is stored as it was');
+  assert.deepEqual(live.saved.map(({ document, onlyHides, written }) => [document, onlyHides, Object.keys(written.items)]), [['hiddenContent', true, ['a', 'b', 'c']]]);
+
+  h.hc.unhideItem('b');
+  await h.timers.advance(1000);
+  h.hc.updateSettings({ filterLibrary: false });
+  await h.timers.advance(1000);
+  assert.deepEqual(kinds(h), ['POST', 'POST']);
+  assert.deepEqual(live.saved.map(save => save.onlyHides), [true, false, false], 'these let titles come back');
+  assert.deepEqual(plain(live.saved.at(-1).written), h.api.stored.items.a.name === 'Tom &amp; Jerry' && { ...h.api.stored, items: { ...h.api.stored.items, a: { ...escaped, name: 'Tom & Jerry' } } });
+});
+
+test('a save that changes nothing for the page leaves it the list it has drawn', async t => {
+  const h = setup(t, { loadedList: list('a') });
+  h.hc.hideItem(item('b'));
+  const drawn = h.hc.getHiddenData();
+  await h.timers.advance(1000);
+  assert.equal(h.api.posts().length, 1);
+  assert.equal(h.hc.getHiddenData(), drawn);
+});
+
+test('a save that ends after somebody else has signed in is not counted as one of theirs', async t => {
+  const h = setup(t, { loadedList: list('a') }), live = counted(h), release = holdNext(h, 'POST');
+  h.hc.hideItem(item('b'));
+  await h.timers.advance(500);
+  h.switchUser();
+  release();
+  await h.timers.advance(1000);
+  assert.deepEqual([keys(h.api.stored), live.saved], [['a', 'b'], []]);
+});
+
+test('a list another device has changed since is read first, and its change is kept', async t => {
+  const h = setup(t, { loadedList: list('a') }), live = counted(h);
+  h.api.stored.items.other = item('other');
+  live.count++;
+  h.hc.hideItem(item('b'));
+  await h.timers.advance(1000);
+  assert.deepEqual(kinds(h), ['GET', 'POST']);
+  assert.deepEqual(keys(h.api.stored), ['a', 'b', 'other']);
+});
+
+test('a server that does not say whether the list changed is given up on like any other request', async t => {
+  const h = setup(t, { loadedList: list('a') }), live = counted(h), { unchanged } = h.JE.live;
+  h.JE.live.unchanged = () => new Promise(() => {});
+  h.hc.hideItem(item('b'));
+  await h.timers.advance(29000);
+  assert.deepEqual(kinds(h), []);
+  h.JE.live.unchanged = unchanged;
+  await h.timers.advance(3000);
+  assert.deepEqual(keys(h.api.stored), ['a', 'b']);
+  assert.equal(live.saved.length, 1);
+});
+
+test('after a removal from Continue Watching the page knows the list, but not how the server spells the entry: the next save reads it', async t => {
+  const h = setup(t, { loadedList: list('a') }), remove = withContinueWatching(h), live = counted(h);
+  assert.equal(await remove(episode, 'continuewatching'), true);
+  assert.deepEqual(live.saved.map(({ stamp, onlyHides, written }) => [stamp, onlyHides, Object.keys(written.items)]), [['b,c.0,u.1', true, ['a', episode]]]);
+  kinds(h);
+  h.hc.hideItem(item('b'));
+  await h.timers.advance(1000);
+  h.hc.hideItem(item('c'));
+  await h.timers.advance(1000);
+  assert.deepEqual(kinds(h), ['GET', 'POST', 'POST']);
+  assert.deepEqual(keys(h.api.stored), [episodeDashed, 'a', 'b', 'c']);
 });

@@ -1,10 +1,12 @@
 import { playerHost } from './host';
-import { decodeItem, decodeItems, decodeSessions, decodeSegments, type Item, type Stream, type PlayingSession, type MediaSegment } from './wire';
-import type { AutoSkipDependencies, ResolverOptions, SkipEngine } from './host';
+import { decodeSegments, ownPlayingSession } from './wire';
+import { normalizeItemId, parseItemIdFromVideosSrc } from './identity';
+import type { SkipEngine } from './host';
 import { createPlayerLifetime } from './lifetime';
 const { JE, ApiClient, ctx } = playerHost();
 const lifetime = createPlayerLifetime(JE, 'auto-skip');
-import { TICKS_PER_SECOND, MIN_SEGMENT_TICKS, parseTranscodeOffsetTicksFromSrc, createSessionItemResolver, createAutoSkipEngine } from './auto-skip-engine';
+import { TICKS_PER_SECOND, MIN_SEGMENT_TICKS, createSessionItemResolver, createAutoSkipEngine } from './auto-skip-engine';
+import { parseTranscodeOffsetTicksFromSrc } from '../shared/stream-url';
 import { installSubtitleSync } from './subtitle-sync/dialog';
 import { skipToast } from './skip-toast';
     // ── DOM glue ─────────────────────────────────────────────────────────────
@@ -49,22 +51,21 @@ import { skipToast } from './skip-toast';
      * @param {string} src
      * @returns {string|null}
      */
-    function parseItemIdFromVideosSrc(src: string) {
-        const m = src.match(/\/[Vv]ideos\/([0-9a-fA-F-]{32,36})\b/);
-        return m?.[1]?.replace(/-/g, '').toLowerCase() ?? null;
+    function itemIdFromVideosSrc(src: string) {
+        return normalizeItemId(parseItemIdFromVideosSrc(src));
     }
 
     /**
      * Now-playing probe for sources without an id in the URL (hls.js blob:).
-     * /Sessions?ControllableByUserId works for non-admins and includes the
-     * caller's own session; matched by DeviceId so casts and other tabs never
-     * mislead us.
+     * /Sessions?DeviceId works for non-admins, and without an open socket (behind
+     * a proxy that lets none through); casts and other devices never mislead us.
      * @param {string|null} userId - The user the engine was built for. Passed in
      *   rather than read live so a probe that started before a user switch can
      *   never resolve against the incoming user's sessions.
+     * @param {number} seconds - How long the video is: another film's times are never used.
      * @returns {Promise<string|null>}
      */
-    async function probeNowPlayingItemId(userId: string | null) {
+    async function probeNowPlayingItemId(userId: string | null, seconds: number) {
         try {
             const api = JE.core?.api;
             const ac = ApiClient;
@@ -72,16 +73,12 @@ import { skipToast } from './skip-toast';
             const deviceId = typeof ac.deviceId === 'function' ? ac.deviceId() : '';
             if (!userId || !deviceId) return null;
             const sessions = await api.jf(
-                `/Sessions?ControllableByUserId=${encodeURIComponent(userId)}`,
+                `/Sessions?DeviceId=${encodeURIComponent(deviceId)}`,
                 { skipCache: true }
             );
-            if (!Array.isArray(sessions)) return null;
-            // Same-browser tabs share a deviceId (the server usually merges them
-            // into one session). If more than one playing session still matches,
-            // identity is ambiguous — fail closed, because no auto-skip beats a
-            // skip on the wrong item.
-            const matches = decodeSessions(sessions).filter(x => x?.DeviceId === deviceId && x?.NowPlayingItem?.Id);
-            return matches.length === 1 ? (matches[0]?.NowPlayingItem?.Id || null) : null;
+            if (currentUserId() !== userId) return null;
+            // No auto-skip beats a skip on the wrong item.
+            return ownPlayingSession(sessions, deviceId, seconds)?.NowPlayingItem.Id ?? null;
         } catch (err) {
             console.warn('🪼 Jellyfin Enhanced: auto-skip now-playing probe failed', err);
             return null;
@@ -99,7 +96,9 @@ import { skipToast } from './skip-toast';
         const api = JE.core?.api;
         if (!api || typeof api.jf !== 'function') return [];
         const res = await api.jf(`/MediaSegments/${encodeURIComponent(itemId)}`, { skipCache: true });
-        return decodeSegments(res);
+        const segments = decodeSegments(res);
+        ctx.own.player?.keepSegments?.(itemId, segments);
+        return segments;
     }
 
     /**
@@ -132,12 +131,13 @@ import { skipToast } from './skip-toast';
                 shouldSkipType: (type) => segmentTypeEnabledFor(epoch, type),
                 fetchSegments: fetchMediaSegments,
                 resolveItemId: createSessionItemResolver({
-                    parseFromSrc: parseItemIdFromVideosSrc,
+                    parseFromSrc: itemIdFromVideosSrc,
                     fallbackId: () => ctx.own.player?.getCurrentVideoItemId?.() || null,
-                    probeNowPlayingId: () => probeNowPlayingItemId(userId)
+                    probeNowPlayingId: video => probeNowPlayingItemId(userId, video.duration)
                 }),
                 onSkipped: (seg) => skipToast(JE, seg.Type, true),
-                getPositionOffsetTicks: (video) => parseTranscodeOffsetTicksFromSrc(video.currentSrc || '')
+                getPositionOffsetTicks: (video) => parseTranscodeOffsetTicksFromSrc(video.currentSrc || ''),
+                seekGroup: (video, seconds) => ctx.own.player?.group?.seek(video, seconds) ?? false
             });
         }
         return _engine;
@@ -177,7 +177,7 @@ import { skipToast } from './skip-toast';
         createAutoSkipEngine,
         createSessionItemResolver,
         parseTranscodeOffsetTicksFromSrc,
-        parseItemIdFromVideosSrc,
+        parseItemIdFromVideosSrc: itemIdFromVideosSrc,
         segmentTypeEnabled
     };
 

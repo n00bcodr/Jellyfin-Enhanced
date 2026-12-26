@@ -1,22 +1,28 @@
 import { playerHost } from './host';
-import { decodeItem, decodeItems, decodeSessions, decodeSegments, type Item, type Stream, type PlayingSession, type MediaSegment } from './wire';
+import { decodeItems } from './wire';
 import { createPlayerLifetime } from './lifetime';
+import { liveFeature } from '../shared/live-feature';
+import { osdElement, osdItemId as getCurrentItemId } from '../shared/osd-playback';
 const { JE, ApiClient } = playerHost();
 const lifetime = createPlayerLifetime(JE, 'osd-rating');
 const logPrefix = '🪼 Jellyfin Enhanced: OSD Rating:';
   const CONTAINER_ID = 'je-osd-rating-container';
+  const STYLE_ID = 'je-osd-rating-style';
   // Hot cache (per session) so each item is fetched once
   type Rating = { tmdb: string | null; critic: number | null };
   const ratingCache = new Map<string, Rating>();
-  const pendingRatings = new Map<string, Promise<Rating>>();
+  const pendingRatings = new Map<string, Promise<Rating | null>>();
+  /** Item id -> when a rating that could not be read may be asked for again (updateOsdRating runs on every page change). */
+  const retryAt = new Map<string, number>();
+  const RETRY_AFTER_MS = 30000;
 
   // Ratings are the signed-in user's own — drop them on a user switch.
   JE.session?.onUserChange('osd-rating', () => {
     ratingCache.clear();
     pendingRatings.clear();
+    retryAt.clear();
   });
   let scheduledUpdate: number | null = null;
-  let osdObserver: import('./host').Subscription | null = null;
 
   function isEnabled() {
     // Controlled by server config; default true unless explicitly disabled
@@ -36,17 +42,12 @@ const logPrefix = '🪼 Jellyfin Enhanced: OSD Rating:';
     return span;
   }
 
-  function getCurrentItemId() {
-    // Pull from the favorite button in the OSD
-    const favBtn = document.querySelector<HTMLElement>('.videoOsdBottom .btnUserRating[data-id]');
-    return favBtn?.dataset?.id || null;
-  }
-
-  async function fetchItemRatings(userId: string, itemId: string) {
+  /** @returns Null when the ratings could not be read, which is not the same as an item without a rating. */
+  async function fetchItemRatings(userId: string, itemId: string): Promise<Rating | null> {
     try {
       const result = await ApiClient.ajax({
         type: 'GET',
-        url: ApiClient.getUrl(`/Users/${userId}/Items`, { Ids: itemId, Fields: 'CommunityRating,CriticRating,Type' }),
+        url: ApiClient.getUrl('/Items', { userId, Ids: itemId, Fields: 'CommunityRating,CriticRating,Type' }),
         dataType: 'json'
       });
       const item = decodeItems(result)[0];
@@ -57,12 +58,13 @@ const logPrefix = '🪼 Jellyfin Enhanced: OSD Rating:';
         try {
           const seriesResult = await ApiClient.ajax({
             type: 'GET',
-            url: ApiClient.getUrl(`/Users/${userId}/Items`, { Ids: item.SeriesId, Fields: 'CommunityRating,CriticRating,Type' }),
+            url: ApiClient.getUrl('/Items', { userId, Ids: item.SeriesId, Fields: 'CommunityRating,CriticRating,Type' }),
             dataType: 'json'
           });
           sourceItem = decodeItems(seriesResult)[0] || item;
         } catch (e) {
           console.warn(`${logPrefix} Failed to fetch series rating for ${item.Type}`, e);
+          return null;
         }
       }
 
@@ -72,14 +74,14 @@ const logPrefix = '🪼 Jellyfin Enhanced: OSD Rating:';
       return { tmdb, critic };
     } catch (e) {
       console.warn(`${logPrefix} Failed to fetch rating for ${itemId}`, e);
-      return { tmdb: null, critic: null };
+      return null;
     }
   }
 
   function ensureStyles() {
-    if (document.getElementById('je-osd-rating-style')) return;
+    if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
-    style.id = 'je-osd-rating-style';
+    style.id = STYLE_ID;
     style.textContent = `
       #${CONTAINER_ID} { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; vertical-align: middle; }
       #${CONTAINER_ID} .je-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; font-weight: 600; line-height: 1; }
@@ -95,7 +97,8 @@ const logPrefix = '🪼 Jellyfin Enhanced: OSD Rating:';
   }
 
   function injectRating(osdRoot: HTMLElement, rating: Rating, itemId: string) {
-    if (!osdRoot || (!rating.tmdb && rating.critic === null)) return;
+    // Switched off while the answer was on its way: it leaves nothing.
+    if (!osdRoot || !isEnabled() || (!rating.tmdb && rating.critic === null)) return;
     ensureStyles();
 
     const osdTimeContainer = osdRoot.querySelector<HTMLElement>('.osdTimeText');
@@ -150,15 +153,19 @@ const logPrefix = '🪼 Jellyfin Enhanced: OSD Rating:';
     if (!JE.isVideoPage()) {
       return;
     }
-    const osdRoot = document.querySelector<HTMLElement>('.videoOsdBottom');
+    const osdRoot = osdElement('.videoOsdBottom');
     if (!osdRoot) return;
+
+    follow(osdRoot.querySelector('.btnUserRating'));
 
     const userId = ApiClient.getCurrentUserId?.();
     const itemId = getCurrentItemId();
+    const existing = osdRoot.querySelector<HTMLElement>(`#${CONTAINER_ID}`);
+    // What plays now has no rating button (a channel): the rating of what played before goes.
+    if (!itemId) existing?.remove();
     if (!userId || !itemId) return;
 
     // Skip re-injection only if the container already shows the correct item
-    const existing = osdRoot.querySelector<HTMLElement>(`#${CONTAINER_ID}`);
     if (existing && existing.dataset.itemId === itemId) return;
 
     // Remove stale container from previous episode before injecting new one
@@ -171,6 +178,8 @@ const logPrefix = '🪼 Jellyfin Enhanced: OSD Rating:';
       return;
     }
 
+    if ((retryAt.get(itemId) ?? 0) > performance.now()) return;
+
     // Reuse in-flight fetch
     if (pendingRatings.has(itemId)) {
       const rating = await pendingRatings.get(itemId);
@@ -180,7 +189,13 @@ const logPrefix = '🪼 Jellyfin Enhanced: OSD Rating:';
 
     const promise = (async () => {
       const rating = await fetchItemRatings(userId, itemId);
-      if (lease.current()) ratingCache.set(itemId, rating);
+      if (lease.current()) {
+        if (rating) ratingCache.set(itemId, rating);
+        else {
+          retryAt.set(itemId, performance.now() + RETRY_AFTER_MS);
+          lifetime.timeout(scheduleUpdate, RETRY_AFTER_MS); // a video that just plays changes nothing on the page
+        }
+      }
       return rating;
     })();
 
@@ -194,6 +209,18 @@ const logPrefix = '🪼 Jellyfin Enhanced: OSD Rating:';
     }
   }
 
+  let followed: { button: Element; observer: MutationObserver } | null = null;
+  /** The next episode comes into the same controls: Jellyfin changes the id on their rating button and adds nothing to the page. */
+  function follow(button: Element | null) {
+    if (followed?.button === (button ?? undefined)) return;
+    followed?.observer.disconnect();
+    followed = null;
+    if (!button) return;
+    const observer = new MutationObserver(() => { void updateOsdRating(); });
+    observer.observe(button, { attributes: true, attributeFilter: ['data-id'] });
+    followed = { button, observer };
+  }
+
   function scheduleUpdate() {
     if (scheduledUpdate) return;
     scheduledUpdate = lifetime.timeout(() => {
@@ -203,28 +230,34 @@ const logPrefix = '🪼 Jellyfin Enhanced: OSD Rating:';
   }
 
   function observeOsd() {
-    if (osdObserver) return; // Already observing
     // The player container does not exist yet when this runs, so a dedicated
-    // observer always ended up on document.body. Subscribe to the shared
-    // (post-paint, batched) body observer instead and ignore batches off the
-    // video page before touching the update timer.
-    osdObserver = JE.helpers.onBodyMutation('osd-rating', () => {
-      if (JE.isVideoPage()) scheduleUpdate();
-    });
+    // observer always ended up on document.body. Subscribe to the shared body
+    // observer instead and ignore batches off the video page.
+    return JE.helpers.onBodyMutation('osd-rating', () => {
+      if (!JE.isVideoPage()) return;
+      void updateOsdRating(); // before the controls are painted, so that the rating does not push them aside later
+      scheduleUpdate(); // and once more: the item's id reaches the controls without a node being added
+    }, { priority: 1, outsideCards: true });
   }
 
-  JE.initializeOsdRating = function() {
-    if (!isEnabled()) {
-      console.log(`${logPrefix} Feature is disabled in settings.`);
-      return;
+  function removeRatings() {
+    document.querySelectorAll(`#${CONTAINER_ID}`).forEach(el => el.remove());
+  }
+
+  JE.initializeOsdRating = liveFeature(JE, {
+    name: 'osd-rating', config: ['ShowRatingInPlayer'], enabled: isEnabled,
+    start(undo) {
+      const observer = observeOsd();
+      undo(() => { observer.unsubscribe(); });
+      undo(() => { document.getElementById(STYLE_ID)?.remove(); });
+      undo(() => { follow(null); });
+      undo(removeRatings);
+      if (JE.isVideoPage()) void updateOsdRating(); // switched on under controls that are there already
     }
-    try {
-      observeOsd();
-      console.log(`${logPrefix} Initialized successfully.`);
-    } catch (e) { console.warn(`${logPrefix} Init failed`, e); }
-  };
+  });
 
 lifetime.onReset(() => {
-    ratingCache.clear(); pendingRatings.clear(); scheduledUpdate = null;
-    document.getElementById(CONTAINER_ID)?.remove();
+    ratingCache.clear(); pendingRatings.clear(); retryAt.clear(); scheduledUpdate = null;
+    follow(null);
+    removeRatings();
 });

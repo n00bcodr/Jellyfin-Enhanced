@@ -11,6 +11,14 @@
     if (!JE.discoveryFilter) throw new Error("Discovery filter utilities are not loaded");
     return JE.discoveryFilter;
   }
+  function sectionOf(JE) {
+    if (!JE.discoverySection) throw new Error("Discovery section parts are not loaded");
+    return JE.discoverySection;
+  }
+  function entryOf(JE) {
+    if (!JE.discoveryEntry) throw new Error("Discovery entry is not loaded");
+    return JE.discoveryEntry;
+  }
   function bindToSession(JE, controller) {
     const lease = JE.session?.createLease?.();
     if (!lease) return;
@@ -78,10 +86,14 @@
     if (stats.fetched < 20) return cold;
     return Math.min(1, Math.max(floor, stats.rendered / stats.fetched));
   }
+  var PLACES = 4;
+  function pagesAtOnce(feedCount) {
+    return Math.max(1, Math.floor(PLACES / feedCount));
+  }
   function planPagesPerFeed(input) {
     const { wantCards, feedCount, yieldRatio, lastBatchRendered, lastBatchPages, pageBudget } = input;
     const expectedPerPage = Math.max(1, FEED_PAGE_SIZE * feedCount * yieldRatio);
-    let pages = Math.min(MAX_PAGES_PER_FEED, Math.max(1, Math.ceil(wantCards / expectedPerPage)));
+    let pages = Math.min(MAX_PAGES_PER_FEED, pagesAtOnce(feedCount), Math.max(1, Math.ceil(wantCards / expectedPerPage)));
     if (lastBatchRendered === 0 && lastBatchPages > 0) {
       pages = Math.min(MAX_PAGES_PER_FEED_ESCALATED, Math.max(pages, MAX_PAGES_PER_FEED, lastBatchPages * 2));
     }
@@ -97,38 +109,206 @@
       return true;
     });
   }
-  function hashParams(hash) {
-    try {
-      return new URLSearchParams((hash.split("?")[1] || "").split("#")[0]);
-    } catch {
-      return null;
-    }
-  }
-  function parseDetailId(hash) {
-    if (!hash.includes("/details") || !hash.includes("id=")) return null;
-    return hashParams(hash)?.get("id") ?? null;
-  }
-  function parseListParam(hash, param) {
-    if (!hash.includes("/list") || !hash.includes(`${param}=`)) return null;
-    return hashParams(hash)?.get(param) ?? null;
-  }
   function decodeFeedPage(value) {
     if (value === null || value === void 0) return { results: [] };
     if (!isRecord(value)) throw decodeError("feed page");
     const rows = value.results;
-    if (rows !== null && rows !== void 0 && !Array.isArray(rows)) throw decodeError("feed page");
-    const results = Array.isArray(rows) ? rows.filter(isSeerrResult) : [];
+    if (rows !== null && !Array.isArray(rows)) throw decodeError("feed page");
+    const results = rows?.filter(isSeerrResult) ?? [];
     const total = Number(value.totalPages);
     return total > 0 ? { results, totalPages: total } : { results };
   }
+  function isStatusUnknown(status) {
+    return isRecord(status) && !status.active && status.reason === "unreachable";
+  }
+  function isUserActive(status) {
+    if (isStatusUnknown(status)) throw new Error("Seerr did not say whether this is one of its accounts");
+    return isRecord(status) && !!status.active && status.userFound !== false;
+  }
 
-  // client/src/features/seerr/discovery/page-ready.ts
+  // client/src/features/seerr/discovery/client-list.ts
+  function createClientList(JE, { key, pageSize, cardClass }) {
+    const filter = () => filterOf(JE);
+    let all = null;
+    let withRequests = null;
+    let current = [];
+    let drawn = 0;
+    let epoch = 0;
+    const latest = () => all ? withRequests ? withRequests({ results: all }).results : all : [];
+    function results(mode) {
+      const facade = filter();
+      const sorted = sortResults(facade.keepByFilters(key, latest()), facade.getSortMode(key));
+      if (mode === "movies" || mode === "tv") return facade.filterByMediaType(sorted, mode);
+      return facade.interleaveArrays(
+        sorted.filter((item) => item.mediaType === "tv"),
+        sorted.filter((item) => item.mediaType === "movie")
+      );
+    }
+    function resultsForMode(mode) {
+      const found = results(mode);
+      return found.length === 0 && all && all.length > 0 && !filter().hasMoreFilters(key) ? latest() : found;
+    }
+    const more = () => drawn < current.length;
+    return {
+      fetched: () => all !== null,
+      epoch: () => epoch,
+      drawn: () => drawn,
+      /** Takes a fetched list. What is drawn of it says `restart`, `append` or `align`. */
+      take(items, fromNow = JE.jellyseerrAPI?.answerFromNow?.()) {
+        all = items;
+        withRequests = fromNow ?? null;
+      },
+      clear() {
+        all = null;
+        withRequests = null;
+        current = [];
+        drawn = 0;
+      },
+      /**
+       * The first chunk that yields a card: a run of owned or hidden titles at the top of a filmography is not an empty
+       * filmography. The scroll engine loads the rest. Returns whether there is more.
+       */
+      start(mode) {
+        current = resultsForMode(mode);
+        drawn = 0;
+        let fragment = document.createDocumentFragment();
+        while (fragment.childNodes.length === 0 && more()) {
+          const chunk = current.slice(drawn, drawn + pageSize);
+          fragment = filter().createCardsFragment(chunk, { cardClass });
+          drawn += chunk.length;
+        }
+        return { fragment, more: more() };
+      },
+      /** Rebuilds the list from the top for a filter or sort change; returns whether there is more. */
+      restart(container, mode) {
+        epoch++;
+        JE.jellyseerrUI?.releasePosters?.(container);
+        container.replaceChildren();
+        current = resultsForMode(mode);
+        const chunk = current.slice(0, pageSize);
+        const fragment = filter().createCardsFragment(chunk, { cardClass });
+        if (fragment.childNodes.length > 0) container.appendChild(fragment);
+        drawn = chunk.length;
+        return more();
+      },
+      /** As much of the list as is drawn, as it reads now, card by card in place; returns whether there is more. */
+      align(container, mode) {
+        epoch++;
+        current = resultsForMode(mode);
+        drawn = Math.min(Math.max(drawn, pageSize), current.length);
+        filter().correctCards(container, current.slice(0, drawn), { cardClass, whole: true });
+        return more();
+      },
+      /**
+       * The next chunk, the cards in view at once and the rest in slices. The chunk counts as consumed
+       * only once it is in: a card that fails to build takes the chunk out again and the retry renders
+       * the same chunk instead of skipping it. Returns whether there is more; null when it was given up.
+       */
+      async append(container, mode, size, signal) {
+        if (!container) return null;
+        current = resultsForMode(mode);
+        const chunk = current.slice(drawn, drawn + size);
+        if (chunk.length === 0) return false;
+        const mine = epoch;
+        const isCurrent = () => mine === epoch && !signal?.aborted;
+        await filter().appendCards(container, chunk, { cardClass, isCurrent });
+        if (!isCurrent()) return null;
+        drawn += chunk.length;
+        return more();
+      }
+    };
+  }
+
+  // client/src/features/seerr/discovery/first-page.ts
+  var newCursor = () => ({ page: 1, hasMore: true, total: Infinity });
+  function startCursor(cursor, page) {
+    if (page.failed) {
+      cursor.page = 0;
+      cursor.hasMore = true;
+      return;
+    }
+    cursor.total = clampPages(page.totalPages);
+    cursor.hasMore = 1 < cursor.total;
+  }
+  function createOpening(correct) {
+    const waiting = [];
+    let isDrawn = false;
+    return {
+      corrected(answer) {
+        if (isDrawn) correct(answer);
+        else waiting.push(answer);
+      },
+      drawn() {
+        isDrawn = true;
+        waiting.splice(0).forEach(correct);
+      }
+    };
+  }
+
+  // client/src/features/seerr/discovery/navigation-record.ts
+  var NAVIGATION_EVENTS = ["je:navigate", "hashchange", "popstate"];
   function listSignature(page) {
     const container = page?.querySelector(".itemsContainer");
     if (!container) return "";
     const first = container.firstElementChild;
     const label = first?.getAttribute("data-id") || first?.getAttribute("data-index") || first?.textContent?.trim().slice(0, 40) || "";
     return `${container.childElementCount}|${label}`;
+  }
+  function createNavigationRecord(pageHash, from) {
+    const seen = from ? { ...from } : {
+      visibleAtNavigation: null,
+      visibleContentAtNavigation: "",
+      snapshotHash: null,
+      shownView: null,
+      shownViewHash: null
+    };
+    function snapshotVisiblePage() {
+      if (pageHash() === seen.snapshotHash) return;
+      seen.snapshotHash = pageHash();
+      seen.visibleAtNavigation = document.querySelector(".page:not(.hide)");
+      seen.visibleContentAtNavigation = listSignature(seen.visibleAtNavigation);
+    }
+    function showed(element) {
+      if (!(element instanceof HTMLElement)) return;
+      seen.shownView = element;
+      seen.shownViewHash = pageHash();
+    }
+    const onViewShow = (event) => showed(event.target);
+    return {
+      showed,
+      state: () => ({ ...seen }),
+      /** The view the router showed for the address as it is now, while it is still showing. */
+      shownNow: () => seen.shownView?.isConnected && !seen.shownView.classList.contains("hide") && seen.shownViewHash === pageHash() ? seen.shownView : null,
+      /** Whether a page is still the one the navigation started from, holding what it held then. */
+      isStale: (page) => !!page && page === seen.visibleAtNavigation && listSignature(page) === seen.visibleContentAtNavigation,
+      /** Starts recording; returns what stops it. */
+      listen() {
+        for (const type of NAVIGATION_EVENTS) window.addEventListener(type, snapshotVisiblePage, true);
+        document.addEventListener("viewshow", onViewShow, true);
+        return () => {
+          for (const type of NAVIGATION_EVENTS) window.removeEventListener(type, snapshotVisiblePage, true);
+          document.removeEventListener("viewshow", onViewShow, true);
+        };
+      }
+    };
+  }
+
+  // client/src/features/seerr/discovery/reread.ts
+  var MAX_REREAD = 8;
+  async function rereadPages(cursor, read, signal) {
+    const answers = await Promise.all(pageRange(1, Math.min(MAX_REREAD, Math.max(1, cursor.page)), cursor.total).map(read));
+    throwIfAborted(signal);
+    const failed = answers.findIndex((answer) => answer.failed);
+    const pages = failed < 0 ? answers : answers.slice(0, failed);
+    Object.assign(cursor, newCursor(), { page: pages.length });
+    const last = pages[pages.length - 1];
+    if (last) cursor.total = clampPages(last.totalPages);
+    cursor.hasMore = cursor.page < cursor.total;
+    return pages.flatMap((page) => page.results);
+  }
+  function inShownOrder(shown, results) {
+    const now = new Map(results.map((item) => [resultKey(item), item]));
+    return [...[...shown.keys()].flatMap((key) => now.get(key) ?? []), ...unseenResults(results, shown)];
   }
 
   // client/src/features/seerr/discovery/section-address.ts
@@ -176,14 +356,6 @@
     };
   }
 
-  // client/src/features/shared/dom.ts
-  function createCustomElement(tag, is) {
-    const create = document.createElement;
-    const element = create.call(document, tag, is);
-    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
-    return element;
-  }
-
   // client/src/features/seerr/discovery/section-chassis.ts
   var KEEP_ATTACHED_MS = 6e3;
   function createSectionChassis(JE, { key, page, personScope }) {
@@ -199,29 +371,21 @@
         name,
         personScope ? "person" : "feed"
       );
-      if (JE.discoverySection?.buildSection) return JE.discoverySection.buildSection({ key, page, header });
-      const section = document.createElement("div");
-      section.className = `verticalSection jellyseerr-${key}-discovery-section jellyseerr-discovery-section${page === "list" ? "" : " detailVerticalSection"}`;
-      section.setAttribute(`data-jellyseerr-${key}-discovery`, "true");
-      section.appendChild(header);
-      const itemsContainer = createCustomElement("div", "emby-itemscontainer");
-      itemsContainer.className = "itemsContainer vertical-wrap";
-      section.appendChild(itemsContainer);
-      return section;
+      return sectionOf(JE).buildSection({ key, page, header });
+    }
+    function renewHeader(section, title, onFilterChange, onSortChange, name) {
+      const former = section.querySelector(".jellyseerr-discovery-header");
+      const header = createSectionContainer(title, !!former?.hasAttribute("data-has-filter"), onFilterChange, onSortChange, name).firstElementChild;
+      if (!former || !header) return;
+      const kinds = former.getAttribute("data-je-kinds");
+      if (kinds !== null) header.setAttribute("data-je-kinds", kinds);
+      const keyed = [...former.querySelectorAll("button")].findIndex((button) => button === document.activeElement);
+      former.replaceWith(header);
+      if (keyed >= 0) header.querySelectorAll("button")[keyed]?.focus();
+      sectionOf(JE).attachJoin(section, page === "list");
     }
     function placeInPage(anchor, section) {
-      if (JE.discoverySection?.placeSection) return JE.discoverySection.placeSection(anchor, section, page);
-      if (page === "detail") {
-        section.style.order = "99";
-        const view = anchor.closest(".itemDetailPage") ?? anchor;
-        (view.querySelector(".detailPagePrimaryContent .detailSection") ?? anchor).appendChild(section);
-        return true;
-      }
-      const own = anchor.closest(".verticalSection");
-      const wrapper = own ? own.parentElement : anchor.parentElement;
-      if (!wrapper) return false;
-      wrapper.appendChild(section);
-      return true;
+      return sectionOf(JE).placeSection(anchor, section, page);
     }
     function place(anchor, section) {
       if (!placeInPage(anchor, section)) return false;
@@ -229,8 +393,7 @@
       return true;
     }
     function buildRetrySection(onAction) {
-      if (!JE.discoverySection?.buildRetrySection) return null;
-      return JE.discoverySection.buildRetrySection(
+      return sectionOf(JE).buildRetrySection(
         key,
         label("discovery_load_failed", "Seerr did not answer."),
         label("discovery_retry", "Try again"),
@@ -238,12 +401,12 @@
       );
     }
     function placeholders(cardClass) {
-      const parts = JE.discoverySection;
-      return parts?.buildPlaceholderCards ? parts.buildPlaceholderCards(parts.PLACEHOLDER_CARDS, cardClass) : null;
+      const parts = sectionOf(JE);
+      return parts.buildPlaceholderCards(parts.PLACEHOLDER_CARDS, cardClass);
     }
     function keepAttached(section, listPage, signal, shownView) {
       const handle = JE.helpers?.onBodyMutation?.(`jellyseerr-${key}-discovery-keepattached-${++keepAttachedSequence}`, () => {
-        if (signal.aborted) return;
+        if (signal.aborted || !(section.matches(".je-retry-row") || section.querySelector(".card, .jellyseerr-filters-none"))) return;
         const detached = !section.isConnected;
         if (!detached && !section.closest(".page.hide")) return;
         const own = ".itemsContainer:not(.jellyseerr-discovery-section *)";
@@ -259,17 +422,20 @@
       const timer = setTimeout(stop, KEEP_ATTACHED_MS);
       signal.addEventListener("abort", stop, { once: true });
     }
-    return { createSectionContainer, placeInPage, place, buildRetrySection, placeholders, keepAttached };
+    return { createSectionContainer, renewHeader, placeInPage, place, buildRetrySection, placeholders, keepAttached };
+  }
+
+  // client/src/features/seerr/discovery/section-loader.ts
+  function sectionEnabled(config, key, byDefault = true) {
+    if (config?.JellyseerrEnabled === false) return false;
+    const value = config?.[key];
+    return byDefault ? value !== false : !!value;
   }
 
   // client/src/features/seerr/discovery/controller.ts
   var MAX_PREFETCH_PER_FEED = 3;
   var LOAD_YIELD_COLD = 0.8;
   var LOAD_YIELD_FLOOR = 0.05;
-  var newCursor = () => ({ page: 1, hasMore: true, total: Infinity });
-  function resetCursor(cursor) {
-    Object.assign(cursor, newCursor());
-  }
   function createDiscoveryController(spec, JE) {
     const { key } = spec;
     const logPrefix = `🪼 Jellyfin Enhanced: ${spec.logLabel}:`;
@@ -282,16 +448,13 @@
     const chassis = createSectionChassis(JE, { key, page: isDualFeed ? "list" : "detail", personScope: isClientPaged });
     const address = createSectionAddress(JE, spec, isClientPaged);
     const processedPages = /* @__PURE__ */ new Set();
-    let visibleAtNavigation = null;
-    let visibleContentAtNavigation = "";
-    let snapshotHash = null;
-    let shownView = null;
-    let shownViewHash = null;
+    const navigation = createNavigationRecord(address.pageHash, entryOf(JE).navigationState());
     let currentAbortController = null;
     let currentRenderingPageKey = null;
     let initialized = false;
     let disposed = false;
     let pendingFrame = 0;
+    let heading = { title: "" };
     const disposers = [];
     let isLoading = false;
     let hasMorePages = true;
@@ -312,29 +475,14 @@
     let currentFeeds = null;
     let cachedTvResults = [];
     let cachedMovieResults = [];
-    const shownResults = /* @__PURE__ */ new Set();
-    let clientListActive = false;
-    let cachedAllResults = [];
-    let currentPagedResults = [];
-    let renderedCount = 0;
-    let renderEpoch = 0;
+    const shownResults = /* @__PURE__ */ new Map();
+    const clientList = createClientList(JE, { key, pageSize, cardClass });
     const managed = (path, options) => filter().fetchWithManagedRequest(path, key, options);
     const itemsContainerNow = () => document.querySelector(`${sectionSelector} .itemsContainer`);
-    function rememberShownView(event) {
-      if (!(event.target instanceof HTMLElement)) return;
-      shownView = event.target;
-      shownViewHash = address.pageHash();
-    }
-    function currentShownView() {
-      return shownView?.isConnected && !shownView.classList.contains("hide") && shownViewHash === address.pageHash() ? shownView : null;
-    }
-    function isEnabled() {
-      const value = JE.pluginConfig?.[spec.configKey];
-      return spec.defaultEnabled === false ? !!value : value !== false;
-    }
+    const isEnabled = () => sectionEnabled(JE.pluginConfig, spec.configKey, spec.defaultEnabled !== false);
     function resetPagination() {
-      resetCursor(cursors.tv);
-      resetCursor(cursors.movie);
+      Object.assign(cursors.tv, newCursor());
+      Object.assign(cursors.movie, newCursor());
       yieldStats.fetched = 0;
       yieldStats.rendered = 0;
       lastBatchPages = 0;
@@ -347,14 +495,15 @@
       processedPages.add(pageKey);
       endMeasurement();
     }
-    async function fetchFeedPage(kind, feedId, page, signal, tolerant = false) {
+    async function fetchFeedPage(kind, feedId, page, signal, tolerant = false, onFresh) {
       try {
         throwIfAborted(signal);
         if (spec.mode !== "dual-feed" || !currentFeeds) throw abortError();
         const request = address.feed(spec.buildDiscoverPath(kind, feedId, currentFeeds), page, kind);
-        const response = await managed(request.path, { signal });
+        const read = (response2) => request.keep(decodeFeedPage(response2));
+        const response = await managed(request.path, { signal, check: decodeFeedPage, onFresh: onFresh && ((fresh) => onFresh(read(fresh))) });
         throwIfAborted(signal);
-        return request.keep(decodeFeedPage(response));
+        return read(response);
       } catch (error) {
         if (isAbortError(error) || !tolerant) throw error;
         return { results: [], failed: true };
@@ -364,14 +513,16 @@
       const feeds = currentFeeds;
       if (!feeds) return;
       const count = Math.max(1, Math.min(MAX_PREFETCH_PER_FEED, pagesPerFeed));
-      const warm = (kind, id) => {
-        for (const page of pageRange(cursors[kind].page + 1, count, cursors[kind].total)) {
+      const warm = (kind, id, ahead) => {
+        for (const page of pageRange(cursors[kind].page + ahead, 1, cursors[kind].total)) {
           void fetchFeedPage(kind, id, page, signal).catch(() => {
           });
         }
       };
-      if (feeds.tvId && (filterMode === "mixed" || filterMode === "tv") && cursors.tv.hasMore) warm("tv", feeds.tvId);
-      if (feeds.movieId && (filterMode === "mixed" || filterMode === "movies") && cursors.movie.hasMore) warm("movie", feeds.movieId);
+      for (let ahead = 1; ahead <= count; ahead++) {
+        if (feeds.tvId && (filterMode === "mixed" || filterMode === "tv") && cursors.tv.hasMore) warm("tv", feeds.tvId, ahead);
+        if (feeds.movieId && (filterMode === "mixed" || filterMode === "movies") && cursors.movie.hasMore) warm("movie", feeds.movieId, ahead);
+      }
     }
     function updateHasMorePages(mode) {
       if (mode === "tv") hasMorePages = cursors.tv.hasMore;
@@ -380,98 +531,55 @@
     }
     const interleavedResults = () => filter().interleaveArrays(cachedTvResults, cachedMovieResults);
     function pageOneFetches(feeds, signal) {
-      const fetches = [];
-      if (feeds.tvId) {
-        fetches.push(fetchFeedPage("tv", feeds.tvId, 1, signal, true).then((data) => ({ kind: "tv", data })));
-      }
-      if (feeds.movieId) {
-        fetches.push(fetchFeedPage("movie", feeds.movieId, 1, signal, true).then((data) => ({ kind: "movie", data })));
-      }
-      return fetches;
+      const opening = createOpening(({ results }) => {
+        const itemsContainer = itemsContainerNow();
+        if (signal.aborted || !itemsContainer) return;
+        filter().correctCards(itemsContainer, results, { cardClass });
+        const unseen = unseenResults(results, shownResults);
+        itemsContainer.appendChild(createCardsFragment(unseen));
+        markShown(unseen);
+      });
+      const withRequests = JE.jellyseerrAPI?.answerFromNow?.(), open = (kind, id) => id ? [fetchFeedPage(kind, id, 1, signal, true, opening.corrected).then((data) => ({ kind, data }))] : [];
+      return { fetches: [...open("tv", feeds.tvId), ...open("movie", feeds.movieId)], drawn: opening.drawn, current: (pages) => withRequests ? pages.map((page) => ({ ...page, data: withRequests(page.data) })) : [...pages] };
     }
     function commitPageOne(pages) {
-      let anyFailed = false;
       for (const { kind, data } of pages) {
-        const cursor = cursors[kind];
         if (kind === "tv") cachedTvResults = data.results;
         else cachedMovieResults = data.results;
-        if (data.failed) {
-          anyFailed = true;
-          cursor.page = 0;
-          cursor.hasMore = true;
-        } else {
-          cursor.total = clampPages(data.totalPages);
-          cursor.hasMore = 1 < cursor.total;
-        }
+        startCursor(cursors[kind], data);
       }
-      return anyFailed;
-    }
-    function pagedResults(mode) {
-      const facade = filter();
-      const sorted = sortResults(facade.keepByFilters(key, cachedAllResults), facade.getSortMode(key));
-      if (mode === "movies" || mode === "tv") return facade.filterByMediaType(sorted, mode);
-      return facade.interleaveArrays(
-        sorted.filter((item) => item.mediaType === "tv"),
-        sorted.filter((item) => item.mediaType === "movie")
-      );
-    }
-    function pagedResultsForMode(mode) {
-      const results = pagedResults(mode);
-      return results.length === 0 && cachedAllResults.length > 0 && !filter().hasMoreFilters(key) ? cachedAllResults : results;
+      return pages.some(({ data }) => data.failed);
     }
     const createCardsFragment = (results) => filter().createCardsFragment(results, { cardClass });
     function markShown(results) {
-      for (const item of results) shownResults.add(resultKey(item));
-    }
-    function restartChunks(itemsContainer, mode) {
-      renderEpoch++;
-      JE.jellyseerrUI?.releasePosters?.(itemsContainer);
-      itemsContainer.replaceChildren();
-      renderedCount = 0;
-      currentPagedResults = pagedResultsForMode(mode);
-      const nextChunk = currentPagedResults.slice(0, pageSize);
-      if (nextChunk.length === 0) {
-        hasMorePages = false;
-        return;
-      }
-      const fragment = createCardsFragment(nextChunk);
-      if (fragment.childNodes.length > 0) itemsContainer.appendChild(fragment);
-      renderedCount = nextChunk.length;
-      hasMorePages = renderedCount < currentPagedResults.length;
-    }
-    async function renderChunkInSlices(itemsContainer, mode, chunkSize, signal) {
-      if (!itemsContainer) return;
-      currentPagedResults = pagedResultsForMode(mode);
-      const nextChunk = currentPagedResults.slice(renderedCount, renderedCount + chunkSize);
-      if (nextChunk.length === 0) {
-        hasMorePages = false;
-        return;
-      }
-      const epoch = renderEpoch;
-      const isCurrent = () => epoch === renderEpoch && !signal?.aborted;
-      await filter().appendCards(itemsContainer, nextChunk, { cardClass, isCurrent });
-      if (!isCurrent()) return;
-      renderedCount += nextChunk.length;
-      hasMorePages = renderedCount < currentPagedResults.length;
+      for (const item of results) shownResults.set(resultKey(item), item);
     }
     async function loadMoreClientPaged(hint) {
-      if (isLoading || !hasMorePages || !clientListActive) return void 0;
+      if (isLoading || !hasMorePages || !clientList.fetched()) return void 0;
       isLoading = true;
-      const epoch = renderEpoch;
+      const epoch = clientList.epoch();
       try {
         const itemsContainer = itemsContainerNow();
         const chunk = Math.max(pageSize, JE.seamlessScroll?.cardsNeeded?.(itemsContainer, hint, pageSize) || pageSize);
-        const before = renderedCount;
-        await renderChunkInSlices(itemsContainer, filter().getFilterMode(key), chunk, currentAbortController?.signal);
-        return { pages: 1, rendered: renderedCount - before };
+        const before = clientList.drawn();
+        hasMorePages = await clientList.append(itemsContainer, filter().getFilterMode(key), chunk, currentAbortController?.signal) ?? hasMorePages;
+        return { pages: 1, rendered: clientList.drawn() - before };
       } catch (error) {
         if (isAbortError(error)) return void 0;
         console.error(`${logPrefix} Error loading more items:`, error);
         throw error;
       } finally {
         isLoading = false;
-        if (epoch !== renderEpoch) scrollState.fill?.();
+        if (epoch !== clientList.epoch()) scrollState.fill?.();
       }
+    }
+    function clearHeld(itemsContainer) {
+      if (itemsContainer) JE.discoverySection?.clearPlaceholders?.(itemsContainer);
+    }
+    function sayIfEmpty(itemsContainer) {
+      if (!itemsContainer) return;
+      if (!hasMorePages) clearHeld(itemsContainer);
+      filter().noteIfEmpty(key, itemsContainer, hasMorePages);
     }
     async function loadMoreDualFeed(hint) {
       var _a, _b;
@@ -496,6 +604,7 @@
         const feedCount = (needTv ? 1 : 0) + (needMovies ? 1 : 0);
         if (feedCount === 0) {
           hasMorePages = false;
+          sayIfEmpty(itemsContainer);
           return void 0;
         }
         const wantCards = JE.seamlessScroll?.cardsNeeded?.(itemsContainer, hint, 40) || 40;
@@ -508,14 +617,12 @@
           (_a = cursors.tv).hasMore && (_a.hasMore = cursors.tv.page < cursors.tv.total);
           (_b = cursors.movie).hasMore && (_b.hasMore = cursors.movie.page < cursors.movie.total);
           updateHasMorePages(filterMode);
+          if (!hasMorePages) sayIfEmpty(itemsContainer);
           return { pages: 0, rendered: 0 };
         }
-        const pagesFetched = tvPages.length + moviePages.length;
+        const pagesFetched = tvPages.length + moviePages.length, withRequests = JE.jellyseerrAPI?.answerFromNow?.();
         const fetchAll = (kind, id, pages) => Promise.allSettled(id ? pages.map((page) => fetchFeedPage(kind, id, page, signal)) : []);
-        const [tvSettled, movieSettled] = await Promise.all([
-          fetchAll("tv", feeds.tvId, tvPages),
-          fetchAll("movie", feeds.movieId, moviePages)
-        ]);
+        const [tvSettled, movieSettled] = await Promise.all([fetchAll("tv", feeds.tvId, tvPages), fetchAll("movie", feeds.movieId, moviePages)]);
         if (signal?.aborted) return void 0;
         if (generation !== loadGeneration) return void 0;
         const failures = [];
@@ -529,7 +636,7 @@
               failures.push(outcome.reason);
               break;
             }
-            rows.push(...outcome.value.results);
+            rows.push(...(withRequests ? withRequests(outcome.value) : outcome.value).results);
             cursor.total = clampPages(outcome.value.totalPages);
             cursor.page = pages[index] ?? cursor.page;
             cursor.hasMore = cursor.page < cursor.total;
@@ -551,20 +658,21 @@
         yieldStats.fetched += itemsToAdd.length;
         lastBatchRendered = 0;
         itemsToAdd = unseenResults(itemsToAdd, shownResults);
+        if (itemsToAdd.length > 0 || failures.length === 0) clearHeld(itemsContainer);
         if (itemsContainer && itemsToAdd.length > 0) {
-          JE.discoverySection?.clearPlaceholders?.(itemsContainer);
           const rendering = filter().appendCards(itemsContainer, itemsToAdd, {
             cardClass,
             isCurrent: () => !signal?.aborted
           });
           ensureFilterControl(itemsContainer);
           const rendered = await rendering;
-          markShown(itemsToAdd);
           if (signal?.aborted) return void 0;
+          markShown(itemsToAdd);
           if (generation !== loadGeneration) return { pages: committedPages, rendered };
           yieldStats.rendered += rendered;
           lastBatchRendered = rendered;
         }
+        if (!hasMorePages) sayIfEmpty(itemsContainer);
         const remainingBudget = pageBudget === Infinity ? Infinity : Math.max(0, pageBudget - pagesFetched);
         const prefetchPerFeed = lastBatchRendered > 0 ? pagesPerFeed * 2 : Math.min(pagesPerFeed, Math.floor(remainingBudget / feedCount));
         if (prefetchPerFeed > 0) prefetchAhead(filterMode, prefetchPerFeed, signal);
@@ -587,33 +695,49 @@
     }
     const loadMoreItems = (hint) => isClientPaged ? loadMoreClientPaged(hint) : loadMoreDualFeed(hint);
     function setupInfiniteScroll() {
-      filter().setupInfiniteScroll(scrollState, sectionSelector, loadMoreItems, () => hasMorePages, () => isLoading);
+      filter().setupInfiniteScroll(scrollState, sectionSelector, loadMoreItems, () => hasMorePages, () => isLoading, {
+        onGiveUp: () => clearHeld(itemsContainerNow())
+      });
     }
     function cleanupScrollObserver() {
       filter().cleanupScrollObserver(scrollState);
     }
-    const createSectionContainer = (title, showFilter, name) => chassis.createSectionContainer(title, showFilter, handleFilterChange, () => {
-      void handleSortChange();
-    }, name);
+    const createSectionContainer = (about, showFilter) => {
+      heading = about;
+      return chassis.createSectionContainer(about.title, showFilter, handleFilterChange, () => {
+        void handleSortChange();
+      }, about.name);
+    };
+    function takeOver() {
+      currentAbortController?.abort();
+      const controller = new AbortController();
+      bindToSession(JE, controller);
+      currentAbortController = controller;
+      return controller;
+    }
+    function redrawClientPaged(itemsContainer, mode) {
+      hasMorePages = clientList.restart(itemsContainer, mode);
+      cleanupScrollObserver();
+      if (hasMorePages) setupInfiniteScroll();
+      filter().noteIfEmpty(key, itemsContainer, hasMorePages);
+    }
+    function replacing(list, on) {
+      if (on) list.setAttribute("aria-busy", "true");
+      else list.removeAttribute("aria-busy");
+      list.inert = on;
+      JE.discoveryBusy?.show?.();
+    }
     async function handleSortChange() {
       address.write();
       const itemsContainer = itemsContainerNow();
-      if (isClientPaged) {
-        if (!itemsContainer) return;
-        restartChunks(itemsContainer, filter().getFilterMode(key));
-        cleanupScrollObserver();
-        if (hasMorePages) setupInfiniteScroll();
-        filter().noteIfEmpty(key, itemsContainer, hasMorePages);
-        return;
-      }
+      if (isClientPaged) return itemsContainer ? redrawClientPaged(itemsContainer, filter().getFilterMode(key)) : void 0;
       const feeds = currentFeeds;
       if (!itemsContainer || !feeds || !feeds.tvId && !feeds.movieId) return;
       const empty = () => {
         JE.jellyseerrUI?.releasePosters?.(itemsContainer);
         itemsContainer.replaceChildren();
       };
-      itemsContainer.setAttribute("aria-busy", "true");
-      itemsContainer.inert = true;
+      replacing(itemsContainer, true);
       cleanupScrollObserver();
       loadGeneration++;
       resetPagination();
@@ -622,19 +746,16 @@
       cachedTvResults = [];
       cachedMovieResults = [];
       shownResults.clear();
-      currentAbortController?.abort();
-      const controller = new AbortController();
-      bindToSession(JE, controller);
-      currentAbortController = controller;
+      const controller = takeOver();
       const { signal } = controller;
-      const fetches = pageOneFetches(feeds, signal);
+      const { fetches, drawn, current } = pageOneFetches(feeds, signal);
       try {
         owner = takeLoading();
         const results = await Promise.all(fetches);
         if (signal.aborted) return;
         empty();
         const filterMode = filter().getFilterMode(key);
-        commitPageOne(results);
+        commitPageOne(current(results));
         updateHasMorePages(filterMode);
         const displayResults = interleavedResults();
         if (displayResults.length > 0) {
@@ -644,6 +765,7 @@
           itemsContainer.appendChild(fragment);
           markShown(displayResults);
         }
+        drawn();
         filter().applyFilterVisibility(itemsContainer, filterMode);
         if (hasMorePages) setupInfiniteScroll();
         filter().noteIfEmpty(key, itemsContainer, hasMorePages);
@@ -654,8 +776,7 @@
         }
       } finally {
         if (currentAbortController === controller || !currentAbortController) {
-          itemsContainer.removeAttribute("aria-busy");
-          itemsContainer.inert = false;
+          replacing(itemsContainer, false);
         }
         releaseLoading(owner);
         if (generation !== loadGeneration) scrollState.fill?.();
@@ -665,13 +786,7 @@
       address.write();
       const itemsContainer = itemsContainerNow();
       if (!itemsContainer) return;
-      if (isClientPaged) {
-        restartChunks(itemsContainer, newMode);
-        cleanupScrollObserver();
-        if (hasMorePages) setupInfiniteScroll();
-        filter().noteIfEmpty(key, itemsContainer, hasMorePages);
-        return;
-      }
+      if (isClientPaged) return redrawClientPaged(itemsContainer, newMode);
       filter().applyFilterVisibility(itemsContainer, newMode);
       loadGeneration++;
       yieldStats.fetched = 0;
@@ -680,12 +795,13 @@
       lastBatchRendered = -1;
       updateHasMorePages(newMode);
       if (hasMorePages) setupInfiniteScroll();
+      if (itemsContainer.getAttribute("aria-busy") !== "true") sayIfEmpty(itemsContainer);
     }
     function waitForPageReady(signal) {
       return filter().waitForPageReady(signal, {
         type: isDualFeed ? "list" : "detail",
-        getView: currentShownView,
-        isStalePage: (page) => !!page && page === visibleAtNavigation && listSignature(page) === visibleContentAtNavigation
+        getView: navigation.shownNow,
+        isStalePage: navigation.isStale
       });
     }
     function ensureFilterControl(itemsContainer) {
@@ -701,7 +817,10 @@
       const stopPageWait = () => pageReadyAbort.abort();
       signal.addEventListener("abort", stopPageWait, { once: true });
       const pageReadyPromise = waitForPageReady(pageReadyAbort.signal);
-      const resolved = await spec.resolveFeeds({ id, signal });
+      const resolved = await spec.resolveFeeds({ id, signal }).catch((error) => {
+        stopPageWait();
+        throw error;
+      });
       if (signal.aborted) return;
       if (!resolved || !resolved.tvId && !resolved.movieId) {
         stopPageWait();
@@ -717,7 +836,7 @@
       cachedMovieResults = [];
       shownResults.clear();
       address.start(!!(feeds.tvId && feeds.movieId));
-      const fetches = pageOneFetches(feeds, signal);
+      const { fetches, drawn, current } = pageOneFetches(feeds, signal);
       fetches.forEach((fetch) => {
         fetch.catch(() => {
         });
@@ -729,14 +848,13 @@
       let itemsContainer = null;
       if (listPage) {
         document.querySelector(sectionSelector)?.remove();
-        const built = createSectionContainer(resolved.title, false, resolved.name);
+        const built = createSectionContainer(resolved, false);
         built.querySelector(".jellyseerr-discovery-header")?.setAttribute("data-je-kinds", [feeds.movieId ? "movie" : "", feeds.tvId ? "tv" : ""].filter(Boolean).join(","));
         if (chassis.place(listPage, built)) {
           section = built;
           itemsContainer = built.querySelector(".itemsContainer");
-          const held = chassis.placeholders(cardClass);
-          if (itemsContainer && held) itemsContainer.appendChild(held);
-          chassis.keepAttached(built, listPage, signal, currentShownView);
+          itemsContainer?.appendChild(chassis.placeholders(cardClass));
+          chassis.keepAttached(built, listPage, signal, navigation.shownNow);
         }
       }
       let fetchResults;
@@ -747,8 +865,7 @@
         throw error;
       }
       if (signal.aborted) return;
-      const anyFailed = commitPageOne(fetchResults);
-      if (itemsContainer && !anyFailed) JE.discoverySection?.clearPlaceholders?.(itemsContainer);
+      const anyFailed = commitPageOne(current(fetchResults));
       const filterMode = filter().getFilterMode(key);
       updateHasMorePages(filterMode);
       const displayResults = interleavedResults();
@@ -756,6 +873,8 @@
       if (filterMode !== "mixed") filter().applyFilterVisibility(itemsContainer, filterMode);
       const fragment = createCardsFragment(displayResults);
       const narrowed = filter().hasMoreFilters(key);
+      const inSight = fragment.querySelector(filterMode === "mixed" ? ".card" : `.card[data-media-type="${filterMode === "tv" ? "tv" : "movie"}"]`);
+      if (!anyFailed || inSight) clearHeld(itemsContainer);
       if (fragment.childNodes.length === 0 && !anyFailed && !hasMorePages && !narrowed) {
         section.remove();
         return;
@@ -765,21 +884,20 @@
       yieldStats.rendered += fragment.childNodes.length;
       itemsContainer.appendChild(fragment);
       markShown(displayResults);
+      drawn();
       if (hasMorePages) setupInfiniteScroll();
       if (narrowed) filter().noteIfEmpty(key, itemsContainer, hasMorePages);
       markProcessed(pageKey);
     }
     async function renderClientPaged(id, signal, pageKey) {
       if (spec.mode !== "client-paged") return;
-      const resolved = await spec.resolveItems({ id, signal });
+      const withRequests = JE.jellyseerrAPI?.answerFromNow?.(), resolved = await spec.resolveItems({ id, signal });
       if (signal.aborted) return;
       if (!resolved || resolved.items.length === 0) return;
-      cachedAllResults = resolved.items;
-      clientListActive = true;
-      const hasBoth = filter().resultHasBothTypes(cachedAllResults);
+      clientList.take(resolved.items, withRequests);
+      const hasBoth = filter().resultHasBothTypes(resolved.items);
       address.start(hasBoth);
       const narrowed = filter().hasMoreFilters(key);
-      const displayResults = pagedResultsForMode(filter().getFilterMode(key));
       const detailSection = await waitForPageReady(signal);
       if (signal.aborted) return;
       if (!detailSection) {
@@ -787,42 +905,34 @@
         return;
       }
       document.querySelector(sectionSelector)?.remove();
-      const section = createSectionContainer(resolved.title, hasBoth, resolved.name);
+      const section = createSectionContainer(resolved, hasBoth);
       const itemsContainer = section.querySelector(".itemsContainer");
-      let consumed = 0;
-      let fragment = document.createDocumentFragment();
-      while (fragment.childNodes.length === 0 && consumed < displayResults.length) {
-        const chunk = displayResults.slice(consumed, consumed + pageSize);
-        fragment = createCardsFragment(chunk);
-        consumed += chunk.length;
-      }
+      const { fragment, more } = clientList.start(filter().getFilterMode(key));
       if (!itemsContainer || fragment.childNodes.length === 0 && !narrowed) {
         console.debug(`${logPrefix} No cards created from results`);
         return;
       }
       const cardCount = fragment.childNodes.length;
       itemsContainer.appendChild(fragment);
-      currentPagedResults = displayResults;
-      renderedCount = consumed;
-      hasMorePages = renderedCount < currentPagedResults.length;
+      hasMorePages = more;
       chassis.place(detailSection, section);
       console.debug(`${logPrefix} Section added with ${cardCount} cards`);
       if (hasMorePages) setupInfiniteScroll();
       if (narrowed) filter().noteIfEmpty(key, itemsContainer, hasMorePages);
       markProcessed(pageKey);
     }
-    async function showClientPagedRetry(signal) {
-      const detailSection = await waitForPageReady(signal);
-      if (signal.aborted || !detailSection) return;
+    async function showRetry(signal) {
+      const status = await JE.jellyseerrAPI?.checkUserStatus?.(), pageReady = isStatusUnknown(status) || isUserActive(status) ? await waitForPageReady(signal) : null;
+      if (signal.aborted || !pageReady) return;
       document.querySelector(sectionSelector)?.remove();
       let retrying = false;
       const section = chassis.buildRetrySection(() => {
         if (signal.aborted || retrying) return;
         retrying = true;
-        void render().finally(() => section?.remove());
+        void JE.jellyseerrAPI?.checkUserStatus?.({ again: true });
+        void render().finally(() => section.remove());
       });
-      if (!section) return;
-      chassis.placeInPage(detailSection, section);
+      if (chassis.placeInPage(pageReady, section) && spec.mode === "dual-feed") chassis.keepAttached(section, pageReady, signal, navigation.shownNow);
       signal.addEventListener("abort", () => section.remove(), { once: true });
     }
     async function render() {
@@ -833,10 +943,7 @@
       if (currentRenderingPageKey === pageKey) return;
       if (!isEnabled()) return;
       currentRenderingPageKey = pageKey;
-      currentAbortController?.abort();
-      const controller = new AbortController();
-      bindToSession(JE, controller);
-      currentAbortController = controller;
+      const controller = takeOver();
       const { signal } = controller;
       if (JE.requestManager?.metrics?.enabled) JE.requestManager.startMeasurement?.(`${key}-discovery`);
       try {
@@ -855,7 +962,7 @@
           return;
         }
         console.error(`${logPrefix} Error rendering ${key} discovery:`, error);
-        if (isClientPaged && !signal.aborted) await showClientPagedRetry(signal);
+        if (!signal.aborted) await showRetry(signal);
       } finally {
         if (currentAbortController === controller) {
           currentRenderingPageKey = null;
@@ -863,9 +970,86 @@
         }
       }
     }
+    async function rereadFeeds(feeds, signal) {
+      const withRequests = JE.jellyseerrAPI?.answerFromNow?.(), read = (kind, id) => id ? rereadPages(cursors[kind], (page) => fetchFeedPage(kind, id, page, signal, true), signal) : [];
+      const [tv, movie] = await Promise.all([read("tv", feeds.tvId), read("movie", feeds.movieId)]);
+      [cachedTvResults, cachedMovieResults] = withRequests ? [withRequests({ results: tv }).results, withRequests({ results: movie }).results] : [tv, movie];
+      const now = inShownOrder(shownResults, interleavedResults());
+      shownResults.clear();
+      markShown(now);
+    }
+    async function reread(id, signal, answers) {
+      if (spec.mode === "client-paged") {
+        const withRequests = JE.jellyseerrAPI?.answerFromNow?.(), resolved = await spec.resolveItems({ id, signal });
+        if (!resolved?.items.length) return false;
+        clientList.take(resolved.items, withRequests);
+        heading = resolved;
+      } else if (spec.mode === "dual-feed") {
+        const resolved = await spec.resolveFeeds({ id, signal });
+        const feeds = currentFeeds;
+        if (!resolved || !feeds || (resolved.tvId || null) !== feeds.tvId || (resolved.movieId || null) !== feeds.movieId || resolved.tvSource !== feeds.tvSource) return false;
+        heading = resolved;
+        if (answers) await rereadFeeds(feeds, signal);
+      }
+      return true;
+    }
+    async function follow(change) {
+      if (!initialized || disposed) return;
+      const section = document.querySelector(sectionSelector);
+      const itemsContainer = section?.querySelector(".itemsContainer");
+      const id = spec.getIdFromUrl();
+      if (!isEnabled() || !id || !section || !itemsContainer || processedPages.size === 0) {
+        cleanup();
+        return render();
+      }
+      if (spec.mode === "one-shot") {
+        processedPages.clear();
+        spec.onCleanup?.();
+        await render();
+        if (section.isConnected && processedPages.size === 0 && currentRenderingPageKey === null) cleanup();
+        return;
+      }
+      const answers = change.answers || itemsContainer.getAttribute("aria-busy") === "true";
+      loadGeneration++;
+      cleanupScrollObserver();
+      const { signal } = takeOver();
+      const owner = takeLoading();
+      let known = true;
+      try {
+        if (answers || change.words) known = await reread(id, signal, answers);
+      } catch (error) {
+        if (!isAbortError(error)) console.error(`${logPrefix} Error after a change of the settings:`, error);
+        known = false;
+      } finally {
+        releaseLoading(owner);
+      }
+      if (signal.aborted) return;
+      if (!known) {
+        cleanup();
+        return render();
+      }
+      replacing(itemsContainer, false);
+      const mode = filter().getFilterMode(key);
+      if (isClientPaged) hasMorePages = clientList.align(itemsContainer, mode);
+      else {
+        filter().correctCards(itemsContainer, [...shownResults.values()], { cardClass, whole: true });
+        updateHasMorePages(mode);
+      }
+      if (!hasMorePages && !filter().hasMoreFilters(key) && !itemsContainer.querySelector(".card")) {
+        cleanup();
+        return;
+      }
+      chassis.renewHeader(section, heading.title, handleFilterChange, () => {
+        void handleSortChange();
+      }, heading.name);
+      ensureFilterControl(itemsContainer);
+      if (hasMorePages) setupInfiniteScroll();
+      filter().noteIfEmpty(key, itemsContainer, hasMorePages);
+    }
     function cleanup() {
       loadGeneration++;
       document.querySelectorAll(sectionSelector).forEach((element) => element.remove());
+      JE.discoveryMenu?.closeOrphan?.();
       currentAbortController?.abort();
       currentAbortController = null;
       JE.jellyseerrUI?.releasePosters?.();
@@ -875,13 +1059,10 @@
       hasMorePages = true;
       resetPagination();
       currentFeeds = null;
-      clientListActive = false;
-      currentPagedResults = [];
-      renderedCount = 0;
+      clientList.clear();
       currentRenderingPageKey = null;
       cachedTvResults = [];
       cachedMovieResults = [];
-      cachedAllResults = [];
       shownResults.clear();
       if (spec.mode !== "one-shot") {
         filter().resetFilterMode(key);
@@ -891,19 +1072,10 @@
     }
     function handlePageNavigation(_view, element) {
       if (disposed || !spec.getIdFromUrl()) return;
-      if (element instanceof HTMLElement) {
-        shownView = element;
-        shownViewHash = address.pageHash();
-      }
+      navigation.showed(element);
       pendingFrame = requestAnimationFrame(() => {
         void render();
       });
-    }
-    function snapshotVisiblePage() {
-      if (address.pageHash() === snapshotHash) return;
-      snapshotHash = address.pageHash();
-      visibleAtNavigation = document.querySelector(".page:not(.hide)");
-      visibleContentAtNavigation = listSignature(visibleAtNavigation);
     }
     function initialize() {
       if (initialized || disposed) return;
@@ -913,12 +1085,7 @@
       const lifecycle = core.lifecycle.register(`jellyseerr-${key}-discovery`);
       lifecycle.onTeardown(cleanup);
       disposers.push(lifecycle.teardownOn("navigate"));
-      for (const type of ["je:navigate", "hashchange", "popstate"]) {
-        window.addEventListener(type, snapshotVisiblePage, true);
-        disposers.push(() => window.removeEventListener(type, snapshotVisiblePage, true));
-      }
-      document.addEventListener("viewshow", rememberShownView, true);
-      disposers.push(() => document.removeEventListener("viewshow", rememberShownView, true));
+      disposers.push(navigation.listen());
       const navigated = () => handlePageNavigation();
       disposers.push(core.navigation.onNavigate(navigated));
       handlePageNavigation();
@@ -938,18 +1105,49 @@
     }
     const stopSession = JE.session?.onUserChange(`discovery-${key}`, cleanup);
     if (stopSession) disposers.push(stopSession);
-    return { initialize, cleanup, render, handlePageNavigation, start, dispose };
+    return { configKey: spec.configKey, follow, initialize, cleanup, render, handlePageNavigation, start, dispose };
   }
 
   // client/src/features/seerr/discovery/discovery-base.ts
   (function() {
     "use strict";
     const { JE } = discoveryHost();
+    const entry = entryOf(JE);
+    const sections = /* @__PURE__ */ new Set();
     JE.discoveryBase = {
-      createDiscovery: (spec) => createDiscoveryController(spec, JE),
-      idFromDetailUrl: () => parseDetailId(window.location.hash),
-      idFromListParam: (param) => () => parseListParam(window.location.hash, param)
+      createDiscovery(spec) {
+        const section = createDiscoveryController(spec, JE);
+        sections.add(section);
+        return { ...section, dispose() {
+          sections.delete(section);
+          section.dispose();
+        } };
+      },
+      // The address parsers are discovery-entry.js's, which decides from them whether a page needs the sections.
+      idFromDetailUrl: entry.idFromDetailUrl,
+      idFromListParam: entry.idFromListParam
     };
+    JE.live?.feature({
+      name: "seerr-discovery",
+      answers: true,
+      words: true,
+      config: [
+        "JellyseerrEnabled",
+        "JellyseerrShowGenreDiscovery",
+        "JellyseerrShowNetworkDiscovery",
+        "JellyseerrShowTagDiscovery",
+        "JellyseerrShowPersonDiscovery",
+        "JellyseerrShowCollectionDiscovery",
+        "JellyseerrExcludeLibraryItems",
+        "JellyseerrExcludeBlocklistedItems"
+      ],
+      // The menu of the filters or the order hangs from the header, which is made again.
+      busy: () => JE.pluginConfig?.JellyseerrEnabled !== false && !!document.querySelector('.jellyseerr-discovery-header [aria-expanded="true"]'),
+      apply(change) {
+        const all = change.answers || change.words || [...change.config].some((name) => !name.startsWith("JellyseerrShow"));
+        for (const section of sections) if (all || change.config.has(section.configKey)) void section.follow(change);
+      }
+    });
   })();
 })();
 })();

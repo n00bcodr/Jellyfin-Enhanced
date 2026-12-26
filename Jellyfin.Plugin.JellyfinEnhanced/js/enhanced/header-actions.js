@@ -20,12 +20,142 @@
     return host.JellyfinEnhanced;
   }
 
+  // client/src/core/http-url.ts
+  function parseHttpUrl(value, base) {
+    try {
+      const url = new URL(value, base);
+      return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+  }
+
   // client/src/features/shared/dom.ts
   function createCustomElement(tag, is) {
     const create = document.createElement;
     const element = create.call(document, tag, is);
     if (element.getAttribute("is") !== is) element.setAttribute("is", is);
     return element;
+  }
+
+  // client/src/features/shared/idle-control.ts
+  var isIdle = (control) => control.getAttribute("aria-disabled") === "true";
+
+  // client/src/features/shared/latin-combo.ts
+  var isQuestionMark = (key) => /^[?\u061f\uff1f]$/.test(key);
+
+  // client/src/features/shared/focus-keeper.ts
+  var TIMES = 100;
+  var WITHIN_MS = 1e3;
+  function focusKeeper(takeBack) {
+    let taking = false, since = -Infinity, times = 0;
+    return {
+      get taking() {
+        return taking;
+      },
+      take() {
+        if (taking) return;
+        const now = performance.now();
+        if (now - since > WITHIN_MS) {
+          since = now;
+          times = 0;
+        }
+        if (++times > TIMES) return;
+        taking = true;
+        try {
+          takeBack();
+        } finally {
+          taking = false;
+        }
+      }
+    };
+  }
+
+  // client/src/features/shared/page-hold.ts
+  var POINTER_EVENTS = ["pointerdown", "mousedown", "click"];
+  function createPageHold(help, sheetId, pressed) {
+    const sheet = document.createElement("div");
+    sheet.id = sheetId;
+    sheet.style.cssText = "position:fixed;top:0;right:0;bottom:0;left:0;z-index:999998";
+    if (pressed) sheet.addEventListener("click", () => {
+    });
+    const hiddenBackground = [];
+    let lastFocusInside = null;
+    const isInside = (target) => target instanceof Node && help.contains(target);
+    const focus = focusKeeper(() => {
+      if (!help.isConnected || isInside(document.activeElement)) return;
+      if (isInside(lastFocusInside)) lastFocusInside?.focus({ preventScroll: true });
+      if (!isInside(document.activeElement)) help.focus({ preventScroll: true });
+    });
+    const trackFocusInside = (e) => {
+      if (e.target instanceof HTMLElement) lastFocusInside = e.target;
+    };
+    const guardFocus = (e) => {
+      if (!isInside(e.target)) focus.take();
+    };
+    const guardBlur = (e) => {
+      if (!focus.taking && !isInside(e.relatedTarget)) queueMicrotask(focus.take);
+    };
+    const guardPointer = (e) => {
+      if (isInside(e.target) || !e.isTrusted && e.target !== sheet && e.target !== document.body) return;
+      e.preventDefault();
+      e.stopPropagation();
+      focus.take();
+      if (e.type === "click") pressed?.();
+    };
+    return {
+      hold() {
+        help.before(sheet);
+        help.addEventListener("focusin", trackFocusInside);
+        help.addEventListener("focusout", guardBlur);
+        document.addEventListener("focusin", guardFocus, true);
+        for (const type of POINTER_EVENTS) document.addEventListener(type, guardPointer, true);
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && isInside(active)) lastFocusInside = active;
+        else help.focus({ preventScroll: true });
+        for (const node of Array.from(document.body.children)) {
+          if (node === help || node === sheet || node.id === "je-messages" || node.hasAttribute("aria-hidden")) continue;
+          node.setAttribute("aria-hidden", "true");
+          hiddenBackground.push(node);
+        }
+      },
+      release() {
+        sheet.remove();
+        lastFocusInside = null;
+        for (const node of hiddenBackground.splice(0)) node.removeAttribute("aria-hidden");
+        help.removeEventListener("focusin", trackFocusInside);
+        help.removeEventListener("focusout", guardBlur);
+        document.removeEventListener("focusin", guardFocus, true);
+        for (const type of POINTER_EVENTS) document.removeEventListener(type, guardPointer, true);
+      }
+    };
   }
 
   // client/src/features/chrome/header-actions.ts
@@ -58,7 +188,7 @@
   }
   var isFocusable = (element) => element instanceof HTMLElement;
   var isButton = (element) => element instanceof HTMLButtonElement;
-  var isDisabled = (element) => isButton(element) && element.disabled;
+  var isDisabled = (element) => isButton(element) && (element.disabled || isIdle(element));
   function paginate(heights, gap, budget) {
     const pages = [[]];
     let used = 0;
@@ -75,58 +205,73 @@
     return pages;
   }
   var CSS = `
-                .je-header-actions-row, .je-header-actions-host { flex-wrap: nowrap !important; }
-                .je-header-actions-host { min-width: 0; }
-                .je-header-buttons-tray { display: flex; align-items: center; flex: 0 0 auto; position: relative; }
-                .je-header-buttons-tray > #randomItemButtonContainer,
-                .je-header-buttons-tray > #je-native-tabs-group { display: contents !important; }
-                .je-header-buttons-tray #je-native-tabs-separator { display: none !important; }
-                .je-header-buttons-tray .headerButton { flex-shrink: 0; }
-                #je-header-buttons-group .headerButton[hidden] { display: none !important; }
-                .je-header-actions-host > .je-header-overflowed,
-                .je-header-buttons-tray .je-header-overflowed,
-                .je-header-buttons-tray:not([data-ready]) .headerButton {
-                    position: absolute !important; visibility: hidden !important;
-                    pointer-events: none !important; inset-inline-start: 0; top: 0;
-                }
-                .je-launcher-tight .headerLeft .pageTitle { display: none !important; }
-                .je-header-launcher > .material-icons { font-size: 24px; width: 24px; height: 24px; }
-                .je-header-launcher[aria-expanded="true"] { background: rgba(128,128,128,.2); }
-                .je-launcher-panel {
-                    position: fixed !important; margin: 0 !important; padding: 12px !important;
-                    box-sizing: border-box; max-width: none !important; max-height: none !important;
-                    min-width: 0 !important; border: 1px solid rgba(128,128,128,.25); border-radius: 8px;
-                    background: var(--je-launcher-surface, var(--jf-palette-background-paper, #292929));
-                    color: var(--je-launcher-text, var(--jf-palette-text-primary, #fff));
-                    box-shadow: 0 8px 32px rgba(0,0,0,.45); transform: none !important;
-                    overflow: visible !important; opacity: 1 !important;
-                }
-                .je-launcher-panel:not([open]) { display: none !important; }
-                .je-launcher-panel[open] { display: block !important; }
-                .je-launcher-panel::backdrop { background: rgba(0,0,0,.35); }
-                .je-launcher-heading { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
-                .je-launcher-heading h2 { font-size: 1rem; font-weight: 500; margin: 0 4px; }
-                .je-launcher-close { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0; padding: 0; }
-                .je-launcher-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
-                .je-launcher-action.emby-button {
-                    display: flex; align-items: center; justify-content: flex-start;
-                    gap: 16px; min-height: 48px; min-width: 0; box-sizing: border-box; margin: 0; padding: 6px 12px;
-                    border: 0; border-radius: 4px; color: inherit; background: transparent;
-                    text-transform: none; font: inherit; cursor: pointer;
-                }
-                .je-launcher-action.emby-button:hover { background: rgba(128,128,128,.25); }
-                .je-launcher-action:disabled { opacity: .45; cursor: default; }
-                .je-launcher-panel button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
-                .layout-tv .je-launcher-panel button:focus { outline: 2px solid currentColor; outline-offset: -2px; }
-                .je-launcher-action[hidden], .je-launcher-pager[hidden] { display: none !important; }
-                .je-launcher-icon { display: inline-flex; align-items: center; justify-content: center; min-height: 24px; flex-shrink: 0; }
-                .je-launcher-icon .material-icons, .je-launcher-icon svg { font-size: 24px; width: 24px; height: 24px; }
-                .je-launcher-icon .je-as-sup { margin-inline-start: 4px; font-size: .7em; }
-                .je-launcher-label { font-size: .875rem; line-height: 1.2; text-align: start; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-                .je-launcher-pager { display: flex; align-items: center; justify-content: space-between; height: 36px; margin-top: 8px; }
-                .je-launcher-pager button { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 36px; padding: 0; }
-                .je-launcher-pager [role="status"] { font-size: .8rem; }
-            `;
+.je-header-actions-row, .je-header-actions-host { flex-wrap: nowrap !important; }
+.je-header-actions-host { min-width: 0; }
+.je-header-buttons-tray { display: flex; align-items: center; flex: 0 0 auto; position: relative; }
+.je-header-buttons-tray > #randomItemButtonContainer,
+.je-header-buttons-tray > #je-native-tabs-group { display: contents !important; }
+.je-header-buttons-tray #je-native-tabs-separator { display: none !important; }
+.je-header-buttons-tray .headerButton { flex-shrink: 0; }
+#je-header-buttons-group .headerButton[hidden] { display: none !important; }
+.je-header-actions-host > .je-header-overflowed,
+.je-header-buttons-tray .je-header-overflowed,
+.je-header-buttons-tray:not([data-ready]) .headerButton {
+position: absolute !important; visibility: hidden !important;
+pointer-events: none !important; inset-inline-start: 0; top: 0;
+}
+.je-launcher-tight .headerLeft .pageTitle { display: none !important; }
+.je-header-launcher > .material-icons { font-size: 24px; width: 24px; height: 24px; }
+.je-header-launcher[aria-expanded="true"] { background: rgba(128,128,128,.2); }
+.je-launcher-panel {
+position: fixed !important; margin: 0 !important; padding: 12px !important;
+box-sizing: border-box; max-width: none !important; max-height: none !important;
+min-width: 0 !important; border: 1px solid rgba(128,128,128,.25); border-radius: 8px;
+background: var(--je-launcher-surface, var(--jf-palette-background-paper, #292929));
+color: var(--je-launcher-text, var(--jf-palette-text-primary, #fff));
+box-shadow: 0 8px 32px rgba(0,0,0,.45); transform: none !important; z-index: 999999 !important;
+overflow: visible !important; opacity: 1 !important;
+}
+.je-launcher-panel:not([open]) { display: none !important; }
+.je-launcher-panel[open] { display: block !important; }
+#je-launcher-sheet { background: rgba(0,0,0,.35); }
+.je-launcher-heading { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
+.je-launcher-heading h2 { font-size: 1rem; font-weight: 500; margin: 0 4px; }
+.je-launcher-close { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0; padding: 0; }
+.je-launcher-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.je-launcher-action.emby-button {
+display: flex; align-items: center; justify-content: flex-start;
+gap: 16px; min-height: 48px; min-width: 0; box-sizing: border-box; margin: 0; padding: 6px 12px;
+border: 0; border-radius: 4px; color: inherit; background: transparent;
+text-transform: none; font: inherit; cursor: pointer;
+}
+.je-launcher-action.emby-button:hover { background: rgba(128,128,128,.25); }
+.je-launcher-action:disabled { opacity: .45; cursor: default; }
+.je-launcher-panel button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.layout-tv .je-launcher-panel button:focus { outline: 2px solid currentColor; outline-offset: -2px; }
+.je-launcher-action[hidden], .je-launcher-pager[hidden] { display: none !important; }
+.je-launcher-icon { display: inline-flex; align-items: center; justify-content: center; min-height: 24px; flex-shrink: 0; }
+.je-launcher-icon .material-icons, .je-launcher-icon svg { font-size: 24px; width: 24px; height: 24px; }
+.je-launcher-icon .je-as-sup { margin-inline-start: 4px; font-size: .7em; }
+.je-launcher-label { font-size: .875rem; line-height: 1.2; text-align: start; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.je-launcher-pager { display: flex; align-items: center; justify-content: space-between; height: 36px; margin-top: 8px; }
+.je-launcher-pager button { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 36px; padding: 0; }
+.je-launcher-pager [role="status"] { font-size: .8rem; }`;
+  var PHONE_BAR = ".MuiAppBar-root .MuiToolbar-root";
+  var PHONE_NAME = '> .MuiStack-root > a[href="#/"]:first-child';
+  var SHORT = "{ display: block; max-width: 38vw; }";
+  var USER_MENU = ":has(.MuiAvatar-root)";
+  var SIGNING_IN = `${PHONE_BAR}:has(> .MuiStack-root > a:first-child:last-child):not(${USER_MENU})`;
+  var PHONE_CSS = `
+@media (max-width: 899.95px) {
+${PHONE_BAR} > .MuiStack-root { min-width: 0; }
+${PHONE_BAR} ${PHONE_NAME} { min-width: 0; justify-content: flex-start; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+${PHONE_BAR} ${PHONE_NAME} > .MuiButton-startIcon { display: inline-flex; vertical-align: middle; }
+${PHONE_BAR}${USER_MENU} ${PHONE_NAME} ${SHORT}
+${PHONE_BAR} ${PHONE_NAME}:not(:last-child) ${SHORT}
+${PHONE_BAR} ${PHONE_NAME} ~ * { display: none !important; }
+${SIGNING_IN} { flex-wrap: nowrap; }
+${SIGNING_IN} > [data-je-header-fallback] { flex-shrink: 0; }
+}`;
   function createHeaderActions(JE2) {
     let tray = null;
     let header = null;
@@ -139,17 +284,25 @@
     let overflowNative = [];
     const mirrors = /* @__PURE__ */ new Map();
     const observed = /* @__PURE__ */ new Set();
-    let hiddenMoreWidth = null;
+    let moreWidth = 0;
+    let firstWidth = NaN;
     function remeasure() {
-      hiddenMoreWidth = null;
+      firstWidth = NaN;
       schedule();
     }
-    const resizeObserver = new ResizeObserver(remeasure);
+    const resizeObserver = new ResizeObserver(schedule);
     const sourceObserver = new MutationObserver((records) => {
       if (records.some((record) => record.target !== ui?.launcher)) schedule();
     });
     function schedule() {
-      if (!frame) frame = requestAnimationFrame(update);
+      if (frame) return;
+      const starting = JE2.loader?.starting?.();
+      frame = -1;
+      const layOut = () => {
+        frame = requestAnimationFrame(update);
+      };
+      if (starting) void starting.then(layOut, layOut);
+      else layOut();
     }
     function onBodyMutation(records) {
       const currentRow = row;
@@ -205,8 +358,14 @@
       setAttr(view.next, "aria-label", label("header_next_page", "Next page"));
     }
     function closeLauncher() {
-      ui?.launcher.setAttribute("aria-expanded", "false");
-      if (ui?.panel.open) ui.panel.close();
+      if (!ui?.panel.open) return;
+      const { launcher, panel } = ui, focused = panel.contains(document.activeElement);
+      ui.release();
+      panel.close();
+      if (focused) {
+        pressOnce();
+        launcher.focus({ preventScroll: true });
+      }
     }
     function changePage(view, delta) {
       pageIndex += delta;
@@ -274,6 +433,8 @@
       panel.id = "je-header-launcher-panel";
       panel.className = "dialog je-launcher-panel";
       panel.setAttribute("aria-labelledby", "je-launcher-title");
+      panel.setAttribute("aria-modal", "true");
+      panel.tabIndex = -1;
       panel.innerHTML = `
             <div class="je-launcher-heading">
                 <h2 id="je-launcher-title"></h2>
@@ -291,9 +452,17 @@
         return element;
       };
       const html = (element) => element instanceof HTMLElement;
+      const page = createPageHold(panel, "je-launcher-sheet", closeLauncher);
+      let back;
       const view = {
         launcher,
         panel,
+        release() {
+          launcher.setAttribute("aria-expanded", "false");
+          page.release();
+          back?.destroy();
+          back = void 0;
+        },
         grid: pick(".je-launcher-grid", html),
         pager: pick(".je-launcher-pager", html),
         heading: pick("h2", html),
@@ -308,11 +477,24 @@
       view.close.addEventListener("click", closeLauncher);
       view.previous.addEventListener("click", () => changePage(view, -1));
       view.next.addEventListener("click", () => changePage(view, 1));
-      panel.addEventListener("close", () => launcher.setAttribute("aria-expanded", "false"));
-      panel.addEventListener("click", (event) => {
-        if (event.target !== panel) return;
-        const rect = panel.getBoundingClientRect();
-        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) closeLauncher();
+      panel.addEventListener("close", () => {
+        if (!panel.open) view.release();
+      });
+      panel.addEventListener("keydown", (event) => {
+        if (isTvBackKey(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeLauncher();
+          JE2.core?.ui?.swallowTvBack?.();
+        } else if (isQuestionMark(event.key)) {
+          closeLauncher();
+        } else if (event.key === "Tab") {
+          const stops = [...panel.querySelectorAll("button")].filter((button) => !button.disabled && rendered(button));
+          if (event.shiftKey) stops.reverse();
+          if (document.activeElement !== stops[stops.length - 1]) return;
+          event.preventDefault();
+          stops[0]?.focus();
+        }
       });
       view.grid.addEventListener("keydown", (event) => {
         const buttons = [...view.grid.children].filter((button) => isButton(button) && !button.hidden && !button.disabled);
@@ -343,7 +525,12 @@
           panel.style.setProperty("--je-launcher-surface", theme.backgroundColor);
           panel.style.setProperty("--je-launcher-text", theme.color);
         }
-        panel.showModal();
+        panel.show();
+        page.hold();
+        if (window.CloseWatcher) {
+          back = new window.CloseWatcher();
+          back.onclose = closeLauncher;
+        }
         launcher.setAttribute("aria-expanded", "true");
         layoutPanel();
       });
@@ -364,6 +551,7 @@
           closeLauncher();
           source.click();
         });
+        for (const type of ["pointerenter", "pointerdown", "focus"]) created.addEventListener(type, () => source.dispatchEvent(new Event(type)));
         mirrors.set(source, created);
         button = created;
       }
@@ -390,7 +578,7 @@
       current.classList.add("je-header-actions-host");
       row?.classList.add("je-header-actions-row");
       current.prepend(currentTray);
-      hiddenMoreWidth = null;
+      firstWidth = NaN;
       document.querySelectorAll("[data-je-header-fallback]").forEach((stale) => {
         if (stale !== current && !stale.children.length) stale.remove();
       });
@@ -399,7 +587,7 @@
     function borrowableNative(source, previousNative) {
       if (!(source instanceof HTMLElement) || !source.matches("a[href]:not([aria-haspopup]):not([aria-controls])")) return false;
       const href = (source.getAttribute("href") ?? "").trim();
-      return !!href && href !== "#" && !/^javascript:/i.test(href) && !source.hidden && rendered(source) && getComputedStyle(source).display !== "none" && (inFlow(source) || previousNative.includes(source)) && (source.getAttribute("aria-hidden") !== "true" || previousNative.includes(source));
+      return !!href && href !== "#" && !!parseHttpUrl(href, window.location.href) && !source.hidden && rendered(source) && getComputedStyle(source).display !== "none" && (inFlow(source) || previousNative.includes(source)) && (source.getAttribute("aria-hidden") !== "true" || previousNative.includes(source));
     }
     function update() {
       frame = 0;
@@ -429,24 +617,23 @@
       const nativeGap = number(getComputedStyle(currentHeader).columnGap);
       const chrome = sum(trayCSS, [...sides("margin", ["left", "right"]), ...sides("padding", ["left", "right"]), ...sides("border", ["left", "right"], "-width")]);
       if (currentRow.classList.contains("je-launcher-tight")) currentRow.classList.remove("je-launcher-tight");
-      let available = Math.max(0, availableWidth(currentRow, currentHeader) - chrome);
-      let fullWidth = visibleSources.reduce((width, source) => width + outerWidth(source), 0) + gap * Math.max(0, visibleSources.length - 1);
-      let moreWidth;
-      if (hiddenMoreWidth !== null && launcher.style.display === "none" && (!visibleSources.length || fullWidth <= available && available >= hiddenMoreWidth * 2)) {
-        moreWidth = hiddenMoreWidth;
-      } else {
+      const room = (excluded) => Math.max(0, availableWidth(currentRow, currentHeader, excluded) - chrome);
+      let available = room();
+      const widths = visibleSources.map(outerWidth);
+      let fullWidth = widths.reduce((width, one) => width + one, gap * Math.max(0, widths.length - 1));
+      if (widths[0] !== firstWidth || launcher.style.display !== "none" || widths.length && (fullWidth > available || available < moreWidth * 2)) {
         launcher.style.setProperty("display", "inline-flex", "important");
         moreWidth = outerWidth(launcher);
-        hiddenMoreWidth = moreWidth;
+        firstWidth = widths[0];
       }
       if (visibleSources.length && fullWidth > available && available < moreWidth) {
         currentRow.classList.add("je-launcher-tight");
-        available = Math.max(0, availableWidth(currentRow, currentHeader) - chrome);
+        available = room();
       }
       overflowNative = available < moreWidth && visibleSources.length && currentHeader.matches(".MuiBox-root") ? [...currentHeader.children].filter((source) => borrowableNative(source, previousNative)) : [];
       if (overflowNative.length) {
-        available = Math.max(0, availableWidth(currentRow, currentHeader, overflowNative) - chrome);
-        fullWidth += overflowNative.reduce((width, source) => width + outerWidth(source), 0) + nativeGap * overflowNative.length;
+        available = room(overflowNative);
+        fullWidth += overflowNative.reduce((width, source) => width + outerWidth(source) + nativeGap, 0);
         visibleSources.unshift(...overflowNative);
         sources.push(...overflowNative);
       }
@@ -547,23 +734,23 @@
       }
       if (!started) {
         started = true;
-        JE2.helpers.addCSS("je-header-actions-css", CSS);
-        JE2.helpers.onBodyMutation("je-header-actions", onBodyMutation);
+        JE2.helpers.onBodyMutation("je-header-actions", onBodyMutation, { outsideCards: true });
         sourceObserver.observe(currentTray, {
           subtree: true,
           childList: true,
           attributes: true,
-          attributeFilter: ["title", "aria-label", "data-header-label", "disabled", "hidden", "style"]
+          attributeFilter: ["title", "aria-label", "data-header-label", "disabled", "aria-disabled", "hidden", "style"]
         });
         window.addEventListener("resize", remeasure);
         window.visualViewport?.addEventListener("resize", remeasure);
         window.visualViewport?.addEventListener("scroll", layoutPanel);
-        window.addEventListener("hashchange", closeLauncher);
+        JE2.core?.navigation?.onNavigate(closeLauncher);
         document.fonts?.addEventListener("loadingdone", remeasure);
       }
       attachTray(currentTray, current);
       return currentTray;
     }
+    const find = (id) => [...tray?.querySelectorAll("[id]") ?? []].find((element) => element.id === id) ?? null;
     function resetForIdentity() {
       closeLauncher();
       for (const source of overflowNative) {
@@ -578,19 +765,21 @@
       header?.classList.remove("je-header-actions-host");
       row?.classList.remove("je-header-actions-row", "je-launcher-tight");
       header = row = null;
-      hiddenMoreWidth = null;
+      firstWidth = NaN;
       compactMode = false;
       resizeObserver.disconnect();
       observed.clear();
     }
-    return { getTray, resetForIdentity };
+    JE2.live?.feature({ name: "header-actions", words: true, apply: remeasure });
+    JE2.helpers.addCSS("je-header-actions-css", CSS + PHONE_CSS);
+    return { getTray, find, resetForIdentity };
   }
 
   // client/src/features/chrome/header-actions-entry.ts
   var JE = chromeBridge();
   var actions = createHeaderActions(JE);
   JE.session.onUserChange("header-actions", actions.resetForIdentity);
-  chromeContext(JE, ["headerActions"]).own.headerActions = { getTray: actions.getTray };
+  chromeContext(JE, ["headerActions"]).own.headerActions = { getTray: actions.getTray, find: actions.find };
 })();
 })();
 //# sourceMappingURL=header-actions.js.map

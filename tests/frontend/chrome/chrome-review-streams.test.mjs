@@ -1,7 +1,7 @@
 // Active Streams header widget: visibility, admin-only broadcast and identity ownership.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness, deferred, plain } from '../helpers/harness.mjs';
+import { createHarness, deferred, englishT, plain } from '../helpers/harness.mjs';
 import { chromeJs, fakeSession, isBaseline, settle } from './helpers.mjs';
 
 const playing = (extra = {}) => ({ UserId: 'u2', UserName: '<b>Viewer</b>', Client: 'Web', DeviceName: 'Chrome', UserHasPrimaryImage: true,
@@ -17,7 +17,7 @@ function streams(t, { admin = true, allUsers = false, api, prefetched } = {}) {
   const session = fakeSession(() => user);
   const h = createHarness({ html: '<div class="headerRight" id="tray"><button id="native">x</button></div>',
     apiClient: { getCurrentUserId: () => user, getImageUrl: (id, o) => `http://jellyfin.test/Items/${id}/Images/${o.type}?tag=${o.tag}` },
-    JE: { pluginConfig: { ActiveStreamsEnabled: true, ActiveStreamsAllUsers: allUsers }, session, t: key => key === 'active_streams_count' ? '{count} stream|{count} streams' : '',
+    JE: { pluginConfig: { ActiveStreamsEnabled: true, ActiveStreamsAllUsers: allUsers }, session, t: englishT,
       takePrefetched: (name, age) => { calls.push(['prefetched', name, age]); return prefetched; },
       helpers: { isAdmin: () => isAdmin, getHeaderButtonTray: () => h.document.getElementById('tray'), getHeaderBottom: () => 60, onBodyMutation: () => ({ unsubscribe() {} }) },
       core: { api: { plugin: async (path, options) => { calls.push([path, options]); return api ? api(path, options) : []; } },
@@ -47,7 +47,7 @@ test('CHR-R1-002 same-id client/token replacement refuses the old broadcast form
 test('CHR-R1-003 failed panel read is unavailable without a successful timestamp', async t => {
  const h=streams(t,{api:async()=>{throw new Error('offline')}});
  h.JE.activeStreams.initialize(); await settle(); h.open(); await settle();
- assert.equal(h.$('#je-active-streams').title,'Failed to fetch sessions');
+ assert.equal(h.$('#je-active-streams').title,'Sessions unavailable');
  assert.equal(h.$('.je-as-panel-empty'),null); assert.ok(h.$('.je-as-panel-error'));
  assert.equal(h.$('.je-as-panel-footer').textContent,'');
 });

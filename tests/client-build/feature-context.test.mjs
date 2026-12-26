@@ -1,12 +1,14 @@
 // canopy K1, checked on the committed outputs:
 // - the featureContext implementation ships once in the served bundle, from core/ui-kit.js, and every feature script
 //   that delegates to it is listed after core/ui-kit.js in js/component-scripts.json (bundle and per-file loader);
-// - every component script has a minified twin under min/ (the only files the bundle serves), and only those.
+// - every component script has a minified twin under min/ (the only files the bundle serves), so has every start script
+//   (served in its place), and nothing else.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
-import { minDirectory, repositoryRoot } from '../../scripts/client-build.mjs';
+import { Script } from 'node:vm';
+import { minDirectory, repositoryRoot, startScripts } from '../../scripts/client-build.mjs';
 
 const plugin = join(repositoryRoot, 'Jellyfin.Plugin.JellyfinEnhanced');
 const componentScripts = JSON.parse(readFileSync(join(plugin, 'js/component-scripts.json'), 'utf8'))
@@ -45,8 +47,8 @@ test('every component script that delegates to the shared featureContext loads a
   for (const path of PRE_LOGIN) assert.equal(read(`js/${path}`).includes(DELEGATE), false, `${path} runs before the bundle`);
 });
 
-test('min/ holds exactly one minified twin and map per component script, mapping the readable sources', () => {
-  const expected = componentScripts.flatMap(path => [`${minDirectory}/js/${path}`, `${minDirectory}/js/${path}.map`]).sort();
+test('min/ holds exactly one minified twin and map per component script and start script, mapping the readable sources', () => {
+  const expected = [...componentScripts.map(path => `js/${path}`), ...startScripts].flatMap(path => [`${minDirectory}/${path}`, `${minDirectory}/${path}.map`]).sort();
   assert.deepEqual(walk(join(plugin, minDirectory)).sort(), expected);
   for (const path of componentScripts) {
     const twin = read(`${minDirectory}/js/${path}`);
@@ -57,5 +59,18 @@ test('min/ holds exactly one minified twin and map per component script, mapping
     const readable = JSON.parse(read(`js/${path}.map`));
     for (const source of map.sources) assert.ok(readable.sources.includes(source), `${path}: ${source} is not in the readable map`);
   }
-  assert.equal(existsSync(join(plugin, minDirectory, 'js/plugin.js')), false, 'only component scripts get a twin');
+});
+
+// What a page loads by its own address before the bundle stands in front of Jellyfin's first view: a phone reads all of it first.
+test('the twins of the start scripts are half the text, ASCII, and name their own complete map', () => {
+  for (const path of startScripts) {
+    const twin = read(`${minDirectory}/${path}`);
+    assert.ok(twin.length < read(path).length * 0.65, `${path}: ${twin.length} of ${read(path).length}`);
+    assert.doesNotThrow(() => new Script(twin), `${path}: the browser cannot read it`);
+    assert.doesNotMatch(twin, /[^\x00-\x7f]/, `${path}: one such character doubles what the browser keeps of the script`);
+    const address = path === 'js/plugin.js' ? 'http://x/JellyfinEnhanced/script' : `http://x/JellyfinEnhanced/${path}`;
+    assert.equal(new URL(/sourceMappingURL=(.*)\n$/.exec(twin)?.[1] ?? '', address).pathname, `/JellyfinEnhanced/${path}.map`);
+    const map = JSON.parse(read(`${minDirectory}/${path}.map`));
+    assert.equal(map.sources.length, map.sourcesContent.length, path);
+  }
 });

@@ -1,0 +1,32 @@
+{
+  "todoAtMost": 0,
+  "config": {
+    "atUse": {
+      "the server reads it for each request it sends or answers": [
+        "ArrBridgeMetadataWaitMinutes",
+        "ArrBridgeStableSeconds"
+      ],
+      "arr-progress follows what the server works out from it for pages (ArrProgressActive, ArrArrivalActive); the server reads it for each answer": [
+        "ArrArrivalEnabled",
+        "ArrStatusArtworkProgressEnabled"
+      ],
+      "the server runs the tag sync once after a save that changes it (IRunsAfterSave); no page reads it": [
+        "ArrTagsClearOldTags",
+        "ArrTagsSyncEnabled",
+        "ArrTagsSyncFilter",
+        "AudioLanguageTagPrefix"
+      ],
+      "the save drops what the server kept from the services; Requests, the calendar and the badge of the tab ask again (`answers`), an open Manage window notices it at its next question": [
+        "RadarrApiKey",
+        "RadarrInstances",
+        "RadarrUrl",
+        "RadarrUrlMappings",
+        "SonarrApiKey",
+        "SonarrInstances",
+        "SonarrUrl",
+        "SonarrUrlMappings"
+      ]
+    },
+    "todo": []
+  }
+}

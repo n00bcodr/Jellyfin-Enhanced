@@ -1,31 +1,45 @@
 import { captureIdentity, isSameIdentity, type BodyMutationCallback, type ChromeLifecycle, type ChromeSession, type IdentityClient, type IdentitySnapshot, type Unsubscribe } from './host';
+import type { Live } from '../../core/live';
+import { pressOnce } from '../../core/ui/held-key';
 import { ACTIVE_STREAMS_CSS } from './active-streams-styles';
 import { createCustomElement } from '../shared/dom';
+import { dateLocale } from '../shared/date-locale';
+import { headerButton, type HeaderButtons } from '../shared/header-button';
+import { isIdle, setIdle } from '../shared/idle-control';
+import { drawRows, setText, type DrawnRows, type KeyedRow } from '../shared/keyed-rows';
+import { focusWindow } from '../shared/modal-focus';
+import { DIALOGS } from '../../core/ui/keep-place';
+import { countTitle, counterState, sessionBadges, ticksToTime, type Translate } from './active-streams-text';
+import { isTyping } from './typing';
 
 /** Live Active Streams counter and sessions panel in the Jellyfin header (and the player OSD bar). */
-export interface ActiveStreamsBridge {
+export interface ActiveStreamsBridge extends HeaderButtons {
     pluginConfig?: { ActiveStreamsEnabled?: unknown; ActiveStreamsAllUsers?: unknown };
+    /** The server's answer for this user (bootstrap ActiveStreamsAllowed), which a trusted user gets. */
+    activeStreamsAllowed?: boolean;
     helpers?: {
         isAdmin?(): boolean;
-        onBodyMutation?(id: string, callback: BodyMutationCallback): Unsubscribe;
+        onBodyMutation?(id: string, callback: BodyMutationCallback, options?: { outsideCards?: boolean }): Unsubscribe;
         getHeaderButtonTray?(): HTMLElement | null;
         getHeaderBottom?(): number;
     };
     themer?: { getThemeVariables?(): { primaryAccent?: string } | null | undefined };
-    t?: (key: string) => string;
+    t?: (key: string, params?: Record<string, string | number>) => string;
     takePrefetched?: (name: string, maxAgeMs: number) => unknown;
     isVideoPage?: () => boolean;
     session?: ChromeSession;
+    live?: Live;
     core: {
-        api: { plugin(path: string, options?: { method?: string; body?: unknown; skipRetry?: boolean }): Promise<unknown> };
+        api: { plugin(path: string, options?: { method?: string; body?: unknown; skipRetry?: boolean; givesWay?: boolean; skipCache?: boolean }): Promise<unknown> };
         lifecycle: { register(name: string): ChromeLifecycle };
         navigation: { onNavigate(callback: () => void): () => void };
+        ui?: { isTvBackKey?(event: KeyboardEvent): boolean; swallowTvBack?(): void; isTvLayout?(): boolean };
     };
     activeStreams?: { initialize(): void; destroy(): void };
 }
 export interface ActiveStreamsClient extends IdentityClient {
     getImageUrl(id: string, options: { type: string; tag: string; height: number; quality: number }): string;
-    getUrl(path: string): string;
+    getUrl(path: string, query?: Record<string, string>): string;
 }
 interface StreamsWindow extends Window { Emby?: { Page?: { showItem?(id: string): void } } }
 
@@ -49,6 +63,17 @@ export interface BroadcastResult { sent: number; skipped: number; errors: string
 const LOG = '🪼 Jellyfin Enhanced:';
 // The page-load bootstrap's copy is used for the first count only when at most this old.
 const PREFETCHED_SESSIONS_MAX_AGE_MS = 5000;
+/** A change of page does not ask again what was answered this short a time ago. */
+const COUNT_FRESH_MS = 15_000;
+/** The same for whoever goes to the button and presses it. */
+const PRESS_FRESH_MS = 2000;
+/** Dialogs, menus and JE windows over the panel that take Escape before it does (DIALOGS plus Jellyfin 12's MUI menus). */
+const OVER_PANEL = `${DIALOGS}, .MuiModal-root`;
+const hasDialogOver = (panel: HTMLElement): boolean => [...document.querySelectorAll(OVER_PANEL)].some(el => {
+    if (el === panel || el.id === 'pause-screen-overlay' || el.closest('.hide,[hidden],[aria-hidden="true"],.MuiModal-hidden,dialog:not([open])')) return false;
+    const { display, visibility } = getComputedStyle(el);
+    return display !== 'none' && visibility !== 'hidden';
+});
 
 type Json = Record<string, unknown>;
 const isRecord = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -64,7 +89,7 @@ function sub<T extends object>(value: unknown, decode: (record: Json) => T): T |
 }
 
 /** Decode one session; fields of the wrong type are dropped rather than rendered. */
-export function decodeSession(value: unknown): StreamSession | null {
+function decodeSession(value: unknown): StreamSession | null {
     if (!isRecord(value)) return null;
     return compact<StreamSession>({
         UserId: str(value.UserId), UserName: str(value.UserName), UserHasPrimaryImage: bool(value.UserHasPrimaryImage),
@@ -90,83 +115,16 @@ export function decodeSession(value: unknown): StreamSession | null {
     });
 }
 /** A non-array body is a failed read, not "no streams". */
-export function decodeSessions(value: unknown): StreamSession[] | null {
+function decodeSessions(value: unknown): StreamSession[] | null {
     if (!Array.isArray(value)) return null;
     return value.map(decodeSession).filter((session): session is StreamSession => session !== null);
 }
-export function decodeBroadcast(value: unknown): BroadcastResult {
+function decodeBroadcast(value: unknown): BroadcastResult {
     if (!isRecord(value)) throw new Error('Invalid broadcast response');
     const sent = num(value.sent), skipped = num(value.skipped);
     if (sent === undefined || skipped === undefined) throw new Error('Invalid broadcast response');
     const errors = Array.isArray(value.errors) ? value.errors.map(String) : [];
     return { sent, skipped, errors };
-}
-
-export function ticksToTime(ticks: number | undefined): string {
-    if (!ticks) return '0:00';
-    const total = Math.floor(ticks / 10000000);
-    const h = Math.floor(total / 3600);
-    const m = Math.floor((total % 3600) / 60);
-    const s = total % 60;
-    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-    return `${m}:${String(s).padStart(2, '0')}`;
-}
-const bitrate = (bits: number): string => {
-    const kbps = Math.round(bits / 1000);
-    return kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbps` : `${kbps} kbps`;
-};
-/** Badge labels and classes for a session, in display order. */
-export function sessionBadges(session: StreamSession, t: (key: string, fallback: string) => string = (_key, fallback) => fallback): Array<{ label: string; cls: string }> {
-    const badges: Array<{ label: string; cls: string }> = [];
-    const ts = session.TranscodingInfo;
-    const ps = session.PlayState || {};
-    if (ts && ts.IsVideoDirect === false) {
-        badges.push({ label: 'Transcoding', cls: 'je-as-badge-transcode' });
-        if (ts.VideoCodec) badges.push({ label: ts.VideoCodec.toUpperCase(), cls: 'je-as-badge-neutral' });
-        if (ts.AudioCodec) badges.push({ label: ts.AudioCodec.toUpperCase(), cls: 'je-as-badge-neutral' });
-        if (ts.Bitrate) badges.push({ label: bitrate(ts.Bitrate), cls: 'je-as-badge-neutral' });
-        if (ts.Width && ts.Height) badges.push({ label: `${ts.Width}×${ts.Height}`, cls: 'je-as-badge-neutral' });
-        if (ts.Framerate) badges.push({ label: `${Math.round(ts.Framerate)}fps`, cls: 'je-as-badge-neutral' });
-    } else {
-        // A direct stream (container remuxed, video copied) is not direct play (upstream 51064707).
-        if (ps.PlayMethod === 'DirectStream') badges.push({ label: t('activity_direct_stream', 'Direct Stream'), cls: 'je-as-badge-stream' });
-        else badges.push({ label: 'Direct Play', cls: 'je-as-badge-direct' });
-        const stream = session.NowPlayingItem?.MediaStreams?.find(s => s.Type === 'Video');
-        if (stream?.Codec) badges.push({ label: stream.Codec.toUpperCase(), cls: 'je-as-badge-neutral' });
-        if (stream?.BitRate) badges.push({ label: bitrate(stream.BitRate), cls: 'je-as-badge-neutral' });
-    }
-    if (ps.PlayMethod === 'Transcode' && ts?.TranscodeReasons?.length) {
-        const streams = session.NowPlayingItem?.MediaStreams || [];
-        for (const raw of ts.TranscodeReasons) {
-            badges.push({ label: raw.replace(/([A-Z])/g, ' $1').trim(), cls: 'je-as-badge-reason' });
-            // A codec conversion arrow for codec-related reasons.
-            const pair = raw === 'AudioCodecNotSupported' ? [streams.find(s => s.Type === 'Audio')?.Codec, ts.AudioCodec]
-                : raw === 'VideoCodecNotSupported' ? [streams.find(s => s.Type === 'Video')?.Codec, ts.VideoCodec] : null;
-            const [source, target] = pair ?? [];
-            if (source && target && source.toLowerCase() !== target.toLowerCase()) {
-                badges.push({ label: `${source.toUpperCase()} → ${target.toUpperCase()}`, cls: 'je-as-badge-reason' });
-            }
-        }
-    }
-    return badges;
-}
-/** Header counter state for a successful read. */
-export function counterState(sessions: StreamSession[]): { icon: string; sup: string; active: boolean; title: string } {
-    const playing = sessions.filter(s => s.NowPlayingItem && !s.PlayState?.IsPaused);
-    const paused = sessions.filter(s => s.NowPlayingItem && s.PlayState?.IsPaused);
-    const total = playing.length + paused.length;
-    if (total === 0) return { icon: 'play_circle', sup: '', active: false, title: 'No active streams' };
-    if (playing.length === 0) return { icon: 'pause_circle', sup: `${total}`, active: true, title: `${total} stream${total > 1 ? 's' : ''} paused` };
-    if (total === 1) return { icon: 'person', sup: '1', active: true, title: '1 active stream' };
-    const pausedNote = paused.length ? `, ${paused.length} paused` : '';
-    return { icon: 'group', sup: `${total}`, active: true, title: `${playing.length} playing${pausedNote}` };
-}
-/** The pluralised panel title from the `{count} Active Stream|{count} Active Streams` template. */
-export function countTitle(template: string, count: number): string {
-    const parts = template.split('|');
-    const singular = parts[0] || '{count} Active Stream';
-    const plural = parts[1] || parts[0] || '{count} Active Streams';
-    return (count === 1 ? singular : plural).replace('{count}', String(count));
 }
 
 export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => ActiveStreamsClient | undefined) {
@@ -175,8 +133,16 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
     let observer: Unsubscribe | null = null;
     let lifecycle: ChromeLifecycle | null = null;
     let outsideClickListener: ((event: MouseEvent) => void) | null = null;
+    let escapeListener: ((event: KeyboardEvent) => void) | null = null;
     let lastUpdated: Date | null = null;
-    let headerPanelTop = '';
+    /** What the last read said, for this account only: the panel shows it as it opens, while it is asked again. */
+    let last: { readonly sessions: StreamSession[] | null } | null = null;
+    let reading: Promise<void> | null = null;
+    /** Counts what may change the server's answers: one that was asked for before is not shown. */
+    let answers = 0;
+    /** The button the last count is drawn on: the player has one of its own. */
+    let drawnOn: HTMLElement | null = null;
+    let cards: DrawnRows = new Map();
     let broadcastFormOpen = false;
     let broadcastCollapseTimer: number | null = null;
     /** Bumped by destroy(): in-flight reads and retries of a torn-down instance must not touch the next one's DOM. */
@@ -185,11 +151,11 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
     let owner: IdentitySnapshot | null = null;
     let ownerIsAdmin = false;
 
-    const t = (key: string, fallback: string): string => JE.t?.(key) || fallback;
+    const t: Translate = (key, params) => JE.t?.(key, params) ?? key;
     const currentIdentity = (): IdentitySnapshot => captureIdentity(JE.session, readClient());
     const isAdmin = (): boolean => JE.helpers?.isAdmin?.() === true;
-    /** Admins always see it; non-admins only with ActiveStreamsAllUsers. */
-    const isVisible = (): boolean => isAdmin() || JE.pluginConfig?.ActiveStreamsAllUsers === true;
+    /** Admins always see it; non-admins with ActiveStreamsAllUsers, or when the server said they may. */
+    const isVisible = (): boolean => isAdmin() || JE.pluginConfig?.ActiveStreamsAllUsers === true || JE.activeStreamsAllowed === true;
     /** The instance still belongs to the signed-in account. */
     const ownerCurrent = (): boolean => owner !== null && isSameIdentity(owner, currentIdentity());
 
@@ -197,6 +163,11 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         try { return JE.themer?.getThemeVariables?.()?.primaryAccent || '#00a4dc'; }
         catch { return '#00a4dc'; }
     }
+    /**
+     * Only for what is on screen in the accent colour: the count of running streams and the open panel. Reading the
+     * theme, like measuring the header, makes the browser style and lay out the whole page there and then; done while
+     * JE starts and on every navigation, that cost a phone a tenth of a second or more for a panel nobody had opened.
+     */
     const applyThemeVars = (): void => { document.documentElement.style.setProperty('--je-as-accent', accentColor()); };
 
     function injectStyles(): void {
@@ -216,7 +187,7 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
             const prefetched = decodeSessions(JE.takePrefetched?.('ActiveStreamSessions', PREFETCHED_SESSIONS_MAX_AGE_MS));
             if (prefetched) return prefetched;
         }
-        try { return decodeSessions(await JE.core.api.plugin('/active-streams/sessions')); }
+        try { return decodeSessions(await JE.core.api.plugin('/active-streams/sessions', { givesWay: !panelOpen, skipCache: true })); }
         catch { return null; }
     }
 
@@ -228,6 +199,7 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
     }
     function materialIcon(name: string, size?: string): HTMLSpanElement {
         const icon = el('span', 'material-icons', name);
+        icon.setAttribute('aria-hidden', 'true');
         if (size) icon.style.fontSize = size;
         return icon;
     }
@@ -243,14 +215,10 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
 
     function buildSessionCard(session: StreamSession, item: NonNullable<StreamSession['NowPlayingItem']>): HTMLElement {
         const client = readClient();
-        const ps = session.PlayState || {};
-        const title = item.SeriesName || item.Name || 'Unknown';
+        const title = item.SeriesName || item.Name || t('requests_unknown');
         const subtitle = item.SeriesName
             ? `S${String(item.ParentIndexNumber || 0).padStart(2, '0')}E${String(item.IndexNumber || 0).padStart(2, '0')} · ${item.Name}`
             : (item.ProductionYear ? String(item.ProductionYear) : '');
-        const pos = ps.PositionTicks || 0;
-        const dur = item.RunTimeTicks || 0;
-        const pct = dur ? Math.min(100, (pos / dur) * 100).toFixed(1) : 0;
         const card = el('div', 'je-as-card je-as-card-with-poster');
         const placeholder = (): HTMLElement => el('div', 'je-as-poster-placeholder');
         // Episodes prefer the series poster over the episode thumbnail.
@@ -282,36 +250,25 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         }
         info.appendChild(titleEl);
         if (subtitle) info.appendChild(el('div', 'je-as-card-subtitle', subtitle));
-        const state = el('span', `je-as-state ${ps.IsPaused ? 'je-as-state-paused' : 'je-as-state-playing'}`,
-            ps.IsPaused ? t('downloads_status_paused', 'Paused') : t('toast_playing', 'Playing'));
         top.appendChild(info);
-        top.appendChild(state);
+        top.appendChild(el('span', 'je-as-state'));
         main.appendChild(top);
-        const ts = session.TranscodingInfo;
-        if (dur) {
+        if (item.RunTimeTicks) {
             const progressRow = el('div', 'je-as-progress-row');
             const bar = el('div', 'je-as-progress-bar');
             // Transcoding buffer: amber layer behind the playback position.
-            if (ts && ts.CompletionPercentage != null) {
-                const transcodeFill = el('div', 'je-as-transcode-fill');
-                transcodeFill.style.width = `${Math.min(100, ts.CompletionPercentage).toFixed(1)}%`;
-                bar.appendChild(transcodeFill);
-            }
-            const fill = el('div', 'je-as-progress-fill');
-            fill.style.width = `${pct}%`;
-            bar.appendChild(fill);
+            bar.appendChild(el('div', 'je-as-transcode-fill'));
+            bar.appendChild(el('div', 'je-as-progress-fill'));
             progressRow.appendChild(bar);
-            progressRow.appendChild(el('span', 'je-as-progress-time', `${ticksToTime(pos)} / ${ticksToTime(dur)}`));
+            progressRow.appendChild(el('span', 'je-as-progress-time'));
             main.appendChild(progressRow);
         }
-        const badgesRow = el('div', 'je-as-badges');
-        for (const badge of sessionBadges(session, t)) badgesRow.appendChild(el('span', `je-as-badge ${badge.cls}`, badge.label));
-        main.appendChild(badgesRow);
+        main.appendChild(el('div', 'je-as-badges'));
         const userRow = el('div', 'je-as-user');
         if (session.UserId && session.UserHasPrimaryImage && client) {
             const img = el('img', 'je-as-avatar');
             img.alt = '';
-            img.src = client.getUrl(`Users/${session.UserId}/Images/Primary`) + '?height=20&quality=80';
+            img.src = client.getUrl('UserImage', { userId: session.UserId });
             const fallback = materialIcon('person');
             fallback.style.display = 'none';
             img.addEventListener('error', () => { img.style.display = 'none'; fallback.style.display = 'inline'; });
@@ -330,7 +287,26 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
             main.appendChild(ipRow);
         }
         card.appendChild(main);
+        showState(card, session);
         return card;
+    }
+
+    /** What changes while something plays. The rest of its card, the pictures too, stays as it is. */
+    function showState(card: HTMLElement, session: StreamSession): void {
+        const { IsPaused: paused, PositionTicks: pos = 0 } = session.PlayState || {}, dur = session.NowPlayingItem?.RunTimeTicks || 0;
+        const state = card.querySelector('.je-as-state');
+        state?.classList.toggle('je-as-state-paused', !!paused);
+        state?.classList.toggle('je-as-state-playing', !paused);
+        setText(state, paused ? t('downloads_status_paused') : t('toast_playing'));
+        const width = (selector: string, percent: number): void => {
+            const fill = card.querySelector<HTMLElement>(selector);
+            if (fill) fill.style.width = `${Math.min(100, percent).toFixed(1)}%`;
+        };
+        width('.je-as-transcode-fill', session.TranscodingInfo?.CompletionPercentage ?? 0);
+        width('.je-as-progress-fill', dur ? (pos / dur) * 100 : 0);
+        setText(card.querySelector('.je-as-progress-time'), `${ticksToTime(pos)} / ${ticksToTime(dur)}`);
+        const badges = sessionBadges(session, t).map(badge => el('span', `je-as-badge ${badge.cls}`, badge.label)), row = card.querySelector('.je-as-badges');
+        if (row && (row.childElementCount !== badges.length || badges.some((badge, index) => !badge.isEqualNode(row.children[index] ?? null)))) row.replaceChildren(...badges);
     }
 
     function renderPanel(sessions: StreamSession[] | null): void {
@@ -339,38 +315,57 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         const active = (sessions || []).filter(s => s.NowPlayingItem);
         const titleEl = panel.querySelector('.je-as-panel-title');
         if (titleEl) {
-            titleEl.textContent = sessions === null ? t('active_streams_unavailable', 'Sessions unavailable') : active.length
-                ? countTitle(t('active_streams_count', '{count} Active Stream|{count} Active Streams'), active.length)
-                : t('active_streams_none', 'No Active Streams');
+            titleEl.textContent = sessions === null ? t('active_streams_unavailable') : active.length
+                ? countTitle(t('active_streams_count'), active.length)
+                : t('active_streams_none');
         }
-        const body = panel.querySelector('.je-as-panel-body');
+        const body = panel.querySelector<HTMLElement>('.je-as-panel-body');
         if (!body) return;
-        body.replaceChildren();
-        if (sessions === null) {
-            body.appendChild(el('div', 'je-as-panel-error', t('active_streams_load_failed', 'Could not load active streams. Try refreshing.')));
-        } else if (!active.length) {
-            body.appendChild(el('div', 'je-as-panel-empty', t('active_streams_none', 'No active streams')));
-        } else {
-            for (const session of active) if (session.NowPlayingItem) body.appendChild(buildSessionCard(session, session.NowPlayingItem));
-        }
+        const focused = body.contains(document.activeElement);
+        const note = (className: string, text: string): KeyedRow => ({ key: className + text, make: () => el('div', className, text) });
+        const rows = sessions === null ? [note('je-as-panel-error', t('active_streams_load_failed'))]
+            : !active.length ? [note('je-as-panel-empty', t('active_streams_none'))]
+                : active.flatMap(({ PlayState: _state, TranscodingInfo: _transcoding, NowPlayingItem: item, ...person }, index): KeyedRow[] => {
+                    const session = active[index];
+                    if (!item || !session) return [];
+                    return [{ key: JSON.stringify([person, { ...item, MediaStreams: undefined }]), make: () => buildSessionCard(session, item), touch: card => { showState(card, session); } }];
+                });
+        // Jellyfin names whoever was active last first, which changes all the time: what is on screen keeps its place.
+        const places = [...cards.keys()], place = (row: KeyedRow): number => { const at = places.indexOf(row.key); return at < 0 ? places.length : at; };
+        cards = drawRows(body, rows.sort((a, b) => place(a) - place(b)), cards);
+        // The title that had the focus stopped playing: the panel has it.
+        if (focused && !body.contains(document.activeElement)) focusWindow(JE, panel);
         let footer = panel.querySelector('.je-as-panel-footer');
         if (!footer) {
             footer = el('div', 'je-as-panel-footer');
             panel.appendChild(footer);
         }
-        if (sessions === null) footer.textContent = lastUpdated ? t('active_streams_last_success', 'Last successful update: {time}').replace('{time}', lastUpdated.toLocaleTimeString()) : '';
-        else if (lastUpdated) footer.textContent = `Updated ${lastUpdated.toLocaleTimeString()}`;
+        if (sessions === null) footer.textContent = lastUpdated ? t('active_streams_last_success').replace('{time}', lastUpdated.toLocaleTimeString(dateLocale())) : '';
+        else if (lastUpdated) footer.textContent = t('active_streams_updated', { time: lastUpdated.toLocaleTimeString(dateLocale()) });
     }
 
-    /** Refresh the header counter, and the panel when open, from one read. */
-    async function updateCounter(usePrefetched = false): Promise<void> {
-        const startGeneration = generation;
+    /** Refresh the header counter, and the panel when open, from one read: whoever asks while it is out waits for it. */
+    function updateCounter(usePrefetched = false): Promise<void> {
+        const run = reading ??= readCount(usePrefetched);
+        void run.finally(() => { if (reading === run) reading = null; });
+        return run;
+    }
+    const answeredWithin = (ms: number): boolean => !!last?.sessions && !!lastUpdated && Date.now() - lastUpdated.getTime() < ms;
+    async function readCount(usePrefetched: boolean): Promise<void> {
+        const startGeneration = generation, asked = answers;
         const sessions = await fetchSessions(usePrefetched);
-        // Torn down, re-initialized or signed into another account mid-read.
-        if (startGeneration !== generation || !ownerCurrent()) return;
+        // Torn down, re-initialized or signed into another account mid-read, or a guard was switched on.
+        if (startGeneration !== generation || asked !== answers || !ownerCurrent()) return;
+        last = { sessions };
         if (sessions !== null) lastUpdated = new Date();
         const btn = document.getElementById('je-active-streams');
-        if (!btn) return;
+        // (Between the page's button and the player's: whichever comes is drawn then.)
+        if (!btn) { drawnOn = null; return; }
+        drawCount(btn, sessions);
+        if (panelOpen) renderPanel(sessions);
+    }
+    function drawCount(btn: HTMLElement, sessions: StreamSession[] | null): void {
+        drawnOn = btn;
         const iconEl = btn.querySelector('.je-as-icon');
         const supEl = btn.querySelector('.je-as-sup');
         btn.classList.remove('je-as-active', 'je-as-err');
@@ -378,15 +373,38 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
             if (iconEl) iconEl.textContent = 'cast';
             if (supEl) supEl.textContent = '';
             btn.classList.add('je-as-err');
-            btn.title = 'Failed to fetch sessions';
+            btn.title = t('active_streams_unavailable');
         } else {
-            const state = counterState(sessions);
+            const state = counterState(sessions, t);
             if (iconEl) iconEl.textContent = state.icon;
             if (supEl) supEl.textContent = state.sup;
-            if (state.active) btn.classList.add('je-as-active');
+            if (state.active) {
+                applyThemeVars();
+                btn.classList.add('je-as-active');
+            }
             btn.title = state.title;
         }
-        if (panelOpen) renderPanel(sessions);
+    }
+    /** The server may say something else now: what it said so far is not what the next opening begins with. */
+    function forgetAnswers(): void {
+        const waited = reading;
+        answers++;
+        last = null;
+        reading = null;
+        if (waited) void updateCounter();
+    }
+    function emptyPanel(): void {
+        const panel = document.getElementById('je-active-streams-panel'), body = panel?.querySelector('.je-as-panel-body');
+        const focused = !!body?.contains(document.activeElement);
+        cards = new Map();
+        body?.replaceChildren();
+        if (panel && focused) focusWindow(JE, panel);
+    }
+    /** A title that was named may be hidden now, so nothing of it stays, in an open panel either. */
+    function followGuard(): void {
+        forgetAnswers();
+        emptyPanel();
+        if (panelOpen) void updateCounter();
     }
 
     interface BroadcastForm {
@@ -400,7 +418,13 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         view.header.value = '';
         view.timeout.value = '10';
     }
+    /** The form closes by itself after a sent broadcast, unless it is used again first. */
+    function keepBroadcastForm(): void {
+        if (broadcastCollapseTimer !== null) clearTimeout(broadcastCollapseTimer);
+        broadcastCollapseTimer = null;
+    }
     function toggleBroadcastForm(view: BroadcastForm): void {
+        keepBroadcastForm();
         broadcastFormOpen = !broadcastFormOpen;
         view.button.classList.toggle('je-as-broadcast-active', broadcastFormOpen);
         view.form.classList.toggle('je-as-broadcast-form-open', broadcastFormOpen);
@@ -410,33 +434,38 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         }
     }
     function collapseBroadcastForm(view: BroadcastForm): void {
+        keepBroadcastForm();
         broadcastFormOpen = false;
+        // The form goes with whichever of its controls has the focus.
+        if (view.form.contains(document.activeElement)) { pressOnce(); view.button.focus(); }
         view.button.classList.remove('je-as-broadcast-active');
         view.form.classList.remove('je-as-broadcast-form-open');
         resetForm(view);
     }
 
-    async function sendBroadcast(header: string | undefined, text: string, timeoutMs: number, result: HTMLElement, sendGeneration: number): Promise<void> {
+    /** Whether the server took the broadcast; `result` says what happened. */
+    async function sendBroadcast(header: string | undefined, text: string, timeoutMs: number, result: HTMLElement, sendGeneration: number): Promise<boolean> {
         let message: { ok: boolean; text: string };
         try {
             // skipRetry: broadcasting is not idempotent, never auto-repeat it.
             const data = decodeBroadcast(await JE.core.api.plugin('/active-streams/broadcast', {
                 method: 'POST', body: { header: header || null, text, timeoutMs }, skipRetry: true
             }));
-            const errNote = data.errors.length ? ` (${data.errors.length} error${data.errors.length > 1 ? 's' : ''})` : '';
-            message = { ok: true, text: `Sent to ${data.sent} of ${data.sent + data.skipped} sessions${errNote}` };
+            const errNote = data.errors.length ? ` (${t('active_streams_broadcast_errors', { count: data.errors.length })})` : '';
+            message = { ok: true, text: t('active_streams_broadcast_sent', { sent: data.sent, total: data.sent + data.skipped }) + errNote };
         } catch (error) {
             const status = isRecord(error) ? error.status : undefined;
             const detail = error instanceof Error ? error.message : String(error);
             // HTTP errors surface the response body; transport failures their message.
             message = status
-                ? { ok: false, text: `Error: ${(isRecord(error) ? str(error.responseText) : undefined) || detail}` }
-                : { ok: false, text: `Failed: ${detail}` };
+                ? { ok: false, text: t('active_streams_broadcast_failed', { error: (isRecord(error) ? str(error.responseText) : undefined) || detail }) }
+                : { ok: false, text: t('active_streams_broadcast_failed', { error: detail }) };
         }
         // The result belongs to the admin instance that sent it.
-        if (sendGeneration !== generation) return;
+        if (sendGeneration !== generation) return false;
         result.className = `je-as-broadcast-result ${message.ok ? 'je-as-broadcast-ok' : 'je-as-broadcast-err'}`;
         result.textContent = message.text;
+        return message.ok;
     }
 
     function injectBroadcastButton(panel: HTMLElement): void {
@@ -446,10 +475,10 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         const form = el('div', 'je-as-broadcast-form');
         const headerInput = el('input', 'je-as-broadcast-input');
         headerInput.type = 'text';
-        headerInput.placeholder = 'e.g. Server Message';
+        headerInput.placeholder = t('active_streams_broadcast_title_example');
         headerInput.maxLength = 200;
         const textArea = el('textarea', 'je-as-broadcast-textarea');
-        textArea.placeholder = 'e.g. Server shutting down in 10 minutes';
+        textArea.placeholder = t('active_streams_broadcast_message_example');
         textArea.maxLength = 1000;
         const timeoutRow = el('div', 'je-as-broadcast-timeout-row');
         const timeoutInput = el('input', 'je-as-broadcast-timeout-input');
@@ -457,33 +486,35 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         timeoutInput.value = '10';
         timeoutInput.min = '1';
         timeoutInput.max = '3600';
-        timeoutRow.appendChild(el('span', 'je-as-broadcast-timeout-label', 'Timeout (s):'));
+        timeoutRow.appendChild(el('span', 'je-as-broadcast-timeout-label', t('active_streams_broadcast_timeout')));
         timeoutRow.appendChild(timeoutInput);
         const result = el('div', 'je-as-broadcast-result');
         const actions = el('div', 'je-as-broadcast-actions');
-        const sendBtn = el('button', 'je-as-broadcast-send', 'Send');
-        const cancelBtn = el('button', 'je-as-broadcast-cancel', 'Cancel');
+        const sendBtn = el('button', 'je-as-broadcast-send', t('active_streams_broadcast_send'));
+        const cancelBtn = el('button', 'je-as-broadcast-cancel', t('remove_confirm_cancel'));
         actions.appendChild(cancelBtn);
         actions.appendChild(sendBtn);
-        form.appendChild(el('div', 'je-as-broadcast-field-label', 'Title (optional)'));
+        form.appendChild(el('div', 'je-as-broadcast-field-label', t('active_streams_broadcast_title')));
         form.appendChild(headerInput);
-        form.appendChild(el('div', 'je-as-broadcast-field-label', 'Message (required)'));
+        form.appendChild(el('div', 'je-as-broadcast-field-label', t('active_streams_broadcast_message')));
         form.appendChild(textArea);
-        form.appendChild(el('div', 'je-as-broadcast-field-note', '⚠ Title may not show on all clients (web UI). Message is always visible.'));
+        form.appendChild(el('div', 'je-as-broadcast-field-note', `⚠ ${t('active_streams_broadcast_note')}`));
         form.appendChild(timeoutRow);
         form.appendChild(result);
         form.appendChild(actions);
         const button = el('button', 'je-as-broadcast-btn');
-        button.setAttribute('aria-label', 'Broadcast message to all sessions');
-        button.title = 'Broadcast message';
+        button.setAttribute('aria-label', t('active_streams_broadcast_all'));
+        button.title = t('active_streams_broadcast');
         button.appendChild(materialIcon('campaign', '18px'));
         header.insertBefore(button, header.querySelector('.je-as-panel-close'));
         panel.insertBefore(form, panel.querySelector('.je-as-panel-body'));
         const view: BroadcastForm = { button, form, result, text: textArea, header: headerInput, timeout: timeoutInput };
         button.addEventListener('click', event => { event.stopPropagation(); toggleBroadcastForm(view); });
         cancelBtn.addEventListener('click', event => { event.stopPropagation(); collapseBroadcastForm(view); });
+        form.addEventListener('input', keepBroadcastForm);
         sendBtn.addEventListener('click', event => {
             event.stopPropagation();
+            if (isIdle(sendBtn)) return;
             void (async () => {
                 const text = textArea.value.trim();
                 if (!text) { textArea.focus(); return; }
@@ -493,63 +524,92 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
                     destroy();
                     return;
                 }
+                keepBroadcastForm();
                 const sendGeneration = generation;
                 const secs = parseFloat(timeoutInput.value) || 10;
-                sendBtn.disabled = true;
+                setIdle(sendBtn, true);
                 result.className = 'je-as-broadcast-result';
                 result.textContent = '';
-                await sendBroadcast(headerInput.value.trim() || undefined, text, Math.round(secs * 1000), result, sendGeneration);
+                const typed = [textArea.value, headerInput.value];
+                const sent = await sendBroadcast(headerInput.value.trim() || undefined, text, Math.round(secs * 1000), result, sendGeneration);
                 if (sendGeneration !== generation) return;
-                sendBtn.disabled = false;
-                // Auto-collapse after 3 s.
-                if (broadcastCollapseTimer !== null) clearTimeout(broadcastCollapseTimer);
+                setIdle(sendBtn, false);
+                // Auto-collapse after 3 s. A failed message stays, and so does one typed while this one was sent.
+                if (!sent || textArea.value !== typed[0] || headerInput.value !== typed[1]) return;
+                keepBroadcastForm();
                 broadcastCollapseTimer = setTimeout(() => { broadcastCollapseTimer = null; collapseBroadcastForm(view); }, 3000);
             })();
         });
+    }
+
+    function handleEscape(event: KeyboardEvent, panel: HTMLElement): void {
+        if (!panelOpen || event.defaultPrevented || event.isComposing || (event.key !== 'Escape' && !JE.core.ui?.isTvBackKey?.(event))) return;
+        const target = event.target, active = document.activeElement;
+        if (!(target instanceof Node && panel.contains(target))
+            && ((!panel.contains(active) && isTyping() && !active?.matches('input[type="range"],input[type="checkbox"],input[type="radio"],input[type="button"],input[type="submit"],input[type="reset"],input[type="image"]'))
+                || (target instanceof Element && !target.isConnected))) return;
+        if (hasDialogOver(panel)) return;
+        event.preventDefault(); event.stopPropagation(); closePanel(); JE.core.ui?.swallowTvBack?.();
     }
 
     function togglePanel(): void {
         if (!ownerCurrent()) { destroy(); return; }
         const panel = document.getElementById('je-active-streams-panel');
         if (!panel) return;
-        panelOpen = !panelOpen;
-        if (panelOpen) {
-            const btn = document.getElementById('je-active-streams');
-            panel.style.top = btn?.closest('.osdHeader, .videoOsd-appBar')
-                ? (btn.getBoundingClientRect().bottom + 2) + 'px'
-                : headerPanelTop;
-        }
-        panel.classList.toggle('je-as-panel-open', panelOpen);
-        if (panelOpen) void updateCounter();
+        if (panelOpen) { closePanel(); return; }
+        panelOpen = true;
+        const btn = document.getElementById('je-active-streams');
+        applyThemeVars();
+        const bottom = btn?.closest('.osdHeader, .videoOsd-appBar')
+            ? btn.getBoundingClientRect().bottom
+            : JE.helpers?.getHeaderBottom?.() ?? 0;
+        panel.style.top = bottom > 0 ? (bottom + 2) + 'px' : '';
+        if (last) renderPanel(last.sessions); else emptyPanel();
+        panel.classList.add('je-as-panel-open');
+        btn?.setAttribute('aria-expanded', 'true');
+        focusWindow(JE, panel);
+        if (escapeListener) document.removeEventListener('keydown', escapeListener);
+        document.addEventListener('keydown', escapeListener = event => handleEscape(event, panel));
+        if (!answeredWithin(PRESS_FRESH_MS)) void updateCounter();
+    }
+
+    function closePanel(): void {
+        panelOpen = false;
+        if (escapeListener) { document.removeEventListener('keydown', escapeListener); escapeListener = null; }
+        const panel = document.getElementById('je-active-streams-panel'), btn = document.getElementById('je-active-streams');
+        const focused = panel?.contains(document.activeElement);
+        panel?.classList.remove('je-as-panel-open');
+        btn?.setAttribute('aria-expanded', 'false');
+        if (focused) { pressOnce(); btn?.focus({ preventScroll: true }); }
     }
 
     function injectPanel(): void {
         if (document.getElementById('je-active-streams-panel')) return;
         const panel = el('div');
         panel.id = 'je-active-streams-panel';
+        // It opens beside the page: the keyboard and the remote go into it, and Escape or Back closes it.
+        panel.setAttribute('role', 'dialog');
+        panel.setAttribute('aria-label', t('activity_section_active_streams'));
+        panel.className = 'focuscontainer';
+        panel.tabIndex = -1;
+        panel.addEventListener('keydown', event => handleEscape(event, panel));
         const header = el('div', 'je-as-panel-header');
         const closeBtn = el('button', 'je-as-panel-close');
-        closeBtn.setAttribute('aria-label', 'Close sessions panel');
+        closeBtn.setAttribute('aria-label', t('awards_close'));
         closeBtn.appendChild(materialIcon('close', '18px'));
         closeBtn.addEventListener('click', event => {
             event.stopPropagation();
-            panelOpen = false;
-            panel.classList.remove('je-as-panel-open');
+            closePanel();
         });
-        header.appendChild(el('span', 'je-as-panel-title', 'Sessions'));
+        header.appendChild(el('span', 'je-as-panel-title', t('activity_section_active_streams')));
         header.appendChild(closeBtn);
         panel.appendChild(header);
         panel.appendChild(el('div', 'je-as-panel-body'));
         document.body.appendChild(panel);
-        const headerBottom = JE.helpers?.getHeaderBottom?.() ?? 0;
-        if (headerBottom > 0) {
-            panel.style.top = (headerBottom + 2) + 'px';
-            headerPanelTop = panel.style.top;
-        }
         // Refresh: available to everyone who can see the panel.
         const refreshBtn = el('button', 'je-as-refresh-btn');
-        refreshBtn.setAttribute('aria-label', 'Refresh sessions');
-        refreshBtn.title = 'Refresh';
+        refreshBtn.setAttribute('aria-label', t('common_refresh'));
+        refreshBtn.title = t('common_refresh');
         refreshBtn.appendChild(materialIcon('refresh', '18px'));
         refreshBtn.addEventListener('click', event => {
             event.stopPropagation();
@@ -563,10 +623,7 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         outsideClickListener = event => {
             const btn = document.getElementById('je-active-streams');
             const target = event.target;
-            if (panelOpen && target instanceof Node && !panel.contains(target) && btn && !btn.contains(target)) {
-                panelOpen = false;
-                panel.classList.remove('je-as-panel-open');
-            }
+            if (panelOpen && target instanceof Node && !panel.contains(target) && btn && !btn.contains(target)) closePanel();
         };
         document.addEventListener('click', outsideClickListener);
     }
@@ -602,7 +659,8 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         btn.classList.add('headerButton', 'headerButtonRight', 'paper-icon-button-light');
         btn.id = 'je-active-streams';
         btn.type = 'button';
-        btn.title = 'No active streams';
+        btn.title = t('active_streams_none');
+        btn.setAttribute('aria-expanded', String(panelOpen));
         btn.dataset.headerLabel = JE.t?.('activity_section_active_streams') ?? '';
         const icon = el('i', 'material-icons je-as-icon', 'play_circle');
         icon.setAttribute('aria-hidden', 'true');
@@ -611,10 +669,11 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         btn.appendChild(icon);
         btn.appendChild(sup);
         btn.addEventListener('click', event => { event.stopPropagation(); togglePanel(); });
+        // On the way to it: the answer is there by the time it is pressed.
+        btn.addEventListener('pointerenter', () => { if (!panelOpen && ownerCurrent() && !answeredWithin(PRESS_FRESH_MS)) void updateCounter(); });
         headerRight.insertBefore(btn, headerRight.firstChild);
         syncPlacementClasses(btn);
         injectPanel();
-        applyThemeVars();
         // The initial read only; panel opens, refreshes and navigation drive later updates.
         void updateCounter(true);
     }
@@ -624,10 +683,14 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         const callback = (): void => {
             const btn = document.getElementById('je-active-streams');
             if (!btn) tryInjectHeader(0);
-            else syncPlacementClasses(btn);
+            else {
+                syncPlacementClasses(btn);
+                // Back from the player, whose own button had the news.
+                if (last && btn !== drawnOn) drawCount(btn, last.sessions);
+            }
         };
         if (JE.helpers?.onBodyMutation) {
-            observer = JE.helpers.onBodyMutation('active-streams', callback);
+            observer = JE.helpers.onBodyMutation('active-streams', callback, { outsideCards: true });
         } else {
             const native = new MutationObserver(callback);
             native.observe(document.body, { childList: true, subtree: true });
@@ -650,11 +713,13 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         injectStyles();
         startObserver();
         tryInjectHeader(0);
-        // Theme variables and one fresh read per navigation (hashchange, popstate, pushState).
+        // A fresh read with a navigation (hashchange, popstate, pushState), unless the last one is hardly older.
         lifecycle = JE.core.lifecycle.register('active-streams');
+        window.addEventListener('je:spoiler-state-changed', followGuard);
+        lifecycle.track(() => { window.removeEventListener('je:spoiler-state-changed', followGuard); });
         lifecycle.track(JE.core.navigation.onNavigate(() => {
-            applyThemeVars();
-            if (document.getElementById('je-active-streams')) void updateCounter();
+            if (panelOpen) applyThemeVars();
+            if (document.getElementById('je-active-streams') && (panelOpen || !answeredWithin(COUNT_FRESH_MS))) void updateCounter();
         }));
     }
 
@@ -667,14 +732,36 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         observer = null;
         if (lifecycle) { lifecycle.teardown(); lifecycle = null; }
         if (outsideClickListener) { document.removeEventListener('click', outsideClickListener); outsideClickListener = null; }
+        if (escapeListener) { document.removeEventListener('keydown', escapeListener); escapeListener = null; }
         if (broadcastCollapseTimer !== null) { clearTimeout(broadcastCollapseTimer); broadcastCollapseTimer = null; }
+        if (panelOpen) closePanel();
+        // Two of them while the player is open: its own, and the header's, which is off the page.
         document.getElementById('je-active-streams')?.remove();
+        headerButton(JE, 'je-active-streams')?.remove();
         document.getElementById('je-active-streams-panel')?.remove();
         document.getElementById('je-active-streams-styles')?.remove();
         panelOpen = false;
         broadcastFormOpen = false;
         lastUpdated = null;
+        last = null;
+        reading = null;
+        drawnOn = null;
+        cards = new Map();
     }
+
+    /** Who may see it is the administrator's to change, for everybody, for some users or with a user's rights. */
+    function follow({ words }: { words: boolean }): void {
+        const wanted = !!JE.pluginConfig?.ActiveStreamsEnabled && isVisible();
+        if (wanted && !words && owner && ownerCurrent() && ownerIsAdmin === isAdmin()) { forgetAnswers(); return; }
+        const wasOpen = panelOpen;
+        if (owner) destroy();
+        if (!wanted) return;
+        initialize();
+        if (wasOpen) togglePanel();
+    }
+    /** An administrator is writing to everybody: the panel is not drawn anew under their hands. */
+    const writing = (): boolean => isAdmin() && !!JE.pluginConfig?.ActiveStreamsEnabled
+        && [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('.je-as-broadcast-textarea, .je-as-broadcast-input')].some(field => field.value.trim());
 
     /**
      * The panel shows other users' sessions (admin view) and its visibility was decided
@@ -682,6 +769,12 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
      * data (including its admin policy) is loaded, so a non-admin never inherits the admin panel.
      */
     function bindSession(): void {
+        JE.live?.feature({
+            name: 'active-streams', config: ['ActiveStreamsEnabled', 'ActiveStreamsAllUsers'], settings: ['isAdmin'], answers: true, words: true,
+            busy: writing, apply: follow
+        });
+        // With the setting itself: where the guard was off, its code is still on the way, and with it the event.
+        JE.live?.feature({ name: 'active-streams-titles', config: ['SpoilerBlurEnabled', 'SpoilerReplaceTitle', 'SpoilerAdvancedMode'], first: true, apply: followGuard });
         JE.session?.onUserChange('active-streams', destroy);
         document.addEventListener('je:user-data-loaded', event => {
             const epoch = event instanceof CustomEvent && isRecord(event.detail) ? num(event.detail.epoch) : undefined;

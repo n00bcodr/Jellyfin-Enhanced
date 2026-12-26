@@ -14,6 +14,7 @@ const SAME_WIDTH_PX = 0.01;
  * @param deps - The other layout modules' functions, filled in by createTagLayout.
  */
 export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
+    void JE;
     // ── Fitting ────────────────────────────────────────────────────────
     // What fits on a card depends on its rendered size, which only the
     // browser knows. After cards are presented, one pass after the next
@@ -106,6 +107,7 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
     }
 
     function scheduleFit(ctrl: CardController) {
+        deps.watchGlyphs();
         if (s.fitting || !(s.FIT_LAYOUTS.has(ctrl.layout || '') || centreSlots(ctrl).length || cornerLanguageGroups(ctrl).length || indicatorGapsToMeasure(ctrl) || needsShape(ctrl) || needsRadius(ctrl)))
             return;
         deps.watchFonts();
@@ -116,10 +118,7 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
         if (s.fitScheduled)
             return;
         s.fitScheduled = true;
-        if (typeof JE.core.dom?.afterNextPaint === 'function')
-            JE.core.dom.afterNextPaint(flushFit);
-        else
-            requestAnimationFrame(flushFit);
+        deps.afterPaint(flushFit);
     }
 
     // Each card's sizes (state.ts FittedSize): the whole-pixel pass reads and notes them too (snap.ts).
@@ -235,7 +234,7 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
             });
             const heights = list.map((ctrl, i) => (needsShape(ctrl) ? (hostHeights[i] ?? 0) : 0));
             const radii = list.map((ctrl, i) => ((widths[i] ?? 0) > 0 && needsRadius(ctrl) ? cardRadiusOf(ctrl) : null));
-            const shown = list.filter((ctrl, i) => (widths[i] ?? 0) > 0);
+            const shown = list.filter((_ctrl, i) => (widths[i] ?? 0) > 0);
             // Writes: a card whose shape was measured is presented in its
             // shape's look (one not laid out as a portrait, measured again
             // next time); bands that crossed the narrow-card width re-present
@@ -275,7 +274,7 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
             languages.forEach(deps.applyChipRows);
             // Read every occupied corner before writing centre-anchor budgets.
             const anchors = shown.map(measureAnchors);
-            shown.forEach((ctrl, i) => applyAnchors(anchors[i] || []));
+            shown.forEach((_ctrl, i) => applyAnchors(anchors[i] || []));
             // Reads, then writes.
             const plans = shown.map((ctrl, i) => {
                 const plan = measureFit(ctrl);
@@ -283,6 +282,9 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
                 return plan;
             });
             shown.forEach((ctrl, i) => plans[i] && deps.applyFit(ctrl, plans[i]));
+            // Fitted with an image's empty box: fitted again when the image is there.
+            for (const ctrl of shown)
+                deps.awaitImages(ctrl);
         }
         finally {
             s.fitting = false;
@@ -396,8 +398,8 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
     }
 
     function cornerLanguageGroups(ctrl: CardController) {
-        return ctrl.layout === 'corners' ? Array.from(ctrl.host.querySelectorAll<HTMLElement>(':scope > .je-tag-slot:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"]) > [data-je-group="language"]'))
-            .filter(group => group.querySelector<HTMLElement>('.language-chip') && childrenOf(ctrl.host)
+        return ctrl.layout === 'corners' ? Array.from(ctrl.host.querySelectorAll<HTMLElement>(':scope > .je-tag-slot > [data-je-group="language"]'))
+            .filter(group => /^[tb][lr]$/.test(group.parentElement?.dataset.jeSlot || '') && group.querySelector<HTMLElement>('.language-chip') && childrenOf(ctrl.host)
             .some(slot => slot.dataset.jeSlot === ((group.parentElement?.dataset.jeSlot || '').startsWith('t') ? 'tc' : 'bc') && slot.querySelector<HTMLElement>('.rating-tag'))) : [];
     }
 

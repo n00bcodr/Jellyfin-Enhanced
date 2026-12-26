@@ -42,6 +42,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         // not worth walking for a hint.
         private const ulong MaxSeekHeadSize = 64 * 1024;
 
+        // A real file has some hundreds of elements before its media, and some tens of
+        // audio tracks. One with more is made so, and is left alone as a damaged one is.
+        private const int MaxElements = 20_000;
+        private const int MaxAudioTracks = 256;
+
+        /// <summary>The file, with how many of its elements were looked at.</summary>
+        private sealed class HeaderStream(string path)
+            : FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess)
+        {
+            public int Elements { get; set; }
+        }
+
         /// <summary>
         /// Reads effective language values for audio TrackEntry elements, in
         /// Matroska audio-track order.
@@ -95,13 +107,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
             try
             {
-                using var stream = new FileStream(
-                    path!,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete,
-                    bufferSize: 4096,
-                    FileOptions.RandomAccess);
+                using var stream = new HeaderStream(path!);
 
                 if (!TryFindSegment(stream, out var segment))
                 {
@@ -162,7 +168,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         private static bool TryFindSegment(
-            Stream stream,
+            HeaderStream stream,
             out ElementHeader segment)
         {
             segment = default;
@@ -193,7 +199,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         private static bool TryFindTracks(
-            Stream stream,
+            HeaderStream stream,
             ElementHeader segment,
             out ElementHeader tracks)
         {
@@ -259,7 +265,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// SeekHead is only a hint, so a bad one never fails the read.
         /// </summary>
         private static long? TryReadTracksSeekPosition(
-            Stream stream,
+            HeaderStream stream,
             ElementHeader seekHead)
         {
             var end = seekHead.End!.Value;
@@ -324,7 +330,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         private static bool TryReadTracksAt(
-            Stream stream,
+            HeaderStream stream,
             ElementHeader segment,
             long segmentEnd,
             long position,
@@ -362,7 +368,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         private static bool TryParseTracks(
-            Stream stream,
+            HeaderStream stream,
             ElementHeader tracks,
             List<string?> audioLanguages)
         {
@@ -400,6 +406,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
                     if (trackType == AudioTrackType)
                     {
+                        if (audioLanguages.Count == MaxAudioTracks)
+                        {
+                            return false;
+                        }
+
                         audioLanguages.Add(
                             NormalizeLanguage(bcp47Language)
                             ?? NormalizeLanguage(legacyLanguage));
@@ -413,7 +424,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         private static bool TryParseTrackEntry(
-            Stream stream,
+            HeaderStream stream,
             ElementHeader trackEntry,
             out ulong? trackType,
             out string? legacyLanguage,
@@ -472,7 +483,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         private static bool TryReadUnsignedInteger(
-            Stream stream,
+            HeaderStream stream,
             ElementHeader element,
             out ulong value)
         {
@@ -498,7 +509,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         private static bool TryReadUtf8String(
-            Stream stream,
+            HeaderStream stream,
             ElementHeader element,
             out string? value)
         {
@@ -552,10 +563,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         private static bool TryReadElementHeader(
-            Stream stream,
+            HeaderStream stream,
             out ElementHeader element)
         {
             element = default;
+
+            if (++stream.Elements > MaxElements)
+            {
+                throw new InvalidDataException("more elements than a media file has");
+            }
 
             if (!TryReadVint(
                     stream,
@@ -612,7 +628,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         private static bool TryReadVint(
-            Stream stream,
+            HeaderStream stream,
             bool removeMarker,
             out ulong value,
             out int length,

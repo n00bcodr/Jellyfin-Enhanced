@@ -21,7 +21,7 @@
     let ctx = detailsContexts.get(JE2);
     if (!ctx) {
       ctx = featureContext("seerr", JE2, {
-        internalSlots: ["moreInfoModal"],
+        internalSlots: ["moreInfoModal", "seerrAsked"],
         internalsObject: () => JE2.internals ?? (JE2.internals = {})
       });
       detailsContexts.set(JE2, ctx);
@@ -38,11 +38,12 @@
       return text || fallback;
     };
   }
-  function escaper(JE2) {
-    return (value) => {
-      if (JE2.escapeHtml) return JE2.escapeHtml(value);
-      return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
-    };
+
+  // client/src/features/seerr/core/library-item.ts
+  function openableItemId(info, is4k = false) {
+    const id = is4k ? info?.jellyfinMediaId4k : info?.jellyfinMediaId;
+    const hidden = is4k ? info?.jellyfinMediaId4kHidden : info?.jellyfinMediaIdHidden;
+    return typeof id === "string" && id !== "" && hidden !== true ? id : null;
   }
 
   // client/src/features/seerr/details/domain/json.ts
@@ -66,18 +67,23 @@
     return filled(value);
   }
 
-  // client/src/features/seerr/details/domain/links.ts
-  function safeHttpUrl(value) {
-    if (typeof value !== "string" || value.length === 0) return null;
+  // client/src/core/http-url.ts
+  function parseHttpUrl(value, base) {
     try {
-      const { protocol } = new URL(value);
-      return protocol === "http:" || protocol === "https:" ? value : null;
+      const url = new URL(value, base);
+      return url.protocol === "http:" || url.protocol === "https:" ? url : null;
     } catch {
       return null;
     }
   }
-  function externalLinkAttrs(href, escapeHtml2, tvLayout) {
-    return tvLayout ? 'href="#"' : `href="${escapeHtml2(href)}" target="_blank" rel="noopener noreferrer"`;
+  function addressOn(site, value) {
+    const url = typeof value === "string" ? parseHttpUrl(value) : null;
+    return url && (url.hostname === site || url.hostname.endsWith(`.${site}`)) ? value : null;
+  }
+
+  // client/src/features/seerr/details/domain/links.ts
+  function externalLinkAttrs(href, escapeHtml2) {
+    return `href="${escapeHtml2(href)}" target="_blank" rel="noopener noreferrer"`;
   }
   function detailsHref(itemId) {
     return `#!/details?id=${encodeURIComponent(itemId)}`;
@@ -87,6 +93,9 @@
   }
 
   // client/src/features/seerr/details/domain/media.ts
+  function tmdbIdOf(details) {
+    return num(details.id) ?? idText(details.id) ?? "";
+  }
   function uniqueDownloads(downloads, downloads4k) {
     const grouped = /* @__PURE__ */ new Map();
     for (const download of [...downloads, ...downloads4k]) {
@@ -121,10 +130,14 @@
   var SIMKL_SVG = `<svg fill="#000000" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect width="24" height="24" rx="3.84" fill="#ffffff"></rect><path d="M3.84 0A3.832 3.832 0 0 0 0 3.84v16.32A3.832 3.832 0 0 0 3.84 24h16.32A3.832 3.832 0 0 0 24 20.16V3.84A3.832 3.832 0 0 0 20.16 0zm8.567 4.11c2.074 0 3.538.061 4.393.186 1.127.168 1.94.46 2.438.877.672.578 1.009 1.613 1.009 3.104 0 .161-.004.417-.01.768h-4.234c-.014-.358-.039-.607-.074-.746-.098-.41-.42-.64-.966-.692-.484-.043-1.66-.066-3.53-.066-1.85 0-2.946.056-3.289.165-.385.133-.578.474-.578 1.024 0 .528.203.851.61.969.343.095 1.887.187 4.633.275 2.487.073 4.073.165 4.76.275.693.11 1.244.275 1.654.495.41.22.737.532.983.936.37.595.557 1.552.557 2.873 0 1.475-.182 2.557-.546 3.247-.364.683-.96 1.149-1.785 1.398-.812.25-3.05.374-6.71.374-2.226 0-3.832-.062-4.82-.187-1.204-.147-2.068-.434-2.593-.86-.567-.456-.903-1.1-1.008-1.93a10.522 10.522 0 0 1-.085-1.434v-.789H7.44c-.007.74.136 1.216.43 1.428.154.102.33.167.525.203.196.037.54.063 1.03.077a166.2 166.2 0 0 0 2.405.022c1.862-.007 2.94-.018 3.234-.033.553-.044.917-.12 1.092-.23.245-.161.368-.52.368-1.077 0-.38-.078-.648-.231-.802-.211-.212-.712-.325-1.503-.34-.547 0-1.688-.044-3.425-.132-1.794-.088-2.956-.14-3.488-.154-1.387-.044-2.364-.212-2.932-.505-.728-.373-1.205-1.01-1.429-1.91-.126-.498-.189-1.15-.189-1.956 0-1.698.309-2.895.925-3.59.462-.527 1.163-.875 2.102-1.044.848-.146 2.865-.22 6.053-.22z"/></svg>`;
   var tmdbSvg = (gradientId) => `<svg viewBox="0 0 185.04 133.4" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="${gradientId}" x2="185.04" y1="66.7" y2="66.7" gradientUnits="userSpaceOnUse"><stop stop-color="#90cea1" offset="0"></stop><stop stop-color="#3cbec9" offset="0.56"></stop><stop stop-color="#00b3e5" offset="1"></stop></linearGradient></defs><path d="M51.06 66.7A17.67 17.67 0 0 1 68.73 49h-.1A17.67 17.67 0 0 1 86.3 66.7a17.67 17.67 0 0 1-17.67 17.67h.1A17.67 17.67 0 0 1 51.06 66.7Zm82.67-31.33h32.9A17.67 17.67 0 0 0 184.3 17.7 17.67 17.67 0 0 0 166.63 0h-32.9a17.67 17.67 0 0 0-17.67 17.7 17.67 17.67 0 0 0 17.67 17.67Zm-113 98h63.9a17.67 17.67 0 0 0 17.67-17.67A17.67 17.67 0 0 0 84.63 98h-63.9a17.67 17.67 0 0 0-17.67 17.7 17.67 17.67 0 0 0 17.67 17.67Zm83.92-49h6.25L125.5 49h-8.35l-8.9 23.2h-.1L99.4 49h-8.9Zm32.45 0h7.8V49h-7.8Zm22.2 0h24.95V77.2H167.1V70h15.35v-7.2H167.1v-6.6h16.25V49h-24ZM10.1 35.4h7.8V6.9H28V0H0v6.9h10.1Zm28.9 0h7.8V20.1h15.1v15.3h7.8V0h-7.8v13.2H46.75V0H39Zm41.25 0h25v-7.2H88V21h15.35v-7.2H88V7.2h16.25V0h-24Zm-79 49H9V57.25h.1l9 27.15H24l9.3-27.15h.1V84.4h7.8V49H29.45l-8.2 23.1h-.1L13 49H1.2Zm112.09 49H126a24.59 24.59 0 0 0 7.56-1.15 19.52 19.52 0 0 0 6.35-3.37 16.37 16.37 0 0 0 4.37-5.5 16.91 16.91 0 0 0 1.72-7.58 18.5 18.5 0 0 0-1.68-8.25 15.1 15.1 0 0 0-4.52-5.53 18.55 18.55 0 0 0-6.73-3.02 33.54 33.54 0 0 0-8.07-1h-11.71Zm7.81-28.2h4.6a17.43 17.43 0 0 1 4.67.62 11.68 11.68 0 0 1 3.88 1.88 9 9 0 0 1 2.62 3.18 9.87 9.87 0 0 1 1 4.52 11.92 11.92 0 0 1-1 5.08 8.69 8.69 0 0 1-2.67 3.34 10.87 10.87 0 0 1-4 1.83 21.57 21.57 0 0 1-5 .55h-4.15Zm36.14 28.2h14.5a23.11 23.11 0 0 0 4.73-.5 13.38 13.38 0 0 0 4.27-1.65 9.42 9.42 0 0 0 3.1-3 8.52 8.52 0 0 0 1.2-4.68 9.16 9.16 0 0 0-.55-3.2 7.79 7.79 0 0 0-1.57-2.62 8.38 8.38 0 0 0-2.45-1.85 10 10 0 0 0-3.18-1v-.1a9.28 9.28 0 0 0 4.43-2.82 7.42 7.42 0 0 0 1.67-5 8.34 8.34 0 0 0-1.15-4.65 7.88 7.88 0 0 0-3-2.73 12.9 12.9 0 0 0-4.17-1.3 34.42 34.42 0 0 0-4.63-.32h-13.2Zm7.8-28.8h5.3a10.79 10.79 0 0 1 1.85.17 5.77 5.77 0 0 1 1.7.58 3.33 3.33 0 0 1 1.23 1.13 3.22 3.22 0 0 1 .47 1.82 3.63 3.63 0 0 1-.42 1.8 3.34 3.34 0 0 1-1.13 1.2 4.78 4.78 0 0 1-1.57.65 8.16 8.16 0 0 1-1.78.2H165Zm0 14.15h5.9a15.12 15.12 0 0 1 2.05.15 7.83 7.83 0 0 1 2 .55 4 4 0 0 1 1.58 1.17 3.13 3.13 0 0 1 .62 2 3.71 3.71 0 0 1-.47 1.95 4 4 0 0 1-1.23 1.3 4.78 4.78 0 0 1-1.67.7 8.91 8.91 0 0 1-1.83.2h-7Z" style="fill:url(#${gradientId})"></path></svg>`;
 
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
   // client/src/features/seerr/details/moreinfo/badges-entry.ts
   var JE = bridge();
   var internal = moreInfoRegistry(JE);
-  var escapeHtml = escaper(JE);
   var t = translator(JE);
   var isTv = () => JE.core?.ui?.isTvLayout?.() === true;
   var PHONE_ROUTES = [
@@ -152,7 +165,7 @@
     return provider && phoneProvider(url) === provider ? "button" : "span";
   }
   function externalAttrs(tag, provider, url) {
-    if (tag === "a") return `is="emby-linkbutton" ${externalLinkAttrs(url ?? "", escapeHtml, false)}`;
+    if (tag === "a") return `is="emby-linkbutton" ${externalLinkAttrs(url ?? "", escapeHtml)}`;
     if (tag === "span" || !provider) return "";
     return `type="button" data-qr="${escapeHtml(url ?? "")}" aria-label="${escapeHtml(phoneLabel(provider))}"`;
   }
@@ -166,7 +179,7 @@
             `;
   }
   function rottenTomatoesUrl(ratings) {
-    return safeHttpUrl(record(ratings?.rt)?.url) ?? safeHttpUrl(ratings?.url);
+    return addressOn("rottentomatoes.com", record(ratings?.rt)?.url) ?? addressOn("rottentomatoes.com", ratings?.url);
   }
   function buildRatingLogos(rawRatings, details, mediaType, tmdbId) {
     const logos = [];
@@ -197,12 +210,14 @@
     const average = num(media?.voteAverage);
     if (average && tmdbId && mediaType) {
       const votes = num(media?.voteCount);
-      const title = votes !== void 0 ? `TMDB User Score (${votes.toLocaleString()} votes)` : "TMDB User Score";
+      const score = t("jellyseerr_modal_user_score");
+      const title = votes !== void 0 ? `${score} (${t("mdblist_ratings_votes", "", { count: votes.toLocaleString(JE.core?.mediaLanguage?.dateLocale?.()) })})` : score;
       const icon = tmdbSvg(escapeHtml(`tmdb_grad_${String(tmdbId).replace(/[^0-9]/g, "")}`));
       logos.push(badge("TMDB", `https://www.themoviedb.org/${mediaType}/${tmdbId}`, title, "je-more-info-tmdb", icon, "je-more-info-rating-percent", `${Math.round(average * 10)}%`));
     }
     return logos.length ? `<div class="je-more-info-ratings-row">${logos.join("")}</div>` : "";
   }
+  var viewOn = (site) => t("jellyseerr_view_on", site, { site });
   function buildMediaFacts(rawDetails, mediaType, tmdbId) {
     if (!tmdbId) return "";
     const details = record(rawDetails) ?? {};
@@ -213,24 +228,24 @@
     const tvdbId = mediaType === "tv" ? num(externalIds?.tvdbId) ?? filled(externalIds?.tvdbId) : null;
     const seerrBase = JE.jellyseerrAPI?.resolveJellyseerrBaseUrl?.() ?? "";
     const rtLink = rottenTomatoesUrl(ratings);
-    const jellyfinId = filled(info?.jellyfinMediaId);
-    const candidate4k = info?.status4k === JE.seerrStatus?.MEDIA.AVAILABLE ? filled(info?.jellyfinMediaId4k) : null;
+    const jellyfinId = openableItemId(info);
+    const candidate4k = info?.status4k === JE.seerrStatus?.MEDIA.AVAILABLE ? openableItemId(info, true) : null;
     const jellyfinId4k = candidate4k && candidate4k !== jellyfinId ? candidate4k : null;
     const links = [
-      jellyfinId ? { href: detailsHref(jellyfinId), title: "Open in Jellyfin", className: "je-more-info-fact jellyfin", svg: JELLYFIN_SVG, internal: true } : null,
-      jellyfinId4k ? { href: detailsHref(jellyfinId4k), title: "Open 4K version in Jellyfin", className: "je-more-info-fact jellyfin jellyfin-4k", svg: JELLYFIN_4K_SVG, internal: true } : null,
-      seerrBase ? { href: seerrPage(seerrBase, mediaType, tmdbId), title: "View on Seerr", className: "je-more-info-fact jellyseerr", svg: SEERR_SVG } : null,
-      { href: `https://www.themoviedb.org/${mediaType}/${tmdbId}?language=en`, title: "View on TMDB", provider: "TMDB", className: "je-more-info-fact tmdb", svg: TMDB_FACT_SVG },
-      tvdbId ? { href: `https://www.thetvdb.com/?tab=series&id=${tvdbId}`, title: "View on TheTVDB", provider: "TheTVDB", className: "je-more-info-fact tvdb", svg: TVDB_SVG } : null,
-      imdbId && /^tt[0-9]+$/.test(imdbId) ? { href: `https://www.imdb.com/title/${imdbId}`, title: "View on IMDb", provider: "IMDb", className: "je-more-info-fact imdb", svg: IMDB_FACT_SVG } : null,
-      rtLink ? { href: rtLink, title: "View on Rotten Tomatoes", provider: "Rotten Tomatoes", className: "je-more-info-fact rt", svg: RT_SVG } : null,
-      { href: `https://trakt.tv/search/tmdb/${tmdbId}?id_type=${mediaType === "movie" ? "movie" : "show"}`, title: "View on Trakt", provider: "Trakt", className: "je-more-info-fact trakt", svg: TRAKT_SVG },
-      mediaType === "movie" ? { href: `https://letterboxd.com/tmdb/${tmdbId}`, title: "View on Letterboxd", provider: "Letterboxd", className: "je-more-info-fact letterboxd", svg: LETTERBOXD_SVG } : null,
-      imdbId ? { href: `https://api.simkl.com/redirect?to=Simkl&imdb=${encodeURIComponent(imdbId)}`, title: "View on SIMKL", provider: "SIMKL", className: "je-more-info-fact simkl", svg: SIMKL_SVG } : null
+      jellyfinId ? { href: detailsHref(jellyfinId), title: t("requests_open_in_app", "", { app: "Jellyfin" }), className: "je-more-info-fact jellyfin", svg: JELLYFIN_SVG, internal: true } : null,
+      jellyfinId4k ? { href: detailsHref(jellyfinId4k), title: t("jellyseerr_open_4k_in_app", "", { app: "Jellyfin" }), className: "je-more-info-fact jellyfin jellyfin-4k", svg: JELLYFIN_4K_SVG, internal: true } : null,
+      seerrBase ? { href: seerrPage(seerrBase, mediaType, tmdbId), title: viewOn("Seerr"), className: "je-more-info-fact jellyseerr", svg: SEERR_SVG } : null,
+      { href: `https://www.themoviedb.org/${mediaType}/${tmdbId}?language=en`, title: viewOn("TMDB"), provider: "TMDB", className: "je-more-info-fact tmdb", svg: TMDB_FACT_SVG },
+      tvdbId ? { href: `https://www.thetvdb.com/?tab=series&id=${tvdbId}`, title: viewOn("TheTVDB"), provider: "TheTVDB", className: "je-more-info-fact tvdb", svg: TVDB_SVG } : null,
+      imdbId && /^tt[0-9]+$/.test(imdbId) ? { href: `https://www.imdb.com/title/${imdbId}`, title: viewOn("IMDb"), provider: "IMDb", className: "je-more-info-fact imdb", svg: IMDB_FACT_SVG } : null,
+      rtLink ? { href: rtLink, title: viewOn("Rotten Tomatoes"), provider: "Rotten Tomatoes", className: "je-more-info-fact rt", svg: RT_SVG } : null,
+      { href: `https://trakt.tv/search/tmdb/${tmdbId}?id_type=${mediaType === "movie" ? "movie" : "show"}`, title: viewOn("Trakt"), provider: "Trakt", className: "je-more-info-fact trakt", svg: TRAKT_SVG },
+      mediaType === "movie" ? { href: `https://letterboxd.com/tmdb/${tmdbId}`, title: viewOn("Letterboxd"), provider: "Letterboxd", className: "je-more-info-fact letterboxd", svg: LETTERBOXD_SVG } : null,
+      imdbId ? { href: `https://api.simkl.com/redirect?to=Simkl&imdb=${encodeURIComponent(imdbId)}`, title: viewOn("SIMKL"), provider: "SIMKL", className: "je-more-info-fact simkl", svg: SIMKL_SVG } : null
     ];
     const shown = links.filter((link) => link !== null);
     return `
-        <div class="je-more-info-media-facts" aria-label="External links">
+        <div class="je-more-info-media-facts" aria-label="${escapeHtml(t("jellyseerr_modal_links"))}">
             <div class="je-more-info-media-facts-row">
                 ${shown.map((link) => {
       const tag = link.internal ? "a" : externalTag(link.provider, link.href);
@@ -245,7 +260,14 @@
         </div>
     `;
   }
-  function resolveStatusLabel(status, status4k, _isMovie, downloads = [], downloads4k = [], is4kChip = false) {
+  function placeRatings(modal, data, mediaType, ratings) {
+    const tmdbId = tmdbIdOf(data), mount = modal.querySelector('[data-mount="ratings"]');
+    data.ratings = ratings;
+    if (mount) mount.innerHTML = buildRatingLogos(ratings, data, mediaType, tmdbId);
+    const facts = modal.querySelector(".je-more-info-media-facts");
+    if (facts && ratings) facts.outerHTML = buildMediaFacts(data, mediaType, tmdbId);
+  }
+  function resolveStatusLabel(status, status4k, downloads = [], downloads4k = [], is4kChip = false) {
     const seerrStatus = JE.seerrStatus;
     if (!seerrStatus) throw new Error("Seerr status unavailable");
     const active = (is4kChip ? downloads4k : downloads).length > 0;
@@ -253,10 +275,10 @@
     const text = t(labelKey, labelKey);
     return { text: is4kChip ? `4K ${text}` : text, className: cssClass };
   }
-  function buildStatusChip(status, status4k, isMovie, downloads = [], downloads4k = [], jellyfinId = null, jellyfinId4k = null, is4kChip = false) {
+  function buildStatusChip(status, status4k, downloads = [], downloads4k = [], jellyfinId = null, jellyfinId4k = null, is4kChip = false) {
     const chip = document.createElement("div");
     chip.className = "je-status-chip";
-    const { text, className } = resolveStatusLabel(status, status4k, isMovie, downloads, downloads4k, is4kChip);
+    const { text, className } = resolveStatusLabel(status, status4k, downloads, downloads4k, is4kChip);
     const itemId = is4kChip ? jellyfinId4k : jellyfinId;
     if (itemId) {
       const link = document.createElement("a");
@@ -269,6 +291,11 @@
     }
     chip.classList.add(className);
     return chip;
+  }
+  function statusText(status) {
+    const name = status.toLowerCase(), key = `downloads_status_${name === "delay" ? "delayed" : name === "downloadclientunavailable" ? "client_unavailable" : name}`;
+    const text = t(key);
+    return text === key ? status : text;
   }
   function buildDownloadBars(downloads = [], downloads4k = []) {
     const all = uniqueDownloads(downloads, downloads4k);
@@ -286,7 +313,7 @@
             <div class="je-download-progress"><div class="fill" style="width:${percent}%"></div></div>
             <div class="je-download-meta">
                 <span>${percent}%</span>
-                <span>${escapeHtml(str(download.status) || "Downloading")}</span>
+                <span>${escapeHtml(statusText(str(download.status) || "downloading"))}</span>
                 ${eta ? `<span class="je-download-eta">${escapeHtml(eta)}</span>` : ""}
             </div>
         `;
@@ -296,6 +323,7 @@
   }
   internal.buildRatingLogos = buildRatingLogos;
   internal.buildMediaFacts = buildMediaFacts;
+  internal.placeRatings = placeRatings;
   internal.phoneProvider = phoneProvider;
   internal.phoneLabel = phoneLabel;
   internal.buildStatusChip = buildStatusChip;

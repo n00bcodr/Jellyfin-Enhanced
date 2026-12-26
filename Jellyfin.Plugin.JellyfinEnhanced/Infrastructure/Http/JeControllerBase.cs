@@ -4,6 +4,7 @@ using Jellyfin.Data;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Settings;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
 using Jellyfin.Plugin.JellyfinEnhanced.Transport;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Mvc;
@@ -13,18 +14,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
 {
     /// <summary>
     /// Shared base of the JE controllers (artifacts/restructure-plan/backend.md §3 "Shared base"). No class-level
-    /// attributes, so anonymous routes stay anonymous. The helpers read <c>User</c> or <see cref="IsAdminUser"/> and
+    /// authorization, so anonymous routes stay anonymous. The helpers read <c>User</c> or <see cref="IsAdminUser"/> and
     /// must stay controller members; their bodies were moved verbatim from JellyfinEnhancedController.
     /// </summary>
+    [LiveStamp]
+    [TooLargeBody]
+    [RequestSizeLimit(BodyLimits.Default)]
+    [AsSent]
     public abstract class JeControllerBase : ControllerBase
     {
         protected readonly Logger _logger;
         protected readonly IUserManager _userManager;
         protected readonly UserConfigurationManager _userConfigurationManager;
 
+        // Users read during this request (ASP.NET creates a controller per
+        // request): the admin, access and parental checks and the log names of
+        // one request read each user once instead of once per check or per title.
+        // Work that runs on after the request reads the user itself.
+        protected readonly UserLookupMemo _requestUsers;
+
         protected JeControllerBase(IUserManager userManager, Logger logger, UserConfigurationManager userConfigurationManager)
         {
             _userManager = userManager;
+            _requestUsers = new UserLookupMemo(userManager);
             _logger = logger;
             _userConfigurationManager = userConfigurationManager;
         }
@@ -63,7 +75,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
                 return Forbid();
             }
 
-            var resolvedUser = _userManager.GetUserById(effectiveUserId.Value);
+            var resolvedUser = _requestUsers.Get(effectiveUserId.Value);
             if (resolvedUser is null)
             {
                 return NotFound();
@@ -73,21 +85,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
             return null;
         }
 
-        // previously a single `User.IsInRole("Administrator")`
-        // magic-string check. Cross-check against the IUserManager-resolved
-        // Jellyfin user's actual `IsAdministrator` permission so a future
-        // Jellyfin core role-name rename can't silently downgrade JE's
-        // admin gates. Falls back to the role claim if the user lookup
-        // fails (which would be a programmer error since `[Authorize]`
-        // gates every admin endpoint).
+        // Jellyfin gives every request one of two roles, from the `IsAdministrator` permission of the
+        // user it has just loaded for it. The user is looked up here only when it is neither, so that a
+        // renamed role in a future Jellyfin can't silently downgrade JE's admin gates: a lookup reads
+        // 300 rows, which was most of what a page's start cost a user who is no administrator.
         protected bool IsAdminUser()
         {
             if (User.IsInRole("Administrator")) return true;
+            if (User.IsInRole("User")) return false;
             try
             {
                 var jfUserId = UserHelper.GetCurrentUserId(User);
                 if (!jfUserId.HasValue) return false;
-                var u = _userManager.GetUserById(jfUserId.Value);
+                var u = _requestUsers.Get(jfUserId.Value);
                 return u != null && u.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsAdministrator);
             }
             catch { return false; }
@@ -124,16 +134,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
                 HideHiddenAuthors = config?.HideReviewsFromHiddenUsers ?? true,
                 HideDisabledAuthors = config?.HideReviewsFromDisabledUsers ?? true,
             };
-        }
-
-        protected Guid GetCurrentUserId()
-        {
-            var claim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)
-                     ?? User.FindFirst("sub")
-                     ?? User.FindFirst("Sid");
-            if (claim != null && Guid.TryParse(claim.Value, out var id))
-                return id;
-            return Guid.Empty;
         }
 
         protected IActionResult ParentalBlockedResult()
@@ -186,11 +186,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
                 },
                 out jellyfinUser,
                 out var hiddenAsOrphan);
-            if (hiddenAsOrphan)
+            if (hiddenAsOrphan && OrphanedReviewAuthors.FirstReport(review.UserId))
             {
-                _logger.Warning($"Hiding orphaned review for unknown userId={review.UserId} on {itemLabel} from non-admin viewer.");
+                _logger.Warning($"Hiding the reviews of unknown userId={review.UserId} from non-admin viewers (first seen on {itemLabel}).");
             }
             return visible;
+        }
+
+        /// <summary>
+        /// Every stored review, or null when the store could not be read (the reason is in the log). Null is not "no
+        /// reviews": answer it with an error, or leave the reviews out of an answer that is about something else.
+        /// </summary>
+        protected AllReviewsStore? ReadReviews()
+        {
+            try
+            {
+                return _userConfigurationManager.GetAllReviews();
+            }
+            catch (Exception)
+            {
+                return null; // logged where it was read
+            }
         }
 
         /// <summary>
@@ -201,9 +217,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
         /// Shared by <see cref="GetReviewRatings"/> and the tag-cache payload so
         /// a poster chip shows the same average whichever way it was resolved.
         /// </summary>
-        protected IEnumerable<(string Key, double Sum, int Count)> AggregateVisibleReviewRatings(ReviewVisibilityContext ctx, Func<string, bool> wanted)
+        protected IEnumerable<(string Key, double Sum, int Count)> AggregateVisibleReviewRatings(AllReviewsStore store, ReviewVisibilityContext ctx, Func<string, bool> wanted)
         {
-            var store = _userConfigurationManager.GetAllReviews();
             var totals = new Dictionary<string, (double Sum, int Count)>(StringComparer.Ordinal);
 
             foreach (var kvp in store.Reviews)

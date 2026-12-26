@@ -26,7 +26,7 @@ const unavailable = () => Promise.reject(Object.assign(new Error('HTTP 500'), { 
 
 test('BUG-021: a failed server listing rejects instead of answering no servers, and is asked again next time', async t => {
   let down = true;
-  const h = setup(t, { get: path => (path === '/sonarr' && down ? unavailable() : path === '/sonarr' ? Promise.resolve([{ id: 1, name: 'Sonarr', isDefault: true }]) : Promise.resolve({})) });
+  const h = setup(t, { get: path => (path === '/sonarr' && down ? unavailable() : path === '/sonarr' ? Promise.resolve([{ id: 1, name: 'Sonarr', isDefault: true }]) : Promise.resolve({ profiles: [] })) });
   await assert.rejects(h.api.fetchAdvancedRequestData('tv'));
   down = false;
   const data = await h.api.fetchAdvancedRequestData('tv');
@@ -70,7 +70,7 @@ test('BUG-021: the season dialog says the server options failed, and Request sti
 });
 
 test('BUG-022: a failed issue list says the issues could not be loaded, not that there are none', async t => {
-  const h = setup(t, { get: path => (path === '/issue' ? unavailable() : Promise.resolve({})), files: ['modal.js', 'issue-reporter.js'], je: {
+  const h = setup(t, { get: path => (path === '/issue' ? unavailable() : Promise.resolve(path === '/user-status' ? { active: true, userFound: true } : {})), files: ['modal.js', 'issue-reporter.js'], je: {
     pluginConfig: { JellyseerrEnabled: true, JellyseerrShowReportButton: true }, icon: () => '', IconName: {},
     jellyseerrUI: { addMainStyles() {} } } });
   h.expectConsoleError(/Failed to load existing issues/);

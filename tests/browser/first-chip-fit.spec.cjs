@@ -1,25 +1,26 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect, loadScripts, give, TOOLS, root } = require('./helpers/tag-page.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
-const en = JSON.parse(fs.readFileSync(path.join(root, 'locales/en.json')));
 
 /** Use the real renderers, a linked Jellyfin poster and the bundled icon fonts. */
 async function setup(page) {
-  await page.goto('/');
-  await page.setContent(`<style>
-    @font-face { font-family:'JE Material Symbols Outlined'; src:url('/Jellyfin.Plugin.JellyfinEnhanced/js/fonts/materialsymbolsoutlined-subset.woff2') }
+  await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>
     .cardBox { container-type:inline-size; width:180px }
     .cardScalable { position:relative; width:180px; height:270px }
     .cardImageContainer { position:absolute; inset:0; border-radius:8px }
     .je-tag-host { position:absolute!important; inset:0 }
   </style><div class="card" data-type="Movie"><div class="cardBox"><div class="cardScalable"><a class="cardImageContainer" href="#/details?id=0123456789abcdef0123456789abcdef"></a><div class="je-tag-host"></div></div><div class="cardText">Fixture</div></div></div>`);
-  await page.evaluate(en => {
+  await page.evaluate(TOOLS);
+  await give(page, ['icons']);
+  await page.evaluate(() => window.jeTest.icons());
+  await page.evaluate(() => {
+    let texts;
+    const en = key => (texts ??= JSON.parse(window.jeSources.english))[key];
     window.JellyfinEnhanced = { pluginConfig:{}, currentSettings:{tagLayoutSettingsVersion:1,tagLayout:'corners',tagEdgeSpacing:'flush'},
-      t:key=>en[key] || key, tagPipeline:{registerRenderer(name, renderer){ this[name]=renderer; renderer.injectCss?.(); },clearProcessed(){},scheduleScan(){}} };
-  }, en);
-  for (const file of ['core/ui-kit.js','core/tag-renderer-base.js','core/tag-layout.js','tags/tag-layout-styles.js',
-    'tags/tag-styles.js','tags/status-vocabulary.js','tags/statustags.js','tags/awardstags.js']) await page.addScriptTag({path:path.join(root,file)});
+      t:key=>en(key) || key, tagPipeline:{registerRenderer(name, renderer){ this[name]=renderer; renderer.injectCss?.(); },clearProcessed(){},scheduleScan(){}} };
+  });
+  await loadScripts(page, ['english','core/ui-kit.js','core/tag-renderer-base.js','core/tag-layout.js','tags/tag-layout-styles.js',
+    'tags/tag-styles.js','tags/status-vocabulary.js','tags/statustags.js','tags/awardstags.js']);
   await page.evaluate(() => {
     JellyfinEnhanced.initializeStatusTags(); JellyfinEnhanced.initializeAwardsTags();
   });
@@ -36,7 +37,7 @@ async function awards(page, styled) {
     if(styled){const s=document.createElement('style');s.id='fit-colours';s.textContent=JE.tagStyles.buildCss({awards:{certifiedFresh:{border:'rgba(255, 0, 0, 1)'}}});document.head.append(s);}
     JE.tagPipeline.awards.renderFromServerCache(h,{Awards:{CertifiedFresh:true}});
     JE.tagPipeline.status.renderFromServerCache(h,{Type:'Movie',DateCreated:new Date().toISOString()});
-    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    L.flushFit();
     const results=[];
     for(let i=0;i<3;i++){
       L.refreshPresentation(h);L.flushFit();
@@ -68,7 +69,7 @@ test('linked production Awards constrain the chip and ellipsize inside its Flush
 
 test('linked production Language code ellipsizes inside the constrained chip',async ({page})=>{
   await setup(page);
-  for(const file of ['core/media-language.js','tags/languagetags.js']) await page.addScriptTag({path:path.join(root,file)});
+  await loadScripts(page, ['core/media-language.js','tags/languagetags.js']);
   const r=await page.evaluate(async()=>{
     const JE=JellyfinEnhanced,L=JE.core.tagLayout,h=document.querySelector('.je-tag-host');JE.initializeLanguageTags();
     Object.assign(JE.currentSettings,{languageTagsStyle:'codes',languageTagsShowAudio:true,
@@ -77,7 +78,7 @@ test('linked production Language code ellipsizes inside the constrained chip',as
     JE.tagPipeline.status.renderFromServerCache(h,{Type:'Movie',DateCreated:new Date().toISOString()});
     // Narrow the card until the production regional language code needs fitting.
     document.querySelector('.cardBox').style.width='40px';document.querySelector('.cardScalable').style.width='40px';
-    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));L.flushFit();
+    window.jeTest.resized();L.flushFit();
     const c=h.querySelector('.language-chip'),a=c.parentElement,t=c.querySelector('.je-tag-fit-text');
     return {linked:a.matches('.language-link'),width:c.getBoundingClientRect().width,budget:parseFloat(a.style.getPropertyValue('--je-chip-fit-width')),
       ellipsis:t?getComputedStyle(t).textOverflow:null,overflow:t?t.scrollWidth>t.clientWidth:false};
@@ -117,7 +118,7 @@ async function chipGeometry(page, kind, linked, styled, actual = false, mixed = 
     }
     await document.fonts.load('16px "JE Material Symbols Outlined"','theaters');await document.fonts.ready;
     await Promise.all([...h.querySelectorAll('img')].map(i=>i.decode().catch(()=>{})));
-    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));L.flushFit();
+    window.jeTest.resized();L.flushFit();
     const selector={custom:'.custom-tag',rating:'.rating-tag',awards:'.awards-tag',genre:'.genre-tag',status:'.status-tag',quality:'.quality-overlay-label',language:'.language-chip',languageFlag:'.language-chip',logoText:'.je-logo-chip',logoImage:'.je-logo-chip'}[kind];
     let chip=h.querySelector(selector);const fit=chip.closest('a')||chip;
     // Capture the intrinsic box measured by measureFit, before its writes.
@@ -134,7 +135,7 @@ async function chipGeometry(page, kind, linked, styled, actual = false, mixed = 
       const opposite=group==='status'?'awards':'status';
       JE.currentSettings.tagLayouts.corners.groups.push({group:opposite,slot:'mr'});L.invalidateSettings();L.refreshPresentation(h);
       render(opposite,opposite==='status'?{Type:'Movie',DateCreated:new Date().toISOString()}:{Awards:{CertifiedFresh:true}});
-      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));L.flushFit();
+      window.jeTest.resized();L.flushFit();
     }else{fit.setAttribute('data-je-fit-width','');fit.style.setProperty('--je-chip-fit-width',kind==='rating'?'38px':'88px');}
     const after=geometry();
     return {before,after,hidden:chip.hasAttribute('data-je-overflow'),more:[...h.querySelectorAll('.je-tag-more:not([data-je-overflow])')].map(chip=>({text:chip.textContent,title:chip.title})),html:chip.outerHTML+JSON.stringify([...chip.querySelectorAll('.je-tag-fit-text,.custom-tag-text,.rating-text,span:last-child')].map(t=>({text:t.textContent,w:t.clientWidth,sw:t.scrollWidth,ellipsis:getComputedStyle(t).textOverflow,min:getComputedStyle(t).minWidth}))),constrained:!!chip.closest('[data-je-fit-width]'),textEllipsis:[...chip.querySelectorAll('.je-tag-fit-text,.custom-tag-text,.rating-text,.awards-tag > span:last-child')].some(t=>getComputedStyle(t).textOverflow==='ellipsis'&&t.scrollWidth>t.clientWidth)};
@@ -144,7 +145,7 @@ async function chipGeometry(page, kind, linked, styled, actual = false, mixed = 
 for(const kind of ['custom','rating','status','quality','genre','language','languageFlag','awards','logoText','logoImage']){
   test(`production ${kind} keeps its flex height, icon alignment and Flush paint when constrained`,async ({page})=>{
     await setup(page);
-    for(const file of ['core/media-language.js','tags/languagetags.js','tags/customtags.js','tags/rating-sources.js','tags/ratingtags.js','tags/qualitytags.js','tags/genretags.js','tags/logotags.js'])await page.addScriptTag({path:path.join(root,file)});
+    await loadScripts(page, ['core/media-language.js','tags/languagetags.js','tags/customtags.js','tags/rating-sources.js','tags/ratingtags.js','tags/qualitytags.js','tags/genretags.js','tags/logotags.js']);
     await page.evaluate(()=>{const JE=JellyfinEnhanced;JE.initializeLanguageTags();JE.initializeCustomTags();JE.initializeRatingTags();JE.initializeQualityTags();JE.initializeGenreTags();JE.initializeLogoTags();});
     for(const linked of kind==='language'||kind==='languageFlag'||kind==='awards'?[false,true]:[true]) for(const styled of [false,true]){
       // Each sample starts from fresh production markup and stylesheet state.
@@ -166,7 +167,7 @@ for(const kind of ['custom','rating','status','quality','genre','language','lang
 const textLogoCases = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../fixtures/first-chip-text-fit.json')));
 test('text-logo side fixtures keep web/native font size and letter spacing while ellipsizing',async ({page})=>{
   await setup(page);
-  await page.addScriptTag({path:path.join(root,'tags/logotags.js')});
+  await loadScripts(page, ['tags/logotags.js']);
   const noto=require('node:zlib').brotliDecompressSync(fs.readFileSync(path.resolve(root,'../Assets/PosterTags/fonts/NotoSans-Bold.ttf.br'))).toString('base64');
   await page.addStyleTag({content:`@font-face{font-family:FitNoto;src:url(data:font/ttf;base64,${noto});font-weight:700}body{font-family:FitNoto,sans-serif}`});
   await page.evaluate(()=>JellyfinEnhanced.initializeLogoTags());
@@ -177,7 +178,7 @@ test('text-logo side fixtures keep web/native font size and letter spacing while
       Object.assign(JE.currentSettings,{tagScale:row.scale,tagGap:'tight',tagLayouts:{corners:{groups:[{group:'logos',slot:row.slot},{group:'status',slot:row.slot==='ml'?'mr':'ml'}]}}});L.invalidateSettings();
       const w=document.createElement('div');w.className='logo-overlay-container';w.append(JE.logoTags.buildChip({kind:'studio',name:row.name,logo:null}));L.commitGroup(h,'logos',w);
       JE.tagPipeline.status.renderFromServerCache(h,{Type:'Movie',DateCreated:new Date().toISOString()});
-      await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));L.flushFit();
+      await document.fonts.ready;window.jeTest.resized();L.flushFit();
       const c=h.querySelector('.je-logo-chip'),s=getComputedStyle(c),t=c.querySelector('.je-tag-fit-text'),ts=getComputedStyle(t||c);
       return {fontSize:parseFloat(s.fontSize),spacing:parseFloat(s.letterSpacing),textFontSize:parseFloat(ts.fontSize),textSpacing:parseFloat(ts.letterSpacing),ellipsis:ts.textOverflow,overflow:t?t.scrollWidth>t.clientWidth:false,html:h.outerHTML};
     },row);
@@ -190,7 +191,7 @@ test('text-logo side fixtures keep web/native font size and letter spacing while
 
 test('production rating keeps its full value in overflow beside a language column', async ({page}) => {
   await setup(page);
-  for (const file of ['core/media-language.js','tags/languagetags.js','tags/rating-sources.js','tags/ratingtags.js']) await page.addScriptTag({path:path.join(root,file)});
+  await loadScripts(page, ['core/media-language.js','tags/languagetags.js','tags/rating-sources.js','tags/ratingtags.js']);
   await page.evaluate(()=>{JellyfinEnhanced.initializeRatingTags();JellyfinEnhanced.initializeLanguageTags();});
   for (const styled of [false,true]) {
     const fitted = await chipGeometry(page,'rating',true,styled,true,true);
@@ -206,7 +207,7 @@ test('production rating keeps its full value in overflow beside a language colum
 
 test('visible production rating retains its presentation with an ample Flush budget', async ({page}) => {
   await setup(page);
-  for (const file of ['tags/rating-sources.js','tags/ratingtags.js']) await page.addScriptTag({path:path.join(root,file)});
+  await loadScripts(page, ['tags/rating-sources.js','tags/ratingtags.js']);
   await page.evaluate(()=>JellyfinEnhanced.initializeRatingTags());
   for (const styled of [false,true]) {
     const r = await chipGeometry(page,'rating',true,styled,'ample');

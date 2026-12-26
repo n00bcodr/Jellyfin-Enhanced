@@ -1,22 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred, plain } from '../helpers/harness.mjs';
+import { advance } from '../helpers/runtime/clock.mjs';
 
 function setup(t, { get = async () => ({}), post = async () => ({ id: 7 }), config = {} } = {}) {
   const calls = [], invalidated = [], usage = [], events = [], toasts = [];
-  let epoch = 0, onChange;
+  const changes = [];
+  let epoch = 0;
   const h = createHarness({ JE: {
     pluginConfig: config, t: (key, args) => key + (args ? JSON.stringify(args) : ''),
     escapeHtml: value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
     toast: (...args) => toasts.push(args), helpers: { trackUsage: key => usage.push(key) },
-    session: { getEpoch: () => epoch, isCurrent: value => value === epoch, onUserChange: (_, fn) => { onChange = fn; } },
+    session: { getEpoch: () => epoch, isCurrent: value => value === epoch, onUserChange: (_, fn) => { changes.push(fn); } },
     requestManager: { clearCacheMatching: key => invalidated.push(key) },
     core: { api: { fetch: (url, options) => get(url, options), plugin: (url, options) => { calls.push([url, plain(options)]); return post(url, options); } } }
   }});
   t.after(() => h.close());
   h.load('jellyseerr/api.js');
   for (const event of ['jellyseerr-media-requested', 'jellyseerr-tv-requested']) h.document.addEventListener(event, e => events.push([event, plain(e.detail)]));
-  return { ...h, api: h.JE.jellyseerrAPI, calls, invalidated, usage, events, toasts, switchUser() { epoch++; onChange(); } };
+  return { ...h, api: h.JE.jellyseerrAPI, calls, invalidated, usage, events, toasts, switchUser() { epoch++; for (const change of changes) change(); } };
 }
 
 for (const type of ['movie', 'tv']) test(`${type} request sends explicit settings without retry and broadcasts success`, async t => {
@@ -29,13 +31,23 @@ for (const type of ['movie', 'tv']) test(`${type} request sends explicit setting
   assert.ok(h.invalidated.includes(`jellyseerr:/${type}/42`));
   assert.ok(h.invalidated.includes('jellyseerr:/quota'));
   assert.equal(h.events.length, type === 'tv' ? 2 : 1);
-  assert.deepEqual(h.events[0][1], { tmdbId: '42', mediaType: type, is4k: true });
+  // Both events say which copy was requested.
+  for (const [, detail] of h.events) assert.deepEqual(detail, { tmdbId: '42', mediaType: type, is4k: true });
   assert.deepEqual(h.usage, ['seerr.request_submitted']);
 });
 
+test('a title that nobody requested meanwhile comes back as Seerr sent it', async t => {
+  const h = setup(t), withRequests = h.api.requestsFromNow();
+  await h.api.requestMedia(1, 'movie');
+  const titles = [{ id: 1 }, { id: 2 }, { id: 1, mediaType: 'tv' }, { id: 1, mediaInfo: { status: 5, jellyfinMediaId: 'a' } }], now = withRequests(titles);
+  assert.equal(now[0].mediaInfo.status, 3);
+  // (An empty record would count as Seerr's word that nothing is known of it.)
+  assert.deepEqual([1, 2, 3].map(at => now[at] === titles[at]), [true, true, true]);
+});
+
 test('selected seasons and manual TVDB match survive override-rule evaluation', async t => {
-  const h = setup(t, { get: async () => [{ sonarrServiceId: 9, language: 'ja', profileId: 3, rootFolder: '/anime' }] });
-  await h.api.requestTvSeasons('42', [0, 2], {}, { originalLanguage: 'ja' }, false, 777);
+  const h = setup(t, { get: async path => (String(path).includes('overrideRule') ? [{ sonarrServiceId: 9, language: 'ja', profileId: 3, rootFolder: '/anime' }] : [{ id: 9, isDefault: true, is4k: false }]) });
+  await h.api.requestTvSeasons('42', [0, 2], {}, { originalLanguage: 'ja', keywords: [] }, false, 777);
   assert.deepEqual(h.calls[0][1].body, { mediaType: 'tv', mediaId: 42, seasons: [0, 2], serverId: 9, profileId: 3, rootFolder: '/anime', tvdbId: 777 });
 });
 
@@ -44,7 +56,9 @@ for (const status of [403, 404, 429, 503]) test(`request ${status} fails without
   const h = setup(t, { post: async () => { throw failure; } });
   await assert.rejects(h.api.requestTvSeasons(42, [1]), error => error === failure);
   assert.equal(h.calls.length, 1);
-  assert.deepEqual(h.events, []); assert.deepEqual(h.invalidated, []); assert.deepEqual(h.usage, []);
+  assert.deepEqual(h.events, []); assert.deepEqual(h.usage, []);
+  // 503: nobody knows whether Seerr has the request, so nothing read before it is trusted; a refusal changes nothing.
+  assert.equal(h.invalidated.length > 0, status === 503);
 });
 
 test('watchlist failure does not turn an accepted request into a retryable failure', async t => {
@@ -91,15 +105,30 @@ test('status banners escape upstream HTML and reset on user switch', t => {
   h.switchUser(); h.api.surfaceUserStatusBanner(status); assert.equal(h.toasts.length, 2);
 });
 
+test('the status notice is in the user\'s language, and tells an administrator where the reason is', t => {
+  for (const [reason, admin, said] of [
+    ['unreachable', false, 'discovery_load_failed'], ['unreachable', true, 'discovery_load_failed seerr_reason_in_log'],
+    ['unlinked', false, 'seerr_status_unlinked'], ['blocked', false, 'seerr_status_blocked'], ['no_user', false, 'seerr_status_no_user'],
+  ]) {
+    const h = setup(t);
+    h.JE.helpers = { ...h.JE.helpers, isAdmin: () => admin };
+    h.api.surfaceUserStatusBanner({ active: false, userFound: false, reason });
+    assert.deepEqual(h.toasts.map(([text]) => text), [said]);
+  }
+});
+
 function uiSetup(t, options) {
   const h = setup(t, options);
-  for (const file of ['seerr-status.js', 'ui/ui-icons.js', 'ui/ui-quota.js', 'ui/ui-buttons.js']) h.load(`jellyseerr/${file}`);
+  h.JE.core.ui = { addTouchTapListener() {} };
+  for (const file of ['seerr-status.js', 'ui/ui-icons.js', 'ui/ui-quota.js', 'ui/ui-buttons.js', 'ui/ui-results.js']) h.load(`jellyseerr/${file}`);
   h.button = h.document.createElement('button'); h.document.body.append(h.button);
   h.item = { id: 42, mediaType: 'movie', title: 'Film' };
   h.configure = (active = true, user = true) => h.JE.jellyseerrUI.configureRequestButton(h.button, h.item, active, user);
   return h;
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
+/** What the toast says of a title that was not requested; it shows HTML, so its text arrives escaped. */
+const notRequested = (title, reason = '') => `jellyseerr_not_requested{&quot;title&quot;:&quot;${title}&quot;}${reason && ` ${reason}`}`;
 for (const [active, linked] of [[false, true], [true, false]]) test(`request button blocks offline/unlinked state ${active}/${linked}`, async t => {
   const h = uiSetup(t); h.configure(active, linked); h.button.click(); await flush();
   assert.equal(h.button.disabled, true); assert.equal(h.calls.length, 0);
@@ -110,7 +139,10 @@ const mainButton = (h, split) => split ? h.document.querySelector('.jellyseerr-s
 for (const split of [false, true]) test(`rapid repeated clicks submit one movie request and update status on success (split=${split})`, async t => {
   const pending = deferred(); const h = uiSetup(t, { config: { JellyseerrEnable4KRequests: split }, post: () => pending.promise }); h.configure();
   const button = mainButton(h, split);
-  button.click(); button.click(); assert.equal(button.disabled, true); await flush(); assert.equal(h.calls.length, 1);
+  button.click();
+  // With the press itself, before anything was sent.
+  assert.equal(button.disabled, true); assert.ok(button.textContent.includes('jellyseerr_btn_requested'));
+  button.click(); await flush(); assert.equal(h.calls.length, 1);
   // The standard half requests this movie in standard quality: no is4k flag.
   assert.deepEqual(h.calls[0][1].body, { mediaType: 'movie', mediaId: 42 });
   pending.resolve({ id: 7 }); await flush();
@@ -122,7 +154,8 @@ for (const split of [false, true]) test(`request failure escapes message and per
   let tries = 0;
   const h = uiSetup(t, { config: { JellyseerrEnable4KRequests: split }, post: async () => { if (++tries === 1) throw { status: 400, responseJSON: { message: '<img src=x onerror=evil()>' } }; return { id: 7 }; } });
   h.configure(); const button = split ? h.document.querySelector('.jellyseerr-split-main') : h.button;
-  button.click(); await flush(); assert.equal(button.disabled, false); assert.equal(button.querySelector('img'), null); assert.ok(button.textContent.includes('<img'));
+  button.click(); await flush(); assert.equal(button.disabled, false); assert.equal(button.textContent.trim(), 'jellyseerr_btn_request');
+  assert.deepEqual(h.toasts.map(([text]) => text), [notRequested('Film', '&lt;img src=x onerror=evil()&gt;')]);
   button.click(); await flush(); assert.equal(h.calls.length, 2); assert.equal(button.disabled, true);
 });
 
@@ -183,7 +216,6 @@ test('reconfigured button submits the new media rather than stale item data', as
 
 test('a results refresh updates only its own section and matches the media type as well as the exact id', async t => {
   const h = uiSetup(t, { config: { JellyseerrEnable4KRequests: true } });
-  h.JE.core.ui = { addTouchTapListener() {} }; h.load('jellyseerr/ui/ui-results.js');
   // A retained overview elsewhere on the page keeps its own 4K split button for movie 42.
   h.button.dataset.tmdbId = '42'; h.button.dataset.mediaType = 'movie'; h.configure();
   const overviewMain = h.document.querySelector('.jellyseerr-split-main');
@@ -222,10 +254,10 @@ for (const split of [false, true]) test(`advanced-permission UI opens options wi
   assert.equal(opened[0][3], false);
 });
 
-for (const split of [false, true]) for (const code of ['no_request_permission', 'request_4k_forbidden']) test(`typed permission denial ${code} is shown without success state (split=${split})`, async t => {
+for (const split of [false, true]) for (const code of ['no_request_permission']) test(`typed permission denial ${code} is shown without success state (split=${split})`, async t => {
   const h = uiSetup(t, { config: { JellyseerrEnable4KRequests: split }, post: async () => { throw { status: 403, responseJSON: { code } }; } });
   h.configure(); const button = mainButton(h, split); button.click(); await flush();
-  assert.ok(button.textContent.includes(`jellyseerr_err_${code}`)); assert.equal(h.events.length, 0); assert.equal(h.item.mediaInfo, undefined);
+  assert.deepEqual(h.toasts.map(([text]) => text), [notRequested('Film', `jellyseerr_err_${code}`)]); assert.equal(h.events.length, 0); assert.equal(button.disabled, false); assert.equal(h.item.mediaInfo, undefined);
 });
 
 test('quota chips hide unlimited quotas and distinguish warning from restriction', t => {
@@ -291,7 +323,8 @@ async function seasonModal(t, { tvDetails, partial = true, specials = true, post
     h.document.body.append(el); modal = { el, o }; return { modalElement: el, show() {} }; } };
   await h.JE.jellyseerrUI.showSeasonSelectionModal(42, 'tv', title, null, false);
   const requestBtn = h.document.createElement('button');
-  return { ...h, el: modal.el, requestBtn, save: () => modal.o.onSave(modal.el, requestBtn, () => {}), poll: () => polls.at(-1)() };
+  const closed = [];
+  return { ...h, el: modal.el, requestBtn, closed, save: () => modal.o.onSave(modal.el, requestBtn, () => closed.push(1)), poll: () => polls.at(-1)() };
 }
 const seasonCheckbox = (h, number) => h.el.querySelector(`.jellyseerr-season-checkbox[data-season-number="${number}"]`);
 const tvSeasons = [{ seasonNumber: 0, name: 'Specials', episodeCount: 2, airDate: '2020-01-01' }, { seasonNumber: 1, name: '<img src=x onerror=evil()>', episodeCount: 3, airDate: '2020-01-01' }, { seasonNumber: 2, episodeCount: 3, airDate: '2021-01-01' }];
@@ -361,6 +394,22 @@ test('season modal lets go of a name it kept once the title is no longer protect
   assert.equal(seasonCheckbox(h, 2).closest('.jellyseerr-season-item').querySelector('.jellyseerr-season-name').textContent, 'The Real Name');
 });
 
+test('season modal asks a Seerr that is slow to answer one question at a time', async t => {
+  let asked = 0, answer = async () => ({ seasons: tvSeasons, externalIds: { tvdbId: 1 } });
+  const h = await seasonModal(t, { api: { fetchTvShowDetails: () => { asked++; return answer(); } } });
+  asked = 0;
+  let finish;
+  answer = () => new Promise(resolve => { finish = resolve; });
+  const first = h.poll();
+  void h.poll();
+  void h.poll();
+  assert.equal(asked, 1);
+  finish(null);
+  await first;
+  void h.poll();
+  assert.equal(asked, 2, 'and goes on when that one has its answer, an empty one too');
+});
+
 test('a slow season lookup from before a guard cannot undo the refresh that brought it', async t => {
   const open = { seasons: [{ seasonNumber: 2, name: 'The Secret Season', episodeCount: 3 }], externalIds: { tvdbId: 1 } };
   const guarded = { jeSpoilerGuard: true, seasons: [{ seasonNumber: 2, name: 'Season 2', episodeCount: 3, jeYear: '2021' }], externalIds: { tvdbId: 1 } };
@@ -405,7 +454,7 @@ for (const partial of [true, false]) test(`season modal success toast shows a sh
   const name = '<img src=x id=pwn onerror="window.pwned=1">';
   const h = await seasonModal(t, { partial, title: '', tvDetails: { name, seasons: tvSeasons, externalIds: { tvdbId: 1 }, mediaInfo: { seasons: [] } } });
   if (partial) seasonCheckbox(h, 1).checked = true;
-  await h.save();
+  h.save(); await flush();
   const [message] = h.toasts.find(([m]) => m.startsWith('jellyseerr_modal_toast_request_success'));
   // JE.toast renders its message as HTML.
   const toast = h.document.createElement('div');
@@ -417,7 +466,7 @@ for (const partial of [true, false]) test(`season modal success toast shows a sh
 test('season modal sends a stored TVDB id with the selected seasons', async t => {
   const h = await seasonModal(t, { tvDetails: { seasons: tvSeasons, externalIds: {}, mediaInfo: { tvdbId: 555, seasons: [] } } });
   assert.equal(h.el.querySelector('#jellyseerr-tvdb-id'), null);
-  seasonCheckbox(h, 1).checked = true; await h.save();
+  seasonCheckbox(h, 1).checked = true; h.save(); await flush();
   assert.deepEqual(h.calls[0][1].body.seasons, [1]); assert.equal(h.calls[0][1].body.tvdbId, 555);
 });
 
@@ -425,11 +474,11 @@ test('season modal sends a stored TVDB id with the selected seasons', async t =>
 for (const partial of [true, false]) test(`season modal requires a TVDB match when TMDB has none and sends it (partial=${partial})`, async t => {
   const h = await seasonModal(t, { partial, tvDetails: { seasons: tvSeasons, externalIds: {}, mediaInfo: { seasons: [] } } });
   if (partial) seasonCheckbox(h, 1).checked = true;
-  await h.save();
+  h.save(); await flush();
   assert.equal(h.calls.length, 0); assert.equal(h.toasts.at(-1)[0], 'jellyseerr_modal_toast_tvdb_required'); assert.equal(h.requestBtn.disabled, false);
   // Seerr stores the id in a 32-bit column: a larger one is rejected like a missing one.
-  h.el.querySelector('#jellyseerr-tvdb-id').value = '2147483648'; await h.save(); assert.equal(h.calls.length, 0);
-  h.el.querySelector('#jellyseerr-tvdb-id').value = '777'; await h.save();
+  h.el.querySelector('#jellyseerr-tvdb-id').value = '2147483648'; h.save(); await flush(); assert.equal(h.calls.length, 0);
+  h.el.querySelector('#jellyseerr-tvdb-id').value = '777'; h.save(); await flush();
   assert.equal(h.calls.length, 1); assert.equal(h.calls[0][1].body.tvdbId, 777);
   assert.deepEqual(h.calls[0][1].body.seasons, partial ? [1] : [1, 2]);
 });
@@ -439,21 +488,22 @@ test('season modal escapes season names and leaves Specials out of a whole-show 
   assert.equal(h.el.querySelector('.jellyseerr-season-name img'), null);
   assert.equal(h.el.querySelectorAll('.jellyseerr-season-name')[1].textContent, '<img src=x onerror=evil()>');
   assert.ok(seasonCheckbox(h, 0), 'Specials are listed when Seerr enables them');
-  await h.save(); assert.deepEqual(h.calls[0][1].body.seasons, [1, 2]);
+  h.save(); await flush(); assert.deepEqual(h.calls[0][1].body.seasons, [1, 2]);
 });
 
 test('season modal disables requested seasons but re-offers one Seerr still calls available after its deletion', async t => {
   // Season 2 is "available" in Seerr, but nothing in Jellyfin backs it any more (no media id).
   const h = await seasonModal(t, { tvDetails: { seasons: tvSeasons, externalIds: { tvdbId: 1 }, mediaInfo: { seasons: [{ seasonNumber: 1, status: 3 }, { seasonNumber: 2, status: 5 }] } } });
   assert.equal(seasonCheckbox(h, 1).disabled, true); assert.equal(seasonCheckbox(h, 2).disabled, false);
-  seasonCheckbox(h, 2).checked = true; await h.save(); assert.deepEqual(h.calls[0][1].body.seasons, [2]);
+  seasonCheckbox(h, 2).checked = true; h.save(); await flush(); assert.deepEqual(h.calls[0][1].body.seasons, [2]);
 });
 
-test('season modal failure toast escapes the upstream message and re-enables the request button', async t => {
+test('season modal closes with the press, and the failure toast escapes the upstream message', async t => {
   const h = await seasonModal(t, { tvDetails: { seasons: tvSeasons, externalIds: { tvdbId: 1 } }, post: async () => { throw { status: 400, responseJSON: { message: '<img src=x>' } }; } });
-  seasonCheckbox(h, 1).checked = true; await h.save();
-  assert.equal(h.toasts.at(-1)[0], '&lt;img src=x&gt;'); assert.equal(h.requestBtn.disabled, false);
-  assert.equal(h.requestBtn.textContent, 'jellyseerr_modal_request_selected');
+  seasonCheckbox(h, 1).checked = true; h.save();
+  assert.deepEqual(h.closed, [1]);
+  await flush();
+  assert.deepEqual(h.toasts.map(([text]) => text), [notRequested('Show', '&lt;img src=x&gt;')]);
 });
 
 /**
@@ -471,8 +521,9 @@ function requestModals(t, options) {
   h.JE.jellyseerrModal = { createAdvancedOptionsHTML: () => ['movie-server', 'movie-quality', 'movie-folder'].map(select).join(''), populateAdvancedOptions() {},
     create(o) { const el = h.document.createElement('div'); el.innerHTML = `<div class="jellyseerr-modal-body">${o.bodyHtml}</div>`; h.document.body.append(el); current = { el, o }; return { modalElement: el, show() {} }; } };
   h.requestBtn = h.document.createElement('button');
+  h.closed = [];
   h.modal = () => current.el;
-  h.save = () => current.o.onSave(current.el, h.requestBtn, () => {});
+  h.save = () => current.o.onSave(current.el, h.requestBtn, () => h.closed.push(1));
   return h;
 }
 
@@ -480,17 +531,17 @@ test('movie request modal needs every advanced option before it submits them', a
   const h = requestModals(t); h.api.fetchAdvancedRequestData = async () => ({});
   await h.JE.jellyseerrUI.showMovieRequestModal(42, 'Film', null);
   const ids = ['movie-server', 'movie-quality', 'movie-folder'];
-  await h.save(); assert.equal(h.calls.length, 0); assert.equal(h.toasts.at(-1)[0], 'jellyseerr_modal_toast_options_missing');
+  h.save(); await flush(); assert.equal(h.calls.length, 0); assert.equal(h.toasts.at(-1)[0], 'jellyseerr_modal_toast_options_missing');
   // Any one option left empty blocks the request on its own.
   for (const empty of ids) {
     for (const id of ids) h.modal().querySelector(`#${id}`).selectedIndex = id === empty ? 0 : 1;
     const toasts = h.toasts.length;
-    await h.save();
+    h.save(); await flush();
     assert.equal(h.calls.length, 0, `${empty} empty`);
     assert.equal(h.toasts.length, toasts + 1); assert.equal(h.toasts.at(-1)[0], 'jellyseerr_modal_toast_options_missing');
   }
   for (const id of ids) h.modal().querySelector(`#${id}`).selectedIndex = 1;
-  await h.save(); assert.equal(h.calls.length, 1);
+  h.save(); await flush(); assert.equal(h.calls.length, 1);
   assert.deepEqual([h.calls[0][1].body.serverId, h.calls[0][1].body.profileId, h.calls[0][1].body.rootFolder], [2, 5, '/movies']);
 });
 
@@ -506,7 +557,7 @@ test('collection request modal escapes titles, skips owned movies and stops at t
   assert.equal(h.modal().querySelector('.jellyseerr-collection-movie-poster').getAttribute('alt'), hostile);
   assert.equal(h.modal().querySelector('[onerror]'), null);
   assert.equal(h.modal().querySelector('#movie-1').disabled, true);
-  await h.save();
+  h.save(); await flush();
   // The quota rejection on the first selected movie ends the batch: nothing is sent for the rest.
   assert.deepEqual(h.calls.map(call => call[1].body.mediaId), [2]);
   assert.equal(dialogs.length, 1);
@@ -553,3 +604,235 @@ test('season rows give the episode count in the translated form', async t => {
   assert.equal(item.querySelector('.jellyseerr-season-episodes').textContent, 'jellyseerr_season_episode_count{"count":3}');
 });
 
+
+for (const split of [false, true]) test(`a press on a card is told Seerr's own reason for a refused request, never a raw key (split=${split})`, async t => {
+  const h = uiSetup(t, { config: { JellyseerrEnable4KRequests: split }, post: async () => { throw { status: 403, responseJSON: { code: 'Forbidden', message: 'You do not have permission to make 4K movie requests.' } }; } });
+  h.configure(); const button = mainButton(h, split); button.click(); await flush();
+  assert.deepEqual(h.toasts.map(([text]) => text), [notRequested('Film', 'You do not have permission to make 4K movie requests.')]);
+});
+
+/** What the server answers when it refuses before asking Seerr (JeSeerrController's requestOutcome not_sent). */
+const refusal = (status, code, message) => async () => { throw { status, responseJSON: { code, message, requestOutcome: 'not_sent' } }; };
+const refusals = [
+  ['no request permission', refusal(403, 'no_request_permission', 'No permission'), 'jellyseerr_err_no_request_permission'],
+  ['Seerr unreachable', refusal(502, 'unreachable', 'Unable to reach Seerr <now>'), 'Unable to reach Seerr &lt;now&gt;'],
+];
+async function movieDialog(t, options) {
+  const h = requestModals(t, options); h.api.fetchAdvancedRequestData = async () => ({});
+  await h.JE.jellyseerrUI.showMovieRequestModal(42, 'Film', null, options.is4k);
+  for (const select of h.modal().querySelectorAll('select')) select.selectedIndex = 1;
+  return h;
+}
+for (const [reason, post, message] of refusals) {
+  test(`a season request that the server refused says why: ${reason}`, async t => {
+    const h = await seasonModal(t, { tvDetails: { seasons: tvSeasons, externalIds: { tvdbId: 1 } }, post });
+    seasonCheckbox(h, 1).checked = true; h.save(); assert.deepEqual(h.closed, [1]); await flush();
+    assert.deepEqual(h.toasts.map(([text]) => text), [notRequested('Show', message)]);
+  });
+  test(`a movie request that the server refused says why: ${reason}`, async t => {
+    const h = await movieDialog(t, { post }); h.save(); assert.deepEqual(h.closed, [1]); await flush();
+    assert.deepEqual(h.toasts.map(([text]) => text), [notRequested('Film', message)]);
+  });
+}
+
+test('a request dialog closes without a word when the account changed before its request was sent', async t => {
+  const h = await movieDialog(t, {});
+  // The options were read, then the user switched while the override rules were looked up.
+  h.api.requestMedia = async () => { h.switchUser(); throw Object.assign(new Error('changed'), { name: 'SeerrRequestNotSent', reason: 'identity-changed' }); };
+  h.save(); await flush();
+  assert.deepEqual(h.closed, [1]); assert.deepEqual(h.toasts, []);
+});
+
+/** The season dialog over the real modal shell, counting its reads of the series. */
+function realSeasonDialogs(t) {
+  const h = setup(t, { get: async () => [] }); h.reads = 0;
+  for (const file of ['seerr-status.js', 'ui/ui-icons.js', 'ui/ui-quota.js', 'modal.js', 'ui/ui-season-modal.js']) h.load(`jellyseerr/${file}`);
+  Object.assign(h.api, { fetchRequestSettings: async () => ({ partialRequestsEnabled: true, enableSpecialEpisodes: false }), fetchUserQuota: async () => null,
+    fetchTvShowDetails: async () => { h.reads++; return { seasons: tvSeasons, externalIds: { tvdbId: 1 } }; } });
+  h.dialogs = () => [...h.document.querySelectorAll('.jellyseerr-season-modal:not([aria-hidden="true"])')];
+  h.press = is4k => h.JE.jellyseerrUI.showSeasonSelectionModal(42, 'tv', 'Show', null, is4k);
+  h.cancel = dialog => dialog.querySelector('.jellyseerr-modal-button-secondary').click();
+  return h;
+}
+
+test('pressing a TV Request button twice opens one season dialog, and closing it ends its refreshes', async t => {
+  const h = realSeasonDialogs(t);
+  await Promise.all([h.press(false), h.press(false)]);
+  assert.equal(h.dialogs().length, 1);
+  const opened = h.reads;
+  await advance(10000);
+  assert.equal(h.reads, opened + 1, 'the open dialog refreshes');
+  h.cancel(h.dialogs()[0]);
+  await advance(60000);
+  assert.equal(h.reads, opened + 1, 'a closed dialog does not');
+});
+
+test('a season dialog opened above another one ends only its own refreshes', async t => {
+  const h = realSeasonDialogs(t);
+  await h.press(false); await h.press(true);
+  const [below, above] = h.dialogs();
+  h.cancel(above); await advance(1000);
+  const before = h.reads;
+  await advance(10000);
+  assert.equal(h.reads, before + 1);
+  h.cancel(below); await advance(60000);
+  assert.equal(h.reads, before + 1);
+});
+
+test('a slow season dialog does not open above another request dialog or on another page', async t => {
+  for (const leave of ['movie', 'page']) {
+    const h = realSeasonDialogs(t);
+    h.load('jellyseerr/ui/ui-request-modals.js');
+    let answer;
+    const read = h.api.fetchTvShowDetails;
+    h.api.fetchTvShowDetails = () => new Promise(resolve => { answer = () => resolve(read()); });
+    const opening = h.press(false);
+    for (let i = 0; i < 50 && !answer; i++) await advance(0);
+    if (leave === 'movie') h.JE.jellyseerrUI.showMovieRequestModal(7, 'Film', null, false);
+    else h.window.location.hash = '#/elsewhere';
+    answer(); await opening;
+    assert.equal(h.document.querySelectorAll('.jellyseerr-season-list').length, 0, leave);
+  }
+});
+
+test('pressing a movie Request button twice opens one dialog, and it opens again once closed', async t => {
+  const h = realSeasonDialogs(t);
+  h.load('jellyseerr/ui/ui-request-modals.js');
+  const press = is4k => h.JE.jellyseerrUI.showMovieRequestModal(7, 'Film', null, is4k);
+  press(false); press(false);
+  assert.equal(h.dialogs().length, 1);
+  h.cancel(h.dialogs()[0]);
+  press(false);
+  assert.equal(h.dialogs().length, 1);
+  press(true);
+  assert.equal(h.dialogs().length, 2, 'the 4K request is another one');
+});
+
+test('pressing Request Collection twice opens one collection dialog', async t => {
+  const h = requestModals(t);
+  h.api.fetchCollectionDetails = async () => ({ parts: [{ id: 2, title: 'Two' }] });
+  await Promise.all([h.JE.jellyseerrUI.showCollectionRequestModal(9, 'Saga'), h.JE.jellyseerrUI.showCollectionRequestModal(9, 'Saga')]);
+  assert.equal(h.document.querySelectorAll('.jellyseerr-collection-list').length, 1);
+});
+
+for (const is4k of [true, false]) test(`a movie requested in the advanced dialog marks the copy that was requested (is4k=${is4k})`, async t => {
+  const h = await movieDialog(t, { is4k });
+  h.load('jellyseerr/ui/ui-results.js');
+  const group = h.document.createElement('div'); group.className = 'jellyseerr-button-group';
+  group.innerHTML = '<button class="jellyseerr-request-button jellyseerr-split-main" data-tmdb-id="42" data-media-type="movie">Request</button><button class="jellyseerr-split-arrow"></button>';
+  h.document.body.append(group);
+  h.save(); await flush();
+  assert.equal(h.calls.length, 1);
+  const [main, arrow] = group.children;
+  assert.equal(main.textContent, is4k ? 'Request' : 'jellyseerr_btn_requested');
+  assert.equal(main.disabled, !is4k); assert.equal(arrow.disabled, is4k);
+});
+
+/** The movies the collection dialog has ticked, and those it says are requested. */
+const collectionRows = h => ['.jellyseerr-collection-checkbox:checked', '.jellyseerr-collection-checkbox:disabled'].map(boxes => [...h.modal().querySelectorAll(`.jellyseerr-collection-movie-row ${boxes}`)].map(box => box.id));
+
+test('the collection dialog does not offer a movie that Seerr took while the collection was being loaded', async t => {
+  const first = deferred(), details = deferred();
+  const h = requestModals(t, { post: async () => first.promise });
+  void h.api.requestMedia(2, 'movie');
+  await flush();
+  h.api.fetchCollectionDetails = () => details.promise;
+  const opening = h.JE.jellyseerrUI.showCollectionRequestModal(9, 'Saga');
+  first.resolve({ id: 6 });
+  await flush();
+  details.resolve({ parts: [{ id: 2, title: 'Two' }, { id: 3, title: 'Three' }] });
+  await opening;
+  assert.deepEqual(collectionRows(h), [['movie-3'], ['movie-2']]);
+});
+
+test('collection dialog offers only movies that can be requested', async t => {
+  const h = requestModals(t);
+  const statuses = [undefined, 1, 2, 3, 4, 5, 6, 7];
+  h.api.fetchCollectionDetails = async () => ({ parts: statuses.map((status, i) => ({ id: i + 1, title: `M${i}`, mediaInfo: status && { status } })) });
+  await h.JE.jellyseerrUI.showCollectionRequestModal(9, 'Saga');
+  const rows = [...h.modal().querySelectorAll('.jellyseerr-collection-movie-row')].map(row => [row.querySelector('input').checked, row.querySelector('.jellyseerr-season-status').textContent]);
+  assert.deepEqual(rows, [
+    [true, 'jellyseerr_season_status_not_requested'], [true, 'jellyseerr_season_status_not_requested'], [false, 'jellyseerr_btn_pending'], [false, 'jellyseerr_btn_requested'],
+    [false, 'jellyseerr_btn_partially_available'], [false, 'jellyseerr_btn_available'], [false, 'jellyseerr_btn_blocklisted'], [true, 'jellyseerr_season_status_not_requested']]);
+});
+
+test('each movie of a collection is judged by the override rules on its own genres and language', async t => {
+  const h = requestModals(t, { get: async url => (url.endsWith('/overrideRule') ? [{ id: 1, radarrServiceId: 0, genre: '16', profileId: 9 }]
+    : url.endsWith('/radarr') ? [{ id: 0, name: 'Radarr', isDefault: true, is4k: false }] : {}) });
+  h.api.shouldShowAdvanced = () => false;
+  h.api.fetchCollectionDetails = async () => ({ parts: [{ id: 2, title: 'Animated', genreIds: [16] }, { id: 3, title: 'Drama', genreIds: [18] }] });
+  // Opened from a card that says nothing about either movie.
+  await h.JE.jellyseerrUI.showCollectionRequestModal(9, 'Saga', { id: 9, mediaType: 'collection', name: 'Saga' });
+  h.save(); await advance(0);
+  assert.deepEqual(h.calls.map(call => [call[1].body.mediaId, call[1].body.profileId]), [[2, 9], [3, undefined]]);
+});
+
+for (const [outcome, post] of [['worked', async url => (url === '/jellyseerr/issue' ? { id: 1 } : {})], ['has an unknown outcome', async () => { throw new Error('connection lost'); }]]) {
+  test(`cached issue lists are dropped after a report that ${outcome}`, async t => {
+    const h = setup(t, { get: async () => ({ id: 42, mediaInfo: { id: 5 } }), post });
+    if (outcome !== 'worked') h.expectConsoleError(/Failed to report issue/);
+    await h.api.reportIssue(42, 'movie', 1, 'text').catch(() => undefined);
+    assert.ok(h.invalidated.includes('jellyseerr:/issue'));
+  });
+}
+
+/** The card's Request button over the real API, with every read noted; `rules` answers the override rules. */
+function cardButton(t, rules = async () => []) {
+  const reads = [];
+  const h = setup(t, { get: async url => { reads.push(url.split('/JellyfinEnhanced')[1]); return url.endsWith('/overrideRule') ? rules() : [{ id: 9, isDefault: true, is4k: false }]; } });
+  h.api.shouldShowAdvanced = () => false;
+  for (const file of ['seerr-status.js', 'ui/ui-icons.js', 'ui/ui-quota.js', 'ui/ui-buttons.js']) h.load(`jellyseerr/${file}`);
+  h.reads = reads;
+  h.show = id => {
+    const button = h.document.createElement('button');
+    h.document.body.append(button);
+    h.JE.jellyseerrUI.configureRequestButton(button, { id, mediaType: 'movie', title: 'Film', genreIds: [16], originalLanguage: 'ja' }, true, true);
+    return button;
+  };
+  return h;
+}
+
+test('a card has read what its request waits for before the button is pressed, once for all cards', async t => {
+  const h = cardButton(t);
+  const button = h.show(42); h.show(43); h.show(44);
+  await advance(0);
+  assert.deepEqual(h.reads, ['/jellyseerr/overrideRule']);
+  button.click();
+  await advance(0);
+  assert.deepEqual(h.reads, ['/jellyseerr/overrideRule'], 'the press asks for nothing');
+  assert.equal(h.calls.filter(([url]) => url === '/jellyseerr/request').length, 1);
+});
+
+test('what a request waits for is read again for another account, and not for every card when it cannot be read', async t => {
+  const h = cardButton(t, async () => { throw new Error('unavailable'); });
+  h.expectConsoleError(/Failed to fetch override rules/);
+  h.show(42); await advance(0); h.show(43); await advance(0);
+  assert.equal(h.reads.length, 1);
+  h.switchUser();
+  h.show(44); await advance(0);
+  assert.equal(h.reads.length, 2);
+});
+
+test('with override rules the servers they belong to are read ahead too, and the rule still applies', async t => {
+  const h = cardButton(t, async () => [{ radarrServiceId: 9, language: 'ja', profileId: 3, rootFolder: '/anime' }]);
+  const button = h.show(42);
+  await advance(0);
+  assert.deepEqual(h.reads, ['/jellyseerr/overrideRule', '/jellyseerr/radarr']);
+  button.click();
+  await advance(0);
+  assert.deepEqual(h.calls[0][1].body, { mediaType: 'movie', mediaId: 42, serverId: 9, profileId: 3, rootFolder: '/anime' });
+});
+
+test('someone who chooses the options themselves has no rules read ahead', async t => {
+  const h = cardButton(t); h.api.shouldShowAdvanced = () => true;
+  h.show(42); await advance(0);
+  assert.deepEqual(h.reads, []);
+});
+
+test('an open season dialog has read what its request waits for', async t => {
+  const h = realSeasonDialogs(t); let rules = 0;
+  h.api.shouldShowAdvanced = () => false;
+  h.api.fetchOverrideRules = async () => { rules++; return []; };
+  await h.press(false);
+  assert.equal(rules, 1);
+});

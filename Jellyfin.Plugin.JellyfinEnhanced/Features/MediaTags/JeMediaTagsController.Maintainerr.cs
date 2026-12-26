@@ -4,6 +4,8 @@ using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Models;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -23,7 +25,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="actions">The Maintainerr actions.</param>
         /// <returns>The state.</returns>
         [HttpGet("maintainerr/item/{itemId}")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult GetMaintainerrItemState([FromRoute] Guid itemId, [FromServices] MaintainerrActions actions)
         {
@@ -41,7 +43,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="token">The request's cancellation.</param>
         /// <returns>The item's state after the change.</returns>
         [HttpPost("maintainerr/mark")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public Task<IActionResult> MarkForMaintainerrRemoval([FromBody] MaintainerrActionRequest request, [FromServices] MaintainerrActions actions, CancellationToken token)
             => RunMaintainerrAction(request, (item, config) => actions.MarkAsync(item, config, token, request?.MediaSourceId));
@@ -52,7 +54,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="token">The request's cancellation.</param>
         /// <returns>The item's state after the change.</returns>
         [HttpPost("maintainerr/unmark")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public Task<IActionResult> KeepFromMaintainerrRemoval([FromBody] MaintainerrActionRequest request, [FromServices] MaintainerrActions actions, CancellationToken token)
             => RunMaintainerrAction(request, (item, config) => actions.UnmarkAsync(item, config, token));
@@ -63,12 +65,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="token">The request's cancellation.</param>
         /// <returns>The item's state after the change.</returns>
         [HttpPost("maintainerr/postpone")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public Task<IActionResult> PostponeMaintainerrRemoval([FromBody] MaintainerrActionRequest request, [FromServices] MaintainerrActions actions, CancellationToken token)
             => RunMaintainerrAction(request, (item, config) => actions.PostponeAsync(item, request.Days, config, token));
 
-        private BaseItem? FindMaintainerrItem(Guid itemId) => itemId == Guid.Empty ? null : _libraryManager.GetItemById(itemId);
+        private BaseItem? FindMaintainerrItem(Guid itemId) => _libraryManager.FindItem(itemId);
 
         private async Task<IActionResult> RunMaintainerrAction(MaintainerrActionRequest? request, Func<BaseItem, PluginConfiguration, Task<MaintainerrItemState>> action)
         {

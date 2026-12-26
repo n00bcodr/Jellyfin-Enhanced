@@ -1,6 +1,7 @@
 (() => {
-"use strict";(()=>{function o(){let e=window;if(!e.JellyfinEnhanced)throw new Error("Seerr details loaded before Jellyfin Enhanced");return e.JellyfinEnhanced}var r=`
+"use strict";(()=>{function o(){let e=window;if(!e.JellyfinEnhanced)throw new Error("Seerr details loaded before Jellyfin Enhanced");return e.JellyfinEnhanced}var n=`
         .je-more-info-modal {
+            outline: none;
             position: fixed;
             top: 0;
             left: 0;
@@ -16,8 +17,10 @@
             overflow: hidden;
         }
 
+
         .je-more-info-modal.active {
             opacity: 1;
+            transition-duration: 0.08s;
         }
 
         .je-more-info-modal .modal-overlay {
@@ -203,8 +206,7 @@
         .je-more-info-modal .title-chip {
             display: flex;
             align-items: center;
-            /* Centred on the line box the chip sits above the title's lowercase
-               letters and year; nudge it onto them. */
+
             position: relative;
             top: 0.2rem;
         }
@@ -244,7 +246,7 @@
             font-weight: 600;
         }
 
-        /* Plain outline unless Colored Ratings colours it via css/ratings.css */
+
         .je-more-info-modal .rating-badge:not(.mediaInfoOfficialRating) {
             background: transparent;
             border: 1px solid rgba(255, 255, 255, 0.25);
@@ -310,7 +312,7 @@
             overflow: hidden;
         }
 
-        /* Quota chip in more-info modal — tighter spacing than the season modal. */
+
         .je-more-info-modal .je-more-info-quota-chip {
             margin: 0 0 0.5rem 0;
             font-size: 0.85rem;
@@ -328,13 +330,6 @@
             flex-wrap: wrap;
             align-items: center;
             gap: 0.5rem;
-        }
-
-        .je-more-info-actions-column {
-            display: flex;
-            flex-direction: column;
-            gap: 0.35rem;
-            align-items: flex-start;
         }
 
         .je-more-info-button-group {
@@ -392,7 +387,7 @@
             overflow: hidden;
         }
 
-        .je-download-row {
+        .je-download-bars .je-download-row {
             background: rgba(255, 255, 255, 0.05);
             border: 1px solid rgba(255, 255, 255, 0.08);
             border-radius: 8px;
@@ -403,7 +398,7 @@
             width: 100%;
         }
 
-        .je-download-title {
+        .je-download-bars .je-download-title {
             font-weight: 600;
             font-size: 0.9rem;
             margin-bottom: 0.2rem;
@@ -411,7 +406,7 @@
             white-space: normal;
         }
 
-        .je-download-progress {
+        .je-download-bars .je-download-progress {
             position: relative;
             height: 6px;
             background: rgba(255, 255, 255, 0.08);
@@ -419,14 +414,14 @@
             overflow: hidden;
         }
 
-        .je-download-progress .fill {
+        .je-download-bars .je-download-progress .fill {
             position: absolute;
             inset: 0;
             background: linear-gradient(90deg, #31bcd1, #4450df);
             border-radius: inherit;
         }
 
-        .je-download-meta {
+        .je-download-bars .je-download-meta {
             display: flex;
             justify-content: space-between;
             gap: 0.35rem;
@@ -437,7 +432,7 @@
             word-break: break-word;
         }
 
-        .je-download-eta {
+        .je-download-bars .je-download-eta {
             margin-left: auto;
             color: #cbd5e1;
             opacity: 0.9;
@@ -480,7 +475,7 @@
             background: rgba(255, 255, 255, 0.08);
         }
 
-        /* Status-based popup colors matching button styles */
+
         .je-4k-popup-item.je-4k-request { background-color: #5a3fb8 !important; color: #fff !important; }
         .je-4k-popup-item.je-4k-pending { background-color: #b45309 !important; color: #fff !important; }
         .je-4k-popup-item.je-4k-processing { background-color: #581c87 !important; color: #fff !important; }
@@ -639,6 +634,28 @@
         .je-phone button:focus, .je-more-info-modal button[data-qr]:focus {
             outline: 3px solid white; outline-offset: 2px; opacity: 1;
         }
+        .je-more-info-modal .je-tv-clip {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            width: 96vw; max-height: 98vh; color: white; text-align: center; overflow-y: auto;
+        }
+
+        .je-tv-clip .je-clip-screen {
+            width: 96vw; max-width: 156.44vh; height: 54vw; max-height: 88vh; min-width: 200px; min-height: 200px;
+        }
+        .je-tv-clip .je-clip-screen[hidden] { display: none; }
+        .je-clip-screen iframe { display: block; width: 100%; height: 100%; border: 0; }
+        .je-tv-clip .je-clip-controls { display: flex; flex-wrap: nowrap; align-items: center;
+            justify-content: center; gap: .3em; max-width: 100%; white-space: nowrap; }
+        .je-tv-clip .je-clip-controls svg { display: block; width: 1.2em; height: 1.2em; fill: currentColor; }
+        .je-tv-clip .je-clip-controls label { display: inline-flex; align-items: center; gap: .3em; padding: .5em; cursor: pointer; }
+        .je-tv-clip .je-clip-controls input:focus { outline: 3px solid white; outline-offset: 3px; }
+        .je-tv-clip button { background: #30343c; color: white; border: 0; border-radius: .4em;
+            font: inherit; margin: .25em 0; padding: .45em .7em; cursor: pointer; }
+        .je-tv-clip button:disabled { opacity: .45; cursor: default; }
+        .je-tv-clip button:focus, .je-more-info-modal button.trailer-item:focus {
+            outline: 3px solid white; outline-offset: -3px; background: #005479;
+        }
+        .je-more-info-modal button.trailer-item { font: inherit; text-align: left; padding: 0; }
         .je-more-info-modal .je-clip-unavailable { max-width: 18em; flex-shrink: 0; }
         .je-more-info-modal span.je-more-info-fact.imdb,
         .je-more-info-modal span[title="IMDb Rating"] {
@@ -751,28 +768,6 @@
             opacity: 0.7;
         }
 
-        .je-more-info-modal .stats-section {
-            margin-bottom: 1rem;
-        }
-
-        .je-more-info-modal .stats-section h3 {
-            font-size: 1rem;
-            margin: 0 0 0.75rem;
-        }
-
-        .je-more-info-modal .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-            gap: 0.75rem;
-        }
-
-        .je-more-info-modal .stat-item {
-            background: rgba(255, 255, 255, 0.08);
-            padding: 0.75rem;
-            border-radius: 6px;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
         .je-more-info-modal .seasons-section {
             margin-bottom: 2rem;
         }
@@ -813,7 +808,7 @@
             transform: translateY(-2px);
         }
 
-        /* Reset emby-linkbutton styling for all external links in the modal */
+
         .je-more-info-modal a[is="emby-linkbutton"] {
             padding: 0 !important;
             margin: 0 !important;
@@ -827,9 +822,7 @@
             height: 2.5rem;
             font-size: 0.8rem;
         }
-        /* Safari/WebKit: inline SVGs with only viewBox (no width/height attrs) collapse
-           to 0×0 inside a flex container because the browser cannot infer aspect ratio.
-           Force them to fill the icon container on all platforms. */
+
         .je-more-info-rating-icon svg {
             display: block;
             width: 100%;
@@ -853,7 +846,7 @@
             flex-wrap: wrap;
         }
 
-        /* Ratings skeleton */
+
         .je-more-info-ratings-skeleton {
             display: flex;
             width: 100%;
@@ -877,12 +870,7 @@
             100% { background-position: 0 0; }
         }
 
-        .je-more-info-ratings-cell {
-            display: flex;
-            justify-content: flex-end;
-        }
 
-        /* Collection Card (Jellyseerr-style) */
         .je-collection-card {
             position: relative;
             z-index: 0;
@@ -1047,7 +1035,7 @@
             overflow-wrap: anywhere;
         }
 
-        /* TV layout is scaled up and long labels (French, German) leave no room for the value, so stack them. */
+
         html.layout-tv .je-more-info-stat-row {
             grid-template-columns: minmax(0, 1fr);
             gap: .25rem;
@@ -1210,28 +1198,28 @@
                 justify-content: flex-start;
             }
 
-            /* Mobile optimizations for download bars */
+
             .je-download-bars {
                 gap: 0.25rem;
             }
 
-            .je-download-row {
+            .je-download-bars .je-download-row {
                 padding: 0.4rem 0.6rem;
                 width: 100%;
             }
 
-            .je-download-title {
+            .je-download-bars .je-download-title {
                 font-size: 0.8rem;
                 word-break: break-word;
             }
 
-            .je-download-meta {
+            .je-download-bars .je-download-meta {
                 font-size: 0.65rem;
                 gap: 0.25rem;
             }
         }
 
-        /* Layout polish: header toolbar, section rhythm, cast and keywords */
+
         .je-more-info-modal .header-info {
             display: flex;
             flex-wrap: wrap;
@@ -1334,7 +1322,7 @@
             border: 1px solid rgba(255, 255, 255, 0.12);
         }
 
-        /* Single column once the modal itself (not the screen) gets narrow */
+
         .je-more-info-modal .modal-container {
             container-type: inline-size;
         }
@@ -1416,7 +1404,7 @@
                 gap: 0.35rem;
             }
 
-            /* !important beats the phone rule in ui-styles.js that shrinks button spans */
+
             .je-more-info-modal .je-more-info-actions .jellyseerr-request-button .material-icons {
                 font-size: 1.4rem !important;
             }
@@ -1430,7 +1418,7 @@
                 font-size: 1em !important;
             }
 
-            /* Icon-only on phones so it shares a row with Request */
+
             .je-more-info-modal .je-spoiler-pending-btn {
                 min-height: 34px;
                 width: 34px;
@@ -1442,5 +1430,5 @@
                 display: none;
             }
         }
-    `;var n=r;o().core?.ui?.injectCss?.("je-more-info-modal-styles",n);})();
+    `;var r=n;o().core?.ui?.injectCss?.("je-more-info-modal-styles",r);})();
 })();

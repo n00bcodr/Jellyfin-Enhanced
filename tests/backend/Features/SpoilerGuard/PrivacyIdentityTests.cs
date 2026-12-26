@@ -1,5 +1,4 @@
 using System.Net;
-using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
 using MediaBrowser.Common.Configuration;
@@ -42,10 +41,9 @@ public sealed class PrivacyIdentityTests : IDisposable
 
     private void SetUsers(params Guid[] ids)
     {
-        _users.Setup(x => x.GetUsers()).Returns(ids.Select(User).ToArray());
+        _users.Setup(x => x.GetUsersIds()).Returns(ids);
     }
 
-    private static User User(Guid id) => new("test", "default", "default") { Id = id };
     private DefaultHttpContext Context() { var context = new DefaultHttpContext(); context.Connection.RemoteIpAddress = _ip; return context; }
     private SessionInfo Session(Guid id, string? endpoint = null) => new(_sessions.Object, NullLogger.Instance) { UserId = id, RemoteEndPoint = endpoint ?? _ip + ":8096" };
 
@@ -131,6 +129,39 @@ public sealed class PrivacyIdentityTests : IDisposable
         SetUsers(_alice, _bob);
         _identity.InvalidateUserTopology();
         Assert.Equal(IdentityConfidence.None, _identity.Resolve(context).Confidence);
+    }
+
+    // The second account can be created while a request is counting the users: the count it publishes afterwards
+    // is from before the account and must not outlive the event.
+    [Fact]
+    public async Task ACountTakenBeforeASecondUserIsCreatedIsNotKept()
+    {
+        Task<bool>? created = null;
+        _users.Setup(x => x.GetUsersIds()).Returns(() =>
+        {
+            var counted = new[] { _alice };
+            SetUsers(_alice, _bob);
+            created = Until.OnThread(() => { _identity.InvalidateUserTopology(); return true; }, out var creating);
+            Until.BlockedOrEnded(creating);
+            return counted;
+        });
+        var context = Context();
+        _identity.Resolve(context);
+        Assert.True(await created!);
+        Assert.Equal(IdentityConfidence.None, _identity.Resolve(context).Confidence);
+    }
+
+    // Requests for pictures wait for these answers, and Jellyfin 12 needs more than two seconds to read 200 accounts with
+    // everything it knows of them.
+    [Fact]
+    public void WhoIsAskingIsWorkedOutFromTheUsersIdsAlone()
+    {
+        var context = Context();
+        context.Request.QueryString = new QueryString("?tag=abc-jeu" + _markers.MintMarker(_bob));
+        Assert.Equal(new[] { _bob }, _identity.Resolve(context).Candidates);
+        Assert.Equal(IdentityConfidence.None, _identity.Resolve(Context()).Confidence);
+        _users.Verify(x => x.GetUsersIds(), Times.Exactly(2));
+        _users.Verify(x => x.GetUsers(), Times.Never);
     }
 
     [Fact]

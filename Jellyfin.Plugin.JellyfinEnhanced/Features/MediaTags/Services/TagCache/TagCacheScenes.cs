@@ -2,6 +2,9 @@ using System.Collections.Concurrent;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
@@ -86,12 +89,15 @@ public partial class TagCacheService
         catch (Exception ex) { _logger.Debug($"[StatusTags] Keyword refresh failed: {ex.GetType().Name}"); }
     }
 
-    private async Task PublishScenesAsync(CancellationToken token)
+    /// <summary>Set the known keywords on every film. Returns whether one changed.</summary>
+    private async Task<bool> PublishScenesAsync(CancellationToken token)
     {
+        var changed = false;
         await _rebuildLock.WaitAsync(token).ConfigureAwait(false);
-        try { if (!_disposed) RefreshScenes(); }
+        try { if (!_disposed) changed = RefreshScenes(); }
         finally { _rebuildLock.Release(); }
         token.ThrowIfCancellationRequested();
+        return changed;
     }
 
     private void StopScenesRefresh()
@@ -104,11 +110,14 @@ public partial class TagCacheService
     {
         var config = JellyfinEnhanced.Instance?.Configuration;
         if (_scenesService == null || config?.StatusTagsEnabled != true || !config.StatusTagsScenes || string.IsNullOrWhiteSpace(config.TMDB_API_KEY)) return;
-        var movies = _libraryManager.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Movie }, Recursive = true, IsVirtualItem = false })
+        var movies = _libraryManager.ReadInPages(_libraryManager.GetItemIds(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Movie }, Recursive = true, IsVirtualItem = false }), cancellationToken)
             .Where(item => !IsInExcludedLibrary(item)).Select(TmdbIdOf).OfType<string>().ToArray();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _scenesLifetime.Token);
         _scenesService.WarmAsync(config.TMDB_API_KEY, movies, lifetime.Token).GetAwaiter().GetResult();
     }
+
+    /// <summary>The settings the keywords depend on, to compare before and after a save.</summary>
+    internal static string ScenesIdentity(PluginConfiguration? config) => config == null ? "" : config.StatusTagsEnabled + "|" + config.StatusTagsScenes + "|" + config.TMDB_API_KEY;
 
     /// <summary>Enabling Scenes or changing its provider queues a refresh, leaving configuration saves nonblocking.</summary>
     internal void OnScenesSettingsChanged()
@@ -117,7 +126,7 @@ public partial class TagCacheService
         if (config == null) return;
         lock (_scenesLock)
         {
-            var fingerprint = config.StatusTagsEnabled + "|" + config.StatusTagsScenes + "|" + config.TMDB_API_KEY;
+            var fingerprint = ScenesIdentity(config);
             if (fingerprint == _scenesConfig) return;
             _scenesConfig = fingerprint;
             _scenesWork = _scenesWork.ContinueWith(async _ =>
@@ -125,9 +134,11 @@ public partial class TagCacheService
                 var token = _scenesLifetime.Token;
                 try
                 {
-                    if (_disposed) return;
+                    // A later save has a turn of its own.
+                    if (_disposed || fingerprint != _scenesConfig) return;
                     WarmScenes(token);
-                    await PublishScenesAsync(token).ConfigureAwait(false);
+                    // Without the cache an answer is made from what was just looked up.
+                    if (await PublishScenesAsync(token).ConfigureAwait(false) || !ServerModeEnabled) LiveState.Current.EverybodyChanged();
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
                 catch (Exception ex) { _logger.Debug($"[StatusTags] Keyword refresh failed: {ex.GetType().Name}"); }
@@ -135,7 +146,7 @@ public partial class TagCacheService
         }
     }
 
-    private void RefreshScenes()
+    private bool RefreshScenes()
     {
         using var writes = BeginInPlaceWrites();
         var changedOwners = new HashSet<Guid>();
@@ -145,8 +156,8 @@ public partial class TagCacheService
         foreach (var pair in _cache)
         {
             if (pair.Value.Type != "Movie" || !Guid.TryParse(pair.Key, out var id)) continue;
-            var movie = _libraryManager.GetItemById(id);
-            var scenes = movie == null ? null : ReadScenes(movie);
+            // The entry has the film's TMDB id, so no film is read for this.
+            var scenes = ReadScenes(id, TagLogoService.IsValidId(pair.Value.TmdbId) ? pair.Value.TmdbId : null);
             if (scenes == pair.Value.Scenes) continue;
             var updated = pair.Value.Clone();
             updated.Scenes = scenes;
@@ -163,5 +174,6 @@ public partial class TagCacheService
             ScheduleDebouncedSave();
         }
         if (changedOwners.Count > 0) ScenesRefreshed?.Invoke(changedOwners);
+        return changed;
     }
 }

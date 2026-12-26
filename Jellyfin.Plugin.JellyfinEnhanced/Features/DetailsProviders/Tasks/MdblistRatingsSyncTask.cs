@@ -12,6 +12,7 @@ using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 {
@@ -87,19 +88,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             _logger.Info("Starting MDBList Ratings Sync task");
             progress?.Report(0);
 
-            var allItems = _libraryManager.GetItemList(new InternalItemsQuery
+            var allItems = _libraryManager.GetItemIds(new InternalItemsQuery
             {
                 IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
                 IsVirtualItem = false,
                 Recursive = true,
-            }).ToList();
+            });
 
             _logger.Info($"Found {allItems.Count} movies/series in Jellyfin library");
 
             var overwrite = config.MdblistRatingsOverwriteExisting;
 
-            var candidates = new List<(BaseItem Item, string MediaType, string TmdbId, bool NeedCommunity, bool NeedCritic)>();
-            foreach (var item in allItems)
+            var candidates = new List<(Guid Id, string MediaType, string TmdbId, float? CommunityRating, float? CriticRating)>();
+            foreach (var item in _libraryManager.ReadInPages(allItems, cancellationToken))
             {
                 var needCommunity = overwrite || item.CommunityRating == null;
                 var needCritic = overwrite || item.CriticRating == null;
@@ -114,9 +115,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 if (mediaType == null) continue;
 
                 var tmdbId = item.GetProviderId(MetadataProvider.Tmdb);
-                if (string.IsNullOrWhiteSpace(tmdbId) || !tmdbId.All(char.IsDigit)) continue;
+                if (!Shared.Tmdb.TmdbId.IsUsable(tmdbId)) continue;
 
-                candidates.Add((item, mediaType, tmdbId, needCommunity, needCritic));
+                candidates.Add((item.Id, mediaType, tmdbId, item.CommunityRating, item.CriticRating));
             }
 
             _logger.Info($"MDBList Ratings Sync: {candidates.Count} of {allItems.Count} items are candidates for a rating sync.");
@@ -142,35 +143,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 }
                 else
                 {
-                    var modified = false;
-
-                    if (candidate.NeedCommunity)
+                    // The ratings a title with these should have.
+                    (float? Community, float? Critic) Wanted(float? community, float? critic)
                     {
-                        var communityRating = MdblistService.GetCommunityRating(entry, config.MdblistCommunityRatingSource);
-                        if (!communityRating.HasValue && !string.IsNullOrWhiteSpace(config.MdblistCommunityRatingFallbackSource))
-                            communityRating = MdblistService.GetCommunityRating(entry, config.MdblistCommunityRatingFallbackSource);
-                        if (communityRating.HasValue && (float)communityRating.Value != candidate.Item.CommunityRating)
+                        if (overwrite || community == null)
                         {
-                            candidate.Item.CommunityRating = (float)communityRating.Value;
-                            modified = true;
+                            var rating = MdblistService.GetCommunityRating(entry, config.MdblistCommunityRatingSource);
+                            if (!rating.HasValue && !string.IsNullOrWhiteSpace(config.MdblistCommunityRatingFallbackSource))
+                                rating = MdblistService.GetCommunityRating(entry, config.MdblistCommunityRatingFallbackSource);
+                            if (rating.HasValue) community = (float)rating.Value;
                         }
+
+                        if (overwrite || critic == null)
+                        {
+                            var rating = MdblistService.GetCriticRating(entry, config.MdblistCriticRatingSource);
+                            if (!rating.HasValue && !string.IsNullOrWhiteSpace(config.MdblistCriticRatingFallbackSource))
+                                rating = MdblistService.GetCriticRating(entry, config.MdblistCriticRatingFallbackSource);
+                            if (rating.HasValue) critic = (float)rating.Value;
+                        }
+
+                        return (community, critic);
                     }
 
-                    if (candidate.NeedCritic)
+                    // A title to change is loaded whole, and as it is now, right before it is saved: what was read above has no
+                    // images or locked fields, and may be minutes old.
+                    if (Wanted(candidate.CommunityRating, candidate.CriticRating) != (candidate.CommunityRating, candidate.CriticRating)
+                        && _libraryManager.FindItem(candidate.Id) is { } title
+                        && Wanted(title.CommunityRating, title.CriticRating) is var wanted
+                        && wanted != (title.CommunityRating, title.CriticRating))
                     {
-                        var criticRating = MdblistService.GetCriticRating(entry, config.MdblistCriticRatingSource);
-                        if (!criticRating.HasValue && !string.IsNullOrWhiteSpace(config.MdblistCriticRatingFallbackSource))
-                            criticRating = MdblistService.GetCriticRating(entry, config.MdblistCriticRatingFallbackSource);
-                        if (criticRating.HasValue && (float)criticRating.Value != candidate.Item.CriticRating)
-                        {
-                            candidate.Item.CriticRating = (float)criticRating.Value;
-                            modified = true;
-                        }
-                    }
-
-                    if (modified)
-                    {
-                        await candidate.Item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+                        (title.CommunityRating, title.CriticRating) = wanted;
+                        await title.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
                         updatedCount++;
                     }
                     else

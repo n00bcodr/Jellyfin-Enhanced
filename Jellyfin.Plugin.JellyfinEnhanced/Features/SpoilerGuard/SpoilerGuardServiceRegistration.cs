@@ -30,6 +30,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 // Spoiler Field Strip: removes spoiler-y metadata (Overview, ratings,
                 // title, cast, etc.) from BaseItemDto responses for guarded unwatched episodes.
                 serviceCollection.AddSingleton<SpoilerFieldStripFilter>();
+                // ... and from the session list Jellyfin pushes over its web socket. First of all listeners, so that
+                // Jellyfin's own answers over the connection this one hands on.
+                serviceCollection.Insert(0, ServiceDescriptor.Singleton<MediaBrowser.Controller.Net.IWebSocketListener, SpoilerLiveSessionListener>());
                 // The same policy for the Seerr, TMDB and MDBList data JE shows itself.
                 serviceCollection.AddSingleton<SpoilerSeerrRedactor>();
 

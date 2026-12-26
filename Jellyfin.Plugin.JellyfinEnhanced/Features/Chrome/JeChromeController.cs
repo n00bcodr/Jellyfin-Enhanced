@@ -1,11 +1,14 @@
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.StaticFiles;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Branding;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Sessions;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
@@ -74,7 +77,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
         }
 
         [HttpPost("UploadBrandingImage")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
+        [RequestSizeLimit(BodyLimits.BrandingUpload)]
+        [RequestFormLimits(MultipartBodyLengthLimit = BodyLimits.BrandingUpload)]
         public async Task<IActionResult> UploadBrandingImage()
         {
             if (!IsAdminUser())
@@ -84,13 +89,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
 
             try
             {
-                if (Request.Form.Files.Count == 0)
+                var form = await Request.ReadFormAsync(HttpContext.RequestAborted);
+                if (form.Files.Count == 0)
                     return BadRequest("No file uploaded");
 
-                var uploadedFile = Request.Form.Files[0];
+                var uploadedFile = form.Files[0];
 
                 // Get fileName from form data
-                string? fileName = Request.Form["fileName"].FirstOrDefault();
+                string? fileName = form["fileName"].FirstOrDefault();
                 if (string.IsNullOrWhiteSpace(fileName))
                 {
                     return BadRequest("fileName parameter is required in form data");
@@ -121,10 +127,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
                     if (sniffed == null)
                         return BadRequest("The Elsewhere icon file isn't a readable PNG, JPEG, GIF, WebP or SVG image (an SVG must be UTF-8 and have its <svg> tag in the first 64 KB)");
                 }
+                else
+                {
+                    // These slots are sent as a PNG or an icon. A drawing or a page would be stored and never show.
+                    using var head = uploadedFile.OpenReadStream();
+                    if (ElsewhereBrandingIcon.IsMarkup(head) || uploadedFile.ContentType.StartsWith("image/svg", StringComparison.OrdinalIgnoreCase))
+                        return BadRequest("This file is an SVG or a web page, which cannot be shown here. Choose a picture such as a PNG or JPEG image.");
+                }
 
-                const long maxFileSize = 10 * 1024 * 1024; // 10MB
-                if (uploadedFile.Length > maxFileSize)
+                if (uploadedFile.Length > UploadedImage.MaxBytes)
                     return BadRequest($"File too large (max 10MB)");
+
+                using (var content = uploadedFile.OpenReadStream())
+                {
+                    if (!UploadedImage.IsImage(content))
+                        return BadRequest("The file isn't an image a browser can show");
+                }
 
                 // Get branding directory from central location
                 var brandingDir = JellyfinEnhanced.BrandingDirectory;
@@ -133,13 +151,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
 
                 Directory.CreateDirectory(brandingDir);
 
-                // Save file
-                using (var stream = new FileStream(filePath, FileMode.Create, FileAccess.Write))
+                // Written beside the image and moved over it once complete, so a full disk or a stop half way
+                // leaves the image that was there.
+                var temporaryPath = filePath + ".tmp." + Guid.NewGuid().ToString("N");
+                try
                 {
-                    await uploadedFile.CopyToAsync(stream);
+                    using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        await uploadedFile.CopyToAsync(stream);
+                        stream.Flush(flushToDisk: true);
+                    }
+
+                    System.IO.File.Move(temporaryPath, filePath, overwrite: true);
+                }
+                finally
+                {
+                    // Gone already after a move; a failed cleanup must not hide the original error.
+                    try { System.IO.File.Delete(temporaryPath); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
                 }
 
                 _logger.Info($"Successfully uploaded branding image: {normalizedFileName} ({uploadedFile.Length} bytes) to {brandingDir}");
+                LiveState.Current.EverybodyChanged();
                 return Ok("File uploaded successfully");
             }
             catch (UnauthorizedAccessException ex)
@@ -147,7 +181,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
                 _logger.Error($"Permission denied when uploading branding image: {ex.Message}");
                 return StatusCode(403, "Permission denied when uploading branding image.");
             }
-            catch (Exception ex)
+            catch (InvalidDataException)
+            {
+                // The form's own limit, which is noticed later than the body's.
+                return StatusCode(413, new { error = "too-large" });
+            }
+            catch (Exception ex) when (ex is not Microsoft.AspNetCore.Http.BadHttpRequestException && !HttpContext.RequestAborted.IsCancellationRequested)
             {
                 _logger.Error($"Error uploading branding image: {ex.Message}");
                 return StatusCode(500, "An error occurred while uploading the branding image.");
@@ -196,8 +235,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
                 {
                     return NotFound();
                 }
-
-                SetUploadedImageSandboxHeaders();
             }
 
             if (contentType == null && !new FileExtensionContentTypeProvider().TryGetContentType(filePath, out contentType))
@@ -205,6 +242,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
                 contentType = "application/octet-stream";
             }
 
+            UploadedImage.OnlyToLookAt(Response.Headers);
             return PhysicalFile(filePath, contentType);
         }
 
@@ -224,24 +262,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
                 return NotFound();
             }
 
-            SetUploadedImageSandboxHeaders();
+            UploadedImage.OnlyToLookAt(Response.Headers);
             // Clients add ?v=<upload version>, so a re-upload gets a new URL.
             Response.Headers["Cache-Control"] = "public, max-age=86400";
             return PhysicalFile(filePath, contentType ?? "image/png");
         }
 
-        /// <summary>
-        /// Headers for serving an admin-uploaded image that may be an SVG: it must never run script or load anything
-        /// if its URL is opened directly.
-        /// </summary>
-        private void SetUploadedImageSandboxHeaders()
-        {
-            Response.Headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
-            Response.Headers["X-Content-Type-Options"] = "nosniff";
-        }
-
         [HttpPost("DeleteBrandingImage")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public IActionResult DeleteBrandingImage()
         {
             if (!IsAdminUser())
@@ -271,6 +299,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
 
                 System.IO.File.Delete(filePath);
                 _logger.Info($"Deleted branding image: {normalizedFileName} from {brandingDir}");
+                LiveState.Current.EverybodyChanged();
                 return Ok("File deleted successfully");
             }
             catch (UnauthorizedAccessException ex)
@@ -295,14 +324,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
             if (config == null || !config.ActiveStreamsEnabled)
                 return StatusCode(503, "Active Streams is not enabled.");
 
-            // Non-admins only allowed if ActiveStreamsAllUsers is on
-            if (!IsAdminUser() && !config.ActiveStreamsAllUsers)
+            var isAdmin = IsAdminUser();
+            if (!ActiveSessionsService.MayRead(config, isAdmin, UserHelper.GetCurrentUserId(User) ?? Guid.Empty))
                 return Forbid();
 
             try
             {
                 // The caller's Spoiler Guard, as Jellyfin's own session list applies it.
-                return Ok(_activeSessionsService.BuildActiveSessionList(IsAdminUser(), _spoilerSeerrRedactor.LoadRowsForRequest(HttpContext)));
+                return Ok(_activeSessionsService.BuildActiveSessionList(isAdmin, _spoilerSeerrRedactor.LoadRowsForRequest(HttpContext, _requestUsers)));
             }
             catch (Exception ex)
             {
@@ -312,7 +341,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
         }
 
         [HttpPost("active-streams/broadcast")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> BroadcastMessage([FromBody] BroadcastMessageRequest request)
         {
             if (!IsAdminUser())
@@ -333,8 +362,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
             var controllingSessionId = string.Empty;
             try
             {
-                var adminSession = _sessionManager.Sessions
-                    .FirstOrDefault(s => s.UserId == GetCurrentUserId());
+                // An API key has the empty id: no session is its own, not even one that belongs to nobody.
+                var adminId = UserHelper.GetCurrentUserId(User);
+                var adminSession = adminId is { } own && own != Guid.Empty ? _sessionManager.Sessions.FirstOrDefault(s => s.UserId == own) : null;
                 controllingSessionId = adminSession?.Id ?? string.Empty;
             }
             catch { /* non-fatal — empty string is accepted */ }

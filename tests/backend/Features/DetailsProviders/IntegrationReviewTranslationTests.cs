@@ -17,7 +17,7 @@ public class IntegrationReviewTranslationTests
     {
         using var env = new IntegrationEnvironment();
         using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(Languages())));
-        var service = new ReviewTranslationService(transport, env.Logger);
+        var service = new ReviewTranslationService(transport);
         Assert.Equal(new[] { "de", "fr" }, await service.GetTargetLanguagesAsync("http://lt", default));
         await service.GetTargetLanguagesAsync("http://lt", default);
         Assert.Equal(1, transport.Calls);
@@ -39,10 +39,21 @@ public class IntegrationReviewTranslationTests
             Assert.Equal(new[] { "One", "Two" }, q);
             return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new { translatedText = q.Select(x => x + "!").ToArray() })));
         });
-        var service = new ReviewTranslationService(transport, env.Logger);
+        var service = new ReviewTranslationService(transport);
         Assert.Equal("One!\n\nTwo!", await service.TranslateAsync("http://lt", "secret", "One\n\nTwo", "de", default));
         Assert.Equal("One!\n\nTwo!", await service.TranslateAsync("http://lt", "secret", "One\n\nTwo", "de", default));
         Assert.Equal(1, transport.Calls);
+    }
+
+    [Fact]
+    public async Task AnotherInstanceTranslatesAgain()
+    {
+        using var env = new IntegrationEnvironment();
+        using var transport = new IntegrationTransport((request, _) => Task.FromResult(IntegrationTransport.Response(
+            JsonSerializer.Serialize(new { translatedText = new[] { "by " + request.RequestUri!.Host } }))));
+        var service = new ReviewTranslationService(transport);
+        Assert.Equal("by lt", await service.TranslateAsync("http://lt", "", "Hi", "de", default));
+        Assert.Equal("by other", await service.TranslateAsync("http://other", "", "Hi", "de", default));
     }
 
     [Fact]
@@ -50,9 +61,9 @@ public class IntegrationReviewTranslationTests
     {
         using var env = new IntegrationEnvironment();
         using var short_ = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("{\"translatedText\":[]}")));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => new ReviewTranslationService(short_, env.Logger).TranslateAsync("http://lt", "", "Hi", "de", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new ReviewTranslationService(short_).TranslateAsync("http://lt", "", "Hi", "de", default));
         using var down = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("{}", 503)));
-        await Assert.ThrowsAsync<HttpRequestException>(() => new ReviewTranslationService(down, env.Logger).TranslateAsync("http://lt", "", "Hi", "de", default));
+        await Assert.ThrowsAsync<HttpRequestException>(() => new ReviewTranslationService(down).TranslateAsync("http://lt", "", "Hi", "de", default));
     }
 
     /// <summary>A LibreTranslate stand-in that records every q array and translates each entry with <paramref name="translate"/>.</summary>
@@ -77,7 +88,7 @@ public class IntegrationReviewTranslationTests
         using var transport = Recording(sent, x => x.ToUpperInvariant());
         var paragraph = string.Concat(Enumerable.Repeat("word. ", length / 6 + 1))[..length];
         var text = "Short first line\n\n" + paragraph;
-        var result = await new ReviewTranslationService(transport, env.Logger).TranslateAsync("http://lt", "", text, "de", default);
+        var result = await new ReviewTranslationService(transport).TranslateAsync("http://lt", "", text, "de", default);
         Assert.Equal(new[] { "Short first line", paragraph }, Assert.Single(sent));
         Assert.Equal("SHORT FIRST LINE\n\n" + paragraph.ToUpperInvariant(), result);
     }
@@ -93,7 +104,7 @@ public class IntegrationReviewTranslationTests
         Assert.True(paragraph.Length > 2 * ReviewTranslationService.MaxChunkLength);
         var text = "Intro.\n\n" + paragraph + "\nOutro.";
 
-        var result = await new ReviewTranslationService(transport, env.Logger).TranslateAsync("http://lt", "", text, "de", default);
+        var result = await new ReviewTranslationService(transport).TranslateAsync("http://lt", "", text, "de", default);
 
         var q = Assert.Single(sent);
         Assert.Equal("Intro.", q[0]);
@@ -141,7 +152,7 @@ public class IntegrationReviewTranslationTests
             _ => new string(' ', 2500) + Sentences(30),
         };
 
-        Assert.Equal(text, await new ReviewTranslationService(transport, env.Logger).TranslateAsync("http://lt", "", text, "de", default));
+        Assert.Equal(text, await new ReviewTranslationService(transport).TranslateAsync("http://lt", "", text, "de", default));
         var q = Assert.Single(sent);
         Assert.All(q, c => Assert.InRange(c.Length, 1, ReviewTranslationService.MaxChunkLength));
         Assert.All(q, c => Assert.False(string.IsNullOrWhiteSpace(c)));
@@ -172,7 +183,7 @@ public class IntegrationReviewTranslationTests
             if (retryAfter != null) response.Headers.Add("Retry-After", retryAfter);
             return Task.FromResult(response);
         });
-        var service = new ReviewTranslationService(transport, env.Logger);
+        var service = new ReviewTranslationService(transport);
         var ex = await Assert.ThrowsAsync<TranslationLimitException>(() => service.TranslateAsync("http://lt", "", "Hi", "de", default));
         Assert.Equal((HttpStatusCode)status, ex.StatusCode);
         Assert.Equal((double?)expectedSeconds, ex.RetryAfter?.TotalSeconds);

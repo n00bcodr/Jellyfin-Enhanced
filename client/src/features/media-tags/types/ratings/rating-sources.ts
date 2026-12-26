@@ -1,7 +1,9 @@
 import { IDS, COLORS } from './rating-data';
 import type { RatingSourceId } from './rating-data';
+import { normalizeRatingSources as normalizeSources, resolveRatingColorByScore, resolveRatingMinScore } from '../../../shared/rating-settings';
 import { createRatingView, sourceName } from './rating-view';
 import type { RatingViewHost } from './rating-view';
+export { normalizeSources };
 export interface RatingSettings {
     ratingTagsSources?: unknown;
     ratingTagsShowCommunity?: unknown;
@@ -37,21 +39,14 @@ export interface RatingFact {
     text: string;
     color: string | null;
 }
-export function isRatingSource(value: unknown): value is RatingSourceId {
-    return typeof value === 'string' && IDS.some(id => id === value);
-}
-export function normalizeSources(value: unknown): RatingSourceId[] | null {
-    return Array.isArray(value) ? [...new Set(value.filter(isRatingSource))] : null;
-}
-export function settings(user: RatingSettings = {}, admin: RatingConfig = {}): RatingPolicy {
+function settings(user: RatingSettings = {}, admin: RatingConfig = {}): RatingPolicy {
     const enabled = (personal: unknown, server: unknown) => typeof personal === 'boolean' ? personal : server !== false;
-    const minimum = Number(user.ratingTagsMinScore ?? admin.RatingTagsMinScore ?? 0);
     return {
         sources: normalizeSources(user.ratingTagsSources) ?? (['critic', 'community'] as const).filter(id => id === 'community'
             ? enabled(user.ratingTagsShowCommunity, admin.RatingTagsShowCommunity)
             : enabled(user.ratingTagsShowCritic, admin.RatingTagsShowCritic)),
-        minimum: Number.isFinite(minimum) ? Math.max(0, Math.min(10, minimum)) : 0,
-        color: (user.ratingTagsColorByScore ?? admin.RatingTagsColorByScore) === true,
+        minimum: resolveRatingMinScore(user.ratingTagsMinScore, admin.RatingTagsMinScore),
+        color: resolveRatingColorByScore(user.ratingTagsColorByScore, admin.RatingTagsColorByScore),
         ...(admin.MdblistRatingsScaleOnPosters === true ? { scales: posterScales(admin) } : {}),
     };
 }

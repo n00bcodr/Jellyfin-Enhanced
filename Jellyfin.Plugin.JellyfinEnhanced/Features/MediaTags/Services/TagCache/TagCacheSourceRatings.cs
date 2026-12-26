@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
@@ -79,62 +80,82 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             if (config.RatingTagsEnabled && NamesSource(config.RatingTagsSources)) return true;
             var now = DateTime.UtcNow.Ticks;
             if (now - Interlocked.Read(ref _userSourceRatingDemandCheckedTicks) < SourceRatingDemandTtl.Ticks) return _userSourceRatingDemand;
-            _userSourceRatingDemand = ComputeUserSourceRatingDemand();
+            _userSourceRatingDemand = ComputeUserSourceRatingDemand(readAgain: true);
             Interlocked.Exchange(ref _userSourceRatingDemandCheckedTicks, now);
             return _userSourceRatingDemand;
         }
 
-        private bool ComputeUserSourceRatingDemand()
+        private bool ComputeUserSourceRatingDemand(bool readAgain)
         {
             Interlocked.Increment(ref _userSourceRatingDemandScans);
-            var users = new UserConfigurationManager(_applicationPaths, _logger);
-            return users.GetAllUserIds().Any(id =>
-            {
-                var settings = users.GetUserConfiguration<JellyfinEnhancedUserSettings>(id, "settings.json");
-                return settings.RatingTagsEnabled && NamesSource(settings.RatingTagsSources);
-            });
+            return AnyUserShows(ShownTags.NamedRatings, readAgain);
         }
 
-        /// <summary>A user saved Rating Tags settings, or every user's settings were reset: re-check who names a source now.</summary>
+        /// <summary>
+        /// A user saved Rating Tags settings, or every user's settings were reset: re-check who names a source now. The
+        /// first who does has the scores looked up at once.
+        /// </summary>
         internal void OnRatingSourceSettingsChanged()
         {
-            _userSourceRatingDemand = ComputeUserSourceRatingDemand();
+            var before = _userSourceRatingDemand;
+            _userSourceRatingDemand = ComputeUserSourceRatingDemand(readAgain: false);
             Interlocked.Exchange(ref _userSourceRatingDemandCheckedTicks, DateTime.UtcNow.Ticks);
+            if (_userSourceRatingDemand && !before && SourceRatingsConfigured) QueueSourceRatings();
         }
+
+        /// <summary>
+        /// Which named-source scores a configuration by itself asks MDBList for: with which key, and whether the
+        /// administrator's own choice names a source. Another answer after a save has them looked up or removed.
+        /// </summary>
+        /// <param name="config">The configuration.</param>
+        /// <returns>Something to compare.</returns>
+        internal static (string? Key, bool Named) RatingSourceDemand(PluginConfiguration config)
+            => string.IsNullOrWhiteSpace(config.MdblistApiKey) ? (null, false)
+                : (config.MdblistApiKey, config.RatingTagsEnabled && NamesSource(config.RatingTagsSources));
 
         /// <summary>Warm only accessible request items, deduplicating children by series. Used without the bulk cache too.</summary>
         public void WarmSourceRatingsForItems(IEnumerable<BaseItem> items, CancellationToken cancellationToken)
-        {
-            if (_mdblistService == null || !HasSourceRatingDemand()) return;
-            _mdblistService.WarmTagRatingsAsync(RatingTitles(items), cancellationToken, JellyfinEnhanced.Instance!.Configuration.MdblistFetchReserve).GetAwaiter().GetResult();
-        }
+            => WarmSourceRatingsAsync(items, cancellationToken).GetAwaiter().GetResult();
+
+        private Task WarmSourceRatingsAsync(IEnumerable<BaseItem> items, CancellationToken cancellationToken, Action? batchesStored = null)
+            => _mdblistService == null || !HasSourceRatingDemand() ? Task.CompletedTask
+                : _mdblistService.WarmTagRatingsAsync(RatingTitles(items), cancellationToken, JellyfinEnhanced.Instance!.Configuration.MdblistFetchReserve, batchesStored: batchesStored);
 
         /// <summary>How long a tag-data request waits for its titles' MDBList scores before answering with the cached ones.</summary>
         internal TimeSpan RequestRatingWait { get; set; } = TimeSpan.FromSeconds(2);
 
+        /// <summary>How long of that is for the titles MDBList's batches left out: one or two are looked up by then, a long row is not.</summary>
+        internal TimeSpan RequestLookupWait { get; set; } = TimeSpan.FromMilliseconds(500);
+
         /// <summary>
         /// The tag-data path: warm the request's titles, but answer after at most
         /// <see cref="RequestRatingWait"/> (or when the request ends) with the scores
-        /// cached by then. A slow or failing MDBList never holds back the item's other
+        /// cached by then, and <see cref="RequestLookupWait"/> after MDBList's batches are in: the titles they left out are
+        /// looked up one by one and are pending meanwhile (<see cref="SourceRatingsPending"/>). A slow or failing MDBList never holds back the item's other
         /// facts; the fetch carries on in the background, so the next request (or the
         /// server cache's delta) has the scores.
         /// </summary>
-        public void WarmSourceRatingsForRequest(IEnumerable<BaseItem> items, CancellationToken requestAborted)
+        public async Task WarmSourceRatingsForRequestAsync(IEnumerable<BaseItem> items, CancellationToken requestAborted)
         {
             var service = _mdblistService;
             if (service == null || !HasSourceRatingDemand()) return;
-            var warm = service.WarmTagRatingsAsync(RatingTitles(items), CancellationToken.None, JellyfinEnhanced.Instance!.Configuration.MdblistFetchReserve);
+            var batches = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var warm = service.WarmTagRatingsAsync(RatingTitles(items), CancellationToken.None, JellyfinEnhanced.Instance!.Configuration.MdblistFetchReserve, batchesStored: batches.SetResult);
             try
             {
-                if (warm.Wait(RequestRatingWait, requestAborted)) return;
-            }
-            catch (OperationCanceledException) { /* the request ended: the fetch goes on */ }
-            catch (AggregateException ex)
-            {
-                _logger.Warning($"[TagCache] MDBList scores for a tag-data request failed: {ex.InnerException?.Message}");
+                var began = Stopwatch.GetTimestamp();
+                await Task.WhenAny(warm, batches.Task).Unwrap().WaitAsync(RequestRatingWait, requestAborted).ConfigureAwait(false);
+                var left = Math.Clamp((RequestRatingWait - Stopwatch.GetElapsedTime(began)).TotalMilliseconds, 0, RequestLookupWait.TotalMilliseconds);
+                await warm.WaitAsync(TimeSpan.FromMilliseconds(left), requestAborted).ConfigureAwait(false);
                 return;
             }
-            warm.ContinueWith(t => _logger.Warning($"[TagCache] Background MDBList scores for a tag-data request failed: {t.Exception?.InnerException?.Message}"),
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException) { /* time is up, or the request ended: the fetch goes on */ }
+            catch (Exception ex)
+            {
+                _logger.Warning($"[TagCache] MDBList scores for a tag-data request failed: {ex.Message}");
+                return;
+            }
+            _ = warm.ContinueWith(t => _logger.Warning($"[TagCache] Background MDBList scores for a tag-data request failed: {t.Exception?.InnerException?.Message}"),
                 CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         }
 
@@ -188,22 +209,32 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         private static string? RatingTmdbId(BaseItem owner)
-            => owner.ProviderIds?.TryGetValue("Tmdb", out var id) == true && !string.IsNullOrEmpty(id) && id.All(char.IsAsciiDigit) ? id : null;
+            => owner.ProviderIds?.TryGetValue("Tmdb", out var id) == true && Shared.Tmdb.TmdbId.IsUsable(id) ? id : null;
 
-        private readonly ConcurrentDictionary<Guid, BaseItem> _pendingRatingOwners = new();
+        // With the scores each had when it was queued, which is what its poster was drawn with.
+        private readonly ConcurrentDictionary<Guid, (BaseItem Owner, TagSourceRatings? Before)> _pendingRatingOwners = new();
         private readonly object _ratingWarmLock = new();
         private Task _ratingWarmQueue = Task.CompletedTask;
+        private Task _ratingLookups = Task.CompletedTask;
         private int _ratingWarmQueued;
 
         /// <summary>How long owners queued by on-demand builds gather before their background warm runs.</summary>
         internal TimeSpan RatingWarmDelay { get; set; } = TimeSpan.FromSeconds(2);
 
-        /// <summary>The background rating warms queued so far (tests).</summary>
+        /// <summary>The background rating warms queued so far, with their single lookups (tests).</summary>
         internal Task RatingWarmQueue
         {
             get
             {
-                lock (_ratingWarmLock) return _ratingWarmQueue;
+                lock (_ratingWarmLock) return WithLookupsAsync(_ratingWarmQueue);
+
+                async Task WithLookupsAsync(Task queue)
+                {
+                    await queue.ConfigureAwait(false);
+                    Task lookups;
+                    lock (_ratingWarmLock) lookups = _ratingLookups;
+                    await lookups.ConfigureAwait(false);
+                }
             }
         }
 
@@ -228,7 +259,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 var id = owner == null ? null : RatingTmdbId(owner);
                 if (owner == null || id == null || _pendingRatingOwners.ContainsKey(owner.Id)
                     || !service.NeedsFetch(owner is MediaBrowser.Controller.Entities.TV.Series ? "tv" : "movie", id)) continue;
-                _pendingRatingOwners.TryAdd(owner.Id, owner);
+                _pendingRatingOwners.TryAdd(owner.Id, (owner, GetSourceRatings(owner)));
             }
 
             if (_pendingRatingOwners.IsEmpty || Interlocked.Exchange(ref _ratingWarmQueued, 1) == 1) return;
@@ -245,22 +276,57 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 await Task.Delay(RatingWarmDelay).ConfigureAwait(false);
                 // Reset before taking the owners: one queued after this starts its own run.
                 Volatile.Write(ref _ratingWarmQueued, 0);
-                var owners = new List<BaseItem>();
+                var owners = new Dictionary<BaseItem, TagSourceRatings?>();
                 foreach (var id in _pendingRatingOwners.Keys)
                 {
-                    if (_pendingRatingOwners.TryRemove(id, out var owner)) owners.Add(owner);
+                    if (_pendingRatingOwners.TryRemove(id, out var owner)) owners[owner.Owner] = owner.Before;
                 }
 
                 if (owners.Count == 0 || _disposed) return;
-                var before = owners.ToDictionary(owner => owner.Id, GetSourceRatings);
-                WarmSourceRatingsForItems(owners, CancellationToken.None);
-                var changed = owners.Where(owner => GetSourceRatings(owner) != before[owner.Id]).Select(owner => owner.Id).ToArray();
-                if (changed.Length > 0) SourceRatingsWarmed?.Invoke(changed);
+                // The scores of the batches at once, and the next page after them; those of the titles they left out later.
+                var batches = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var warm = WarmAsync();
+                lock (_ratingWarmLock) _ratingLookups = _ratingLookups.IsCompleted ? warm : Task.WhenAll(_ratingLookups, warm);
+                await Task.WhenAny(batches.Task, warm).ConfigureAwait(false);
+
+                async Task WarmAsync()
+                {
+                    try
+                    {
+                        await WarmSourceRatingsAsync(owners.Keys, CancellationToken.None, () =>
+                        {
+                            TellOfWarmedRatings(owners);
+                            batches.SetResult();
+                        }).ConfigureAwait(false);
+                        TellOfWarmedRatings(owners);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.Debug($"[MDBList] Background rating warm failed: {ex.Message}");
+                    }
+                }
             }
             catch (Exception ex)
             {
                 _logger.Debug($"[MDBList] Background rating warm failed: {ex.Message}");
             }
+        }
+
+        /// <summary>Says which of these titles have other scores than when it was last said.</summary>
+        private void TellOfWarmedRatings(Dictionary<BaseItem, TagSourceRatings?> owners)
+        {
+            var changed = new List<Guid>();
+            foreach (var (item, before) in owners.ToArray())
+            {
+                var ratings = GetSourceRatings(item);
+                // A poster that asked for one of them again meanwhile was drawn before this is said, and needs no second word.
+                if (_pendingRatingOwners.TryGetValue(item.Id, out var again)) _pendingRatingOwners.TryUpdate(item.Id, again with { Before = ratings }, again);
+                if (ratings == before) continue;
+                owners[item] = ratings;
+                changed.Add(item.Id);
+            }
+
+            if (changed.Count > 0) SourceRatingsWarmed?.Invoke(changed);
         }
 
         /// <summary>
@@ -274,8 +340,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             // No demand (the default: no key or named source, no logos): resolving the
             // ids here would only repeat the rebuild's own lookups.
             if (!HasRebuildWarmDemand()) return;
-            var items = ids.Select(id => _libraryManager.GetItemById<BaseItem>(id)).OfType<BaseItem>()
-                .Where(item => TaggableTypes.Contains(item.GetBaseItemKind()) && !IsInExcludedLibrary(item)).ToArray();
+            BaseItem[] items;
+            try
+            {
+                items = ids.Select(id => _libraryManager.GetItemById<BaseItem>(id)).OfType<BaseItem>()
+                    .Where(item => TaggableTypes.Contains(item.GetBaseItemKind()) && !IsInExcludedLibrary(item)).ToArray();
+            }
+            catch (Exception ex)
+            {
+                // The rebuild asks for each of them by itself, and tries the ones it cannot read again.
+                _logger.Warning($"[TagCache] Failed to read the changed items before fetching their scores and logos: {ex.Message}");
+                return;
+            }
+
             if (items.Length == 0) return;
             try
             {
@@ -286,7 +363,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 _logger.Warning($"[TagCache] Warming MDBList scores for {items.Length} changed items failed: {ex.Message}");
             }
 
-            WarmLogosForItems(items, CancellationToken.None);
+            WarmLogosForItemsAsync(items, CancellationToken.None).GetAwaiter().GetResult(); // on the rebuild's own thread
         }
 
         /// <summary>True when <see cref="WarmForRebuild"/> has anything to fetch: MDBList named-source demand, or a logo warm that can fetch.</summary>
@@ -294,12 +371,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             => (_mdblistService != null && HasSourceRatingDemand()) || LogoWarmPossible(JellyfinEnhanced.Instance?.Configuration);
 
         /// <summary>Reuse MDBList's bounded batches, seven-day TTL, pacing and quota reserve before a build.</summary>
-        private void WarmSourceRatings(CancellationToken cancellationToken)
+        private void WarmSourceRatings(CancellationToken cancellationToken, Action? batchesStored = null)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (_mdblistService == null || config == null || !HasSourceRatingDemand()) return;
             MdblistRatingsFetchRunner.RunAsync(_libraryManager, _mdblistService, _logger,
-                Math.Max(MdblistService.SafetyMargin, config.MdblistFetchReserve), null, cancellationToken).GetAwaiter().GetResult();
+                Math.Max(MdblistService.SafetyMargin, config.MdblistFetchReserve), null, cancellationToken, batchesStored).GetAwaiter().GetResult();
+        }
+
+        /// <summary>
+        /// Looks up the scores and sets them on the entries of a live cache, outside the rebuild lock: those of the batches
+        /// at once, those of the titles the batches left out after their single lookups.
+        /// </summary>
+        /// <returns>False when the cache was let go meanwhile.</returns>
+        private Task<bool> WarmAndRepublishSourceRatingsAsync()
+        {
+            Task<bool> RepublishAsync() => RepublishWhileLiveAsync(() => RefreshSourceRatings());
+            WarmSourceRatings(CancellationToken.None, () => RepublishAsync().GetAwaiter().GetResult());
+            return RepublishAsync();
         }
 
         /// <summary>
@@ -326,8 +415,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             finally { _rebuildLock.Release(); }
         }
 
-        /// <summary>Publish changed source facts (of every title, or of one TMDB id) under the caller's rebuild lock, including the reader mutation scope.</summary>
-        private void RefreshSourceRatings(string? onlyTmdbId = null)
+        /// <summary>Publish changed source facts (of every title, or of one TMDB id) under the caller's rebuild lock, including the reader mutation scope. Returns whether an entry changed.</summary>
+        private bool RefreshSourceRatings(string? onlyTmdbId = null)
         {
             using var writes = BeginInPlaceWrites();
             var changed = false;
@@ -347,10 +436,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 StoreEntry(pair.Key, updated);
                 changed = true;
             }
-            if (!changed) return;
+            if (!changed) return false;
             // Changed entries reach clients as a delta (their LastUpdated); only removals and rebuild swaps change the version.
             TouchLastModified();
             ScheduleDebouncedSave();
+            return true;
         }
     }
 }

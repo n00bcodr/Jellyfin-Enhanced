@@ -1,7 +1,7 @@
 // Theme selector, plugin icons and plugin revisions (preferences/dashboard chrome).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness, deferred } from '../helpers/harness.mjs';
+import { createHarness, deferred, englishT } from '../helpers/harness.mjs';
 import { chromeJs, fakeClock, until } from './helpers.mjs';
 
 function theme(t) {
@@ -9,7 +9,7 @@ function theme(t) {
   let user = 'user-a';
   const h = createHarness({ html: '<section class="verticalSection"><span class="headerUsername">User</span><a class="lnkUserProfile"></a></section>',
     apiClient: { getCurrentUserId: () => user }, globals: clock.globals,
-    JE: { cdn: { url: (source, path) => `/JellyfinEnhanced/cdn/${source}/${path}` } } });
+    JE: { t: englishT, cdn: { url: (source, path) => `/JellyfinEnhanced/cdn/${source}/${path}` } } });
   t.after(() => h.close());
   h.load(chromeJs('extras/theme-selector.js'));
   return { ...h, clock, signIn(next) { user = next; } };

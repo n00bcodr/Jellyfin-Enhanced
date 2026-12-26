@@ -1,11 +1,17 @@
-import { bridge, moreInfoRegistry, SEERR_LOG, sibling, type MediaType, type ModalScope, type MoreInfoFacade, type MoreInfoModalElement, type TmdbId } from '../../host-details';
-import { detailOf, isRecord, type JsonRecord } from '../domain/json';
-import { ownMediaInfo, parseMediaType, replaceDetails, tmdbIdOf } from '../domain/media';
+import { bridge, moreInfoRegistry, SEERR_LOG, seerrDetailsContext, sibling, type MediaType, type ModalScope, type MoreInfoFacade, type MoreInfoModalElement, type TmdbId } from '../../host-details';
+import { detailOf, isRecord, num, type JsonRecord } from '../domain/json';
+import { clearPhantom4k, openingDetails, ownMediaInfo, parseMediaType, replaceDetails, tmdbIdOf } from '../domain/media';
+import { MEDIA_ASKED, type AskedDetail } from '../../core/ask';
+import { MEDIA, isRequestable } from '../../core/status';
 import { createModalScope, isLive } from './scope';
 import { focusFirstAction } from './focus';
-import { dismissChildDialog, showPhone } from './phone-qr';
+import { dismissChildDialog } from './child-dialog';
+import { showPhone } from './phone-qr';
 import { qrcode } from './qr-code';
+import { openTrailer } from './trailer-player';
+import { pressOnce } from '../../../../core/ui/held-key';
 import { isTvBackKey } from '../../../../core/ui/tv-back';
+import type { LiveChange } from '../../../../core/live';
 
 const JE = bridge();
 const internal = moreInfoRegistry(JE);
@@ -15,71 +21,98 @@ const moreInfoModal: MoreInfoFacade = JE.jellyseerrMoreInfo ?? (JE.jellyseerrMor
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const DIALOG_OPEN_CLASS = 'jellyseerr-modal-is-open';
 const EXIT_MS = 300;
-const LOAD_FAILED = 'Failed to load media information';
+/** Says that the title could not be loaded, and why when an error tells. */
+const sayFailed = (error?: unknown): void => sibling(internal, 'showError')(JE.t?.('jellyseerr_modal_load_failed') ?? '', error);
 
 let openGeneration = 0;
 // Back (B on a TV controller) has to close the modal instead of leaving the page
 // behind it, so an open modal owns one history entry that Back pops.
 let historyEntryActive = false;
-let popPending = false;
 // Marks the history entry the modal pushed, so a dialog on top popping back to it is told apart from leaving it.
 const HISTORY_KEY = 'jeMoreInfo';
 let historyToken = '';
-// Gives focus back to what opened the modal (TV layout).
+/** What the open modal shows, and how it was asked for; `html` is its body as it was built. */
+let shown: { modal: MoreInfoModalElement; data: JsonRecord; mediaType: MediaType; html: string; guarded: boolean } | null = null;
+/** Under Spoiler Guard, the server leaves things out of a title and of its ratings. */
+const isGuarded = (data: JsonRecord): boolean => data.jeSpoilerGuard === true;
+// Gives focus back to what opened the modal.
 let restoreFocus: (() => void) | null = null;
 
+/** Whether an answer is a title. Anything else (a proxy's own JSON, a cut record) would open as "N/A" with a Request button. */
+const isTitle = (value: unknown): value is JsonRecord => isRecord(value) && value.id != null;
 const dialogOpen = (): boolean => document.body.classList.contains(DIALOG_OPEN_CLASS);
 /** The key of an event; a TV shell can send one that is not a KeyboardEvent. */
 const keyOf = (event: Event): unknown => ('key' in event ? event.key : undefined);
 
-/** Open the modal for a title. Each open supersedes the last; a stale answer is dropped. */
-async function open(tmdbId: TmdbId, rawType: string): Promise<void> {
+/** Asks for a title. `now` gives the answer as it is when it is drawn: with the movie requests that went through since it was asked for, of which Seerr did not know then. */
+function askDetails(tmdbId: TmdbId, mediaType: MediaType): { answer: Promise<unknown>; now(answer: unknown): unknown } {
+    const withRequests = mediaType === 'movie' ? JE.jellyseerrAPI?.requestsFromNow?.() : undefined;
+    return { answer: sibling(internal, 'fetchMediaDetails')(tmdbId, mediaType), now: answer => (withRequests && isRecord(answer) ? withRequests([answer])[0] : answer) };
+}
+
+/**
+ * Open the modal for a title. Each open supersedes the last; a stale answer is dropped. With `known` (the title as its
+ * card has it) the window is there at once, on what the card shows, and its details fill it when they come.
+ */
+async function open(tmdbId: TmdbId, rawType: string, known?: unknown): Promise<void> {
     dismissChildDialog(null);
+    // (Its first button is Request, and gets the focus on a TV.)
+    pressOnce();
     const generation = ++openGeneration;
     // Opening another title while the modal is open keeps the original opener.
     if (!state.currentModal || state.currentModal._isClosing) restoreFocus = JE.core?.ui?.rememberFocus?.() ?? null;
     const mediaType = parseMediaType(rawType);
     if (!mediaType) {
         console.warn(`${logPrefix} Unknown media type ${rawType} for TMDB ID ${tmdbId}`);
-        sibling(internal, 'showError')(LOAD_FAILED);
+        sayFailed();
         return;
     }
+    let opening: MoreInfoModalElement | null = null;
+    /** Says that the title could not be loaded, and takes back the window that opened for it. */
+    const failed = (error?: unknown) => {
+        if (opening && isLive(state, opening)) dismissModal();
+        sayFailed(error);
+    };
     try {
-        const data = await sibling(internal, 'fetchMediaDetails')(tmdbId, mediaType);
-        if (generation !== openGeneration) return;
+        const { answer, now } = askDetails(tmdbId, mediaType);
         // The streaming row follows the user's Seerr streaming region (read once per user).
-        if (JE.pluginConfig?.ElsewhereUseSeerrRegion && JE.pluginConfig.JellyseerrEnabled) {
-            await JE.jellyseerrAPI?.getStreamingRegion?.();
-            if (generation !== openGeneration) return;
-        }
-        if (!isRecord(data)) {
-            sibling(internal, 'showError')(LOAD_FAILED);
+        const region = JE.pluginConfig?.ElsewhereUseSeerrRegion && JE.pluginConfig.JellyseerrEnabled ? JE.jellyseerrAPI?.getStreamingRegion?.() : undefined;
+        const seed = openingDetails(known, tmdbId, mediaType);
+        if (seed) opening = showModal(seed, mediaType, true);
+        const [read] = await Promise.all([answer, region]);
+        if (generation !== openGeneration) return;
+        const fresh = now(read);
+        if (!isTitle(fresh)) {
+            failed();
             return;
         }
-        const modal = showModal(data, mediaType);
+        const data = seed ?? fresh;
+        if (seed) replaceDetails(seed, fresh);
+        const modal = showModal(data, mediaType, false, opening);
 
-        // Seerr in TVDB mode sends seasons with no poster or date.
-        if (mediaType === 'tv' && Array.isArray(data.seasons) && data.seasons.some(season => isRecord(season) && Number(season.episodeCount) > 0 && (!season.airDate || !season.posterPath))) {
-            void sibling(internal, 'backfillSeasonMetadata')(tmdbId, data);
-        }
+        backfillSeasons(data, mediaType);
 
         // Ratings arrive after the modal does and fill their own mounts.
+        const guarded = isGuarded(data);
         sibling(internal, 'fetchRatings')(tmdbId, mediaType, data, modal._scope?.signal)
             .then(ratings => {
-                if (!isLive(state, modal)) return;
+                // (Asked for before Spoiler Guard was switched, they are not what may be shown now.)
+                if (!isLive(state, modal) || shown?.guarded !== guarded) return;
                 if (String(modal.dataset.tmdbId) !== String(data.id) || modal.dataset.mediaType !== mediaType) return;
-                data.ratings = ratings;
-                const mount = modal.querySelector('[data-mount="ratings"]');
-                if (mount) mount.innerHTML = sibling(internal, 'buildRatingLogos')(ratings, data, mediaType, tmdbId) || '';
-                // The facts panel links to Rotten Tomatoes once its page is known.
-                const facts = modal.querySelector('.je-more-info-media-facts');
-                if (facts && ratings && internal.buildMediaFacts) facts.outerHTML = internal.buildMediaFacts(data, mediaType, tmdbId);
+                sibling(internal, 'placeRatings')(modal, data, mediaType, ratings);
             })
             .catch(error => console.error(`${logPrefix} Failed to fetch ratings for TMDB ID ${tmdbId}:`, error));
     } catch (error) {
         if (generation !== openGeneration) return;
         console.error('Error opening more info modal:', error);
-        sibling(internal, 'showError')(LOAD_FAILED);
+        failed(error);
+    }
+}
+
+/** Seerr in TVDB mode sends seasons with no poster or date. */
+function backfillSeasons(data: JsonRecord, mediaType: MediaType): void {
+    if (mediaType === 'tv' && Array.isArray(data.seasons) && data.seasons.some(season => isRecord(season) && Number(season.episodeCount) > 0 && (!season.airDate || !season.posterPath))) {
+        void sibling(internal, 'backfillSeasonMetadata')(tmdbIdOf(data), data);
     }
 }
 
@@ -93,10 +126,10 @@ async function refreshModalData(data: JsonRecord, mediaType: MediaType, modal: M
     try {
         button.classList.add('loading');
         button.disabled = true;
-        const fresh = await sibling(internal, 'fetchMediaDetails')(tmdbIdOf(data), mediaType);
+        const { answer, now } = askDetails(tmdbIdOf(data), mediaType), fresh = now(await answer);
         if (!isLive(state, modal)) return;
-        if (!isRecord(fresh)) {
-            sibling(internal, 'showError')('Failed to refresh media information');
+        if (!isTitle(fresh)) {
+            sayFailed();
             idle();
             return;
         }
@@ -107,29 +140,32 @@ async function refreshModalData(data: JsonRecord, mediaType: MediaType, modal: M
     } catch (error) {
         if (!isLive(state, modal)) return;
         console.error('Error refreshing modal data:', error);
-        sibling(internal, 'showError')('Failed to refresh modal data');
+        sayFailed(error);
         idle();
     }
 }
 
 function refreshAfterRequest(data: JsonRecord, mediaType: MediaType, modal: MoreInfoModalElement) {
-    const markRequested = () => {
+    /** The details cannot be read: the copy that was requested is at least pending. */
+    const markRequested = (is4k: boolean) => {
         const info = ownMediaInfo(data);
-        info.status = info.status || 2;
+        const copy = is4k ? 'status4k' : 'status';
+        if (isRequestable(num(info[copy]))) info[copy] = MEDIA.PENDING;
     };
     return async (event: Event): Promise<void> => {
         const detail = detailOf(event);
         if (!detail?.tmdbId || String(detail.tmdbId) !== String(data.id)) return;
         if (mediaType === 'movie' && (detail.mediaType !== 'movie' || (modal._scope?.requests ?? 0) > 0)) return;
+        const unsure = detail.step === 'unsure';
         try {
             // The latest status and progress.
-            const fresh = await sibling(internal, 'fetchMediaDetails')(tmdbIdOf(data), mediaType);
+            const { answer, now } = askDetails(tmdbIdOf(data), mediaType), fresh = now(await answer);
             if (!isLive(state, modal)) return;
             if (isRecord(fresh) && fresh.mediaInfo) data.mediaInfo = fresh.mediaInfo;
-            else markRequested();
+            else if (!unsure) markRequested(detail.is4k === true);
         } catch {
-            if (!isLive(state, modal)) return;
-            markRequested();
+            if (!isLive(state, modal) || unsure) return;
+            markRequested(detail.is4k === true);
         }
         sibling(internal, 'renderActions')(data, mediaType, modal);
         if (mediaType === 'tv') void sibling(internal, 'enrichSeasonCardsWithJellyfinLinks')(data, modal);
@@ -137,13 +173,14 @@ function refreshAfterRequest(data: JsonRecord, mediaType: MediaType, modal: More
 }
 
 function wireButtons(modal: MoreInfoModalElement, data: JsonRecord, mediaType: MediaType): void {
-    // On the TV layout a fact or rating link is a button that shows its page as a QR code.
+    // On the TV layout a fact or rating link is a button that shows its page as a QR code, and a trailer one that plays here.
     modal.addEventListener('click', event => {
-        const phone = event.target instanceof Element ? event.target.closest<HTMLElement>('button[data-qr]') : null;
-        if (!phone) return;
+        const button = event.target instanceof Element ? event.target.closest<HTMLElement>('button[data-qr], button.trailer-item[data-video]') : null;
+        if (!button) return;
         event.preventDefault();
         event.stopPropagation();
-        showPhone(JE, internal, modal, phone);
+        if (button.dataset.qr !== undefined) showPhone(JE, internal, modal, button);
+        else openTrailer(JE, internal, modal, button);
     });
     modal.addEventListener('click', event => {
         if (event.target === modal || (event.target instanceof Element && event.target.classList.contains('modal-overlay'))) dismissModal();
@@ -161,8 +198,10 @@ function wireButtons(modal: MoreInfoModalElement, data: JsonRecord, mediaType: M
         silent(event);
         dismissModal();
     });
-    const collectionButton = modal.querySelector<HTMLButtonElement>('.je-collection-card-button');
-    collectionButton?.addEventListener('click', event => {
+    // On the modal, so it works for a card that came with the details too.
+    modal.addEventListener('click', event => {
+        const collectionButton = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.je-collection-card-button') : null;
+        if (!collectionButton) return;
         silent(event);
         if (!isLive(state, modal)) return;
         const id = parseInt(collectionButton.dataset.collectionId ?? '', 10);
@@ -177,18 +216,68 @@ function listen(scope: ModalScope, type: string, listener: (event: Event) => voi
     scope.onDispose(() => document.removeEventListener(type, listener, capture));
 }
 
-function showModal(data: JsonRecord, mediaType: MediaType): MoreInfoModalElement {
+/** The details of a modal that opened on its card's data (`full`: drawn whole) take the place of what stood in for them. */
+function fillModal(modal: MoreInfoModalElement, full: HTMLElement, data: JsonRecord, mediaType: MediaType): MoreInfoModalElement {
+    const poster = modal.querySelector<HTMLImageElement>('.header-poster img');
+    const newPoster = full.querySelector<HTMLImageElement>('.header-poster img');
+    // The same picture stays as it is: drawn again it would blink.
+    if (poster && newPoster && poster.src === newPoster.src) newPoster.replaceWith(poster);
+    for (const part of ['.modal-backdrop', '.modal-content']) {
+        const next = full.querySelector(part);
+        if (next) modal.querySelector(part)?.replaceWith(next);
+    }
+    modal.removeAttribute('aria-busy');
+    const refreshButton = modal.querySelector<HTMLButtonElement>('.modal-refresh');
+    if (refreshButton) refreshButton.disabled = false;
+    // (Another language since it opened.)
+    for (const button of ['.modal-refresh', '.modal-close']) for (const name of ['aria-label', 'title']) {
+        const words = full.querySelector(button)?.getAttribute(name);
+        if (words) modal.querySelector(button)?.setAttribute(name, words);
+    }
+    nameModal(modal);
+    drawState(modal, data, mediaType);
+    // The remote waited on the window itself (showModal): there is a button for it now.
+    if (JE.core?.ui?.isTvLayout?.() && (document.activeElement === modal || !modal.contains(document.activeElement))) focusFirstAction(modal);
+    // Its control went with what the details replaced.
+    else if (document.activeElement === document.body) modal.focus({ preventScroll: true });
+    return modal;
+}
+
+/** A screen reader says the title when the window takes the focus. */
+function nameModal(modal: MoreInfoModalElement): void {
+    const title = modal.querySelector('.title')?.textContent?.trim();
+    if (title) modal.setAttribute('aria-label', title);
+}
+
+/** The title's actions and season links, from its details. */
+function drawState(modal: MoreInfoModalElement, data: JsonRecord, mediaType: MediaType): void {
+    sibling(internal, 'renderActions')(data, mediaType, modal);
+    if (mediaType === 'tv') void sibling(internal, 'enrichSeasonCardsWithJellyfinLinks')(data, modal);
+}
+
+/** `opening`: `data` is only what a card knows. `opened`: the modal that opened so, which the details now fill. */
+function showModal(data: JsonRecord, mediaType: MediaType, opening = false, opened: MoreInfoModalElement | null = null): MoreInfoModalElement {
+    const modal: MoreInfoModalElement = document.createElement('div');
+    const html = sibling(internal, 'buildModalContent')(data, mediaType, opening);
+    modal.innerHTML = html;
+    shown = { modal: opened ?? modal, data, mediaType, html, guarded: isGuarded(data) };
+    if (opened) return fillModal(opened, modal, data, mediaType);
     // Replace the current modal without cancelling this open.
     closeCurrentModal();
 
-    const modal: MoreInfoModalElement = document.createElement('div');
     const scope = createModalScope();
     modal._scope = scope;
     modal.className = 'je-more-info-modal';
-    modal.innerHTML = sibling(internal, 'buildModalContent')(data, mediaType);
     // Tag the modal so asynchronous updates apply only to their own title.
     modal.dataset.tmdbId = String(data.id ?? '');
     modal.dataset.mediaType = mediaType;
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    // JE's keyboard shortcuts leave the keys pressed in here alone.
+    modal.setAttribute('data-je-own-keys', '');
+    // The window itself takes the focus as it opens: without that Tab walked on behind it. On TV its first action follows.
+    modal.tabIndex = -1;
+    nameModal(modal);
     wireButtons(modal, data, mediaType);
 
     document.body.appendChild(modal);
@@ -202,6 +291,8 @@ function showModal(data: JsonRecord, mediaType: MediaType): MoreInfoModalElement
     listen(scope, 'keydown', event => {
         // Back (Escape or a TV remote's) closes the modal; a dialog on top owns it, and pops its own history entry.
         if (!isTvBackKey(event) || dialogOpen()) return;
+        // The same for Jellyfin's own (the quota alert), which has the focus.
+        if (event.target instanceof Element && event.target.closest('.dialogContainer')) return;
         // Default-prevented, so Jellyfin skips it (on Home it would offer to exit the app).
         event.preventDefault();
         JE.core?.ui?.swallowTvBack?.();
@@ -210,37 +301,117 @@ function showModal(data: JsonRecord, mediaType: MediaType): MoreInfoModalElement
     // Capture phase, so Jellyfin's focus manager never sees the D-pad while the modal
     // is open; otherwise focus walks out to the page behind it.
     listen(scope, 'keydown', event => trapDirectionalFocus(event, modal), true);
+    listen(scope, 'keydown', event => {
+        if (!(event instanceof KeyboardEvent) || event.key !== 'Tab' || !isLive(state, modal) || dialogOpen()) return;
+        // A QR code or trailer over it, or a dialog of Jellyfin's, has keys of its own.
+        if (modal.querySelector('.je-phone, .je-tv-clip') || document.activeElement?.closest('.dialogContainer')) return;
+        keepTabInside(event, modal);
+    }, true);
 
-    sibling(internal, 'renderActions')(data, mediaType, modal);
-    if (mediaType === 'tv') void sibling(internal, 'enrichSeasonCardsWithJellyfinLinks')(data, modal);
+    if (opening) {
+        const media = JE.seerrStatus?.MEDIA;
+        if (media) clearPhantom4k(data, media.AVAILABLE, media.UNKNOWN);
+        sibling(internal, 'renderOpening')(data, modal);
+        const refreshButton = modal.querySelector<HTMLButtonElement>('.modal-refresh');
+        if (refreshButton) refreshButton.disabled = true;
+        modal.setAttribute('aria-busy', 'true');
+    } else drawState(modal, data, mediaType);
 
     const onRequested = refreshAfterRequest(data, mediaType, modal);
     listen(scope, mediaType === 'tv' ? 'jellyseerr-tv-requested' : 'jellyseerr-media-requested', event => { void onRequested(event); });
+    listen(scope, MEDIA_ASKED, event => {
+        const { step, status, is4k, ...title } = (event as CustomEvent<AskedDetail>).detail;
+        if (title.tmdbId !== String(data.id) || title.mediaType !== mediaType || !isLive(state, modal)) return;
+        if (step === 'unsure') { void onRequested(event); return; }
+        if (mediaType === 'tv') {
+            // (Once Seerr has it, `onRequested` reads which seasons are left.)
+            if (step === 'asked') sibling(internal, 'showAsked')(data, mediaType, modal);
+            if (step !== 'undone') return;
+        }
+        if (step === 'made' && status) ownMediaInfo(data)[is4k ? 'status4k' : 'status'] = status;
+        sibling(internal, 'renderActions')(data, mediaType, modal);
+    });
 
     // The next task, so the transition starts from the attached state.
     setTimeout(() => {
         if (isLive(state, modal)) modal.classList.add('active');
     }, 10);
-    if (JE.core?.ui?.isTvLayout?.()) {
-        setTimeout(() => {
-            if (isLive(state, modal)) focusFirstAction(modal);
-        }, 60);
-    }
+    setTimeout(() => {
+        if (!isLive(state, modal)) return;
+        // On its card's data the window itself takes the remote: on Close, an OK still held down would shut it again.
+        if (JE.core?.ui?.isTvLayout?.() && !modal.hasAttribute('aria-busy')) focusFirstAction(modal);
+        else if (!modal.contains(document.activeElement) && !dialogOpen()) modal.focus({ preventScroll: true });
+    }, 60);
     return modal;
 }
 
-/** Close from a user action. Going through history consumes the entry open pushed. */
-function dismissModal(): void {
-    if (!historyEntryActive) {
-        close(true);
+/** Brings the open window up to date after a change of the settings: its title asked for again when Seerr's answers are others. */
+async function follow(change: LiveChange): Promise<void> {
+    const open = shown;
+    if (!open || !isLive(state, open.modal)) return;
+    const { modal, data, mediaType } = open;
+    if (!JE.pluginConfig?.JellyseerrEnabled) {
+        dismissChildDialog(null);
+        dismissModal();
         return;
     }
-    if (popPending) return;
-    popPending = true;
-    history.back();
+    // Still on what its card shows: what was asked for may be the former answer.
+    if (modal.hasAttribute('aria-busy')) return moreInfoModal.open?.(tmdbIdOf(data), mediaType, data);
+    const region = JE.pluginConfig.ElsewhereUseSeerrRegion ? JE.jellyseerrAPI?.getStreamingRegion?.() : undefined;
+    try {
+        const { answer, now } = change.answers ? askDetails(tmdbIdOf(data), mediaType) : { answer: data, now: (title: unknown) => title };
+        const [read] = await Promise.all([answer, region]), fresh = now(read);
+        if (shown !== open || !isLive(state, modal)) return;
+        // Nothing the viewer may see any more.
+        if (!isTitle(fresh)) { dismissModal(); return; }
+        if (fresh !== data) replaceDetails(data, fresh);
+    } catch { return; } // (Seerr did not answer: what is shown stays, and Refresh asks again.)
+    // Spoiler Guard was switched, here or elsewhere: the ratings are asked for separately, and may not be shown any more or again.
+    // (Its button writes the change into `data` before this.)
+    const guarded = isGuarded(data), switched = guarded !== open.guarded;
+    if (switched) delete data.ratings;
+    // (Without the ratings, which come after the rest.)
+    const { ratings: _later, ...rest } = data;
+    const html = sibling(internal, 'buildModalContent')(rest, mediaType);
+    if (html === open.html && !switched) { drawState(modal, data, mediaType); return; }
+    const container = modal.querySelector('.modal-container');
+    const at = container?.scrollTop ?? 0, onSwitch = document.activeElement?.closest('.je-spoiler-pending-btn') != null;
+    showModal(data, mediaType, false, modal);
+    shown = { modal, data, mediaType, html, guarded };
+    if (container) container.scrollTop = at;
+    // Whoever pressed it by keyboard or remote is still on it.
+    if (onSwitch) modal.querySelector<HTMLElement>('.je-spoiler-pending-btn')?.focus({ preventScroll: true });
+    backfillSeasons(data, mediaType);
+    if (!switched) return;
+    const ratings = await sibling(internal, 'fetchRatings')(tmdbIdOf(data), mediaType, data, modal._scope?.signal).catch(() => null);
+    if (shown?.data === data && isLive(state, modal) && shown.guarded === guarded) sibling(internal, 'placeRatings')(modal, data, mediaType, ratings);
+}
+
+/**
+ * Close from a user action, and take back the entry open pushed. The window does not wait for that step to be heard: a page of
+ * JE's at its own address keeps it to itself, and a link in the window may have put an entry on top.
+ */
+function dismissModal(): void {
+    // A press beside a QR code or a trailer closes that.
+    if (dismissChildDialog()) return;
+    const entry = historyEntryActive;
+    close(true);
+    if (entry) history.back();
 }
 
 const DIRECTIONS: Readonly<Record<string, 'up' | 'down' | 'left' | 'right'>> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+
+const controlsOf = (modal: HTMLElement): HTMLElement[] =>
+    Array.from(modal.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(element => element.getClientRects().length > 0);
+
+/** Tab from the last control of the window goes to its first, and back: never to the page behind it. */
+function keepTabInside(event: KeyboardEvent, modal: HTMLElement): void {
+    const active = document.activeElement, items = controlsOf(modal), at = items.findIndex(item => item === active);
+    const target = event.shiftKey ? at < 1 && items[items.length - 1] : (at === items.length - 1 || !modal.contains(active)) && items[0];
+    if (!target) return;
+    event.preventDefault();
+    target.focus();
+}
 
 /** Keep D-pad and arrow navigation inside the modal. */
 function trapDirectionalFocus(event: Event, modal: MoreInfoModalElement): void {
@@ -255,9 +426,9 @@ function trapDirectionalFocus(event: Event, modal: MoreInfoModalElement): void {
     event.preventDefault();
     event.stopPropagation();
 
-    const items = Array.from(modal.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(element => element.getClientRects().length > 0);
+    const items = controlsOf(modal);
     if (!items.length) return;
-    if (!active || !modal.contains(active)) {
+    if (!active || active === modal || !modal.contains(active)) {
         items[0]?.focus();
         return;
     }
@@ -303,7 +474,6 @@ function closeCurrentModal(): void {
 function close(restore: boolean): void {
     openGeneration++;
     historyEntryActive = false;
-    popPending = false;
     closeCurrentModal();
     if (restore) restoreFocus?.();
     restoreFocus = null;
@@ -314,8 +484,8 @@ moreInfoModal.open = open;
 internal.qrcode = qrcode;
 moreInfoModal.close = () => close(true);
 
-window.addEventListener('popstate', event => {
-    // Back closes a QR code over the modal first; the modal takes its history entry back for the next Back.
+const onStep = (event: Event): void => {
+    // Back closes a QR code or a trailer over the modal first; the modal takes its history entry back for the next Back.
     if (dismissChildDialog()) {
         if (historyEntryActive) history.pushState({ [HISTORY_KEY]: historyToken }, '', location.href);
         return;
@@ -324,14 +494,26 @@ window.addEventListener('popstate', event => {
     // A dialog stacked above the modal closes first and keeps this entry.
     if (dialogOpen()) return;
     // A closed dialog's own history.back() lands on this modal's entry: stay open.
-    const landed: unknown = event.state;
+    const landed: unknown = 'state' in event ? event.state : null;
     if (isRecord(landed) && landed[HISTORY_KEY] === historyToken) return;
     close(true);
-});
+};
+window.addEventListener('popstate', onStep);
+// (Over a page of JE's at its own address, which keeps the browser's own event to itself.)
+JE.core?.lifecycle?.register('seerr-more-info').addListener(window, 'je:popstate', onStep);
 
 // Request permissions and details belong to the active account: invalidate pending
 // opens as soon as the identity changes, before any navigation arrives.
 JE.session?.onUserChange?.('jellyseerr-more-info', () => close(false));
+
+JE.live?.feature({
+    name: 'seerr-more-info', answers: true, words: true, documents: ['elsewhere'],
+    config: ['JellyseerrEnabled', 'JellyseerrEnable4KRequests', 'JellyseerrEnable4KTvRequests', 'JellyseerrShowQuotaInfo', 'ElsewhereUseSeerrRegion', 'DEFAULT_REGION', 'ColoredRatingsEnabled'],
+    // Not under a dialog, a trailer or a QR code over it, nor while a request it sent is on its way.
+    busy: () => !!JE.pluginConfig?.JellyseerrEnabled && !!state.currentModal
+        && (dialogOpen() || !!seerrDetailsContext(JE).own.seerrAsked?.length || !!state.currentModal.querySelector('.je-phone, .je-tv-clip')),
+    apply: change => { void follow(change); }
+});
 
 // Close on page navigation.
 document.addEventListener('viewshow', () => close(false));

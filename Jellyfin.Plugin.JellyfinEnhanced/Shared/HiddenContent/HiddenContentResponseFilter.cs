@@ -3,8 +3,12 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Querying;
 using MediaBrowser.Model.Search;
@@ -21,18 +25,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
 
         // Cross-request in-memory cache keyed by userId (N-format string).
         // Eliminates per-request disk reads for hidden-content.json.
-        private static readonly ConcurrentDictionary<string, (HideContext Ctx, DateTime CachedAt)> _hcCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly BoundedMap<string, (HideContext Ctx, DateTime CachedAt, long Generation)> _hcCache = new(4096, comparer: StringComparer.OrdinalIgnoreCase);
+        // How often each user's entry was invalidated. An entry counts only under the generation it was read in,
+        // so a read that overlaps a save cannot bring the list from before it back.
+        private static readonly ConcurrentDictionary<string, long> _hcGenerations = new(StringComparer.OrdinalIgnoreCase);
         private static readonly TimeSpan _hcCacheTtl = TimeSpan.FromSeconds(30);
 
         /// <summary>
-        /// Removes the cached hidden-content context for the given user so the next
-        /// request re-reads from disk. Call this immediately after any write to
-        /// hidden-content.json for that user.
+        /// Makes the next request of this user re-read hidden-content.json. Call this immediately after any write to
+        /// it. The context stays, for when that read fails.
         /// </summary>
         public static void InvalidateUser(string userId)
         {
-            if (!string.IsNullOrEmpty(userId))
-                _hcCache.TryRemove(userId, out _);
+            if (string.IsNullOrEmpty(userId)) return;
+            _hcGenerations.AddOrUpdate(userId, 1, static (_, generation) => generation + 1);
+        }
+
+        /// <summary>Forgets a user whose account was deleted.</summary>
+        /// <param name="userId">The user.</param>
+        internal static void ForgetUser(Guid userId)
+        {
+            _hcCache.Remove(userId.ToString("N"));
+            _hcGenerations.TryRemove(userId.ToString("N"), out _);
+            _warnedReadFailure.Remove(userId);
         }
 
         // Shared immutable surface sets. Kept as statics so neither route matching nor per-request
@@ -43,6 +58,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
         private static readonly string[] UpcomingSurface = { "upcoming" };
         private static readonly string[] RecommendationsSurface = { "recommendations" };
         private static readonly string[] SearchSurface = { "search" };
+        private static readonly string[] DetailsSurface = { "details" };
 
         // A route whose Surfaces is null resolves its surface(s) per request - see ResolveSurfaces.
         private static readonly Dictionary<(string, string), (string[]? Surfaces, ResponseHandler Handler)> _routes
@@ -58,7 +74,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             { ("TvShows", "GetUpcomingEpisodes"),      (UpcomingSurface,        FilterQueryResult) },
             { ("Suggestions", "GetSuggestions"),       (RecommendationsSurface, FilterQueryResult) },
             { ("Suggestions", "GetSuggestionsLegacy"), (RecommendationsSurface, FilterQueryResult) },
+            { ("Movies", "GetMovieRecommendations"),   (RecommendationsSurface, FilterRecommendationRows) },
             { ("Search", "GetSearchHints"),            (SearchSurface,          FilterSearchHints) },
+            // "More like this" of every kind of title: one action behind several addresses.
+            { ("Library", "GetSimilarItems"),          (DetailsSurface,         FilterQueryResult) },
 
             // Home Screen Sections (IAmParadox27/jellyfin-plugin-home-sections) builds the home rows from
             // its OWN endpoint instead of Jellyfin's native ones, so on an HSS home screen a "Remove from
@@ -98,33 +117,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             { "ContinueWatchingNextUp", new[] { "continuewatching", "nextup" } },
         };
 
-        private delegate void ResponseHandler(ActionExecutedContext executed, HideContext hide, string surface, Logger logger);
+        private delegate void ResponseHandler(ActionExecutedContext executed, HideContext hide, string surface, HiddenContentResponseFilter filter);
 
         // Re-warn at most once per hour so a real Jellyfin upgrade isn't permanently invisible after the first warn.
         private static readonly TimeSpan ShapeMismatchReWarnInterval = TimeSpan.FromHours(1);
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _warnedShapeMismatchAt = new();
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> _warnedReadFailure = new();
+        private static readonly BoundedMap<string, bool> _warnedShapeMismatch = new(64, ShapeMismatchReWarnInterval);
+        private static readonly BoundedMap<Guid, bool> _warnedReadFailure = new(4096);
 
         private static void WarnShapeMismatchOnce(Logger logger, string surface, string handlerName, IActionResult? result)
         {
-            var now = DateTime.UtcNow;
-            // AddOrUpdate returns the stored value. Equality with `now` means our new timestamp won the slot — log.
-            var stored = _warnedShapeMismatchAt.AddOrUpdate(
-                surface,
-                now,
-                (_, last) => (now - last) >= ShapeMismatchReWarnInterval ? now : last);
-            if (stored != now) return;
+            if (!_warnedShapeMismatch.TryAdd(surface, true)) return;
             var actualType = result?.GetType().FullName ?? "(null)";
             logger.Warning($"HC filter: {handlerName} for surface '{surface}' got an unexpected response shape ({actualType}); filter is no-op for this endpoint. Likely a Jellyfin upgrade changed the response type. Re-warns hourly.");
         }
 
         private readonly UserConfigurationManager _configManager;
         private readonly Logger _logger;
+        private readonly ILibraryManager _library;
 
-        public HiddenContentResponseFilter(UserConfigurationManager configManager, Logger logger)
+        public HiddenContentResponseFilter(UserConfigurationManager configManager, Logger logger, ILibraryManager library)
         {
             _configManager = configManager;
             _logger = logger;
+            _library = library;
         }
 
         public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
@@ -194,11 +209,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             {
                 if (surfaces.Length > 1)
                 {
-                    FilterMixedHomeRow(executed, hide, _logger);
+                    FilterMixedHomeRow(executed, hide, this);
                 }
                 else
                 {
-                    route.Handler(executed, hide, surfaces[0], _logger);
+                    route.Handler(executed, hide, surfaces[0], this);
                 }
             }
             catch (Exception ex)
@@ -219,11 +234,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
         /// the native resume row and HSS's separate Continue Watching row would both still show it. This
         /// mirrors what the client-side row detector does per card, so the two halves agree.
         /// </remarks>
-        private static void FilterMixedHomeRow(ActionExecutedContext executed, HideContext hide, Logger logger)
+        private static void FilterMixedHomeRow(ActionExecutedContext executed, HideContext hide, HiddenContentResponseFilter filter)
         {
             if (executed.Result is not ObjectResult or || or.Value is not QueryResult<BaseItemDto> qr)
             {
-                WarnShapeMismatchOnce(logger, "continuewatching+nextup", nameof(FilterMixedHomeRow), executed.Result);
+                WarnShapeMismatchOnce(filter._logger, "continuewatching+nextup", nameof(FilterMixedHomeRow), executed.Result);
                 return;
             }
             var items = qr.Items;
@@ -234,14 +249,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             foreach (var item in items)
             {
                 var surface = (item.UserData?.PlaybackPositionTicks ?? 0) > 0 ? "continuewatching" : "nextup";
-                if (IsHidden(item, hide, surface)) { dropped++; continue; }
+                if (filter.IsHidden(item, hide, surface)) { dropped++; continue; }
                 kept.Add(item);
             }
             if (dropped == 0) return;
 
             or.Value = new QueryResult<BaseItemDto>(
                 qr.StartIndex,
-                Math.Max(0, qr.TotalRecordCount - dropped),
+                TotalAfter(qr.StartIndex, qr.TotalRecordCount, items.Count, dropped),
                 kept);
         }
 
@@ -324,7 +339,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             // 2. Cross-request in-memory cache, avoids disk reads on every Jellyfin API call.
             var userIdN = userId.ToString("N");
             var now = DateTime.UtcNow;
-            if (_hcCache.TryGetValue(userIdN, out var entry) && (now - entry.CachedAt) < _hcCacheTtl)
+            var generation = _hcGenerations.GetValueOrDefault(userIdN);
+            if (_hcCache.TryGetValue(userIdN, out var entry) && entry.Generation == generation && (now - entry.CachedAt) < _hcCacheTtl)
             {
                 httpContext.Items[CacheKey] = entry.Ctx;
                 return entry.Ctx;
@@ -334,31 +350,41 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             UserHiddenContent? data;
             try
             {
-                data = _configManager.GetUserConfiguration<UserHiddenContent>(userIdN, FileName);
+                data = _configManager.ReadUserConfiguration<UserHiddenContent>(userIdN, FileName);
             }
             catch (Exception ex)
             {
+                // Not reading the list does not mean nothing is hidden: keep to the list as last read.
+                var known = entry.Ctx != null;
                 // Dedup once per user per process so a corrupt file doesn't spam Error on every matched request.
-                if (_warnedReadFailure.TryAdd(userId, 0))
+                if (_warnedReadFailure.TryAdd(userId, true))
                 {
-                    _logger.Error($"HC response filter: failed to read hidden-content.json for user {userId} — entries will pass through unfiltered until the file is repaired: {ex.Message}");
+                    _logger.Error($"HC response filter: failed to read hidden-content.json for user {userId} — {(known ? "the list as last read is used" : "entries will pass through unfiltered")} until the file is repaired: {ex.Message}");
                 }
                 data = null;
             }
 
-            if (data != null) _warnedReadFailure.TryRemove(userId, out _);
+            if (data != null) _warnedReadFailure.Remove(userId);
 
-            var ctx = HideContext.Build(data);
-            _hcCache[userIdN] = (ctx, now);
+            var ctx = data == null && entry.Ctx != null ? entry.Ctx : HideContext.Build(data);
+            _hcCache[userIdN] = (ctx, now, generation);
             httpContext.Items[CacheKey] = ctx;
             return ctx;
         }
 
-        private static void FilterQueryResult(ActionExecutedContext executed, HideContext hide, string surface, Logger logger)
+        /// <summary>
+        /// The total to answer once <paramref name="dropped"/> of the <paramref name="returned"/> items are gone. Lower
+        /// only when these were the whole result: clients page by the total, so one lowered by what this page lost
+        /// would put the last items out of reach (and differ from page to page).
+        /// </summary>
+        private static int TotalAfter(int startIndex, int total, int returned, int dropped)
+            => startIndex == 0 && total <= returned ? Math.Max(0, total - dropped) : total;
+
+        private static void FilterQueryResult(ActionExecutedContext executed, HideContext hide, string surface, HiddenContentResponseFilter filter)
         {
             if (executed.Result is not ObjectResult or || or.Value is not QueryResult<BaseItemDto> qr)
             {
-                WarnShapeMismatchOnce(logger, surface, nameof(FilterQueryResult), executed.Result);
+                WarnShapeMismatchOnce(filter._logger, surface, nameof(FilterQueryResult), executed.Result);
                 return;
             }
             var items = qr.Items;
@@ -368,22 +394,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             var dropped = 0;
             foreach (var item in items)
             {
-                if (IsHidden(item, hide, surface)) { dropped++; continue; }
+                if (filter.IsHidden(item, hide, surface)) { dropped++; continue; }
                 kept.Add(item);
             }
             if (dropped == 0) return;
 
             or.Value = new QueryResult<BaseItemDto>(
                 qr.StartIndex,
-                Math.Max(0, qr.TotalRecordCount - dropped),
+                TotalAfter(qr.StartIndex, qr.TotalRecordCount, items.Count, dropped),
                 kept);
         }
 
-        private static void FilterEnumerable(ActionExecutedContext executed, HideContext hide, string surface, Logger logger)
+        private static void FilterEnumerable(ActionExecutedContext executed, HideContext hide, string surface, HiddenContentResponseFilter filter)
         {
             if (executed.Result is not ObjectResult or || or.Value is not IEnumerable<BaseItemDto> raw)
             {
-                WarnShapeMismatchOnce(logger, surface, nameof(FilterEnumerable), executed.Result);
+                WarnShapeMismatchOnce(filter._logger, surface, nameof(FilterEnumerable), executed.Result);
                 return;
             }
 
@@ -391,19 +417,45 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             var dropped = 0;
             foreach (var item in raw)
             {
-                if (IsHidden(item, hide, surface)) { dropped++; continue; }
+                if (filter.IsHidden(item, hide, surface)) { dropped++; continue; }
                 kept.Add(item);
             }
             if (dropped == 0) return;
             or.Value = kept;
         }
 
-        // SearchHint has no SeriesId, so series-scope cascade falls back to the /Items?searchTerm path.
-        private static void FilterSearchHints(ActionExecutedContext executed, HideContext hide, string surface, Logger logger)
+        // Movies > Suggestions: rows of films, most of them headed by the name of one ("Because you watched …").
+        private static void FilterRecommendationRows(ActionExecutedContext executed, HideContext hide, string surface, HiddenContentResponseFilter filter)
+        {
+            if (executed.Result is not ObjectResult or || or.Value is not IEnumerable<RecommendationDto> raw)
+            {
+                WarnShapeMismatchOnce(filter._logger, surface, nameof(FilterRecommendationRows), executed.Result);
+                return;
+            }
+
+            // Jellyfin makes the rows as they are read, so they are read once.
+            var kept = new List<RecommendationDto>();
+            foreach (var row in raw)
+            {
+                // Of a row about a film this is the film's id.
+                if (IsHiddenById(row.CategoryId.ToString(), null, hide, surface)) continue;
+                var films = (row.Items ?? []).Where(item => !filter.IsHidden(item, hide, surface)).ToArray();
+                if (films.Length == 0) continue;
+                kept.Add(new RecommendationDto
+                {
+                    Items = films, RecommendationType = row.RecommendationType, BaselineItemName = row.BaselineItemName, CategoryId = row.CategoryId,
+                });
+            }
+
+            or.Value = kept;
+        }
+
+        // A SearchHint does not say of which show an episode or a season is; the library does.
+        private static void FilterSearchHints(ActionExecutedContext executed, HideContext hide, string surface, HiddenContentResponseFilter filter)
         {
             if (executed.Result is not ObjectResult or || or.Value is not SearchHintResult sh)
             {
-                WarnShapeMismatchOnce(logger, surface, nameof(FilterSearchHints), executed.Result);
+                WarnShapeMismatchOnce(filter._logger, surface, nameof(FilterSearchHints), executed.Result);
                 return;
             }
             var hints = sh.SearchHints;
@@ -413,18 +465,31 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             var dropped = 0;
             foreach (var hint in hints)
             {
-                if (IsHiddenById(hint.Id.ToString(), null, hide, surface)) { dropped++; continue; }
+                if (IsHiddenById(hint.Id.ToString(), filter.SeriesOf(hint.Id, null, hint.Type, hide, surface)?.ToString(), hide, surface)) { dropped++; continue; }
                 kept.Add(hint);
             }
             if (dropped == 0) return;
-            or.Value = new SearchHintResult(kept, Math.Max(0, sh.TotalRecordCount - dropped));
+            or.Value = new SearchHintResult(kept, TotalAfter(0, sh.TotalRecordCount, hints.Count, dropped));
         }
 
-        private static bool IsHidden(BaseItemDto item, HideContext hide, string surface)
+        private bool IsHidden(BaseItemDto item, HideContext hide, string surface)
+            => IsHiddenById(item.Id.ToString(), SeriesOf(item.Id, item.SeriesId, item.Type, hide, surface)?.ToString(), hide, surface);
+
+        // Jellyfin lists a new episode or season for the seconds until it has read it in, and until then it does not say
+        // of which show it is. Its folder does.
+        private Guid? SeriesOf(Guid itemId, Guid? seriesId, BaseItemKind type, HideContext hide, string surface)
         {
-            return IsHiddenById(item.Id.ToString(),
-                                item.SeriesId.HasValue ? item.SeriesId.Value.ToString() : null,
-                                hide, surface);
+            if (seriesId is { } named && named != Guid.Empty) return named;
+            if (type is not (BaseItemKind.Episode or BaseItemKind.Season) || hide.SeriesIdScopes.Count == 0 || !ShouldFilterSurface(hide.Settings, surface)) return null;
+            try
+            {
+                return _library.FindItem(itemId) is { } found ? LibrarySeriesResolver.FindSeries(found, _library)?.Id : null;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"HC filter: the show of {itemId} could not be looked up: {ex.Message}");
+                return null;
+            }
         }
 
         private static bool IsHiddenById(string itemIdStr, string? seriesIdStr, HideContext hide, string surface)

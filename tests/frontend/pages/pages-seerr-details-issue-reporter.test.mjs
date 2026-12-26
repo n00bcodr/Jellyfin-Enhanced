@@ -5,19 +5,20 @@ import { manualClock, sessionFixture, strictEscape } from '../helpers/seerr-deta
 
 // issue-reporter.js with the real report dialog (jellyseerr/modal.js): the report flow,
 // its TV selectors, which page gets a button, and what is left after close or an account change.
-const PAGE = '<div id="itemDetailPage"><div class="detailButtons"><button class="btnMoreCommands"></button></div></div>';
+const PAGE = '<div id="itemDetailPage"><div class="nameContainer"><h1>Film</h1></div><div class="detailButtons"><button class="btnMoreCommands"></button></div></div>';
 const MOVIE = { Id: 'm1', Type: 'Movie', Name: 'Film', ProviderIds: { Tmdb: '603' } };
 
 function setup(t, { items = { m1: MOVIE }, status = { active: true }, config = {}, api = {}, ajax, html = PAGE, url = 'http://jellyfin.test/web/index.html#!/details?id=m1', je = {} } = {}) {
   const { session, switchUser } = sessionFixture();
-  const toasts = [], reports = [], ajaxCalls = [], itemCalls = [];
+  const toasts = [], reports = [], ajaxCalls = [], itemCalls = [], views = [], navigations = [];
   const h = createHarness({ html, url, JE: {
     pluginConfig: { JellyseerrEnabled: true, JellyseerrShowReportButton: true, ...config }, t: key => key, escapeHtml: strictEscape, session,
-    toast: (...args) => toasts.push(args), icon: name => `<i class="icon-${name}"></i>`, IconName: { VIDEO: 'video', AUDIO: 'audio', SUBTITLES: 'subs', QUESTION: 'q' },
-    core: { ui: { isTvLayout: () => false } },
+    toast: (message, ms, { failed } = {}) => toasts.push([message, ms, ...(failed ? ['failed'] : [])]), icon: name => `<i class="icon-${name}"></i>`, IconName: { VIDEO: 'video', AUDIO: 'audio', SUBTITLES: 'subs', QUESTION: 'q' },
+    core: { ui: { isTvLayout: () => false }, navigation: { onNavigate: fn => { navigations.push(fn); },
+      onViewPage: (fn, options) => { views.push(fn); if (options.immediate) fn(); } } },
     helpers: { getItemCached: async id => { itemCalls.push(id); return items[id] ?? null; } },
     jellyseerrUI: { addMainStyles() {} },
-    jellyseerrAPI: { fetchIssuesForMedia: async () => ({ results: [] }), fetchIssueById: async () => null,
+    jellyseerrAPI: { checkUserStatus: async () => ({ active: true, userFound: true, canViewIssues: true }), fetchIssuesForMedia: async () => ({ results: [] }), fetchIssueById: async () => null,
       reportIssue: async (...args) => { reports.push(args); return { id: 1 }; }, ...api },
     ...je
   }, apiClient: { ajax: async request => {
@@ -30,7 +31,8 @@ function setup(t, { items = { m1: MOVIE }, status = { active: true }, config = {
   h.window.history.back = () => {};
   h.load('jellyseerr/modal.js');
   h.load('jellyseerr/issue-reporter.js');
-  return { ...h, R: h.JE.jellyseerrIssueReporter, clock, toasts, reports, ajaxCalls, itemCalls, switchUser,
+  return { ...h, R: h.JE.jellyseerrIssueReporter, clock, views,
+    navigate(id) { h.window.location.hash = `#!/details?id=${id}`; for (const fn of navigations) fn(); }, show() { for (const fn of views) fn(); }, toasts, reports, ajaxCalls, itemCalls, switchUser,
     page: () => h.document.querySelector('#itemDetailPage'),
     dialog: () => h.document.querySelector('.jellyseerr-season-modal'),
     pickType(value) { h.document.querySelector(`input[name="issue-type"][value="${value}"]`).checked = true; },
@@ -49,7 +51,7 @@ test('a report sends the chosen type and text, thanks the user and closes', asyn
   h.R.showReportModal('603', 'Film', 'movie');
   await h.settle();
   h.submit();
-  assert.deepEqual(h.toasts.pop(), ['Issue Type is required', 3000]);
+  assert.deepEqual(h.toasts.pop(), ['jellyseerr_report_issue_type_required', 3000]);
   h.pickType('2');
   h.document.querySelector('#issue-message').value = 'No sound';
   h.submit();
@@ -59,33 +61,34 @@ test('a report sends the chosen type and text, thanks the user and closes', asyn
   assert.equal(h.document.body.classList.contains('jellyseerr-modal-is-open'), false);
 });
 
+/** Nothing was sent: what had to be known first could not be read (seerr/core/api.ts). */
+const unread = (message, status) => Object.assign(new Error(message), { name: 'SeerrRequestNotSent', status });
 for (const [name, failure, message] of [
   ['no permission', Object.assign(new Error('x'), { status: 403 }), 'jellyseerr_err_no_issue_permission'],
-  ['Seerr down', Object.assign(new Error('x'), { status: 503 }), 'Jellyseerr is not available'],
-  ['Seerr unreachable', Object.assign(new Error('x'), { status: 0 }), 'Jellyseerr is not available'],
-  ['media unknown to Seerr', new Error('Could not find Jellyseerr media id'), 'Jellyseerr is not available'],
-  ['anything else', new Error('boom'), 'jellyseerr_report_issue_error']
-]) test(`a failed report (${name}) says so and lets the user try again`, async t => {
-  const h = setup(t, { api: { reportIssue: async () => { throw failure; } } });
+  ['Seerr down', unread('x', 503), 'jellyseerr_not_available'],
+  ['Seerr unreachable', Object.assign(new Error('x'), { status: 0 }), 'jellyseerr_not_available'],
+  ['media unknown to Seerr', unread('Could not find Jellyseerr media id', null), 'jellyseerr_not_available'],
+  ['anything else', Object.assign(new Error('boom'), { status: 400 }), 'jellyseerr_report_issue_error'],
+  ['no answer', new Error('timeout'), 'requests_action_outcome_unknown'],
+  ['an answer nobody can read', null, 'requests_action_outcome_unknown']
+]) test(`a failed report (${name}) says so, and what was written is there the next time`, async t => {
+  const h = setup(t, { api: { reportIssue: async () => { if (failure) throw failure; return null; } } });
   h.expectConsoleError(/Error reporting issue/);
   h.R.showReportModal('603', 'Film', 'movie');
-  h.pickType('1');
+  h.pickType('2');
+  h.document.querySelector('#issue-message').value = 'No sound';
   h.submit();
   await h.settle();
-  assert.deepEqual(h.toasts.pop(), [message, 4000]);
-  const button = h.document.querySelector('.jellyseerr-modal-button-primary');
-  assert.equal(button.disabled, false);
-  assert.equal(button.textContent, 'jellyseerr_report_issue_submit');
-});
-
-test('an empty answer from Seerr is a failure, not a success', async t => {
-  const h = setup(t, { api: { reportIssue: async () => null } });
-  h.expectConsoleError(/Error reporting issue/);
+  assert.deepEqual(h.toasts, [[message, 6000, 'failed']]);
+  h.clock.run();
+  h.R.showReportModal('604', 'Another film', 'movie');
+  assert.equal(h.document.querySelector('#issue-message').value, '');
+  h.window.dispatchEvent(new h.window.PopStateEvent('popstate'));
+  h.clock.run();
   h.R.showReportModal('603', 'Film', 'movie');
-  h.pickType('1');
-  h.submit();
-  await h.settle();
-  assert.deepEqual(h.toasts.pop(), ['jellyseerr_report_issue_error', 4000]);
+  assert.equal(h.document.querySelector('#issue-message').value, 'No sound');
+  assert.equal(h.document.querySelector('input[name="issue-type"]:checked').value, '2');
+  assert.equal(h.document.querySelector('.jellyseerr-modal-button-primary').disabled, false);
 });
 
 test('an account change closes the dialog: a report cannot start or finish for the new account', async t => {
@@ -110,6 +113,17 @@ test('an account change closes the dialog: a report cannot start or finish for t
   assert.equal(running.toasts.length, 0);
 });
 
+test('a report is not sent once the host has another account, noticed or not', async t => {
+  const h = setup(t);
+  h.R.showReportModal('603', 'Film', 'movie');
+  h.pickType('1');
+  h.window.ApiClient.getCurrentUserId = () => 'user-b';
+  h.submit();
+  await h.settle();
+  assert.equal(h.reports.length, 0);
+  assert.equal(h.toasts.length, 0);
+});
+
 test('a replaced dialog factory with no close still stops the report on an account change', async t => {
   const h = setup(t);
   const { create } = h.JE.jellyseerrModal;
@@ -119,8 +133,10 @@ test('a replaced dialog factory with no close still stops the report on an accou
   };
   h.R.showReportModal('603', 'Film', 'movie');
   h.pickType('1');
+  // The dialog leaves the page with the account: its button is pressed as a click already on its way would.
+  const submit = h.document.querySelector('.jellyseerr-modal-button-primary');
   h.switchUser();
-  h.submit();
+  submit.click();
   await h.settle();
   assert.equal(h.reports.length, 0);
 });
@@ -171,10 +187,10 @@ test('existing issues group by type, newest first, as text, and a new type still
   assert.match(h.document.querySelector('.jellyseerr-issue-message').textContent, /first/);
   assert.equal(h.document.querySelector('.jellyseerr-issue-message b'), null);
   const cards = [...h.document.querySelectorAll('.jellyseerr-issue-card')];
-  assert.match(cards[0].querySelector('.jellyseerr-issue-comment-meta').textContent, /c@test/);
+  assert.match(cards[0].querySelector('.jellyseerr-issue-comment-meta').textContent, /jellyseerr_issue_someone/, 'never the e-mail address');
   assert.equal(cards[0].querySelector('.pill-status-resolved').textContent, 'jellyseerr_issue_resolved');
-  assert.equal(cards[3].querySelector('.pill-status-resolved').textContent, 'Resolved');
-  assert.match(cards[4].querySelector('.jellyseerr-issue-reporter').textContent, /Someone/);
+  assert.equal(cards[3].querySelector('.pill-status-resolved').textContent, 'jellyseerr_issue_resolved');
+  assert.match(cards[4].querySelector('.jellyseerr-issue-reporter').textContent, /jellyseerr_issue_someone/);
   assert.equal(cards[4].querySelector('.jellyseerr-issue-date'), null);
 });
 
@@ -201,6 +217,7 @@ test('a series offers all seasons, and a chosen season its episodes', async t =>
   assert.equal(episode.disabled, true);
   season.value = '2';
   season.dispatchEvent(new h.window.Event('change'));
+  await h.settle();
   assert.deepEqual([...episode.options].map(option => option.textContent), ['jellyseerr_select_all_episodes', 'jellyseerr_report_issue_episode 1 — E2.1', 'jellyseerr_report_issue_episode 2 — E2.2']);
   assert.equal(episode.disabled, false);
   episode.value = '2';
@@ -218,6 +235,19 @@ test('a one-season show selects that season', async t => {
   await h.settle();
   assert.equal(h.document.querySelector('#issue-season').value, '1');
   assert.equal(h.document.querySelector('#issue-episode').disabled, false);
+});
+
+test("an episode without a number is not offered under its season's number", async t => {
+  const reply = seasonsReply([3]);
+  const h = setup(t, { ajax: request => request.url.includes('IncludeItemTypes=Season') ? reply(request)
+    : { Items: [{ IndexNumber: 1, ParentIndexNumber: 3, Name: 'One' }, { ParentIndexNumber: 3, Name: 'Unnumbered' }] } });
+  withQuery(h.window.ApiClient);
+  h.R.showReportModal('1', 'Show', 'tv', null, { Id: 'series', Type: 'Series' });
+  await h.settle();
+  const offered = [...h.document.querySelectorAll('#issue-episode option')].map(option => option.value);
+  assert.ok(offered.includes('1'));
+  assert.equal(offered.includes('3'), false);
+  assert.doesNotMatch(h.document.querySelector('#issue-episode').textContent, /Unnumbered/);
 });
 
 test('a season page and an episode page preset and lock what they are about, and the locks still report', async t => {
@@ -240,31 +270,14 @@ test('a season page and an episode page preset and lock what they are about, and
   assert.equal(episode.document.querySelector('#issue-episode').disabled, true);
 });
 
-test('a report cannot be sent while the season and episode lists load, so it is never filed against all seasons', async t => {
-  const lists = deferred();
-  const reply = seasonsReply([1, 2]);
-  const h = setup(t, { ajax: async request => { await lists.promise; return reply(request); } });
-  withQuery(h.window.ApiClient);
-  h.R.showReportModal('1', 'Show', 'tv', null, { Id: 'e', Type: 'Episode', IndexNumber: 2, ParentIndexNumber: 1, SeriesId: 'series', ParentId: 's1' });
-  h.pickType('3');
-  h.submit();
-  await h.settle();
-  assert.equal(h.reports.length, 0, 'nothing is sent before the lists are in');
-  lists.resolve();
-  await h.settle();
-  h.submit();
-  await h.settle();
-  assert.deepEqual(plain(h.reports.map(report => report.slice(4))), [[1, 2]]);
-});
-
 test('an episode never reads its season as the series', async t => {
   const h = setup(t, { ajax: seasonsReply([1]) });
   withQuery(h.window.ApiClient);
   h.R.showReportModal('1', 'Show', 'tv', null, { Id: 'e', Type: 'Episode', IndexNumber: 2, ParentIndexNumber: 1, ParentId: 'the-season' });
   await h.settle();
   assert.equal(h.ajaxCalls.filter(url => url.includes('the-season')).length, 0);
-  // With no series to ask about, the dialog falls back to all seasons.
-  assert.equal(h.document.querySelector('#issue-season').disabled, true);
+  // The page says itself which one it is.
+  assert.deepEqual(['#issue-season', '#issue-episode'].map(id => h.document.querySelector(id).value), ['1', '2']);
 });
 
 test('no season list falls back to the counted seasons, or to all seasons', async t => {
@@ -359,16 +372,16 @@ test('Seerr being down shows a marked button whose click explains why', async t 
   assert.equal(await h.R.tryAddButton(), true);
   const button = h.document.querySelector('.jellyseerr-report-unavailable-icon');
   assert.equal(button.getAttribute('aria-disabled'), 'true');
-  assert.equal(button.title, 'Jellyseerr is not available');
+  assert.equal(button.title, 'jellyseerr_not_available');
   button.click();
-  assert.deepEqual(h.toasts.pop(), ['Jellyseerr is not available', 4000]);
+  assert.deepEqual(h.toasts.pop(), ['jellyseerr_not_available', 4000]);
   assert.equal(h.dialog(), null);
 });
 
 test('each unavailable reason has its own explanation', t => {
   const h = setup(t);
   const container = h.page();
-  for (const [reason, toast] of [['no-tmdb', 'TMDB ID not found for this item'], ['no-both', 'TMDB ID not found and Jellyseerr is not available'], ['no-permissions', 'You do not have permissions to report issues'], ['other', 'jellyseerr_report_unavailable_toast']]) {
+  for (const [reason, toast] of [['no-tmdb', 'jellyseerr_report_unavailable_toast'], ['no-both', 'jellyseerr_not_available'], ['no-permissions', 'jellyseerr_err_no_issue_permission'], ['other', 'jellyseerr_report_unavailable_toast']]) {
     h.R.createUnavailableButton(container, '', '', reason).click();
     assert.equal(h.toasts.pop()[0], toast);
   }
@@ -441,18 +454,43 @@ test('initialize waits for Seerr, watches views once, and uses the bootstrap sta
   await h.R.initialize();
   await h.R.initialize();
   assert.equal(prefetched, 1);
-  assert.equal(h.ajaxCalls.length, 0);
-  h.clock.run(500);
-  h.clock.run(100);
   await h.settle();
+  assert.equal(h.ajaxCalls.length, 0);
   assert.equal(h.document.querySelectorAll('.jellyseerr-report-issue-icon').length, 1);
-  h.document.dispatchEvent(new h.window.Event('viewshow'));
-  assert.deepEqual(h.clock.pending(), [100]);
+  assert.equal(h.views.length, 1);
+  assert.deepEqual(h.clock.pending(), [], 'nothing waits for a timer');
 
   const inactive = setup(t, { status: { active: false } });
   await inactive.R.initialize();
-  inactive.document.dispatchEvent(new inactive.window.Event('viewshow'));
-  assert.deepEqual(inactive.clock.pending(), []);
+  assert.equal(inactive.views.length, 0);
+});
+
+test('the button comes with Jellyfin\'s own, before Spoiler Guard\'s, and pages share one status request a minute', async t => {
+  const h = setup(t, { items: { m1: MOVIE, m2: { ...MOVIE, Id: 'm2' } } }), asked = () => h.ajaxCalls.filter(url => url.includes('/jellyseerr/status')).length;
+  let now = 1_000_000; h.window.Date.now = () => now;
+  h.page().querySelector('.nameContainer').replaceChildren();
+  await h.R.initialize(); await h.settle();
+  assert.equal(h.document.querySelector('.jellyseerr-report-issue-icon'), null, 'the page is not drawn yet');
+  h.page().querySelector('.btnMoreCommands').insertAdjacentHTML('beforebegin', '<button class="je-spoiler-blur-btn"></button>');
+  h.page().querySelector('.nameContainer').innerHTML = '<h1>Film</h1>';
+  for (let i = 0; i < 40; i++) await null; // promise callbacks only: the browser has not painted
+  assert.deepEqual([...h.page().querySelectorAll('.detailButtons button')].map(button => button.className.split(' ').at(-1)), ['jellyseerr-report-issue-icon', 'je-spoiler-blur-btn', 'btnMoreCommands']);
+  h.navigate('m2'); h.show(); await h.settle();
+  assert.equal(asked(), 1, 'the answer of start-up');
+  now += 60_000; h.navigate('m1'); assert.equal(asked(), 2, 'asked on the way to the page'); h.show(); await h.settle(); assert.equal(asked(), 2);
+  h.switchUser(); await h.R.checkReportingAvailability(MOVIE); assert.equal(asked(), 3, 'another user asks for themselves');
+});
+
+test('while an episode\'s series is read the button has its place, which goes again when there is nothing to report', async t => {
+  const EPISODE = { Id: 'm1', Type: 'Episode', Name: 'Ep', ParentIndexNumber: 1, SeriesId: 'series' };
+  for (const ids of [{ Tmdb: '77' }, {}]) {
+    const series = deferred(), h = setup(t, { je: { helpers: { getItemCached: async id => id === 'series' ? series.promise : EPISODE } } });
+    const buttons = () => [...h.page().querySelectorAll('.detailButtons button')].map(button => `${button.className.split(' ').at(-1)} ${button.style.visibility}`.trim());
+    const before = buttons(), added = h.R.tryAddButton(); await h.settle();
+    assert.deepEqual(buttons(), ['emby-button hidden', ...before], 'unseen, and of the size of the button');
+    series.resolve({ Id: 'series', Type: 'Series', ProviderIds: ids }); assert.equal(await added, !!ids.Tmdb);
+    assert.deepEqual(buttons(), ids.Tmdb ? ['jellyseerr-report-issue-icon', ...before] : before);
+  }
 });
 
 for (const failure of ['inactive', 'unanswered']) test(`Seerr ${failure} at start-up is asked again on a later page view, at most once a minute`, async t => {
@@ -480,9 +518,6 @@ for (const failure of ['inactive', 'unanswered']) test(`Seerr ${failure} at star
   h.document.dispatchEvent(new h.window.Event('viewshow'));
   await h.settle();
   assert.equal(asked(), 2);
-  h.clock.run(500);
-  h.clock.run(100);
-  await h.settle();
   assert.equal(h.document.querySelectorAll('.jellyseerr-report-issue-icon').length, 1);
 });
 

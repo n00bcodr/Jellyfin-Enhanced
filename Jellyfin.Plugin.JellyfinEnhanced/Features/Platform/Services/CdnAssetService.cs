@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Common.Configuration;
 using Newtonsoft.Json;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 {
@@ -46,27 +47,32 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         // Hard cap on a single asset so a hostile/misbehaving CDN can't fill the disk.
         private const long MaxAssetBytes = 8 * 1024 * 1024; // 8 MB
 
-        // Browser-like UA so CDNs behind bot protection (Cloudflare) return the real
-        // asset instead of an HTML challenge page.
-        private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+        // For one fetch, from the first request to the last byte of the body. HttpClient.Timeout ends with the headers
+        // of a streamed response, and a body that stalls after them would hold a fetch slot for good.
+        private static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(20);
+
+        private const int MaxRedirects = 3;
 
         // A request path may only contain these characters. No '..', no '@' (refs are
         // baked into the fixed base), no scheme, no CR/LF — see IsSafePath.
-        private static readonly Regex SafePathRegex = new(@"^[A-Za-z0-9][A-Za-z0-9._/\-]*$", RegexOptions.Compiled);
+        private static readonly Regex SafePathRegex = new(@"^[A-Za-z0-9][A-Za-z0-9._/\-]*\z", RegexOptions.Compiled);
 
         // Small in-memory hot layer: keeps the most-recently-served bytes so repeated
-        // hits (icons on every card) don't re-read the disk. Bounded; not the source of
-        // truth (the disk is).
-        private static readonly ConcurrentDictionary<string, (CdnAsset Asset, DateTime CachedAt)> _hot = new();
-        private const int HotCacheMax = 128;
+        // hits (icons on every card) don't re-read the disk. Bounded in number and in bytes,
+        // the least used go first; not the source of truth (the disk is).
+        private static readonly BoundedMap<string, CdnAsset> _hot = new(512, CacheTtl, size: asset => asset.Content.Length, mostSize: 32 * 1024 * 1024);
 
         // Negative cache: keys that recently failed upstream (with no usable disk copy) are
         // remembered briefly so a flood of the same missing path can't re-hit upstream on
         // every request. This is the anonymous route's primary abuse guard together with
         // the outbound-fetch gate below.
-        private static readonly ConcurrentDictionary<string, DateTime> _negativeCache = new();
         private static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromMinutes(5);
-        private const int NegativeCacheMax = 512;
+        private static readonly BoundedMap<string, bool> _negativeCache = new(4096, NegativeCacheTtl);
+
+        // Files of the CDN that are asked for at all: far more than every flag and icon of a first visit, and an end to
+        // somebody asking for one made-up path after the other. A share for each address.
+        private readonly CallerBudget _fetches = new(MostFetches, TimeSpan.FromMinutes(1), together: 4 * MostFetches);
+        internal const int MostFetches = 1000;
 
         // Hard cap on concurrent OUTBOUND fetches across the whole plugin, so an
         // unauthenticated flood of distinct cache-miss paths can't exhaust the server's
@@ -81,6 +87,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         private static long _bytesSinceSweep;
         private static long _tmpCounter;
         private static readonly object _sweepLock = new();
+
+        /// <summary>The clock a fetch's time limit runs on (tests have their own).</summary>
+        internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
         public CdnAssetService(Logger logger, IHttpClientFactory httpClientFactory, IApplicationPaths applicationPaths)
         {
@@ -109,7 +118,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// <summary>
         /// The only hosts the service will ever contact (https only). Every source URL below
         /// must be on one of them (a backend test checks <see cref="SourceUrls"/>), each fetch
-        /// is checked again, and a response that ends on another host (a redirect) is discarded.
+        /// and each redirect is checked again before the address is contacted.
         /// </summary>
         internal static readonly IReadOnlySet<string> AllowedHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -252,7 +261,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         // js/locales/{code}.json, the same files as GET /JellyfinEnhanced/locales/{code}.json; it
         // used to proxy the upstream repo's main branch, which could change under a released build.
         private const string LocalePrefix = "Jellyfin.Plugin.JellyfinEnhanced.js.locales.";
-        private static readonly Regex LocaleKey = new(@"^locales/([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,4})?)\.json$", RegexOptions.Compiled);
+        private static readonly Regex LocaleKey = new(@"^locales/([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,4})?)\.json\z", RegexOptions.Compiled);
 
         private static readonly IReadOnlyDictionary<string, (string Resource, string ContentType)> BundledFixed =
             new Dictionary<string, (string, string)>(StringComparer.Ordinal)
@@ -275,54 +284,59 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 ["anilist-static/icon.svg"] = ("misc.anilist-icon.svg", "image/svg+xml"),
             };
 
-        private static readonly ConcurrentDictionary<string, CdnAsset?> _bundledCache = new();
+        private static readonly ConcurrentDictionary<string, CdnAsset> _bundledCache = new();
 
+        // Only an asset that exists is kept: the route is anonymous, so a path that is not there must leave nothing.
         private static CdnAsset? GetBundled(string key)
         {
-            return _bundledCache.GetOrAdd(key, k =>
+            if (_bundledCache.TryGetValue(key, out var kept)) return kept;
+            return ReadBundled(key) is { } asset ? _bundledCache.GetOrAdd(key, asset) : null;
+        }
+
+        private static CdnAsset? ReadBundled(string key)
+        {
+            string resource;
+            string contentType;
+            if (BundledFixed.TryGetValue(key, out var fixedEntry))
             {
-                string resource;
-                string contentType;
-                if (BundledFixed.TryGetValue(k, out var fixedEntry))
-                {
-                    (resource, contentType) = fixedEntry;
-                    resource = BundledPrefix + resource;
-                }
-                else if (k.StartsWith("mdblist-logos/", StringComparison.Ordinal) && k.EndsWith(".png", StringComparison.Ordinal))
-                {
-                    resource = BundledPrefix + k.Replace('/', '.');
-                    contentType = "image/png";
-                }
-                else if (LocaleKey.Match(k) is { Success: true } locale)
-                {
-                    resource = LocalePrefix + locale.Groups[1].Value + ".json";
-                    contentType = "application/json";
-                }
-                else
-                {
-                    return null;
-                }
+                (resource, contentType) = fixedEntry;
+                resource = BundledPrefix + resource;
+            }
+            else if (key.StartsWith("mdblist-logos/", StringComparison.Ordinal) && key.EndsWith(".png", StringComparison.Ordinal))
+            {
+                resource = BundledPrefix + key.Replace('/', '.');
+                contentType = "image/png";
+            }
+            else if (LocaleKey.Match(key) is { Success: true } locale)
+            {
+                resource = LocalePrefix + locale.Groups[1].Value + ".json";
+                contentType = "application/json";
+            }
+            else
+            {
+                return null;
+            }
 
-                using var stream = Infrastructure.Assets.PackedResources.Open(typeof(CdnAssetService).Assembly, resource);
-                if (stream == null)
-                {
-                    return null;
-                }
+            using var stream = Infrastructure.Assets.PackedResources.Open(typeof(CdnAssetService).Assembly, resource);
+            if (stream == null)
+            {
+                return null;
+            }
 
-                using var ms = new MemoryStream();
-                stream.CopyTo(ms);
-                var bytes = ms.ToArray();
-                return new CdnAsset(bytes, contentType, "\"" + Convert.ToHexString(SHA256.HashData(bytes)) + "\"");
-            });
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            var bytes = ms.ToArray();
+            return new CdnAsset(bytes, contentType, "\"" + Convert.ToHexString(SHA256.HashData(bytes)) + "\"");
         }
 
         /// <summary>
         /// Returns the cached asset for (source, path), fetching and caching it from the
         /// upstream CDN when it is missing or stale. Returns <c>null</c> when the source
         /// is unknown, the path is unsafe, or the asset can't be obtained from cache or
-        /// upstream.
+        /// upstream. <paramref name="caller"/> is whose share of the fetches it counts to
+        /// (<see cref="CallerBudget.AddressOf"/>).
         /// </summary>
-        public async Task<CdnAsset?> GetAsync(string source, string path, bool forceRefresh, CancellationToken cancellationToken)
+        public async Task<CdnAsset?> GetAsync(string source, string path, bool forceRefresh, CancellationToken cancellationToken, string caller = "")
         {
             var isBundled = BundledSources.Contains(source);
             if (!isBundled && !Sources.ContainsKey(source))
@@ -352,10 +366,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             // Hot in-memory layer (skipped on a forced refresh so the task always re-downloads).
             // Honours the same TTL as the disk so a lazily-cached asset (flags/locales) is not
             // pinned stale in memory for the whole process lifetime.
-            if (!forceRefresh && _hot.TryGetValue(key, out var hot)
-                && DateTime.UtcNow - hot.CachedAt < CacheTtl)
+            if (!forceRefresh && _hot.TryGetValue(key, out var hot))
             {
-                return hot.Asset;
+                return hot;
             }
 
             var (binPath, metaPath) = CachePaths(source, path);
@@ -372,27 +385,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             // flood of the same missing key can't re-hit upstream. Checked AFTER the hot/disk
             // layers so a copy that appeared in the meantime always wins over a stale negative
             // entry. Skipped on forceRefresh so the scheduled task can always retry.
-            if (!forceRefresh && _negativeCache.TryGetValue(key, out var failedAt)
-                && DateTime.UtcNow - failedAt < NegativeCacheTtl)
+            if (!forceRefresh && _negativeCache.TryGetValue(key, out _))
             {
                 return null;
             }
 
             // Fetch (and cache) from upstream, bounded by the outbound-fetch gate.
-            CdnAsset? fetched;
-            await _fetchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            CdnAsset? fetched = null;
+            var mayAsk = forceRefresh || _fetches.TryUse(caller, out _);
+            if (mayAsk) await _fetchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                fetched = await FetchAsync(src, source, path, cancellationToken).ConfigureAwait(false);
+                if (mayAsk) fetched = await FetchAsync(src, source, path, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
-                _fetchGate.Release();
+                if (mayAsk) _fetchGate.Release();
             }
 
             if (fetched != null)
             {
-                _negativeCache.TryRemove(key, out _); // a forced refresh may have revived a previously-missing key
+                _negativeCache.Remove(key); // a forced refresh may have revived a previously-missing key
                 WriteDisk(binPath, metaPath, fetched);
                 Promote(key, fetched);
                 return fetched;
@@ -408,19 +421,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
 
             // Nothing upstream and nothing on disk: remember the miss briefly so repeats are cheap.
-            RecordNegative(key);
+            if (mayAsk) _negativeCache[key] = true;
             return null;
-        }
-
-        /// <summary>Remember a failed key for a short TTL, with a crude size bound.</summary>
-        private static void RecordNegative(string key)
-        {
-            if (_negativeCache.Count >= NegativeCacheMax)
-            {
-                _negativeCache.Clear();
-            }
-
-            _negativeCache[key] = DateTime.UtcNow;
         }
 
         /// <summary>
@@ -449,26 +451,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                     url = $"{src.BaseUrl}/{path}";
                 }
 
-                if (!IsAllowedUrl(new Uri(url)))
+                using var deadline = new CancellationTokenSource(FetchTimeout, Clock);
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+
+                using var response = await SendAsync(new Uri(url), source, limit.Token).ConfigureAwait(false);
+                if (response == null)
                 {
-                    _logger.Warning($"[CDN] Refused a fetch for source '{source}': its URL is not https on an allow-listed host.");
                     return null;
                 }
 
-                var client = _httpClientFactory.CreateClient();
-                client.Timeout = TimeSpan.FromSeconds(20);
-
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.UserAgent.ParseAdd(UserAgent);
-
-                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                 {
                     _logger.Debug($"[CDN] Upstream returned {(int)response.StatusCode} for source '{source}'.");
                     return null;
                 }
 
-                // A redirect must not carry the fetch off the allow-list.
+                // A client that followed a redirect anyway: the answer may come from anywhere.
                 if (response.RequestMessage?.RequestUri is Uri final && !IsAllowedUrl(final))
                 {
                     _logger.Warning($"[CDN] Upstream for source '{source}' redirected off the allow-listed hosts.");
@@ -491,7 +489,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                     return null;
                 }
 
-                var bytes = await ReadCappedAsync(response, cap, cancellationToken).ConfigureAwait(false);
+                var bytes = await ReadCappedAsync(response, cap, limit.Token).ConfigureAwait(false);
                 if (bytes == null)
                 {
                     _logger.Warning($"[CDN] Asset for source '{source}' exceeded the size cap while streaming.");
@@ -501,7 +499,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 var etag = $"\"{Convert.ToHexString(SHA256.HashData(bytes))}\"";
                 return new CdnAsset(bytes, contentType, etag);
             }
-            // HttpClient timeouts also throw OperationCanceledException. Only
+            // The fetch's own time limit also throws OperationCanceledException. Only
             // caller cancellation should abort the refresh or bypass stale cache.
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -511,6 +509,39 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             {
                 _logger.Warning($"[CDN] Fetch failed for source '{source}': {ex.Message}");
                 return null;
+            }
+        }
+
+        /// <summary>
+        /// Asks for an address and follows at most <see cref="MaxRedirects"/> redirects, none of them to an address
+        /// <see cref="IsAllowedUrl"/> refuses: such a host gets no request at all.
+        /// </summary>
+        /// <returns>The last answer, which the caller disposes, or null when an address was refused.</returns>
+        private async Task<HttpResponseMessage?> SendAsync(Uri address, string source, CancellationToken cancellationToken)
+        {
+            // The client that never follows a redirect itself.
+            var client = _httpClientFactory.CreateClient(Shared.Arr.ConfiguredAddressHttp.ClientName);
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            for (var redirects = 0; ; redirects++)
+            {
+                if (!IsAllowedUrl(address))
+                {
+                    _logger.Warning($"[CDN] Refused a fetch for source '{source}': an address is not https on an allow-listed host.");
+                    return null;
+                }
+
+                using var request = new HttpRequestMessage(HttpMethod.Get, address);
+                // The hosts are asked under JE's own name, "JellyfinEnhanced/<version>".
+                request.Headers.UserAgent.ParseAdd(Shared.Seerr.SeerrHttpHelper.UserAgent);
+                var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                // One redirect too many is returned as it is: an answer without success, like any error status.
+                if (redirects == MaxRedirects || Shared.Arr.ConfiguredAddressHttp.NextAddress(response, address) is not { } next)
+                {
+                    return response;
+                }
+
+                response.Dispose();
+                address = next;
             }
         }
 
@@ -726,16 +757,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             _logger.Info($"[CDN] Cache over budget; evicted {evicted} oldest entries.");
         }
 
-        private static void Promote(string key, CdnAsset asset)
-        {
-            // Naive bound: clear when full. Icons are few and hot, so churn is negligible.
-            if (_hot.Count >= HotCacheMax)
-            {
-                _hot.Clear();
-            }
-
-            _hot[key] = (asset, DateTime.UtcNow);
-        }
+        private static void Promote(string key, CdnAsset asset) => _hot[key] = asset;
 
         /// <summary>
         /// Validates a client-supplied path: printable safe characters only, no traversal,

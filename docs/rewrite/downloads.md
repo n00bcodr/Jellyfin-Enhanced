@@ -67,11 +67,11 @@ manual refresh also remains available when polling is disabled.
 
 Mutations recheck connected/visible view, current selection and pending state
 before sending. They use `skipRetry: true`. A sent write is recorded as pending,
-succeeded, failed (definite 4xx), or uncertain (transport/other failure), even if
+succeeded, failed (refused or not sent), or uncertain (nobody knows), even if
 its originating view becomes stale. Stale completion never refreshes or edits
-the new view. A current-view failure restores the action control and asks the
-user to refresh/check current status; it does not claim rollback or retry the
-write automatically. The bounded in-memory outcome journal is diagnostic
+the new view. A current-view failure restores the action control and says that it
+failed; an uncertain outcome is worded as uncertain and the list is read again
+(`seerr-proxy-outcomes.md`, "Request actions"). The write is never retried automatically. The bounded in-memory outcome journal is diagnostic
 reconciliation, not durable server transaction storage.
 
 Polling checks the actual container and active tab as well as placement flags.
@@ -86,7 +86,9 @@ messages instead of looking successfully empty; queue title/subtitle/ETA and
 search/status attributes are escaped; progress is bounded to 0–100; status
 colors use normalized keys; single-status queues retain search; grouping uses
 structured source/instance keys; external navigation rejects non-HTTP(S) URLs;
-issue metadata cache is bounded; page size never exceeds its endpoint cap.
+issue metadata cache is bounded; page size never exceeds its endpoint cap. A page past the end
+(its last card is gone) goes to the last page with one more read, and an empty
+page keeps its page buttons.
 Existing assertions were retained. New failure messages currently use English
 fallbacks; translating those added strings remains a localization gap.
 
@@ -119,4 +121,4 @@ adapter accepts an `instanceId` when supplied and prefers it for grouping.
 
 The parent promoted the additional regression cases to `tests/frontend/pages/pages-downloads-boundaries.test.mjs` and the six browser fixtures to `tests/browser/downloads-rewrite.spec.cjs`, so the normal suites discover them. Original implementation evidence remains under `artifacts/rewrite-downloads/`.
 
-Review fixes: request reads retain their originating user, server, API object, base URL, token and session epoch. Actions reconcile session state and require that originating ownership, a current selected request, approval permission and pending status. Beginning a new requests read disables stale selection actions until a successful response. Runtime continuations use the same complete identity snapshot. Provider links join validated HTTP(S) base paths without doubled slashes, retaining reverse-proxy prefixes. Permanent regressions use real emitted session/API code for silent identity changes. Existing mutation fixtures now load an approvable request before exercising writes; their retry/failure assertions are unchanged.
+Review fixes: request reads retain their originating user, server, API object, base URL, token and session epoch. Actions reconcile session state and require that originating ownership, a current selected request, approval permission and pending status. A requests read that is under way changes nothing: the shown list keeps its owner and its buttons until the answer replaces it, a failure clears both, and an accepted decision is put into the shown list at once so that its other buttons do nothing more. A pressed or confirmed action whose request left the list says that it was not done. Runtime continuations use the same complete identity snapshot. Provider links join validated HTTP(S) base paths without doubled slashes, retaining reverse-proxy prefixes. Permanent regressions use real emitted session/API code for silent identity changes. Existing mutation fixtures now load an approvable request before exercising writes; their retry/failure assertions are unchanged.

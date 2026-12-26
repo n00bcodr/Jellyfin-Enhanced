@@ -107,4 +107,71 @@ public class SeerrCsrfHandlerTests
         Assert.Equal("{\"message\":\"no permission\"}", await res.Content.ReadAsStringAsync());
         Assert.Equal(2, fake.Seen.Count);
     }
+
+    // A body that says "csrf" and never says how long it is.
+    private sealed class Challenge(long length, Task? stall = null) : Stream
+    {
+        public long BytesRead { get; private set; }
+        public bool Disposed { get; private set; }
+        public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Reading.TrySetResult();
+            if (BytesRead > 0 && stall != null) await stall.WaitAsync(cancellationToken);
+            var count = (int)Math.Min(buffer.Length, length - BytesRead);
+            buffer.Span[..count].Fill((byte)' ');
+            if (BytesRead == 0 && count > 4) "csrf"u8.CopyTo(buffer.Span);
+            BytesRead += count;
+            return count;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        protected override void Dispose(bool disposing) => Disposed = true;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private static (HttpClient Client, Fake Fake, string Url) Forbidding(Challenge body)
+    {
+        var (client, fake) = Make(r => r.RequestUri!.AbsolutePath.EndsWith("/status") ? Status(true)
+            : new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StreamContent(body) });
+        return (client, fake, "http://csrf-body-" + Guid.NewGuid().ToString("N"));
+    }
+
+    // Whatever sent the 403, no more of it is kept in memory than of any other answer, and what cannot be read is no reason to write again.
+    [Fact]
+    public async Task AForbiddenAnswerWithoutEndIsNotReadToItsEndNorAnsweredWithASecondWrite()
+    {
+        const long limit = 32 * 1024 * 1024;
+        var body = new Challenge(2 * limit);
+        var (client, fake, url) = Forbidding(body);
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.SendAsync(Post(url)));
+        Assert.InRange(body.BytesRead, limit, limit + (1024 * 1024));
+        Assert.True(body.Disposed);
+        Assert.Single(fake.Seen, r => r.Method == HttpMethod.Post);
+    }
+
+    [Fact]
+    public async Task AForbiddenAnswerThatStallsEndsWithItsRequest()
+    {
+        var never = new TaskCompletionSource();
+        var body = new Challenge(100, never.Task);
+        var (client, fake, url) = Forbidding(body);
+        using var gone = new CancellationTokenSource();
+        var write = client.SendAsync(Post(url), gone.Token);
+        await body.Reading.Task.WaitAsync(Until.Hang);
+        gone.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write.WaitAsync(Until.Hang));
+        Assert.True(body.Disposed);
+        Assert.Single(fake.Seen, r => r.Method == HttpMethod.Post);
+    }
 }

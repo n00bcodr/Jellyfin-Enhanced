@@ -1,5 +1,7 @@
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
+import { installOnce } from './host';
 import { host, registry, type HiddenHost } from './host';
+import { liveFeature } from '../shared/live-feature';
+import { isNamedByGuard } from './model';
 /**
  * @file Hidden Content — initialization: wires the modules together and
  * exposes the frozen JE.initializeHiddenContent / JE.hiddenContent surface.
@@ -23,6 +25,7 @@ import { host, registry, type HiddenHost } from './host';
         isHiddenOnSurface,
         hideItem,
         unhideItem,
+        unhideTitle,
         confirmAndHide,
         getSettings,
         updateSettings,
@@ -33,12 +36,15 @@ import { host, registry, type HiddenHost } from './host';
         filterRequestItems,
         filterNativeCards,
         showUndoToast,
+        clearConfirmationSuppression,
         showManagementPanel,
         createItemCard,
         unhideAll,
         addLibraryHideButtons,
         removeLibraryHideButtons,
         refresh,
+        takeStored,
+        refreshNativeCardVisibility,
         markScopedHidden,
         flushPendingSave,
         fetchHiddenContentUsers,
@@ -47,26 +53,21 @@ import { host, registry, type HiddenHost } from './host';
         adminHideForUser,
     } = internal;
 
-    /** Initial filter delay after module initialization. */
-    const INIT_FILTER_DELAY_MS = 150;
-
     // ============================================================
     // Initialization
     // ============================================================
 
     /**
-     * Initializes the hidden content module: loads data, rebuilds lookup sets,
-     * injects CSS, sets up the MutationObserver, and exposes the public API.
+     * Loads the list, injects the CSS, filters the cards there are and those that come, and publishes the public API.
+     * Hiding is privacy: a change of the switch or of the list counts before anything else is drawn.
      */
-    let observerInstalled=false;
-    JE.initializeHiddenContent = function () {
+    function start(): void {
         resetFromUserConfig();
         injectCSS();
-        if(!observerInstalled){setupNativeObserver();observerInstalled=true;}
+        setupNativeObserver();
 
-        if (getHiddenCount() > 0) {
-            setTimeout(filterAllNativeCards, INIT_FILTER_DELAY_MS);
-        }
+        // The cards that were there before JE was: at once, every frame until then can show a hidden title.
+        if (getHiddenCount() > 0) filterAllNativeCards();
 
         // Expose public API
         JE.hiddenContent = {
@@ -76,6 +77,7 @@ import { host, registry, type HiddenHost } from './host';
             isHiddenOnSurface,
             hideItem,
             unhideItem,
+            unhideTitle,
             confirmAndHide,
             getSettings,
             updateSettings,
@@ -86,6 +88,7 @@ import { host, registry, type HiddenHost } from './host';
             filterRequestItems,
             filterNativeCards,
             showUndoToast,
+            clearConfirmationSuppression,
             showManagementPanel,
             createItemCard,
             unhideAll,
@@ -102,6 +105,39 @@ import { host, registry, type HiddenHost } from './host';
         };
 
         console.log(`🪼 Jellyfin Enhanced: Hidden Content initialized (${getHiddenCount()} items hidden)`);
-    };
+    }
+
+    JE.initializeHiddenContent = liveFeature(JE, {
+        name: 'hidden-content', config: ['HiddenContentEnabled'], documents: ['hiddenContent'], first: true,
+        enabled: () => JE.pluginConfig?.HiddenContentEnabled !== false,
+        start(undo) {
+            start();
+            undo(() => {
+                // Without the API the other features show everything; the cards and buttons here go by getSettings().
+                Reflect.deleteProperty(JE, 'hiddenContent');
+                removeLibraryHideButtons();
+                refreshNativeCardVisibility();
+            });
+            // The list is asked for again when the names in it may be others now.
+            const guardChanged = () => { if (getAllHiddenItems().some(isNamedByGuard)) void refresh(); };
+            window.addEventListener('je:spoiler-state-changed', guardChanged);
+            undo(() => { window.removeEventListener('je:spoiler-state-changed', guardChanged); });
+            if (JE.initialized) { refreshNativeCardVisibility(); internal.addLibraryHideButtons(); }
+            // Another user's list is read when their data has loaded (hidden-content-data.ts); null is a list that could not be read.
+            return change => {
+                if (change.user || !change.stored.hiddenContent) return;
+                const buttons = JSON.stringify(getSettings());
+                takeStored(change.stored.hiddenContent);
+                if (JSON.stringify(getSettings()) === buttons) return;
+                removeLibraryHideButtons();
+                internal.addLibraryHideButtons();
+            };
+        }
+    });
+    // On its own: hiding is told first, before the words of another language have been read.
+    JE.live?.feature({
+        name: 'hidden-content-buttons-words', words: true,
+        apply() { if (JE.hiddenContent) { removeLibraryHideButtons(); internal.addLibraryHideButtons(); } }
+    });
 
 })(host.JellyfinEnhanced);

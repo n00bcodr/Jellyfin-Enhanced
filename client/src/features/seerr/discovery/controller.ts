@@ -4,14 +4,19 @@
 //   'dual-feed'    server-paginated TV + Movie feeds, interleaved, filter/sort, infinite scroll
 //   'client-paged' one fetched list chunk-rendered client-side, filter/sort, infinite scroll
 //   'one-shot'     a single render, no pagination
-import { bindToSession, filterOf, type SeerrDiscoveryHost } from '../host-discovery';
+import { bindToSession, entryOf, filterOf, type SeerrDiscoveryHost } from '../host-discovery';
 import {
-    abortError, clampPages, decodeFeedPage, estimateYield, isAbortError, pageRange, planPagesPerFeed, resultKey, sortResults,
+    abortError, clampPages, decodeFeedPage, estimateYield, isAbortError, isStatusUnknown, isUserActive, pageRange, planPagesPerFeed, resultKey,
     throwIfAborted, unseenResults, type YieldStats
 } from './domain';
-import { listSignature } from './page-ready';
+import { createClientList } from './client-list';
+import { createOpening, newCursor, startCursor, type FeedCursor, type TypedPage } from './first-page';
+import { createNavigationRecord } from './navigation-record';
+import { inShownOrder, rereadPages } from './reread';
 import { createSectionAddress } from './section-address';
 import { createSectionChassis } from './section-chassis';
+import { sectionEnabled } from './section-loader';
+import type { LiveChange } from '../../../core/live';
 import type {
     DiscoveryController, DiscoverySpec, FeedKind, FeedPage, FilterMode, ManagedFetchOptions,
     ResolvedFeeds, ScrollHint, ScrollResult, ScrollState, SeerrResult
@@ -21,11 +26,6 @@ import type {
 const MAX_PREFETCH_PER_FEED = 3;
 const LOAD_YIELD_COLD = 0.8;
 const LOAD_YIELD_FLOOR = 0.05;
-
-interface FeedCursor { page: number; hasMore: boolean; total: number }
-interface TypedPage { readonly kind: FeedKind; readonly data: FeedPage }
-const newCursor = (): FeedCursor => ({ page: 1, hasMore: true, total: Infinity });
-function resetCursor(cursor: FeedCursor): void { Object.assign(cursor, newCursor()); }
 
 export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscoveryHost): DiscoveryController {
     const { key } = spec;
@@ -43,20 +43,17 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
 
     // ---- Chassis state (all modes) -------------------------------------------
     const processedPages = new Set<string>();
-    // The page visible when the navigation started, and the first item its list held: it stays
-    // visible for a moment (stale) until the router swaps pages or refills that same element.
-    let visibleAtNavigation: Element | null = null;
-    let visibleContentAtNavigation = '';
-    let snapshotHash: string | null = null;
-    // The page the router showed. On Back it fires before popstate, so it is remembered with the
-    // hash it was shown for rather than reset by the navigation that follows.
-    let shownView: HTMLElement | null = null;
-    let shownViewHash: string | null = null;
+    // Which page was showing when the navigation started and which one the router showed. The sections can load after
+    // the navigation that brought the viewer here (a Person's page reached from a Movie's), so each starts from what
+    // discovery-entry.js recorded and keeps its own from then on.
+    const navigation = createNavigationRecord(address.pageHash, entryOf(JE).navigationState());
     let currentAbortController: AbortController | null = null;
     let currentRenderingPageKey: string | null = null;
     let initialized = false;
     let disposed = false;
     let pendingFrame = 0;
+    /** What the section on the page is about. */
+    let heading: { readonly title: string; readonly name?: string | undefined } = { title: '' };
     const disposers: Array<() => void> = [];
 
     // ---- Pagination state (dual-feed + client-paged) --------------------------
@@ -79,34 +76,16 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
     let cachedMovieResults: SeerrResult[] = [];
     // What the section shows, so TMDB's overlapping pages render once. Marked after rendering:
     // a batch that fails to build must come back on retry.
-    const shownResults = new Set<string>();
-    // client-paged: one cached list, chunk-rendered.
-    let clientListActive = false;
-    let cachedAllResults: SeerrResult[] = [];
-    let currentPagedResults: SeerrResult[] = [];
-    let renderedCount = 0;
-    // Bumped when the client-paged list re-renders from the top: a chunk being built is dropped.
-    let renderEpoch = 0;
+    const shownResults = new Map<string, SeerrResult>();
+    const clientList = createClientList(JE, { key, pageSize, cardClass });
 
     const managed = (path: string, options?: ManagedFetchOptions) => filter().fetchWithManagedRequest(path, key, options);
     const itemsContainerNow = () => document.querySelector<HTMLElement>(`${sectionSelector} .itemsContainer`);
 
-    function rememberShownView(event: Event): void {
-        if (!(event.target instanceof HTMLElement)) return;
-        shownView = event.target;
-        shownViewHash = address.pageHash();
-    }
-    function currentShownView(): HTMLElement | null {
-        return shownView?.isConnected && !shownView.classList.contains('hide') && shownViewHash === address.pageHash()
-            ? shownView : null;
-    }
-    function isEnabled(): boolean {
-        const value = JE.pluginConfig?.[spec.configKey];
-        return spec.defaultEnabled === false ? !!value : value !== false;
-    }
+    const isEnabled = (): boolean => sectionEnabled(JE.pluginConfig, spec.configKey, spec.defaultEnabled !== false);
     function resetPagination(): void {
-        resetCursor(cursors.tv);
-        resetCursor(cursors.movie);
+        Object.assign(cursors.tv, newCursor());
+        Object.assign(cursors.movie, newCursor());
         yieldStats.fetched = 0;
         yieldStats.rendered = 0;
         lastBatchPages = 0;
@@ -123,15 +102,16 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
     // ---- dual-feed ------------------------------------------------------------
     /** One feed page. `tolerant` turns a failure into a failed empty page (initial render only). */
     async function fetchFeedPage(kind: FeedKind, feedId: number, page: number, signal: AbortSignal | undefined,
-        tolerant = false): Promise<FeedPage> {
+        tolerant = false, onFresh?: (page: FeedPage) => void): Promise<FeedPage> {
         try {
             throwIfAborted(signal);
             if (spec.mode !== 'dual-feed' || !currentFeeds) throw abortError();
             // The page, then what the section's controls ask for (the order, then the further filters).
             const request = address.feed(spec.buildDiscoverPath(kind, feedId, currentFeeds), page, kind);
-            const response = await managed(request.path, { signal });
+            const read = (response: unknown) => request.keep(decodeFeedPage(response));
+            const response = await managed(request.path, { signal, check: decodeFeedPage, onFresh: onFresh && (fresh => onFresh(read(fresh))) });
             throwIfAborted(signal);
-            return request.keep(decodeFeedPage(response));
+            return read(response);
         } catch (error) {
             if (isAbortError(error) || !tolerant) throw error;
             // The caller keeps the feed open so the engine re-fetches page 1 instead of ending it.
@@ -143,13 +123,16 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         const feeds = currentFeeds;
         if (!feeds) return;
         const count = Math.max(1, Math.min(MAX_PREFETCH_PER_FEED, pagesPerFeed));
-        const warm = (kind: FeedKind, id: number) => {
-            for (const page of pageRange(cursors[kind].page + 1, count, cursors[kind].total)) {
+        const warm = (kind: FeedKind, id: number, ahead: number) => {
+            for (const page of pageRange(cursors[kind].page + ahead, 1, cursors[kind].total)) {
                 void fetchFeedPage(kind, id, page, signal).catch(() => { /* retried on demand */ });
             }
         };
-        if (feeds.tvId && (filterMode === 'mixed' || filterMode === 'tv') && cursors.tv.hasMore) warm('tv', feeds.tvId);
-        if (feeds.movieId && (filterMode === 'mixed' || filterMode === 'movies') && cursors.movie.hasMore) warm('movie', feeds.movieId);
+        // A page of each feed in turn: the next batch needs the same page of both.
+        for (let ahead = 1; ahead <= count; ahead++) {
+            if (feeds.tvId && (filterMode === 'mixed' || filterMode === 'tv') && cursors.tv.hasMore) warm('tv', feeds.tvId, ahead);
+            if (feeds.movieId && (filterMode === 'mixed' || filterMode === 'movies') && cursors.movie.hasMore) warm('movie', feeds.movieId, ahead);
+        }
     }
     function updateHasMorePages(mode: string): void {
         if (mode === 'tv') hasMorePages = cursors.tv.hasMore;
@@ -158,101 +141,47 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
     }
     /** Page 1 renders every type: the filter hides by class, and All must not find a type missing. */
     const interleavedResults = () => filter().interleaveArrays(cachedTvResults, cachedMovieResults);
-    function pageOneFetches(feeds: ResolvedFeeds, signal: AbortSignal): Array<Promise<TypedPage>> {
-        const fetches: Array<Promise<TypedPage>> = [];
-        if (feeds.tvId) {
-            fetches.push(fetchFeedPage('tv', feeds.tvId, 1, signal, true).then(data => ({ kind: 'tv', data })));
-        }
-        if (feeds.movieId) {
-            fetches.push(fetchFeedPage('movie', feeds.movieId, 1, signal, true).then(data => ({ kind: 'movie', data })));
-        }
-        return fetches;
+    /** Page 1 of each feed; `drawn` is called when they are in the page. One from an earlier visit is corrected after that. */
+    function pageOneFetches(feeds: ResolvedFeeds, signal: AbortSignal): { fetches: Array<Promise<TypedPage>>; drawn(): void; current(pages: readonly TypedPage[]): TypedPage[] } {
+        // Cards that changed are drawn again where they are; nothing else moves, so titles that are new follow at the end.
+        const opening = createOpening<FeedPage>(({ results }) => {
+            const itemsContainer = itemsContainerNow();
+            if (signal.aborted || !itemsContainer) return;
+            filter().correctCards(itemsContainer, results, { cardClass });
+            const unseen = unseenResults(results, shownResults);
+            itemsContainer.appendChild(createCardsFragment(unseen));
+            markShown(unseen);
+        });
+        const withRequests = JE.jellyseerrAPI?.answerFromNow?.(), open = (kind: FeedKind, id: number | null) => id
+            ? [fetchFeedPage(kind, id, 1, signal, true, opening.corrected).then((data): TypedPage => ({ kind, data }))] : [];
+        return { fetches: [...open('tv', feeds.tvId), ...open('movie', feeds.movieId)], drawn: opening.drawn, current: pages => (withRequests ? pages.map(page => ({ ...page, data: withRequests(page.data) })) : [...pages]) };
     }
-    /**
-     * Applies page 1 of each feed. One that failed stays at page 0 with more pages, so the engine's
-     * first fill fetches page 1 again with backoff (and then a retry button) rather than ending it.
-     * @returns Whether any feed failed
-     */
+    /** Applies page 1 of each feed. @returns Whether any feed failed */
     function commitPageOne(pages: readonly TypedPage[]): boolean {
-        let anyFailed = false;
         for (const { kind, data } of pages) {
-            const cursor = cursors[kind];
             if (kind === 'tv') cachedTvResults = data.results;
             else cachedMovieResults = data.results;
-            if (data.failed) {
-                anyFailed = true;
-                cursor.page = 0;
-                cursor.hasMore = true;
-            } else {
-                cursor.total = clampPages(data.totalPages);
-                cursor.hasMore = 1 < cursor.total;
-            }
+            startCursor(cursors[kind], data);
         }
-        return anyFailed;
+        return pages.some(({ data }) => data.failed);
+    }
+
+    const createCardsFragment = (results: SeerrResult[]) => filter().createCardsFragment(results, { cardClass });
+    function markShown(results: readonly SeerrResult[]): void {
+        for (const item of results) shownResults.set(resultKey(item), item);
     }
 
     // ---- client-paged ---------------------------------------------------------
-    function pagedResults(mode: string): SeerrResult[] {
-        const facade = filter();
-        // A person's titles are filtered here, by the section's further filters.
-        const sorted = sortResults(facade.keepByFilters(key, cachedAllResults), facade.getSortMode(key));
-        if (mode === 'movies' || mode === 'tv') return facade.filterByMediaType(sorted, mode);
-        // Mixed mode interleaves TV and movies for a balanced display.
-        return facade.interleaveArrays(sorted.filter(item => item.mediaType === 'tv'),
-            sorted.filter(item => item.mediaType === 'movie'));
-    }
-    /** The result set for a mode, falling back to everything when the mode has nothing (not where the further filters leave nothing: the section then says so). */
-    function pagedResultsForMode(mode: string): SeerrResult[] {
-        const results = pagedResults(mode);
-        return results.length === 0 && cachedAllResults.length > 0 && !filter().hasMoreFilters(key) ? cachedAllResults : results;
-    }
-    const createCardsFragment = (results: SeerrResult[]) => filter().createCardsFragment(results, { cardClass });
-    function markShown(results: readonly SeerrResult[]): void {
-        for (const item of results) shownResults.add(resultKey(item));
-    }
-    /** Rebuilds the list from the top for a filter or sort change. */
-    function restartChunks(itemsContainer: HTMLElement, mode: string): void {
-        renderEpoch++;
-        JE.jellyseerrUI?.releasePosters?.(itemsContainer);
-        itemsContainer.replaceChildren();
-        renderedCount = 0;
-        currentPagedResults = pagedResultsForMode(mode);
-        const nextChunk = currentPagedResults.slice(0, pageSize);
-        if (nextChunk.length === 0) { hasMorePages = false; return; }
-        const fragment = createCardsFragment(nextChunk);
-        if (fragment.childNodes.length > 0) itemsContainer.appendChild(fragment);
-        renderedCount = nextChunk.length;
-        hasMorePages = renderedCount < currentPagedResults.length;
-    }
-    /**
-     * The next chunk, the cards in view at once and the rest in slices. The chunk counts as consumed
-     * only once it is in: a card that fails to build takes the chunk out again and the retry renders
-     * the same chunk instead of skipping it.
-     */
-    async function renderChunkInSlices(itemsContainer: HTMLElement | null, mode: string, chunkSize: number,
-        signal: AbortSignal | undefined): Promise<void> {
-        if (!itemsContainer) return;
-        currentPagedResults = pagedResultsForMode(mode);
-        const nextChunk = currentPagedResults.slice(renderedCount, renderedCount + chunkSize);
-        if (nextChunk.length === 0) { hasMorePages = false; return; }
-        const epoch = renderEpoch;
-        const isCurrent = () => epoch === renderEpoch && !signal?.aborted;
-        await filter().appendCards(itemsContainer, nextChunk, { cardClass, isCurrent });
-        // A reset or navigation during the build owns the pagination state now.
-        if (!isCurrent()) return;
-        renderedCount += nextChunk.length;
-        hasMorePages = renderedCount < currentPagedResults.length;
-    }
     async function loadMoreClientPaged(hint?: ScrollHint): Promise<ScrollResult | void> {
-        if (isLoading || !hasMorePages || !clientListActive) return undefined;
+        if (isLoading || !hasMorePages || !clientList.fetched()) return undefined;
         isLoading = true;
-        const epoch = renderEpoch;
+        const epoch = clientList.epoch();
         try {
             const itemsContainer = itemsContainerNow();
             const chunk = Math.max(pageSize, JE.seamlessScroll?.cardsNeeded?.(itemsContainer, hint, pageSize) || pageSize);
-            const before = renderedCount;
-            await renderChunkInSlices(itemsContainer, filter().getFilterMode(key), chunk, currentAbortController?.signal);
-            return { pages: 1, rendered: renderedCount - before };
+            const before = clientList.drawn();
+            hasMorePages = await clientList.append(itemsContainer, filter().getFilterMode(key), chunk, currentAbortController?.signal) ?? hasMorePages;
+            return { pages: 1, rendered: clientList.drawn() - before };
         } catch (error) {
             if (isAbortError(error)) return undefined;
             console.error(`${logPrefix} Error loading more items:`, error);
@@ -260,8 +189,18 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         } finally {
             isLoading = false;
             // A filter / sort change re-armed the engine during the build, found isLoading set and stopped.
-            if (epoch !== renderEpoch) scrollState.fill?.();
+            if (epoch !== clientList.epoch()) scrollState.fill?.();
         }
+    }
+    /** Takes away the places held for a first page that was still being asked for. */
+    function clearHeld(itemsContainer: HTMLElement | null): void {
+        if (itemsContainer) JE.discoverySection?.clearPlaceholders?.(itemsContainer);
+    }
+    /** Says so when the filters leave the type shown with nothing, or takes that note away again. */
+    function sayIfEmpty(itemsContainer: HTMLElement | null): void {
+        if (!itemsContainer) return;
+        if (!hasMorePages) clearHeld(itemsContainer);
+        filter().noteIfEmpty(key, itemsContainer, hasMorePages);
     }
     /**
      * Fetches the next server page(s) for the active mode, several per feed in parallel when the
@@ -285,7 +224,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
             const pageBudget = Number.isFinite(hint?.pageBudget) ? Math.max(0, hint?.pageBudget ?? 0) : Infinity;
             if (needTv && needMovies && pageBudget < 2) needMovies = false;
             const feedCount = (needTv ? 1 : 0) + (needMovies ? 1 : 0);
-            if (feedCount === 0) { hasMorePages = false; return undefined; }
+            if (feedCount === 0) { hasMorePages = false; sayIfEmpty(itemsContainer); return undefined; }
 
             const wantCards = JE.seamlessScroll?.cardsNeeded?.(itemsContainer, hint, 40) || 40;
             const yieldRatio = estimateYield(yieldStats, LOAD_YIELD_COLD, LOAD_YIELD_FLOOR);
@@ -298,14 +237,13 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
                 cursors.tv.hasMore &&= cursors.tv.page < cursors.tv.total;
                 cursors.movie.hasMore &&= cursors.movie.page < cursors.movie.total;
                 updateHasMorePages(filterMode);
+                if (!hasMorePages) sayIfEmpty(itemsContainer);
                 return { pages: 0, rendered: 0 };
             }
-            const pagesFetched = tvPages.length + moviePages.length;
+            const pagesFetched = tvPages.length + moviePages.length, withRequests = JE.jellyseerrAPI?.answerFromNow?.();
             const fetchAll = (kind: FeedKind, id: number | null, pages: readonly number[]) =>
                 Promise.allSettled(id ? pages.map(page => fetchFeedPage(kind, id, page, signal)) : []);
-            const [tvSettled, movieSettled] = await Promise.all([
-                fetchAll('tv', feeds.tvId, tvPages), fetchAll('movie', feeds.movieId, moviePages)
-            ]);
+            const [tvSettled, movieSettled] = await Promise.all([fetchAll('tv', feeds.tvId, tvPages), fetchAll('movie', feeds.movieId, moviePages)]);
             if (signal?.aborted) return undefined;
             // Sort / filter changed in flight: the pages are cached for reuse, the bookkeeping is stale.
             if (generation !== loadGeneration) return undefined;
@@ -323,7 +261,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
                         failures.push(outcome.reason);
                         break;
                     }
-                    rows.push(...outcome.value.results);
+                    rows.push(...(withRequests ? withRequests(outcome.value) : outcome.value).results);
                     cursor.total = clampPages(outcome.value.totalPages);
                     cursor.page = pages[index] ?? cursor.page;
                     cursor.hasMore = cursor.page < cursor.total;
@@ -348,23 +286,25 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
             yieldStats.fetched += itemsToAdd.length;
             lastBatchRendered = 0;
             itemsToAdd = unseenResults(itemsToAdd, shownResults);
+            if (itemsToAdd.length > 0 || failures.length === 0) clearHeld(itemsContainer);
 
             if (itemsContainer && itemsToAdd.length > 0) {
                 // Resolves (and the engine measures) only once every card is in; a sort change or
                 // navigation aborts the signal and drops the cards not in yet.
-                JE.discoverySection?.clearPlaceholders?.(itemsContainer);
                 const rendering = filter().appendCards(itemsContainer, itemsToAdd, {
                     cardClass, isCurrent: () => !signal?.aborted
                 });
                 ensureFilterControl(itemsContainer);
                 const rendered = await rendering;
-                markShown(itemsToAdd);
+                // Given up for a new order or page: what is shown is no longer this batch's to say.
                 if (signal?.aborted) return undefined;
+                markShown(itemsToAdd);
                 // A filter change during the build started fresh statistics; these counts are the old mode's.
                 if (generation !== loadGeneration) return { pages: committedPages, rendered };
                 yieldStats.rendered += rendered;
                 lastBatchRendered = rendered;
             }
+            if (!hasMorePages) sayIfEmpty(itemsContainer);
             // Keep the cache warm: twice as deep after a productive batch; after an empty one only
             // what the remaining empty-page budget still allows.
             const remainingBudget = pageBudget === Infinity ? Infinity : Math.max(0, pageBudget - pagesFetched);
@@ -393,32 +333,47 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
     }
     const loadMoreItems = (hint?: ScrollHint) => isClientPaged ? loadMoreClientPaged(hint) : loadMoreDualFeed(hint);
     function setupInfiniteScroll(): void {
-        filter().setupInfiniteScroll(scrollState, sectionSelector, loadMoreItems, () => hasMorePages, () => isLoading);
+        filter().setupInfiniteScroll(scrollState, sectionSelector, loadMoreItems, () => hasMorePages, () => isLoading, {
+            onGiveUp: () => clearHeld(itemsContainerNow())
+        });
     }
     function cleanupScrollObserver(): void { filter().cleanupScrollObserver(scrollState); }
 
-    const createSectionContainer = (title: string, showFilter: boolean, name?: string): HTMLElement =>
-        chassis.createSectionContainer(title, showFilter, handleFilterChange, () => { void handleSortChange(); }, name);
+    const createSectionContainer = (about: typeof heading, showFilter: boolean): HTMLElement => {
+        heading = about;
+        return chassis.createSectionContainer(about.title, showFilter, handleFilterChange, () => { void handleSortChange(); }, about.name);
+    };
+    /** Ends what is under way for the page and gives what comes now a signal of its own. */
+    function takeOver(): AbortController {
+        currentAbortController?.abort();
+        const controller = new AbortController();
+        bindToSession(JE, controller);
+        currentAbortController = controller;
+        return controller;
+    }
 
+    function redrawClientPaged(itemsContainer: HTMLElement, mode: string): void {
+        hasMorePages = clientList.restart(itemsContainer, mode);
+        cleanupScrollObserver();
+        if (hasMorePages) setupInfiniteScroll();
+        filter().noteIfEmpty(key, itemsContainer, hasMorePages);
+    }
+    /** While the list is being replaced, what is on screen stays (dimmed, taking no pointer or keys) until the new page is in. */
+    function replacing(list: HTMLElement, on: boolean): void {
+        if (on) list.setAttribute('aria-busy', 'true'); else list.removeAttribute('aria-busy');
+        list.inert = on;
+        JE.discoveryBusy?.show?.();
+    }
     /** dual-feed re-fetches page 1 with the new sortBy; client-paged re-sorts its cached list. */
     async function handleSortChange(): Promise<void> {
         // (Also a further filter's change: the Filters menu reloads through here.)
         address.write();
         const itemsContainer = itemsContainerNow();
-        if (isClientPaged) {
-            if (!itemsContainer) return;
-            restartChunks(itemsContainer, filter().getFilterMode(key));
-            cleanupScrollObserver();
-            if (hasMorePages) setupInfiniteScroll();
-            filter().noteIfEmpty(key, itemsContainer, hasMorePages);
-            return;
-        }
+        if (isClientPaged) return itemsContainer ? redrawClientPaged(itemsContainer, filter().getFilterMode(key)) : undefined;
         const feeds = currentFeeds;
         if (!itemsContainer || !feeds || (!feeds.tvId && !feeds.movieId)) return;
         const empty = () => { JE.jellyseerrUI?.releasePosters?.(itemsContainer); itemsContainer.replaceChildren(); };
-        // What is on screen stays (dimmed, taking no pointer or keys) until the new page is in.
-        itemsContainer.setAttribute('aria-busy', 'true');
-        itemsContainer.inert = true;
+        replacing(itemsContainer, true);
         cleanupScrollObserver();
 
         loadGeneration++;
@@ -432,12 +387,9 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         cachedMovieResults = [];
         shownResults.clear();
 
-        currentAbortController?.abort();
-        const controller = new AbortController();
-        bindToSession(JE, controller);
-        currentAbortController = controller;
+        const controller = takeOver();
         const { signal } = controller;
-        const fetches = pageOneFetches(feeds, signal);
+        const { fetches, drawn, current } = pageOneFetches(feeds, signal);
         try {
             owner = takeLoading();
             const results = await Promise.all(fetches);
@@ -446,7 +398,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
             empty();
             // Read the filter at commit time; it may have changed meanwhile.
             const filterMode = filter().getFilterMode(key);
-            commitPageOne(results);
+            commitPageOne(current(results));
             updateHasMorePages(filterMode);
             const displayResults = interleavedResults();
             if (displayResults.length > 0) {
@@ -456,6 +408,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
                 itemsContainer.appendChild(fragment);
                 markShown(displayResults);
             }
+            drawn();
             filter().applyFilterVisibility(itemsContainer, filterMode);
             if (hasMorePages) setupInfiniteScroll();
             filter().noteIfEmpty(key, itemsContainer, hasMorePages);
@@ -468,8 +421,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         } finally {
             // (A later re-fetch keeps the mark.)
             if (currentAbortController === controller || !currentAbortController) {
-                itemsContainer.removeAttribute('aria-busy');
-                itemsContainer.inert = false;
+                replacing(itemsContainer, false);
             }
             releaseLoading(owner);
             // A filter change re-armed the engine while page 1 was in flight; wake it.
@@ -480,13 +432,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         address.write();
         const itemsContainer = itemsContainerNow();
         if (!itemsContainer) return;
-        if (isClientPaged) {
-            restartChunks(itemsContainer, newMode);
-            cleanupScrollObserver();
-            if (hasMorePages) setupInfiniteScroll();
-            filter().noteIfEmpty(key, itemsContainer, hasMorePages);
-            return;
-        }
+        if (isClientPaged) return redrawClientPaged(itemsContainer, newMode);
         filter().applyFilterVisibility(itemsContainer, newMode);
         // A batch still in flight belongs to the old mode: retire its bookkeeping.
         loadGeneration++;
@@ -496,13 +442,14 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         lastBatchRendered = -1;
         updateHasMorePages(newMode);
         if (hasMorePages) setupInfiniteScroll();
+        // (A list being asked for again says it itself, once its page 1 is in.)
+        if (itemsContainer.getAttribute('aria-busy') !== 'true') sayIfEmpty(itemsContainer);
     }
     /** dual-feed targets list pages, the other modes detail pages. */
     function waitForPageReady(signal?: AbortSignal): Promise<HTMLElement | null> {
         return filter().waitForPageReady(signal, {
             type: isDualFeed ? 'list' : 'detail',
-            getView: currentShownView,
-            isStalePage: page => !!page && page === visibleAtNavigation && listSignature(page) === visibleContentAtNavigation
+            getView: navigation.shownNow, isStalePage: navigation.isStale
         });
     }
     /** Adds the All / Movies / Series control once both media types have appeared. */
@@ -523,7 +470,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         signal.addEventListener('abort', stopPageWait, { once: true });
         const pageReadyPromise = waitForPageReady(pageReadyAbort.signal);
 
-        const resolved = await spec.resolveFeeds({ id, signal });
+        const resolved = await spec.resolveFeeds({ id, signal }).catch((error: unknown) => { stopPageWait(); throw error; });
         if (signal.aborted) return;
         if (!resolved || (!resolved.tvId && !resolved.movieId)) { stopPageWait(); return; }
 
@@ -542,7 +489,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
 
         // (No prefetch alongside page 1: extra requests slow it down at Seerr, and the engine's
         // first fill fetches pages 2-3 the moment page 1 has rendered.)
-        const fetches = pageOneFetches(feeds, signal);
+        const { fetches, drawn, current } = pageOneFetches(feeds, signal);
         // A navigation aborting the render returns before Promise.all handles these; without this
         // their AbortError surfaced as an unhandled rejection (only an abort can reject them).
         fetches.forEach(fetch => { fetch.catch(() => { /* handled by Promise.all below */ }); });
@@ -556,16 +503,15 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         let itemsContainer: HTMLElement | null = null;
         if (listPage) {
             document.querySelector(sectionSelector)?.remove();
-            const built = createSectionContainer(resolved.title, false, resolved.name);
+            const built = createSectionContainer(resolved, false);
             // (The kinds its feeds have, for the filters that are one kind's own: a content rating.)
             built.querySelector('.jellyseerr-discovery-header')?.setAttribute('data-je-kinds', [feeds.movieId ? 'movie' : '', feeds.tvId ? 'tv' : ''].filter(Boolean).join(','));
             if (chassis.place(listPage, built)) {
                 section = built;
                 itemsContainer = built.querySelector<HTMLElement>('.itemsContainer');
                 // The section's place is held from now on; the cards land in these boxes.
-                const held = chassis.placeholders(cardClass);
-                if (itemsContainer && held) itemsContainer.appendChild(held);
-                chassis.keepAttached(built, listPage, signal, currentShownView);
+                itemsContainer?.appendChild(chassis.placeholders(cardClass));
+                chassis.keepAttached(built, listPage, signal, navigation.shownNow);
             }
         }
         // A failure here tears the section down only while this render still owns it: an abort means
@@ -579,9 +525,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         }
         if (signal.aborted) return;
 
-        const anyFailed = commitPageOne(fetchResults);
-        // A failed first page is retried by the scroll engine: the held places stay until it lands or gives up.
-        if (itemsContainer && !anyFailed) JE.discoverySection?.clearPlaceholders?.(itemsContainer);
+        const anyFailed = commitPageOne(current(fetchResults));
         // (A type its page's address asked for: page 1 of both kinds goes in with the other kind hidden, as choosing it
         // does, and its own feed is read on from there even when its page 1 came back empty.)
         const filterMode = filter().getFilterMode(key);
@@ -594,6 +538,10 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         // (Narrowed by the filters its address gave, it stays, to say nothing matches them.)
         const fragment = createCardsFragment(displayResults);
         const narrowed = filter().hasMoreFilters(key);
+        // A failed first page is retried by the scroll engine: the held places stay until it lands or gives up,
+        // or until there are cards to see instead.
+        const inSight = fragment.querySelector(filterMode === 'mixed' ? '.card' : `.card[data-media-type="${filterMode === 'tv' ? 'tv' : 'movie'}"]`);
+        if (!anyFailed || inSight) clearHeld(itemsContainer);
         if (fragment.childNodes.length === 0 && !anyFailed && !hasMorePages && !narrowed) {
             section.remove();
             return;
@@ -603,6 +551,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         yieldStats.rendered += fragment.childNodes.length;
         itemsContainer.appendChild(fragment);
         markShown(displayResults);
+        drawn();
         if (hasMorePages) setupInfiniteScroll();
         // Filters its address gave: the line of what is set, or the note that nothing matches them.
         if (narrowed) filter().noteIfEmpty(key, itemsContainer, hasMorePages);
@@ -610,17 +559,15 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
     }
     async function renderClientPaged(id: string, signal: AbortSignal, pageKey: string): Promise<void> {
         if (spec.mode !== 'client-paged') return;
-        const resolved = await spec.resolveItems({ id, signal });
+        const withRequests = JE.jellyseerrAPI?.answerFromNow?.(), resolved = await spec.resolveItems({ id, signal });
         if (signal.aborted) return;
         if (!resolved || resolved.items.length === 0) return;
-        cachedAllResults = resolved.items;
-        clientListActive = true;
-        const hasBoth = filter().resultHasBothTypes(cachedAllResults);
+        clientList.take(resolved.items, withRequests);
+        const hasBoth = filter().resultHasBothTypes(resolved.items);
         // The section starts on what its page's address says (else on defaults); the type only where the tabs are offered.
         address.start(hasBoth);
         // (Further filters its address gave: what they keep is shown, even nothing, said so below.)
         const narrowed = filter().hasMoreFilters(key);
-        const displayResults = pagedResultsForMode(filter().getFilterMode(key));
 
         const detailSection = await waitForPageReady(signal);
         if (signal.aborted) return;
@@ -629,46 +576,35 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
             return;
         }
         document.querySelector(sectionSelector)?.remove();
-        const section = createSectionContainer(resolved.title, hasBoth, resolved.name);
+        const section = createSectionContainer(resolved, hasBoth);
         const itemsContainer = section.querySelector<HTMLElement>('.itemsContainer');
-        // Seed the first chunk that yields a card: a run of owned or hidden titles at the top of a
-        // filmography is not an empty filmography. The scroll engine loads the rest.
-        let consumed = 0;
-        let fragment = document.createDocumentFragment();
-        while (fragment.childNodes.length === 0 && consumed < displayResults.length) {
-            const chunk = displayResults.slice(consumed, consumed + pageSize);
-            fragment = createCardsFragment(chunk);
-            consumed += chunk.length;
-        }
+        const { fragment, more } = clientList.start(filter().getFilterMode(key));
         if (!itemsContainer || (fragment.childNodes.length === 0 && !narrowed)) {
             console.debug(`${logPrefix} No cards created from results`);
             return;
         }
         const cardCount = fragment.childNodes.length;
         itemsContainer.appendChild(fragment);
-        currentPagedResults = displayResults;
-        renderedCount = consumed;
-        hasMorePages = renderedCount < currentPagedResults.length;
+        hasMorePages = more;
         chassis.place(detailSection, section);
         console.debug(`${logPrefix} Section added with ${cardCount} cards`);
         if (hasMorePages) setupInfiniteScroll();
         if (narrowed) filter().noteIfEmpty(key, itemsContainer, hasMorePages);
         markProcessed(pageKey);
     }
-    /** Offers a retry when a full-list discovery fails before the scroll engine has cards to offer one on. */
-    async function showClientPagedRetry(signal: AbortSignal): Promise<void> {
-        const detailSection = await waitForPageReady(signal);
-        if (signal.aborted || !detailSection) return;
+    /** Offers a retry when a discovery fails before the scroll engine has cards to offer one on. */
+    async function showRetry(signal: AbortSignal): Promise<void> {
+        const status = await JE.jellyseerrAPI?.checkUserStatus?.(), pageReady = isStatusUnknown(status) || isUserActive(status) ? await waitForPageReady(signal) : null;
+        if (signal.aborted || !pageReady) return;
         document.querySelector(sectionSelector)?.remove();
         let retrying = false;
         const section = chassis.buildRetrySection(() => {
             if (signal.aborted || retrying) return;
             retrying = true;
-            // render() starts a fresh controller and repeats the lookup; failures were not cached as empty.
-            void render().finally(() => section?.remove());
+            // render() starts a fresh controller and repeats the lookup; failures were not cached as empty, or are asked again here.
+            void JE.jellyseerrAPI?.checkUserStatus?.({ again: true }); void render().finally(() => section.remove());
         });
-        if (!section) return;
-        chassis.placeInPage(detailSection, section);
+        if (chassis.placeInPage(pageReady, section) && spec.mode === 'dual-feed') chassis.keepAttached(section, pageReady, signal, navigation.shownNow);
         signal.addEventListener('abort', () => section.remove(), { once: true });
     }
     async function render(): Promise<void> {
@@ -679,10 +615,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         if (currentRenderingPageKey === pageKey) return;
         if (!isEnabled()) return;
         currentRenderingPageKey = pageKey;
-        currentAbortController?.abort();
-        const controller = new AbortController();
-        bindToSession(JE, controller);
-        currentAbortController = controller;
+        const controller = takeOver();
         const { signal } = controller;
         if (JE.requestManager?.metrics?.enabled) JE.requestManager.startMeasurement?.(`${key}-discovery`);
         try {
@@ -702,7 +635,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
                 return;
             }
             console.error(`${logPrefix} Error rendering ${key} discovery:`, error);
-            if (isClientPaged && !signal.aborted) await showClientPagedRetry(signal);
+            if (!signal.aborted) await showRetry(signal);
         } finally {
             // An aborted render can settle after its successor started and must not clear its key.
             if (currentAbortController === controller) {
@@ -712,12 +645,93 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
             }
         }
     }
+    // ---- after a change of the settings ----------------------------------------
+    async function rereadFeeds(feeds: ResolvedFeeds, signal: AbortSignal): Promise<void> {
+        const withRequests = JE.jellyseerrAPI?.answerFromNow?.(), read = (kind: FeedKind, id: number | null) =>
+            id ? rereadPages(cursors[kind], page => fetchFeedPage(kind, id, page, signal, true), signal) : [];
+        const [tv, movie] = await Promise.all([read('tv', feeds.tvId), read('movie', feeds.movieId)]);
+        [cachedTvResults, cachedMovieResults] = withRequests ? [withRequests({ results: tv }).results, withRequests({ results: movie }).results] : [tv, movie];
+        const now = inShownOrder(shownResults, interleavedResults());
+        shownResults.clear();
+        markShown(now);
+    }
+    /** Asks again what the page is about, and with `answers` for what is shown. False: the section is not what it was. */
+    async function reread(id: string, signal: AbortSignal, answers: boolean): Promise<boolean> {
+        if (spec.mode === 'client-paged') {
+            const withRequests = JE.jellyseerrAPI?.answerFromNow?.(), resolved = await spec.resolveItems({ id, signal });
+            if (!resolved?.items.length) return false;
+            clientList.take(resolved.items, withRequests);
+            heading = resolved;
+        } else if (spec.mode === 'dual-feed') {
+            const resolved = await spec.resolveFeeds({ id, signal });
+            const feeds = currentFeeds;
+            if (!resolved || !feeds || (resolved.tvId || null) !== feeds.tvId || (resolved.movieId || null) !== feeds.movieId || resolved.tvSource !== feeds.tvSource) return false;
+            heading = resolved;
+            if (answers) await rereadFeeds(feeds, signal);
+        }
+        return true;
+    }
+    async function follow(change: LiveChange): Promise<void> {
+        if (!initialized || disposed) return;
+        const section = document.querySelector<HTMLElement>(sectionSelector);
+        const itemsContainer = section?.querySelector<HTMLElement>('.itemsContainer');
+        const id = spec.getIdFromUrl();
+        if (!isEnabled() || !id || !section || !itemsContainer || processedPages.size === 0) {
+            cleanup();
+            return render();
+        }
+        if (spec.mode === 'one-shot') {
+            // The new one takes the place of the one there.
+            processedPages.clear();
+            spec.onCleanup?.();
+            await render();
+            if (section.isConnected && processedPages.size === 0 && currentRenderingPageKey === null) cleanup();
+            return;
+        }
+        // (A list being asked for again in a new order has nothing to go by yet: this asks in its place.)
+        const answers = change.answers || itemsContainer.getAttribute('aria-busy') === 'true';
+        loadGeneration++;
+        cleanupScrollObserver();
+        const { signal } = takeOver();
+        const owner = takeLoading();
+        let known = true;
+        try {
+            if (answers || change.words) known = await reread(id, signal, answers);
+        } catch (error) {
+            if (!isAbortError(error)) console.error(`${logPrefix} Error after a change of the settings:`, error);
+            known = false;
+        } finally {
+            releaseLoading(owner);
+        }
+        if (signal.aborted) return;
+        if (!known) {
+            cleanup();
+            return render();
+        }
+        replacing(itemsContainer, false);
+        const mode = filter().getFilterMode(key);
+        if (isClientPaged) hasMorePages = clientList.align(itemsContainer, mode);
+        else {
+            filter().correctCards(itemsContainer, [...shownResults.values()], { cardClass, whole: true });
+            updateHasMorePages(mode);
+        }
+        if (!hasMorePages && !filter().hasMoreFilters(key) && !itemsContainer.querySelector('.card')) {
+            cleanup();
+            return;
+        }
+        chassis.renewHeader(section, heading.title, handleFilterChange, () => { void handleSortChange(); }, heading.name);
+        ensureFilterControl(itemsContainer);
+        if (hasMorePages) setupInfiniteScroll();
+        filter().noteIfEmpty(key, itemsContainer, hasMorePages);
+    }
+
     /** Aborts in-flight work and resets state. Runs on every navigation and identity change. */
     function cleanup(): void {
         loadGeneration++;
         // Leaving the route: take the section along, so a page element the router reuses for the
         // next route never shows the previous one's.
         document.querySelectorAll(sectionSelector).forEach(element => element.remove());
+        JE.discoveryMenu?.closeOrphan?.();
         currentAbortController?.abort();
         currentAbortController = null;
         // The section is gone; the root-less call sweeps every poster no longer in the document.
@@ -728,13 +742,10 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         hasMorePages = true;
         resetPagination();
         currentFeeds = null;
-        clientListActive = false;
-        currentPagedResults = [];
-        renderedCount = 0;
+        clientList.clear();
         currentRenderingPageKey = null;
         cachedTvResults = [];
         cachedMovieResults = [];
-        cachedAllResults = [];
         shownResults.clear();
         if (spec.mode !== 'one-shot') {
             filter().resetFilterMode(key);
@@ -748,21 +759,8 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
      */
     function handlePageNavigation(_view?: unknown, element?: unknown): void {
         if (disposed || !spec.getIdFromUrl()) return;
-        if (element instanceof HTMLElement) {
-            shownView = element;
-            shownViewHash = address.pageHash();
-        }
+        navigation.showed(element);
         pendingFrame = requestAnimationFrame(() => { void render(); });
-    }
-    /**
-     * Records the page showing the moment a navigation is announced, on the raw events before the
-     * router reacts: the deduplicated navigate callback can run after pages were already swapped.
-     */
-    function snapshotVisiblePage(): void {
-        if (address.pageHash() === snapshotHash) return; // Same navigation, second event.
-        snapshotHash = address.pageHash();
-        visibleAtNavigation = document.querySelector('.page:not(.hide)');
-        visibleContentAtNavigation = listSignature(visibleAtNavigation);
     }
     /** Lifecycle teardown goes first: cleanup always runs before handlePageNavigation on a navigation. */
     function initialize(): void {
@@ -773,12 +771,7 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
         const lifecycle = core.lifecycle.register(`jellyseerr-${key}-discovery`);
         lifecycle.onTeardown(cleanup);
         disposers.push(lifecycle.teardownOn('navigate'));
-        for (const type of ['je:navigate', 'hashchange', 'popstate']) {
-            window.addEventListener(type, snapshotVisiblePage, true);
-            disposers.push(() => window.removeEventListener(type, snapshotVisiblePage, true));
-        }
-        document.addEventListener('viewshow', rememberShownView, true);
-        disposers.push(() => document.removeEventListener('viewshow', rememberShownView, true));
+        disposers.push(navigation.listen());
         const navigated = () => handlePageNavigation();
         disposers.push(core.navigation.onNavigate(navigated));
         handlePageNavigation();
@@ -802,5 +795,5 @@ export function createDiscoveryController(spec: DiscoverySpec, JE: SeerrDiscover
     const stopSession = JE.session?.onUserChange(`discovery-${key}`, cleanup);
     if (stopSession) disposers.push(stopSession);
 
-    return { initialize, cleanup, render, handlePageNavigation, start, dispose };
+    return { configKey: spec.configKey, follow, initialize, cleanup, render, handlePageNavigation, start, dispose };
 }

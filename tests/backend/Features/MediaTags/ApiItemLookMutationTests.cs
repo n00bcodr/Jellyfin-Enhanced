@@ -9,12 +9,7 @@ using System.Text.Encodings.Web;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -27,18 +22,6 @@ namespace JE.Tests.Features.MediaTags;
 [Collection("Plugin singleton")]
 public class ApiItemLookMutationTests(ITestOutputHelper output)
 {
-    // Builds whichever plugin controller the matched action belongs to (POST admin/configuration is on JeAdminController).
-    private sealed class Activator(CoreFixture fixture) : IControllerActivator
-    {
-        public object Create(ControllerContext context)
-        {
-            var controller = ApiAssetTests.Controller(context.ActionDescriptor.ControllerTypeInfo.AsType(), fixture);
-            controller.ControllerContext = context;
-            return controller;
-        }
-        public void Release(ControllerContext context, object controller) { }
-    }
-
     private sealed class Authentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
@@ -49,6 +32,12 @@ public class ApiItemLookMutationTests(ITestOutputHelper output)
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
         }
     }
+
+    // Kestrel, so requests meet its real body limits and the page in Node reaches it over HTTP.
+    private static readonly SharedApiHost Host = new(
+        (services, _) => services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, Authentication>("test", _ => { }),
+        kestrel: true,
+        map: app => app.MapGet("/test/configuration", () => Results.Json(Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced.Instance!.Configuration, Jellyfin.Extensions.Json.JsonDefaults.Options)));
 
     private static TagLookItemOverride Largest(int index)
     {
@@ -63,11 +52,36 @@ public class ApiItemLookMutationTests(ITestOutputHelper output)
         };
     }
 
+    private static TagLookItemOverride Small(int index) => new() { ItemId = index.ToString("x32"), Layout = "caption", Density = "compact", LockedAt = 1000 - index };
+
+    [Theory]
+    [InlineData("POST", "admin/configuration", 8 * 1024 * 1024)]
+    [InlineData("POST", "admin/media-tags/preview", 8 * 1024 * 1024)]
+    [InlineData("POST", "user-settings/00000000000000000000000000000001/media-tags/preview", 64 * 1024)]
+    [InlineData("POST", "user-settings/00000000000000000000000000000001/media-tags/presets", 64 * 1024)]
+    public async Task ABodyOverTheRoutesLimitIsAnsweredAsTooLarge(string verb, string path, int limit)
+    {
+        using var fixture = new ApiPluginFixture();
+        using var server = Host.Open(type => ApiAssetTests.Controller(type, fixture.Core));
+        using var client = server.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "1");
+        // The server answers without reading a body this long, so the client must ask before it sends one.
+        client.DefaultRequestHeaders.ExpectContinue = true;
+        using var request = new HttpRequestMessage(new HttpMethod(verb), "/JellyfinEnhanced/" + path)
+        {
+            Content = new StringContent("{\"x\":\"" + new string('a', limit) + "\"}", Encoding.UTF8, "application/json"),
+        };
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal("too-large", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+    }
+
     [Fact]
     public async Task FiveHundredLargestLooksCanBeEditedRemovedUndoneExportedAndImportedOverHttp()
     {
         using var fixture = new ApiPluginFixture();
-        fixture.Plugin.Configuration.TagLookItemOverrides = Enumerable.Range(1, 500).Select(Largest).ToList();
+        // A full list: editing one entry needs the two largest looks it touches, the other 498 only count.
+        fixture.Plugin.Configuration.TagLookItemOverrides = Enumerable.Range(1, 500).Select(i => i <= 2 ? Largest(i) : Small(i)).ToList();
         // Exercise the merged genre label catalog together with the largest item list.
         var labels = new JsonObject();
         var groups = new JsonObject();
@@ -83,20 +97,8 @@ public class ApiItemLookMutationTests(ITestOutputHelper output)
         Assert.True(TagStyleSet.TryValidate(styles, null, out var set, out var error), error);
         fixture.Plugin.Configuration.TagStyleOverrides = set.Serialize();
         output.WriteLine($"merged fixed-label style characters: {set.Serialize().Length}; labels: {set.Labels.Count}");
-        var builder = WebApplication.CreateBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
-        builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, Authentication>("test", _ => { });
-        builder.Services.AddAuthorization();
-        builder.Services.AddControllers().AddApplicationPart(typeof(Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced).Assembly);
-        builder.Services.AddSingleton<IControllerActivator>(new Activator(fixture.Core));
-        await using var app = builder.Build();
-        app.UseAuthentication();
-        app.UseAuthorization();
-        app.MapControllers();
-        await app.StartAsync();
-        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-        using var client = new HttpClient { BaseAddress = new Uri(address) };
+        using var server = Host.Open(type => ApiAssetTests.Controller(type, fixture.Core));
+        using var client = server.CreateClient();
         client.DefaultRequestHeaders.Add("X-Test-Admin", "1");
         async Task<JsonElement> Patch(object changes)
         {
@@ -106,11 +108,6 @@ public class ApiItemLookMutationTests(ITestOutputHelper output)
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             return (await response.Content.ReadFromJsonAsync<JsonElement>()).Clone();
         }
-        using var largestExport = await client.GetAsync("/JellyfinEnhanced/admin/media-tags/export");
-        var largestDocument = await largestExport.Content.ReadAsStringAsync();
-        var largestPatch = JsonSerializer.Serialize(new { Changes = new { fixture.Plugin.Configuration.TagLookItemOverrides, fixture.Plugin.Configuration.TagStyleOverrides }, Expected = new { fixture.Plugin.Configuration.TagLookItemOverrides, fixture.Plugin.Configuration.TagStyleOverrides } });
-        output.WriteLine($"worst-case 500-look export bytes: {Encoding.UTF8.GetByteCount(largestDocument)}");
-        output.WriteLine($"worst-case 500-look full patch bytes: {Encoding.UTF8.GetByteCount(largestPatch)}");
         var before = fixture.Plugin.Configuration.TagLookItemOverrides![0];
         var edit = Largest(1); edit.TagScale = "smaller";
         await Patch(new { Set = new[] { edit }, Remove = Array.Empty<string>(), Expected = new Dictionary<string, object?> { [before.ItemId] = before } });
@@ -126,6 +123,16 @@ public class ApiItemLookMutationTests(ITestOutputHelper output)
         Assert.Equal("roomy", fixture.Plugin.Configuration.TagLookItemOverrides!.Single(e => e.ItemId == other.ItemId).TagGap);
         await Patch(new { Set = new[] { saved }, Remove = Array.Empty<string>(), Expected = new Dictionary<string, object?> { [edit.ItemId] = null } });
         Assert.Equal(500, fixture.Plugin.Configuration.TagLookItemOverrides!.Count);
+        // One look more than the list holds is refused, and nothing is dropped for it.
+        var full = fixture.Plugin.Configuration;
+        using (var refused = await client.PostAsync("/JellyfinEnhanced/admin/configuration", JsonContent.Create(new { Changes = new { TagLookItemOverrides = new { Set = new[] { Largest(501) }, Remove = Array.Empty<string>(), Expected = new Dictionary<string, object?> { [Largest(501).ItemId] = null } } } }, options: new JsonSerializerOptions())))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Contains("The item look list is full (500 entries)", await refused.Content.ReadAsStringAsync());
+        }
+        Assert.Same(full, fixture.Plugin.Configuration);
+        // All 500 at their largest, where whole lists travel.
+        fixture.Plugin.Configuration.TagLookItemOverrides = Enumerable.Range(1, 500).Select(Largest).ToList();
         using var export = await client.GetAsync("/JellyfinEnhanced/admin/media-tags/export");
         Assert.Equal(HttpStatusCode.OK, export.StatusCode);
         var document = await export.Content.ReadAsStringAsync();
@@ -146,7 +153,6 @@ public class ApiItemLookMutationTests(ITestOutputHelper output)
         // A two-list import replacement also fits, even when no values differ.
         using var replace = await client.PostAsync("/JellyfinEnhanced/admin/configuration", new StringContent(fullPatch, Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.OK, replace.StatusCode);
-        await app.StopAsync();
     }
     [Theory]
     [InlineData("queued-add")]
@@ -173,41 +179,10 @@ public class ApiItemLookMutationTests(ITestOutputHelper output)
         var first = Largest(1); first.LockedAt = 1;
         fixture.Plugin.Configuration.TagLookItemOverrides = new() { first };
         if (scenario == "queued-edit") { var second = Largest(2); second.LockedAt = 2; fixture.Plugin.Configuration.TagLookItemOverrides.Add(second); }
-        if (scenario == "import-replace") fixture.Plugin.Configuration.TagLookItemOverrides = Enumerable.Range(1, 500).Select(i => { var entry = Largest(i); entry.LockedAt = 1000 - i; return entry; }).ToList();
-        var builder = WebApplication.CreateBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
-        builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, Authentication>("test", _ => { });
-        builder.Services.AddAuthorization();
-        builder.Services.AddControllers().AddApplicationPart(typeof(Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced).Assembly);
-        builder.Services.AddSingleton<IControllerActivator>(new Activator(fixture.Core));
-        await using var app = builder.Build();
-        app.UseAuthentication();
-        app.UseAuthorization();
-        app.MapControllers();
-        app.MapGet("/test/configuration", () => Results.Json(fixture.Plugin.Configuration, Jellyfin.Extensions.Json.JsonDefaults.Options));
-        await app.StartAsync();
-        try
-        {
-            var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-            var root = new DirectoryInfo(AppContext.BaseDirectory);
-            while (root != null && !File.Exists(Path.Combine(root.FullName, "tests/frontend/helpers/item-look-page-http.mjs"))) root = root.Parent;
-            Assert.NotNull(root);
-            var start = new System.Diagnostics.ProcessStartInfo("node") { WorkingDirectory = root.FullName, RedirectStandardOutput = true, RedirectStandardError = true };
-            start.ArgumentList.Add("tests/frontend/helpers/item-look-page-http.mjs");
-            start.ArgumentList.Add(address);
-            start.ArgumentList.Add(scenario);
-            using var process = System.Diagnostics.Process.Start(start)!;
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            var stderr = process.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            try { await process.WaitForExitAsync(timeout.Token); }
-            catch (OperationCanceledException) { process.Kill(entireProcessTree: true); throw; }
-            var log = await stdout + await stderr;
-            output.WriteLine(log);
-            Assert.True(process.ExitCode == 0, log);
-        }
-        finally { await app.StopAsync(); }
+        // A full list, so that nothing on the way may shorten it. Five looks at their largest tell how large it can get.
+        if (scenario == "import-replace") fixture.Plugin.Configuration.TagLookItemOverrides = Enumerable.Range(1, 500).Select(i => { var entry = i <= 5 ? Largest(i) : Small(i); entry.LockedAt = 1000 - i; return entry; }).ToList();
+        using var server = Host.Open(type => ApiAssetTests.Controller(type, fixture.Core));
+        output.WriteLine(await NodeScenarios.Run("tests/frontend/helpers/item-look-page-http.mjs", [server.Address, server.Id, scenario]));
     }
 
     [Fact]

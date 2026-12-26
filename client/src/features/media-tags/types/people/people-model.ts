@@ -48,7 +48,7 @@ export function parseCalendarDate(value: unknown): CalendarDate | null {
     return { y, m, d };
 }
 
-export function compareDates(a: CalendarDate, b: CalendarDate): number {
+function compareDates(a: CalendarDate, b: CalendarDate): number {
     return (a.y - b.y) || (a.m - b.m) || (a.d - b.d);
 }
 
@@ -58,7 +58,7 @@ export function compareDates(a: CalendarDate, b: CalendarDate): number {
  * anniversary (DateTime.AddYears moves Feb 29 to Feb 28 in non-leap
  * years), never below zero.
  * */
-export function calculateAge(birth: CalendarDate, reference: CalendarDate): number {
+function calculateAge(birth: CalendarDate, reference: CalendarDate): number {
     let age = reference.y - birth.y;
     const anniversary = { y: reference.y, m: birth.m, d: Math.min(birth.d, daysInMonth(reference.y, birth.m)) };
     if (compareDates(reference, anniversary) < 0) age--;
@@ -109,7 +109,7 @@ export function describePerson(facts: PersonFacts, premiere: CalendarDate | null
 /**
  * Validate one persisted entry { b, d, p, ts }; null if invalid/expired.
  */
-export function sanitizeEntry(id: string, entry: unknown, now: number, ttlMs: number): StoredPerson | null {
+function sanitizeEntry(id: string, entry: unknown, now: number, ttlMs: number): StoredPerson | null {
     if (!PERSON_ID_PATTERN.test(id) || !isRecord(entry)) return null;
     const ts = entry.ts;
     if (typeof ts !== 'number' || !Number.isFinite(ts) || now - ts >= ttlMs || ts > now + 86400000) return null;

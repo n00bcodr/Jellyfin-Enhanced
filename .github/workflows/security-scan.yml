@@ -65,7 +65,7 @@ jobs:
           set -euo pipefail
           for target in jf12; do
             echo "::group::$target"
-            JellyfinTarget=$target dotnet restore Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj
+            JellyfinTarget=$target dotnet restore Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj --locked-mode
             JellyfinTarget=$target dotnet list Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj package \
               --vulnerable --include-transitive --no-restore --format json > "vulnerable-$target.json"
             cat "vulnerable-$target.json"

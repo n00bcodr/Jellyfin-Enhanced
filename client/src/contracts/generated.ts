@@ -64,6 +64,12 @@ export interface BootstrapCustomTagSource {
   "Value": string;
 }
 
+export interface BootstrapLive {
+  "Answers": string;
+  "Kept": string;
+  "Stamp": string;
+}
+
 export interface BootstrapPrefetched {
   "ActiveStreamSessions": Array<JsonValue> | null;
   "SeerrStatus": JsonValue;
@@ -103,8 +109,12 @@ export interface BootstrapPublicConfig {
   "AgeRatingTagsPosition": string;
   "AnalyticsEnabled": boolean;
   "AnalyticsShareUsageCounts": boolean;
+  "ArrArrivalActive": boolean;
   "ArrLinksEnabled": boolean;
   "ArrLinksShowStatusSingle": boolean;
+  "ArrProgressActive": boolean;
+  "ArrSearchEnabled": boolean;
+  "ArrSearchManageEnabled": boolean;
   "ArrTagsLinksFilter": string;
   "ArrTagsLinksHideFilter": string;
   "ArrTagsPrefix": string;
@@ -175,6 +185,10 @@ export interface BootstrapPublicConfig {
   "DownloadsPageShowIssues": boolean;
   "DownloadsPollIntervalSeconds": number;
   "DownloadsShowHistory": boolean;
+  "DownloadsStatusBadgeAccent": boolean;
+  "DownloadsStatusBadgeEnabled": boolean;
+  "DownloadsTabBadgeAccent": boolean;
+  "DownloadsTabBadgeEnabled": boolean;
   "DownloadsUseCustomTabs": boolean;
   "DownloadsUseNativeTab": boolean;
   "DownloadsUsePluginPages": boolean;
@@ -362,7 +376,6 @@ export interface BootstrapPublicConfig {
   "SpoilerAdvancedMode": boolean;
   "SpoilerBlurEnabled": boolean;
   "SpoilerBlurIntensity": number;
-  "SpoilerBlurStrictRefresh": boolean;
   "SpoilerBlurTrickplay": boolean;
   "SpoilerKeepSeasonPosters": boolean;
   "SpoilerReplaceTitle": boolean;
@@ -431,10 +444,12 @@ export interface BootstrapQualityTagImage {
 }
 
 export interface BootstrapResponse {
+  "ActiveStreamsAllowed": boolean;
   "ComponentGroups": Array<BootstrapComponentGroup> | null;
   "ComponentScripts": Array<string> | null;
   "HasCustomTabs": boolean;
   "HasPluginPages": boolean;
+  "Live": BootstrapLive;
   "Prefetched": BootstrapPrefetched;
   "PrivateConfig": BootstrapPrivateConfig | null;
   "PublicConfig": BootstrapPublicConfig;
@@ -522,6 +537,7 @@ export interface BootstrapSettings {
   "RatingTagsShowCritic": boolean;
   "RatingTagsSources": Array<string> | null;
   "RemoveContinueWatchingEnabled": boolean;
+  "RequestsStatusBadgeEnabled": boolean;
   "ResolutionTagOrder": number | null;
   "ReviewsExpandedByDefault": boolean;
   "RuntimeTagOrder": number | null;
@@ -717,6 +733,7 @@ export interface JellyfinEnhancedUserSettings {
   "RatingTagsShowCritic": boolean;
   "RatingTagsSources": Array<string> | null;
   "RemoveContinueWatchingEnabled": boolean;
+  "RequestsStatusBadgeEnabled": boolean;
   "ResolutionTagOrder": number | null;
   "ReviewsExpandedByDefault": boolean;
   "RuntimeTagOrder": number | null;

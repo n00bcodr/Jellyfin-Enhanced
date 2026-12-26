@@ -155,6 +155,246 @@ public class RevisionedSettingsTests
         Assert.Equal((4, 12, "de"), (again.Settings.SelectedStylePresetIndex, again.Settings.PauseScreenDelaySeconds, again.Settings.DisplayLanguage));
     }
 
+    private static JeSettingsController SettingsOf(ApiPluginFixture fixture, string id)
+    {
+        var maintenance = new MaintenanceModeService(Moq.Mock.Of<MediaBrowser.Controller.Library.IUserManager>(), Moq.Mock.Of<MediaBrowser.Controller.Session.ISessionManager>(), fixture.Core.Paths.Object, fixture.Core.Logger);
+        var controller = (JeSettingsController)ApiAssetTests.Controller(typeof(JeSettingsController), fixture.Core, maintenance, fixture.Core.Manager);
+        controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(Guid.ParseExact(id, "N"), false);
+        return controller;
+    }
+
+    // Up to 12.19 Newtonsoft read the file into its type, so what a person or another tool had written there counted.
+    [Theory]
+    [InlineData("\"PauseScreenDelaySeconds\": \"9\"", 9, false)]
+    [InlineData("\"PauseScreenDelaySeconds\": \"\"", 5, false)]
+    [InlineData("\"PauseScreenDelaySeconds\": null", 5, false)]
+    [InlineData("\"PauseScreenDelaySeconds\": 7, \"PauseScreenDelaySeconds\": 9", 9, false)]
+    [InlineData("\"PauseScreenDelaySeconds\": 7, \"pauseScreenDelaySeconds\": \"9\"", 9, false)]
+    [InlineData("\"AutoSkipIntro\": \"true\"", 5, true)]
+    [InlineData("\"AutoSkipIntro\": \"False\"", 5, false)]
+    [InlineData("\"AutoSkipIntro\": 1", 5, true)]
+    [InlineData("\"IsAdmin\": \"abc\", \"WatchProgressMode\": null", 5, false)]
+    public void AFileEditedByHandReadsAsIn1219AndASaveWritesItsNumbersAsNumbers(string edited, int delay, bool skipIntro)
+    {
+        using var fixture = new ApiPluginFixture();
+        var stored = "{" + edited + ", \"DisplayLanguage\": \"de\", \"Future\": \"9\"}";
+        var path = fixture.Core.Write(User, stored);
+        var controller = SettingsOf(fixture, User);
+
+        var loaded = Assert.IsType<RevisionedSettingsResponse>(Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.GetRevisionedSettings(User)).Value);
+        Assert.Equal((delay, skipIntro, "de", "percentage"), (loaded.Settings.PauseScreenDelaySeconds, loaded.Settings.AutoSkipIntro, loaded.Settings.DisplayLanguage, loaded.Settings.WatchProgressMode));
+        Assert.Equal(stored, File.ReadAllText(path));
+
+        loaded.Settings.AutoSkipOutro = true;
+        Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.SaveRevisionedSettings(User, new() { Revision = loaded.Revision, Settings = loaded.Settings }));
+        using var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        string Only(string name) => Assert.Single(saved.RootElement.EnumerateObject(), field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value.GetRawText();
+        Assert.Equal((delay.ToString(), skipIntro ? "true" : "false", "true", "\"9\""), (Only("PauseScreenDelaySeconds"), Only("AutoSkipIntro"), Only("AutoSkipOutro"), Only("Future")));
+    }
+
+    [Fact]
+    public void ANumberAsTextInsideAKeptLookIsReadAndTheSaveKeepsWhatItDoesNotKnow()
+    {
+        using var f = new CoreFixture();
+        var path = f.Write(User, "{\"TagGroupCaps\":{\"Quality\":\"2\"},\"TagLayoutLocks\":{\"" + User + "\":{\"Layout\":\"corners\",\"Old\":1},\"" + User + "\":{\"Layout\":\"bands\",\"Density\":\"full\",\"LockedAt\":\"5\",\"Future\":1}}}");
+        var service = new SettingsDocumentService(f.Manager);
+        var loaded = service.Read(User, () => new(), false);
+        Assert.Equal((2, 5L), (loaded.Settings.TagGroupCaps!.Quality, loaded.Settings.TagLayoutLocks![User].LockedAt));
+        Assert.True(service.TrySave(User, new RevisionedSettingsRequest { Revision = loaded.Revision, Settings = loaded.Settings }, false, out _));
+        var look = JObject.Parse(File.ReadAllText(path))["TagLayoutLocks"]![User]!;
+        Assert.Equal((JTokenType.Integer, 1, null), (look["LockedAt"]!.Type, look["Future"]!.Value<int>(), look["Old"]));
+    }
+
+    [Theory]
+    [InlineData("{\"DisplayLanguage\":\"de\",\"$ref\":\"1\"}")]
+    [InlineData("{\"$ref\":\"1\",\"DisplayLanguage\":\"de\"}")]
+    public void AnUnknownFieldNamedDollarRefSurvivesReadAndSave(string stored)
+    {
+        using var fixture = new ApiPluginFixture();
+        var path = fixture.Core.Write(User, stored);
+        var controller = SettingsOf(fixture, User);
+
+        var loaded = Assert.IsType<RevisionedSettingsResponse>(Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.GetRevisionedSettings(User)).Value);
+        Assert.Equal("de", loaded.Settings.DisplayLanguage);
+        Assert.Equal(stored, File.ReadAllText(path));
+
+        loaded.Settings.AutoSkipOutro = true;
+        Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.SaveRevisionedSettings(User, new() { Revision = loaded.Revision, Settings = loaded.Settings }));
+
+        var again = Assert.IsType<RevisionedSettingsResponse>(Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.GetRevisionedSettings(User)).Value);
+        Assert.True(again.Settings.AutoSkipOutro);
+        Assert.Equal("de", again.Settings.DisplayLanguage);
+        Assert.Equal("1", JObject.Parse(File.ReadAllText(path))["$ref"]!.Value<string>());
+        Assert.Equal(
+            Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.PosterTagSettings.FromSettingsJson("{\"DisplayLanguage\":\"de\",\"QualityTagsEnabled\":true}", fixture.Plugin.Configuration).QualityTagsEnabled,
+            Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.PosterTagSettings.FromSettingsJson("{\"$ref\":\"1\",\"QualityTagsEnabled\":true}", fixture.Plugin.Configuration).QualityTagsEnabled);
+    }
+
+    [Fact]
+    public void UnknownFieldsInsideTagLookRulesSurviveDuplicateListsAndNumericValues()
+    {
+        using var f = new CoreFixture();
+        const string duplicateLists = "{\"tagLookRules\":[{\"Layout\":\"bands\",\"When\":[{\"Field\":\"type\",\"Value\":\"Movie\"}],\"Extra\":\"first\"}],\"TagLookRules\":[{\"Layout\":\"corners\",\"When\":[{\"Field\":\"type\",\"Value\":\"Series\"}],\"Extra\":\"second\"}]}";
+        var path = f.Write(User, duplicateLists);
+        var service = new SettingsDocumentService(f.Manager);
+
+        var loaded = service.Read(User, () => new(), false);
+        Assert.Equal(duplicateLists, File.ReadAllText(path));
+        Assert.Equal(["bands", "corners"], loaded.Settings.TagLookRules!.Select(r => r.Layout));
+        Assert.True(service.TrySave(User, new RevisionedSettingsRequest { Revision = loaded.Revision, Settings = loaded.Settings }, false, out _));
+        var savedRules = (JArray)JObject.Parse(File.ReadAllText(path))["TagLookRules"]!;
+        Assert.Equal(["first", "second"], savedRules.Select(r => r["Extra"]?.Value<string>()));
+
+        const string numericCondition = "{\"TagLookRules\":[{\"Id\":7,\"Layout\":\"bands\",\"When\":[{\"Field\":\"genre\",\"Value\":1999,\"ExtraCond\":\"kept\"}],\"ExtraRule\":\"kept\"}]}";
+        f.Write(User, numericCondition);
+        var loadedNumeric = service.Read(User, () => new(), false);
+        Assert.Equal(("7", "1999"), (loadedNumeric.Settings.TagLookRules![0].Id, loadedNumeric.Settings.TagLookRules[0].When[0].Value));
+        Assert.True(service.TrySave(User, new RevisionedSettingsRequest { Revision = loadedNumeric.Revision, Settings = loadedNumeric.Settings }, false, out _));
+        var savedRule = (JObject)JObject.Parse(File.ReadAllText(path))["TagLookRules"]![0]!;
+        Assert.Equal("kept", savedRule["ExtraRule"]?.Value<string>());
+        Assert.Equal("kept", savedRule["When"]![0]!["ExtraCond"]?.Value<string>());
+    }
+
+    [Fact]
+    public void SavingNewShapeSlotsOverADamagedStoredSlotSucceeds()
+    {
+        using var fixture = new ApiPluginFixture();
+        const string stored = "{\"DisplayLanguage\":\"de\",\"FutureRoot\":\"kept\",\"TagShapeOverrides\":{\"Landscape\":{\"Layout\":\"bands\",\"FutureShape\":7,\"Slots\":[{\"Group\":\"quality\",\"Slot\":{}}]}}}";
+        var path = fixture.Core.Write(User, stored);
+        var controller = SettingsOf(fixture, User);
+
+        var loaded = Assert.IsType<RevisionedSettingsResponse>(Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.GetRevisionedSettings(User)).Value);
+        Assert.Equal(stored, File.ReadAllText(path));
+        loaded.Settings.TagShapeOverrides = new TagShapeOverrides { Landscape = new TagShapeLook { Layout = "bands", Slots = [new() { Group = "quality", Slot = "top" }] } };
+        Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.SaveRevisionedSettings(User, new() { Revision = loaded.Revision, Settings = loaded.Settings }));
+
+        var again = Assert.IsType<RevisionedSettingsResponse>(Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.GetRevisionedSettings(User)).Value);
+        var slot = Assert.Single(again.Settings.TagShapeOverrides!.Landscape!.Slots!);
+        Assert.Equal(("quality", "top"), (slot.Group, slot.Slot));
+        Assert.Equal("de", again.Settings.DisplayLanguage);
+        var saved = JObject.Parse(File.ReadAllText(path));
+        Assert.Equal("kept", saved["FutureRoot"]?.Value<string>());
+        Assert.Equal(7, saved["TagShapeOverrides"]?["Landscape"]?["FutureShape"]?.Value<int>());
+    }
+
+    [Fact]
+    public void FilesWrittenByJeReadAndSaveBackByteForByte()
+    {
+        using var f = new CoreFixture();
+        var settings = new JellyfinEnhancedUserSettings
+        {
+            DisplayLanguage = "de",
+            PauseScreenDelaySeconds = 9,
+            RatingTagsSources = ["imdb", "tmdb"],
+            LanguageTagsPriority = ["en", "ja"],
+            TagGroupOrder = ["status", "quality"],
+            TagLayouts = new TagLayoutProfiles { Corners = new TagLayoutProfile { Groups = [new() { Group = "quality", Slot = "tl" }] } },
+            TagKindLooks = [new() { Kind = "quality", Opacity = 80, Scale = 110 }],
+            TagLookRules = [new() { Id = "rule-1", Layout = "bands", Density = "compact", When = [new() { Field = "type", Value = "Movie" }] }],
+            TagLayoutLocks = new() { [User] = new() { Layout = "corners", Density = "full", Slots = [new() { Group = "quality", Slot = "tl" }], LockedAt = 5 } },
+            TagShapeOverrides = new TagShapeOverrides { Landscape = new TagShapeLook { Layout = "bands", Density = "compact", Slots = [new() { Group = "quality", Slot = "top" }] } },
+        };
+        var service = new SettingsDocumentService(f.Manager);
+        var seeded = service.Read(User, () => settings, false);
+        var settingsPath = Path.Combine(f.ConfigRoot, User, "settings.json");
+        var settingsBytes = File.ReadAllBytes(settingsPath);
+        var reread = service.Read(User, () => throw new Exception("must not seed"), false);
+        Assert.Equal(settingsBytes, File.ReadAllBytes(settingsPath));
+        Assert.True(service.TrySave(User, new RevisionedSettingsRequest { Revision = reread.Revision, Settings = reread.Settings }, false, out _));
+        Assert.Equal(settingsBytes, File.ReadAllBytes(settingsPath));
+
+        var shortcuts = new UserShortcuts { Shortcuts = [new() { Name = "GoToHome", Key = "Q", Label = "Home", Category = "Nav" }] };
+        f.Manager.SaveUserConfiguration(User, "shortcuts.json", shortcuts);
+        var shortcutsPath = Path.Combine(f.ConfigRoot, User, "shortcuts.json");
+        var shortcutsBytes = File.ReadAllBytes(shortcutsPath);
+        var readShortcuts = f.Manager.GetUserConfigurationStrict<UserShortcuts>(User, "shortcuts.json");
+        Assert.Equal(shortcutsBytes, File.ReadAllBytes(shortcutsPath));
+        f.Manager.SaveUserConfiguration(User, "shortcuts.json", readShortcuts);
+        Assert.Equal(shortcutsBytes, File.ReadAllBytes(shortcutsPath));
+
+        var hidden = new UserHiddenContent { Items = new() { [User] = new() { ItemId = User, Name = "Film", Type = "Movie" } } };
+        f.Manager.SaveUserConfiguration(User, "hidden-content.json", hidden);
+        var hiddenPath = Path.Combine(f.ConfigRoot, User, "hidden-content.json");
+        var hiddenBytes = File.ReadAllBytes(hiddenPath);
+        var readHidden = f.Manager.GetUserConfigurationStrict<UserHiddenContent>(User, "hidden-content.json");
+        Assert.Equal(hiddenBytes, File.ReadAllBytes(hiddenPath));
+        f.Manager.SaveUserConfiguration(User, "hidden-content.json", readHidden);
+        Assert.Equal(hiddenBytes, File.ReadAllBytes(hiddenPath));
+
+        var elsewhere = new ElsewhereSettings { Region = "DE", Regions = ["DE", "US"], Services = ["Netflix"], SeasonProviders = true };
+        f.Manager.SaveUserConfiguration(User, "elsewhere.json", elsewhere);
+        var elsewherePath = Path.Combine(f.ConfigRoot, User, "elsewhere.json");
+        var elsewhereBytes = File.ReadAllBytes(elsewherePath);
+        var readElsewhere = f.Manager.ReadUserConfiguration<ElsewhereSettings>(User, "elsewhere.json");
+        Assert.Equal(elsewhereBytes, File.ReadAllBytes(elsewherePath));
+        f.Manager.SaveUserConfiguration(User, "elsewhere.json", readElsewhere);
+        Assert.Equal(elsewhereBytes, File.ReadAllBytes(elsewherePath));
+
+        var bookmarks = new UserBookmark { Bookmarks = new() { ["Bm_1"] = new() { ItemId = User, Name = "Film", Timestamp = 12.5, Label = "Scene", SeasonNumber = 1, EpisodeNumber = 2 } } };
+        f.Manager.SaveUserConfiguration(User, "bookmark.json", bookmarks);
+        var bookmarkPath = Path.Combine(f.ConfigRoot, User, "bookmark.json");
+        var bookmarkBytes = File.ReadAllBytes(bookmarkPath);
+        var readBookmarks = f.Manager.ReadUserConfiguration<UserBookmark>(User, "bookmark.json");
+        Assert.Equal(bookmarkBytes, File.ReadAllBytes(bookmarkPath));
+        f.Manager.SaveUserConfiguration(User, "bookmark.json", readBookmarks);
+        Assert.Equal(bookmarkBytes, File.ReadAllBytes(bookmarkPath));
+    }
+
+    // 12.19 could not read these either, showed the defaults and lost the file with the next save.
+    [Theory]
+    [InlineData("\"PauseScreenDelaySeconds\": \"abc\"")]
+    [InlineData("\"PauseScreenDelaySeconds\": \"9.5\"")]
+    [InlineData("\"PauseScreenDelaySeconds\": 9.5")]
+    [InlineData("\"PauseScreenDelaySeconds\": \"abc\", \"PauseScreenDelaySeconds\": 9")]
+    [InlineData("\"AutoSkipIntro\": \"yes\"")]
+    [InlineData("\"RatingTagsMinScore\": \"NaN\"")]
+    public void AFileThatCannotBeReadIsAnErrorAndNeverReplaced(string edited)
+    {
+        using var fixture = new ApiPluginFixture();
+        var stored = "{" + edited + ", \"DisplayLanguage\": \"de\"}";
+        var path = fixture.Core.Write(User, stored);
+        var controller = SettingsOf(fixture, User);
+        Assert.Equal(500, Assert.IsType<Microsoft.AspNetCore.Mvc.ObjectResult>(controller.GetRevisionedSettings(User)).StatusCode);
+        var revision = fixture.Core.Manager.ReadUserConfigurationDocument(User, "settings.json").Revision;
+        Assert.Equal(500, Assert.IsType<Microsoft.AspNetCore.Mvc.ObjectResult>(controller.SaveRevisionedSettings(User, new() { Revision = revision, Settings = new() })).StatusCode);
+        Assert.Equal(stored, File.ReadAllText(path));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!));
+    }
+
+    /// <summary>A page asks for nothing after its own save (docs/rewrite/live.md): it has to hear when the server stored something else.</summary>
+    [Fact]
+    public void ASaveThatWasPutRightCountsAsOneMoreChangeAndOneStoredAsSentDoesNot()
+    {
+        using var fixture = new ApiPluginFixture();
+        var user = Guid.NewGuid();
+        var id = user.ToString("N");
+        var maintenance = new MaintenanceModeService(Moq.Mock.Of<MediaBrowser.Controller.Library.IUserManager>(), Moq.Mock.Of<MediaBrowser.Controller.Session.ISessionManager>(), fixture.Core.Paths.Object, fixture.Core.Logger);
+        var controller = (JeSettingsController)ApiAssetTests.Controller(typeof(JeSettingsController), fixture.Core, maintenance, fixture.Core.Manager);
+        controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(user, false);
+        string Save(Action<JellyfinEnhancedUserSettings> change)
+        {
+            var loaded = Assert.IsType<RevisionedSettingsResponse>(Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.GetRevisionedSettings(id)).Value);
+            change(loaded.Settings);
+            Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.SaveRevisionedSettings(id, new RevisionedSettingsRequest { Revision = loaded.Revision, Settings = loaded.Settings }));
+            return Jellyfin.Plugin.JellyfinEnhanced.Shared.Live.LiveState.Current.For(id);
+        }
+
+        // The store's own count comes through an event that nobody listens to here: only the count of this route is seen.
+        var before = Save(s => s.AutoPauseEnabled = !s.AutoPauseEnabled);
+        Assert.Equal(before, Save(s => { s.QualityTagsEnabled = true; s.TagsHideOnHover = true; s.LastOpenedTab = "ui"; }));
+        Assert.Equal(before, Save(s => s.CustomSubtitleTextColor = "#FFFF00FF"));
+        Assert.NotEqual(before, Save(s => s.CustomSubtitleTextColor = "no colour"));
+
+        // Kept looks come from the page with a capital first letter in the title's id, the newest last.
+        static TagLayoutLock Look(int at, string layout = "bands") => new() { Layout = layout, Density = "full", LockedAt = at };
+        Save(s => s.TagLayoutLocks = new() { [User] = Look(1), ["b" + User[1..]] = Look(2) });
+        before = Save(s => s.AutoPauseEnabled = !s.AutoPauseEnabled);
+        Dictionary<string, TagLayoutLock> AsThePage(params (string Id, TagLayoutLock Look)[] looks) => looks.ToDictionary(look => char.ToUpperInvariant(look.Id[0]) + look.Id[1..], look => look.Look);
+        Assert.Equal(before, Save(s => s.TagLayoutLocks = AsThePage((User, s.TagLayoutLocks![User]), ("b" + User[1..], s.TagLayoutLocks["b" + User[1..]]))));
+        Assert.Equal(before, Save(s => s.TagLayoutLocks = AsThePage([.. s.TagLayoutLocks!.Select(look => (look.Key, look.Value)), ("c" + User[1..], s.TagLayoutLocks![User])])));
+        Assert.NotEqual(before, Save(s => s.TagLayoutLocks = AsThePage((User, Look(3, "no layout")))));
+    }
+
     [Fact]
     public async Task GuardedRoutesEnforceUserScopeAndReturnConflictWithoutChangingBytes()
     {
@@ -165,28 +405,38 @@ public class RevisionedSettingsTests
         controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(user, false);
         Assert.IsType<Microsoft.AspNetCore.Mvc.ForbidResult>(controller.GetRevisionedSettings(Guid.NewGuid().ToString("N")));
         var loaded = Assert.IsType<RevisionedSettingsResponse>(Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.GetRevisionedSettings(user.ToString("N"))).Value);
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root != null && !File.Exists(Path.Combine(root.FullName, "client/entries/contracts.json"))) root = root.Parent;
-        Assert.NotNull(root);
-        var start = new System.Diagnostics.ProcessStartInfo("node") { WorkingDirectory = root.FullName, RedirectStandardInput = true, RedirectStandardError = true, UseShellExecute = false };
-        start.ArgumentList.Add("tests/frontend/contracts/check-wire.mjs");
-        start.ArgumentList.Add("settings");
-        start.ArgumentList.Add("false");
-        using var process = System.Diagnostics.Process.Start(start)!;
-        var error = process.StandardError.ReadToEndAsync();
         var httpResult = Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.GetRevisionedSettings(user.ToString("N")));
         var serializer = Assert.IsType<System.Text.Json.JsonSerializerOptions>(httpResult.SerializerSettings);
-        await process.StandardInput.WriteAsync(System.Text.Json.JsonSerializer.Serialize(loaded, serializer));
-        process.StandardInput.Close();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await process.WaitForExitAsync(timeout.Token);
-        Assert.True(process.ExitCode == 0, await error);
+        await NodeScenarios.Run("tests/frontend/contracts/check-wire.mjs", ["settings", "false"], System.Text.Json.JsonSerializer.Serialize(loaded, serializer));
         var request = new RevisionedSettingsRequest { Revision = loaded.Revision, Settings = loaded.Settings };
         loaded.Settings.AutoPauseEnabled = !loaded.Settings.AutoPauseEnabled;
         var receipt = Assert.IsType<SettingsSaveReceipt>(Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.SaveRevisionedSettings(user.ToString("N"), request)).Value);
         Assert.NotEqual(loaded.Revision, receipt.Revision);
         Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(controller.SaveRevisionedSettings(user.ToString("N"), request));
         Assert.Equal(receipt.Revision, fixture.Core.Manager.ReadUserConfigurationDocument(user.ToString("N"), "settings.json").Revision);
+    }
+
+    [Fact]
+    public async Task ASaveReadsTheSettingsFileOnce()
+    {
+        using var f = new CoreFixture();
+        const string stored = "{\"DisplayLanguage\":\"de\",\"AutoPauseEnabled\":true}";
+        var revision = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(stored)));
+        var service = new SettingsDocumentService(f.Manager);
+        var path = Path.Combine(f.ConfigRoot, User, "settings.json");
+        using var held = new HeldRead(path);
+        var save = Until.OnThread(() => service.TrySave(User, new RevisionedSettingsRequest
+        {
+            Revision = revision,
+            Settings = new JellyfinEnhancedUserSettings { DisplayLanguage = "fr", AutoPauseEnabled = false },
+        }, false, out _), out _);
+        await held.Opened();
+        // A second read of the file during the save hits this instead of using the snapshot already held under the lock.
+        File.WriteAllText(path, "{second read");
+        held.Finish(stored);
+        Assert.True(await save.WaitAsync(Until.Hang));
+        using var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        Assert.Equal("fr", saved.RootElement.GetProperty("DisplayLanguage").GetString());
     }
 
 }

@@ -1,0 +1,31 @@
+{
+  "todoAtMost": 0,
+  "config": {
+    "atUse": {
+      "the server's own key for the marks of custom tags": [
+        "CustomTagRuleKey"
+      ],
+      "only the administration page reads it, as it saves": [
+        "TagOfferedPresets"
+      ],
+      "the server makes its entries again as it is saved; pages show the same tags with and without them": [
+        "TagCacheExcludeLibraries",
+        "TagCacheExcludedLibraryIds"
+      ],
+      "the server reads it for each picture and each list of items; another look is another address": [
+        "NativePosterTagsEnabled",
+        "NativePosterTagsWebClientNames"
+      ]
+    }
+  },
+  "settings": {
+    "atUse": {
+      "says how the document was written; never shown": [
+        "tagLayoutSettingsVersion"
+      ],
+      "the server reads it for each picture and each list of items; another look is another address": [
+        "useNativePosterTags"
+      ]
+    }
+  }
+}

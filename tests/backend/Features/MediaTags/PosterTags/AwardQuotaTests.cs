@@ -6,8 +6,12 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services;
 namespace JE.Tests.Features.MediaTags;
 
 [Collection("Plugin singleton")]
-public class AwardQuotaTests
+public sealed class AwardQuotaTests : IDisposable
 {
+    // The quarter of a second towards MDBList's next batch.
+    private readonly PassedDelays _pacing = new(250);
+    public void Dispose() => _pacing.Dispose();
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -32,20 +36,20 @@ public class AwardQuotaTests
         });
         using var mdblist = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
         using var wiki = new WikidataAwardsService(transport, f.Core.Paths.Object, f.Core.Logger);
-        var awards = new AwardTagsService(transport, f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
+        var awards = new AwardTagsService(f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
         Task Chart() => awards.RefreshAsync([("movie", "42")], config, null, default);
         Task Batch() => mdblist.WarmTagRatingsAsync([("movie", "43")], default, 100);
         var first = chartFirst ? Chart() : Batch();
         Task second;
         try
         {
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await entered.Task.WaitAsync(Until.Hang);
             second = chartFirst ? Batch() : Chart();
             Assert.False(second.IsCompleted);
             Assert.Equal(1, Volatile.Read(ref requests));
         }
         finally { release.TrySetResult(); }
-        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.WhenAll(first, second).WaitAsync(Until.Hang);
         Assert.Equal(1, requests);
         Assert.Equal(100, mdblist.RemainingQuota());
         Assert.Equal(chartFirst, mdblist.NeedsFetch("movie", "43"));
@@ -73,7 +77,7 @@ public class AwardQuotaTests
         });
         using var mdblist = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
         using var wiki = new WikidataAwardsService(transport, f.Core.Paths.Object, f.Core.Logger);
-        var awards = new AwardTagsService(transport, f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
+        var awards = new AwardTagsService(f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
         await awards.RefreshAsync([("movie", "42")], config, null, default);
         Assert.Equal(0, requests);
         Assert.Null(mdblist.GetCachedEntry("movie", "42"));
@@ -108,7 +112,7 @@ public class AwardQuotaTests
         });
         using var mdblist = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
         using var wiki = new WikidataAwardsService(transport, f.Core.Paths.Object, f.Core.Logger);
-        var service = new AwardTagsService(transport, f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
+        var service = new AwardTagsService(f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
         var cached = new MdblistCacheEntry { Found = found, Confirmed = true,
             FetchedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             Ratings = found ? [new() { Source = "tomatoes", Certified = true }] : [] };
@@ -122,7 +126,7 @@ public class AwardQuotaTests
         var disk = JsonSerializer.Deserialize<AwardTagsService.Disk>(File.ReadAllText(path))!;
         Assert.Single(disk.Titles).Value.NextRefresh = 0;
         File.WriteAllText(path, JsonSerializer.Serialize(disk));
-        service = new AwardTagsService(transport, f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
+        service = new AwardTagsService(f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
         await service.RefreshAsync([("movie", "42")], config, null, default);
         Assert.Equal(found, service.GetCached("movie", "42", config)!.CertifiedFresh);
         Assert.Same(cached, mdblist.GetCachedEntry("movie", "42"));
@@ -140,7 +144,7 @@ public class AwardQuotaTests
         mdblist.MergeMediaBatchIntoCache("movie", ["42"], new Dictionary<string, MdblistCacheEntry> {
             ["42"] = new() { Found = true, Confirmed = true, FetchedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 Ratings = [new() { Source = "tomatoes", Certified = !found }] } });
-        service = new AwardTagsService(transport, f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
+        service = new AwardTagsService(f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
         await service.RefreshAsync([("movie", "42")], config, null, default);
         Assert.Equal(ageHours > 24 ? !found : found, service.GetCached("movie", "42", config)!.CertifiedFresh);
     }
@@ -176,19 +180,19 @@ public class AwardQuotaTests
         using var mdblist = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
         await mdblist.GetAccountStatusAsync(default);
         Task<MdblistAccountStatus?>? status = statusStartedBeforeChart ? mdblist.GetAccountStatusAsync(default, forceRefresh: true) : null;
-        if (status != null) await userEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (status != null) await userEntered.Task.WaitAsync(Until.Hang);
         var chart = mdblist.GetAwardListWithinReserveAsync("123", 100, default);
         try
         {
-            await chartEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await chartEntered.Task.WaitAsync(Until.Hang);
             status ??= mdblist.GetAccountStatusAsync(default, forceRefresh: true);
-            await userEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await userEntered.Task.WaitAsync(Until.Hang);
             releaseUser.TrySetResult();
             Assert.False(status.IsCompleted);
         }
         finally { releaseUser.TrySetResult(); releaseChart.TrySetResult(); }
-        Assert.NotNull(await chart.WaitAsync(TimeSpan.FromSeconds(5)));
-        Assert.Equal(100, (await status.WaitAsync(TimeSpan.FromSeconds(5)))!.RateLimitRemaining);
+        Assert.NotNull(await chart.WaitAsync(Until.Hang));
+        Assert.Equal(100, (await status.WaitAsync(Until.Hang))!.RateLimitRemaining);
         Assert.Equal(100, mdblist.RemainingQuota());
         Assert.Null(await mdblist.GetAwardListWithinReserveAsync("456", 100, default));
         var batch = await mdblist.GetMediaBatchWithinReserveAsync("movie", ["43"], 100, default);
@@ -205,7 +209,7 @@ public class AwardQuotaTests
         using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("{}")));
         using var mdblist = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
         using var wiki = new WikidataAwardsService(transport, f.Core.Paths.Object, f.Core.Logger);
-        var awards = new AwardTagsService(transport, f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
+        var awards = new AwardTagsService(f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
         // Just turned on: nothing fetched, so the background first refresh has work to do.
         Assert.False(awards.HasFacts(config));
         await awards.RefreshAsync([("movie", "278")], config, null, default);

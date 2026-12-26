@@ -6,12 +6,18 @@ using MediaBrowser.Controller.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Text;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 {
     public partial class JeSeerrController
     {
+        /// <summary>Seerr movie details read at once for the collections of one row of search results.</summary>
+        private const int CollectionDetailsAtOnce = 10;
+
         [HttpGet("jellyseerr/tv/{tmdbId}")]
         [Authorize]
         public Task<IActionResult> GetTvShow(int tmdbId)
@@ -72,13 +78,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 return Forbid();
             }
 
+            LoadGuardsBeforeParallelReads(callerId);
             var results = new ConcurrentDictionary<int, Features.Seerr.Services.MovieCollectionsBatch.Collection?>();
 
             // Resolve the caller's Seerr user once, so the per-movie proxy calls
             // below read it from the cache instead of all looking it up cold at
             // the same time. Without one (unlinked, blocked, Seerr unreachable)
             // every per-movie call fails, so every id stays unknown.
-            if (await _seerrUserLookup.GetJellyseerrUser(callerId) == null)
+            if ((await _seerrUserLookup.FindJellyseerrUser(callerId, config)).User == null)
             {
                 return Content(Features.Seerr.Services.MovieCollectionsBatch.Serialize(requested, results), "application/json");
             }
@@ -87,9 +94,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             // The client's TmdbEnabled flag (GetPublicConfig) gated the TMDB fallback.
             var tmdbEnabled = !string.IsNullOrWhiteSpace(tmdbKey);
             var aborted = HttpContext.RequestAborted;
-            // As many Seerr detail calls at once as the client used to make; a cold
-            // detail makes Seerr call TMDB, which answers bursts with 5xx.
-            using var slots = new SemaphoreSlim(4);
+            // As many Seerr detail calls at once as a page of Seerr's own request list
+            // makes: the labels come together, so each round is one more wait for all of
+            // them. (A cold detail makes Seerr call TMDB; a 5xx of a burst is asked again.)
+            using var slots = new SemaphoreSlim(CollectionDetailsAtOnce);
             var failures = 0;
             string? lastError = null;
 
@@ -115,7 +123,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     }
 
                     // The passthrough's gate for "movie/{id}" (TmdbAccess.GateTitle).
-                    if (await _parentalFilter.IsBlockedAsync("movie", tmdbId, callerId, aborted).ConfigureAwait(false))
+                    if (await _parentalFilter.IsBlockedAsync("movie", tmdbId, callerId, aborted, _requestUsers.Get).ConfigureAwait(false))
                     {
                         return;
                     }
@@ -275,22 +283,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     return StatusCode(502, new { error = true, code = "tmdb_error", message = "TMDB did not answer the series-by-studio lookup." });
                 }
 
-                // One indexed provider-id lookup per row, scoped to what this user
+                // One indexed provider-id lookup for all rows, scoped to what this user
                 // may see, so in-library series link into Jellyfin and honour the
                 // exclude-library-items setting like the Seerr-fed cards do. Those
                 // rows (usually few) take Seerr's own mediaInfo, the same detail
                 // call the More Info modal makes, so a partly available series
                 // keeps "Request missing" instead of reading as fully available.
-                var jUser = _userManager.GetUserById(userId.Value);
+                // Read through the request's lookups: those detail calls and the
+                // parental filter below check the same caller.
+                var jUser = _requestUsers.Get(userId.Value);
                 var mediaInfo = new Dictionary<int, string>();
                 if (jUser != null)
                 {
-                    var inLibrary = new List<(int TmdbId, Guid ItemId)>();
-                    foreach (var tmdbId in Features.Seerr.Services.TmdbCompanyTvDiscover.ReadRowIds(response.Content))
-                    {
-                        var item = _libraryItemLookup.FindLibraryItemByTmdb(jUser, "tv", tmdbId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                        if (item != null) inLibrary.Add((tmdbId, item.Id));
-                    }
+                    var inLibrary = await FindSeriesInLibraryAsync(jUser, Features.Seerr.Services.TmdbCompanyTvDiscover.ReadRowIds(response.Content), HttpContext.RequestAborted);
+                    LoadGuardsBeforeParallelReads(userId.Value.ToString());
                     var seerrInfo = await Task.WhenAll(inLibrary.Select(row => GetSeerrTvMediaInfoAsync(row.TmdbId)));
                     for (var i = 0; i < inLibrary.Count; i++)
                     {
@@ -310,6 +316,31 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 _logger.Error($"Failed to fetch series for company {studioId} from TMDB. Error: {ex.Message}");
                 return StatusCode(502, new { error = true, code = "tmdb_error", message = "Failed to connect to TMDB." });
             }
+        }
+
+        /// <summary>
+        /// The series among <paramref name="tmdbIds"/> of which the user may see a copy, each with that copy's id:
+        /// one read of the library for all of them, then Jellyfin's own access check for the few that are there.
+        /// </summary>
+        private async Task<List<(int TmdbId, Guid ItemId)>> FindSeriesInLibraryAsync(Jellyfin.Database.Implementations.Entities.User user, List<int> tmdbIds, CancellationToken ct)
+        {
+            var found = new List<(int TmdbId, Guid ItemId)>();
+            try
+            {
+                var keys = tmdbIds.Distinct().ToDictionary(id => (Provider: "Tmdb", Value: id.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                var copies = await Shared.Library.NumberedTitles.Of(_libraryManager).FindAsync(_dbContextFactory, keys.Keys, ct);
+                var open = Shared.Library.VisibleItems.Openable(_libraryManager, user, copies.Values.SelectMany(c => c).Where(c => c.Kind == Jellyfin.Data.Enums.BaseItemKind.Series).Select(c => c.ItemId));
+                foreach (var (key, tmdbId) in keys)
+                {
+                    var copy = copies.GetValueOrDefault(key)?.FirstOrDefault(c => open.Contains(c.ItemId));
+                    if (copy is { ItemId: var itemId } && itemId != Guid.Empty) found.Add((tmdbId, itemId));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.Warning($"The library could not be read for the series of a studio: {ex.GetType().Name}: {ex.Message}");
+            }
+            return found;
         }
 
         /// <summary>
@@ -369,10 +400,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         /// </summary>
         private BaseItem? GetItemForCaller(Guid id)
         {
-            var item = _libraryManager.GetItemById(id);
+            var item = _libraryManager.FindItem(id);
             if (item == null || item is Studio or Genre or Person || IsAdminUser()) return item;
             var userId = UserHelper.GetCurrentUserId(User);
-            var user = userId.HasValue ? _userManager.GetUserById(userId.Value) : null;
+            var user = userId.HasValue ? _requestUsers.Get(userId.Value) : null;
             return user == null ? null : _libraryManager.GetItemById<BaseItem>(id, user);
         }
 
@@ -517,7 +548,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 var people = _libraryManager.GetItemList(new InternalItemsQuery
                 {
                     ItemIds = personIds.ToArray(),
-                    IncludeItemTypes = new[] { BaseItemKind.Person }
+                    IncludeItemTypes = new[] { BaseItemKind.Person },
+                    DtoOptions = LibraryReads.WithProviderIds,
                 })
                     .OfType<MediaBrowser.Controller.Entities.Person>()
                     .GroupBy(p => p.Id)
@@ -584,7 +616,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 
             try
             {
-                var user = _userManager.GetUserById(userId.Value);
+                var user = _requestUsers.Get(userId.Value);
                 if (user == null)
                 {
                     return null;
@@ -622,8 +654,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             var endDate = person.EndDate;
             var birthPlace = person.ProductionLocations?.FirstOrDefault() ?? null;
 
-            // Try to enrich with TMDB data if available
-            if (!string.IsNullOrEmpty(tmdbId) && int.TryParse(tmdbId, out var tmdbPersonId))
+            // Try to enrich with TMDB data if available. Without a TMDB key there is none to ask for, which
+            // is a setting and no fault: Jellyfin's own data answers.
+            if (!string.IsNullOrEmpty(JellyfinEnhanced.Instance?.Configuration?.TMDB_API_KEY)
+                && !string.IsNullOrEmpty(tmdbId) && int.TryParse(tmdbId, out var tmdbPersonId))
             {
                 using var tmdbTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 tmdbTimeout.CancelAfter(PersonTmdbTimeout);
@@ -654,14 +688,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                             // _logger.Debug($"Using TMDB birthplace: {birthPlace}");
                         }
                     }
-                    else
-                    {
-                        _logger.Warning($"No TMDB data returned for person {person.Id} (TMDB ID: {tmdbPersonId})");
-                    }
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && tmdbTimeout.IsCancellationRequested)
                 {
-                    _logger.Warning($"TMDB lookup for person {person.Id} (TMDB ID: {tmdbPersonId}) exceeded {PersonTmdbTimeout.TotalSeconds:0}s; using Jellyfin data only");
+                    if (OutageLog.IsNews("TMDB people", "slow"))
+                        _logger.Warning($"TMDB lookup for person {person.Id} (TMDB ID: {tmdbPersonId}) exceeded {PersonTmdbTimeout.TotalSeconds:0}s; using Jellyfin data only");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
@@ -716,7 +747,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             };
         }
 
-        private async Task<TmdbPersonData?> GetTmdbPersonData(int tmdbPersonId, CancellationToken cancellationToken = default)
+        private async Task<Shared.Tmdb.TmdbPersonData?> GetTmdbPersonData(int tmdbPersonId, CancellationToken cancellationToken = default)
         {
             try
             {
@@ -733,51 +764,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 
                 if (!response.IsSuccess)
                 {
-                    _logger.Warning($"TMDB API request failed with status {(System.Net.HttpStatusCode)response.StatusCode}");
+                    // A page asks for each person it shows.
+                    var status = (System.Net.HttpStatusCode)response.StatusCode;
+                    if (OutageLog.IsNews("TMDB people", status.ToString()))
+                        _logger.Warning($"TMDB answered {(int)status} {status} for person {tmdbPersonId}; Jellyfin's own dates and places are shown for people TMDB does not answer for.");
                     return null;
                 }
 
-                var content = response.Content;
-                var jsonElement = JsonSerializer.Deserialize<JsonElement>(content);
-
-                DateTime? birthDate = null;
-                DateTime? deathDate = null;
-                string? birthPlace = null;
-
-                // Parse birth date
-                if (jsonElement.TryGetProperty("birthday", out var birthdayProp) &&
-                    birthdayProp.ValueKind != JsonValueKind.Null &&
-                    IsoDates.TryParseIso(birthdayProp.GetString()) is DateTime birth)
-                {
-                    birthDate = birth;
-                }
-
-                // Parse death date
-                if (jsonElement.TryGetProperty("deathday", out var deathdayProp) &&
-                    deathdayProp.ValueKind != JsonValueKind.Null &&
-                    deathdayProp.GetString() is string deathStr &&
-                    IsoDates.TryParseIso(deathStr) is DateTime death)
-                {
-                    deathDate = death;
-                }
-
-                // Parse birth place
-                if (jsonElement.TryGetProperty("place_of_birth", out var placeProp) &&
-                    placeProp.ValueKind != JsonValueKind.Null)
-                {
-                    birthPlace = placeProp.GetString();
-                    if (!string.IsNullOrEmpty(birthPlace))
-                    {
-                        // _logger.Debug($"Parsed place_of_birth: {birthPlace}");
-                    }
-                }
-
-                return new TmdbPersonData
-                {
-                    BirthDate = birthDate,
-                    DeathDate = deathDate,
-                    BirthPlace = birthPlace
-                };
+                return Shared.Tmdb.TmdbPersonData.Of(response);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -786,7 +780,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Failed to get TMDB person data for ID {tmdbPersonId}: {ex.Message}");
+                if (OutageLog.IsNews("TMDB people", ex.Message)) _logger.Warning($"Failed to get TMDB person data for ID {tmdbPersonId}: {ex.Message}");
                 return null;
             }
         }

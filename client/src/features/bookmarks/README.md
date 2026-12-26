@@ -10,14 +10,15 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 
 | source | output | load position |
 |---|---|---|
-| `bookmarks.ts` | `js/enhanced/bookmarks/bookmarks.js` | 81 |
-| `library-init.ts` | `js/enhanced/bookmarks/bookmarks-library-init.js` | 88 |
-| `library-items.ts` | `js/enhanced/bookmarks/bookmarks-library-items.js` | 85 |
-| `library-modals.ts` | `js/enhanced/bookmarks/bookmarks-library-modals.js` | 86 |
-| `library-page.ts` | `js/enhanced/bookmarks/bookmarks-library-page.js` | 83 |
-| `library-render.ts` | `js/enhanced/bookmarks/bookmarks-library-render.js` | 84 |
-| `library-replacements.ts` | `js/enhanced/bookmarks/bookmarks-library-replacements.js` | 87 |
-| `library-styles.ts` | `js/enhanced/bookmarks/bookmarks-library-styles.js` | 82 |
+| `bookmarks.ts` | `js/enhanced/bookmarks/bookmarks.js` | 82 |
+| `library-entry.ts` | `js/enhanced/bookmarks/bookmarks-library-entry.js` | 84 |
+| `library-init.ts` | `js/enhanced/bookmarks/bookmarks-library-init.js` | 90 |
+| `library-items.ts` | `js/enhanced/bookmarks/bookmarks-library-items.js` | 87 |
+| `library-modals.ts` | `js/enhanced/bookmarks/bookmarks-library-modals.js` | 88 |
+| `library-page.ts` | `js/enhanced/bookmarks/bookmarks-library-page.js` | 85 |
+| `library-render.ts` | `js/enhanced/bookmarks/bookmarks-library-render.js` | 86 |
+| `library-replacements.ts` | `js/enhanced/bookmarks/bookmarks-library-replacements.js` | 89 |
+| `library-styles.ts` | `js/enhanced/bookmarks/bookmarks-library-styles.js` | 83 |
 
 ## Public API and global slots
 
@@ -25,6 +26,18 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 
 - Facades this feature publishes on `window.JellyfinEnhanced`: `bookmarks`.
 - `JE.internals` slots it owns (`tests/frontend/architecture/internals-owners.json`): `bookmarkLifetimes`, `bookmarksLibrary`.
+
+## A change shows before the server has it
+
+`changes.ts` holds what the server has and, on top of it, the changes on their way. A press changes the records at once and says so with `je-bookmarks-updated`; the library, the player's window and the marks on its bar follow in the same task. The saves go out one after the other. One that fails is taken out again and said in one sentence, and what was typed comes back (`library-items.ts`, `library-modals.ts`, `player-dialog.ts`). What the previous user pressed and was not sent yet never is.
+
+When another device saved first, the document is read again and put in place, and the change is worked out anew on it: what it needs may be gone, and then nothing is sent.
+
+Only what cannot be known here waits: which items are gone (`cleanupOrphaned`) and the file to move bookmarks to.
+
+## What the browser keeps
+
+`library-render.ts` draws the page once and changes it in place. `library-items.ts` keeps what Jellyfin said about a bookmarked item (2,000 items, up to 30 minutes, for the signed-in user), draws only the cards near the screen and reads only their items, fifty in one request (`item-answers.ts`). A list leaves out more than what is gone, so an item counts as gone only when its own address says so. Until an episode's item has been read its card shows the season and episode number, not the stored name: that may be one the user is guarded from.
 
 ## Settings / admin UI
 

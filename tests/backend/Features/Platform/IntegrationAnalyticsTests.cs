@@ -3,6 +3,7 @@ using System.Text.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using MediaBrowser.Controller;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Models;
@@ -213,5 +214,532 @@ public class IntegrationAnalyticsTests
 
         controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(Guid.NewGuid(), admin: false);
         Assert.IsType<ForbidResult>(controller.GetUsageReportedFields());
+    }
+
+    // The plugin with a running analytics service, turned on and registered; `answer` is the backend's status.
+    private sealed class OptOut : IDisposable
+    {
+        public ApiPluginFixture Plugin { get; } = new();
+        public VirtualClock Clock { get; } = new(DateTimeOffset.UtcNow);
+        public System.Collections.Concurrent.ConcurrentQueue<string> Calls { get; } = new();
+        public Func<int> Answer { get; set; } = () => 500;
+        /// <summary>What a request goes through before its first byte can leave; the switch or its time limit ends it.</summary>
+        public Func<string, CancellationToken, Task> Connect { get; set; } = (_, _) => Task.CompletedTask;
+        public Func<string, CancellationToken, Task<HttpResponseMessage>> Reply { get; set; }
+        /// <summary>Instead of <see cref="Connect"/> and <see cref="Reply"/>.</summary>
+        public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? Network { get; set; }
+        /// <summary>The last text sent to each address.</summary>
+        public System.Collections.Concurrent.ConcurrentDictionary<string, string> Sent { get; } = new();
+        public AnalyticsReportingService Service { get; private set; }
+        private readonly UsageEventCounterService _counters;
+        private readonly IntegrationTransport _transport;
+
+        public OptOut()
+        {
+            _counters = new(Plugin.Core.Paths.Object, Plugin.Core.Logger);
+            Reply = (_, _) => Task.FromResult(IntegrationTransport.Response("{}", Answer()));
+            _transport = new(async (request, ct) =>
+            {
+                if (Network != null) return await Network(request, ct);
+                var call = request.RequestUri!.Segments[^1];
+                await Connect(call, ct);
+                Sent[call] = await request.Content!.ReadAsStringAsync(ct);
+                Calls.Enqueue(call);
+                return await Reply(call, ct);
+            });
+            Plugin.Plugin.Configuration.AnalyticsEnabled = true;
+            Plugin.Plugin.Configuration.AnalyticsInstallId = "server-id";
+            Plugin.Plugin.Configuration.AnalyticsInstallSecret = "server-secret";
+            Service = Start();
+        }
+
+        /// <summary>A server start: a new service on the same files.</summary>
+        public AnalyticsReportingService Start()
+        {
+            Assert.True(Marker.Wait(Until.Hang), "the marker of the unsent opt-out is not kept");
+            var host = new Mock<IServerApplicationHost>();
+            host.SetupGet(h => h.ApplicationVersionString).Returns("12.0.0-test");
+            var service = new AnalyticsReportingService(_transport, Plugin.Core.Paths.Object, host.Object, _counters, Plugin.Core.Manager, Plugin.Core.Logger) { Clock = Clock };
+            typeof(Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced).GetField("_analyticsReportingService", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(Plugin.Plugin, service);
+            return Service = service;
+        }
+
+        /// <summary>Saves as the configuration page does; back when the page has its answer.</summary>
+        public void Save(Action<PluginConfiguration> change)
+        {
+            var saved = JsonSerializer.Deserialize<PluginConfiguration>(JsonSerializer.Serialize(Plugin.Plugin.Configuration))!;
+            change(saved);
+            Plugin.Plugin.UpdateConfiguration(saved);
+        }
+
+        /// <summary>What the saves so far have queued.</summary>
+        public Task Queued => (Task)typeof(Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced).GetField("_analyticsTransitionChain", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Plugin.Plugin)!;
+
+        /// <summary>The marker file of an unsent opt-out, as the service has left it when this ends.</summary>
+        public Task Marker => Service == null ? Task.CompletedTask : (Task)typeof(AnalyticsReportingService).GetField("_marker", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Service)!;
+
+        public string MarkerPath => Path.Join(Plugin.Core.ConfigRoot, "analytics-optout-pending");
+
+        /// <summary>A save that Jellyfin cannot write.</summary>
+        public void SaveUnwritten(bool enabled)
+        {
+            var folder = Path.Join(Plugin.Core.Root, "config");
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            File.WriteAllText(folder, "a file where the folder belongs");
+            Assert.ThrowsAny<IOException>(() => Save(c => c.AnalyticsEnabled = enabled));
+            File.Delete(folder);
+        }
+
+        /// <summary>Happens once, when Jellyfin has new settings in memory and writes them.</summary>
+        public void WhileWritten(Action happens)
+        {
+            Action? once = happens;
+            var xml = (MediaBrowser.Model.Serialization.IXmlSerializer)typeof(MediaBrowser.Common.Plugins.BasePlugin<PluginConfiguration>).GetProperty("XmlSerializer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Plugin.Plugin)!;
+            Mock.Get(xml).Setup(x => x.SerializeToFile(It.IsAny<object>(), It.IsAny<string>())).Callback(() => Interlocked.Exchange(ref once, null)?.Invoke());
+        }
+
+        /// <summary>The scheduled task, to its end.</summary>
+        public void RunDaily() => Assert.True(Service.ReportIfDueAsync(default).Wait(Until.Hang), "the daily run does not end");
+
+        /// <summary>Holds the counters' file as a save does that has begun and does not end; back once it is held.</summary>
+        public async Task<IDisposable> HoldCounters()
+        {
+            var saveLock = typeof(UsageEventCounterService).GetField("_saveLock", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_counters)!;
+            var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var end = new ManualResetEventSlim();
+            _ = Until.OnThread(() => { lock (saveLock) { held.SetResult(); end.Wait(); return true; } }, out _);
+            await held.Task.WaitAsync(Until.Hang);
+            return new Ending(end.Set);
+        }
+
+        private sealed class Ending(Action end) : IDisposable { public void Dispose() => end(); }
+
+        /// <summary>Saves the switch and waits until the queued call is through.</summary>
+        public Task Save(bool enabled)
+        {
+            Save(c => c.AnalyticsEnabled = enabled);
+            return Queued.WaitAsync(Until.Hang);
+        }
+
+        /// <summary>A report that has begun to read somebody's bookmarks; the file does not answer yet.</summary>
+        public async Task<(HeldRead File, Task Report)> ReportHeldAtAFile()
+        {
+            var file = new HeldRead(Path.Join(Plugin.Core.ConfigRoot, Guid.NewGuid().ToString("N"), "bookmark.json"));
+            var report = Task.Run(() => Service.ReportIfDueAsync(default));
+            await file.Opened();
+            return (file, report);
+        }
+
+        /// <summary>The connection for one call comes when the test says so.</summary>
+        public (Task Asked, TaskCompletionSource Connected) HoldConnectionOf(string held)
+        {
+            TaskCompletionSource asked = new(TaskCreationOptions.RunContinuationsAsynchronously), connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Connect = (call, ct) =>
+            {
+                if (call != held) return Task.CompletedTask;
+                asked.TrySetResult();
+                return connected.Task.WaitAsync(ct);
+            };
+            return (asked.Task, connected);
+        }
+
+        /// <summary>The answer to one call waits until the test gives it; the call is noted when it arrives and when it is answered.</summary>
+        public (Task Asked, TaskCompletionSource<HttpResponseMessage> Answer) HoldAnswerTo(string held)
+        {
+            var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var answer = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var others = Reply;
+            Reply = async (call, ct) =>
+            {
+                if (call != held) return await others(call, ct);
+                asked.SetResult();
+                var response = await answer.Task.WaitAsync(ct);
+                Calls.Enqueue(call + " answered");
+                return response;
+            };
+            return (asked.Task, answer);
+        }
+
+        public void Dispose() { _transport.Dispose(); _counters.Dispose(); Plugin.Dispose(); }
+    }
+
+    /// <summary>A connection for .NET's own handler: keeps what is written to it and answers with an empty object.</summary>
+    private sealed class Wire : MemoryStream
+    {
+        private readonly TaskCompletionSource _asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private byte[] _reply = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"u8.ToArray();
+
+        public string Written => System.Text.Encoding.UTF8.GetString(ToArray());
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Write(buffer.Span);
+            _asked.TrySetResult();
+            return default;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await _asked.Task.WaitAsync(cancellationToken);
+            var reply = Interlocked.Exchange(ref _reply, []);
+            reply.CopyTo(buffer);
+            return reply.Length;
+        }
+    }
+
+    private static void ShareNothing(PluginConfiguration c) => c.AnalyticsShareFeatureFlags = c.AnalyticsShareUsageCounts = c.AnalyticsShareDataSizes = false;
+
+    private static void AssertNothingShared(string report)
+    {
+        using var sent = JsonDocument.Parse(report);
+        foreach (var part in new[] { "p_config", "p_settings", "p_events", "p_data_file_sizes" })
+            Assert.Equal(JsonValueKind.Null, sent.RootElement.GetProperty(part).ValueKind);
+    }
+
+    [Fact]
+    public async Task AnOptOutThatFailedIsSentAgainAtTheNextStartUntilItArrives()
+    {
+        using var lab = new OptOut();
+        await lab.Save(false);
+        Assert.Equal(["set_opted_out"], lab.Calls);
+        await lab.Start().ReportIfDueAsync(default);
+        Assert.Equal(["set_opted_out", "set_opted_out"], lab.Calls);
+        lab.Answer = () => 200;
+        await lab.Start().ReportIfDueAsync(default);
+        Assert.Equal(3, lab.Calls.Count);
+        await lab.Start().ReportIfDueAsync(default);
+        Assert.Equal(["set_opted_out", "set_opted_out", "set_opted_out"], lab.Calls);
+    }
+
+    [Fact]
+    public async Task AnOptOutThatFailedIsSentAgainWhileTheServerRuns()
+    {
+        using var lab = new OptOut();
+        await lab.Save(false);
+        await lab.Clock.Waiting();
+        lab.Clock.Advance(TimeSpan.FromHours(1));
+        await Until.True(() => lab.Calls.Count == 2 && lab.Clock.Due.Length == 1, "the second attempt");
+        // It waits longer each time, up to a day.
+        lab.Answer = () => 200;
+        lab.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(2, lab.Calls.Count);
+        lab.Clock.Advance(TimeSpan.FromHours(1));
+        await Until.True(() => lab.Calls.Count == 3, "the third attempt");
+        await lab.Start().ReportIfDueAsync(default);
+        Assert.Equal(3, lab.Calls.Count);
+        Assert.Empty(lab.Clock.Due);
+    }
+
+    [Fact]
+    public async Task AnOptOutThatIsRefusedForAWhileStillArrives()
+    {
+        using var lab = new OptOut { Answer = () => 403 };
+        await lab.Save(false);
+        for (var attempt = 2; attempt <= 10; attempt++)
+        {
+            await lab.Clock.Waiting();
+            lab.Clock.Advance(TimeSpan.FromDays(1));
+            await Until.True(() => lab.Calls.Count == attempt && lab.Clock.Due.Length == 1, "the next attempt");
+        }
+
+        lab.Answer = () => 200;
+        await lab.Start().ReportIfDueAsync(default);
+        Assert.Equal(11, lab.Calls.Count);
+        await lab.Start().ReportIfDueAsync(default);
+        Assert.Equal(11, lab.Calls.Count);
+    }
+
+    [Fact]
+    public async Task TurningAnalyticsOnAgainEndsAnUnsentOptOut()
+    {
+        using var lab = new OptOut();
+        await lab.Save(false);
+        lab.Answer = () => 200;
+        await lab.Save(true);
+        Assert.Equal(["set_opted_out", "report_stats"], lab.Calls);
+        lab.Clock.Advance(TimeSpan.FromDays(1));
+        await lab.Start().ReportIfDueAsync(default);
+        Assert.Equal(["set_opted_out", "report_stats"], lab.Calls);
+    }
+
+    [Fact]
+    public async Task SwitchingOffEndsAReportThatWaitsForAFile()
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        var (file, report) = await lab.ReportHeldAtAFile();
+        using var _ = file;
+        await lab.Save(false);
+        Assert.Equal(["set_opted_out"], lab.Calls);
+        file.Finish("{}");
+        await report.WaitAsync(Until.Hang);
+        Assert.Equal(["set_opted_out"], lab.Calls);
+    }
+
+    [Fact]
+    public async Task AReportFromBeforeTheSwitchOffDoesNotGoOutWhenItIsOnAgain()
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        var (file, report) = await lab.ReportHeldAtAFile();
+        using var _ = file;
+        await lab.Save(false);
+        var on = lab.Save(true);
+        file.Finish("{}");
+        await Task.WhenAll(report, on).WaitAsync(Until.Hang);
+        Assert.Equal(["set_opted_out", "report_stats"], lab.Calls);
+    }
+
+    [Theory]
+    [InlineData("report_stats")]
+    [InlineData("register_install")]
+    public async Task NothingLeavesAfterTheSwitchOffWhenTheConnectionComesLate(string call)
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        if (call == "register_install") lab.Plugin.Plugin.Configuration.AnalyticsInstallId = lab.Plugin.Plugin.Configuration.AnalyticsInstallSecret = string.Empty;
+        var (asked, connected) = lab.HoldConnectionOf(call);
+        var report = Task.Run(() => lab.Service.ReportIfDueAsync(default));
+        await asked.WaitAsync(Until.Hang);
+        lab.Save(c => c.AnalyticsEnabled = false);
+        connected.SetResult();
+        await Task.WhenAll(report, lab.Queued).WaitAsync(Until.Hang);
+        // An installation the backend never heard of has nothing to opt out.
+        Assert.Equal(call == "register_install" ? [] : ["set_opted_out"], lab.Calls);
+    }
+
+    // Its request had left before the switch-off. Without the answer nobody could name that installation any more.
+    [Fact]
+    public async Task ARegistrationUnderWayIsFinishedAndThenOptedOutWithoutAReport()
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        lab.Plugin.Plugin.Configuration.AnalyticsInstallId = lab.Plugin.Plugin.Configuration.AnalyticsInstallSecret = string.Empty;
+        var (asked, answer) = lab.HoldAnswerTo("register_install");
+        var report = Task.Run(() => lab.Service.ReportIfDueAsync(default));
+        await asked.WaitAsync(Until.Hang);
+        lab.Save(c => c.AnalyticsEnabled = false);
+        answer.SetResult(IntegrationTransport.Response("[{\"install_id\":\"new-id\",\"secret\":\"new-secret\"}]"));
+        await Task.WhenAll(report, lab.Queued).WaitAsync(Until.Hang);
+        Assert.Equal(["register_install", "register_install answered", "set_opted_out"], lab.Calls);
+        Assert.Contains("new-id", lab.Sent["set_opted_out"]);
+    }
+
+    // A report clears the backend's opt-out mark, so an opt-out that overtook one would be lost.
+    [Fact]
+    public async Task AnOptOutFollowsAReportThatHadAlreadyLeft()
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        var (asked, answer) = lab.HoldAnswerTo("report_stats");
+        var report = Task.Run(() => lab.Service.ReportIfDueAsync(default));
+        await asked.WaitAsync(Until.Hang);
+        lab.Save(c => c.AnalyticsEnabled = false);
+        answer.SetResult(IntegrationTransport.Response());
+        await Task.WhenAll(report, lab.Queued).WaitAsync(Until.Hang);
+        Assert.Equal(["report_stats", "report_stats answered", "set_opted_out"], lab.Calls);
+    }
+
+    [Fact]
+    public async Task ACategoryTakenBackWhileAReportIsPutTogetherStaysOutOfIt()
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        var (file, report) = await lab.ReportHeldAtAFile();
+        using var _ = file;
+        lab.Save(ShareNothing);
+        file.Finish("{}");
+        await report.WaitAsync(Until.Hang);
+        AssertNothingShared(lab.Sent["report_stats"]);
+    }
+
+    [Fact]
+    public async Task ACategoryTakenBackBeforeTheConnectionIsThereStaysOutOfTheReport()
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        var (asked, connected) = lab.HoldConnectionOf("report_stats");
+        var report = Task.Run(() => lab.Service.ReportIfDueAsync(default));
+        await asked.WaitAsync(Until.Hang);
+        lab.Save(ShareNothing);
+        connected.SetResult();
+        await report.WaitAsync(Until.Hang);
+        Assert.Equal(["report_stats"], lab.Calls);
+        AssertNothingShared(lab.Sent["report_stats"]);
+    }
+
+    // The network of the tests above asks for the text once the connection is there. So does .NET's own.
+    [Fact]
+    public async Task NotAByteOfAReportThatIsNoLongerWantedGoesOverTheConnection()
+    {
+        using var lab = new OptOut();
+        var wires = new System.Collections.Concurrent.ConcurrentQueue<Wire>();
+        TaskCompletionSource asked = new(TaskCreationOptions.RunContinuationsAsynchronously), connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var network = new HttpMessageInvoker(new SocketsHttpHandler
+        {
+            ConnectCallback = async (_, ct) =>
+            {
+                asked.TrySetResult();
+                await connected.Task.WaitAsync(ct);
+                var wire = new Wire();
+                wires.Enqueue(wire);
+                return wire;
+            },
+        });
+        lab.Network = (request, ct) =>
+        {
+            request.RequestUri = new UriBuilder(request.RequestUri!) { Scheme = "http", Port = 80 }.Uri;
+            return network.SendAsync(request, ct);
+        };
+        var report = Task.Run(() => lab.Service.ReportIfDueAsync(default));
+        await asked.Task.WaitAsync(Until.Hang);
+        lab.Save(ShareNothing);
+        connected.SetResult();
+        await report.WaitAsync(Until.Hang);
+        var written = wires.Select(w => w.Written).ToArray();
+        Assert.Equal(2, written.Length);
+        Assert.Empty(written[0]);
+        Assert.StartsWith("POST /rest/v1/rpc/report_stats ", written[1], StringComparison.Ordinal);
+        AssertNothingShared(written[1][written[1].IndexOf('{', StringComparison.Ordinal)..]);
+    }
+
+    // The rest of a save reads files too, and one of them may not answer.
+    [Fact]
+    public async Task TheSwitchOffComesBeforeTheRestOfTheSave()
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        var (file, report) = await lab.ReportHeldAtAFile();
+        using var _ = file;
+        using var pages = new HeldRead(Path.Join(lab.Plugin.Core.Root, "config", "Jellyfin.Plugin.PluginPages", "config.json"));
+        var save = Task.Run(() => lab.Save(c => c.AnalyticsEnabled = false));
+        await pages.Opened();
+        await lab.Queued.WaitAsync(Until.Hang);
+        Assert.Equal(["set_opted_out"], lab.Calls);
+        Assert.False(save.IsCompleted);
+        pages.Finish("{}");
+        file.Finish("{}");
+        await Task.WhenAll(save, report).WaitAsync(Until.Hang);
+        Assert.Equal(["set_opted_out"], lab.Calls);
+    }
+
+    // Jellyfin has the new configuration in memory before it writes it, so the next save finds reports off already.
+    [Fact]
+    public async Task ASwitchOffThatCouldNotBeWrittenIsAnOptOutToo()
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        lab.SaveUnwritten(false);
+        await lab.Save(false);
+        Assert.Equal(["set_opted_out"], lab.Calls);
+    }
+
+    // An installation that is registered while its number cannot be kept can never be opted out after a restart.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASwitchOnThatCouldNotBeWrittenIsFollowedOnceASaveWorks(bool saveOfThePage)
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        var config = lab.Plugin.Plugin.Configuration;
+        config.AnalyticsEnabled = false;
+        config.AnalyticsInstallId = config.AnalyticsInstallSecret = string.Empty;
+        var others = lab.Reply;
+        lab.Reply = (call, ct) => call == "register_install"
+            ? Task.FromResult(IntegrationTransport.Response("[{\"install_id\":\"new-id\",\"secret\":\"new-secret\"}]"))
+            : others(call, ct);
+        lab.SaveUnwritten(true);
+        await lab.Queued.WaitAsync(Until.Hang);
+        // The daily run finds reports on.
+        await lab.Service.ReportIfDueAsync(default);
+        Assert.Empty(lab.Calls);
+        // JE saves a field of its own now and then, and all settings with it.
+        if (saveOfThePage) await lab.Save(true);
+        else Assert.True(lab.Plugin.Plugin.UpdateConfiguration(live => live, fullSave: false));
+        await lab.Queued.WaitAsync(Until.Hang);
+        Assert.Equal(["register_install", "report_stats"], lab.Calls);
+        await lab.Save(true);
+        Assert.Equal(["register_install", "report_stats"], lab.Calls);
+    }
+
+    // The write can take long, and reports are on in memory by then.
+    [Fact]
+    public async Task TheDailyRunSendsNothingWhileTheSwitchOnIsBeingWritten()
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        lab.Plugin.Plugin.Configuration.AnalyticsEnabled = false;
+        string[]? meanwhile = null;
+        lab.WhileWritten(() =>
+        {
+            Assert.True(lab.Plugin.Plugin.Configuration.AnalyticsEnabled);
+            lab.RunDaily();
+            meanwhile = [.. lab.Calls];
+        });
+        await lab.Save(true);
+        Assert.Equal([], meanwhile!);
+        Assert.Equal(["report_stats"], lab.Calls);
+    }
+
+    // After a restart reports are off, as the file on disk says, and the public statistics still show the installation.
+    [Fact]
+    public async Task ASwitchOnThatCouldNotBeWrittenKeepsTheUnsentOptOut()
+    {
+        using var lab = new OptOut();
+        await lab.Save(false);
+        lab.SaveUnwritten(true);
+        await lab.Queued.WaitAsync(Until.Hang);
+        lab.Plugin.Plugin.Configuration.AnalyticsEnabled = false;
+        lab.Answer = () => 200;
+        await lab.Start().ReportIfDueAsync(default);
+        Assert.Equal(["set_opted_out", "set_opted_out"], lab.Calls);
+    }
+
+    // The folder with everybody's files is the one a report waits for, and the marker of the opt-out lies in it.
+    [Fact]
+    public async Task TheSwitchOffIsAnsweredAndSentBeforeItsMarkerIsOnDisk()
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        var (file, report) = await lab.ReportHeldAtAFile();
+        using var _ = file;
+        using var marker = new HeldRead(lab.MarkerPath);
+        var (asked, answer) = lab.HoldAnswerTo("set_opted_out");
+        try
+        {
+            await Task.Run(() => lab.Save(c => c.AnalyticsEnabled = false)).WaitAsync(Until.Hang);
+            await asked.WaitAsync(Until.Hang);
+        }
+        finally
+        {
+            marker.LetWrite();
+        }
+
+        answer.SetResult(IntegrationTransport.Response());
+        file.Finish("{}");
+        await Task.WhenAll(report, lab.Queued).WaitAsync(Until.Hang);
+        await lab.Marker.WaitAsync(Until.Hang);
+        Assert.Equal(["set_opted_out", "set_opted_out answered"], lab.Calls);
+        Assert.False(File.Exists(lab.MarkerPath));
+    }
+
+    [Fact]
+    public async Task NoReportAndNoSwitchWaitsForTheFileOfTheCounters()
+    {
+        using var lab = new OptOut { Answer = () => 200 };
+        using (await lab.HoldCounters())
+        {
+            await Task.Run(() => lab.Service.ReportIfDueAsync(default)).WaitAsync(Until.Hang);
+            await Task.Run(() => lab.Save(false)).WaitAsync(Until.Hang);
+            await Task.Run(() => lab.Save(true)).WaitAsync(Until.Hang);
+            Assert.Equal(["report_stats", "set_opted_out", "report_stats"], lab.Calls);
+        }
+
+        await Until.True(() => File.Exists(Path.Join(lab.Plugin.Core.ConfigRoot, "usage-counters.json")), "the counters of the new period");
+    }
+
+    // The settings and the lists of an account that is gone stay on disk; the report counts what the server's users have.
+    [Fact]
+    public void TotalsLeaveOutTheFilesOfDeletedUsers()
+    {
+        using var f = new ApiPluginFixture();
+        Guid here = Guid.NewGuid(), gone = Guid.NewGuid();
+        foreach (var id in new[] { here, gone })
+            f.Core.Manager.SaveUserConfiguration(id.ToString("N"), "bookmark.json", new UserBookmark { Bookmarks = new() { ["one"] = new() } });
+        var users = new Mock<MediaBrowser.Controller.Library.IUserManager>();
+        users.Setup(u => u.GetUsersIds()).Returns([here]);
+        using var counters = new UsageEventCounterService(f.Core.Paths.Object, f.Core.Logger);
+        using var transport = new IntegrationTransport((_, _) => throw new InvalidOperationException("Building a report must not make HTTP calls"));
+        var service = ActivatorUtilities.CreateInstance<AnalyticsReportingService>(new ServiceCollection().AddSingleton(users.Object).BuildServiceProvider(), transport, f.Core.Paths.Object, Mock.Of<IServerApplicationHost>(), counters, f.Core.Manager, f.Core.Logger);
+        Assert.Equal(1, service.BuildPayload(f.Plugin.Configuration, false, true, false).Events!.Single(e => e.Key == "total.bookmarks").Count);
     }
 }

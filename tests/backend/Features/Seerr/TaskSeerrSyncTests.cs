@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using System.Text.Json;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks;
 using MediaBrowser.Controller.Entities;
@@ -52,8 +53,9 @@ public class TaskSeerrSyncTests
         });
         var task = new JellyseerrUserImportTask(Users(allowed, blocked).Object, transport, f.Core.Logger);
         var progress = new ProgressLog();
-        await task.ExecuteAsync(progress, default);
-        await task.ExecuteAsync(progress, default);
+        // A run no address took is shown as failed in Scheduled Tasks.
+        for (var run = 0; run < 2; run++)
+            Assert.Equal(allFail, (await Record.ExceptionAsync(() => task.ExecuteAsync(progress, default)))?.Message.Contains("none was imported") == true);
         Assert.Equal(new[] { "first.test", "second.test", "first.test", "second.test" }, requests.Select(r => r.Host));
         foreach (var request in requests)
         {
@@ -61,7 +63,29 @@ public class TaskSeerrSyncTests
             using var body = JsonDocument.Parse(request.Body);
             Assert.Equal(allowed.Id.ToString("N"), Assert.Single(body.RootElement.GetProperty("jellyfinUserIds").EnumerateArray()).GetString());
         }
-        Assert.Equal(100, progress.Values.Last());
+        if (!allFail) Assert.Equal(100, progress.Values.Last());
+    }
+
+    [Theory]
+    [InlineData(false)][InlineData(true)]
+    public async Task AUserImportSeerrNeverAnsweredIsNotShownAsCompleted(bool gatewayAnswers)
+    {
+        using var f = new ApiPluginFixture();
+        var config = f.Plugin.Configuration;
+        config.JellyseerrEnabled = true;
+        config.JellyseerrAutoImportUsers = true;
+        config.JellyseerrUrls = "http://first.test\nhttp://second.test";
+        config.JellyseerrApiKey = "test";
+        // HttpClient reports its own 30 seconds as a cancellation; a proxy in front of Seerr gives up with a page.
+        using var transport = new IntegrationTransport((_, _) => gatewayAnswers
+            ? Task.FromResult(IntegrationTransport.Response("<html>Gateway Time-out</html>", 504, "text/html"))
+            : throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout"));
+        var progress = new ProgressLog();
+        var task = new JellyseerrUserImportTask(Users(new User("somebody", "default", "default") { Id = Guid.NewGuid() }).Object, transport, f.Core.Logger);
+        var failure = await Assert.ThrowsAsync<SeerrTaskException>(() => task.ExecuteAsync(progress, default));
+        Assert.Contains("may still be running there", failure.Message);
+        Assert.Equal(1, transport.Calls);
+        Assert.DoesNotContain(100, progress.Values);
     }
 
     [Fact]
@@ -101,15 +125,17 @@ public class TaskSeerrSyncTests
         var movie = new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "123" } };
         var otherUsersMovie = new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "456" } };
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new BaseItem[] { movie, otherUsersMovie });
+        library.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>(), It.IsAny<User?>())).Returns(new Movie()); // every user may see every item
+        library.Holds(new BaseItem[] { movie, otherUsersMovie });
         var userData = new UserItemData { Key = "movie", Likes = false };
         // Loose, so a regression that processes the other user's request would reach these
         // calls instead of throwing inside the task's per-item catch.
         var data = new Mock<IUserDataManager>();
         data.Setup(d => d.GetUserData(allowed, movie)).Returns(userData);
         data.Setup(d => d.GetUserData(allowed, otherUsersMovie)).Returns(new UserItemData { Key = "other", Likes = false });
+        data.AnswersBatches();
         var writes = 0;
-        data.Setup(d => d.SaveUserData(allowed, movie, userData, MediaBrowser.Model.Entities.UserDataSaveReason.UpdateUserRating, It.IsAny<CancellationToken>())).Callback(() => writes++);
+        data.Setup(d => d.SaveUserData(allowed, movie, It.Is<UserItemData>(saved => saved.Likes == true), MediaBrowser.Model.Entities.UserDataSaveReason.UpdateUserRating, It.IsAny<CancellationToken>())).Callback(() => writes++);
         var identities = new List<string>();
         using var cts = new CancellationTokenSource();
         using var transport = new IntegrationTransport((request, _) =>
@@ -133,7 +159,10 @@ public class TaskSeerrSyncTests
             Assert.DoesNotContain(100, progress.Values);
             return;
         }
-        await task.ExecuteAsync(progress, default);
+        // A user whose lists could not be read makes the run a failed one in Scheduled Tasks.
+        async Task Run() => Assert.Equal(upstreamFails || invalidJson,
+            (await Record.ExceptionAsync(() => task.ExecuteAsync(progress, default)))?.Message.Contains("1 user(s) could not be synced") == true);
+        await Run();
         Assert.Equal(upstreamFails || invalidJson ? 0 : 1, writes);
         if (!upstreamFails && !invalidJson)
         {
@@ -143,7 +172,7 @@ public class TaskSeerrSyncTests
             Assert.Equal("movie", processed.MediaType);
             userData.Likes = false; // User deliberately removed the item after the first sync.
         }
-        await task.ExecuteAsync(progress, default);
+        await Run();
         Assert.Equal(upstreamFails || invalidJson ? 0 : 1, writes);
         Assert.False(userData.Likes);
         Assert.NotEmpty(identities);
@@ -174,12 +203,14 @@ public class TaskSeerrSyncTests
         Movie Movie(string tmdb) => new() { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = tmdb } };
         var fresh = Movie("123"); var removed = Movie("789"); var blockedPick = Movie("456"); var requested = Movie("555");
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new BaseItem[] { fresh, removed, blockedPick, requested });
+        library.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>(), It.IsAny<User?>())).Returns(new Movie()); // every user may see every item
+        library.Holds(new BaseItem[] { fresh, removed, blockedPick, requested });
         // An earlier sync added 789 for the admin, who has since removed it.
-        f.Core.Manager.SaveProcessedWatchlistItems(admin.Id, new ProcessedWatchlistItems
+        f.Core.Manager.SaveUserConfiguration(admin.Id.ToString(), "processed-watchlist-items.json", new ProcessedWatchlistItems
         { Items = { new ProcessedWatchlistItem { TmdbId = 789, MediaType = "movie", ProcessedAt = DateTime.UtcNow, Source = "sync" } } });
         var data = new Mock<IUserDataManager>();
         data.Setup(d => d.GetUserData(It.IsAny<User>(), It.IsAny<BaseItem>())).Returns(() => new UserItemData { Key = "fixture", Likes = false });
+        data.AnswersBatches();
         var saved = new List<(Guid User, Guid Item)>();
         data.Setup(d => d.SaveUserData(It.IsAny<User>(), It.IsAny<BaseItem>(), It.IsAny<UserItemData>(), It.IsAny<MediaBrowser.Model.Entities.UserDataSaveReason>(), It.IsAny<CancellationToken>()))
             .Callback((User user, BaseItem item, UserItemData _, MediaBrowser.Model.Entities.UserDataSaveReason _, CancellationToken _) => saved.Add((user.Id, item.Id)));
@@ -220,9 +251,11 @@ public class TaskSeerrSyncTests
         // 35 titles in the library and on the Seerr watchlist, which Seerr pages 20 at a time.
         var movies = Enumerable.Range(1, 35).Select(i => new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = i.ToString() } }).ToArray();
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(movies);
+        library.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>(), It.IsAny<User?>())).Returns(new Movie()); // every user may see every item
+        library.Holds(movies);
         var data = new Mock<IUserDataManager>();
         data.Setup(d => d.GetUserData(It.IsAny<User>(), It.IsAny<BaseItem>())).Returns(() => new UserItemData { Key = "fixture", Likes = false });
+        data.AnswersBatches();
         var saved = new List<Guid>();
         data.Setup(d => d.SaveUserData(It.IsAny<User>(), It.IsAny<BaseItem>(), It.IsAny<UserItemData>(), It.IsAny<MediaBrowser.Model.Entities.UserDataSaveReason>(), It.IsAny<CancellationToken>()))
             .Callback((User _, BaseItem item, UserItemData _, MediaBrowser.Model.Entities.UserDataSaveReason _, CancellationToken _) => saved.Add(item.Id));
@@ -287,9 +320,11 @@ public class TaskSeerrSyncTests
         var admin = new User("admin", "default", "default") { Id = Guid.NewGuid() };
         var movie = new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "123" } };
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new BaseItem[] { movie });
+        library.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>(), It.IsAny<User?>())).Returns(new Movie()); // every user may see every item
+        library.Holds(new BaseItem[] { movie });
         var data = new Mock<IUserDataManager>();
         data.Setup(d => d.GetUserData(It.IsAny<User>(), It.IsAny<BaseItem>())).Returns(() => new UserItemData { Key = "fixture", Likes = false });
+        data.AnswersBatches();
         var saved = 0;
         data.Setup(d => d.SaveUserData(It.IsAny<User>(), It.IsAny<BaseItem>(), It.IsAny<UserItemData>(), It.IsAny<MediaBrowser.Model.Entities.UserDataSaveReason>(), It.IsAny<CancellationToken>()))
             .Callback(() => saved++);
@@ -343,12 +378,14 @@ public class TaskSeerrSyncTests
         const int perPass = 60;
         var movies = Enumerable.Range(1, perPass * 2).Select(i => new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = i.ToString() } }).ToArray();
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(movies);
+        library.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>(), It.IsAny<User?>())).Returns(new Movie()); // every user may see every item
+        library.Holds(movies);
         // Even TMDB ids are already on the watchlist, so both the "added" and the
         // "already there" records are written concurrently.
         var data = new Mock<IUserDataManager>();
         data.Setup(d => d.GetUserData(It.IsAny<User>(), It.IsAny<BaseItem>()))
             .Returns((User _, BaseItem item) => new UserItemData { Key = "fixture", Likes = int.Parse(item.ProviderIds["Tmdb"]) % 2 == 0 });
+        data.AnswersBatches();
         // Both passes fetch the user list before either processes an item, so their
         // processed-items writes for the same user overlap.
         using var bothStarted = new Barrier(2);
@@ -356,7 +393,7 @@ public class TaskSeerrSyncTests
         {
             if (request.RequestUri!.AbsolutePath == "/api/v1/user")
             {
-                bothStarted.SignalAndWait(TimeSpan.FromSeconds(30));
+                Assert.True(bothStarted.SignalAndWait(Until.Hang));
                 return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] { new { id = 27, jellyfinUserId = user.Id.ToString("N") } } })));
             }
             var items = Enumerable.Range(first, perPass).Select(i => new { tmdbId = i, mediaType = "movie" });

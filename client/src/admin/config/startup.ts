@@ -1,14 +1,15 @@
 import {
-    apiClient, discardEngine, engine, engineKey, publishAssetVersion, publishCdnRoute, publishEngineKey, publishStartup,
-    pluginVersion, startup, type AdminApiClient, type AdminStartup,
+    apiClient, clientOrigin, discardEngine, engine, engineKey, publishAssetVersion, publishCdnRoute, publishEngineKey, publishStartup,
+    pluginVersion, type AdminApiClient, type AdminStartup, type EarlySettings,
 } from '../../host/admin-config-host';
+import { isCacheKey } from '../../host/component-groups-host';
 import type { AdminEngine } from './engine/api';
+import { PLUGIN_ID } from './plugin-id';
+import { isCopySaving, PAGE_PARKED, PAGE_PARKING, type PageCopy } from './page-copy';
+import { keepRoom, ROOM } from './whats-new-room';
 
 /** How long the engine may take before the page reports it could not load. */
-export const ENGINE_LOAD_TIMEOUT_MS = 30000;
-
-/** A cache key as the server sends it: a proxy or sign-in page can answer 200 with HTML. */
-const CACHE_KEY = /^[\w.-]{1,64}$/;
+const ENGINE_LOAD_TIMEOUT_MS = 30000;
 
 /**
  * The ?v= of the page's immutable assets (jeAdmin.css/.js, the icon font, the Media Tags files): the key of the
@@ -20,7 +21,7 @@ async function runningCacheKey(client: AdminApiClient): Promise<string> {
     try {
         const response = await fetch(client.getUrl('/JellyfinEnhanced/cache-key'), { cache: 'no-store' });
         const key = response.status === 200 ? (await response.text()).trim() : '';
-        if (CACHE_KEY.test(key)) return key;
+        if (isCacheKey(key)) return key;
     } catch (error) {
         console.warn('🪼 Jellyfin Enhanced: could not read the asset cache key', error);
     }
@@ -76,15 +77,12 @@ function addCurrent(id: string, create: () => HTMLElement): void {
     document.head.appendChild(element);
 }
 
-/** A copy of this page, holding its content aside while another copy is the live one. */
-type PageCopy = HTMLElement & { jeParked?: DocumentFragment | null };
-
 /**
  * jellyfin-web keeps up to three views, so an earlier copy of this page can still be in the document (opening it at a
  * second address does that). Every id would then exist twice and lookups would hit the hidden copy: no new layout,
  * and Save did nothing. Only one copy keeps its content; the others are set aside until jellyfin-web shows them
  * again. The page elements themselves stay, as jellyfin-web removes them itself. The held content is kept on the
- * element, so the script of whichever copy is shown can bring its own back.
+ * element, so the script of whichever copy is shown can bring its own back; boot.ts then starts that copy anew.
  */
 function keepOneLiveCopy(): void {
     const copies = document.querySelectorAll<PageCopy>('[data-je-config-page]');
@@ -92,10 +90,12 @@ function keepOneLiveCopy(): void {
     if (!mine) return;
     const park = (copy: PageCopy): void => {
         if (copy.jeParked) return;
+        copy.dispatchEvent(new Event(PAGE_PARKING));
         const held = document.createDocumentFragment();
         while (copy.firstChild) held.appendChild(copy.firstChild);
         copy.jeParked = held;
         copy.removeAttribute('id');
+        copy.dispatchEvent(new Event(PAGE_PARKED));
     };
     const show = (): void => {
         document.querySelectorAll<PageCopy>('[data-je-config-page]').forEach(copy => { if (copy !== mine) park(copy); });
@@ -109,11 +109,24 @@ function keepOneLiveCopy(): void {
 }
 
 /**
+ * Ask for the stored settings together with the page's own files. The page needs them the moment it is built; asked for
+ * only then, they came a round trip and all of that work later. Not while another copy of the page saves its last change:
+ * the answer could be from before it.
+ */
+function readSettingsEarly(client: AdminApiClient): EarlySettings | null {
+    if (isCopySaving()) return null;
+    const settings = { origin: clientOrigin(), at: performance.now(), answer: client.getPluginConfiguration(PLUGIN_ID) };
+    settings.answer.catch(() => { /* The page asks again itself, and reports it when that fails too. */ });
+    return settings;
+}
+
+/**
  * The page's first script: one live copy of the page, CDN route, the asset cache key, then stylesheet, icon font and the start of the engine
  * load. The page script waits for that load, so nothing here blocks the main thread while the view is being inserted.
  */
 export function beginStartup(): void {
     keepOneLiveCopy();
+    keepRoom(document.querySelector<HTMLElement>(`#JellyfinEnhancedPage ${ROOM}`));
     const client = apiClient();
 
     // Every external CDN asset this page used to load directly is served from the plugin's own route.
@@ -142,6 +155,7 @@ export function beginStartup(): void {
     });
     const load = () => assets.then(({ version, engineUrl }) => loadEngine(engineUrl, version));
     const state: AdminStartup = {
+        settings: readSettingsEarly(client),
         engine: load(),
         pageShown: false,
         retry() {
@@ -153,8 +167,4 @@ export function beginStartup(): void {
     document.querySelector('#JellyfinEnhancedPage')?.addEventListener('pageshow', () => { state.pageShown = true; }, { once: true });
     state.engine.catch(() => { /* The page script reports this; it may start after the rejection. */ });
     publishStartup(state);
-}
-
-export function startupState(): AdminStartup | undefined {
-    return startup();
 }

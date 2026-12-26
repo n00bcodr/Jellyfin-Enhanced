@@ -10,6 +10,7 @@
  */
 import { playerUnsupportedText, type PlayerContext } from './context';
 import type { TrackMenu } from './native-track-menu';
+import { createUnseenMenus } from './unseen-menu';
 
 interface MenuOption { id: string; name: string; selected: boolean }
 type MenuId = 'playbackrate' | 'aspectratio';
@@ -17,10 +18,6 @@ type MenuId = 'playbackrate' | 'aspectratio';
 type MenuResult = { id: string; name: string } | null | false;
 
 const SETTINGS_BUTTON = '#videoOsdPage:not(.hide) .btnVideoOsdSettings';
-const SETTINGS_MENU_ITEMS = ['stats', 'aspectratio', 'playbackrate', 'quality', 'repeatmode', 'suboffset']
-    .map(id => `button[data-id="${id}"]`).join(', ');
-/** How long the sheets stay invisible after a choice (their exit animation). */
-const HIDDEN_DIALOGS_MS = 400;
 
 /**
  * Whether a sheet is the settings submenu asked for: its checked option is the current value the settings
@@ -62,14 +59,11 @@ export function createOsdSettingsMenu(context: PlayerContext, menu: Pick<TrackMe
         const lease = lifetime.lease();
         /** The player page was left, or the account changed, while a sheet was awaited: nothing more is done or said. */
         const gone = (): boolean => !isOnVideoPage() || !lease.current();
-        const style = document.createElement('style');
-        style.textContent = '.dialogContainer, .dialogBackdrop, .actionSheet { opacity:0 !important; transition:none !important; }';
-        document.head.appendChild(style);
+        const unseen = createUnseenMenus();
+        unseen.awaitNext();
         try {
-            const main = await menu.openOsdMenu(SETTINGS_BUTTON, '');
+            const main = unseen.found(await menu.openOsdMenu(SETTINGS_BUTTON, '', 3000, unseen.theirs));
             if (!main) return false;
-            // Another sheet opened at the same moment (a track menu) is left alone.
-            if (!main.querySelector(SETTINGS_MENU_ITEMS)) return null;
             const item = main.querySelector<HTMLElement>(`button[data-id="${menuId}"]`);
             if (!item || gone()) {
                 menu.closeActionSheet(main);
@@ -78,15 +72,16 @@ export function createOsdSettingsMenu(context: PlayerContext, menu: Pick<TrackMe
             // The settings menu shows the current value beside the item; the submenu checks that same option.
             const current = (item.querySelector('.actionSheetItemAsideText')?.textContent || '').trim();
             const before = new Set<Element>(document.querySelectorAll('.dialogContainer'));
+            unseen.awaitNext();
             menu.activate(item);
             // The submenu has no title (track menus do).
-            const sub = await JE.core.dom.waitForElement('.dialogContainer', {
+            const sub = unseen.found(await JE.core.dom.waitForElement('.dialogContainer', {
                 timeout: 3000,
                 quiet: true,
                 signal: lease.signal,
                 predicate: el => !before.has(el) && !!el.querySelector('.actionSheetContent')
                     && !Array.from(el.querySelectorAll('.actionSheetTitle')).some(title => (title.textContent || '').trim()),
-            });
+            }));
             if (!sub) return gone() ? null : false;
             if (gone()) {
                 menu.closeActionSheet(sub);
@@ -100,7 +95,7 @@ export function createOsdSettingsMenu(context: PlayerContext, menu: Pick<TrackMe
                 selected: Array.from(btn.querySelectorAll<HTMLElement>('.check')).some(icon => icon.style.visibility !== 'hidden'),
             }));
             const options = rows.map(({ id, name, selected }) => ({ id, name, selected }));
-            if (!isSettingsSubmenu(menuId, options, current)) return null; // not the list asked for: leave it alone
+            if (!isSettingsSubmenu(menuId, options, current)) { unseen.show(); return null; } // not the list asked for: leave it alone
             const choice = pick(options);
             const row = choice && rows.find(option => option.id === choice.id);
             if (!row) {
@@ -111,8 +106,7 @@ export function createOsdSettingsMenu(context: PlayerContext, menu: Pick<TrackMe
             await waitUntilRemoved(sub, 1500);
             return { id: row.id, name: row.name };
         } finally {
-            // A plain timer, not a lifetime one: a navigation must never leave every dialog invisible.
-            window.setTimeout(() => style.remove(), HIDDEN_DIALOGS_MS);
+            unseen.done();
         }
     }
 
@@ -170,4 +164,3 @@ export function createOsdSettingsMenu(context: PlayerContext, menu: Pick<TrackMe
     lifetime.onReset(() => { queue = Promise.resolve(); });
     return { stepPlaybackRate, cycleAspect };
 }
-export type OsdSettingsMenu = ReturnType<typeof createOsdSettingsMenu>;

@@ -1,12 +1,11 @@
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
-import { lease } from './host';
-import { record, decodeLibraryItem, decodeSeerrItem, decodeSeerrSearch, type HiddenItem, type ListedItem } from './model';
-import type { PageState, Group, SearchResult, PageSurface } from './page-model';
-import { host, registry, type HiddenHost } from './host';
-import { createCustomElement } from '../shared/dom';
+import { installOnce } from './host';
+import type { PageSurface } from './page-model';
+import { host, registry } from './host';
+import { opensAtAddress, restoreView, shownView, viewBehind } from '../shared/standalone-page';
+import { hiddenContentStandalone } from './standalone';
 /**
  * @file Hidden Content Page — standalone page container, show/hide,
- * navigation interception, sidebar nav item, and custom-tab rendering.
+ * and custom-tab rendering (hidden-content-page-entry.ts has the sidebar link and the address).
  * Split from hidden-content-page.js (code motion; bodies verbatim).
  */
 (function () {
@@ -16,10 +15,9 @@ import { createCustomElement } from '../shared/dom';
   const JE = host.JellyfinEnhanced;
   const internal = registry(JE, 'hiddenContentPage');
 
-  const { state, sidebar, pluginPagesExists, injectStyles } = internal;
+  const { state, injectStyles } = internal;
+  const page = hiddenContentStandalone(JE);
   const renderPage = (...args: Parameters<PageSurface["renderPage"]>) => internal.renderPage(...args);
-
-  const logPrefix = '🪼 Jellyfin Enhanced: Hidden Content Page:';
 
   /** Polling interval for detecting pushState navigations. */
   const LOCATION_WATCH_INTERVAL_MS = 150;
@@ -27,23 +25,6 @@ import { createCustomElement } from '../shared/dom';
   // ============================================================
   // Navigation & Page Management
   // ============================================================
-
-  /**
-   * Intercepts hash/popstate changes for the hidden-content route before
-   * Jellyfin's native router can handle them.
-   * @param {HashChangeEvent|PopStateEvent} e The navigation event.
-   */
-  function interceptNavigation(e: HashChangeEvent | PopStateEvent) {
-    const url = 'newURL' in e ? new URL(e.newURL) : window.location;
-    const hash = url.hash;
-    const path = url.pathname;
-    const matches = hash.startsWith("#/hidden-content") || path === "/hidden-content";
-    if (matches) {
-      if (e?.stopImmediatePropagation) e.stopImmediatePropagation();
-      if (e?.preventDefault) e.preventDefault();
-      showPage();
-    }
-  }
 
   /**
    * Starts polling for pushState-based navigation changes.
@@ -82,7 +63,7 @@ import { createCustomElement } from '../shared/dom';
       page = document.createElement("div");
       page.id = "je-hidden-content-page";
       page.className = "page type-interior mainAnimatedPage hide";
-      page.setAttribute("data-title", "Hidden Content");
+      page.setAttribute("data-title", JE.t("hidden_content_manage_title"));
       page.setAttribute("data-backbutton", "true");
       page.setAttribute("data-url", "#/hidden-content");
       page.setAttribute("data-type", "custom");
@@ -123,26 +104,22 @@ import { createCustomElement } from '../shared/dom';
    */
   function showPage(): boolean {
     if (state.pageVisible) return true;
-
-    const config = JE.pluginConfig || {};
-    if (pluginPagesExists && config.HiddenContentUsePluginPages) return false;
-    if (config.HiddenContentUseCustomTabs) return false;
-    if (config.HiddenContentUseNativeTab) return false;
+    if (!opensAtAddress(page)) return false;
 
     state.pageVisible = true;
 
     startLocationWatcher();
     injectStyles();
-    const page = createPageContainer();
+    const view = createPageContainer();
 
     const expectedHash = '#/hidden-content';
     if (window.location.hash !== expectedHash) {
       history.pushState({ page: "hidden-content" }, "Hidden Content", expectedHash);
     }
 
-    const activePage = document.querySelector(".mainAnimatedPage:not(.hide):not(#je-hidden-content-page)");
+    const activePage = shownView("je-hidden-content-page");
     if (activePage) {
-      state.previousPage = activePage;
+      state.previousPage = viewBehind(view, activePage);
       activePage.classList.add("hide");
       activePage.dispatchEvent(
         new CustomEvent("viewhide", {
@@ -152,9 +129,9 @@ import { createCustomElement } from '../shared/dom';
       );
     }
 
-    page.classList.remove("hide");
+    view.classList.remove("hide");
 
-    page.dispatchEvent(
+    view.dispatchEvent(
       new CustomEvent("viewshow", {
         bubbles: true,
         detail: {
@@ -165,7 +142,7 @@ import { createCustomElement } from '../shared/dom';
       }),
     );
 
-    page.dispatchEvent(
+    view.dispatchEvent(
       new CustomEvent("pageshow", {
         bubbles: true,
         detail: {},
@@ -193,14 +170,8 @@ import { createCustomElement } from '../shared/dom';
       );
     }
 
-    if (state.previousPage && !document.querySelector(".mainAnimatedPage:not(.hide):not(#je-hidden-content-page)")) {
-      state.previousPage.classList.remove("hide");
-      state.previousPage.dispatchEvent(
-        new CustomEvent("viewshow", {
-          bubbles: true,
-          detail: { type: "interior", isRestored: true },
-        }),
-      );
+    if (state.previousPage && !shownView("je-hidden-content-page")) {
+      restoreView(state.previousPage, page);
     }
 
     state.pageVisible = false;
@@ -218,10 +189,12 @@ import { createCustomElement } from '../shared/dom';
     state.adminLoadError = false;
     state.adminUserName = '';
     state.scopedOnly = false;
+    state.groupsOpen = false;
+    state.openGroups.clear();
     state.adminUsers = null;
     // Clear the loading flag too: an in-flight user-list fetch now discards its result via the token
     // check, so re-opening the page must be free to start a fresh fetch.
-    state.adminUsersLoading = false;
+    state.adminUsersLoading = null;
     stopLocationWatcher();
   }
 
@@ -276,102 +249,21 @@ import { createCustomElement } from '../shared/dom';
    *   render into, avoiding global getElementById lookups.
    */
   function renderForCustomTab(targetContainer?: HTMLElement) {
-    state._customTabMode = true;
     injectStyles();
+    if (targetContainer && internal.showsNow(targetContainer)) {
+      void internal.maybeInitAdminFilter(); // Asks once more for a choice of users that did not come before.
+      return;
+    }
     renderPage(targetContainer);
-  }
-
-  /**
-   * Injects the "Hidden Content" navigation item into the sidebar.
-   * Inserts after the Calendar nav item if present, otherwise appends at end.
-   */
-  function injectNavigation() {
-    const config = JE.pluginConfig || {};
-    if (!config.HiddenContentEnabled) return;
-    if (pluginPagesExists && config.HiddenContentUsePluginPages) return;
-    if (config.HiddenContentUseCustomTabs) return;
-    if (config.HiddenContentUseNativeTab) return;
-
-    const pluginPageItem = sidebar?.querySelector<HTMLElement>(
-      'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.HiddenContentPage"]'
-    );
-
-    if (pluginPageItem) {
-      pluginPageItem.style.setProperty('display', 'none', 'important');
-    }
-
-    if (document.querySelector(".je-nav-hidden-content-item")) return;
-
-    const jellyfinEnhancedSection = document.querySelector('.jellyfinEnhancedSection');
-
-    if (jellyfinEnhancedSection) {
-      const navItem = createCustomElement('a', 'emby-linkbutton');
-      navItem.className =
-        "navMenuOption lnkMediaFolder emby-button je-nav-hidden-content-item";
-      navItem.href = "#";
-
-      const iconSpan = document.createElement("span");
-      iconSpan.className = "navMenuOptionIcon material-icons";
-      iconSpan.textContent = "visibility_off";
-      navItem.appendChild(iconSpan);
-
-      const textSpan = document.createElement("span");
-      textSpan.className = "sectionName navMenuOptionText";
-      textSpan.textContent = JE.t("hidden_content_manage_title");
-      navItem.appendChild(textSpan);
-
-      navItem.addEventListener("click", (e) => {
-        e.preventDefault();
-        showPage();
-      });
-
-      const calendarNavItem = jellyfinEnhancedSection.querySelector('.je-nav-calendar-item');
-      if (calendarNavItem && calendarNavItem.nextSibling) {
-        jellyfinEnhancedSection.insertBefore(navItem, calendarNavItem.nextSibling);
-      } else if (calendarNavItem) {
-        jellyfinEnhancedSection.appendChild(navItem);
-      } else {
-        jellyfinEnhancedSection.appendChild(navItem);
-      }
-      console.log(`${logPrefix} Navigation item injected`);
-    } else {
-      console.log(`${logPrefix} jellyfinEnhancedSection not found, will wait for it`);
-    }
-  }
-
-  /**
-   * Sets up a MutationObserver to re-inject the navigation item when
-   * Jellyfin rebuilds the sidebar.
-   */
-  function setupNavigationWatcher() {
-    const config = JE.pluginConfig || {};
-    if (!config.HiddenContentEnabled) return;
-    if (pluginPagesExists && config.HiddenContentUsePluginPages) return;
-    if (config.HiddenContentUseCustomTabs) return;
-    if (config.HiddenContentUseNativeTab) return;
-
-    // Shared watcher (helpers.onSidebarRebuilt): runs only when the link is
-    // gone and the section exists, instead of a document-wide observer.
-    JE.helpers.onSidebarRebuilt('hidden-content', '.je-nav-hidden-content-item', () => {
-      const currentConfig = JE.pluginConfig || {};
-      if (currentConfig.HiddenContentUseCustomTabs) return;
-      if (currentConfig.HiddenContentUseNativeTab) return;
-      if (pluginPagesExists && currentConfig.HiddenContentUsePluginPages) return;
-      console.log(`${logPrefix} Sidebar rebuilt, re-injecting navigation`);
-      injectNavigation();
-    });
   }
 
   Object.assign(internal, {
     createPageContainer,
     showPage,
     hidePage,
-    interceptNavigation,
     handleNavigation,
     handleViewShow,
     handleNavClick,
-    injectNavigation,
-    setupNavigationWatcher,
     renderForCustomTab,
   });
 

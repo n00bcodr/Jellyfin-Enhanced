@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, BASE } from '../../../helpers/admin-tags-page.mjs';
+import { sharedAdminPage, BASE } from '../../../helpers/admin-tags-page.mjs';
 
 const sheets = {
   statusTagsEnabled: 'jellyfin-enhanced-status-tags-css',
@@ -14,16 +14,23 @@ const sheets = {
   customTagsEnabled: 'jellyfin-enhanced-custom-tags-css',
 };
 
-/** Load every real base-style provider with all personal groups disabled. */
-function setup(t, config = {}) {
+// Every real base-style provider, and the preview.
+const { boot } = sharedAdminPage({ modules: ['core/media-language.js', 'tags/tag-layout-styles.js', 'tags/status-vocabulary.js',
+  'tags/qualitytags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js', 'tags/languagetags.js',
+  'tags/genretags.js', 'tags/statustags.js', 'tags/awardstags.js', 'tags/logotags.js', 'tags/customtags.js',
+  'enhanced/settingspanel/ui-panel-tag-preview.js'] });
+
+/** The page with all personal groups disabled and none of the base sheets in the document yet. */
+function setup(t, config = {}, sections = ['layout-display'], published = {}) {
   const server = { ...BASE, ...config };
-  const h = boot(t, { server });
+  const h = boot(t, { server, sections });
+  Object.assign(h.JE.pluginConfig, published);
+  h.cleanup.push(() => { for (const key of Object.keys(published)) delete h.JE.pluginConfig[key]; });
+  const dropSheets = () => { for (const id of Object.values(sheets)) h.document.getElementById(id)?.remove(); };
+  dropSheets();
+  h.cleanup.push(dropSheets);
   const registered = [];
   h.JE.tagPipeline = { registerRenderer: name => registered.push(name) };
-  for (const file of ['core/media-language.js', 'tags/tag-layout-styles.js', 'tags/status-vocabulary.js',
-    'tags/qualitytags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js', 'tags/languagetags.js',
-    'tags/genretags.js', 'tags/statustags.js', 'tags/awardstags.js', 'tags/logotags.js', 'tags/customtags.js',
-    'enhanced/settingspanel/ui-panel-tag-preview.js']) h.load(file);
   Object.assign(h.JE.currentSettings, Object.fromEntries(Object.keys(sheets).map(key => [key, false])));
   const root = h.document.getElementById('jeTaRoot');
   const ctx = h.A.createPage(root, server);
@@ -33,12 +40,13 @@ function setup(t, config = {}) {
 
 for (const tab of ['overview', 'layout', 'groups', 'colours', 'badges']) {
   test(`admin ${tab} preview styles Status and Genre from server defaults with personal groups off`, async t => {
-    const h = setup(t, { StatusTagsEnabled: true, GenreTagsEnabled: true });
+    const h = setup(t, { StatusTagsEnabled: true, GenreTagsEnabled: true }, [tab]);
     const own = h.JE.currentSettings, plugin = h.JE.pluginConfig;
     h.ctx.openTab(tab);
     const preview = h.root.querySelector('#jeTaPreviewBody');
     assert.ok(preview.querySelector('.status-tag--trending'));
     assert.ok(preview.querySelector('.genre-tag .je-msym-outlined'));
+    assert.equal(preview.querySelector('.genre-tag .je-msym-outlined:not([translate="no"])'), null, 'a browser that translates the page leaves the icons');
     assert.match(h.document.getElementById(sheets.statusTagsEnabled).textContent, /background-color: rgba\(15, 15, 15, 0.72\)/);
     assert.match(h.document.getElementById(sheets.genreTagsEnabled).textContent, /font-family: 'JE Material Symbols Outlined'/);
     assert.equal(h.JE.currentSettings, own);
@@ -49,8 +57,17 @@ for (const tab of ['overview', 'layout', 'groups', 'colours', 'badges']) {
   });
 }
 
+test('the preview shows the quality tag images, which only the public configuration has', async t => {
+  const h = setup(t, { QualityTagsEnabled: true }, ['overview'], { QualityTagImages: { '4K': { Slug: '4k', Version: 'v7', Width: 90, Height: 30 } } });
+  await h.settle();
+  const chips = [...h.root.querySelectorAll('#jeTaPreviewBody .quality-overlay-label')], pictured = chips.filter(chip => chip.querySelector('img.je-quality-image'));
+  assert.ok(pictured.length > 0);
+  assert.deepEqual([...new Set(pictured.map(chip => chip.dataset.quality))], ['4K']);
+  assert.match(pictured[0].querySelector('img').src, /quality-tag-image\/4k\?v=v7$/);
+});
+
 test('draft group changes load styles before saving; reverse defaults hide groups; hub follows personal settings', async t => {
-  const h = setup(t, { StatusTagsEnabled: false, GenreTagsEnabled: false });
+  const h = setup(t, { StatusTagsEnabled: false, GenreTagsEnabled: false }, ['group-status', 'group-genre']);
   const preview = h.root.querySelector('#jeTaPreviewBody');
   Object.assign(h.JE.currentSettings, { statusTagsEnabled: true, genreTagsEnabled: true });
   assert.equal(preview.querySelector('.status-tag'), null, 'server off wins over personal on');

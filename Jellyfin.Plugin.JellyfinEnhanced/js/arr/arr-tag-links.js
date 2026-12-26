@@ -14,38 +14,44 @@
   // client/generated-shared/stub/client/src/features/details-providers/host.ts
   var shared = /* @__PURE__ */ sharedModule("features/details-providers/host");
   var export1 = /* @__PURE__ */ sharedExport(shared, "bridge");
-  var export4 = /* @__PURE__ */ sharedExport(shared, "dashboard");
-  var export9 = /* @__PURE__ */ sharedExport(shared, "serverId");
+  var export8 = /* @__PURE__ */ sharedExport(shared, "serverId");
+
+  // client/src/features/shared/flat-link.ts
+  var flatLink = (link) => `[data-je-metadata-icons] .itemExternalLinks > ${link} { background: none !important; padding: 0 !important; border-radius: 0 !important; }`;
+
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE2, feature) {
+    let started = false;
+    return JE2.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
 
   // client/generated-shared/stub/client/src/features/details-providers/page.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/details-providers/page");
-  var export3 = /* @__PURE__ */ sharedExport(shared2, "hashItemId");
-  var export7 = /* @__PURE__ */ sharedExport(shared2, "lookupDetailsItem");
-  var export10 = /* @__PURE__ */ sharedExport(shared2, "sessionLease");
-  var export11 = /* @__PURE__ */ sharedExport(shared2, "visibleDetailPage");
+  var export12 = /* @__PURE__ */ sharedExport(shared2, "hashItemId");
+  var export2 = /* @__PURE__ */ sharedExport(shared2, "lookupDetailsItem");
+  var export5 = /* @__PURE__ */ sharedExport(shared2, "sessionLease");
+  var export6 = /* @__PURE__ */ sharedExport(shared2, "visibleDetailPage");
 
-  // client/src/features/shared/dom.ts
-  function createCustomElement(tag, is) {
-    const create = document.createElement;
-    const element = create.call(document, tag, is);
-    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
-    return element;
-  }
+  // client/generated-shared/stub/client/src/features/shared/details-drawn.ts
+  var shared3 = /* @__PURE__ */ sharedModule("features/shared/details-drawn");
+  var export22 = /* @__PURE__ */ sharedExport(shared3, "onDetailsDrawn");
+  var export3 = /* @__PURE__ */ sharedExport(shared3, "onDetailsRedrawn");
 
-  // client/src/features/details-providers/links.ts
-  function tagListRoute(tag, serverId) {
-    return `list.html?type=tag&tag=${encodeURIComponent(tag)}&serverId=${serverId}`;
-  }
-  function navigateRoute(route) {
-    const host = export4();
-    if (host && typeof host.navigate === "function") host.navigate(route);
-    else window.location.hash = `!/${route}`;
-  }
+  // client/generated-shared/stub/client/src/features/details-providers/links.ts
+  var shared4 = /* @__PURE__ */ sharedModule("features/details-providers/links");
+  var export13 = /* @__PURE__ */ sharedExport(shared4, "navigateRoute");
+  var export32 = /* @__PURE__ */ sharedExport(shared4, "placeLinks");
+  var export4 = /* @__PURE__ */ sharedExport(shared4, "removeLinks");
+  var export62 = /* @__PURE__ */ sharedExport(shared4, "tagListRoute");
 
   // client/src/features/details-providers/arr-domain.ts
   function slugifyTagName(name) {
     try {
-      return name.toString().normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim().replace(/\s+/g, "-").replace(/[^a-z0-9-_]/g, "-").replace(/--+/g, "-").replace(/^-+|-+$/g, "");
+      return name.toString().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, "-").replace(/[^a-z0-9-_]/g, "-").replace(/--+/g, "-").replace(/^-+|-+$/g, "");
     } catch {
       return name;
     }
@@ -60,39 +66,43 @@
     return relevant;
   }
 
+  // client/src/features/shared/dom.ts
+  function createCustomElement(tag, is) {
+    const create = document.createElement;
+    const element = create.call(document, tag, is);
+    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
+    return element;
+  }
+
   // client/src/features/details-providers/arr-tag-links.ts
   var JE = export1("Arr tag links");
-  JE.initializeArrTagLinksScript = async function initializeArrTagLinksScript() {
+  var LINKS = ".arr-tag-link";
+  function initializeArrTagLinksScript(undo) {
     const logPrefix = "🪼 Jellyfin Enhanced: Arr Tag Links:";
-    if (!JE.pluginConfig?.ArrTagsShowAsLinks) {
-      console.log(`${logPrefix} Tag links display disabled in plugin settings.`);
-      return;
-    }
-    console.log(`${logPrefix} Initializing...`);
+    let stopped = false;
+    let outdated = false;
     let isAddingLinks = false;
     let rescan = false;
     const withoutTags = /* @__PURE__ */ new Set();
-    JE.session?.onUserChange("arr-tag-links", () => withoutTags.clear());
-    function removeLinks(container) {
-      container.querySelectorAll(".arr-tag-link").forEach((link) => {
-        if (link.previousSibling?.nodeType === Node.TEXT_NODE) link.previousSibling.remove();
-        link.remove();
-      });
-    }
+    undo(JE.session?.onUserChange("arr-tag-links", () => withoutTags.clear()));
+    const style = document.head.appendChild(Object.assign(document.createElement("style"), { textContent: flatLink(LINKS) }));
+    undo(() => {
+      style.remove();
+    });
     async function addTagLinks(itemId, externalLinksContainer) {
       if (isAddingLinks) {
         rescan = true;
         return;
       }
-      const existing = externalLinksContainer.querySelector(".arr-tag-link");
-      if (existing && existing.dataset.itemId === itemId) return;
-      removeLinks(externalLinksContainer);
+      const existing = externalLinksContainer.querySelector(LINKS);
+      if (existing && existing.dataset.itemId === itemId && !outdated) return;
+      if (existing?.dataset.itemId !== itemId) export4(LINKS, externalLinksContainer);
       if (withoutTags.has(itemId)) return;
       isAddingLinks = true;
-      const session = export10(JE.session);
-      const stillValid = () => session() && export3() === itemId && externalLinksContainer.isConnected && export11()?.contains(externalLinksContainer) === true;
+      const session = export5(JE.session);
+      const stillValid = () => !stopped && session() && export12() === itemId && externalLinksContainer.isConnected && export6()?.contains(externalLinksContainer) === true;
       try {
-        const item = await export7(JE.helpers, itemId, false);
+        const item = await export2(JE.helpers, itemId, false);
         if (!stillValid()) return;
         const tags = item?.Tags ?? [];
         const tagPrefix = JE.pluginConfig?.ArrTagsPrefix || "JE Arr Tag: ";
@@ -102,24 +112,19 @@
           JE.pluginConfig?.ArrTagsLinksFilter || "",
           JE.pluginConfig?.ArrTagsLinksHideFilter || ""
         );
-        if (relevantTags.length === 0) {
-          withoutTags.add(itemId);
-          return;
-        }
-        if (externalLinksContainer.querySelector(".arr-tag-link")) return;
-        const server = export9();
+        if (relevantTags.length === 0) withoutTags.add(itemId);
+        const server = export8(), row = document.createDocumentFragment();
         for (const tag of relevantTags) {
-          externalLinksContainer.appendChild(document.createTextNode(" "));
           const tagName = tag.slice(tagPrefix.length).trim();
           const slug = slugifyTagName(tagName);
-          const route = tagListRoute(tag, server);
+          const route = export62(tag, server);
           const link = createCustomElement("a", "emby-linkbutton");
           link.className = "button-link emby-button arr-tag-link";
           link.href = `#!/${route}`;
-          link.title = `View all items with tag: ${tag}`;
+          link.title = JE.t("arr_tag_links_tooltip", { tag });
           link.addEventListener("click", (event) => {
             event.preventDefault();
-            navigateRoute(route);
+            export13(route);
           });
           link.dataset.itemId = itemId;
           link.dataset.id = slug;
@@ -139,8 +144,10 @@
           label.dataset.tagPrefix = tagPrefix;
           label.textContent = tag;
           link.append(icon, label);
-          externalLinksContainer.appendChild(link);
+          row.append(" ", link);
         }
+        export32(externalLinksContainer, LINKS, row);
+        outdated = false;
       } catch (err) {
         console.error(`${logPrefix} Error adding tag links:`, err);
       } finally {
@@ -152,22 +159,33 @@
       }
     }
     function checkAndAddLinks() {
-      const externalLinksContainer = export11()?.querySelector(".itemExternalLinks");
+      const externalLinksContainer = stopped ? null : export6()?.querySelector(".itemExternalLinks");
       if (!externalLinksContainer) return;
-      const itemId = export3();
+      const itemId = export12();
       if (itemId) void addTagLinks(itemId, externalLinksContainer);
     }
     const scheduleCheck = JE.helpers.debounce(checkAndAddLinks, 100);
-    JE.helpers.createObserver("arr-tag-links", () => {
-      if (!JE.pluginConfig?.ArrTagsShowAsLinks) return;
-      scheduleCheck();
-    }, document.body, { childList: true, subtree: true });
-    const lifecycle = JE.core.lifecycle.register("arr-tag-links");
-    lifecycle.track(JE.core.navigation.onNavigate(scheduleCheck));
-    lifecycle.track(JE.core.navigation.onViewPage(scheduleCheck));
-    setTimeout(checkAndAddLinks, 500);
-    console.log(`${logPrefix} Initialized successfully`);
-  };
+    undo(export3(JE.helpers, "arr-tag-links", scheduleCheck));
+    undo(JE.core.navigation.onNavigate(scheduleCheck));
+    undo(export22(JE.core.navigation, checkAndAddLinks));
+    undo(() => {
+      stopped = true;
+      export4(LINKS);
+    });
+    return () => {
+      withoutTags.clear();
+      outdated = true;
+      export4(`#itemDetailPage.hide ${LINKS}`);
+      checkAndAddLinks();
+    };
+  }
+  JE.initializeArrTagLinksScript = liveFeature(JE, {
+    name: "arr-tag-links",
+    config: ["ArrTagsShowAsLinks", "ArrTagsPrefix", "ArrTagsLinksFilter", "ArrTagsLinksHideFilter"],
+    words: true,
+    enabled: () => !!JE.pluginConfig?.ArrTagsShowAsLinks,
+    start: initializeArrTagLinksScript
+  });
 })();
 })();
 //# sourceMappingURL=arr-tag-links.js.map

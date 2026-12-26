@@ -5,6 +5,7 @@ const CONTAINER_ID = 'je-hidden-content-container';
 
 mountPluginPage<HiddenContentPageFacade>({
     name: 'Hidden Content',
+    flag: 'HiddenContentEnabled',
     pageSelector: '.je-hidden-content-page',
     containerSelector: `#${CONTAINER_ID}`,
     createContainer: () => Object.assign(document.createElement('div'), { id: CONTAINER_ID }),

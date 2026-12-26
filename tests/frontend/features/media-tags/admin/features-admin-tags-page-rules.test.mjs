@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 
 import { resolve } from 'node:path';
 import { deferred, plain } from '../../../helpers/harness.mjs';
-import { BASE, LIBRARY, TWO_PAGES, boot, serverPatch, setup } from '../../../helpers/admin-tags-page.mjs';
+import { BASE, LIBRARY, TWO_PAGES, serverPatch, sharedAdminPage } from '../../../helpers/admin-tags-page.mjs';
+
+const { boot, setup } = sharedAdminPage({ sections: ['rules', 'item-looks'] });
+// With the item editor and the preview it draws.
+const { setup: setupWithEditor } = sharedAdminPage({ sections: ['rules', 'item-looks'], modules: ['enhanced/settingspanel/ui-panel-tag-preview.js', 'tags/tag-item-editor.js'] });
 
 test('Rules: add, switch off, reorder, delete with undo, and JSON with the old checks', async t => {
   const h = setup(t);
@@ -60,6 +64,7 @@ test('Rules: server-wide item looks are listed with titles; Remove saves and can
       getJSON: async (url) => {
         if (url.includes('/Items/Filters')) return { Genres: [], OfficialRatings: [] };
         if (!url.includes('/Items')) return [{ ItemId: LIBRARY, Name: 'Movies' }];
+        assert.match(url, /\/Items\?userId=user-a&/);
         titles.push(new URL(url).searchParams.get('Ids'));
         return { Items: [{ Id: MOVIE, Name: 'Movie <i>One</i>', Type: 'Movie' }, { Id: SERIES, Name: 'Series One', Type: 'Series' }] };
       },
@@ -163,7 +168,7 @@ for (const editedTarget of [false, true]) test(`Rules: remove Undo preserves int
 
 for (const move of [false, true]) test(`Rules Edit through the real item editor returns focus after save (move to series: ${move})`, async t => {
   const ITEM = 'dddddddddddddddddddddddddddddddd', SERIES = 'cccccccccccccccccccccccccccccccc';
-  const h = setup(t, {
+  const h = setupWithEditor(t, {
     config: { TagLookItemOverrides: [{ ItemId: ITEM, Layout: 'bands', Density: 'full', LockedAt: 1 }] },
     apiClient: {
       getItem: async (_, id) => ({ Id: id, Name: id === SERIES ? 'Series' : 'Episode', Type: id === SERIES ? 'Series' : 'Episode', SeriesId: SERIES }),
@@ -171,8 +176,6 @@ for (const move of [false, true]) test(`Rules Edit through the real item editor 
     },
   });
   h.JE.currentSettings = { tagLayoutSettingsVersion: 1, tagLayout: 'corners', qualityTagsEnabled: true };
-  h.load('enhanced/settingspanel/ui-panel-tag-preview.js');
-  h.load('tags/tag-item-editor.js');
   h.ctx.openTab('rules');
   await h.settle(); await h.settle();
   const original = h.$(`[data-item="${ITEM}"] [data-act="edit"]`);
@@ -186,4 +189,29 @@ for (const move of [false, true]) test(`Rules Edit through the real item editor 
   assert.equal(h.document.querySelector('.je-tie'), null);
   assert.equal(original.isConnected, false, 'ctx.set redrew the list');
   assert.equal(h.document.activeElement, h.$(`[data-item="${move ? SERIES : ITEM}"] [data-act="edit"]`), 'replacement target Edit owns focus even after the save response redraw');
+});
+
+test('Rules: Undo puts the deleted rule back among the rules as they are now', async t => {
+  const rule = (value, enabled = true) => ({ Id: '', Enabled: enabled, When: [{ Field: 'genre', Value: value }], Layout: 'bands', Density: 'full' });
+  const h = setup(t, { config: { TagLookRules: [rule('First'), rule('Second'), rule('Third')] } });
+  await h.settle();
+  h.$('.je-ta-rule[data-index="1"] [data-act="delete"]').click();
+  await h.save();
+  h.change(h.$('.je-ta-rule[data-index="0"] [data-act="enable"]'), false);
+  await h.save();
+  h.$('.je-ta-snack .je-ta-button').click();
+  await h.save();
+  assert.deepEqual(plain(h.server.TagLookRules.map(r => [r.When[0].Value, r.Enabled])), [['First', false], ['Second', true], ['Third', true]]);
+});
+
+test('no sign on the Media Tags tab is drawn with Jellyfin\'s fonts, through all of which the browser would look for it', async t => {
+  const h = setup(t, { sections: ['overview', 'groups', 'rules'], config: { TagLookRules: [{ Enabled: true, When: [{ Field: 'type', Value: 'Episode' }], Layout: 'bands', Density: 'full' }] } });
+  for (let i = 0; i < 5; i++) await h.settle();
+  assert.match(h.$('.je-ta-rule[data-index="0"] .je-ta-rule-text').textContent, /Episode.* → /);
+  const chip = h.$('.je-ta-grow[data-group="rating"] .je-ta-chip');
+  assert.equal(chip.textContent, '★ 8.1');
+  assert.equal(chip.childNodes.length, 1, 'one piece: between two pieces of a flex box the space would be lost');
+  const bare = [], texts = h.document.createTreeWalker(h.document.getElementById('jeTaRoot'), h.window.NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) if (/[\u2190\u2192\u22ee\u25a0-\u27bf]/.test(texts.currentNode.data) && !texts.currentNode.parentElement.closest('.je-sign, script, style')) bare.push(texts.currentNode.data.trim());
+  assert.deepEqual(bare, []);
 });

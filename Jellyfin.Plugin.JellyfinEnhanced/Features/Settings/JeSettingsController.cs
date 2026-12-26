@@ -3,12 +3,15 @@ using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Jellyfin.Plugin.JellyfinEnhanced.Transport;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PublicApi;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Settings;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
 {
@@ -24,7 +27,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
             UserConfigurationManager userConfigurationManager)
             : base(userManager, logger, userConfigurationManager)
         {
-            _userDisplayResolver = new UserDisplayResolver(userManager);
+            _userDisplayResolver = new UserDisplayResolver(_requestUsers);
         }
 
         [HttpGet("user-settings/{userId}/settings.json")]
@@ -65,25 +68,43 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
 
         [HttpPost("user-settings/{userId}/settings-document")]
         [Authorize]
+        [RequestSizeLimit(BodyLimits.List)]
         public IActionResult SaveRevisionedSettings(string userId, [FromBody] RevisionedSettingsRequest request)
         {
             var denied = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
             if (denied != null) return denied;
             if (request == null || string.IsNullOrEmpty(request.Revision) || request.Settings == null)
                 return BadRequest(new { message = "Settings and their loaded revision are required." });
+            var sent = Text(request.Settings);
             if (!MediaTagsPortable.TryNormalizeUser(request.Settings, out var invalid))
                 return BadRequest(new { message = invalid });
             try
             {
                 var service = new Shared.Settings.SettingsDocumentService(_userConfigurationManager);
                 if (!service.TrySave(authorizedUserId, request, IsAdminUser(), out var result))
-                    return Conflict(new { message = "Settings changed in another tab or on the server. Reload before saving again." });
+                    return Conflict(new { message = "Settings changed in another tab or on the server. Read them again, then save." });
                 MediaTagsApi.TagCache.OnLogoSettingsChanged();
                 MediaTagsApi.TagCache.OnRatingSourceSettingsChanged();
-                return TransportJson.Create(new SettingsSaveReceipt { Revision = result!.Revision });
+                // The page shows what it sent and asks for nothing after its own save (docs/rewrite/live.md). Something that
+                // was put right here is one more change for it, so that it does.
+                if (Text(result!.Settings) != sent) LiveState.Current.UserFileSaved(authorizedUserId, "settings.json");
+                return TransportJson.Create(new SettingsSaveReceipt { Revision = result.Revision });
             }
-            catch (Exception ex) when (ex is System.IO.IOException || ex is System.IO.InvalidDataException || ex is Newtonsoft.Json.JsonException || ex is System.Text.Json.JsonException)
+            catch (Exception ex) when (ex is not UserDocumentTooLargeException && (ex is System.IO.IOException || ex is System.IO.InvalidDataException || ex is Newtonsoft.Json.JsonException || ex is System.Text.Json.JsonException))
             { return StatusCode(500, new { message = "Settings could not be saved. The stored document has been preserved." }); }
+        }
+
+        /// <summary>
+        /// The user's own settings as text to compare: of an answer without what only the answer has. The page writes the
+        /// first letter of a title's id as a capital and has its kept looks in another order: that puts nothing right.
+        /// </summary>
+        private static string Text(JellyfinEnhancedUserSettings settings)
+        {
+            var text = System.Text.Json.JsonSerializer.SerializeToNode(settings)!;
+            text[nameof(settings.TagLayoutLocks)] = System.Text.Json.JsonSerializer.SerializeToNode(settings.TagLayoutLocks?
+                .Select(look => KeyValuePair.Create(TagLookValidation.NormalizeItemId(look.Key) ?? look.Key, look.Value))
+                .OrderBy(look => look.Key, StringComparer.Ordinal));
+            return text.ToJsonString();
         }
 
         [HttpGet("user-settings/{userId}/shortcuts.json")]
@@ -113,6 +134,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
         [HttpPost("user-settings/{userId}/settings.json")]
         [Authorize]
         [Produces("application/json")]
+        [RequestSizeLimit(BodyLimits.List)]
         public IActionResult SaveUserSettingsSettings(string userId, [FromBody] JellyfinEnhancedUserSettings userConfiguration)
         {
             var authorizationResult = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
@@ -135,32 +157,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
             try
             {
                 // Diff against the existing config so the log shows what actually changed
-                // (GetUserConfiguration returns a default document when none is stored, never null).
-                var existing = _userConfigurationManager.GetUserConfiguration<JellyfinEnhancedUserSettings>(authorizedUserId, "settings.json");
-                var changes = new System.Collections.Generic.List<string>();
-                var isIdentical = false;
+                // (a first save is compared with a default document).
+                static string Json(JellyfinEnhancedUserSettings settings) => System.Text.Json.JsonSerializer.Serialize(settings);
+                var newJson = Json(userConfiguration);
+                var existing = _userConfigurationManager.ReplaceUserConfiguration(authorizedUserId, "settings.json", userConfiguration, stored => Json(stored) == newJson);
+                var existingJson = Json(existing);
+                if (existingJson != newJson)
                 {
-                    var existingJson = System.Text.Json.JsonSerializer.Serialize(existing);
-                    var newJson      = System.Text.Json.JsonSerializer.Serialize(userConfiguration);
-                    isIdentical = existingJson == newJson;
-                    if (!isIdentical)
+                    var changes = new System.Collections.Generic.List<string>();
+                    var existingDoc = System.Text.Json.JsonDocument.Parse(existingJson).RootElement;
+                    var newDoc      = System.Text.Json.JsonDocument.Parse(newJson).RootElement;
+                    foreach (var prop in newDoc.EnumerateObject())
                     {
-                        var existingDoc = System.Text.Json.JsonDocument.Parse(existingJson).RootElement;
-                        var newDoc      = System.Text.Json.JsonDocument.Parse(newJson).RootElement;
-                        foreach (var prop in newDoc.EnumerateObject())
+                        if (!existingDoc.TryGetProperty(prop.Name, out var oldVal) ||
+                            oldVal.ToString() != prop.Value.ToString())
                         {
-                            if (!existingDoc.TryGetProperty(prop.Name, out var oldVal) ||
-                                oldVal.ToString() != prop.Value.ToString())
-                            {
-                                changes.Add($"{prop.Name}: {(existingDoc.TryGetProperty(prop.Name, out var ov) ? ov.ToString() : "—")} → {prop.Value}");
-                            }
+                            changes.Add($"{prop.Name}: {(existingDoc.TryGetProperty(prop.Name, out var ov) ? ov.ToString() : "—")} → {prop.Value}");
                         }
                     }
-                }
 
-                if (!isIdentical)
-                {
-                    _userConfigurationManager.SaveUserConfiguration(authorizedUserId, "settings.json", userConfiguration);
                     // Turning the Logos group on (or the last user off) changes whether cache entries carry logos.
                     if (existing.LogoTagsEnabled != userConfiguration.LogoTagsEnabled)
                         MediaTagsApi.TagCache.OnLogoSettingsChanged();
@@ -175,7 +190,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
 
                 return Ok(new { success = true, file = "settings.json" });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
                 _logger.Error($"Failed to save user settings for user {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save user settings." });
@@ -195,11 +210,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
 
             try
             {
-                _userConfigurationManager.SaveUserConfiguration(authorizedUserId, "shortcuts.json", userConfiguration);
+                _userConfigurationManager.ReplaceUserConfiguration(authorizedUserId, "shortcuts.json", userConfiguration);
                 _logger.Info($"Saved user shortcuts for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to shortcuts.json");
                 return Ok(new { success = true, file = "shortcuts.json" });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
                 _logger.Error($"Failed to save user shortcuts for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save user shortcuts." });
@@ -207,7 +222,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
         }
 
         [HttpPost("reset-all-users-settings")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public IActionResult ResetAllUsersSettings()
         {
             if (!IsAdminUser())
@@ -222,131 +237,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                 return StatusCode(500, new { success = false, message = "Default plugin configuration not found." });
             }
 
-            var defaultUserSettings = new JellyfinEnhancedUserSettings
-            {
-                AutoPauseEnabled = defaultConfig.AutoPauseEnabled,
-                AutoResumeEnabled = defaultConfig.AutoResumeEnabled,
-                AutoPipEnabled = defaultConfig.AutoPipEnabled,
-                LongPress2xEnabled = defaultConfig.LongPress2xEnabled,
-                SubtitleSyncButtonEnabled = defaultConfig.SubtitleSyncButtonEnabled,
-                PipButtonEnabled = defaultConfig.PipButtonEnabled,
-                JumpBackButtonEnabled = defaultConfig.JumpBackButtonEnabled,
-                PauseScreenEnabled = defaultConfig.PauseScreenEnabled,
-                PauseScreenDelaySeconds = defaultConfig.PauseScreenDelaySeconds,
-                AutoSkipIntro = defaultConfig.AutoSkipIntro,
-                AutoSkipOutro = defaultConfig.AutoSkipOutro,
-                AutoSkipRecap = defaultConfig.AutoSkipRecap,
-                AutoSkipPreview = defaultConfig.AutoSkipPreview,
-                AutoSkipCommercial = defaultConfig.AutoSkipCommercial,
-                DisableCustomSubtitleStyles = defaultConfig.DisableCustomSubtitleStyles,
-                SelectedStylePresetIndex = defaultConfig.DefaultSubtitleStyle,
-                SelectedFontSizePresetIndex = defaultConfig.DefaultSubtitleSize,
-                SelectedFontFamilyPresetIndex = defaultConfig.DefaultSubtitleFont,
-                SelectedTextEffectPresetIndex = defaultConfig.DefaultSubtitleTextEffect,
-                RandomButtonEnabled = defaultConfig.RandomButtonEnabled,
-                RandomUnwatchedOnly = defaultConfig.RandomUnwatchedOnly,
-                RandomIncludeMovies = defaultConfig.RandomIncludeMovies,
-                RandomIncludeShows = defaultConfig.RandomIncludeShows,
-                RandomScopeCurrentContainer = defaultConfig.RandomScopeCurrentContainer,
-                ShowWatchProgress = defaultConfig.ShowWatchProgress,
-                ShowFileSizes = defaultConfig.ShowFileSizes,
-                ShowItemBitrate = defaultConfig.ShowItemBitrate,
-                ShowAudioLanguages = defaultConfig.ShowAudioLanguages,
-                UseNativePosterTags = null, // Back to not chosen: on while the administrator allows native poster tags.
-                QualityTagsEnabled = defaultConfig.QualityTagsEnabled,
-                ShowResolutionTag = defaultConfig.ShowResolutionTag,
-                ShowSourceTag = defaultConfig.ShowSourceTag,
-                // Source and edition defaults.
-                ShowEditionTag = defaultConfig.ShowEditionTag,
-                ShowRuntimeTag = defaultConfig.ShowRuntimeTag,
-                ShowVersionsTag = defaultConfig.ShowVersionsTag,
-                ShowBitrateTag = defaultConfig.ShowBitrateTag,
-                ShowAspectRatioTag = defaultConfig.ShowAspectRatioTag,
-                ShowFrameRateTag = defaultConfig.ShowFrameRateTag,
-                EditionTagOrder = defaultConfig.EditionTagOrder,
-                RuntimeTagOrder = defaultConfig.RuntimeTagOrder,
-                VersionsTagOrder = defaultConfig.VersionsTagOrder,
-                BitrateTagOrder = defaultConfig.BitrateTagOrder,
-                AspectRatioTagOrder = defaultConfig.AspectRatioTagOrder,
-                FrameRateTagOrder = defaultConfig.FrameRateTagOrder,
-                ShowLowQualitySourceTag = defaultConfig.ShowLowQualitySourceTag,
-                ShowDynamicRangeTag = defaultConfig.ShowDynamicRangeTag,
-                ShowSpecialFormatTag = defaultConfig.ShowSpecialFormatTag,
-                ShowVideoCodecTag = defaultConfig.ShowVideoCodecTag,
-                ShowAudioInfoTag = defaultConfig.ShowAudioInfoTag,
-                ResolutionTagOrder = defaultConfig.ResolutionTagOrder,
-                SourceTagOrder = defaultConfig.SourceTagOrder,
-                DynamicRangeTagOrder = defaultConfig.DynamicRangeTagOrder,
-                SpecialFormatTagOrder = defaultConfig.SpecialFormatTagOrder,
-                VideoCodecTagOrder = defaultConfig.VideoCodecTagOrder,
-                AudioInfoTagOrder = defaultConfig.AudioInfoTagOrder,
-                GenreTagsEnabled = defaultConfig.GenreTagsEnabled,
-                LanguageTagsEnabled = defaultConfig.LanguageTagsEnabled,
-                RatingTagsEnabled = defaultConfig.RatingTagsEnabled,
-                AgeRatingTagsEnabled = defaultConfig.AgeRatingTagsEnabled,
-                LogoTagsEnabled = defaultConfig.LogoTagsEnabled,
-                StatusTagsEnabled = defaultConfig.StatusTagsEnabled,
-                        AwardsTagsEnabled = defaultConfig.AwardsTagsEnabled,
-                        AwardsTagsPosition = defaultConfig.AwardsTagsPosition,
-                CustomTagsEnabled = defaultConfig.CustomTagsEnabled,
-                PeopleTagsEnabled = defaultConfig.PeopleTagsEnabled,
-                TagsHideOnHover = defaultConfig.TagsHideOnHover,
-                QualityTagsPosition = defaultConfig.QualityTagsPosition,
-                // Series/season quality aggregation default.
-                SeriesQualityAggregation = Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.SeriesQualityAggregation.Normalize(defaultConfig.SeriesQualityAggregation),
-                QualityHideSdr = defaultConfig.QualityHideSdr,
-                QualityMinimumResolution = QualityDisplayRules.Minimum(defaultConfig.QualityMinimumResolution),
-                QualityHdrDisplayMode = QualityDisplayRules.Mode(defaultConfig.QualityHdrDisplayMode),
-                QualityVideoCodecDisplayMode = QualityDisplayRules.Mode(defaultConfig.QualityVideoCodecDisplayMode),
-                QualityAudioDisplayMode = QualityDisplayRules.Mode(defaultConfig.QualityAudioDisplayMode),
-                GenreTagsPosition = defaultConfig.GenreTagsPosition,
-                LanguageTagsPosition = defaultConfig.LanguageTagsPosition,
-                RatingTagsPosition = defaultConfig.RatingTagsPosition,
-                RatingTagsOnMovies = true, // follows the administrator (TagLayoutRules.RatingScope)
-                RatingTagsOnSeries = true, // follows the administrator (TagLayoutRules.RatingScope)
-                RatingTagsOnSeasons = true, // follows the administrator (TagLayoutRules.RatingScope)
-                RatingTagsOnEpisodes = true, // follows the administrator (TagLayoutRules.RatingScope)
-                RatingTagsOnContinueWatching = true, // follows the administrator (TagLayoutRules.RatingScope)
-                RatingTagsOnNextUp = true, // follows the administrator (TagLayoutRules.RatingScope)
-                RatingTagsShowCommunity = defaultConfig.RatingTagsShowCommunity,
-                RatingTagsShowCritic = defaultConfig.RatingTagsShowCritic,
-                // Multi-source rating defaults (copy the ordered array).
-                RatingTagsSources = RatingSourceSettings.Defaults(defaultConfig).ToArray(),
-                RatingTagsMinScore = RatingSourceSettings.NormalizeMinimum(defaultConfig.RatingTagsMinScore),
-                RatingTagsColorByScore = defaultConfig.RatingTagsColorByScore,
-                AgeRatingTagsPosition = defaultConfig.AgeRatingTagsPosition,
-                LogoTagsPosition = defaultConfig.LogoTagsPosition,
-                StatusTagsPosition = defaultConfig.StatusTagsPosition,
-                CustomTagsPosition = defaultConfig.CustomTagsPosition,
-                StatusTagsJustAdded = defaultConfig.StatusTagsJustAdded,
-                StatusTagsNewRelease = defaultConfig.StatusTagsNewRelease,
-                StatusTagsTrending = defaultConfig.StatusTagsTrending,
-                // Tag Styles preset: null follows the admin's preset.
-                TagStylePreset = null,
-                StatusTagsSchedule = defaultConfig.StatusTagsSchedule,
-                StatusTagsMilestones = defaultConfig.StatusTagsMilestones,
-                StatusTagsSeriesStatus = defaultConfig.StatusTagsSeriesStatus,
-                StatusTagsScenes = defaultConfig.StatusTagsScenes,
-                StatusTagsLeaving = defaultConfig.StatusTagsLeaving,
-                StatusTagsDirectPlay = defaultConfig.StatusTagsDirectPlay,
-                ShowRatingInPlayer = defaultConfig.ShowRatingInPlayer,
-                RemoveContinueWatchingEnabled = defaultConfig.RemoveContinueWatchingEnabled,
-                ReviewsExpandedByDefault = defaultConfig.ReviewsExpandedByDefault,
-                DisplayLanguage = defaultConfig.DefaultLanguage,
-                CalendarDisplayMode = "list",
-                CalendarDefaultViewMode = "agenda",
-                LastOpenedTab = "shortcuts"
-            };
-            TagLayoutRules.ApplyDefaults(defaultUserSettings, defaultConfig);
-            TagLookValidation.ApplyDefaults(defaultUserSettings, defaultConfig);
-            LanguageTagDisplay.ApplyDefaults(defaultUserSettings, defaultConfig);
-            TagShapeRules.ApplyDefaults(defaultUserSettings, defaultConfig);
+            // The same settings a new user starts with.
+            var defaultUserSettings = SettingsDefaults.Create();
 
             var userCount = 0;
             var skippedSettings = new System.Collections.Generic.List<string>();
             var skippedHc = new System.Collections.Generic.List<string>();
-            // Get all user IDs from the UserConfigurationManager's known users
-            var userIds = _userConfigurationManager.GetAllUserIds();
+            var skippedSpoilerGuard = new System.Collections.Generic.List<string>();
+            if (!_userConfigurationManager.TryGetAllUserIds(out var userIds))
+            {
+                return UsersNotListed();
+            }
+            // A user deleted from Jellyfin is left out
+            userIds = UserConfigurationManager.WithoutDeletedUsers(_userManager, userIds);
+
             foreach (var userId in userIds)
             {
                 try
@@ -361,15 +265,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                 }
 
                 // Push HC Settings only — user's Items dict is data, not a default. Per-user errors are skipped, not fatal.
+                // A user without a list gets the current defaults on every read, and their first hide turns filtering on;
+                // a file made here would look like their own choice.
                 try
                 {
-                    _userConfigurationManager.RmwUserConfiguration<UserHiddenContent>(
-                        userId, "hidden-content.json", hc =>
-                        {
-                            hc.Settings = HiddenContentDefaults.BuildHcDefaultSettings(defaultConfig);
-                            return 1;
-                        });
-                    HiddenContentResponseFilter.InvalidateUser(userId);
+                    if (_userConfigurationManager.UserConfigurationExists(userId, "hidden-content.json"))
+                    {
+                        _userConfigurationManager.RmwUserConfiguration<UserHiddenContent>(
+                            userId, "hidden-content.json", hc =>
+                            {
+                                hc.Settings = HiddenContentDefaults.BuildHcDefaultSettings(defaultConfig);
+                                return 1;
+                            }, quarantineCorrupt: false);
+                        HiddenContentResponseFilter.InvalidateUser(userId);
+                    }
                 }
                 catch (Exception ex) when (ex is InvalidDataException
                                         || ex is Newtonsoft.Json.JsonException
@@ -394,7 +303,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                             {
                                 sb.Prefs = new SpoilerBlurUserPrefs();
                                 return 1;
-                            });
+                            }, quarantineCorrupt: false);
                     }
                 }
                 catch (Exception ex) when (ex is InvalidDataException
@@ -403,22 +312,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                                         || ex is UnauthorizedAccessException)
                 {
                     _logger.Warning($"Skipping Spoiler Guard prefs reset for {_userDisplayResolver.ResolveUserDisplay(userId)}: {ex.Message}");
+                    skippedSpoilerGuard.Add(userId);
                 }
             }
 
             // Every user took the admin's Logos switch and rating sources: re-check who shows them.
             MediaTagsApi.TagCache.OnLogoSettingsChanged();
             MediaTagsApi.TagCache.OnRatingSourceSettingsChanged();
-            _logger.Info($"Reset settings for {userCount}/{userIds.Count()} users to plugin defaults. Skipped settings: {skippedSettings.Count}, skipped HC: {skippedHc.Count}.");
+            _logger.Info($"Reset settings for {userCount}/{userIds.Length} users to plugin defaults. Skipped settings: {skippedSettings.Count}, skipped HC: {skippedHc.Count}, skipped Spoiler Guard: {skippedSpoilerGuard.Count}.");
             return Ok(new
             {
                 success = true,
                 userCount,
-                totalUsers = userIds.Count(),
+                totalUsers = userIds.Length,
                 skippedSettingsUserIds = skippedSettings,
                 skippedHcUserIds = skippedHc,
+                skippedSpoilerGuardUserIds = skippedSpoilerGuard,
             });
         }
+
+        /// <summary>The folder with the users' files could not be listed, which is not the same as there being no users.</summary>
+        private ObjectResult UsersNotListed()
+            => StatusCode(500, new { success = false, message = "The users' settings folder could not be read. Nothing was changed." });
 
         /// <summary>Body of <see cref="ApplyUserSettings"/>: plugin configuration property names to push to every user.</summary>
         public class ApplyUserSettingsRequest
@@ -434,6 +349,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
             ["DefaultSubtitleFont"] = "SelectedFontFamilyPresetIndex",
             ["DefaultSubtitleTextEffect"] = "SelectedTextEffectPresetIndex",
             ["DefaultLanguage"] = "DisplayLanguage",
+            ["WatchProgressDefaultMode"] = "WatchProgressMode",
         };
 
         /// <summary>
@@ -443,7 +359,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
         /// (<see cref="MediaTagsPageFields"/>, applied from the Media Tags tab), are returned as unsupported.
         /// </summary>
         [HttpPost("apply-user-settings")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public IActionResult ApplyUserSettings([FromBody] ApplyUserSettingsRequest request)
         {
             if (!IsAdminUser())
@@ -501,9 +417,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                 }
             }
 
+            if (!_userConfigurationManager.TryGetAllUserIds(out var userIds))
+            {
+                return UsersNotListed();
+            }
+            // A user deleted from Jellyfin is left out
+            userIds = UserConfigurationManager.WithoutDeletedUsers(_userManager, userIds);
+
             var updated = 0;
             var skipped = new List<string>();
-            foreach (var userId in _userConfigurationManager.GetAllUserIds())
+            var factory = new JellyfinEnhancedUserSettings();
+            foreach (var userId in userIds)
             {
                 try
                 {
@@ -515,10 +439,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                             foreach (var (from, to) in settingsMap)
                             {
                                 to.SetValue(s, from.GetValue(config));
+                                if (to.Name == nameof(JellyfinEnhancedUserSettings.SelectedStylePresetIndex))
+                                {
+                                    // The player draws the colours, so those of the style before go with it (the client fills in the new style's).
+                                    s.CustomSubtitleTextColor = factory.CustomSubtitleTextColor;
+                                    s.CustomSubtitleBgColor = factory.CustomSubtitleBgColor;
+                                    s.UsingCustomColors = factory.UsingCustomColors;
+                                }
                             }
 
                             return 1;
-                        });
+                        }, quarantineCorrupt: false);
                         touched = true;
                     }
 
@@ -533,7 +464,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                             }
 
                             return 1;
-                        });
+                        }, quarantineCorrupt: false);
                         HiddenContentResponseFilter.InvalidateUser(userId);
                         touched = true;
                     }

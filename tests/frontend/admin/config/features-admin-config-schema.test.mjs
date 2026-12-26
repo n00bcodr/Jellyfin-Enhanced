@@ -51,6 +51,28 @@ test('every schema field renders its control, and toggles render as switches', (
     assert.deepEqual(missing, []);
 });
 
+test('the engine escapes all five HTML characters in what it renders, dialogs included', (t) => {
+    const { dom, doc, JEAdmin } = renderPage();
+    t.after(() => dom.window.close());
+    const text = `<i> & "a" 'b'`;
+    const escaped = '&lt;i&gt; &amp; &quot;a&quot; &#039;b&#039;';
+    const written = [];
+    for (const name of ['innerHTML', 'outerHTML']) {
+        const { get, set } = Object.getOwnPropertyDescriptor(dom.window.Element.prototype, name);
+        Object.defineProperty(dom.window.Element.prototype, name, { configurable: true, get, set(html) { written.push(html); set.call(this, html); } });
+    }
+    const place = doc.body.appendChild(doc.createElement('div'));
+    place.innerHTML = '<div data-je-section="escape-check"></div>';
+    JEAdmin.define({ 'escape-check': { title: 'Check', items: [{ id: 'escapeCheck', type: 'text', prop: 'EscapeCheck', label: text, placeholder: text, attrs: { 'data-x': text } }] } });
+    JEAdmin.mount(place, { shell: false });
+    const control = doc.getElementById('escapeCheck');
+    assert.deepEqual([control.placeholder, control.dataset.x], [text, text]);
+    const section = written.find((html) => html.includes('id="escapeCheck"'));
+    assert.equal(section.split(escaped).length - 1, 3, section);
+    JEAdmin.confirm('message', text);
+    assert.equal(written.at(-1).split(escaped).length - 1, 2, 'the title and the accessible name of the dialog');
+});
+
 test('load and collect round-trip a section without touching its manual fields', (t) => {
     const { dom, doc, JEAdmin } = renderPage();
     t.after(() => dom.window.close());
@@ -66,21 +88,22 @@ test('load and collect round-trip a section without touching its manual fields',
     assert.equal(out.Untouched, 'kept');
 });
 
-// The per-user list drives the icon and the apply-to-all banner. It is generated from ResetAllUsersSettings and
+// The per-user list drives the icon and the apply-to-all banner. It is generated from SettingsDefaults.Create and
 // BuildHcDefaultSettings; this fails when either changed and scripts/generate_per_user_props.py was not run.
-test('the per-user setting list matches the controller', () => {
-    const controller = readFileSync(join(root, 'Features', 'Settings', 'JeSettingsController.cs'), 'utf8');
+test('the per-user setting list matches what the server copies into every user', () => {
+    const settings = readFileSync(join(root, 'Shared', 'Settings', 'SettingsDefaults.cs'), 'utf8');
     const defaults = readFileSync(join(root, 'Shared', 'HiddenContent', 'HiddenContentDefaults.cs'), 'utf8');
-    const a = controller.indexOf('[HttpPost("reset-all-users-settings")]');
-    const b = controller.indexOf('Reset settings for', a);
+    const a = settings.indexOf('public static JellyfinEnhancedUserSettings Create()');
+    const b = settings.indexOf('return defaultUserSettings;', a);
     const c = defaults.indexOf('public static HiddenContentSettings BuildHcDefaultSettings');
     const d = defaults.indexOf('\n        }\n', c);
-    assert.ok(a >= 0 && b > a && c >= 0 && d > c, 'the reset-all-users-settings or BuildHcDefaultSettings block was not found');
+    assert.ok(a >= 0 && b > a && c >= 0 && d > c, 'the SettingsDefaults.Create or BuildHcDefaultSettings block was not found');
     const expected = new Set([
-        ...controller.slice(a, b).matchAll(/=\s*defaultConfig\.(\w+)/g),
+        ...settings.slice(a, b).matchAll(/=\s*(?:string\.IsNullOrWhiteSpace\()?defaultConfig\.(\w+)/g),
         ...defaults.slice(c, d).matchAll(/=\s*src\.(\w+)/g)
     ].map((m) => m[1]));
     assert.ok(expected.size >= 98, `expected at least 98 per-user settings, found ${expected.size}`);
+    assert.ok(expected.has('WatchProgressDefaultMode') && expected.has('WatchProgressTimeFormat'), 'a default with a fallback for a blank counts too');
     const generated = readFileSync(join(root, '..', 'client', 'src', 'admin', 'config', 'per-user-props.ts'), 'utf8');
     const actual = new Set([...generated.matchAll(/^\s+'(\w+)',?$/gm)].map((m) => m[1]));
     assert.deepEqual([...actual].sort(), [...expected].sort(), 'run: python scripts/generate_per_user_props.py');
@@ -147,7 +170,7 @@ async function runLoader(t, { tagVersion, serverKey }) {
     t.after(() => dom.window.close());
     dom.window.console.warn = () => {};
     const urls = [];
-    dom.window.ApiClient = { getUrl: (path, query) => (query ? `${path}?v=${query.v}` : path) };
+    dom.window.ApiClient = { getUrl: (path, query) => (query ? `${path}?v=${query.v}` : path), getPluginConfiguration: async () => ({}) };
     dom.window.fetch = async (url) => {
         urls.push(url);
         if (url === '/JellyfinEnhanced/cache-key' && serverKey === null) throw new Error('offline');
@@ -184,7 +207,7 @@ test('only one copy of the page keeps its content when jellyfin-web holds severa
     const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
     t.after(() => dom.window.close());
     const { document } = dom.window;
-    dom.window.ApiClient = { getUrl: (path) => path };
+    dom.window.ApiClient = { getUrl: (path) => path, getPluginConfiguration: async () => ({}) };
     // The rewrite reads the cache key with fetch (ADMIN-CONFIG-01: no synchronous request).
     dom.window.fetch = async () => ({ status: 404, text: async () => '' });
     // jellyfin-web appends the page, then runs its head script.

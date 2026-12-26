@@ -78,7 +78,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             _logger.Info("[Jellyseerr User Import] Starting Jellyseerr user import task...");
             progress?.Report(0);
 
-            var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            var urls = SeerrAddresses.Parse(config.JellyseerrUrls, SeerrAddressSeparators.Lines);
             var jellyfinUsers = _userManager.GetUsers().ToList();
             var blockedIds = JellyseerrUserImportHelper.GetBlockedUserIds(config.JellyseerrImportBlockedUsers);
             var userIds = jellyfinUsers
@@ -93,21 +93,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             var importResult = await JellyseerrUserImportHelper.BulkImportAsync(
                 userIds, urls, config.JellyseerrApiKey, _httpClientFactory, _logger, cancellationToken);
 
-            if (importResult.Reached && importResult.Imported > 0)
+            if (importResult.Unanswered || importResult.Imported > 0)
             {
                 // Only flush caches when at least one user was actually
-                // imported, otherwise a 0-imported partial-failure run wipes
-                // every healthy cache entry.
+                // imported (or may have been, without an answer), otherwise a 0-imported
+                // partial-failure run wipes every healthy cache entry.
                 SeerrCaches.ClearUserCaches();
             }
 
-            if (importResult.Reached)
+            if (importResult.Unanswered)
+            {
+                _logger.Warning("[Jellyseerr User Import] Seerr gave no clear answer; the import may still be running there.");
+                // "Completed" in Scheduled Tasks would say that the users are there.
+                throw new SeerrTaskException("Seerr did not say whether it imported the users. The import may still be running there.");
+            }
+            else if (importResult.Completed)
             {
                 _logger.Info($"[Jellyseerr User Import] Completed. {importResult.Imported} new user(s) imported out of {userIds.Count} sent. Errors: {importResult.Errors.Count}");
             }
             else
             {
                 _logger.Warning("[Jellyseerr User Import] Import failed on all configured Jellyseerr URLs.");
+                throw new SeerrTaskException("No Seerr address took the users, so none was imported.");
             }
 
             progress?.Report(100);

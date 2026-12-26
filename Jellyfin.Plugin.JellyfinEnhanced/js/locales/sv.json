@@ -179,6 +179,7 @@
     "jellyseerr_modal_requesting": "Begär…",
     "jellyseerr_modal_toast_request_success": "{{icon:tv}} Begärde {count} säsong(er) av \"{title}\"",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} Misslyckades med att begära säsonger",
+    "jellyseerr_not_requested": "\"{title}\" efterfrågades inte.",
     "jellyseerr_modal_title_movie": "Begär film",
     "jellyseerr_modal_requested_by": "Begärd av",
     "jellyseerr_modal_overview": "Översikt",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "Nästa trailer",
     "tv_clip_auto_next": "Automatiskt nästa",
     "tv_clip_pause": "Pausa",
-    "tv_clip_other": "Välj en annan trailer"
+    "tv_clip_other": "Välj en annan trailer",
+    "requests_pending_badge_label": "{count} väntande förfrågningar",
+    "requests_pending_badge_label_one": "{count} väntande förfrågan"
 }

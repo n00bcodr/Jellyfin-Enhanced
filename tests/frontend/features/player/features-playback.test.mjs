@@ -16,6 +16,11 @@ test('playback controls without a video or an OSD say they are not available wit
 test('the percentage shortcut only shows its message and the last-position tracker is consumed once',t=>{
  const h=setup(t);Object.defineProperty(h.video,'duration',{value:200});h.JE.jumpToPercentage(25);assert.equal(h.video.currentTime,0,'jellyfin-web does the seek');assert.equal(h.toasts.at(-1),'toast_jumped_to:{"percent":25}');h.video.currentTime=50;h.JE.attachSeekTracker(h.video);h.JE.attachSeekTracker(h.video);h.video.dispatchEvent(new h.window.Event('timeupdate'));h.video.currentTime=100;h.video.dispatchEvent(new h.window.Event('seeking'));h.JE.jumpToLastPosition();assert.equal(h.video.currentTime,50);h.video.currentTime=80;h.JE.jumpToLastPosition();assert.equal(h.video.currentTime,80);
 });
+test('aspect cycle stores the native setting and fits a graphical subtitle canvas too',t=>{
+ const h=setup(t,'<div><video></video><canvas></canvas></div>'),canvas=h.document.querySelector('canvas');
+ const modes=[0,1,2].map(()=>{h.JE.cycleAspect();return [h.window.localStorage.getItem('aspectRatio'),h.video.style.objectFit,canvas.style.objectFit];});
+ assert.deepEqual(modes,[['cover','cover','cover'],['fill','fill','fill'],['auto','','contain']]);
+});
 test('player item identity comes from the video route id',t=>{
  const h=setup(t);h.window.location.hash='#!/video?id=route-item';assert.equal(h.JE.internals.player.getCurrentVideoItemId(),'route-item');
 });

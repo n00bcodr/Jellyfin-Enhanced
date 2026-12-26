@@ -109,46 +109,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             _ = DispatchAsync(batchSize);
         }
 
-        // Public so the admin "Trigger scan now" button (controller endpoint) can
-        // bypass the debounce and force a scan immediately.
-        public Task<IReadOnlyList<DispatchResult>> TriggerNowAsync()
+        private async Task DispatchAsync(int batchSize)
         {
-            return DispatchAsync(0);
-        }
-
-        private async Task<IReadOnlyList<DispatchResult>> DispatchAsync(int batchSize)
-        {
-            var results = new List<DispatchResult>();
             try
             {
                 if (JellyfinEnhanced.Instance?.Configuration is not PluginConfiguration config)
                 {
                     _logger.Warning("[SeerrScan] Cannot dispatch: plugin configuration is null");
-                    return results;
+                    return;
                 }
 
+                // Switched off while the items were counted.
+                if (!config.JellyseerrEnabled) return;
+
                 var apiKey = config.JellyseerrApiKey;
-                var urls = ParseUrls(config.JellyseerrUrls);
-                if (urls.Count == 0 || string.IsNullOrEmpty(apiKey))
+                var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.Lines);
+                if (urls.Length == 0 || string.IsNullOrEmpty(apiKey))
                 {
                     _logger.Warning("[SeerrScan] Cannot dispatch: Seerr URL(s) or API key not configured");
-                    return results;
+                    return;
                 }
 
                 foreach (var url in urls)
                 {
-                    var result = await PostScanTrigger(url, apiKey).ConfigureAwait(false);
-                    results.Add(result);
-                    if (result.Success)
+                    var failure = await PostScanTrigger(url, apiKey).ConfigureAwait(false);
+                    if (failure == null)
                     {
-                        if (batchSize > 0)
-                            _logger.Info($"[SeerrScan] Triggered Seerr recently-added scan after {batchSize} library item(s) — {url}");
-                        else
-                            _logger.Info($"[SeerrScan] Triggered Seerr recently-added scan (manual) — {url}");
+                        _logger.Info($"[SeerrScan] Triggered Seerr recently-added scan after {batchSize} library item(s) — {url}");
                     }
                     else
                     {
-                        _logger.Warning($"[SeerrScan] Trigger failed for {url}: HTTP {result.StatusCode} — {result.Body}");
+                        _logger.Warning($"[SeerrScan] Trigger failed for {url}: {failure}");
                     }
                 }
             }
@@ -156,17 +147,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             {
                 _logger.Error($"[SeerrScan] Dispatch threw: {ex.Message}");
             }
-            return results;
         }
 
-        private async Task<DispatchResult> PostScanTrigger(string url, string apiKey)
+        // Starts the scan at one address. Null when Seerr took it, else what went wrong, for the log.
+        private async Task<string?> PostScanTrigger(string url, string apiKey)
         {
-            // previously reported `Success = response.IsSuccessStatusCode`,
-            // which is true for a 200 + Cloudflare HTML challenge body — the
-            // background trigger logged "scan dispatched" when the request was
-            // actually intercepted by a reverse-proxy auth challenge. Use the
-            // helper so HTML responses are classified as failures.
-            var endpoint = $"{url.TrimEnd('/')}/api/v1/settings/jobs/{ScanJobId}/run";
+            var endpoint = $"{url}/api/v1/settings/jobs/{ScanJobId}/run";
             try
             {
                 var http = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
@@ -175,35 +161,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     HttpMethod.Post, endpoint, apiKey, bodyJson: "{}");
 
                 using var response = await http.SendAsync(request).ConfigureAwait(false);
-                var (json, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, endpoint).ConfigureAwait(false);
-                return new DispatchResult
-                {
-                    Url = url,
-                    Success = error == null,
-                    StatusCode = error?.HttpStatus ?? (int)response.StatusCode,
-                    Body = Truncate(error?.Message ?? (json ?? string.Empty), 256)
-                };
+                // Not the status alone: a proxy's login page is a 200 too.
+                var (_, error) = await Shared.Seerr.SeerrHttpHelper.ReadDocumentAsync(response, endpoint, "id").ConfigureAwait(false);
+                return error == null ? null : $"HTTP {error.HttpStatus} — {Truncate(error.Message, 256)}";
             }
             catch (Exception ex)
             {
-                return new DispatchResult
-                {
-                    Url = url,
-                    Success = false,
-                    StatusCode = 0,
-                    Body = ex.Message
-                };
+                return $"HTTP 0 — {ex.Message}";
             }
-        }
-
-        private static List<string> ParseUrls(string? raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return new List<string>();
-            return raw
-                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(u => u.Trim())
-                .Where(u => !string.IsNullOrEmpty(u))
-                .ToList();
         }
 
         private static int ClampDebounceSeconds(int requested)
@@ -233,14 +198,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 _debounceTimer.Dispose();
             }
             GC.SuppressFinalize(this);
-        }
-
-        public class DispatchResult
-        {
-            public string Url { get; set; } = string.Empty;
-            public bool Success { get; set; }
-            public int StatusCode { get; set; }
-            public string Body { get; set; } = string.Empty;
         }
     }
 }

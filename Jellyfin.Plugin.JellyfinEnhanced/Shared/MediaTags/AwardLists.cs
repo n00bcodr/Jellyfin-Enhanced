@@ -12,7 +12,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
     /// </summary>
     public static class AwardLists
     {
-        private static readonly Regex ListId = new(@"^(?:[1-9][0-9]{0,17}|[a-zA-Z0-9_-]{1,80}/[a-zA-Z0-9_-]{1,160})$", RegexOptions.Compiled);
+        private static readonly Regex ListId = new(@"^(?:[1-9][0-9]{0,17}|[a-zA-Z0-9_-]{1,80}/[a-zA-Z0-9_-]{1,160})\z", RegexOptions.Compiled);
 
         /// <summary>Accept numeric MDBList ids or a bounded owner/slug; arbitrary URLs are refused.</summary>
         public static bool IsListId(string? id) => id != null && ListId.IsMatch(id);
@@ -36,7 +36,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
                     if (item.TryGetProperty("ids", out var ids) && ids.ValueKind == JsonValueKind.Object) ids.TryGetProperty("tmdb", out id);
                     if (id.ValueKind == JsonValueKind.Undefined) item.TryGetProperty("tmdb_id", out id);
                     var text = id.ValueKind is JsonValueKind.String or JsonValueKind.Number ? id.ToString() : "";
-                    if (text.Length is > 0 and < 20 && text.All(char.IsAsciiDigit)) ranks[type + ":" + text] = rank;
+                    if (Tmdb.TmdbId.IsUsable(text)) ranks[type + ":" + text] = rank;
                 }
             }
             if (!valid) throw new JsonException("Missing list buckets");

@@ -1,22 +1,29 @@
 // An existing issue's card in the report dialog: its thread with pictures, and where Seerr accepts one, a comment box
 // with Comment and (administrators only) Close or Reopen, as on Seerr's own issue page (upstream 5421beaa).
-import { bridge, escaper, SEERR_LOG, translator } from '../../host-details';
+import { apiClient, bridge, SEERR_LOG, translator } from '../../host-details';
 import { filled, idText, record, records, str, type JsonRecord } from '../domain/json';
+import { avatarSource } from '../../../shared/url-domain';
 import { isResolved, issueDate, personName } from './issue-model';
+import { answerFirst } from '../../../../core/answer-first';
+import { mayHaveGoneThrough } from '../../../shared/seerr-failure';
+import { hideBrokenPictures } from '../../../../core/ui/broken-pictures';
+import { escapeHtml } from '../../../../core/ui/escape-html';
+import { dateLocale } from '../../../shared/date-locale';
+import { isAltGr } from '../../../shared/alt-gr';
 
 const JE = bridge();
-const escapeHtml = escaper(JE);
 const t = translator(JE);
 const logPrefix = `${SEERR_LOG} Issue Reporter:`;
 
 type IssueStatus = 'open' | 'resolved';
-const userName = (user: unknown): string => personName(user) || 'Someone';
+/** Whoever pressed has gone on, and is not looking at this any more. */
+const FAILURE_MS = 6000;
+const userName = (user: unknown): string => personName(user) || t('jellyseerr_issue_someone', 'Someone');
 
 /** Seerr's own picture comes through the plugin; the initial stays when there is none or it fails to load. */
 function avatarHtml(user: unknown): string {
-    const avatar = str(record(user)?.avatar) ?? '';
-    const source = avatar.startsWith('/') ? `/JellyfinEnhanced/proxy/avatar?path=${encodeURIComponent(avatar)}` : avatar;
-    const image = source ? `<img class="je-request-avatar" data-avatar-src="${escapeHtml(source)}" alt="" style="display:none" onerror="this.style.display='none'">` : '';
+    const source = avatarSource(str(record(user)?.avatar));
+    const image = source ? `<img class="je-request-avatar" data-avatar-src="${escapeHtml(source)}" alt="" style="display:none" data-je-hide-broken>` : '';
     return `<span class="jellyseerr-issue-avatar" aria-hidden="true">${escapeHtml(userName(user).charAt(0).toUpperCase())}${image}</span>`;
 }
 
@@ -24,11 +31,11 @@ const UNITS: ReadonlyArray<readonly [Intl.RelativeTimeFormatUnit, number]> = [['
 let relative: Intl.RelativeTimeFormat | null = null;
 
 /** "3 hours ago", in the viewer's language. */
-export function timeAgo(value: unknown, now = Date.now()): string {
+function timeAgo(value: unknown, now = Date.now()): string {
     const seconds = (new Date(String(value ?? '')).getTime() - now) / 1000;
     if (!Number.isFinite(seconds)) return '';
     const [unit, size] = UNITS.find(([, length]) => Math.abs(seconds) >= length) ?? ['second', 1];
-    relative ??= new Intl.RelativeTimeFormat(undefined, { numeric: 'always' });
+    relative ??= new Intl.RelativeTimeFormat(dateLocale(), { numeric: 'always' });
     return relative.format(Math.round(seconds / size), unit);
 }
 
@@ -58,15 +65,15 @@ function buttonHtml(style: 'primary' | 'secondary' | 'danger', icon: 'chat_bubbl
 }
 
 /** One issue's card. The comment box shows only where Seerr would accept it (the server's canComment). */
-export function issueCardHtml(issue: JsonRecord, canSetStatus: boolean): string {
+function issueCardHtml(issue: JsonRecord, canSetStatus: boolean): string {
     const statusLabels: Readonly<Record<string, string>> = { 1: t('jellyseerr_issue_open', 'Open'), 2: t('jellyseerr_issue_resolved', 'Resolved') };
     const createdAt = issueDate(issue.createdAt);
     // The first comment is the description of an issue with no message of its own.
     const [first, ...rest] = records(issue.comments);
     const comments = rest.map(commentHtml).join('');
-    const message = escapeHtml(filled(issue.message) ?? filled(first?.message) ?? '(No description)');
+    const message = escapeHtml(filled(issue.message) ?? filled(first?.message) ?? t('jellyseerr_issue_no_description'));
     const resolved = isResolved(issue.status);
-    const statusText = statusLabels[String(issue.status)] || (resolved ? 'Resolved' : 'Open');
+    const statusText = statusLabels[String(issue.status)] || statusLabels[resolved ? 2 : 1] || '';
     const suffix = resolved ? 'resolved' : 'open';
     const id = escapeHtml(idText(issue.id));
     const summary = `<span class="jellyseerr-pill pill-number-${suffix}">#${id}</span><span class="jellyseerr-pill pill-status-${suffix}">${escapeHtml(statusText)}</span>${createdAt ? ` <span class="jellyseerr-issue-date">${escapeHtml(createdAt)}</span>` : ''}`;
@@ -90,73 +97,322 @@ export function issueCardHtml(issue: JsonRecord, canSetStatus: boolean): string 
                                 `;
 }
 
+/** What is on its way to Seerr, by issue: every card of it shows that besides what Seerr says. */
+interface Comment { readonly key: string; readonly text: JsonRecord }
+const sending = new Map<number, Comment[]>();
+let comments = 0;
+/** Text that Seerr did not take, by issue: it is in the box again, also in a dialog opened later. */
+const unsent = new Map<number, string>();
+/** The comments in there of which nobody knows whether Seerr took them, and how many like each there were before. */
+const unsure = new Map<number, ReadonlyArray<{ readonly message: string; readonly before: number }>>();
+/** What Seerr has of an issue whose status is on its way to it. */
+const confirmed = new Map<number, IssueStatus>();
+/** How many changes of an issue Seerr has answered: what was read meanwhile can be the issue from before one. */
+const answered = new Map<number, number>();
+JE.session?.onUserChange?.('issue-thread', () => { sending.clear(); unsent.clear(); unsure.clear(); confirmed.clear(); answered.clear(); });
+export const answersTo = (id: number): number => answered.get(id) ?? 0;
+const hasAnswered = (id: number): void => { answered.set(id, answersTo(id) + 1); };
+
+const lineOf = (id: number): string => `seerr-issue:${id}`;
+const cardsOf = (id: number): NodeListOf<HTMLElement> => document.querySelectorAll<HTMLElement>(`.jellyseerr-issue-card[data-issue-id="${id}"]`);
+
+function elementsOf(html: string): Element[] {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    return [...template.content.children];
+}
+
 /** Comment needs text; the status button's label follows it. */
 function syncReply(card: Element): void {
     const hasText = !!card.querySelector('textarea')?.value.trim();
     const comment = card.querySelector<HTMLButtonElement>('[data-comment]');
-    if (comment) comment.disabled = !hasText;
+    if (comment) {
+        // Switched off, it would lose the focus to nobody: while it has it, it only says that there is nothing to send.
+        const keeps = !hasText && comment === document.activeElement;
+        comment.disabled = !hasText && !keeps;
+        if (keeps) comment.setAttribute('aria-disabled', 'true');
+        else comment.removeAttribute('aria-disabled');
+    }
     const statusButton = card.querySelector<HTMLElement>('[data-status]');
     const label = statusButton?.querySelector('.jellyseerr-issue-button-label');
     if (label) label.textContent = statusButtonLabel(statusButton?.dataset.status, hasText);
 }
 
-/** Comment on, close or reopen an issue. Typed text goes first, so a failure never closes without it. */
-async function changeIssue(button: HTMLButtonElement, canSetStatus: boolean): Promise<void> {
+/** Makes the card say another status. Its button stays the same one, for the focus on it. */
+function showStatus(card: Element, status: IssueStatus): void {
+    const resolved = status === 'resolved', former = resolved ? 'open' : 'resolved';
+    for (const pill of card.querySelectorAll(`.pill-number-${former}, .pill-status-${former}`)) {
+        const isStatus = pill.classList.contains(`pill-status-${former}`);
+        pill.className = `jellyseerr-pill pill-${isStatus ? 'status' : 'number'}-${status}`;
+        if (isStatus) pill.textContent = resolved ? t('jellyseerr_issue_resolved', 'Resolved') : t('jellyseerr_issue_open', 'Open');
+    }
+    const button = card.querySelector<HTMLElement>('[data-status]');
+    if (!button) return;
+    button.dataset.status = former;
+    button.classList.toggle('jellyseerr-modal-button-secondary', resolved);
+    button.classList.toggle('jellyseerr-modal-button-danger', !resolved);
+    const icon = button.querySelector('.material-icons');
+    if (icon) icon.textContent = resolved ? 'refresh' : 'check_circle_outline';
+    syncReply(card);
+}
+
+const saysOf = (comment: Element | undefined): string => ['-body', '-meta strong'].map(part => comment?.querySelector(`.jellyseerr-issue-comment${part}`)?.textContent ?? '').join('\n');
+
+/** Draws the comments: those Seerr has (`issue`; left out, they stay as they are), then those on their way to it. */
+function showComments(card: HTMLElement, issue?: JsonRecord): void {
+    let thread = card.querySelector('.jellyseerr-issue-comments');
+    const own = thread ? [...thread.querySelectorAll('[data-sending]')] : [];
+    const waiting = (sending.get(Number(card.dataset.issueId)) ?? []).flatMap(({ key, text }) => {
+        const drawn = elementsOf(commentHtml(text));
+        for (const comment of drawn) comment.setAttribute('data-sending', key);
+        return drawn;
+    });
+    if (!thread && (waiting.length || issue)) {
+        thread = document.createElement('div');
+        thread.className = 'jellyseerr-issue-comments';
+        card.insertBefore(thread, card.querySelector('.jellyseerr-issue-reply'));
+    }
+    if (issue) {
+        // One that is there already stays, with its picture. (Of one's own only Seerr knows the picture.)
+        const there = thread ? [...thread.children].filter(comment => !own.includes(comment)) : [];
+        elementsOf(records(issue.comments).slice(1).map(commentHtml).join('')).forEach((comment, index) => {
+            const former = there[index];
+            if (former && !former.hasAttribute('data-sent') && saysOf(former) === saysOf(comment)) return;
+            if (former) former.replaceWith(comment);
+            else thread?.insertBefore(comment, own[0] ?? null);
+        });
+        for (const gone of there.slice(Math.max(0, records(issue.comments).length - 1))) gone.remove();
+    }
+    for (const former of own) former.remove();
+    thread?.append(...waiting);
+    if (!thread?.childElementCount) thread?.remove();
+    JE.helpers?.hydrateAvatarImages?.(card);
+}
+
+/** Puts back what somebody typed, before what they have typed since. */
+function giveBack(card: Element, text: string): void {
+    const input = card.querySelector('textarea');
+    if (!input) return;
+    input.value = input.value.trim() ? `${text}\n\n${input.value}` : text;
+    syncReply(card);
+}
+
+/** What giveBack put together, without one of its parts. */
+function without(text: string, message: string): string {
+    const at = `\n\n${text}\n\n`.indexOf(`\n\n${message}\n\n`);
+    return at < 0 ? text : [text.slice(0, Math.max(0, at - 2)), text.slice(at + message.length + 2)].filter(Boolean).join('\n\n');
+}
+
+/** Seerr took comments after all, as `issue` shows: their text is not left in the box to be sent once more. */
+function clearTaken(id: number, issue: JsonRecord): void {
+    const has = records(issue.comments).slice(1), all = unsure.get(id) ?? [];
+    const taken = all.filter(({ message, before }) => has.filter(comment => comment.message === message).length > before);
+    if (!taken.length) return;
+    if (taken.length < all.length) unsure.set(id, all.filter(comment => !taken.includes(comment)));
+    else unsure.delete(id);
+    const rest = (text: string): string => taken.reduce((left, { message }) => without(left, message), text);
+    const kept = rest(unsent.get(id) ?? '');
+    if (kept) unsent.set(id, kept);
+    else unsent.delete(id);
+    for (const card of cardsOf(id)) {
+        const input = card.querySelector('textarea');
+        if (input) input.value = rest(input.value);
+        syncReply(card);
+    }
+}
+
+/** An issue's card as an element, with what is on its way to Seerr. */
+export function issueCard(issue: JsonRecord, canSetStatus: boolean): Element {
+    const card = elementsOf(issueCardHtml(issue, canSetStatus))[0] as HTMLElement, id = Number(card.dataset.issueId);
+    clearTaken(id, issue);
+    const status = answerFirst(JE).unconfirmed(lineOf(id)), text = unsent.get(id);
+    if (status === 'open' || status === 'resolved') showStatus(card, status);
+    if (sending.has(id)) showComments(card);
+    if (text) giveBack(card, text);
+    return card;
+}
+
+/**
+ * How many open issues the title has. `waiting` is what a change does to the number for as long as Seerr has not answered it, 0
+ * when nothing is on its way; `made`, with an answer, is what it did to the number that Seerr has.
+ */
+export type CountOpen = (change: string, waiting: number, made?: number) => void;
+
+interface Thread { readonly sameAccount: () => boolean; readonly countOpen: CountOpen; readonly me: () => string }
+
+/** Reads an issue again and corrects its cards, which stay where they are. */
+async function readAgain(id: number, sameAccount: () => boolean): Promise<void> {
+    if (!cardsOf(id).length) return;
+    const answers = answersTo(id), issue = record(await JE.jellyseerrAPI?.fetchIssueById(id));
+    if (!sameAccount()) return;
+    if (answers !== answersTo(id)) return readAgain(id, sameAccount);
+    if (!issue) return;
+    const settled = answerFirst(JE).unconfirmed(lineOf(id)) === undefined;
+    for (const card of cardsOf(id)) {
+        if (settled) showStatus(card, isResolved(issue.status) ? 'resolved' : 'open');
+        showComments(card, issue);
+    }
+    clearTaken(id, issue);
+}
+
+/** An issue was read when Seerr had given that many `answers`, and drawn: one that came since is not in it. */
+export function catchUp(id: number, answers: number, sameAccount: () => boolean): void {
+    if (answers !== answersTo(id)) void readAgain(id, sameAccount);
+}
+
+/** Counts a status that is on its way; with an answer, `now` is what Seerr has. */
+function countStatus(id: number, count: CountOpen, now?: IssueStatus): void {
+    const isOpen = (status: unknown): number => status === 'open' ? 1 : 0;
+    const before = confirmed.get(id), wanted = answerFirst(JE).unconfirmed(lineOf(id)), has = now ?? before;
+    if (wanted === undefined) confirmed.delete(id);
+    else if (now) confirmed.set(id, now);
+    count(`issue:${id}`, wanted === undefined ? 0 : isOpen(wanted) - isOpen(has), now && isOpen(now) - isOpen(before));
+}
+
+/** Says that a change did not go through, or that nobody knows whether it did; then the issue is read again. */
+function notChanged(id: number, sameAccount: () => boolean, error: unknown): null {
+    if (!sameAccount()) return null;
+    console.error(`${logPrefix} Failed to update issue ${id}:`, error);
+    const unknown = mayHaveGoneThrough(error);
+    JE.toast?.(t(unknown ? 'requests_action_outcome_unknown' : 'jellyseerr_issue_update_error'), FAILURE_MS, { failed: true });
+    if (unknown) void readAgain(id, sameAccount);
+    return null;
+}
+
+/** `last`: nothing is sent for the issue after it, so that it can be read again. */
+function sendComment(id: number, message: string, last: boolean, { sameAccount, me }: Thread): { readonly refused: boolean } {
+    const outcome = { refused: false }, api = JE.jellyseerrAPI;
+    const before = [...cardsOf(id)[0]?.querySelectorAll('.jellyseerr-issue-comment-body') ?? []].filter(body => body.textContent === message).length;
+    const comment: Comment = { key: String(++comments), text: { message, createdAt: new Date(Date.now() - 1000).toISOString(), user: { displayName: me() } } };
+    const over = (): void => {
+        const left = (sending.get(id) ?? []).filter(other => other !== comment);
+        if (left.length) sending.set(id, left);
+        else sending.delete(id);
+    };
+    answerFirst(JE).press({
+        key: lineOf(id),
+        show() {
+            unsent.delete(id);
+            unsure.delete(id);
+            sending.set(id, [...sending.get(id) ?? [], comment]);
+            for (const card of cardsOf(id)) showComments(card);
+            return () => {
+                over();
+                unsent.set(id, [message, unsent.get(id)].filter(Boolean).join('\n\n'));
+                for (const card of cardsOf(id)) { showComments(card); giveBack(card, message); }
+            };
+        },
+        send: () => api ? api.replyToIssue(id, message) : Promise.reject(new Error('Seerr is not available')),
+        done() {
+            hasAnswered(id);
+            over();
+            for (const card of cardsOf(id)) {
+                const drawn = card.querySelector(`[data-sending="${comment.key}"]`);
+                drawn?.removeAttribute('data-sending');
+                drawn?.setAttribute('data-sent', '');
+            }
+            // As Seerr shows it: the name and picture it has for this person, and what others wrote meanwhile.
+            if (last && sameAccount()) void readAgain(id, sameAccount);
+        },
+        failed(error) {
+            hasAnswered(id);
+            outcome.refused = true;
+            if (mayHaveGoneThrough(error)) unsure.set(id, [...unsure.get(id) ?? [], { message, before }]);
+            return notChanged(id, sameAccount, error);
+        }
+    });
+    return outcome;
+}
+
+const isTv = (): boolean => JE.core?.ui?.isTvLayout?.() === true;
+/** Where a text box with the focus brings the screen's keyboard up: on a TV, and where one points with a finger. */
+const typesOnScreen = (): boolean => isTv() || window.matchMedia?.('(pointer: coarse)').matches === true;
+
+/**
+ * Comment on, close or reopen an issue: the card says so with the press. Typed text goes first, so a failure never closes
+ * without it. The issue number and the text are the account's that opened the dialog: nothing is sent, said or read again
+ * for another one.
+ */
+function changeIssue(button: HTMLButtonElement, thread: Thread): void {
     const card = button.closest<HTMLElement>('.jellyseerr-issue-card');
     const input = card?.querySelector('textarea');
     const api = JE.jellyseerrAPI;
-    if (!card || !input || !api) return;
+    const { sameAccount, countOpen } = thread;
+    if (!card || !input || !api || !sameAccount()) return;
     const wanted = button.dataset.status;
     const status: IssueStatus | null = wanted === 'open' || wanted === 'resolved' ? wanted : null;
     const message = input.value.trim();
     if (!status && !message) return;
-    const issueId = Number(card.dataset.issueId);
-    card.querySelectorAll<HTMLButtonElement>('.jellyseerr-issue-reply button').forEach(b => { b.disabled = true; });
-    input.readOnly = true;
-    let changed = false;
-    try {
-        if (message) {
-            await api.replyToIssue(issueId, message);
-            changed = true;
-            input.value = '';
-        }
-        if (status) {
-            await api.setIssueStatus(issueId, status);
-            changed = true;
-        }
-    } catch (error) {
-        console.error(`${logPrefix} Failed to update issue ${issueId}:`, error);
-        JE.toast?.(t('jellyseerr_issue_update_error'), 4000);
-    }
-    const issue = changed ? record(await api.fetchIssueById(issueId)) : null;
-    if (!issue) {
-        input.readOnly = false;
-        card.querySelectorAll<HTMLButtonElement>('[data-status]').forEach(b => { b.disabled = false; });
+    const id = Number(card.dataset.issueId);
+    let comment: { readonly refused: boolean } | null = null;
+    if (message) {
+        // One can go on writing. Where the box would cover the comment that was just made, the button has the focus, also after
+        // a finger, which does not give it in every browser: the keyboard goes, and what is typed next is for this dialog.
+        if (!status) (typesOnScreen() ? button : input).focus();
+        input.value = '';
         syncReply(card);
-        return;
+        comment = sendComment(id, message, !status, thread);
     }
-    const template = document.createElement('template');
-    template.innerHTML = issueCardHtml(issue, canSetStatus).trim();
-    const redrawn = template.content.firstElementChild;
-    if (!redrawn) return;
-    card.replaceWith(redrawn);
-    const redrawnInput = redrawn.querySelector('textarea');
-    if (redrawnInput) {
-        redrawnInput.value = input.value;
-        syncReply(redrawn);
-    }
-    JE.helpers?.hydrateAvatarImages?.(redrawn);
+    if (!status) return;
+    answerFirst(JE).press({
+        key: lineOf(id),
+        state: status,
+        show() {
+            const former: IssueStatus = status === 'open' ? 'resolved' : 'open';
+            for (const each of cardsOf(id)) showStatus(each, status);
+            if (!confirmed.has(id)) confirmed.set(id, former);
+            countStatus(id, countOpen);
+            return () => { for (const each of cardsOf(id)) showStatus(each, former); };
+        },
+        send: () => comment?.refused || !sameAccount() ? Promise.reject(new Error('Not sent')) : api.setIssueStatus(id, status),
+        done() {
+            hasAnswered(id);
+            countStatus(id, countOpen, status);
+            if (comment && sameAccount()) void readAgain(id, sameAccount);
+        },
+        failed(error) {
+            hasAnswered(id);
+            countStatus(id, countOpen, confirmed.get(id));
+            // (Of a comment that did not go through it was said already.)
+            if (comment?.refused) return null;
+            if (comment && sameAccount() && !mayHaveGoneThrough(error)) void readAgain(id, sameAccount);
+            return notChanged(id, sameAccount, error);
+        }
+    });
 }
 
-/** Lets the issue cards drawn into `body` take comments and status changes. */
-export function wireIssueThread(body: Element, canSetStatus: boolean): void {
+/** Lets the issue cards drawn into `body` take comments and status changes, for the account that opened the dialog. */
+export function wireIssueThread(body: Element, sameAccount: () => boolean, countOpen: CountOpen): void {
+    hideBrokenPictures(body);
+    let name = '';
+    // (Jellyfin's client keeps who is signed in.)
+    apiClient().getCurrentUser?.().then(user => { name = str(record(user)?.Name) ?? ''; }).catch(() => {});
+    const thread: Thread = { sameAccount, countOpen, me: () => name };
+    const replyButton = (event: Event): HTMLButtonElement | null =>
+        event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.jellyseerr-issue-reply button') : null;
     body.addEventListener('input', event => {
         const target = event.target instanceof Element ? event.target : null;
-        const card = target?.closest('.jellyseerr-issue-reply') ? target.closest('.jellyseerr-issue-card') : null;
-        if (card) syncReply(card);
+        const card = target?.closest('.jellyseerr-issue-reply') ? target.closest<HTMLElement>('.jellyseerr-issue-card') : null;
+        if (!card) return;
+        unsent.delete(Number(card.dataset.issueId));
+        syncReply(card);
     });
     body.addEventListener('click', event => {
-        const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.jellyseerr-issue-reply button') : null;
-        if (button) void changeIssue(button, canSetStatus);
+        const button = replyButton(event);
+        // The second click of a double click would take back what the first one did: the button says the opposite by then.
+        if (button && (event as MouseEvent).detail < 2) changeIssue(button, thread);
+    });
+    // (JE's shortcuts leave the keys pressed in this dialog alone.)
+    (body.closest('[role="dialog"]') ?? body).setAttribute('data-je-own-keys', '');
+    body.addEventListener('keydown', event => {
+        const keyEvent = event as KeyboardEvent;
+        const { repeat, key, ctrlKey, altKey, metaKey } = keyEvent;
+        const button = replyButton(event);
+        // So would a key that is held down.
+        if (repeat && (key === 'Enter' || key === ' ') && button) event.preventDefault();
+        // What is typed on Comment begins the next one, and lands in the box. (A remote has digits, but no letters;
+        // AltGr reaches the browser as Ctrl+Alt or Alt, and still writes a sign.)
+        const typed = key.length === 1 && key !== ' ' && !metaKey && (isAltGr(keyEvent) || (!ctrlKey && !altKey)) && !(isTv() && /\d/.test(key));
+        if (typed && button?.matches('[data-comment]')) button.closest('.jellyseerr-issue-card')?.querySelector('textarea')?.focus();
     });
 }

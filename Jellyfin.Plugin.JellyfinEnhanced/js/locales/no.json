@@ -179,6 +179,7 @@
     "jellyseerr_modal_requesting": "Ber om…",
     "jellyseerr_modal_toast_request_success": "{{icon:tv}} Forespurt {count} sesong(er) av \"{title}\"",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} Kunne ikke forespørre sesonger",
+    "jellyseerr_not_requested": "\"{title}\" ble ikke forespurt.",
     "jellyseerr_modal_title_movie": "Be om film",
     "jellyseerr_modal_requested_by": "Forespurt av",
     "jellyseerr_modal_overview": "Oversikt",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "Neste trailer",
     "tv_clip_auto_next": "Neste automatisk",
     "tv_clip_pause": "Pause",
-    "tv_clip_other": "Velg en annen trailer"
+    "tv_clip_other": "Velg en annen trailer",
+    "requests_pending_badge_label": "{count} ventende forespørsler",
+    "requests_pending_badge_label_one": "{count} ventende forespørsel"
 }

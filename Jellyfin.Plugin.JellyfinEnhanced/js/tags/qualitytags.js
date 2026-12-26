@@ -20,15 +20,15 @@
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
   var export2 = /* @__PURE__ */ sharedExport(shared2, "finite");
-  var export4 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
-  var export52 = /* @__PURE__ */ sharedExport(shared2, "memberRecord");
-  var export6 = /* @__PURE__ */ sharedExport(shared2, "memberText");
-  var export7 = /* @__PURE__ */ sharedExport(shared2, "members");
-  var export9 = /* @__PURE__ */ sharedExport(shared2, "own");
-  var export10 = /* @__PURE__ */ sharedExport(shared2, "record");
-  var export11 = /* @__PURE__ */ sharedExport(shared2, "records");
-  var export12 = /* @__PURE__ */ sharedExport(shared2, "stringList");
-  var export13 = /* @__PURE__ */ sharedExport(shared2, "text");
+  var export52 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export6 = /* @__PURE__ */ sharedExport(shared2, "memberRecord");
+  var export7 = /* @__PURE__ */ sharedExport(shared2, "memberText");
+  var export8 = /* @__PURE__ */ sharedExport(shared2, "members");
+  var export10 = /* @__PURE__ */ sharedExport(shared2, "own");
+  var export11 = /* @__PURE__ */ sharedExport(shared2, "record");
+  var export12 = /* @__PURE__ */ sharedExport(shared2, "records");
+  var export13 = /* @__PURE__ */ sharedExport(shared2, "stringList");
+  var export14 = /* @__PURE__ */ sharedExport(shared2, "text");
 
   // client/src/features/media-tags/types/quality/quality-data.ts
   var resolutionOrder = ["8K", "4K", "1440p", "1080p", "1080i", "720p", "576p", "576i", "480p", "480i", "LOW-RES", "SD"];
@@ -274,7 +274,7 @@
 
   // client/src/features/media-tags/types/quality/quality-rules.ts
   function listed(value) {
-    return value ? export7(value).map((member) => member === null || member === void 0 ? null : export10(member)) : null;
+    return value ? export8(value).map((member) => member === null || member === void 0 ? null : export11(member)) : null;
   }
   function createQualityRules(host) {
     function selectAudioStreamsForLanguage(audioStreams, preferred) {
@@ -322,7 +322,7 @@
     }
     function truthfulLegacyAudio(codec, channels, streams) {
       const tracks = streams.map((stream) => ({ label: detectCurrentAudioCodec([stream]), bucket: legacyBucket(trackChannels(stream)), stream }));
-      const holds = (track) => (codec === null || track.label !== null && (export9(LEGACY_STANDS_FOR, codec) || []).includes(track.label)) && (channels === null || LEGACY_BUCKETS.indexOf(track.bucket ?? "") >= LEGACY_BUCKETS.indexOf(channels));
+      const holds = (track) => (codec === null || track.label !== null && (export10(LEGACY_STANDS_FOR, codec) || []).includes(track.label)) && (channels === null || LEGACY_BUCKETS.indexOf(track.bucket ?? "") >= LEGACY_BUCKETS.indexOf(channels));
       if (tracks.some(holds)) return { codec, channels };
       let best = null;
       for (const track of tracks) {
@@ -330,7 +330,7 @@
         if (label && (best === null || distinctRank(label, "audio") < distinctRank(best.text, "audio"))) best = { text: label, track };
       }
       if (!best) return { codec: null, channels: null };
-      return { codec: best.track.label === null ? null : export9(LEGACY_NAME, best.track.label) ?? null, channels: best.track.bucket };
+      return { codec: best.track.label === null ? null : export10(LEGACY_NAME, best.track.label) ?? null, channels: best.track.bucket };
     }
     function getChannelTag(audioStreams) {
       if (audioStreams.length === 0) return null;
@@ -455,7 +455,7 @@
         return !count || bed + lfe === count || bed + lfe + height === count;
       };
       const layout = String(stream.ChannelLayout || "").toLowerCase().replace(/\(.*\)$/, "").trim();
-      const namedLayout = export9(NAMED_LAYOUTS, layout);
+      const namedLayout = export10(NAMED_LAYOUTS, layout);
       if (namedLayout && agrees(namedLayout)) return namedLayout;
       const numeric = /^(\d)\.(\d)(?:\.(\d))?$/.exec(layout);
       if (numeric && agrees(numeric.slice(1).filter(Boolean).join("."))) return numeric.slice(1).filter(Boolean).join(".");
@@ -463,7 +463,7 @@
       const named = /(?:^|[^a-z0-9_])([1-7])[. ]([01])(?:\.([246]))?(?![a-z0-9_])/.exec(title);
       const fromTitle = named ? named.slice(1).filter(Boolean).join(".") : /(?:^|[^a-z0-9_])stereo(?![a-z0-9_])/.test(title) ? "2.0" : /(?:^|[^a-z0-9_])mono(?![a-z0-9_])/.test(title) ? "1.0" : null;
       if (fromTitle && agrees(fromTitle)) return fromTitle;
-      return export9(COUNT_LAYOUTS, String(stream.Channels)) || null;
+      return export10(COUNT_LAYOUTS, String(stream.Channels)) || null;
     }
     function trackAudioLabel(stream) {
       const codec = detectCurrentAudioCodec([stream]);
@@ -497,7 +497,7 @@
     };
     function videoRangeFacts(video) {
       const type = String(video?.VideoRangeType || "").toLowerCase();
-      const known = export9(RANGE_TYPES, type);
+      const known = export10(RANGE_TYPES, type);
       if (known) return known;
       const title = `${String(video?.DisplayTitle || "")} ${type}`.toLowerCase();
       const word = (pattern) => new RegExp(`(?:^|[^a-z0-9_])(?:${pattern})(?![a-z0-9_])`).test(title);
@@ -571,7 +571,7 @@
       let mediaStreams = listed(rawStreams);
       let mediaSources = listed(rawSources);
       const versions = versionCount(mediaStreams, mediaSources);
-      const probed = (id) => !!id && (mediaStreams?.some((s) => s?.SourceId === id && (s.Type === "Video" || s.Type === "Audio")) || export11(mediaSources?.find((s) => s?.Id === id)?.MediaStreams).some((s) => s.Type === "Video" || s.Type === "Audio"));
+      const probed = (id) => !!id && (mediaStreams?.some((s) => s?.SourceId === id && (s.Type === "Video" || s.Type === "Audio")) || export12(mediaSources?.find((s) => s?.Id === id)?.MediaStreams).some((s) => s.Type === "Video" || s.Type === "Audio"));
       const versionId = sourceId && (mediaStreams?.some((s) => s?.SourceId === sourceId) || mediaSources?.some((s) => s?.Id === sourceId)) ? sourceId : mediaSources?.find((s) => probed(s?.Id))?.Id || mediaSources?.find((s) => s?.Id)?.Id || mediaStreams?.find((s) => s?.SourceId)?.SourceId;
       if (versionId) {
         const version = mediaSources?.find((s) => s?.Id === versionId);
@@ -587,19 +587,19 @@
             Source: version.Source,
             Edition: version.Edition
           } : {},
-          DistinctQualities: itemData?.DistinctQualities ? export7(itemData.DistinctQualities).map(export52).filter((q) => q.SourceId === versionId) : void 0
+          DistinctQualities: itemData?.DistinctQualities ? export8(itemData.DistinctQualities).map(export6).filter((q) => q.SourceId === versionId) : void 0
         };
       }
       const qualities = /* @__PURE__ */ new Set();
       let videoStreams = [];
       let audioStreams = [];
       if (mediaStreams) {
-        const streams = mediaStreams.map(export52);
+        const streams = mediaStreams.map(export6);
         videoStreams = streams.filter((s) => s.Type === "Video");
         audioStreams = streams.filter((s) => s.Type === "Audio");
       }
       if (mediaSources?.[0]?.MediaStreams) {
-        const sourceStreams = export7(mediaSources[0].MediaStreams).map(export52);
+        const sourceStreams = export8(mediaSources[0].MediaStreams).map(export6);
         videoStreams = videoStreams.concat(sourceStreams.filter((s) => s.Type === "Video"));
         audioStreams = audioStreams.concat(sourceStreams.filter((s) => s.Type === "Audio"));
       }
@@ -703,7 +703,7 @@
         if (audioTag) qualities.add(audioTag);
       } else {
         for (let i = 0; i < audioStreams.length; i++) {
-          const stream = export10(audioStreams[i]);
+          const stream = export11(audioStreams[i]);
           const displayTitle = String(stream.DisplayTitle || "");
           const atmosRegex = /atmos/i;
           const truehd = /truehd/i;
@@ -724,7 +724,7 @@
         }
         if (!audioTag) {
           for (let i = 0; i < audioStreams.length; i++) {
-            const stream = export10(audioStreams[i]);
+            const stream = export11(audioStreams[i]);
             const codec = String(stream.Codec || "").toLowerCase();
             const profile = String(stream.Profile || "").toLowerCase();
             if (codec.includes("truehd") || profile.includes("truehd")) {
@@ -760,7 +760,7 @@
       }
       if (mediaSources) {
         for (const member of mediaSources) {
-          const source = export52(member);
+          const source = export6(member);
           const path = withoutReleaseGroup(String(source.Path || "")).toLowerCase();
           const has3D = /(?:^|[^a-z0-9])3d(?![a-z0-9])/.test(path);
           const has3DFormat = /(?:^|[^a-z0-9])(?:hsbs|fsbs|htab|ftab|mvc)(?![a-z0-9])/.test(path);
@@ -803,7 +803,7 @@
           qualities.add("Physical");
         }
       }
-      const namedSource = export13(itemData?.Source);
+      const namedSource = export14(itemData?.Source);
       if (namedSource && sourceOrder.includes(namedSource)) {
         for (const source of sourceOrder) qualities.delete(source);
         qualities.add(namedSource);
@@ -813,17 +813,17 @@
       const bitrate = singleTrack ? null : bitrateText((mediaSources?.find((s) => s?.Id === versionId) || mediaSources?.find((s) => s?.Id))?.Bitrate);
       if (bitrate) qualities.add(`bitrate:${bitrate}`);
       if (!singleTrack && displayModeKey() !== "000") {
-        const distinct = itemData?.DistinctQualities ? export7(itemData.DistinctQualities) : distinctQualities(videoStreams, audioStreams);
+        const distinct = itemData?.DistinctQualities ? export8(itemData.DistinctQualities) : distinctQualities(videoStreams, audioStreams);
         for (const category of ["audio", "videoCodec", "dynamicRange"]) {
           if (!allValues(category)) continue;
           for (const label of qualities) if (categorize(label) === category) qualities.delete(label);
           const facts = category === "audio" && legacyAudio ? distinctQualities([], audioStreams) : distinct;
-          let values = facts.map(export52).filter((value) => value.Category === (category === "audio" ? "audioInfo" : category));
+          let values = facts.map(export6).filter((value) => value.Category === (category === "audio" ? "audioInfo" : category));
           if (category === "audio" && host.preferredAudioLanguage()) {
             const languages = new Set(audioStreams.map((stream) => stream.Language || null));
             values = values.filter((value) => languages.has(value.Language || null));
           }
-          for (const value of values) qualities.add(export6(value.Label));
+          for (const value of values) qualities.add(export7(value.Label));
         }
       }
       return Array.from(qualities);
@@ -874,21 +874,21 @@
     function aggregateQualities(entry, representative) {
       const policy = aggregationPolicy();
       const summary = entry.QualitySummary;
-      if (entry.Type !== "Series" && entry.Type !== "Season" || !export4(summary) || policy === "representative") return representative;
+      if (entry.Type !== "Series" && entry.Type !== "Season" || !export52(summary) || policy === "representative") return representative;
       const categoryKeys = { resolution: "resolution", source: "source", dynamicRange: "dynamicRange", videoCodec: "videoCodec", audioInfo: "audio" };
-      const qualities = (policy === "latest" ? export7(summary.LatestExtras) : representative.filter((label) => !Object.values(categoryKeys).includes(categorize(label) ?? ""))).map(export6).filter((label) => !isSingleItemFact(label));
+      const qualities = (policy === "latest" ? export8(summary.LatestExtras) : representative.filter((label) => !Object.values(categoryKeys).includes(categorize(label) ?? ""))).map(export7).filter((label) => !isSingleItemFact(label));
       const preferred = host.preferredAudioLanguage();
       const match = host.language()?.matchesLanguage;
-      const audioVariants = Object.entries(export10(legacyFullAudio() ? summary.LegacyAudioByLanguage : summary.AudioByLanguage));
-      const regionalFallbacks = Object.entries(export10(legacyFullAudio() ? summary.LegacyAudioRegionFallback : summary.AudioRegionFallback));
+      const audioVariants = Object.entries(export11(legacyFullAudio() ? summary.LegacyAudioByLanguage : summary.AudioByLanguage));
+      const regionalFallbacks = Object.entries(export11(legacyFullAudio() ? summary.LegacyAudioRegionFallback : summary.AudioRegionFallback));
       const audio = preferred && typeof match === "function" ? (audioVariants.find(([language]) => match(language, preferred, { requireRegion: true })) || regionalFallbacks.find(([language]) => match(language, preferred)) || audioVariants.find(([language]) => !language.includes("-") && match(language, preferred)))?.[1] : null;
       let mixed = false;
-      for (const [key, category] of Object.entries(export10(summary.Categories))) {
-        const facts = export52(key === "audioInfo" ? audio || (legacyFullAudio() ? summary.LegacyAudio : category) || {} : category);
-        const categoryKey = export9(categoryKeys, key) ?? "";
+      for (const [key, category] of Object.entries(export11(summary.Categories))) {
+        const facts = export6(key === "audioInfo" ? audio || (legacyFullAudio() ? summary.LegacyAudio : category) || {} : category);
+        const categoryKey = export10(categoryKeys, key) ?? "";
         const cat = CATEGORY_BY_KEY.get(categoryKey);
         if (allValues(categoryKey)) {
-          qualities.push(...export7(policy === "latest" ? facts.LatestAll : policy === "shared" ? facts.Shared : facts.All).map(export6));
+          qualities.push(...export8(policy === "latest" ? facts.LatestAll : policy === "shared" ? facts.Shared : facts.All).map(export7));
           mixed || (mixed = !facts.AllSetsAgree && !!cat && readBool(cat.settingKey, cat.fallback ?? true));
           continue;
         }
@@ -969,7 +969,7 @@
       }
       const request = Promise.resolve().then(() => export0().getUser(userId)).then((user) => {
         if (currentUserId() !== userId) return;
-        jellyfinAudioPreference = String(export10(export10(user).Configuration).AudioLanguagePreference || "").trim() || null;
+        jellyfinAudioPreference = String(export11(export11(user).Configuration).AudioLanguagePreference || "").trim() || null;
         jellyfinAudioPreferenceUserId = userId;
       }).catch((err) => {
         console.warn(`${logPrefix} Could not read the Jellyfin audio language preference`, err);
@@ -1026,11 +1026,13 @@
     let sourcePrefs = /* @__PURE__ */ new Map();
     let sourcePrefsMemoryOnly = false;
     let sourcePrefsOwner = null;
+    let sourcePrefsText = null;
     function readSourcePrefs() {
       const key = sourcePrefKey();
       if (key !== sourcePrefsOwner) {
         sourcePrefsOwner = key;
         sourcePrefs = /* @__PURE__ */ new Map();
+        sourcePrefsText = null;
         sourcePrefsMemoryOnly = !key;
         try {
           localStorage.removeItem(SOURCE_PREF_KEY);
@@ -1039,7 +1041,10 @@
       }
       if (sourcePrefsMemoryOnly) return sourcePrefs;
       try {
-        const parsed = JSON.parse(localStorage.getItem(key) || "{}");
+        const text = localStorage.getItem(key) || "{}";
+        if (text === sourcePrefsText) return sourcePrefs;
+        sourcePrefsText = text;
+        const parsed = JSON.parse(text);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
           sourcePrefs = /* @__PURE__ */ new Map();
           for (const [key2, value] of Object.entries(parsed)) {
@@ -1070,7 +1075,9 @@
       }
       if (sourcePrefsMemoryOnly || !sourcePrefsOwner) return;
       try {
-        localStorage.setItem(sourcePrefsOwner, JSON.stringify(Object.fromEntries(prefs)));
+        const text = JSON.stringify(Object.fromEntries(prefs));
+        localStorage.setItem(sourcePrefsOwner, text);
+        sourcePrefsText = text;
       } catch {
         sourcePrefsMemoryOnly = true;
       }
@@ -1118,11 +1125,11 @@
       return badge;
     }
     function editionLabel(label) {
-      const row = export9(EDITIONS, label);
+      const row = export10(EDITIONS, label);
       return row?.[0] ? JE.t(row[0]) : label;
     }
     function compactEditionLabel(label) {
-      const row = export9(EDITIONS, label);
+      const row = export10(EDITIONS, label);
       return row?.[1] ? row[1].startsWith("quality_") ? JE.t(row[1]) : row[1] : editionLabel(label);
     }
     function versionsText(count) {
@@ -1146,10 +1153,10 @@
       return label;
     }
     function qualitiesFromCache(cached, itemId) {
-      if (!export4(cached) || !matchesCache(cached, itemId)) return null;
-      if (cached.aggregationPolicy === aggregationPolicy() && cached.aggregationCategories === aggregationCategoriesKey() || cached.type && cached.type !== "Series" && cached.type !== "Season") return export12(cached.qualities);
+      if (!export52(cached) || !matchesCache(cached, itemId)) return null;
+      if (cached.aggregationPolicy === aggregationPolicy() && cached.aggregationCategories === aggregationCategoriesKey() || cached.type && cached.type !== "Series" && cached.type !== "Season") return export13(cached.qualities);
       if (!cached.qualitySummary) return null;
-      return aggregateQualities({ Type: cached.type, QualitySummary: cached.qualitySummary }, export12(cached.representativeQualities));
+      return aggregateQualities({ Type: cached.type, QualitySummary: cached.qualitySummary }, export13(cached.representativeQualities));
     }
     function insertOverlay(ctx, container, qualities) {
       if (!container) return;
@@ -1221,22 +1228,20 @@
         // Static cache key (not version-based) to persist across plugin updates
         key: "JellyfinEnhanced-qualityTagsCache",
         legacyPrefix: "qualityOverlayCache",
-        hotBucket: "quality",
-        pruneOnSave: true
+        hotBucket: "quality"
       },
       buildCss() {
         return qualityCss(overlayClass, containerClass, JE.core.tagRenderer.chipBaseCss);
       },
       pipeline: {
         needsFirstEpisode: true,
-        needsParentSeries: false,
         render(ctx, el, item, extras) {
           if (ctx.shouldIgnore(el)) return;
           if (ctx.isTagged(el)) return;
           if (el.closest(".je-hidden")) return;
           if (isAudioPreferencePending()) return;
           const itemId = String(item.Id);
-          const hot = export10(ctx.hot?.get(itemId));
+          const hot = export11(ctx.hot?.get(itemId));
           const hotQualities = typeof hot.timestamp === "number" && Date.now() - hot.timestamp < ctx.cacheTtl ? qualitiesFromCache(hot, itemId) : null;
           if (hotQualities) {
             if (hotQualities.length) insertOverlay(ctx, el, hotQualities);
@@ -1299,13 +1304,13 @@
           }
           const audioLang = audioPreferenceKey();
           const srcId = selectedSourceFor(itemId);
-          const sd = export10(entry.StreamData);
+          const sd = export11(entry.StreamData);
           const representative = getEnhancedQuality(sd.Streams, sd.Sources, { Name: sd.ItemName, Path: sd.ItemPath, RunTimeTicks: sd.RunTimeTicks, Source: entry.Source, Edition: entry.Edition, DistinctQualities: sd.DistinctQualities }, false, srcId).filter((label) => !(entry.Type === "Series" || entry.Type === "Season") || !isSingleItemFact(label));
           const qualities = aggregateQualities(entry, representative);
           serverQualityCache.set(itemId, { audioLang, srcId, qualities, entry, namingVersion: CACHE_NAMING_VERSION, legacyAudio: legacyFullAudio(), displayModeKey: displayModeKey(), aggregationPolicy: aggregationPolicy(), aggregationCategories: aggregationCategoriesKey() });
           if (qualities.length > 0) insertOverlay(ctx, el, qualities);
         },
-        onServerCacheRefresh(ctx, updatedIds) {
+        onServerCacheRefresh(_ctx, updatedIds) {
           if (!updatedIds) {
             serverQualityCache.clear();
             return;

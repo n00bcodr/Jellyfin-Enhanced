@@ -1,12 +1,13 @@
 // frontend.md §2.4 / §5.2: feature boundaries, strict since step C4 (boundary-baseline.json is gone: any violation
 // fails). Imports are read from the TypeScript AST (scan.mjs), never with a regex.
+// je-test: with client-sources
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  bridgeViolations, cycles, importViolations, moduleReferences, readJson, repoRoot, ts, virtualProgram, withoutComments,
-} from './scan.mjs';
+import { bridgeViolations } from './bridge.mjs';
+import { cycles, importViolations, moduleReferences, readJson, repoRoot, ts, withoutComments } from './scan.mjs';
+import { clientProject, createProject } from '../guards/lib.mjs';
 
 const owners = withoutComments(readJson('internals-owners.json'));
 const imports = importViolations();
@@ -60,12 +61,11 @@ test('rules 1-2: no cross-feature import and no host/ → features/ import (stri
 });
 
 test('rules 3-4: no JE.internals access outside its owner host and no raw window.JellyfinEnhanced outside the allowlist (strict)', () => {
-  strict(bridgeViolations(owners), ['internals', 'internals-foreign', 'raw-global'], 'internals/raw-global');
+  strict(bridgeViolations(owners, clientProject()), ['internals', 'internals-foreign', 'raw-global'], 'internals/raw-global');
 });
 
-// Planted violations for rules 3-4 (review G3): every bypass form must be caught, through the TypeScript AST and the
-// type checker, in a program of in-memory files with client/tsconfig.json's options. Feature `alpha` owns slot
-// `mine`; `other` belongs to `beta`. Each file holds one form; `expected` is the exact violation map.
+// Planted violations for rules 3-4 (review G3): every bypass form must be caught. Feature `alpha` owns slot `mine`;
+// `other` belongs to `beta`. Each file holds one form; `expected` is the exact violation map.
 const PLANT = 'client/src/features/alpha';
 const BRIDGE = [
   'declare global { interface Window { JellyfinEnhanced: Bridge } var JellyfinEnhanced: Bridge; }',
@@ -103,7 +103,32 @@ const planted = {
   'host-accessor-call': 'const get = () => JE.internals; void get().other;',
   'host-dynamic-key': 'void JE.internals[name as keyof Internals];',
   'host-rest': 'const { mine, ...rest } = JE.internals; void mine; void rest;',
+  // The same through a type of its own (a cast, a written type, a type guard) or something generic.
+  'host-cast-other-type': 'const i = JE.internals as unknown as { secret: number }; void i.secret;',
+  'host-annotated': 'const i: { hidden?: number } = JE.internals as {}; void i.hidden;',
+  'host-annotated-return': 'const get = (): { returned?: number } => JE.internals as {}; void get().returned;',
+  'host-type-guard': 'const has = (v: object): v is { guarded: number } => Boolean(v); const i = JE.internals; if (has(i)) void i.guarded;',
+  'mod-generic-wrap': "import { rawInternals } from './host-accessor'; const wrap = <T>(f: T) => ({ run: f }); void wrap(rawInternals).run().other;",
+  // The object, or a function that returns it, passed on to where it is not followed (`*`), and what is followed.
+  'host-to-argument': 'function read(i: Internals) { return i.other; } void read(JE.internals);',
+  'host-to-member': 'const o = { i: JE.internals, get: () => JE.internals, call() { return JE.internals; }, get g() { return JE.internals; } }; void o.i.other;',
+  'host-to-class': 'class Holder { i = JE.internals; } void new Holder().i.other;',
+  'host-to-array': 'for (const i of [JE.internals]) void i.other;',
+  'host-to-copy': 'const copy = { ...JE.internals }; void copy.other; void Object.values(JE.internals);',
+  'host-accessor-read': 'const own = { internalsObject: () => JE.internals }; void own.internalsObject().other;',
+  'host-assigned-later': 'let i: Internals; i = JE.internals; void i.other;',
+  'host-returned-local': 'function get() { const i = JE.internals; return i; } void get().other; void (() => JE.internals)().other;',
+  'host-async': 'const get = async () => JE.internals; export const f = async () => (await get()).other;',
+  'host-in': "void ('other' in JE.internals);",
+  'mod-accessor-alias': "import { rawInternals } from './host-accessor'; const get = rawInternals; void get().other;",
+  'mod-accessor-result': "import { rawInternals as get } from './host-accessor'; const i = get(), { other } = get(); void i.other; void other;",
+  'mod-namespace': "import * as host from './host-accessor'; void host.rawInternals().other;",
+  'mod-re-export': "export { rawInternals } from './host-accessor'; export * from './host-accessor';",
+  'mod-key-pattern': "const key = 'internals'; const { [key]: i, 'internals': j } = JE; void i; void j;",
+  'mod-key-passed': "const get = (key: keyof Bridge) => JE[key]; void get('internals');",
   // Rule 4 outside the allowlist: every read form and destructuring of the global.
+  'g-bare': 'void JellyfinEnhanced;',
+  'g-copy': 'const w = { ...window }; void w.JellyfinEnhanced;',
   'g-element-literal': "void window['JellyfinEnhanced']; void window[`JellyfinEnhanced`];",
   'g-element-const-key': "const key = 'JellyfinEnhanced'; void window[key];",
   'g-optional-chain': 'void window?.JellyfinEnhanced; void globalThis?.JellyfinEnhanced;',
@@ -147,6 +172,29 @@ const plantedExpected = {
   'host-accessor-call': { 'internals-foreign other': 1 },
   'host-dynamic-key': { 'internals-foreign ?': 1 },
   'host-rest': { 'internals-foreign ?': 1 },
+  'host-cast-other-type': { 'internals-foreign secret': 1 },
+  'host-annotated': { 'internals-foreign hidden': 1 },
+  'host-annotated-return': { 'internals-foreign returned': 1 },
+  'host-type-guard': { 'internals-foreign *': 1, 'internals-foreign guarded': 1 },
+  'mod-generic-wrap': { 'internals *': 1 },
+  'host-to-argument': { 'internals-foreign *': 1 },
+  'host-to-member': { 'internals-foreign *': 4 },
+  'host-to-class': { 'internals-foreign *': 1 },
+  'host-to-array': { 'internals-foreign *': 1 },
+  'host-to-copy': { 'internals-foreign *': 2 },
+  'host-accessor-read': { 'internals-foreign *': 1 },
+  'host-assigned-later': { 'internals-foreign other': 1 },
+  'host-returned-local': { 'internals-foreign other': 2 },
+  'host-async': { 'internals-foreign other': 1 },
+  'host-in': { 'internals-foreign other': 1 },
+  'mod-accessor-alias': { 'internals *': 1 },
+  'mod-accessor-result': { 'internals other': 2 },
+  'mod-namespace': { 'internals *': 1 },
+  'mod-re-export': { 'internals *': 2 },
+  'mod-key-pattern': { 'internals *': 2 },
+  'mod-key-passed': { 'internals ?': 1 },
+  'g-bare': { 'raw-global JellyfinEnhanced': 1 },
+  'g-copy': { 'raw-global JellyfinEnhanced': 1 },
   'g-element-literal': { 'raw-global JellyfinEnhanced': 2 },
   'g-element-const-key': { 'raw-global JellyfinEnhanced': 1 },
   'g-optional-chain': { 'raw-global JellyfinEnhanced': 2 },
@@ -165,11 +213,9 @@ const plantedExpected = {
 
 test('rules 3-4 self-test: planted destructuring, alias, optional-chain, element-access and cast bypasses are all caught', () => {
   const files = Object.fromEntries(Object.entries(planted).map(([name, body]) => [`${PLANT}/${name}.ts`, `${BRIDGE}\n${body}\nexport {};\n`]));
-  const prog = virtualProgram(files);
-  const errors = ts.getPreEmitDiagnostics(prog).filter(d => d.file && d.file.fileName.includes('/features/alpha/'))
-    .map(d => `${d.file.fileName.split('/').pop()}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`);
-  assert.deepEqual(errors, [], 'the planted files must type-check, so the checker sees what real code would');
-  const found = bridgeViolations({ mine: ['alpha'], other: ['beta'] }, prog);
+  const project = createProject(files);
+  assert.deepEqual(project.files.flatMap(sf => sf.parseDiagnostics), [], 'the planted files must be valid TypeScript');
+  const found = bridgeViolations({ mine: ['alpha'], other: ['beta'] }, project);
   const expected = Object.fromEntries(Object.entries(plantedExpected).map(([name, keys]) => [`${PLANT}/${name}.ts`, keys]));
   assert.deepEqual(found, expected);
 });

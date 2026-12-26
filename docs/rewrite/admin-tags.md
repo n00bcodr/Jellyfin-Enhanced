@@ -8,8 +8,9 @@ completion, real-host parity or release readiness.
 
 `client/entries/admin-tags.json` maps the group's 20 production files to TypeScript entries under
 `client/src/features/media-tags/admin/` (formerly `client/src/features/admin-tags/`). Output paths and file names are unchanged. They are not in
-`js/component-scripts.json`: the configuration page loads `admin-tags.js`, and `mountTab` loads the
-other 19 lazily, one after another, in `SECTION_FILES` order (two editors, then the sections).
+`js/component-scripts.json`: the configuration page loads `admin-tags.js`, and `loadSections` loads
+the other 19 when the tab opens or the page's search needs their labels: all asked for at once, run in
+`SECTION_FILES` order (two editors, then the sections). A search draws no tab and reads no configuration.
 
 | Output (`js/enhanced/admintags/…`) | Entry |
 | --- | --- |
@@ -40,6 +41,9 @@ other 19 lazily, one after another, in `SECTION_FILES` order (two editors, then 
 - Pure helpers: `format.ts` (the page's English text and word tables), `fields.ts` (field values and
   markup), `custom-rules-model.ts`, `tag-style-contrast.ts`, `tag-styles-model.ts` (the catalog
   decoder).
+- `tag-styles-preview.ts`: the colour editor's preview, styled by the web client's own stylesheet generator.
+  A dragged colour (`setMany` with `live`) is painted on what shows it and saved as ever, without adding or
+  removing an element; the section refreshes the rest of the page when the colour rests for 150 ms.
 
 ## Text the server reads from the section modules
 

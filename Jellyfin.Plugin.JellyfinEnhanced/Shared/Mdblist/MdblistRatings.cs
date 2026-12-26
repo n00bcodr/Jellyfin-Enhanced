@@ -54,6 +54,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Mdblist
         /// <see cref="FetchedAtUnixMs"/> still says how old they are) and the title is tried again
         /// from this time on (MdblistService.RetryTtl after the failure). Null otherwise.</summary>
         public long? RetryAfterUnixMs { get; set; }
+        /// <summary>The whole batch this title was last asked for in failed: an outage, which a single title that did not
+        /// come in or was left for the quota reserve is not. Known until the server restarts; neither saved nor sent.</summary>
+        internal bool BatchFailed { get; init; }
         /// <summary>Cross-provider IDs (imdb, tmdb, trakt, mal, ...)
         /// from the top-level "ids" object, used by the display module to
         /// build direct links to each rating's source site. Populated by both

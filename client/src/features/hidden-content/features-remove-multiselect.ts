@@ -1,9 +1,9 @@
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
+import { installOnce, onDispose } from './host';
 import { lease } from './host';
-import { isHomeSurface, errorMessage, type HomeSurface, type RemoveTarget, type SurfaceConfig } from './home-model';
-import { record } from './model';
+import type { RemoveTarget } from './home-model';
 import { host, registry, type HiddenHost } from './host';
 import { createCustomElement } from '../shared/dom';
+import { isPressKey, pressOnce } from '../../core/ui/held-key';
 /**
  * @file Remove option for Jellyfin's multi-select / long-press menu, including the
  * bulk-remove confirmation dialog.
@@ -15,7 +15,7 @@ import { createCustomElement } from '../shared/dom';
     const internal = registry(JE, 'features');
 
     const { showNotification, REMOVE_SURFACES, buildNativeActionSheetItem,
-            fitRemoveItemToMenu, removeFromHomeSurface, closeOpenActionSheet, hideEmptyHomeSections,
+            fitRemoveItemToMenu, removeFromHomeSurface, closeOpenActionSheet,
             getActiveActionSheetScroller } = internal;
 
     // ── Multi-select / long-press menu ───────────────────────────────────────────
@@ -115,18 +115,36 @@ import { createCustomElement } from '../shared/dom';
 
             const close = (result: boolean) => {
                 if (activeConfirmClose === close) activeConfirmClose = null;
+                document.removeEventListener('keydown', onKey, true);
+                window.removeEventListener('popstate', onLeave);
                 overlay.remove();
-                document.removeEventListener('keydown', escHandler);
                 release();
+                pressOnce();
+                giveFocusBack?.();
                 resolve(result && token.current());
             };
             const release=onDispose(JE,()=>close(false));
             activeConfirmClose = close;
-            const escHandler = (e: KeyboardEvent) => { if (e.key === 'Escape') close(false); };
+            // A dialog of two buttons, in the script every page loads: its own few keys instead of the shared modal-focus.
+            const giveFocusBack = JE.core.ui.rememberFocus?.(), onLeave = () => close(false);
+            const onKey = (event: KeyboardEvent) => {
+                if (event.key === 'Tab') (document.activeElement === ok ? cancel : ok).focus();
+                else if (JE.core.ui.isTvBackKey?.(event) ?? event.key === 'Escape') { close(false); JE.core.ui.swallowTvBack?.(); }
+                // The key that opened it, held too long, is no yes.
+                else if (!event.repeat || !isPressKey(event)) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            };
+            document.addEventListener('keydown', onKey, true);
+            window.addEventListener('popstate', onLeave);
+            dialog.className = 'focuscontainer';
+            dialog.setAttribute('role', 'dialog');
+            dialog.setAttribute('aria-modal', 'true');
+            dialog.setAttribute('aria-label', JE.t('remove_confirm_title'));
+            dialog.setAttribute('data-je-own-keys', '');
             cancel.addEventListener('click', () => close(false));
             ok.addEventListener('click', () => close(true));
             overlay.addEventListener('click', (e) => { if (e.target === overlay) close(false); });
-            document.addEventListener('keydown', escHandler);
 
             overlay.appendChild(dialog);
             document.body.appendChild(overlay);
@@ -135,25 +153,17 @@ import { createCustomElement } from '../shared/dom';
     }
 
     /**
-     * Removes every target from its surface, then tears down the multi-select menu/selection
-     * and notifies — but only if at least one removal succeeded (so a total failure leaves the
-     * selection intact for a retry).
+     * Removes every target from its surface: all cards and the selection are gone in the press, the server is told of one
+     * after the other. Those it refuses come back, with one sentence for all.
      * @param {Array<{itemId: string, surface: string, card: Element}>} targets
      * @returns {Promise<number>} how many were removed.
      */
     async function performMultiRemove(targets: RemoveTarget[]) {
-        const token=lease(JE,true);
-        let removed = 0;
-        for (const t of targets) {
-            if(!token.current())break;
-            // Sequential — selections are small and this keeps the HC store writes ordered.
-            if (await removeFromHomeSurface(t.itemId, t.surface, t.card)) removed++;
-        }
-        if (removed > 0 && token.current()) {
-            exitSelectionMode();
-            showNotification(JE.t('remove_items_success'), 'success');
-            hideEmptyHomeSections();
-        }
+        const token=lease(JE,true), told={failure:false};
+        const removals=targets.map(t => removeFromHomeSurface(t.itemId, t.surface, t.card, told));
+        exitSelectionMode();
+        const removed=(await Promise.all(removals)).filter(Boolean).length;
+        if (removed > 0 && token.current()) showNotification(JE.t('remove_items_success'), 'success');
         return removed;
     }
 

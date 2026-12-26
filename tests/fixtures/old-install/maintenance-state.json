@@ -1,0 +1,16 @@
+{
+  "IsActive": true,
+  "Message": "Back in an hour – new disks",
+  "Action": "both",
+  "StartedAt": "2025-03-06T01:00:00.1234567Z",
+  "EndsAt": null,
+  "AccountDisabledUserIds": [
+    "00000000-0000-0000-0000-00000abc0ffe"
+  ],
+  "RemoteDisabledUserIds": [
+    "00000000-0000-0000-0000-00000abc0ffe"
+  ],
+  "RequestedAffectedUserIds": [
+    "00000000-0000-0000-0000-00000abc0ffe"
+  ]
+}

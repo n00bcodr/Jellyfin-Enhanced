@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, loadKeyCombo, plain } from '../helpers/harness.mjs';
 
-function setup(t, disabled = false) {
+function setup(t, disabled = false, pluginShortcuts = [{ Name: 'CycleAudioTracks', Key: 'A' }]) {
   const actions = [], saves = [];
-  const h = createHarness({ html: '<video></video><input id="typing"><div id="help"><div><kbd tabindex="0" class="shortcut-key" data-action="CycleAudioTracks">A</kbd></div><div></div></div>',
+  const h = createHarness({ html: '<video></video><input id="typing"><div id="help"><div><kbd tabindex="0" class="shortcut-key" data-action="CycleAudioTracks">A</kbd><button class="shortcut-toggle" data-action="CycleAudioTracks"></button></div><div></div></div>',
     JE: { pluginConfig: { DisableAllShortcuts: disabled }, currentSettings: {}, state: { activeShortcuts: { CycleAudioTracks: 'A', CycleSubtitleTracks: 'S', GoToHome: 'H', JumpToPercentage: '' } },
       userConfig: { shortcuts: { Shortcuts: [] } }, t: key => key, saveUserSettings: (...args) => saves.push(args),
       isVideoPage: () => true, cycleAudioTrack: () => actions.push('audio'), cycleSubtitleTrack: () => actions.push('subtitle'),
@@ -13,7 +13,7 @@ function setup(t, disabled = false) {
       helpers: { createObserver() {}, throttle: fn => fn, onBodyMutation() {} } } });
   t.after(() => h.close());
   loadKeyCombo(h); h.load('enhanced/events.js'); h.load('enhanced/settingspanel/ui-panel-shortcut-editor.js');
-  h.JE.internals.enhancedUi.wireShortcutEditor({ help: h.document.getElementById('help'), pluginShortcuts: [{ Name: 'CycleAudioTracks', Key: 'A' }], primaryAccentColor: 'blue', kbdBackground: 'black' });
+  h.JE.internals.enhancedUi.wireShortcutEditor({ help: h.document.getElementById('help'), pluginShortcuts, primaryAccentColor: 'blue', kbdBackground: 'black' });
   const key = h.document.querySelector('kbd');
   const press = (target, name, modifiers = {}) => { const event = new h.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...modifiers }); target.dispatchEvent(event); return event; };
   return { ...h, actions, saves, key, press };
@@ -138,4 +138,85 @@ test('a set key leaves Waiting although the panel keeps focus inside it, and ? i
   assert.equal(h.key.textContent, 'Q'); assert.notEqual(h.document.activeElement, h.key);
   h.key.focus(); h.press(h.key, 'Delete'); await settle();
   assert.equal(h.key.textContent, 'panel_shortcuts_disabled'); assert.notEqual(h.document.activeElement, h.key);
+});
+
+// The panel wraps Tab at its ends and closes on Escape: Tab must reach it, Escape only leaves the key.
+for (const action of ['GoToHome', 'CycleAudioTracks']) {
+  test(`Tab moves on from ${action} and Escape cancels; neither is saved as its key`, t => {
+    const h = setup(t); const help = h.document.getElementById('help'); help.tabIndex = -1;
+    h.key.dataset.action = action;
+    const before = plain(h.JE.state.activeShortcuts); const seen = [];
+    h.document.addEventListener('keydown', e => seen.push(e.key));
+    h.key.focus();
+    for (const modifiers of [{}, { shiftKey: true }]) assert.equal(h.press(h.key, 'Tab', modifiers).defaultPrevented, false);
+    assert.deepEqual(seen, ['Tab', 'Tab'], 'the panel sees Tab');
+    assert.equal(h.press(h.key, 'Escape').defaultPrevented, true);
+    assert.deepEqual(seen, ['Tab', 'Tab'], 'Escape does not close the panel');
+    assert.notEqual(h.document.activeElement, h.key); assert.equal(h.key.textContent, before[action]);
+    assert.deepEqual(plain(h.JE.state.activeShortcuts), before); assert.equal(h.saves.length, 0);
+    assert.equal(h.key.classList.contains('shake-error'), false);
+  });
+}
+
+test('a Tab saved as a shortcut by an earlier version no longer takes the key', t => {
+  const h = setup(t); h.JE.state.activeShortcuts.CycleAudioTracks = 'Tab'; h.JE.state.activeShortcuts.CycleSubtitleTracks = 'Shift+Tab';
+  h.JE.initializeEnhancedScript(); h.document.body.focus();
+  assert.equal(h.press(h.document.body, 'Tab').defaultPrevented, false);
+  assert.equal(h.press(h.document.body, 'Tab', { shiftKey: true }).defaultPrevented, false);
+  assert.deepEqual(h.actions, []);
+  h.JE.state.activeShortcuts.CycleAudioTracks = 'Escape'; h.JE.state.activeShortcuts.GoToDashboard = 'Escape';
+  assert.equal(h.press(h.document.body, 'Escape').defaultPrevented, false);
+  assert.deepEqual(h.actions, []);
+});
+
+test('restoring a default key that another action took meanwhile is refused; a key two defaults share is not', t => {
+  const defaults = [{ Name: 'CycleAudioTracks', Key: 'A' }, { Name: 'GoToHome', Key: 'H' }, { Name: 'PlayRandomItem', Key: 'R' }, { Name: 'ResetPlaybackSpeed', Key: 'R' }];
+  const h = setup(t, false, defaults);
+  Object.assign(h.JE.state.activeShortcuts, { CycleAudioTracks: 'X', GoToHome: 'A', PlayRandomItem: 'R', ResetPlaybackSpeed: '' });
+  h.JE.userConfig.shortcuts.Shortcuts.push({ Name: 'CycleAudioTracks', Key: 'X' }, { Name: 'GoToHome', Key: 'A' }, { Name: 'ResetPlaybackSpeed', Key: '' });
+  h.key.focus(); h.press(h.key, 'Backspace');
+  assert.equal(h.JE.state.activeShortcuts.CycleAudioTracks, 'X'); assert.equal(h.saves.length, 0);
+  assert.ok(h.key.classList.contains('shake-error'));
+  // The enable button restores the default too.
+  h.key.blur(); h.JE.state.activeShortcuts.CycleAudioTracks = ''; h.key.classList.remove('shake-error');
+  h.document.querySelector('.shortcut-toggle').click();
+  assert.equal(h.JE.state.activeShortcuts.CycleAudioTracks, ''); assert.equal(h.saves.length, 0);
+  assert.ok(h.key.classList.contains('shake-error'));
+  h.key.dataset.action = 'ResetPlaybackSpeed'; h.key.focus(); h.press(h.key, 'Backspace');
+  assert.equal(h.JE.state.activeShortcuts.ResetPlaybackSpeed, 'R'); assert.equal(h.saves.length, 1);
+});
+
+test('the number keys are taken while they jump to a percentage, and one press never does both', t => {
+  const h = setup(t); const jumps = []; h.JE.jumpToPercentage = percent => jumps.push(percent);
+  h.JE.state.activeShortcuts.JumpToPercentage = '0-9';
+  h.key.focus(); h.press(h.key, '5');
+  assert.equal(h.JE.state.activeShortcuts.CycleAudioTracks, 'A'); assert.equal(h.saves.length, 0);
+  h.press(h.key, '5', { ctrlKey: true });
+  assert.equal(h.JE.state.activeShortcuts.CycleAudioTracks, 'Ctrl+5');
+  // Free once the jump is off.
+  h.JE.state.activeShortcuts.JumpToPercentage = ''; h.key.focus(); h.press(h.key, '7');
+  assert.equal(h.JE.state.activeShortcuts.CycleAudioTracks, '7');
+  // Saved by an earlier version: the action runs, without the jump.
+  h.JE.state.activeShortcuts.JumpToPercentage = '0-9';
+  h.JE.state.activeShortcuts.CycleAudioTracks = '5';
+  h.JE.initializeEnhancedScript(); h.document.body.focus(); h.press(h.document.body, '5'); h.press(h.document.body, '6');
+  assert.deepEqual(h.actions, ['audio']); assert.deepEqual(jumps, [60]);
+  // The same for an action that works everywhere: neither the jump nor Jellyfin's own seek follows it.
+  Object.assign(h.JE.state.activeShortcuts, { CycleAudioTracks: 'A', GoToDashboard: '5' });
+  h.JE.toast = () => {};
+  let others = 0; h.document.body.addEventListener('keydown', () => { others++; });
+  assert.equal(h.press(h.document.body, '5').defaultPrevented, true);
+  assert.deepEqual(jumps, [60]); assert.equal(others, 0);
+});
+
+test('the jump to a percentage is not switched on again while another action has a number key', t => {
+  const defaults = [{ Name: 'CycleAudioTracks', Key: 'A' }, { Name: 'JumpToPercentage', Key: '0-9' }];
+  const h = setup(t, false, defaults);
+  Object.assign(h.JE.state.activeShortcuts, { CycleAudioTracks: '5', JumpToPercentage: '' });
+  h.document.querySelector('.shortcut-toggle').dataset.action = 'JumpToPercentage';
+  h.document.querySelector('.shortcut-toggle').click();
+  assert.equal(h.JE.state.activeShortcuts.JumpToPercentage, ''); assert.equal(h.saves.length, 0);
+  h.JE.state.activeShortcuts.CycleAudioTracks = 'A';
+  h.document.querySelector('.shortcut-toggle').click();
+  assert.equal(h.JE.state.activeShortcuts.JumpToPercentage, '0-9');
 });

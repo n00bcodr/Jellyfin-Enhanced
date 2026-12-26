@@ -12,8 +12,12 @@ using Moq;
 namespace JE.Tests.Features.MediaTags;
 
 [Collection("Plugin singleton")]
-public class TagCacheWarmLockTests
+public sealed class TagCacheWarmLockTests : IDisposable
 {
+    // The quarter of a second towards MDBList's next batch.
+    private readonly PassedDelays _pacing = new(250);
+    public void Dispose() => _pacing.Dispose();
+
     // The nightly refresh asks TMDB about every movie, a quarter of a second each, and MDBList about stale
     // scores. While it holds the cache lock, changed items, the awards and Leaving soon refreshes and some
     // admin saves wait. The lookups run before the lock is taken; the lock covers applying their answers.
@@ -45,7 +49,7 @@ public class TagCacheWarmLockTests
         using var responses = new TmdbResponseCache(tmdb, TimeProvider.System);
         var scenes = new StatusTagsScenesService(responses, f.Core.Logger) { RequestInterval = TimeSpan.Zero };
         using var mdblist = new MdblistService(mdblistTransport, f.Core.Paths.Object, f.Core.Logger);
-        var movie = new Movie { Id = Guid.NewGuid(), Name = "Film", ProviderIds = new() { ["Tmdb"] = "7" } };
+        var movie = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Film", ProviderIds = new() { ["Tmdb"] = "7" } };
         var library = new Mock<ILibraryManager>();
         library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) =>
             q.IncludeItemTypes.Contains(Jellyfin.Data.Enums.BaseItemKind.Movie) ? new[] { movie.Id } : Array.Empty<Guid>());
@@ -74,5 +78,60 @@ public class TagCacheWarmLockTests
             Assert.Equal(new TagScenes(true, false), entry.Scenes);
             Assert.Equal(8.1, entry.Ratings!.Imdb);
         }
+    }
+
+    // After a restart every series with an episode that aired meanwhile is refreshed at once. That asked MDBList
+    // about all of them inside the load, before the cache served anybody, for as long as MDBList took to answer.
+    [Fact]
+    public void LoadingASnapshotNeverWaitsForScoresAndTheNextFlushFetchesThem()
+    {
+        using var f = new ApiPluginFixture();
+        var config = f.Plugin.Configuration;
+        config.TagCacheServerMode = true;
+        config.MdblistApiKey = "fixture-key";
+        config.RatingTagsSources = ["imdb"];
+        config.RatingTagsEnabled = true;
+        TagCacheService? cache = null;
+        bool LockHeld() => ((SemaphoreSlim)typeof(TagCacheService).GetField("_rebuildLock", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!).CurrentCount == 0;
+        var asked = new List<bool>();
+        using var transport = new IntegrationTransport((request, _) =>
+        {
+            asked.Add(LockHeld());
+            return Task.FromResult(IntegrationTransport.Response(request.RequestUri!.AbsolutePath == "/user" ? "{\"rate_limit\":1000,\"rate_limit_remaining\":1000}"
+                : "[{\"ids\":{\"tmdb\":7},\"ratings\":[{\"source\":\"imdb\",\"score\":81}]}]"));
+        });
+        using var mdblist = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
+        var aired = DateTime.UtcNow.AddHours(-1);
+        var series = new MediaBrowser.Controller.Entities.TV.Series { Id = Guid.NewGuid(), Name = "Show", ProviderIds = new() { ["Tmdb"] = "7" } };
+        var episode = new Episode { Id = Guid.NewGuid(), SeriesId = series.Id, ParentIndexNumber = 1, IndexNumber = 1, PremiereDate = aired };
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([episode]);
+        library.Setup(l => l.GetItemById<BaseItem>(series.Id)).Returns(series);
+        library.Setup(l => l.GetItemById(series.Id)).Returns(series);
+        Directory.CreateDirectory(f.Core.ConfigRoot);
+        File.WriteAllText(Path.Combine(f.Core.ConfigRoot, "tag-cache.json"), System.Text.Json.JsonSerializer.Serialize(new
+        {
+            SchemaVersion = TagCacheService.CurrentCacheSchemaVersion, Version = 7, LastModified = 200, LastReconciledUtcTicks = aired.AddDays(-1).Ticks,
+            Items = new Dictionary<string, TagCacheEntry> { [series.Id.ToString("N")] = new() { Type = "Series", TmdbId = "7", NextEpisodePremiere = new DateTimeOffset(aired).ToUnixTimeMilliseconds(), LastUpdated = 100 } },
+        }));
+        cache = new TagCacheService(library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger), mdblist);
+        using (cache)
+        {
+            cache.LoadFromDisk();
+            Assert.Empty(asked);
+            Assert.True(cache.TryGetEntry(series.Id, out var loaded));
+            Assert.NotNull(loaded.LatestEpisodeAired); // what the library itself says is refreshed by the load
+
+            typeof(TagCacheService).GetMethod("FlushPending", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(cache, null);
+            Assert.NotEmpty(asked);
+            Assert.DoesNotContain(true, asked);
+            Assert.True(cache.TryGetEntry(series.Id, out var warmed));
+            Assert.Equal(8.1, warmed.Ratings!.Imdb);
+        }
+    }
+
+    private sealed class Episode : MediaBrowser.Controller.Entities.TV.Episode
+    {
+        public override List<MediaBrowser.Model.Dto.MediaSourceInfo> GetMediaSources(bool enablePathSubstitution) => [];
     }
 }

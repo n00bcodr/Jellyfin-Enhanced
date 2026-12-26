@@ -133,8 +133,8 @@ Administrator automation settings:
 | **Minutes Watched Threshold:** | 20 | Sets the playback-position threshold in minutes. |
 | **Only request if released** | On | Checks the next movie's release date. |
 | **Quality Profile Mode:** | Default | Uses the default request quality mode. |
-| **Sync Seerr Watchlist → Jellyfin** | Off | Enables this watchlist-sync direction independently. |
-| **Sync Jellyfin Watchlist → Seerr** | Off | Enables the reverse sync direction independently. |
+| **Seerr to Jellyfin: add Seerr watchlist items to Jellyfin** | Off | Enables this watchlist-sync direction independently. |
+| **Jellyfin to Seerr: add Jellyfin watchlist items to Seerr** | Off | Enables the reverse sync direction independently. |
 
 Movie automation needs a TMDB key and matching movie ID. It inspects the immediately following collection part without skipping ahead to a later missing movie. Jellyfin watchlist membership uses the Likes flag. [Seerr features](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/seerr/seerr-features/) · [Settings and automatic-request quality options](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/seerr/seerr-settings/) · [Permission audit](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/seerr/permission-audit/)
 
@@ -435,7 +435,7 @@ Administrator Activity and review settings:
 | **Show recently watched** | On | Includes watched activity once the feed is enabled. |
 | **Show recently favorited** | On | Includes favorite activity once the feed is enabled. |
 | **Show recently reviewed** | On | Includes review activity once the feed is enabled. |
-| **Show Active Streams section** | On | Includes streams in the enabled feed when **Active Streams Header Widget** is also enabled. Non-admin viewers also need **Show widget to non-admins** enabled. |
+| **Show Active Streams section** | On | Includes streams in the enabled feed when **Active Streams Header Widget** is also enabled. Non-admin viewers also need **Show widget to non-admins** enabled or a place on **Trusted users**. |
 | **Enable User Written Reviews** | Off | Enables household reviews and star ratings. |
 | **Show average user rating on poster cards** | Off | Adds poster averages when the personal **Show Rating Tags** preference is also enabled. |
 | **Hide reviews from hidden users** | On | Filters hidden authors for other non-admin viewers; also applies to activity. |
@@ -463,6 +463,7 @@ Administrator Active Streams settings:
 |---|---|---|
 | **Active Streams Header Widget** | Off | Adds the header counter and session panel. |
 | **Show widget to non-admins** | Off | Allows non-admin viewers to use the widget and see streams in Activity. |
+| **Trusted users** | None | Non-admin users who also get Active Streams without it being open to everyone, everyone's entries in the Activity Feed when it is limited to each user's own, and Download History when it is restricted to admins (`TrustedUsers`). |
 
 </details>
 

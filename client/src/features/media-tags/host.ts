@@ -1,7 +1,9 @@
+import type { ObserveTabContainers } from '../shared/tab-container';
 import { featureContext, type FeatureContext } from '../../host/context';
 import type { HomeRemovalFacade } from '../hidden-content/public-api';
 import type { Dom } from '../../core/dom/runtime';
 import type { Lifecycle } from '../../core/lifecycle';
+import type { Live } from '../../core/live';
 import type { Navigation } from '../../core/navigation';
 import type { Session } from '../../core/session';
 import type { CoreApi } from '../../core/api/api';
@@ -60,7 +62,8 @@ export interface SpoilerGuardFacade {
 export interface TagPreviewInteraction { dispose(): void }
 export interface TagRuntimeInternals {
     enhancedUi?: {
-        bindTagPreviewInteraction(cards: readonly (Element | null)[], view: Element | null, options: { change(active: boolean): void }): TagPreviewInteraction;
+        /** There once the group "settings-media-tags" has run. */
+        bindTagPreviewInteraction?(cards: readonly (Element | null)[], view: Element | null, options: { change(active: boolean): void }): TagPreviewInteraction;
     };
     peopleTags?: {
         prefetch(itemId: string, item: JsonRecord, view: Element, epoch: number): void;
@@ -68,9 +71,9 @@ export interface TagRuntimeInternals {
     };
 }
 export interface TagRuntimeCore {
-    ui: Pick<Ui, 'injectCss' | 'removeCss'>;
+    ui: Pick<Ui, 'injectCss' | 'removeCss' | 'skeletonGrid'> & Partial<Pick<Ui, 'isTvLayout' | 'swallowTvBack'>>;
     dom?: Pick<Dom, 'createObserver' | 'onBodyMutation'> & Partial<Pick<Dom, 'afterNextPaint'>>;
-    api: Pick<CoreApi, 'plugin'>;
+    api: Pick<CoreApi, 'plugin'> & Partial<Pick<CoreApi, 'aside'>>;
     navigation?: Pick<Navigation, 'onNavigate'>;
     lifecycle: Pick<Lifecycle, 'register'>;
     mediaLanguage: MediaLanguage;
@@ -92,21 +95,24 @@ export interface TagRuntimeHelpers {
     createObserver?: Dom['createObserver'];
     debounce<A extends unknown[]>(callback: (...args: A) => void, wait: number): (...args: A) => void;
     isActiveTabContainer?(node: HTMLElement): boolean;
-    observeTabContainers?(name: string, selector: string, callback: () => void): unknown;
+    observeTabContainers?: ObserveTabContainers<unknown>;
 }
 /** The legacy global surface this slice reads and installs, and nothing else. */
 export interface TagRuntimeBridge {
     core: TagRuntimeCore;
     session?: Session;
+    live?: Live;
     currentSettings?: SettingsDocument;
     pluginConfig?: SettingsDocument;
     helpers?: TagRuntimeHelpers;
     /** The component-group loader (js/plugin.js): `ensure` resolves once the groups have run. */
     loader?: {
-        /** `pace`: 'now' unless given; a caller whose work can wait for the page asks with 'boot' (idle time, low priority). */
-        ensure(ids: readonly string[], options?: { pace?: 'boot' | 'background' | 'now' }): Promise<void>;
+        /** `pace`: 'now' unless given; a caller whose work can wait for the page asks with 'boot' (idle time, low priority). `prefetch`: nobody needs it yet. */
+        ensure(ids: readonly string[], options?: { pace?: 'boot' | 'background' | 'now'; prefetch?: boolean }): Promise<void>;
         /** Each group asked for so far. */
         state?(): Record<string, 'loading' | 'ready'>;
+        /** Resolves when the first posters of this page load are on the screen; null when they are. */
+        firstView?(): Promise<void> | null;
     };
     internals?: TagRuntimeInternals;
     /** The status tags' painted backdrop (tags/status-tag-backdrop.js, its own component group): set once that group has run. */
@@ -204,11 +210,11 @@ export function settingsUi<T>(JE: { internals?: { enhancedUi?: T } | undefined }
     return JE.internals?.enhancedUi;
 }
 /**
- * The settings panel's preview code behind {@link settingsUi} loads on demand (the loader's "settings" component
- * group). The item editor's dialog previews with it, so it fetches the group alongside the item: resolves once the
- * group has run, at once when it already has or there is no loader.
+ * The settings panel's preview code behind {@link settingsUi} loads on demand (the loader's "settings-media-tags"
+ * component group). The item editor's dialog previews with it, so it fetches the group alongside the item: resolves once the
+ * group has run, at once when it already has or there is no loader; also when it did not arrive (the dialog does without).
  */
-export const settingsUiLoaded = (JE: TagRuntimeBridge): Promise<void> | undefined => JE.loader?.ensure(['settings']);
+export const settingsUiLoaded = (JE: TagRuntimeBridge): Promise<void> | undefined => JE.loader?.ensure(['settings-media-tags']);
 /** ApiClient, resolved at each call: jellyfin-web replaces it on a server switch. */
 export function hasApiClient(): boolean {
     const host: Window & { ApiClient?: TagApiClient } = window;

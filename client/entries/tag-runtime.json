@@ -1,4 +1,6 @@
 {
+  "js/extras/leavingsoon-custom-tab.js": "client/src/features/media-tags/leaving-soon/leaving-soon-custom-tab-entry.ts",
+  "js/extras/leavingsoon-page.js": "client/src/features/media-tags/leaving-soon/leaving-soon-page-entry.ts",
   "js/core/tag-renderer-base.js": "client/src/features/media-tags/pipeline/tag-renderer-base-entry.ts",
   "js/tags/ageratingtags.js": "client/src/features/media-tags/types/age-rating/ageratingtags-entry.ts",
   "js/tags/awardstags.js": "client/src/features/media-tags/types/awards/awardstags-entry.ts",

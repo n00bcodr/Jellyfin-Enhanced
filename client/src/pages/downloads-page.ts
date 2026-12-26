@@ -22,6 +22,7 @@ function startPollingFallback(facade: DownloadsPageFacade, { container, signal }
 
 mountPluginPage<DownloadsPageFacade>({
     name: 'Downloads',
+    flag: 'DownloadsPageEnabled',
     pageSelector: '.je-downloads-page',
     containerSelector: `#${CONTAINER_ID}`,
     createContainer: () => Object.assign(document.createElement('div'), { id: CONTAINER_ID }),
@@ -29,6 +30,7 @@ mountPluginPage<DownloadsPageFacade>({
     resolve: bridge => bridge.downloadsPage,
     render(facade, view) {
         facade.injectStyles();
+        facade.beginVisit?.();
         facade.renderPage();
         settle('Downloads', facade.refresh());
         document.addEventListener('click', event => {

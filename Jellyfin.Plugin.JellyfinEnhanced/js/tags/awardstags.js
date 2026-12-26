@@ -17,7 +17,7 @@
 
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
-  var export4 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export52 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
 
   // client/src/features/media-tags/types/awards/awards-data.ts
   var NAMES = { "imdbTop250": "awards_tags_imdbTop250", "certifiedFresh": "awards_tags_certifiedFresh", "oscar": "awards_tags_oscar", "emmy": "awards_tags_emmy", "letterboxdTop250": "awards_tags_letterboxdTop250" };
@@ -32,7 +32,7 @@
         .je-tag-pill[href] { pointer-events:auto; text-decoration:none; }
         .awards-tag { display:inline-flex; align-items:center; gap:calc(4px * var(--je-tag-scale, 1)); padding:calc(4px * var(--je-tag-scale, 1)) calc(8px * var(--je-tag-scale, 1)); background:rgba(15,15,15,.85); color:#fff; border-radius:4px; font-size:calc(13px * var(--je-tag-scale, 1)); font-weight:700; line-height:1; white-space:nowrap; box-shadow:0 2px 4px rgba(0,0,0,.3); }
         .awards-tag-logo { display:inline-flex; width:calc(14px * var(--je-tag-scale, 1)); height:calc(14px * var(--je-tag-scale, 1)); flex:0 0 calc(14px * var(--je-tag-scale, 1)); }
-        .awards-tag-logo :is(svg, img) { width:100%; height:100%; display:block; object-fit:contain; }
+        .awards-tag-logo svg, .awards-tag-logo img { width:100%; height:100%; display:block; object-fit:contain; }
         @supports (container-type:inline-size) { html:not(.layout-mobile) .je-tag-host .awards-tag { font-size:calc(clamp(9px,6.8cqw,13px) * var(--je-tag-scale, 1)); padding:calc(clamp(2px,2cqw,4px) * var(--je-tag-scale, 1)) calc(clamp(4px,4.5cqw,8px) * var(--je-tag-scale, 1)); } }
         .layout-mobile .awards-tag { font-size:calc(11px * var(--je-tag-scale, 1)); padding:calc(2px * var(--je-tag-scale, 1)) calc(6px * var(--je-tag-scale, 1)); }
         @media(max-width:480px) { .awards-tag { font-size:calc(11px * var(--je-tag-scale, 1)); padding:calc(2px * var(--je-tag-scale, 1)) calc(4px * var(--je-tag-scale, 1)); } }
@@ -52,7 +52,7 @@
       return facts[key] ?? facts[key.charAt(0).toUpperCase() + key.slice(1)];
     }
     function resolve(facts) {
-      if (!export4(facts) || JE.pluginConfig?.AwardsTagsEnabled === false) return [];
+      if (!export52(facts) || JE.pluginConfig?.AwardsTagsEnabled === false) return [];
       const out = [];
       const admin = JE.pluginConfig || {};
       const push = (id, flag, rank, year) => {
@@ -112,19 +112,19 @@
       cache: { key: "JellyfinEnhanced-awardsTagsCache", legacyPrefix: "awardsTagsCache", hotBucket: "awards", saveOnUnload: false },
       pipeline: {
         needsFirstEpisode: false,
-        needsParentSeries: false,
         render(ctx, el, item) {
           ctx.setPersistent(String(item.Id), { facts: item.Awards || null });
           render(ctx, el, item.Awards);
         },
         renderFromCache(ctx, el, itemId) {
+          if (ctx.isTagged(el)) return true;
           const cached = ctx.hot?.get(itemId) ?? ctx.getPersistent(itemId);
-          if (!export4(cached)) return false;
+          if (!export52(cached)) return false;
           render(ctx, el, cached.facts);
           return true;
         },
         renderFromServerCache(ctx, el, entry) {
-          render(ctx, el, entry.Awards);
+          if (!ctx.isTagged(el)) render(ctx, el, entry.Awards);
         }
       }
     };

@@ -1,0 +1,41 @@
+{
+  "todoAtMost": 0,
+  "config": {
+    "atUse": {
+      "the server reads it for each request it sends or answers": [
+        "MdblistFetchReserve"
+      ],
+      "an administrator's default: pages follow the user's setting of the same name, which changes with it": [
+        "RandomButtonEnabled",
+        "RandomIncludeMovies",
+        "RandomIncludeShows",
+        "RandomScopeCurrentContainer",
+        "RandomUnwatchedOnly",
+        "ReviewsExpandedByDefault",
+        "ShowAudioLanguages",
+        "ShowFileSizes",
+        "ShowItemBitrate",
+        "ShowWatchProgress",
+        "WatchProgressDefaultMode",
+        "WatchProgressTimeFormat"
+      ],
+      "only the server reads it, and what shows its answers asks again (answers: true)": [
+        "DoesTheDogDieApiKey",
+        "MdblistApiKey",
+        "TMDB_API_KEY"
+      ],
+      "the scheduled task that fetches or writes ratings reads it as it runs": [
+        "MdblistCommunityRatingFallbackSource",
+        "MdblistCommunityRatingSource",
+        "MdblistCriticRatingFallbackSource",
+        "MdblistCriticRatingSource",
+        "MdblistRatingsAutoSyncEnabled",
+        "MdblistRatingsFetchEnabled",
+        "MdblistRatingsOverwriteExisting"
+      ],
+      "the server reads it when somebody saves a review": [
+        "MirrorReviewRatingsToJellyfin"
+      ]
+    }
+  }
+}

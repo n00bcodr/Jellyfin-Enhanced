@@ -15,27 +15,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
     public class AutoMovieRequestMonitor : IDisposable
     {
         private readonly ISessionManager _sessionManager;
-        private readonly IUserManager _userManager;
-        private readonly ILibraryManager _libraryManager;
         private readonly AutoMovieRequestService _autoMovieRequestService;
         private readonly Logger _logger;
 
-        // Track which user+item combinations have already been checked to avoid duplicate checks
-        private readonly Dictionary<string, DateTime> _checkedSessions = new();
+        /// <summary>When a check TMDB or Seerr gave no answer to is made again, while the film plays. After the last one the hour counts.</summary>
+        private static readonly TimeSpan[] AgainAfter = [TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(10)];
+
+        // Track which user+item combinations have already been checked to avoid duplicate checks: when, and how often in a row
+        // that was without an answer (0 also while a check runs).
+        private readonly Dictionary<string, (DateTimeOffset At, int Unanswered)> _checkedSessions = new();
         private readonly object _sessionLock = new();
         private readonly object _subscriptionLock = new();
         private bool _subscribed;
 
+        /// <summary>The clock (tests have their own).</summary>
+        internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
         public AutoMovieRequestMonitor(
             ISessionManager sessionManager,
-            IUserManager userManager,
-            ILibraryManager libraryManager,
             AutoMovieRequestService autoMovieRequestService,
             Logger logger)
         {
             _sessionManager = sessionManager;
-            _userManager = userManager;
-            _libraryManager = libraryManager;
             _autoMovieRequestService = autoMovieRequestService;
             _logger = logger;
         }
@@ -101,44 +102,46 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                         shouldTrigger = (progressMinutes <= 5 && progressPercentage < 0.05) || (progressMinutes >= minutesWatched);
                     }
 
-                    if (shouldTrigger)
+                    // Create a unique key using userId and item ID
+                    if (e.Session?.UserId == null || e.Item?.Id == null)
                     {
-                        // Create a unique key using userId and item ID
-                        if (e.Session?.UserId == null || e.Item?.Id == null)
+                        return;
+                    }
+
+                    var sessionItemKey = $"{e.Session.UserId}_{e.Item.Id}";
+                    int unanswered;
+
+                    // Thread-safe dictionary access
+                    lock (_sessionLock)
+                    {
+                        // Clean up expired cache entries (older than 1 hour)
+                        var now = Clock.GetUtcNow();
+                        foreach (var expired in _checkedSessions.Where(kvp => now - kvp.Value.At > TimeSpan.FromHours(1)).Select(kvp => kvp.Key).ToList())
                         {
-                            return;
+                            _checkedSessions.Remove(expired);
                         }
 
-                        var sessionItemKey = $"{e.Session.UserId}_{e.Item.Id}";
-
-                        // Thread-safe dictionary access
-                        lock (_sessionLock)
+                        // Skip if we've checked this user+item combination in the last hour, unless that is to be tried again:
+                        // then the film was started, wherever it is by now.
+                        if (_checkedSessions.TryGetValue(sessionItemKey, out var last))
                         {
-                            // Clean up expired cache entries (older than 1 hour)
-                            var expiredKeys = _checkedSessions.Where(kvp => (DateTime.Now - kvp.Value).TotalHours > 1)
-                                .Select(kvp => kvp.Key)
-                                .ToList();
-                            foreach (var key in expiredKeys)
-                            {
-                                _checkedSessions.Remove(key);
-                            }
-
-                            // Skip if we've checked this user+item combination in the last hour
-                            if (_checkedSessions.ContainsKey(sessionItemKey))
-                            {
-                                return;
-                            }
-
-                            // Mark as checked with current timestamp
-                            _checkedSessions[sessionItemKey] = DateTime.Now;
+                            shouldTrigger = last.Unanswered > 0 && last.Unanswered <= AgainAfter.Length && now - last.At >= AgainAfter[last.Unanswered - 1];
                         }
 
-                        _logger.Info($"[Auto-Movie-Request] Movie '{e.Item?.Name ?? "Unknown"}' started by {e.Session?.UserName ?? "Unknown"}, checking for collection");
+                        if (!shouldTrigger) return;
+                        unanswered = last.Unanswered;
 
-                        if (e.Item != null && e.Session?.UserId != null)
-                        {
-                            await _autoMovieRequestService.CheckMovieForCollectionRequestAsync(e.Item, e.Session.UserId);
-                        }
+                        // Mark as checked with current timestamp
+                        _checkedSessions[sessionItemKey] = (now, 0);
+                    }
+
+                    _logger.Info($"[Auto-Movie-Request] Movie '{e.Item.Name ?? "Unknown"}' started by {e.Session.UserName ?? "Unknown"}, checking for collection");
+
+                    if (!await _autoMovieRequestService.CheckMovieForCollectionRequestAsync(e.Item, e.Session.UserId))
+                    {
+                        lock (_sessionLock) _checkedSessions[sessionItemKey] = (Clock.GetUtcNow(), unanswered + 1);
+                        _logger.Warning($"[Auto-Movie-Request] No answer about the collection of '{e.Item.Name}'; "
+                            + (unanswered < AgainAfter.Length ? $"asking again in {AgainAfter[unanswered].TotalSeconds:0} s if it still plays" : "not asking again for an hour"));
                     }
                 }
             }

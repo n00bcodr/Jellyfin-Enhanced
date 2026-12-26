@@ -21,6 +21,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         // id -> true when the last observed change was a removal, false for an add/update.
         private readonly ConcurrentDictionary<Guid, bool> _pending = new();
 
+        // Drained, but not in the entries yet: from Drain until Applied.
+        private readonly ConcurrentDictionary<Guid, bool> _applying = new();
+
         /// <summary>
         /// Record the latest intent for an id. Last write wins, so a removal that
         /// follows an update (or vice-versa) within one window replaces it. Empty
@@ -40,6 +43,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         public bool IsEmpty => _pending.IsEmpty;
 
+        /// <summary>Whether every recorded change is in the entries: none waits, and none was drained without being <see cref="Applied"/>.</summary>
+        public bool AllApplied => _pending.IsEmpty && _applying.IsEmpty;
+
+        /// <summary>Whether the entry of an id is still from before its last recorded change.</summary>
+        public bool Awaits(Guid id) => _pending.ContainsKey(id) || _applying.ContainsKey(id);
+
+        /// <summary>What was drained has been applied, put back or dropped.</summary>
+        public void Applied() => _applying.Clear();
+
         /// <summary>The ids currently pending as an add/update (a snapshot; nothing is removed).</summary>
         public IReadOnlyList<Guid> Updates() => _pending.Where(pair => !pair.Value).Select(pair => pair.Key).ToList();
 
@@ -48,13 +60,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>
         /// Atomically remove and return every pending change. Ids recorded after the
         /// drain begins are left in the set for the next drain (their Record call
-        /// re-arms the worker), so no change is lost.
+        /// re-arms the worker), so no change is lost. The caller reports
+        /// <see cref="Applied"/> once it is done with them.
         /// </summary>
         public IReadOnlyList<(Guid Id, bool Removed)> Drain()
         {
             var batch = new List<(Guid, bool)>(_pending.Count);
             foreach (var id in _pending.Keys.ToList())
             {
+                _applying[id] = true; // before it leaves the set: a reader finds it in one of the two
                 if (_pending.TryRemove(id, out var removed))
                 {
                     batch.Add((id, removed));

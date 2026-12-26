@@ -26,15 +26,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
 
         private readonly IHttpClientFactory _httpClientFactory;
-        private readonly Logger _logger;
         private readonly ConcurrentDictionary<int, (DateTime ExpiresUtc, AnilistReviewsResult Result)> _cache = new();
         // Any signed-in user can ask for any id: one AniList request is shared by everyone asking for the same id at once.
         private readonly ConcurrentDictionary<int, Lazy<Task<AnilistReviewsResult>>> _inFlight = new();
 
-        public AnilistReviewsService(IHttpClientFactory httpClientFactory, Logger logger)
+        public AnilistReviewsService(IHttpClientFactory httpClientFactory)
         {
             _httpClientFactory = httpClientFactory;
-            _logger = logger;
         }
 
         public async Task<AnilistReviewsResult> GetReviewsAsync(int anilistId, CancellationToken cancellationToken)
@@ -98,7 +96,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             };
             request.Headers.UserAgent.ParseAdd("JellyfinEnhancedPlugin/1.0 (https://github.com/n00bcodr/Jellyfin-Enhanced)");
 
-            using var response = await _httpClientFactory.CreateClient().SendAsync(request, timeout.Token).ConfigureAwait(false);
+            using var response = await Shared.Arr.PublicServiceHttp.CreateClient(_httpClientFactory, RequestTimeout).SendAsync(request, timeout.Token).ConfigureAwait(false);
 
             AnilistReviewsResult result;
             // 404 means AniList has no such media

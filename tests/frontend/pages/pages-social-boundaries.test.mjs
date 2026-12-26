@@ -46,15 +46,15 @@ test('paging reaches the 200-row feed and hides Show more; denial differs from m
  for(let n=0;n<9;n++)h.document.querySelector('.je-activity-more button').click();assert.equal(h.document.querySelectorAll('.je-activity-row').length,200);assert.equal(h.document.querySelector('.je-activity-more'),null);
  denied=false;await h.JE.activityPage.renderForCustomTab(h.main);assert.equal(h.document.querySelectorAll('.je-activity-section').length,2);assert.ok(h.document.querySelector('.je-page-state[role="alert"]'));
 });
-test('real emitted API facade reconciles uncertain watched and watchlist writes without undo or duplicate POST',async t=>{
+test('real emitted API facade: a swipe the server did but did not answer is one that happened, and is sent once',async t=>{
  let played=false,liked=false;const writes=[],toasts=[];
  const h=createHarness({html:'<main></main>',globals:{AbortController,AbortSignal},JE:{internals:{},pluginConfig:{CatchUpEnabled:true},t:()=>'',toast:m=>toasts.push(m)},fetch:async(url,o)=>{
-  if(o.method==='POST'){writes.push(url);if(url.includes('/PlayedItems/'))played=true;if(url.includes('/Rating'))liked=true;throw Error('connection lost after server commit');}
-  const data=url.endsWith('/Users/Me')?{Policy:{IsAdministrator:false}}:{Items:[movie(played?'b':'a')]};return new Response(JSON.stringify(data),{status:200});
+  if(o.method==='POST'){writes.push(url);if(url.includes('/UserPlayedItems/'))played=true;if(url.includes('/Rating'))liked=true;throw Error('connection lost after server commit');}
+  const data=url.endsWith('/Users/Me')?{Policy:{IsAdministrator:false}}:url.includes('Ids=')?{Items:[{...movie(/Ids=(\w)/.exec(url)[1]),UserData:{Played:played,PlayCount:0,PlaybackPositionTicks:0,...(liked?{Likes:true}:{})}}]}:{Items:[movie('a'),movie('b'),movie('c')]};return new Response(JSON.stringify(data),{status:200});
  }});t.after(()=>h.close());h.load('core/api-client.js');for(const p of order.filter(p=>p.startsWith('enhanced/catchup/')&&!p.endsWith('custom-tab.js')))h.load(p);
  h.JE.catchUpPage.renderPage(h.document.querySelector('main'));await tick();await tick();
- h.document.querySelector('.je-catchup-buttons .r').click();for(let i=0;i<4;i++)await tick();assert.equal(played,true);assert.equal(h.JE.internals.catchUp.state.undoStack.length,0);assert.equal(h.document.querySelector('.je-catchup-card:not(.back)').item.Id,'b');
- h.document.querySelector('.je-catchup-buttons .u').click();for(let i=0;i<4;i++)await tick();assert.equal(liked,true);assert.equal(h.JE.internals.catchUp.state.undoStack.length,0);assert.equal(writes.filter(p=>!p.endsWith('/catchup/event')).length,2);assert.equal(toasts.length,2);
+ h.document.querySelector('.je-catchup-buttons .r').click();for(let i=0;i<4;i++)await tick();assert.equal(played,true);assert.equal(h.JE.internals.catchUp.state.undoStack.length,1);assert.equal(h.document.querySelector('.je-catchup-card:not(.back)').item.Id,'b');
+ h.document.querySelector('.je-catchup-buttons .u').click();for(let i=0;i<4;i++)await tick();assert.equal(liked,true);assert.equal(h.JE.internals.catchUp.state.undoStack.length,2);assert.equal(writes.filter(p=>!p.endsWith('/catchup/event')).length,2);assert.equal(toasts.length,0);
 });
 test('SPR1-04: through the real API facade a refresh reads the feed again and Show more reads nothing',async t=>{
  const requests=[];

@@ -1,21 +1,20 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
-const en = require('../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json');
+const { test, expect, loadScripts } = require('./helpers/tag-page.cjs');
 
 for (const preset of ['default', 'poster']) for (const viewport of [1400, 420]) {
   test(`mixed language and rating chips remain whole at ${viewport} with ${preset}`, async ({ page }) => {
     await page.setViewportSize({ width: viewport, height: 900 });
     await page.setContent(`<style>body{font-family:Arial}.card{display:inline-block;margin:8px}.cardScalable{position:relative;width:${viewport === 420 ? 113 : 201}px;height:${viewport === 420 ? 170 : 302}px}.je-tag-host{position:absolute;inset:0;container-type:inline-size}</style><div id="cards"></div>`);
-    await page.evaluate(en => {
-      window.JellyfinEnhanced = { core: {}, helpers: {}, pluginConfig: {}, t: key => en[key] || key,
+    await page.evaluate(() => {
+    let texts;
+    const en = key => (texts ??= JSON.parse(window.jeSources.english))[key];
+      window.JellyfinEnhanced = { core: {}, helpers: {}, pluginConfig: {}, t: key => en(key) || key,
         currentSettings: { tagLayoutSettingsVersion: 1, tagLayout: 'corners', ratingTagsEnabled: true, languageTagsEnabled: true,
           languageTagsStyle: 'codes', languageTagsShowSubtitles: true, languageTagsCountBadge: 'both',
           tagGroupCaps: { language: 6 }, tagLayouts: { corners: { groups: [{ group: 'rating', slot: 'bc' }, { group: 'language', slot: 'bl' }] } } },
         tagPipeline: { registerRenderer(name, renderer) { renderer.injectCss(); }, clearProcessed() {}, scheduleScan() {} } };
-    }, en);
-    for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js',
-      'tags/qualitytags.js', 'tags/languagetags.js', 'tags/rating-sources.js', 'tags/ratingtags.js', 'tags/tag-styles.js']) await page.addScriptTag({ path: path.join(root, file) });
+    });
+    await loadScripts(page, ['english', 'core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js',
+      'tags/qualitytags.js', 'tags/languagetags.js', 'tags/rating-sources.js', 'tags/ratingtags.js', 'tags/tag-styles.js']);
     await page.evaluate(preset => {
       const JE = JellyfinEnhanced, L = JE.core.tagLayout;
       JE.initializeLanguageTags(); JE.initializeRatingTags();

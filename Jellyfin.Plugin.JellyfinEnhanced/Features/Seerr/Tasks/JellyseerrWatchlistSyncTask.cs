@@ -16,6 +16,7 @@ using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Tasks;
 using Microsoft.Extensions.Logging;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 {
@@ -75,7 +76,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
         public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
         {
-            await RunAsync(progress, cancellationToken).ConfigureAwait(false);
+            var summary = await RunAsync(progress, cancellationToken).ConfigureAwait(false);
+            if (summary == null) return;
+            if (summary.SeerrUnreachable) throw new SeerrTaskException("Seerr's user list could not be read, so nothing was synced.");
+            SeerrTaskException.ThrowIfUsersFailed(summary.FailedUsers);
         }
 
         /// <summary>
@@ -116,12 +120,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             _logger.Info("[Seerr→Jellyfin Watchlist Sync] Starting Jellyseerr watchlist sync task...");
             progress?.Report(0);
 
-            var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(u => u.Trim())
-                .Where(u => u.Length > 0)
-                .ToList();
+            var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.Lines);
 
-            if (urls.Count == 0)
+            if (urls.Length == 0)
             {
                 _logger.Warning("[Seerr→Jellyfin Watchlist Sync] No valid Jellyseerr URL found.");
                 progress?.Report(100);
@@ -130,16 +131,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
 
-            // Use the first configured URL that answers, as the Seerr proxy and the
-            // auto-request services do (WatchlistMonitor and the Jellyfin→Seerr sync
-            // task use only the first URL): the first one whose user list loads
-            // serves the whole pass.
+            // Use the first configured URL that answers, as the Seerr proxy, the
+            // auto-request services and the other Seerr tasks do (WatchlistRemovalSyncTask
+            // stays with the first URL, which its stored state belongs to): the first one
+            // whose user list loads serves the whole pass.
             string? jellyseerrUrl = null;
-            Dictionary<string, string>? jellyseerrUserMap = null;
+            Dictionary<string, Shared.Seerr.SeerrLinkedUsers.Account>? jellyseerrUserMap = null;
             foreach (var url in urls)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                jellyseerrUserMap = await GetJellyseerrUserMap(httpClient, url, config.JellyseerrApiKey);
+                jellyseerrUserMap = await GetJellyseerrUserMap(httpClient, url, config.JellyseerrApiKey, cancellationToken);
                 if (jellyseerrUserMap != null)
                 {
                     jellyseerrUrl = url;
@@ -149,7 +150,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             if (jellyseerrUrl == null || jellyseerrUserMap == null)
             {
-                _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] Unable to load the Jellyseerr user list from any of {urls.Count} configured URL(s); nothing synced.");
+                _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] Unable to load the Jellyseerr user list from any of {urls.Length} configured URL(s); nothing synced.");
                 progress?.Report(100);
                 return new SyncSummary(0, 0, 0, SeerrUnreachable: true);
             }
@@ -175,7 +176,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             var totalItemsProcessed = 0;
             var failedUsers = 0;
             // Library movies and series by TMDB id, each read once per pass, on first use.
-            var libraryByTmdbId = new Dictionary<BaseItemKind, Dictionary<string, BaseItem>>();
+            var libraryByTmdbId = new Dictionary<BaseItemKind, Dictionary<string, List<Guid>>>();
 
             foreach (var jellyfinUser in jellyfinUsers)
             {
@@ -188,21 +189,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
                     _logger.Info($"[Seerr→Jellyfin Watchlist Sync] Processing user: {jellyfinUser.Username}");
 
+                    var normalizedUserId = NormalizeUserId(jellyfinUser.Id.ToString());
+                    jellyseerrUserMap.TryGetValue(normalizedUserId, out var account);
+
+                    // First of all: the clean-up below would set an unreadable file aside, as if there had been none.
+                    var known = ReadKnownTitles(config, jellyfinUser.Id, account);
+
                     // Clean up old processed items if prevention is enabled
                     if (config.PreventWatchlistReAddition)
                     {
                         _userConfigurationManager.CleanupOldProcessedWatchlistItems(jellyfinUser.Id, config.WatchlistMemoryRetentionDays);
                     }
 
-                    var normalizedUserId = NormalizeUserId(jellyfinUser.Id.ToString());
-                    jellyseerrUserMap.TryGetValue(normalizedUserId, out var jellyseerrUserId);
-
-                    if (string.IsNullOrEmpty(jellyseerrUserId))
+                    if (account == null)
                     {
                         _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] No Jellyseerr account linked for user: {jellyfinUser.Username}");
                         processedUsers++;
                         continue;
                     }
+
+                    var jellyseerrUserId = account.Id;
 
                     // Every page of the Seerr watchlist; null when a page could not be read, so the list is unknown.
                     var watchlistKeys = await SeerrWatchlistReader.ReadKeysAsync(httpClient, jellyseerrUrl, jellyseerrUserId, config.JellyseerrApiKey,
@@ -220,10 +226,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                         .Select(key => new WatchlistItem { MediaType = key[..key.LastIndexOf(':')], TmdbId = int.Parse(key[(key.LastIndexOf(':') + 1)..], System.Globalization.CultureInfo.InvariantCulture) })
                         .ToList();
 
+                    var failed = false;
                     var requestItems = new List<WatchlistItem>();
                     if (config.AddRequestedMediaToWatchlist)
                     {
-                        requestItems = await GetJellyseerrRequests(httpClient, jellyseerrUrl, jellyseerrUserId, config.JellyseerrApiKey) ?? new List<WatchlistItem>();
+                        var ownRequests = await GetJellyseerrRequests(httpClient, jellyseerrUrl, jellyseerrUserId, config.JellyseerrApiKey, cancellationToken);
+                        if (ownRequests == null)
+                        {
+                            // The watchlist itself was read and goes on; the requests are taken up at the next run.
+                            _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] Could not read the Seerr requests of user {jellyfinUser.Username}; they are added at the next run");
+                            failed = true;
+                        }
+
+                        requestItems = ownRequests ?? new List<WatchlistItem>();
                     }
 
                     // Log consolidated summary
@@ -244,7 +259,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
                     // Process each item
                     var itemsAdded = 0;
-                    var itemsPending = 0;
                     var alreadyProcessedItems = new List<string>();
                     var alreadyInWatchlistItems = new List<string>();
                     var notInLibraryItems = new List<string>();
@@ -260,7 +274,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                             continue;
                         }
 
-                        var result = await ProcessWatchlistItem(jellyfinUser, item, libraryByTmdbId);
+                        var result = await ProcessWatchlistItem(jellyfinUser, item, known, libraryByTmdbId);
                         var itemInfo = $"TMDB: {item.TmdbId}";
 
                         switch (result)
@@ -268,9 +282,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                             case WatchlistItemResult.Added:
                                 itemsAdded++;
                                 totalItemsAdded++;
-                                break;
-                            case WatchlistItemResult.AddedToPending:
-                                itemsPending++;
                                 break;
                             case WatchlistItemResult.AlreadyProcessed:
                                 alreadyProcessedItems.Add(itemInfo);
@@ -281,8 +292,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                             case WatchlistItemResult.NotInLibrary:
                                 notInLibraryItems.Add(itemInfo);
                                 break;
+                            case WatchlistItemResult.Failed:
+                                failed = true;
+                                break;
                         }
                     }
+
+                    if (failed) failedUsers++;
 
                     // Log consolidated results
                     if (alreadyProcessedItems.Count > 0)
@@ -298,7 +314,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                         _logger.Debug($"[Seerr→Jellyfin Watchlist Sync] Items not in library for user {jellyfinUser.Username} (will be auto-added by WatchlistMonitor): {string.Join(", ", notInLibraryItems)}");
                     }
 
-                    _logger.Info($"[Seerr→Jellyfin Watchlist Sync] User {jellyfinUser.Username}: Added {itemsAdded} items to watchlist, {itemsPending} items added to pending watchlist, {alreadyProcessedItems.Count} already processed, {alreadyInWatchlistItems.Count} already in watchlist, {notInLibraryItems.Count} not in library");
+                    _logger.Info($"[Seerr→Jellyfin Watchlist Sync] User {jellyfinUser.Username}: Added {itemsAdded} items to watchlist, {alreadyProcessedItems.Count} already processed, {alreadyInWatchlistItems.Count} already in watchlist, {notInLibraryItems.Count} not in library");
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -327,94 +343,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             return string.IsNullOrEmpty(userId) ? string.Empty : userId.Replace("-", string.Empty);
         }
 
-        // Null when this URL did not return a complete user list (error status, a body
-        // without results, or an exception), so the caller can try the next URL.
-        private async Task<Dictionary<string, string>?> GetJellyseerrUserMap(HttpClient httpClient, string jellyseerrUrl, string apiKey)
+        // Null when this URL did not return a complete user list, so the caller can try the next URL.
+        private async Task<Dictionary<string, Shared.Seerr.SeerrLinkedUsers.Account>?> GetJellyseerrUserMap(HttpClient httpClient, string jellyseerrUrl, string apiKey, CancellationToken cancellationToken)
         {
-            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-            // paginate beyond take=1000. Without
-            // this, deployments with >1000 Seerr users silently lose the tail
-            // and those users get "no Jellyseerr account linked" warnings.
-            const int pageSize = 1000;
-            int skip = 0;
-            int reportedTotal = -1;
             try
             {
-                while (true)
+                var (links, error) = await Shared.Seerr.SeerrLinkedUsers.ReadAllAsync(httpClient, jellyseerrUrl, apiKey, cancellationToken);
+                if (error != null)
                 {
-                    var requestUri = $"{jellyseerrUrl.TrimEnd('/')}/api/v1/user?take={pageSize}&skip={skip}";
-                    using var request = Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                        HttpMethod.Get, requestUri, apiKey);
-                    using var response = await httpClient.SendAsync(request);
-                    var (content, error) = await Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
-
-                    if (error != null)
-                    {
-                        _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] Failed to get users from Jellyseerr at {jellyseerrUrl}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
-                        return null;
-                    }
-
-                    var usersResponse = JsonSerializer.Deserialize<JsonElement>(content!);
-
-                    if (!usersResponse.TryGetProperty("results", out var usersArray))
-                    {
-                        _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] User list from {jellyseerrUrl} has no results array.");
-                        return null;
-                    }
-
-                    int pageCount = 0;
-                    foreach (var user in usersArray.EnumerateArray())
-                    {
-                        pageCount++;
-                        if (!user.TryGetProperty("jellyfinUserId", out var jfUserId) ||
-                            !user.TryGetProperty("id", out var id))
-                        {
-                            continue;
-                        }
-
-                        var normalizedJellyfinUserId = NormalizeUserId(jfUserId.GetString());
-                        if (string.IsNullOrEmpty(normalizedJellyfinUserId))
-                        {
-                            continue;
-                        }
-
-                        result[normalizedJellyfinUserId] = id.GetInt32().ToString();
-                    }
-
-                    // Try to read the upstream's total to know when to stop
-                    if (reportedTotal < 0
-                        && usersResponse.TryGetProperty("pageInfo", out var pageInfo)
-                        && pageInfo.TryGetProperty("results", out var totalEl)
-                        && totalEl.ValueKind == JsonValueKind.Number)
-                    {
-                        reportedTotal = totalEl.GetInt32();
-                    }
-
-                    skip += pageCount;
-                    if (pageCount < pageSize) break;          // last page
-                    if (reportedTotal >= 0 && skip >= reportedTotal) break;
-                    if (skip >= 100000) { _logger.Warning("[Seerr→Jellyfin Watchlist Sync] Pagination safety cap hit at 100000 users"); break; }
+                    _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] Failed to get users from Jellyseerr at {jellyseerrUrl}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
                 }
+
+                return links;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 _logger.Error($"[Seerr→Jellyfin Watchlist Sync] Error getting Jellyseerr user map from {jellyseerrUrl}: {ex.Message}");
                 return null;
             }
-
-            return result;
         }
 
-        private async Task<List<WatchlistItem>?> GetJellyseerrRequests(HttpClient httpClient, string jellyseerrUrl, string jellyseerrUserId, string apiKey)
+        private async Task<List<WatchlistItem>?> GetJellyseerrRequests(HttpClient httpClient, string jellyseerrUrl, string jellyseerrUserId, string apiKey, CancellationToken cancellationToken)
         {
             try
             {
-                var requestUri = $"{jellyseerrUrl.TrimEnd('/')}/api/v1/request?take=500&skip=0&sort=added&filter=all";
+                // The newest only: an older title is put on the list when it arrives (WatchlistMonitor), not years after it was watched.
+                var requestUri = $"{jellyseerrUrl}/api/v1/request?take=500&skip=0&sort=added&filter=all";
                 using var request = Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr.SeerrHttpHelper.BuildRequest(
                     HttpMethod.Get, requestUri, apiKey, jellyseerrUserId);
-                using var response = await httpClient.SendAsync(request);
-                var (content, error) = await Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
+                using var response = await httpClient.SendAsync(request, cancellationToken);
+                var (content, error) = await Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri, cancellationToken);
 
                 if (error != null)
                 {
@@ -434,7 +392,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 foreach (var item in resultsArray.EnumerateArray())
                 {
                     // Filter to the requesting user
-                    if (!BelongsToUser(item, jellyseerrUserId))
+                    if (!Shared.Seerr.SeerrOwnRequests.IsBy(item, jellyseerrUserId))
                     {
                         continue;
                     }
@@ -448,44 +406,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
                 return items;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 _logger.Error($"[Seerr→Jellyfin Watchlist Sync] Error getting Jellyseerr requests: {ex.Message}");
             }
 
             return null;
-        }
-
-        private bool BelongsToUser(JsonElement requestElement, string jellyseerrUserId)
-        {
-            // Check common shapes: requestedBy is object with id, or scalar id, or userId
-            if (requestElement.TryGetProperty("requestedBy", out var requestedBy))
-            {
-                if (requestedBy.ValueKind == JsonValueKind.Number && requestedBy.TryGetInt32(out var idNumber))
-                {
-                    return string.Equals(idNumber.ToString(), jellyseerrUserId, StringComparison.OrdinalIgnoreCase);
-                }
-
-                if (requestedBy.ValueKind == JsonValueKind.String)
-                {
-                    var idStr = requestedBy.GetString();
-                    if (!string.IsNullOrEmpty(idStr) && string.Equals(idStr, jellyseerrUserId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return true;
-                    }
-                }
-
-                if (requestedBy.ValueKind == JsonValueKind.Object && requestedBy.TryGetProperty("id", out var idProp))
-                {
-                    if ((idProp.ValueKind == JsonValueKind.Number && idProp.TryGetInt32(out var objId) && string.Equals(objId.ToString(), jellyseerrUserId, StringComparison.OrdinalIgnoreCase)) ||
-                        (idProp.ValueKind == JsonValueKind.String && string.Equals(idProp.GetString() ?? string.Empty, jellyseerrUserId, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
         }
 
         private WatchlistItem? ParseRequestItem(JsonElement requestElement)
@@ -495,12 +421,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             string mediaType = "";
             string title = "";
 
-            if (requestElement.TryGetProperty("media", out var media))
+            if (requestElement.TryGetProperty("media", out var media) && media.ValueKind == JsonValueKind.Object)
             {
-                if (media.TryGetProperty("tmdbId", out var tmdbProp))
-                {
-                    tmdbId = tmdbProp.GetInt32();
-                }
+                tmdbId = ReadTmdbId(media);
                 if (media.TryGetProperty("mediaType", out var mtProp) && mtProp.ValueKind == JsonValueKind.String)
                 {
                     mediaType = mtProp.GetString() ?? "";
@@ -511,17 +434,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 }
             }
 
-            if (tmdbId == 0 && requestElement.TryGetProperty("tmdbId", out var topTmdb))
+            if (tmdbId == 0)
             {
-                tmdbId = topTmdb.GetInt32();
-            }
-
-            if (tmdbId == 0 && requestElement.TryGetProperty("mediaId", out var mediaIdProp))
-            {
-                if (mediaIdProp.ValueKind == JsonValueKind.Number && mediaIdProp.TryGetInt32(out var mediaIdInt))
-                {
-                    tmdbId = mediaIdInt;
-                }
+                tmdbId = ReadTmdbId(requestElement);
             }
 
             if (string.IsNullOrWhiteSpace(mediaType) && requestElement.TryGetProperty("mediaType", out var topMediaType) && topMediaType.ValueKind == JsonValueKind.String)
@@ -552,65 +467,95 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             };
         }
 
+        // 0 when there is none, or not as a whole number.
+        private static int ReadTmdbId(JsonElement element)
+            => element.TryGetProperty("tmdbId", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out var tmdbId) ? tmdbId : 0;
+
         private enum WatchlistItemResult
         {
             Added,
-            AddedToPending,
             AlreadyInWatchlist,
             AlreadyProcessed,
             NotInLibrary,
-            Skipped
+            Skipped,
+            Failed
         }
 
-        private Task<WatchlistItemResult> ProcessWatchlistItem(JUser user, WatchlistItem watchlistItem, Dictionary<BaseItemKind, Dictionary<string, BaseItem>> libraryByTmdbId)
+        /// <summary>What earlier passes left about one user, as "movie:603" style keys. Each is empty while its setting is off.</summary>
+        /// <param name="Processed">Titles put on the watchlist before, which are not put there again.</param>
+        /// <param name="Synced">Titles that were on both lists: one that is off the Jellyfin list now was taken off there.</param>
+        private sealed record KnownTitles(HashSet<string> Processed, HashSet<string> Synced);
+
+        // Throws when a file is there but cannot be read: nothing is added for this user then.
+        private KnownTitles ReadKnownTitles(PluginConfiguration config, Guid userId, Shared.Seerr.SeerrLinkedUsers.Account? account)
+        {
+            IEnumerable<string> processed = config.PreventWatchlistReAddition
+                ? _userConfigurationManager.GetProcessedWatchlistItems(userId).Items.Select(item => WatchlistSyncPlanner.Key(item.MediaType, item.TmdbId))
+                : [];
+            IEnumerable<string> synced = WatchlistSyncPlanner.IsActive(config) && WatchlistSyncPlanner.HonoursJellyfinRemovals(WatchlistSyncPlanner.ParseMode(config.WatchlistRemovalSync))
+                ? WatchlistSyncPlanner.SyncedBefore(_userConfigurationManager.GetWatchlistSyncState(userId), config, account)
+                : [];
+            return new KnownTitles(processed.ToHashSet(StringComparer.OrdinalIgnoreCase), synced.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        }
+
+        private Task<WatchlistItemResult> ProcessWatchlistItem(JUser user, WatchlistItem watchlistItem, KnownTitles known, Dictionary<BaseItemKind, Dictionary<string, List<Guid>>> libraryByTmdbId)
         {
             try
             {
                 var config = JellyfinEnhanced.Instance?.Configuration;
-                if (config?.PreventWatchlistReAddition == true)
+                var key = WatchlistSyncPlanner.Key(watchlistItem.MediaType, watchlistItem.TmdbId);
+                if (known.Processed.Contains(key))
                 {
-                    // Check if this item was already processed for this user
-                    var processedItems = _userConfigurationManager.GetProcessedWatchlistItems(user.Id);
-                    if (processedItems.Items.Any(p => p.TmdbId == watchlistItem.TmdbId && p.MediaType == watchlistItem.MediaType))
-                    {
-                        return Task.FromResult(WatchlistItemResult.AlreadyProcessed);
-                    }
+                    return Task.FromResult(WatchlistItemResult.AlreadyProcessed);
                 }
 
                 // Determine Jellyfin item type based on Jellyseerr media type
                 var itemType = watchlistItem.MediaType == "movie" ? BaseItemKind.Movie : BaseItemKind.Series;
 
-                // Find the item in Jellyfin library by TMDB ID (the first one listed, as before)
+                // Find the title in the Jellyfin library by TMDB ID: every copy, since a user may see only some of them
                 if (!libraryByTmdbId.TryGetValue(itemType, out var byTmdbId))
                 {
-                    byTmdbId = new Dictionary<string, BaseItem>();
-                    foreach (var i in _libraryManager.GetItemList(new InternalItemsQuery
+                    byTmdbId = new Dictionary<string, List<Guid>>();
+                    foreach (var i in _libraryManager.ReadInPages(_libraryManager.GetItemIds(new InternalItemsQuery
                     {
                         IncludeItemTypes = new[] { itemType },
                         HasTmdbId = true,
                         Recursive = true
-                    }))
+                    })))
                     {
                         if (i.ProviderIds != null && i.ProviderIds.TryGetValue("Tmdb", out var tmdbId))
                         {
-                            byTmdbId.TryAdd(tmdbId, i);
+                            if (!byTmdbId.TryGetValue(tmdbId, out var sameTitle))
+                            {
+                                byTmdbId[tmdbId] = sameTitle = new List<Guid>();
+                            }
+
+                            sameTitle.Add(i.Id);
                         }
                     }
 
                     libraryByTmdbId[itemType] = byTmdbId;
                 }
 
-                byTmdbId.TryGetValue(watchlistItem.TmdbId.ToString(), out var item);
-
-                if (item == null)
+                // The objects Jellyfin keeps, so that what is saved below shows on their pages.
+                var copies = byTmdbId.GetValueOrDefault(watchlistItem.TmdbId.ToString())?.Select(id => _libraryManager.FindItem(id)).OfType<BaseItem>().ToList();
+                if (copies is not { Count: > 0 })
                 {
                     // Item not in library yet - WatchlistMonitor will automatically add it when it arrives
                     return Task.FromResult(WatchlistItemResult.NotInLibrary);
                 }
 
-                // Get user data
-                var userData = _userDataManager.GetUserData(user, item);
-                if (userData == null)
+                // The copies this user can open. With none, the first copy is used, so the title is on the
+                // watchlist the day it is shared with them, but it does not count as processed until then.
+                var visible = copies.Where(copy => _libraryManager.GetItemById<BaseItem>(copy.Id, user) != null).ToList();
+                var remember = config?.PreventWatchlistReAddition == true && visible.Count > 0;
+                var candidates = visible.Count > 0 ? visible : copies;
+
+                // A copy that is on the watchlist already stands for the title.
+                var states = _userDataManager.StatesToSave(_libraryManager, user, copies.Select(copy => copy.Id));
+                var listed = copies.Where(copy => states.GetValueOrDefault(copy.Id)?.Likes == true).ToList();
+                var item = candidates.FirstOrDefault(listed.Contains) ?? candidates[0];
+                if (!states.TryGetValue(item.Id, out var userData))
                 {
                     _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] User data is null for item {item.Name}; skipping.");
                     return Task.FromResult(WatchlistItemResult.Skipped);
@@ -619,8 +564,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 // Check if already in watchlist
                 if (userData.Likes == true)
                 {
+                    TakeHiddenCopiesOff(user, listed, visible, states);
                     // Mark as processed if prevention is enabled and not already marked
-                    if (config?.PreventWatchlistReAddition == true)
+                    if (remember)
                     {
                         _userConfigurationManager.MarkWatchlistItemProcessed(user.Id, watchlistItem.TmdbId, watchlistItem.MediaType, "existing");
                     }
@@ -629,21 +575,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 }
 
                 // When Jellyfin removals are followed, an item that was on both lists and is no
-                // longer on the Jellyfin watchlist was removed (or watched) there on purpose.
-                if (Features.Seerr.Services.WatchlistSyncPlanner.IsActive(config)
-                    && Features.Seerr.Services.WatchlistSyncPlanner.HonoursJellyfinRemovals(Features.Seerr.Services.WatchlistSyncPlanner.ParseMode(config!.WatchlistRemovalSync))
-                    && _userConfigurationManager.GetWatchlistSyncState(user.Id).Synced
-                        .Contains(Features.Seerr.Services.WatchlistSyncPlanner.Key(watchlistItem.MediaType, watchlistItem.TmdbId), StringComparer.OrdinalIgnoreCase))
+                // longer on the Jellyfin watchlist was removed (or watched) there on purpose. A copy the user
+                // cannot see still being on it means that nobody removed the title.
+                if (listed.Count == 0 && known.Synced.Contains(key))
                 {
                     return Task.FromResult(WatchlistItemResult.AlreadyProcessed);
                 }
 
                 // Add to watchlist
-                userData.Likes = true;
-                _userDataManager.SaveUserData(user, item, userData, UserDataSaveReason.UpdateUserRating, default);
+                _userDataManager.SaveLikes(user, item, userData, true, _logger);
+                TakeHiddenCopiesOff(user, listed, visible, states);
 
                 // Mark as processed if prevention is enabled
-                if (config?.PreventWatchlistReAddition == true)
+                if (remember)
                 {
                     _userConfigurationManager.MarkWatchlistItemProcessed(user.Id, watchlistItem.TmdbId, watchlistItem.MediaType, "sync");
                 }
@@ -654,7 +598,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             catch (Exception ex)
             {
                 _logger.Error($"[Seerr→Jellyfin Watchlist Sync] Error processing watchlist item: {ex.Message}");
-                return Task.FromResult(WatchlistItemResult.Skipped);
+                return Task.FromResult(WatchlistItemResult.Failed);
+            }
+        }
+
+        // Once a copy the user can see stands for the title, the ones they cannot see leave their watchlist:
+        // otherwise the title would seem to be on it still after the user removed the copy they see.
+        private void TakeHiddenCopiesOff(JUser user, List<BaseItem> listed, List<BaseItem> visible, Dictionary<Guid, UserItemData> states)
+        {
+            if (visible.Count == 0) return;
+            foreach (var hidden in listed.Except(visible))
+            {
+                _userDataManager.SaveLikes(user, hidden, states[hidden.Id], null, _logger);
             }
         }
 

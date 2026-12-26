@@ -6,6 +6,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Rendering;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Globalization;
 using Microsoft.AspNetCore.Authorization;
@@ -115,11 +116,9 @@ public class QualityTagImageTests
     public void AnUploadThatGrowsPastTheLimitAsPngIsRefusedSoUndoCanAlwaysSendTheStoredFileBack()
     {
         using var bitmap = new SKBitmap(QualityTagImageStore.MaxWidth, QualityTagImageStore.MaxHeight);
-        var random = new Random(958);
-        for (var y = 0; y < bitmap.Height; y++)
-        {
-            for (var x = 0; x < bitmap.Width; x++) bitmap.SetPixel(x, y, new SKColor((byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256)));
-        }
+        var noise = new byte[bitmap.Width * bitmap.Height * 3];
+        new Random(958).NextBytes(noise);
+        bitmap.Pixels = Enumerable.Range(0, bitmap.Width * bitmap.Height).Select(i => new SKColor(noise[i * 3], noise[i * 3 + 1], noise[i * 3 + 2])).ToArray();
 
         using var image = SKImage.FromBitmap(bitmap);
         var webp = image.Encode(SKEncodedImageFormat.Webp, 10).ToArray();
@@ -310,7 +309,7 @@ public class QualityTagImageTests
             System.Text.Json.JsonSerializer.Serialize(new { l.Label, l.Slug, Category = QualityTagImageStore.CategoryOf(l.Label), Rank = QualityTagImageStore.RankOf(l.Label) },
                 new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })));
         current = "[\n" + current.Replace("\n", ",\n") + "\n]\n";
-        var path = Path.GetFullPath(Path.Combine(Folder(), "..", "..", "..", "..", "frontend", "fixtures", "quality-tag-image-labels.json"));
+        var path = Path.Combine(Architecture.Arch.RepoRoot, "tests", "frontend", "fixtures", "quality-tag-image-labels.json");
         if (Environment.GetEnvironmentVariable("JE_UPDATE_FIXTURES") == "1") File.WriteAllText(path, current);
         Assert.Equal(current, File.ReadAllText(path).ReplaceLineEndings("\n"));
 
@@ -323,8 +322,6 @@ public class QualityTagImageTests
         Assert.Equal(("edition", (int?)null), (QualityTagImageStore.CategoryOf("Director's Cut"), QualityTagImageStore.RankOf("Director's Cut")));
         Assert.Equal("other", QualityTagImageStore.CategoryOf("Mixed"));
     }
-
-    private static string Folder([System.Runtime.CompilerServices.CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
 
     [Fact]
     public void AVeryWideImageIsDrawnAtMostFiveTimesAsWideAsHigh()
@@ -342,13 +339,11 @@ public class QualityTagImageTests
     [Fact]
     public void WritesAreForAdministratorsAndOnlyTheImageItselfIsAnonymous()
     {
-        // Here the routes are JeMediaTagsController's, and its admin routes take [Authorize] and check IsAdminUser()
-        // (this tree's convention) where upstream's controller uses the RequiresElevation policy: a signed-in user
-        // who is not an administrator gets 403 either way.
+        // Here the routes are JeMediaTagsController's, with Jellyfin's rule for every account beside upstream's RequiresElevation.
         var type = typeof(JeMediaTagsController);
         foreach (var name in new[] { nameof(JeMediaTagsController.ListQualityTagImages), nameof(JeMediaTagsController.UploadQualityTagImage), nameof(JeMediaTagsController.RemoveQualityTagImage) })
         {
-            Assert.NotNull(type.GetMethod(name)!.GetCustomAttribute<AuthorizeAttribute>());
+            Assert.Equal([null, Policies.RequiresElevation], type.GetMethod(name)!.GetCustomAttributes<AuthorizeAttribute>().Select(rule => rule.Policy).Order());
             Assert.Null(type.GetMethod(name)!.GetCustomAttribute<AllowAnonymousAttribute>());
         }
 

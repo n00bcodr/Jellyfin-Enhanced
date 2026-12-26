@@ -53,6 +53,7 @@
 
   // client/src/features/calendar/calendar-page.css
   var calendar_page_default = `
+    :root { --je-ink: var(--jf-palette-text-primaryChannel, 255 255 255); --je-ground: var(--jf-palette-common-backgroundChannel, 0 0 0); }
 
     .je-msym-rounded {
       font-family: 'JE Material Symbols Rounded';
@@ -159,16 +160,21 @@
       justify-content: space-between;
       align-items: center;
       margin-bottom: 2em;
-      padding-top: 2em;
       flex-wrap: wrap;
       gap: 1em;
       position: relative;
     }
 
     .je-calendar-title {
-      font-size: 2em;
+      font-size: 1.4em;
       font-weight: 600;
       margin: 0;
+    }
+
+    /* Not in Jellyfin's first web font: without a family of its own the browser looks through all five CJK ones for
+       the arrow before it draws the page (about half a second on Linux, see features/shared/icons.ts). */
+    .je-calendar-to {
+      font-family: sans-serif;
     }
 
     .je-calendar-actions {
@@ -552,6 +558,15 @@
       min-width: 0;
     }
 
+    /* A busy month has thousands of elements: days off the screen are not laid out until they come near it. Their
+       height is a guess until then; the margin leaves room for a card's shadow. */
+    .je-calendar-day,
+    .je-calendar-agenda-row {
+      content-visibility: auto;
+      contain-intrinsic-height: auto 20em;
+      overflow-clip-margin: 26px;
+    }
+
     .je-calendar-day.je-calendar-today {
       border-color: var(--je-gray);
       box-shadow: none;
@@ -604,8 +619,8 @@
       border-left: 3px solid;
       padding-left: 0.7em;
       position: relative;
-      color: #f5f5f5;
-      text-shadow: 0 1px 2px rgba(0,0,0,0.85);
+      color: rgba(var(--je-ink) / .96);
+      text-shadow: 0 1px 2px rgba(var(--je-ground) / .85);
     }
 
     .je-calendar-event:hover {
@@ -652,6 +667,8 @@
       color: inherit;
       opacity: 0.75;
       cursor: pointer;
+      /* The page follows it with room for Jellyfin's header. */
+      scroll-margin: 6em 0 2em;
     }
 
     .je-calendar-group-toggle:hover {
@@ -810,7 +827,12 @@
       display: flex;
       align-items: center;
       gap: 0.5em;
+      margin: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
       font-size: 0.9em;
+      text-align: inherit;
       padding: 0.5em 0.75em;
       border-radius: 6px;
       cursor: pointer;
@@ -974,7 +996,7 @@
       }
 
       .je-calendar-title {
-        font-size: 1.5em;
+        font-size: 1.25em;
       }
 
       .je-calendar-actions {
@@ -1161,10 +1183,9 @@
     "use strict";
     const { JE, P } = calendarHost();
     const CSS_STYLES = calendar_page_default;
-    function injectStyles() {
-      if (document.getElementById("je-calendar-styles")) return;
-      JE.core.ui.injectCss("je-calendar-styles", CSS_STYLES);
-      injectThemeColors();
+    function injectStyles(opened = true) {
+      if (!document.getElementById("je-calendar-styles")) JE.core.ui.injectCss("je-calendar-styles", CSS_STYLES);
+      if (opened && !document.getElementById("je-calendar-theme-colors")) injectThemeColors();
     }
     function injectThemeColors() {
       const themeVars = JE.themer?.getThemeVariables() || {};
@@ -1184,6 +1205,14 @@
       .je-calendar-day.je-calendar-today .je-calendar-day-number,
       .je-calendar-day.je-calendar-today .je-calendar-day-name {
         color: ${primaryAccent} !important;
+        /* Towards the theme's text, or it cannot be read on a light theme. */
+        color: color-mix(in srgb, ${primaryAccent} 60%, currentColor) !important;
+        opacity: 1;
+      }
+      @media (forced-colors: active) {
+        .je-calendar-view-btn.active, .je-calendar-mode-btn.active, .je-calendar-filter-btn.active,
+        .je-calendar-filter-invert.active, .je-calendar-legend-item.active { forced-color-adjust: none; background: Highlight !important; color: HighlightText; }
+        .je-calendar-legend-item.active > * { color: inherit !important; }
       }
     `);
     }

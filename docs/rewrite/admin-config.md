@@ -19,7 +19,9 @@ Outside tests and `scripts/render_config_page.mjs`, nothing else reads that glob
 ## Layout
 
 - `domain/`: pure logic with no browser access: configuration reading, request failures, Custom Tabs
-  planning, shortcut rules, configuration value mapping, What's New entries.
+  planning, shortcut rules, configuration value mapping, What's New entries, change tracking
+  (`setting-changes.ts`), what waits for Apply (`setting-policy.ts`) and the undo model
+  (`settings-history.ts`).
 - `engine/`: the schema (`schema.ts`), rendering (`render.ts`, pure text), the sidebar shell, linked
   copies, masonry, dialogs and `lifecycle.ts`.
 - `sections/`: the schema definitions, one file per tab.
@@ -35,11 +37,25 @@ runs its start-up work. `page.ts` creates every module, then wires them in the p
 The page used to load the engine with a synchronous request. Now:
 
 1. `startup-entry.ts` adds the stylesheet, CDN route and icon font, and starts loading `jeAdmin.js`
-   with a script element. It records whether the view was shown during the wait.
+   with a script element. It asks for the stored settings in the same moment, and `load.ts` takes that answer for the
+   view's first load: only within 10 seconds, for the account that asked, and when no other copy of the page is saving.
+   It records whether the view was shown during the wait.
 2. `page-entry.ts` starts at once if the engine is ready. Otherwise it hides the unbuilt content, sets
    `aria-busy`, and waits.
 3. `boot.ts` mounts the sections and starts the page. A `pageshow` that arrived early is replayed once,
    so the settings still load.
+
+What only one card needs is asked for when that card comes on screen (`page/when-seen.ts`): the users to block, to
+trust and to put under maintenance, and the libraries of Spoiler Guard. Until then the card's hidden value, or what was
+read, is what a save keeps. Pictures carry `loading="lazy"` before their address: most are on other tabs.
+
+`engine/drawn.ts` finds the parts of the sections that react to a setting once per mount, and `page/redraw.ts` draws an
+Overview list again only when its content changed. Both run for every switch and keystroke: do not search the page there.
+
+`engine/masonry.ts` packs a section into columns. It reads every card's height before it places the first one: a read
+after a write lays the whole section out again. With one column (a phone) nothing is packed, and there, as in a search,
+`content-visibility: auto` (`jeAdmin.css`) leaves the cards away from the screen without layout. Code that needs the
+size of something in such a card scrolls to it first.
 
 The load fails if the request fails, takes over 30 seconds, or finishes without a usable engine (an
 empty or non-script answer). The page then shows an alert with Retry and writes nothing.
@@ -47,31 +63,79 @@ empty or non-script answer). The page then shows an alert with Retry and writes 
 ## Lifecycle and saved data
 
 `MountLifecycle` owns what a view registers outside its own elements: document and window listeners,
-observers, timers and the dirty-state interval. It is released on `viewdestroy` and when a later mount
-replaces this one, so a dropped view cannot block leaving the page.
+observers, timers and the once-a-second look at the form. It is released on `viewdestroy`, when this copy of the
+page is set aside (below) and when a later mount replaces this one, so a dropped view cannot block leaving the page.
+Listeners on the page element itself take its signal too: that element outlives a mount.
+
+jellyfin-web can hold several copies of the page, and every id would then exist twice. `startup.ts` lets only the
+copy last shown keep its content; the others are set aside, told so with a `je-page-parked` event, and end their
+mount. When jellyfin-web shows such a copy again, `boot.ts` starts it anew: content as the server sent it, a new
+mount, settings read again. Its list of changes starts empty, and an edit that still waited for Apply is gone.
 
 The form holds the saved settings only after a read succeeds. While a read is running or after it
-failed, Save, Apply the above and Apply all plugin settings refuse to write, because they would put the
-empty form over the saved values. Retry on the warning banner reads again. A newer read owns the form:
-an older one finishing later is ignored.
+failed, nothing is saved from it, because that would put the empty form over the saved values; the card in
+the corner says so. Retry on the warning banner reads again. A newer read owns the form: an older one
+finishing later is ignored.
 
-A save starts from a fresh `getPluginConfiguration`, so fields this page does not know stay as stored.
+A form in use is read again after an undo, after a declined conflict, on Discard and when the page is shown again.
+What the administrator changes until the answer arrives is carried over: `autosave.filling` returns the configuration
+with those edits laid over it, `load.ts` fills the controls from that, and the edits are then saved (or wait for
+Apply) as usual. Fill a control from that value, not from the stored one.
+
+## Saving
+
+There is no Save button: settings save as they are changed.
+
+| Module | Job |
+| --- | --- |
+| `page/form-watch.ts` | notices changes: a change event, or a difference seen once a second (rows added or reordered, shortcut keys) |
+| `page/form-values.ts` | what the form would store, given the stored configuration |
+| `domain/setting-changes.ts` | which settings the administrator changed, and the values a save expects to replace |
+| `domain/setting-policy.ts` | which settings wait for **Apply**, and which hold credentials |
+| `page/settings-post.ts` | one `POST admin/settings`, answered as saved, conflict or refused |
+| `page/autosave.ts` | the queue of saves, Apply and undo, and what follows a save |
+| `domain/settings-history.ts` | the list of changes: what it keeps, what an undo writes, how an entry reads |
+| `page/changes-view.ts` | the corner card, the Apply bar and the history panel; text only |
+
+A switch is saved the moment it is flipped; every other change, and a series of switches, 400 ms after the last one.
+Each save compares the form with what it showed after loading, and posts only the settings that differ, with the
+values it expects to replace: what the page last read or wrote, so nothing is read first (except for what waits for
+Apply, and while maintenance mode is on, which the server ends by itself). The server writes them over what it holds
+now and refuses a setting someone else changed (409, with its value); the administrator is asked before it is overwritten. A
+refused setting (400) does not hold back the others: they are sent again one by one. When the server stops answering
+halfway through that, what it stored is in the list and can be undone.
+
+- Do not write the whole configuration from this page. Call `autosave.saveNow()` before an action that needs
+  the server to hold what is on screen.
+- A setting matched by `waitsForApply` (maintenance, usage statistics, user auto-import, addresses, keys,
+  instances, mappings, Seerr tag patterns) waits for **Apply** and cannot be undone. Check that a new setting
+  of that kind matches. Everything `isSecretSetting` matches waits too, and its value never enters the list.
+- A list that fills in after the page loaded is not a change. A module that fills one late calls
+  `autosave.listArrived`; until the administrator touches the form, any other late difference becomes the new
+  starting point.
+- A setting that names users is a checklist: `page/user-checklist.ts` (blocked users, trusted users). While its list
+  has not loaded, a save keeps what is stored.
+- `POST admin/settings` accepts the fields in `Shared/Settings/ConfigurationPageFields.cs`: every setting the
+  page owns. A field the server writes for itself has to be left out there.
+- The Media Tags tab saves its own fields. Its `je-media-tags-store` event adds them to the same list.
 
 ## Writes belong to the account that started them
 
-Save, Apply the above, Apply all plugin settings and clear client caches run inside
-`jeHoldMediaTags`. Its callback gets a `WriteScope` (`domain/write-scope.ts`) built from the origin
-captured when the action was asked for: the client object, server address, server id, user id and
-token. Reading it at the call, not when the queue reaches the action, keeps queued work with the
-account that asked for it. The scope also honours the Media Tags tab's own `HeldSaveScope`, and works
-alone when the tab has not loaded. It expires when the origin changes, when the tab's scope does, and
-when the action ends.
+The controls are filled for one account. Autosave captures that origin when it starts a read (the client
+object, server address, server id, user id and token) and checks it after every awaited answer and before
+every write. Once someone else is signed in, nothing on screen is saved or reported: the changes and the list
+are dropped and the page is read again for them. Showing the page again to someone else drops them too, before
+the read.
 
-Callers check after every awaited confirmation, read and sync, and immediately before every write or
-notice. A stale action ends with an AbortError that `jeRunHeldWrite` swallows: nothing is written and
-no notice goes to whoever is signed in now. Every `catch` on these paths rethrows it, because they
-would otherwise report a failure or carry on to the next write. The Seerr user import runs after its
-save has finished, so it holds a scope of its own from `jeWriteOrigin`.
+Each post runs inside `jeHoldMediaTags`, so it takes turns with the Media Tags tab's own saves. Its callback
+gets a `WriteScope` (`domain/write-scope.ts`) built from the origin captured when the action was asked for, not
+when the queue reaches it. The scope also honours the tab's own `HeldSaveScope`, and works alone when the tab
+has not loaded. It expires when the origin changes, when the tab's scope does, and when the action ends.
+
+Apply the above, Apply all plugin settings, clear client caches and the Seerr user import save first and then
+run one request of their own; they hold a scope from `jeWriteOrigin`. A stale action ends with an AbortError
+that is swallowed: nothing is written and no notice goes to whoever is signed in now. Every `catch` on these
+paths rethrows it, because they would otherwise report a failure or carry on to the next write.
 
 ## Text the server reads from generated files
 
@@ -88,14 +152,16 @@ defaults: the baseline reader never saw them, and adding them would announce the
 `mediaTagsPage.html` keeps a literal `window.location.replace(` for `ApiMediaTagsPageTests`.
 
 `scripts/generate_per_user_props.py` writes `client/src/admin/config/per-user-props.ts`. Run
-`npm run client:build` after it. `scripts/render_config_page.mjs`,
-`scripts/generate_config_flag_groups.py` and `scripts/material-symbols/subset.py` need no change.
+`npm run client:build` after it. `scripts/render_config_page.mjs` and
+`scripts/material-symbols/subset.py` need no change. `scripts/generate_config_flag_groups.py` skips linked
+copies (`--mirror` ids), which hold no property of their own.
 
-## Limitation kept from the baseline
+## Showing a field only when it applies
 
-If jellyfin-web keeps an older view of this page in the document and opens a new one, the two share
-element ids, and lookups reach the older view. Links to this page therefore open in place. A direct
-navigation that creates a second view is not handled.
+`showIf` names one control (`'arrSearchEnabled'`), one value (`{ id, equals }`), or several toggles of which one has to be
+on (`{ anyOf: [...] }`). A controller that is itself hidden counts as off. A field two features use can sit in both
+sections: the second is a manual field with the original's id plus `--mirror`, which `engine/mirrors.ts` keeps in step
+and the original saves (the Poll Interval under Requests Page and Search & Manage).
 
 ## Tests
 
@@ -103,4 +169,7 @@ navigation that creates a second view is not handled.
   through the real start-up path, with `tests/frontend/helpers/admin-config-page.mjs`.
 - `tests/fixtures/admin-config-baseline.json`: ids, sections, per-user flags, main toggles and collected
   defaults recorded from the baseline scripts. Regenerate it only for an intentional schema change.
+- `tests/frontend/admin/config/features-admin-config-{autosave,apply,history,selections,round-trip}.test.mjs`:
+  saving, over a page with every setting filled (`tests/frontend/helpers/config-page*.mjs`).
+- `tests/frontend/admin/config/features-admin-config-copies.test.mjs`: several copies of the page in one document.
 - `tests/browser/admin-config-rewrite.spec.cjs`: Chromium, Firefox and phone journeys.

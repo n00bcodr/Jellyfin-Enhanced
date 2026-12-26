@@ -1,31 +1,11 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { createHarness } from '../../helpers/harness.mjs';
+import { qualityTags } from '../../helpers/quality-tags.mjs';
 
-/** Real renderer, streams and summary, with only pipeline discovery stubbed. */
-function setup(t, policy = 'representative', density = 'full') {
-  const renderers = new Map();
-  const h = createHarness({ html: '<div class="card"><div class="cardBox"><div class="cardScalable"><div class="cardImageContainer"></div></div><div class="cardText">Show</div></div></div>',
-    JE: { t: key => ({ series_quality_mixed: 'Mixed', series_quality_mixed_compact: '±' }[key] || key),
-      currentSettings: { qualityTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none', seriesQualityAggregation: policy,
-        tagLabelDensity: density, tagLayoutSettingsVersion: 1, tagLayout: 'corners' },
-      pluginConfig: { TagCacheServerMode: true },
-      session: { getUserId: () => 'a', getServerId: () => 's', onUserChange() {} },
-      _cacheManager: { register() {}, markDirty() {} },
-      tagPipeline: { tagStripRevision: () => 'none', registerRenderer: (key, renderer) => renderers.set(key, { ...renderer, render: (el, item, extras = {}) => renderer.render(el, item, { stripRevision: 'none', ...extras }) }), clearProcessed() {}, scheduleScan() {} } } });
-  t.after(() => h.close());
-  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/qualitytags.js']) h.load(file);
-  h.JE.initializeQualityTags();
-  const card = h.document.querySelector('.cardImageContainer');
-  const render = (entry, id = 'series') => {
-    h.JE.core.tagLayout.clearCard(card);
-    delete h.document.querySelector('.card').dataset.jeQualityTagged;
-    renderers.get('quality').renderFromServerCache(card, entry, id);
-    return [...h.document.querySelectorAll('.quality-overlay-label')].map(el => el.textContent);
-  };
-  return { ...h, renderers, card, render };
-}
+const page = qualityTags({ t: key => ({ series_quality_mixed: 'Mixed', series_quality_mixed_compact: '±' }[key] || key) });
+const setup = (t, policy = 'representative', density = 'full') => page(t, {
+  settings: { seriesQualityAggregation: policy, tagLabelDensity: density, tagLayoutSettingsVersion: 1, tagLayout: 'corners' } });
 const fact = (best, latest = best, agree = true) => ({ Best: best, Latest: latest, AllAgree: agree, Values: [best] });
 const entry = () => ({ Type: 'Series', StreamData: { Streams: [{ Type: 'Video', Height: 1080, Codec: 'h264' }], Sources: [] },
   QualitySummary: { EpisodeCount: 2, Categories: { resolution: fact('4K', '720p', false), dynamicRange: fact('Dolby Vision', null, false),
@@ -91,14 +71,23 @@ test('audio summary follows preferred language, and agreeing values survive shar
 
 test('batch rendering reads QualitySummary instead of the representative episode', t => {
   const h = setup(t, 'best');
-  h.renderers.get('quality').render(h.card, { ...entry(), Id: 'batch' }, { firstEpisode: { MediaStreams: [{ Type: 'Video', Height: 480 }] } });
+  h.renderer.render(h.card, { ...entry(), Id: 'batch' }, { firstEpisode: { MediaStreams: [{ Type: 'Video', Height: 480 }] } });
   assert.ok([...h.document.querySelectorAll('.quality-overlay-label')].some(el => el.textContent === '4K'));
+});
+
+test("a season's batch answer shows the quality of its first episode, without that episode's version count", t => {
+  const h = setup(t);
+  h.JE.currentSettings.showVersionsTag = true;
+  const streams = (SourceId, Height, Codec) => [{ Type: 'Video', SourceId, Height, Codec }, { Type: 'Audio', SourceId, Codec: 'ac3', Channels: 6 }];
+  const firstEpisode = { MediaStreams: [...streams('a', 1080, 'h264'), ...streams('b', 2160, 'hevc')],
+    MediaSources: [{ Id: 'a', Source: 'WEB', Edition: 'Criterion' }, { Id: 'b', Source: 'REMUX' }] };
+  assert.deepEqual(h.renderBatch({ Id: 'season', Type: 'Season' }, { firstEpisode }), ['1080p', 'WEB', 'H264', 'Dolby Digital 5.1', 'Criterion']);
 });
 
 
 test('batch cache retains summary facts so changing policy never refetches episodes, including an empty shared result', t => {
   const h = setup(t, 'shared');
-  const renderer = h.renderers.get('quality');
+  const renderer = h.renderer;
   const data = entry(); data.Id = 'batch-retained';
   Object.values(data.QualitySummary.Categories).forEach(facts => { facts.AllAgree = false; });
   renderer.render(h.card, data, { firstEpisode: { MediaStreams: [{ Type: 'Video', Height: 480 }] } });
@@ -115,18 +104,15 @@ for (const [category, setting] of [['resolution', 'showResolutionTag'], ['dynami
     const h = setup(t, 'mixed');
     const data = entry(); data.Id = 'retained';
     Object.entries(data.QualitySummary.Categories).forEach(([key, facts]) => { facts.AllAgree = key !== category; });
-    const clear = () => {
-      h.JE.core.tagLayout.clearCard(h.card);
-      delete h.document.querySelector('.card').dataset.jeQualityTagged;
-    };
-    const labels = () => [...h.document.querySelectorAll('.quality-overlay-label')].map(chip => chip.textContent);
+    const clear = h.clear;
+    const labels = h.labels;
     const render = () => {
       clear();
       if (path === 'server') return h.render(data, data.Id);
-      assert.equal(h.renderers.get('quality').renderFromCache(h.card, data.Id), true, 'retained batch facts avoid fetching');
+      assert.equal(h.renderer.renderFromCache(h.card, data.Id), true, 'retained batch facts avoid fetching');
       return labels();
     };
-    if (path === 'batch') h.renderers.get('quality').render(h.card, data, { firstEpisode: { MediaStreams: [{ Type: 'Video', Height: 480 }] } });
+    if (path === 'batch') h.renderer.render(h.card, data, { firstEpisode: { MediaStreams: [{ Type: 'Video', Height: 480 }] } });
     assert.ok(render().includes('Mixed'));
     h.JE.currentSettings[setting] = false;
     h.JE.reinitializeQualityTags();
@@ -159,16 +145,14 @@ for (const row of audioAggregation) for (const type of ['Series', 'Season']) {
         seriesQualityAggregation: expected.policy, qualityAudioDisplayMode: expected.mode,
         qualityTagsPreferredAudioLanguage: expected.preferred });
       assert.deepEqual(h.render({ ...row.entry, Type: type }), expected.labels, JSON.stringify(expected));
-      h.JE.core.tagLayout.clearCard(h.card);
-      delete h.document.querySelector('.card').dataset.jeQualityTagged;
-      const renderer = h.renderers.get('quality');
+      h.clear();
+      const renderer = h.renderer;
       renderer.render(h.card, { ...row.entry, Type: type, Id: 'batch-aggregate' },
         { firstEpisode: { MediaStreams: row.episodes[0].Streams.Streams } });
-      assert.deepEqual([...h.document.querySelectorAll('.quality-overlay-label')].map(e => e.textContent), expected.labels, 'batch ' + JSON.stringify(expected));
-      h.JE.core.tagLayout.clearCard(h.card);
-      delete h.document.querySelector('.card').dataset.jeQualityTagged;
+      assert.deepEqual(h.labels(), expected.labels, 'batch ' + JSON.stringify(expected));
+      h.clear();
       assert.equal(renderer.renderFromCache(h.card, 'batch-aggregate'), true);
-      assert.deepEqual([...h.document.querySelectorAll('.quality-overlay-label')].map(e => e.textContent), expected.labels, 'retained batch facts');
+      assert.deepEqual(h.labels(), expected.labels, 'retained batch facts');
     }
   });
 }

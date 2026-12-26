@@ -31,6 +31,8 @@ function setup(t, { config = {}, lists = [], genres = { movie: [], tv: [] } } = 
   t.after(() => h.close());
   const asked = [];
   const table = new Map(lists);
+  h.load('jellyseerr/seamless-scroll.js');
+  h.load(`${DISCOVERY}/discovery-entry.js`);
   h.load(`${DISCOVERY}/discovery-filter-utils.js`);
   // The section's own facade, with its requests answered by the fixtures (read at call time by the panel).
   Object.assign(h.JE.discoveryFilter, {
@@ -120,7 +122,8 @@ test('dayOf reads a year, a month or a day as its first or last day, month ends 
   assert.equal(F.dayOf('2000-02', true), '2000-02-29');
   assert.equal(F.dayOf('2015-06-30', false), '2015-06-30');
   assert.equal(F.dayOf('2015-06-30', true), '2015-06-30');
-  for (const typed of ['', '15', '20155', '2015-13', '2015-00', '2015-6', '2015-06-32', '2015/06', 'soon']) assert.equal(F.dayOf(typed, false), null, typed);
+  assert.equal(F.dayOf('2024-02-29', true), '2024-02-29');
+  for (const typed of ['', '15', '20155', '2015-13', '2015-00', '2015-6', '2015-06-32', '2015-04-31', '2025-02-29', '1900-02-29', '2015/06', 'soon']) assert.equal(F.dayOf(typed, false), null, typed);
 });
 
 test('numberOf and isBound keep each filter to its own limits', t => {
@@ -756,6 +759,15 @@ test('a list matched by any of what is ticked is asked with a bar, by all of it 
   // Only kinds TMDB lacks among the others: nothing of this kind is in any of them.
   const kids = routeFeed(GENRE_PAGE, 'movie', { genres: [{ id: '/10762', name: 'Kids' }], match: { genres: 'any' } }, '&genre=');
   same([kids.query, kids.keep], ['&primaryReleaseDateLte=1800-01-01', null]);
+  // As feedFilterQuery itself asks, which already says "nothing" or has a year of its own: one such date, not two.
+  for (const [kind, page, own, none, name] of [['tv', '/JellyfinEnhanced/jellyseerr/discover/tv/genre/18', '18/18', '27/', 'firstAirDateLte'],
+    ['movie', GENRE_PAGE, '16/16', '/10762', 'primaryReleaseDateLte']]) {
+    for (const ticked of [[none], [own, none]]) {
+      const selection = { genres: ticked.map(id => ({ id, name: id })), match: { genres: 'any' }, year: ['1990', '1999'] };
+      const { query } = routeFeed(page, kind, selection, feedFilterQuery(selection, kind, 'US'));
+      same(query.split('&').filter(pair => pair.startsWith(`${name}=`)), [`${name}=1800-01-01`], `${kind}: ${ticked}`);
+    }
+  }
   // A tag's page can only add keywords as all of them: a title does not say its keywords.
   same(routeFeed('/JellyfinEnhanced/jellyseerr/discover/tv/keyword/9', 'tv', { match: { keywords: 'any' } }, '&genre=14%7C35&keywords=1%7C2'),
     { query: '&genre=14%7C35&keywords=1%2C2', keep: null });
@@ -1029,9 +1041,43 @@ test("a save the server refuses as full says to delete one first (ApiClient.ajax
   await until(() => /Delete a saved one first/.test(body.querySelector('.jellyseerr-menu-note')?.textContent ?? ''), 'said why');
 });
 
+test('a saved filter another tab deleted: saving its name again lists it once, and deleting it takes its row away', { skip: !hasMenu && 'the menu module is not there yet' }, async t => {
+  const h = setup(t, { lists: FILTER_LISTS, genres: COMEDY });
+  const listed = [{ id: 'a1', name: 'Kids', filters: 'jeScore=5..' }, { id: 'a2', name: 'Old', filters: 'jeScore=6..' }];
+  h.window.ApiClient.ajax = async ({ type, data }) => {
+    if (type === 'GET') return { max: 30, profiles: listed };
+    if (type === 'POST') return { profile: { id: 'new', ...JSON.parse(data) } };
+    // Both are gone on the server; one deletion fails for another reason first.
+    throw failing ? { ok: false, status: 500, json: async () => ({}) } : { ok: false, status: 404, json: async () => ({ error: 'missing' }) };
+  };
+  let failing = true;
+  const header = h.document.createElement('div');
+  h.document.body.appendChild(header);
+  const button = h.F.createFiltersControl(header, 'network', 'feed', () => {}, undefined, undefined, [], { read: () => 'jeScore=7..', apply: () => {} });
+  h.document.body.appendChild(button);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  button.click();
+  const body = bodyOf(h, 'profiles');
+  const names = () => [...body.querySelectorAll('.jellyseerr-menu-profile .actionSheetItemText')].map(row => row.textContent);
+  await until(() => names().length === 2, 'the profiles');
+  const field = body.querySelector('.jellyseerr-menu-profile-form input');
+  field.value = 'kids';
+  field.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  body.querySelector('.jellyseerr-menu-profile-save').click();
+  await until(() => /Saved as/.test(body.querySelector('.jellyseerr-menu-note')?.textContent ?? ''), 'saved');
+  same(names().map(name => name.replace(/^check/, '')), ['kids', 'Old'], 'in its place, once');
+  const removeOld = () => body.querySelector('.jellyseerr-menu-profile-delete[aria-label="Delete Old"]');
+  removeOld().click();
+  await until(() => /Could not save that/.test(body.querySelector('.jellyseerr-menu-note').textContent), 'said so');
+  assert.equal(names().length, 2, 'a failure leaves the row');
+  failing = false;
+  removeOld().click();
+  await until(() => names().length === 1, 'gone');
+});
+
 test('saved filters: the user\'s profiles first in the menu, saved under a name, applied by the page, deleted', { skip: !hasMenu && 'the menu module is not there yet' }, async t => {
   const h = setup(t, { lists: FILTER_LISTS, genres: COMEDY });
-  // (The address reader, for what each profile sets: JE.discoveryAddress, published by discovery-filter-utils.js here.)
+  // (The address reader, for what each profile sets: JE.discoveryAddress, published by discovery-entry.js here.)
   // The server's side, as the endpoints answer (Features/Seerr/Services/DiscoveryFilterProfiles.cs).
   const stored = [{ id: 'a1', name: 'Kids', filters: 'jeType=series&jeGenres=16/16:Animation,10751/10751:Family&jeAny=genres&jeScore=7..' }];
   const asked = [];

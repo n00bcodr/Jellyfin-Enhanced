@@ -28,7 +28,14 @@ export interface EnhancedUi extends MediaTagsSettingsUi {
     wireShortcutEditor?: (ctx: PanelContext) => void;
     wireSettingsListeners?: (ctx: PanelContext) => void;
     wireMiscSettingsControls?: (ctx: PanelContext) => void;
-    removeTagGroup?: (group: string, containerClass: string) => void;
+    /** The Media Tags section's settings controls (media-tags-settings.ts). */
+    wireMediaTagsSettings?: (ctx: Pick<PanelContext, 'resetAutoCloseTimer'> & Partial<Pick<PanelContext, 'incomplete'>>) => void;
+    /** Bring a tag type on or off as its own switch does, by the name of that setting. */
+    switchTagType?: (setting: string, on: boolean) => void;
+    /** Have the cards draw this tag type once the browser has painted the control that was used; the last `draw` of a type counts. */
+    cardsFollow?: (type: string, draw: () => unknown) => void;
+    /** Have the cards show now what waits for the next paint. */
+    drawWaitingTags?: () => unknown;
     syncSubtitlePreviewTextShadow?: (bgColor: string) => void;
     wireHiddenContentListeners?: (ctx: PanelContext) => void;
     wireLanguageControls?: (ctx: PanelContext) => void;

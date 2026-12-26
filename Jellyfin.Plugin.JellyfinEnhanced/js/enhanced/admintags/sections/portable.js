@@ -29,6 +29,15 @@
     return String(client.getCurrentUserId?.());
   }
 
+  // client/src/features/media-tags/settings/portable-model.ts
+  var USER_BYTES = 64 * 1024;
+  var SERVER_BYTES = 8 * 1024 * 1024;
+  function withinLimit(document2, bytes = USER_BYTES) {
+    const text = JSON.stringify(document2);
+    if (new Blob([text]).size > bytes) throw Object.assign(new Error("The document is too large"), { error: "too-large" });
+    return text;
+  }
+
   // client/src/features/media-tags/admin/dom.ts
   function find(scope, selector) {
     const el = scope?.querySelector(selector);
@@ -54,16 +63,6 @@
   }
   function isObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
-  }
-  function configOf(value) {
-    if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-    const out = {};
-    for (const [key, member2] of Object.entries(value)) {
-      if (member2 === void 0) continue;
-      if (!isJson(member2)) return null;
-      out[key] = member2;
-    }
-    return out;
   }
   function copy(value) {
     if (value === void 0) return null;
@@ -117,7 +116,7 @@
       type,
       url: client.getUrl(`/JellyfinEnhanced/${path}`),
       dataType: "json",
-      ...body ? { data: JSON.stringify(body), contentType: "application/json" } : {}
+      ...body ? { data: body, contentType: "application/json" } : {}
     });
   }
   function changesOf(answer) {
@@ -156,7 +155,7 @@
     const tools = () => settingsUi(JE)?.tagPortable || null;
     async function reloadPage(ctx) {
       try {
-        const fresh = configOf(await apiClient().getPluginConfiguration(A.PLUGIN_ID));
+        const fresh = await A.readConfiguration();
         if (ctx.isCurrent() && fresh) ctx.reload(fresh);
       } catch (err) {
         console.warn("🪼 Jellyfin Enhanced: could not reload the configuration", err);
@@ -187,7 +186,7 @@
           return opened;
         };
         ctx.signal.addEventListener("abort", () => dialog?.close());
-        const exportHint = ctx.tx("Every setting on this page: defaults, groups, Tag Styles, custom rules, award lists, logo choices, status windows, cache options and offered presets.");
+        const exportHint = ctx.tx("Every setting on this page: defaults, groups, Tag Styles, custom rules, award lists, logo choices, status windows, cache options and offered presets. It names libraries, titles, collections, apps and lists of this server: look through it before you give it to somebody else.");
         body.querySelector("#jeTaExport")?.addEventListener("click", async () => {
           const d = show("Export server Media Tags settings");
           d.body.innerHTML = `<p class="je-pt-hint">${exportHint}</p><p class="je-pt-hint" data-pt-loading>${ctx.tx("Loading…")}</p>`;
@@ -274,7 +273,7 @@
             }
             let fresh = null;
             try {
-              fresh = configOf(await apiClient().getPluginConfiguration(A.PLUGIN_ID));
+              fresh = await A.readConfiguration();
             } catch (err) {
               if (!ctx.isCurrent() || d.closed()) return;
               console.warn("🪼 Jellyfin Enhanced: could not read the configuration before the import preview", err);
@@ -287,7 +286,7 @@
             ctx.reload(fresh);
             let answer;
             try {
-              answer = await request("POST", "admin/media-tags/preview", document2);
+              answer = await request("POST", "admin/media-tags/preview", withinLimit(document2, SERVER_BYTES));
             } catch (err) {
               if (!ctx.isCurrent() || d.closed()) return;
               const { code } = await P.errorOf(err);
@@ -436,7 +435,7 @@
           d.status(A.fmt("Checking…"));
           let preview;
           try {
-            preview = await request("POST", `user-settings/${currentUserId(apiClient())}/media-tags/preview`, document2);
+            preview = await request("POST", `user-settings/${currentUserId(apiClient())}/media-tags/preview`, withinLimit(document2));
           } catch (err) {
             if (!ctx.isCurrent() || d.closed()) return;
             const { code } = await P.errorOf(err);
@@ -539,7 +538,16 @@
           const rest = presets.filter((p) => p !== preset);
           ctx.set("TagOfferedPresets", rest.length ? JSON.stringify(rest) : "");
           find(body, "#jeTaOfferMine")?.focus();
-          ctx.snack(A.fmt("{name} removed.", { name: presetName }), () => ctx.set("TagOfferedPresets", JSON.stringify(presets)));
+          ctx.snack(A.fmt("{name} removed.", { name: presetName }), () => {
+            const now = offered(ctx.config);
+            if (now.some((p) => p.id === preset.id)) return;
+            if (now.length >= MAX_OFFERED) {
+              ctx.snack(A.fmt("{max} presets are offered already. Remove one first.", { max: MAX_OFFERED }));
+              return;
+            }
+            now.splice(Math.min(presets.indexOf(preset), now.length), 0, preset);
+            ctx.set("TagOfferedPresets", JSON.stringify(now));
+          });
         }, { signal: ctx.signal });
       },
       refresh(ctx, body) {

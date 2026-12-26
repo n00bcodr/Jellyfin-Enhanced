@@ -80,11 +80,13 @@ internal static class Arch
     private static IEnumerable<(string Line, int Occurrence)> Multiset(IEnumerable<string> lines)
         => lines.GroupBy(line => line).SelectMany(group => group.Select((line, i) => (line, i)));
 
-    public static Type[] PluginTypes()
+    public static Type[] PluginTypes() => LoadedTypes.Value;
+
+    private static readonly Lazy<Type[]> LoadedTypes = new(() =>
     {
         try { return Plugin.GetTypes(); }
         catch (ReflectionTypeLoadException e) { return e.Types.Where(t => t != null).ToArray()!; }
-    }
+    });
 
     public static bool IsControllerType(Type type) => typeof(ControllerBase).IsAssignableFrom(type) && type.Assembly == Plugin;
 
@@ -161,8 +163,13 @@ internal static class Arch
     }
 
     // Every method, field or type token in the method's IL (call, callvirt, newobj, ldftn, ldfld, box, castclass, …),
-    // resolved with Module.ResolveMember. Tokens that do not resolve are skipped.
-    public static IEnumerable<MemberInfo> IlReferences(MethodBase method)
+    // resolved with Module.ResolveMember. Tokens that do not resolve are skipped. Several gates walk the whole plugin,
+    // so each method is decoded once per process.
+    public static IReadOnlyList<MemberInfo> IlReferences(MethodBase method) => References.GetOrAdd(method, m => DecodeReferences(m).ToArray());
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<MethodBase, MemberInfo[]> References = new();
+
+    private static IEnumerable<MemberInfo> DecodeReferences(MethodBase method)
     {
         byte[]? il;
         try { il = method.GetMethodBody()?.GetILAsByteArray(); }

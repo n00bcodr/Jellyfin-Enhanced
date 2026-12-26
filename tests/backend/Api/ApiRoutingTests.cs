@@ -3,13 +3,9 @@ using System.Text.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using JE.Tests.Architecture;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -21,21 +17,6 @@ namespace JE.Tests;
 [Collection("Plugin singleton")]
 public class ApiRoutingTests
 {
-    // Builds whichever plugin controller the matched action belongs to (ControllerTypeInfo), so routing keeps
-    // working when actions move out of JellyfinEnhancedController. Counts activations for the private-route gate.
-    internal sealed class AssetActivator(CoreFixture fixture) : IControllerActivator
-    {
-        private int activations;
-        public int Activations => Volatile.Read(ref activations);
-        public object Create(ControllerContext context)
-        {
-            Interlocked.Increment(ref activations);
-            var controller = ApiAssetTests.Controller(context.ActionDescriptor.ControllerTypeInfo.AsType(), fixture);
-            controller.ControllerContext = context;
-            return controller;
-        }
-        public void Release(ControllerContext context, object controller) { }
-    }
     private sealed class AnonymousAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
@@ -49,41 +30,27 @@ public class ApiRoutingTests
     }
     internal const string MatchedActionHeader = "X-Test-Matched-Action";
     internal const string ActionExceptionHeader = "X-Test-Action-Exception";
-    internal static TestServer Server(CoreFixture fixture) => Server(fixture, new AssetActivator(fixture), observe: false);
+    internal static readonly SharedApiHost Host = new((services, _) =>
+        services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, AnonymousAuthentication>("test", _ => { }));
+
+    // Builds whichever plugin controller the matched action belongs to (ControllerTypeInfo), so routing keeps
+    // working when actions move out of JellyfinEnhancedController.
     // observe: report the routed action's method name in a response header, and turn an exception thrown by the
     // action (host services are absent) into a 500 with its type in a header, so a request reached the action
     // without the exception escaping the TestServer.
-    private static TestServer Server(CoreFixture fixture, AssetActivator activator, bool observe)
+    private static SharedApiHost.Session Server(CoreFixture fixture, bool observe = false)
+        => Host.Open(type => ApiAssetTests.Controller(type, fixture), observe ? Observe : null);
+
+    private static async Task Observe(HttpContext context, RequestDelegate next)
     {
-        return new TestServer(new WebHostBuilder().ConfigureServices(services =>
+        var action = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
+        if (action != null) context.Response.Headers[MatchedActionHeader] = action.MethodInfo.Name;
+        try { await next(context); }
+        catch (Exception e) when (!context.Response.HasStarted)
         {
-            services.AddLogging();
-            services.AddRouting();
-            services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, AnonymousAuthentication>("test", _ => { });
-            services.AddAuthorization();
-            services.AddControllers().AddApplicationPart(typeof(Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced).Assembly);
-            services.AddSingleton<IControllerActivator>(activator);
-        }).Configure(app =>
-        {
-            app.UseRouting();
-            if (observe)
-            {
-                app.Use(async (context, next) =>
-                {
-                    var action = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
-                    if (action != null) context.Response.Headers[MatchedActionHeader] = action.MethodInfo.Name;
-                    try { await next(); }
-                    catch (Exception e) when (!context.Response.HasStarted)
-                    {
-                        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
-                        context.Response.Headers[ActionExceptionHeader] = e.GetType().Name;
-                    }
-                });
-            }
-            app.UseAuthentication();
-            app.UseAuthorization();
-            app.UseEndpoints(e => e.MapControllers());
-        }));
+            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            context.Response.Headers[ActionExceptionHeader] = e.GetType().Name;
+        }
     }
 
     // Every route in tests/backend/Architecture/route-auth.snapshot.json, with its sample request path.
@@ -97,7 +64,7 @@ public class ApiRoutingTests
     public static TheoryData<string, string, string> AnonymousSnapshotRoutes() => SnapshotRoutes(false);
     public static TheoryData<string, string, string> PrivateSnapshotRoutes() => SnapshotRoutes(true);
 
-    private static async Task<HttpResponseMessage> SendAnonymous(TestServer server, string verb, string path)
+    private static async Task<HttpResponseMessage> SendAnonymous(SharedApiHost.Session server, string verb, string path)
     {
         using var client = server.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(verb), "/" + path);
@@ -112,13 +79,12 @@ public class ApiRoutingTests
     public async Task EveryAnonymousSnapshotRouteExecutesWithoutAuthentication(string verb, string path, string action)
     {
         using var fixture = new CoreFixture();
-        var activator = new AssetActivator(fixture);
-        using var server = Server(fixture, activator, observe: true);
+        using var server = Server(fixture, observe: true);
         using var response = await SendAnonymous(server, verb, path);
         Assert.Equal(action, response.Headers.TryGetValues(MatchedActionHeader, out var matched) ? matched.Single() : null);
         Assert.NotEqual(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.NotEqual(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.True(activator.Activations > 0, $"{verb} {path} did not reach the controller ({(int)response.StatusCode}).");
+        Assert.True(server.Activations > 0, $"{verb} {path} did not reach the controller ({(int)response.StatusCode}).");
     }
 
     // Gate C: every [Authorize] snapshot route routes to its own action (no shadowing by the catch-all {viewName}
@@ -128,12 +94,39 @@ public class ApiRoutingTests
     public async Task EveryPrivateSnapshotRouteChallengesBeforeControllerActivation(string verb, string path, string action)
     {
         using var fixture = new CoreFixture();
-        var activator = new AssetActivator(fixture);
-        using var server = Server(fixture, activator, observe: true);
+        using var server = Server(fixture, observe: true);
         using var response = await SendAnonymous(server, verb, path);
         Assert.Equal(action, response.Headers.TryGetValues(MatchedActionHeader, out var matched) ? matched.Single() : null);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Equal(0, activator.Activations);
+        Assert.Equal(0, server.Activations);
+    }
+
+    // The Sonarr/Radarr actions are for administrators: a signed-in user gets 403 from the elevation policy before any
+    // controller is constructed (the anonymous 401 is the theory above).
+    [Theory]
+    [InlineData("GET", "arr/search/context")]
+    [InlineData("POST", "arr/search/auto")]
+    [InlineData("GET", "arr/search/releases")]
+    [InlineData("POST", "arr/search/grab")]
+    [InlineData("POST", "arr/search/monitor")]
+    [InlineData("GET", "arr/search/add-options")]
+    [InlineData("POST", "arr/search/add")]
+    [InlineData("GET", "arr/search/status")]
+    [InlineData("POST", "arr/progress")]
+    [InlineData("GET", "arr/progress/rev")]
+    [InlineData("GET", "arr/progress/item/1")]
+    [InlineData("GET", "arr/progress/arrival")]
+    public async Task ArrActionRoutesForbidASignedInNonAdministrator(string verb, string route)
+    {
+        using var fixture = new CoreFixture();
+        using var server = Server(fixture);
+        using var client = server.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-Role", "User");
+        using var request = new HttpRequestMessage(new HttpMethod(verb), "/JellyfinEnhanced/" + route);
+        if (verb == "POST") request.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(0, server.Activations);
     }
 
     [Theory]

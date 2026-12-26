@@ -35,6 +35,26 @@ export const bootstrapSchema = {
       ],
       "additionalProperties": false
     },
+    "BootstrapLive": {
+      "type": "object",
+      "properties": {
+        "Answers": {
+          "type": "string"
+        },
+        "Kept": {
+          "type": "string"
+        },
+        "Stamp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "Answers",
+        "Kept",
+        "Stamp"
+      ],
+      "additionalProperties": false
+    },
     "SpoilerBlurCollectionEntry": {
       "type": "object",
       "properties": {
@@ -1448,10 +1468,22 @@ export const bootstrapSchema = {
         "AnalyticsShareUsageCounts": {
           "type": "boolean"
         },
+        "ArrArrivalActive": {
+          "type": "boolean"
+        },
         "ArrLinksEnabled": {
           "type": "boolean"
         },
         "ArrLinksShowStatusSingle": {
+          "type": "boolean"
+        },
+        "ArrProgressActive": {
+          "type": "boolean"
+        },
+        "ArrSearchEnabled": {
+          "type": "boolean"
+        },
+        "ArrSearchManageEnabled": {
           "type": "boolean"
         },
         "ArrTagsLinksFilter": {
@@ -1665,6 +1697,18 @@ export const bootstrapSchema = {
           "type": "integer"
         },
         "DownloadsShowHistory": {
+          "type": "boolean"
+        },
+        "DownloadsStatusBadgeAccent": {
+          "type": "boolean"
+        },
+        "DownloadsStatusBadgeEnabled": {
+          "type": "boolean"
+        },
+        "DownloadsTabBadgeAccent": {
+          "type": "boolean"
+        },
+        "DownloadsTabBadgeEnabled": {
           "type": "boolean"
         },
         "DownloadsUseCustomTabs": {
@@ -2258,9 +2302,6 @@ export const bootstrapSchema = {
         "SpoilerBlurIntensity": {
           "type": "integer"
         },
-        "SpoilerBlurStrictRefresh": {
-          "type": "boolean"
-        },
         "SpoilerBlurTrickplay": {
           "type": "boolean"
         },
@@ -2536,8 +2577,12 @@ export const bootstrapSchema = {
         "AgeRatingTagsPosition",
         "AnalyticsEnabled",
         "AnalyticsShareUsageCounts",
+        "ArrArrivalActive",
         "ArrLinksEnabled",
         "ArrLinksShowStatusSingle",
+        "ArrProgressActive",
+        "ArrSearchEnabled",
+        "ArrSearchManageEnabled",
         "ArrTagsLinksFilter",
         "ArrTagsLinksHideFilter",
         "ArrTagsPrefix",
@@ -2608,6 +2653,10 @@ export const bootstrapSchema = {
         "DownloadsPageShowIssues",
         "DownloadsPollIntervalSeconds",
         "DownloadsShowHistory",
+        "DownloadsStatusBadgeAccent",
+        "DownloadsStatusBadgeEnabled",
+        "DownloadsTabBadgeAccent",
+        "DownloadsTabBadgeEnabled",
         "DownloadsUseCustomTabs",
         "DownloadsUseNativeTab",
         "DownloadsUsePluginPages",
@@ -2795,7 +2844,6 @@ export const bootstrapSchema = {
         "SpoilerAdvancedMode",
         "SpoilerBlurEnabled",
         "SpoilerBlurIntensity",
-        "SpoilerBlurStrictRefresh",
         "SpoilerBlurTrickplay",
         "SpoilerKeepSeasonPosters",
         "SpoilerReplaceTitle",
@@ -3615,6 +3663,9 @@ export const bootstrapSchema = {
         "RemoveContinueWatchingEnabled": {
           "type": "boolean"
         },
+        "RequestsStatusBadgeEnabled": {
+          "type": "boolean"
+        },
         "ResolutionTagOrder": {
           "anyOf": [
             {
@@ -4088,6 +4139,7 @@ export const bootstrapSchema = {
         "RatingTagsShowCritic",
         "RatingTagsSources",
         "RemoveContinueWatchingEnabled",
+        "RequestsStatusBadgeEnabled",
         "ResolutionTagOrder",
         "ReviewsExpandedByDefault",
         "RuntimeTagOrder",
@@ -4257,6 +4309,9 @@ export const bootstrapSchema = {
     "BootstrapResponse": {
       "type": "object",
       "properties": {
+        "ActiveStreamsAllowed": {
+          "type": "boolean"
+        },
         "ComponentGroups": {
           "anyOf": [
             {
@@ -4289,6 +4344,9 @@ export const bootstrapSchema = {
         "HasPluginPages": {
           "type": "boolean"
         },
+        "Live": {
+          "$ref": "#/$defs/BootstrapLive"
+        },
         "Prefetched": {
           "$ref": "#/$defs/BootstrapPrefetched"
         },
@@ -4316,10 +4374,12 @@ export const bootstrapSchema = {
         }
       },
       "required": [
+        "ActiveStreamsAllowed",
         "ComponentGroups",
         "ComponentScripts",
         "HasCustomTabs",
         "HasPluginPages",
+        "Live",
         "Prefetched",
         "PrivateConfig",
         "PublicConfig",
@@ -4695,6 +4755,9 @@ export const bootstrapSchema = {
           ]
         },
         "RemoveContinueWatchingEnabled": {
+          "type": "boolean"
+        },
+        "RequestsStatusBadgeEnabled": {
           "type": "boolean"
         },
         "ResolutionTagOrder": {
@@ -5169,6 +5232,7 @@ export const bootstrapSchema = {
         "RatingTagsShowCritic",
         "RatingTagsSources",
         "RemoveContinueWatchingEnabled",
+        "RequestsStatusBadgeEnabled",
         "ResolutionTagOrder",
         "ReviewsExpandedByDefault",
         "RuntimeTagOrder",

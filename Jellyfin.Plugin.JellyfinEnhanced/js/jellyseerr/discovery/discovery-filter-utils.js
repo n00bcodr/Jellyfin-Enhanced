@@ -28,435 +28,9 @@
     }
     return ctx;
   }
-
-  // client/src/features/seerr/discovery/filters.ts
-  var FEED_FILTERS = ["year", "score", "votes", "runtime", "genres", "withoutGenres", "language", "withoutLanguage", "rating", "services", "keywords", "without"];
-  var PERSON_FILTERS = ["role", "year", "score", "votes", "genres", "withoutGenres", "language", "withoutLanguage"];
-  var LOADED_FILTERS = ["year", "score", "votes", "genres", "withoutGenres", "language", "withoutLanguage"];
-  var FILTER_SWITCHES = Object.freeze({
-    role: "JellyseerrFilterRole",
-    year: "JellyseerrFilterYear",
-    score: "JellyseerrFilterScore",
-    votes: "JellyseerrFilterVotes",
-    runtime: "JellyseerrFilterRuntime",
-    genres: "JellyseerrFilterGenres",
-    language: "JellyseerrFilterLanguage",
-    rating: "JellyseerrFilterContentRating",
-    services: "JellyseerrFilterStreaming",
-    keywords: "JellyseerrFilterKeywords",
-    without: "JellyseerrFilterKeywords",
-    withoutGenres: "JellyseerrFilterGenres",
-    withoutLanguage: "JellyseerrFilterLanguage"
-  });
-  var RANGE_IDS = ["year", "score", "votes", "runtime"];
-  var MATCH_DEFAULTS = Object.freeze({ genres: "all", keywords: "all", services: "any" });
-  var GENRE_ROUTE = /\/genre\/(\d+)(?:$|[/?])/;
-  var KEYWORD_ROUTE = /\/keyword\/\d+(?:$|[/?])/;
-  var LIST_IDS = ["role", "genres", "withoutGenres", "language", "withoutLanguage", "rating", "services", "keywords", "without"];
-  var RANGE_PARAMS = Object.freeze({ score: "voteAverage", votes: "voteCount", runtime: "withRuntime" });
-  var isRecord = (value) => typeof value === "object" && value !== null;
-  var isRangeId = (id) => id === "year" || id === "score" || id === "votes" || id === "runtime";
-  function offeredFilters(scope, config) {
-    const switches = isRecord(config) ? config : null;
-    const ids = scope === "person" ? PERSON_FILTERS : scope === "loaded" ? LOADED_FILTERS : FEED_FILTERS;
-    return ids.filter((id) => switches?.[FILTER_SWITCHES[id]] !== false);
-  }
-  var isRangeSet = (range) => !!range && (range[0] !== "" || range[1] !== "");
-  function activeFilterCount(selection) {
-    const chosen = selection || {};
-    return RANGE_IDS.map((id) => chosen[id]).filter(isRangeSet).length + LIST_IDS.map((id) => chosen[id]).filter((list) => !!list && list.length > 0).length;
-  }
-  function matchOf(selection, id) {
-    const chosen = selection?.match?.[id];
-    return chosen === "all" || chosen === "any" ? chosen : MATCH_DEFAULTS[id];
-  }
-  function routeFeed(path, kind, selection, query) {
-    let asked = query;
-    let keep = null;
-    const ownGenre = GENRE_ROUTE.exec(path)?.[1];
-    if (ownGenre && matchOf(selection, "genres") === "any") {
-      const ticked = (selection?.genres ?? []).map((genre) => genreIdFor(genre, kind)).filter((id) => id !== ownGenre);
-      const others = ticked.filter((id) => id !== "");
-      if (ticked.length > 0) {
-        asked = asked.replace(/&genre=[^&]*/, "");
-        if (others.length === 0) asked += `&${kind === "tv" ? "firstAirDate" : "primaryReleaseDate"}Lte=1800-01-01`;
-        else keep = (item) => Array.isArray(item?.genreIds) && item.genreIds.some((id) => others.includes(String(id)));
-      }
-    }
-    if (KEYWORD_ROUTE.test(path)) asked = asked.replace(/(&keywords=)([^&]*)/, (_, name, value) => name + value.replace(/%7C/gi, "%2C"));
-    const allowed = notExcluded(selection, kind);
-    if (allowed) {
-      const kept = keep;
-      keep = kept ? (item) => kept(item) && allowed(item) : allowed;
-    }
-    return { query: asked, keep };
-  }
-  function notExcluded(selection, kind) {
-    const genres = selection?.withoutGenres ?? [];
-    const languages = new Set((selection?.withoutLanguage ?? []).map((language) => language.id));
-    if (genres.length === 0 && languages.size === 0) return null;
-    return (item) => {
-      const own = Array.isArray(item?.genreIds) ? item.genreIds.map(String) : [];
-      const itemKind = kind ?? (item?.mediaType === "tv" ? "tv" : "movie");
-      if (genres.some((genre) => {
-        const id = genreIdFor(genre, itemKind);
-        return id !== "" && own.includes(id);
-      })) return false;
-      return !(languages.size > 0 && typeof item?.originalLanguage === "string" && languages.has(item.originalLanguage));
-    };
-  }
-  function checkableOnLoaded(selection) {
-    const chosen = selection || {};
-    return !isRangeSet(chosen.runtime) && [chosen.role, chosen.rating, chosen.services, chosen.keywords, chosen.without].every((list) => !list || list.length === 0);
-  }
-  function dayOf(text, last) {
-    const typed = String(text ?? "").trim();
-    if (/^\d{4}$/.test(typed)) return `${typed}-${last ? "12-31" : "01-01"}`;
-    const month = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(typed);
-    if (month) return `${typed}-${last ? String(new Date(Date.UTC(Number(month[1]), Number(month[2]), 0)).getUTCDate()).padStart(2, "0") : "01"}`;
-    return /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(typed) ? typed : null;
-  }
-  function numberOf(id, text) {
-    const typed = String(text ?? "").trim().replace(",", ".");
-    if (id === "score") {
-      const score = /^\d{1,2}(\.\d)?$/.test(typed) ? Number(typed) : NaN;
-      return score >= 0 && score <= 10 ? score : null;
-    }
-    return /^\d{1,7}$/.test(typed) ? Number(typed) : null;
-  }
-  function isBound(id, text, upper) {
-    return String(text ?? "").trim() === "" || (id === "year" ? dayOf(text, upper) !== null : numberOf(id, text) !== null);
-  }
-  function isReversed(id, range) {
-    const [from, to] = range;
-    if (from.trim() === "" || to.trim() === "") return false;
-    if (id === "year") {
-      const first = dayOf(from, false);
-      const last = dayOf(to, true);
-      return first !== null && last !== null && first > last;
-    }
-    const low = numberOf(id, from);
-    const high = numberOf(id, to);
-    return low !== null && high !== null && low > high;
-  }
-  var genreIdFor = (genre, kind) => genre.id.split("/")[kind === "movie" ? 0 : 1] ?? "";
-  function feedFilterQuery(selection, kind, region) {
-    const chosen = selection || {};
-    const pairs = [];
-    const date = kind === "tv" ? "firstAirDate" : "primaryReleaseDate";
-    const anyGenre = matchOf(chosen, "genres") === "any";
-    const allGenres = (chosen.genres ?? []).map((genre) => genreIdFor(genre, kind));
-    const genres = anyGenre ? allGenres.filter(Boolean) : allGenres;
-    if (genres.includes("") || anyGenre && allGenres.length > 0 && genres.length === 0) return `&${date}Lte=1800-01-01`;
-    const from = chosen.year ? dayOf(chosen.year[0], false) : null;
-    const to = chosen.year ? dayOf(chosen.year[1], true) : null;
-    if (from) pairs.push([`${date}Gte`, from]);
-    if (to) pairs.push([`${date}Lte`, to]);
-    for (const id of ["score", "votes", "runtime"]) {
-      const range = chosen[id];
-      const low = range ? numberOf(id, range[0]) : null;
-      const high = range ? numberOf(id, range[1]) : null;
-      if (low !== null) pairs.push([`${RANGE_PARAMS[id]}Gte`, String(low)]);
-      if (high !== null) pairs.push([`${RANGE_PARAMS[id]}Lte`, String(high)]);
-    }
-    const join = (id) => matchOf(chosen, id) === "any" ? "|" : ",";
-    if (genres.length > 0) pairs.push(["genre", genres.join(join("genres"))]);
-    if (chosen.language?.length) pairs.push(["language", chosen.language.map((language) => language.id).join("|")]);
-    const ratings = (chosen.rating ?? []).map((rating) => rating.id.split(":")).filter((parts) => parts[0] === kind && parts.length === 3);
-    if (chosen.rating?.length && ratings.length === 0) return `&${date}Lte=1800-01-01`;
-    if (ratings.length > 0) {
-      pairs.push(["certification", ratings.map((parts) => parts[2] ?? "").join("|")], ["certificationCountry", ratings[0]?.[1] ?? "US"]);
-    }
-    if (chosen.services?.length) pairs.push(["watchProviders", chosen.services.map((service) => service.id).join(join("services"))], ["watchRegion", region]);
-    if (chosen.keywords?.length) pairs.push(["keywords", chosen.keywords.map((keyword) => keyword.id).join(join("keywords"))]);
-    if (chosen.without?.length) pairs.push(["excludeKeywords", chosen.without.map((keyword) => keyword.id).join(",")]);
-    return pairs.map(([name, value]) => `&${name}=${encodeURIComponent(value)}`).join("");
-  }
-  function keepByFilters(results, selection) {
-    const chosen = selection || {};
-    if (activeFilterCount(chosen) === 0) return results;
-    const from = chosen.year ? dayOf(chosen.year[0], false) : null;
-    const to = chosen.year ? dayOf(chosen.year[1], true) : null;
-    const bounds = ["score", "votes"].map((id) => {
-      const range = chosen[id];
-      return [id, range ? numberOf(id, range[0]) : null, range ? numberOf(id, range[1]) : null];
-    });
-    const languages = new Set((chosen.language ?? []).map((language) => language.id));
-    const allowed = notExcluded(chosen);
-    return results.filter((item) => {
-      if (allowed && !allowed(item)) return false;
-      if (chosen.role?.length && !chosen.role.some((role) => role.id === "cast" ? item.jeCredit?.acted === true : item.jeCredit?.departments?.includes(role.id) === true)) return false;
-      if (from || to) {
-        const date = (typeof item.releaseDate === "string" && item.releaseDate ? item.releaseDate : typeof item.firstAirDate === "string" ? item.firstAirDate : "").slice(0, 10);
-        if (!date || from && date < from || to && date > to) return false;
-      }
-      for (const [id, low, high] of bounds) {
-        const value = Number(id === "score" ? item.voteAverage : item.voteCount) || 0;
-        if (low !== null && value < low || high !== null && value > high) return false;
-      }
-      if (chosen.genres?.length) {
-        const own = Array.isArray(item.genreIds) ? item.genreIds.map(String) : [];
-        const kind = item.mediaType === "tv" ? "tv" : "movie";
-        const has = (genre) => own.includes(genreIdFor(genre, kind)) && genreIdFor(genre, kind) !== "";
-        if (!(matchOf(chosen, "genres") === "any" ? chosen.genres.some(has) : chosen.genres.every(has))) return false;
-      }
-      return languages.size === 0 || typeof item.originalLanguage === "string" && languages.has(item.originalLanguage);
-    });
-  }
-  function rolesOf(results, actingName, nameOf2) {
-    const counts = /* @__PURE__ */ new Map();
-    let acted = 0;
-    for (const item of results || []) {
-      if (item.jeCredit?.acted) acted++;
-      for (const department of item.jeCredit?.departments ?? []) counts.set(department, (counts.get(department) ?? 0) + 1);
-    }
-    const crew = Array.from(counts).sort((a, b) => Number(a[0] === "Crew") - Number(b[0] === "Crew") || b[1] - a[1] || a[0].localeCompare(b[0])).map(([id]) => ({ id, name: nameOf2(id) }));
-    return acted > 0 ? [{ id: "cast", name: actingName }, ...crew] : crew;
-  }
-
-  // client/src/features/seerr/discovery/address.ts
-  var TYPE_PARAM = "jeType";
-  var SORT_PARAM = "jeSort";
-  var CATEGORY_PARAM = "jeCategory";
-  var RANGE_PARAMS2 = [["year", "jeReleased"], ["score", "jeScore"], ["votes", "jeVotes"], ["runtime", "jeRuntime"]];
-  var LIST_PARAMS = [
-    ["role", "jeRole", /^(?:cast|[A-Z][A-Za-z]{0,20}(?:[ &-]{1,3}[A-Za-z]{1,20}){0,3})$/, false],
-    ["genres", "jeGenres", /^(?:\d{1,9}\/\d{0,9}|\/\d{1,9})$/, true],
-    ["withoutGenres", "jeWithoutGenres", /^(?:\d{1,9}\/\d{0,9}|\/\d{1,9})$/, true],
-    ["language", "jeLanguage", /^[a-z]{2}$/, false],
-    ["withoutLanguage", "jeWithoutLanguage", /^[a-z]{2}$/, false],
-    ["rating", "jeRating", /^(?:movie|tv):[A-Z]{2}:[A-Za-z0-9+\- ]{1,12}$/, false],
-    ["services", "jeServices", /^\d{1,9}$/, true],
-    ["keywords", "jeKeywords", /^\d{1,9}$/, true],
-    ["without", "jeWithout", /^\d{1,9}$/, true]
-  ];
-  var ANY_PARAM = "jeAny";
-  var ALL_PARAM = "jeAll";
-  var MATCHED = ["genres", "keywords", "services"];
-  var MAX_LIST = 50;
-  var MAX_NAME = 80;
-  var MAX_BOUND = 10;
-  var OWN_PARAMS = /* @__PURE__ */ new Set([
-    TYPE_PARAM,
-    SORT_PARAM,
-    CATEGORY_PARAM,
-    ANY_PARAM,
-    ALL_PARAM,
-    ...RANGE_PARAMS2.map((entry) => entry[1]),
-    ...LIST_PARAMS.map((entry) => entry[1])
-  ]);
-  var HOME_HASH = /^(?:#\/home(?:\.html)?(?:\?[^#]*)?(?:#.*)?)?$/;
-  var PAGE_HASH = /^#\/recommendations(?:\?[^#]*)?(?:#.*)?$/;
-  var CATEGORY_KEY = /^(?:[a-z]+(?:-[a-z]+)?|(?:studio|network)-\d{1,9}|genre-(?:movie|tv)-\d{1,9})$/;
-  function split(hash) {
-    const text = String(hash || "");
-    const mark = text.indexOf("#", 1);
-    const head = mark < 0 ? text : text.slice(0, mark);
-    const at = head.indexOf("?");
-    return {
-      head,
-      route: at < 0 ? head : head.slice(0, at),
-      pairs: at < 0 ? [] : head.slice(at + 1).split("&").filter(Boolean),
-      fragment: mark < 0 ? null : text.slice(mark + 1).split("&").filter(Boolean)
-    };
-  }
-  var nameOf = (pair) => pair.split("=")[0] || "";
-  function ownPairs(hash) {
-    const { pairs, fragment } = split(hash);
-    return (fragment ?? pairs).filter((pair) => OWN_PARAMS.has(nameOf(pair)));
-  }
-  var decode = (raw) => {
-    try {
-      return decodeURIComponent(raw);
-    } catch {
-      return raw;
-    }
-  };
-  var rawOf = (pairs, name) => {
-    const pair = pairs.find((entry) => nameOf(entry) === name);
-    return pair === void 0 ? null : pair.slice(name.length + 1);
-  };
-  var valueOf = (pairs, name) => {
-    const raw = rawOf(pairs, name);
-    return raw === null ? null : decode(raw);
-  };
-  var readable = (text) => encodeURIComponent(text).replace(/%2F/gi, "/").replace(/%3A/gi, ":");
-  var isHomeHash = (hash) => HOME_HASH.test(String(hash ?? ""));
-  var isRecommendationsHash = (hash) => isHomeHash(hash) || PAGE_HASH.test(String(hash ?? ""));
-  function createDiscoveryAddress(JE) {
-    const label = (key, fallback) => {
-      const text = typeof JE.t === "function" ? JE.t(key) : "";
-      return text && text !== key ? text : fallback;
-    };
-    const matchDefault = (id) => JE.discoveryFilters?.MATCH_DEFAULTS?.[id] ?? MATCH_DEFAULTS[id];
-    const isBound2 = (id, text, upper) => typeof JE.discoveryFilters?.isBound === "function" ? JE.discoveryFilters.isBound(id, text, upper) : String(text ?? "").trim() === "";
-    const sortValues = () => (JE.discoveryFilter?.SORT_OPTIONS ?? []).map((option) => option.value);
-    const roleName = (id) => id === "cast" ? label("discovery_role_acting", "Acting") : label(`discovery_role_${id.toLowerCase().replace(/[^a-z]+/g, "_")}`, id);
-    function filtersOfHash(hash, locale) {
-      const pairs = ownPairs(hash);
-      const type = valueOf(pairs, TYPE_PARAM);
-      const mode = type === "movies" ? "movies" : type === "series" ? "tv" : "mixed";
-      const selection = {};
-      for (const [id, param] of RANGE_PARAMS2) {
-        const value = valueOf(pairs, param);
-        const at = value ? value.indexOf("..") : -1;
-        if (!value || at < 0) continue;
-        const bounds = [value.slice(0, at).trim(), value.slice(at + 2).trim()].map((bound, index) => bound.length <= MAX_BOUND && isBound2(id, bound, index === 1) ? bound : "");
-        const range = [bounds[0] ?? "", bounds[1] ?? ""];
-        if (range[0] || range[1]) selection[id] = range;
-      }
-      let names = null;
-      try {
-        names = new Intl.DisplayNames([locale || document.documentElement.lang || "en"], { type: "language" });
-      } catch {
-        names = null;
-      }
-      for (const [id, param, shape, named] of LIST_PARAMS) {
-        const raw = rawOf(pairs, param);
-        if (!raw) continue;
-        const items = [];
-        for (const entry of raw.split(",").slice(0, MAX_LIST)) {
-          const at = named ? entry.indexOf(":") : -1;
-          const itemId = decode(at < 0 ? entry : entry.slice(0, at)).trim();
-          if (!shape.test(itemId) || items.some((item) => item.id === itemId)) continue;
-          let name = at < 0 ? "" : decode(entry.slice(at + 1)).trim().slice(0, MAX_NAME);
-          if (id === "role") name = roleName(itemId);
-          if (id === "rating") name = itemId.split(":")[2] || itemId;
-          if (id === "language" || id === "withoutLanguage") {
-            try {
-              name = names?.of(itemId) || "";
-            } catch {
-              name = "";
-            }
-          }
-          items.push({ id: itemId, name: name || itemId });
-        }
-        if (items.length > 0) selection[id] = items;
-      }
-      const match = {};
-      for (const [param, value] of [[ANY_PARAM, "any"], [ALL_PARAM, "all"]]) {
-        for (const id of (valueOf(pairs, param) || "").split(",")) {
-          const matched = MATCHED.find((entry) => entry === id);
-          if (matched && selection[matched] && value !== matchDefault(matched)) match[matched] = value;
-        }
-      }
-      if (Object.keys(match).length > 0) selection.match = match;
-      const sort = valueOf(pairs, SORT_PARAM) || "";
-      return { mode, selection, sort: sort && sortValues().includes(sort) ? sort : "" };
-    }
-    function filterPairs(filters, withSort) {
-      const pairs = [];
-      const selection = filters.selection || {};
-      if (filters.mode === "movies" || filters.mode === "tv") pairs.push(`${TYPE_PARAM}=${filters.mode === "tv" ? "series" : "movies"}`);
-      for (const [id, param] of RANGE_PARAMS2) {
-        const range = selection[id];
-        const [from = "", to = ""] = [String(range?.[0] ?? "").trim(), String(range?.[1] ?? "").trim()].map((bound, index) => isBound2(id, bound, index === 1) ? bound : "");
-        if (from || to) pairs.push(`${param}=${readable(from)}..${readable(to)}`);
-      }
-      for (const [id, param, , named] of LIST_PARAMS) {
-        const items = selection[id] ?? [];
-        if (items.length === 0) continue;
-        pairs.push(`${param}=${items.map((item) => named ? `${readable(String(item.id))}:${encodeURIComponent(String(item.name ?? ""))}` : readable(String(item.id))).join(",")}`);
-      }
-      const matched = (value) => MATCHED.filter((id) => (selection[id] ?? []).length > 0 && value !== matchDefault(id) && (selection.match?.[id] ?? matchDefault(id)) === value);
-      for (const [param, value] of [[ANY_PARAM, "any"], [ALL_PARAM, "all"]]) {
-        const ids = matched(value);
-        if (ids.length > 0) pairs.push(`${param}=${ids.join(",")}`);
-      }
-      if (withSort && filters.sort) pairs.push(`${SORT_PARAM}=${encodeURIComponent(filters.sort)}`);
-      return pairs;
-    }
-    function categoryOfHash(hash) {
-      if (!isRecommendationsHash(hash)) return null;
-      const key = valueOf(ownPairs(hash), CATEGORY_PARAM);
-      return key && CATEGORY_KEY.test(key) ? key : null;
-    }
-    function addressWith(hash, category, filters, withSort) {
-      const { head, pairs, fragment } = split(hash);
-      const own = category ? [`${CATEGORY_PARAM}=${encodeURIComponent(category)}`] : [];
-      own.push(...filterPairs(filters, withSort));
-      const inQuery = pairs.filter((pair) => OWN_PARAMS.has(nameOf(pair)));
-      if (fragment === null && own.join("&") === inQuery.join("&")) return hash;
-      if (own.length === 0 && inQuery.length === 0) return head;
-      return `${head || "#/home"}#${own.join("&")}`;
-    }
-    function withoutOwn(hash) {
-      const { route, pairs } = split(hash);
-      const kept = pairs.filter((pair) => !OWN_PARAMS.has(nameOf(pair)));
-      return kept.length > 0 ? `${route}?${kept.join("&")}` : route;
-    }
-    function current(filterModule, sortModule) {
-      const filter = JE.discoveryFilter;
-      return {
-        mode: filter?.getFilterMode?.(filterModule) || "mixed",
-        selection: JE.discoveryFilters?.selectionOf?.(filterModule) || {},
-        sort: sortModule ? filter?.getSortMode?.(sortModule) || "" : ""
-      };
-    }
-    function filtersOf(text, scope = "feed") {
-      const source = String(text ?? "");
-      const said2 = filtersOfHash(source.startsWith("#") || source.includes("?") ? source : `#?${source}`);
-      const offered = JE.discoveryFilters?.offeredFilters?.(scope, JE.pluginConfig) ?? [];
-      const selection = {};
-      for (const [id, range] of RANGE_PARAMS2.map(([id2]) => [id2, said2.selection[id2]])) {
-        if (range && offered.includes(id)) selection[id] = range;
-      }
-      for (const [id] of LIST_PARAMS) {
-        const list = said2.selection[id];
-        if (list && offered.includes(id)) selection[id] = list;
-      }
-      const match = {};
-      for (const id of MATCHED) {
-        const value = said2.selection.match?.[id];
-        if (value && offered.includes(id)) match[id] = value;
-      }
-      if (Object.keys(match).length > 0) selection.match = match;
-      return { mode: said2.mode, selection, sort: said2.sort };
-    }
-    function adopt(filterModule, sortModule, options = {}) {
-      const withType = options.withType !== false;
-      const withSort = options.withSort ?? !!sortModule;
-      const now = current(filterModule, withSort ? sortModule : null);
-      const said2 = filtersOf(window.location.hash, options.scope || "feed");
-      const wanted = { mode: withType ? said2.mode : now.mode, selection: said2.selection, sort: withSort ? said2.sort : "" };
-      if (filterPairs(wanted, withSort).join("&") === filterPairs(now, withSort).join("&")) return false;
-      JE.discoveryFilter?.setFilterMode?.(filterModule, wanted.mode);
-      JE.discoveryFilters?.setSelection?.(filterModule, wanted.selection);
-      if (withSort && sortModule) {
-        if (wanted.sort) JE.discoveryFilter?.setSortMode?.(sortModule, wanted.sort);
-        else JE.discoveryFilter?.resetSortMode?.(sortModule);
-      }
-      return true;
-    }
-    function go(hash, options = {}) {
-      const url = `${window.location.pathname}${window.location.search}${hash}`;
-      const push = options.push === true;
-      const state = "state" in options ? options.state : push ? null : history.state;
-      const navigation = JE.core?.navigation;
-      if (typeof navigation?.setAddressQuietly === "function") navigation.setAddressQuietly(state, url, push);
-      else if (push) history.pushState(state, "", url);
-      else history.replaceState(state, "", url);
-    }
-    function write(filterModule, sortModule, withSort = !!sortModule) {
-      const hash = window.location.hash;
-      const next = addressWith(hash, categoryOfHash(hash), current(filterModule, withSort ? sortModule : null), withSort);
-      if (next !== hash) go(next);
-    }
-    return {
-      OWN_PARAMS,
-      isHomeHash,
-      isRecommendationsHash,
-      filtersOfHash,
-      filtersOf,
-      filterPairs,
-      categoryOfHash,
-      addressWith,
-      withoutOwn,
-      current,
-      adopt,
-      write,
-      go
-    };
+  function entryOf(JE) {
+    if (!JE.discoveryEntry) throw new Error("Discovery entry is not loaded");
+    return JE.discoveryEntry;
   }
 
   // client/src/features/seerr/discovery/discovery-busy.css
@@ -466,9 +40,16 @@
 .jellyseerr-menu-busy { display: none; position: absolute; inset-inline-start: max(50%, calc(var(--jellyseerr-clear-end, 0px) + 1.7em)); top: 50%; transform: translate(-50%, -50%); margin: 0; pointer-events: none; }
 html[dir="rtl"] .jellyseerr-menu-busy { transform: translate(50%, -50%); }
 .jellyseerr-menu-busy .mdl-spinner { display: block; width: 1.4em; height: 1.4em; }
-/* Where the menu stands over the list's own circle (data-over-list: a phone, a TV, a narrow window), its foot shows it instead. On a TV at the foot's end (where the rows' values end; "Clear filters" has the remote's ground). */
-html:has(.jellyseerr-discovery-section .itemsContainer[aria-busy="true"]) .jellyseerr-sort-menu[data-over-list] .jellyseerr-menu-busy { display: block; animation: jellyseerr-busy-in 0s linear .8s both; }
+/* Where the menu stands over the list's own circle (data-over-list: a phone, a TV, a narrow window), its foot shows it instead (busy.ts, show). On a TV at the foot's end (where the rows' values end; "Clear filters" has the remote's ground). */
+.jellyseerr-menu-busy[data-on] { display: block; animation: jellyseerr-busy-in 0s linear .8s both; }
 html.layout-tv .jellyseerr-menu-busy, html.layout-tv[dir="rtl"] .jellyseerr-menu-busy { inset-inline: auto 1em; transform: translateY(-50%); }
+/* (The same places by left and right, for engines before Chromium 87: they show the circle and do not know inset-inline.) */
+@supports not (inset-inline: 0) {
+  .jellyseerr-menu-busy { left: max(50%, calc(var(--jellyseerr-clear-end, 0px) + 1.7em)); }
+  html[dir="rtl"] .jellyseerr-menu-busy { left: auto; right: max(50%, calc(var(--jellyseerr-clear-end, 0px) + 1.7em)); }
+  html.layout-tv .jellyseerr-menu-busy { left: auto; right: 1em; }
+  html.layout-tv[dir="rtl"] .jellyseerr-menu-busy { left: 1em; right: auto; }
+}
 
 /* A list being replaced (a new order, a filter) stays on screen, dimmed, until the new one is in. (After a moment: a quick answer does not flicker.) */
 .jellyseerr-discovery-section .itemsContainer[aria-busy="true"] { opacity: .45; pointer-events: none; transition: opacity .15s linear .2s; }
@@ -476,15 +57,254 @@ html.layout-tv .jellyseerr-menu-busy, html.layout-tv[dir="rtl"] .jellyseerr-menu
    a moment, in sight wherever the section is read. It takes no room and no presses. */
 /* (Read mid-list it stands in the middle of the screen, as Jellyfin's own does; at the join it rests on the first row's posters, under their pills, so it is not read as one card's mark.) */
 .jellyseerr-busy { display: none; position: sticky; top: calc(50vh - 5.8em); z-index: 2; height: 0; justify-content: center; overflow: visible; pointer-events: none; }
-.jellyseerr-discovery-section:has(.itemsContainer[aria-busy="true"]) .jellyseerr-busy { display: flex; animation: jellyseerr-busy-in 0s linear .8s both; }
-/* A menu standing over any part of it shows the circle in its own foot instead (discovery-menu.js, data-over-list). */
-html:has(.jellyseerr-sort-menu[data-over-list]) .jellyseerr-discovery-section:has(.itemsContainer) .jellyseerr-busy { display: none; }
+.jellyseerr-busy[data-on] { display: flex; animation: jellyseerr-busy-in 0s linear .8s both; }
 @keyframes jellyseerr-busy-in { from { visibility: hidden; } to { visibility: visible; } }
 .jellyseerr-busy .mdl-spinner { flex: none; width: 2.6em; height: 2.6em; margin-top: 4.5em; }
 /* (So does the line that said nothing matched the filters before: it is as old as the list.) */
 .jellyseerr-discovery-section .itemsContainer[aria-busy="true"] ~ .jellyseerr-filters-none { opacity: .45; pointer-events: none; transition: opacity .15s linear .2s; }
 @media (prefers-reduced-motion: reduce) { .jellyseerr-discovery-section .itemsContainer[aria-busy="true"], .jellyseerr-discovery-section .itemsContainer[aria-busy="true"] ~ .jellyseerr-filters-none { transition: none; } }
 `;
+
+  // client/src/features/seerr/discovery/style-once.ts
+  function injectStyleOnce(id, css) {
+    if (typeof document === "undefined" || !document.head || document.getElementById(id)) return;
+    const style = document.createElement("style");
+    style.id = id;
+    style.textContent = css;
+    document.head.appendChild(style);
+  }
+
+  // client/src/features/seerr/discovery/busy.ts
+  var HOLD_LIST_MS = 8e3;
+  function circle(className) {
+    const row = document.createElement("div");
+    row.className = className;
+    row.setAttribute("aria-hidden", "true");
+    const spinner = document.createElement("div");
+    spinner.className = "mdl-spinner mdlSpinnerActive";
+    for (const layer of [1, 2, 3, 4]) {
+      const one = document.createElement("div");
+      one.className = `mdl-spinner__layer mdl-spinner__layer-${layer}`;
+      for (const [side, part] of [["left", "Left"], ["right", "Right"]]) {
+        const clip = document.createElement("div");
+        clip.className = `mdl-spinner__circle-clipper mdl-spinner__${side}`;
+        const arc = document.createElement("div");
+        arc.className = `mdl-spinner__circle mdl-spinner__circle${part}`;
+        clip.appendChild(arc);
+        one.appendChild(clip);
+      }
+      spinner.appendChild(one);
+    }
+    row.appendChild(spinner);
+    return row;
+  }
+  function heldAt(section, header) {
+    const bar = parseFloat(section.style.getPropertyValue("--jellyseerr-sticky-top")) || 0;
+    const tuck = parseFloat(header.style.getPropertyValue("--jellyseerr-header-tuck")) || 0;
+    return section.getBoundingClientRect().top + window.scrollY - bar + tuck + 2;
+  }
+  function createDiscoveryBusy() {
+    const holdTimers = /* @__PURE__ */ new WeakMap();
+    function mark(section) {
+      const list = section?.querySelector(".itemsContainer");
+      if (section && list && !section.querySelector(".jellyseerr-busy")) list.before(circle("jellyseerr-busy"));
+      show();
+    }
+    function show() {
+      const waits = '.jellyseerr-discovery-section .itemsContainer[aria-busy="true"]';
+      const covers = ".jellyseerr-sort-menu[data-over-list]";
+      const covered = document.querySelector(covers) !== null;
+      const waiting = document.querySelector(waits) !== null;
+      for (const own of document.querySelectorAll(".jellyseerr-busy")) {
+        own.toggleAttribute("data-on", !covered && !!own.closest(".jellyseerr-discovery-section")?.querySelector(waits));
+      }
+      for (const foot of document.querySelectorAll(".jellyseerr-menu-busy")) foot.toggleAttribute("data-on", waiting && !!foot.closest(covers));
+    }
+    function hold(control) {
+      const section = control?.closest?.(".jellyseerr-discovery-section");
+      const list = section?.querySelector(".itemsContainer");
+      if (!section || !list) return;
+      list.style.minHeight = `${list.offsetHeight}px`;
+      list.dataset.held = section.querySelector(".jellyseerr-discovery-header")?.hasAttribute("data-stuck") ? "stuck" : "join";
+      mark(section);
+      window.clearTimeout(holdTimers.get(list));
+      holdTimers.set(list, window.setTimeout(() => release(list), HOLD_LIST_MS));
+    }
+    function release(list) {
+      if (!list) return;
+      window.clearTimeout(holdTimers.get(list));
+      holdTimers.delete(list);
+      const held = list.dataset.held;
+      if (!held) return;
+      delete list.dataset.held;
+      const section = list.closest(".jellyseerr-discovery-section");
+      const header = section?.querySelector(".jellyseerr-discovery-header");
+      if (held === "stuck" && section && header) window.scrollTo({ top: heldAt(section, header) });
+      list.style.minHeight = "";
+    }
+    injectStyleOnce("jellyseerr-discovery-busy-styles", discovery_busy_default);
+    return { circle, hold, release, mark, show, heldAt, HOLD_LIST_MS };
+  }
+
+  // client/src/features/seerr/core/library-item.ts
+  function openableItemId(info, is4k = false) {
+    const id = is4k ? info?.jellyfinMediaId4k : info?.jellyfinMediaId;
+    const hidden = is4k ? info?.jellyfinMediaId4kHidden : info?.jellyfinMediaIdHidden;
+    return typeof id === "string" && id !== "" && hidden !== true ? id : null;
+  }
+
+  // client/src/features/seerr/discovery/domain.ts
+  var FILTER_MODES = { MIXED: "mixed", MOVIES: "movies", TV: "tv" };
+  var SORT_OPTIONS = [
+    { value: "", label: "Popular", labelKey: "discovery_sort_popular" },
+    { value: "vote_average.desc", label: "Top rated", labelKey: "discovery_sort_top_rated" },
+    { value: "vote_count.desc", label: "Most votes", labelKey: "discovery_sort_most_votes" },
+    { value: "release_date.desc", label: "Newest", labelKey: "discovery_sort_newest" },
+    { value: "release_date.asc", label: "Oldest", labelKey: "discovery_sort_oldest" }
+  ];
+  function isRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  function isFilterMode(value) {
+    return value === FILTER_MODES.MIXED || value === FILTER_MODES.MOVIES || value === FILTER_MODES.TV;
+  }
+  function interleaveArrays(first, second) {
+    const result = [];
+    const left = first[Symbol.iterator]();
+    const right = second[Symbol.iterator]();
+    for (; ; ) {
+      const a = left.next();
+      const b = right.next();
+      if (a.done && b.done) return result;
+      if (!a.done) result.push(a.value);
+      if (!b.done) result.push(b.value);
+    }
+  }
+  function filterByMediaType(results, mode) {
+    if (mode === FILTER_MODES.MOVIES) return results.filter((item) => item.mediaType === "movie");
+    if (mode === FILTER_MODES.TV) return results.filter((item) => item.mediaType === "tv");
+    return results;
+  }
+  function hasBothTypes(tvResults, movieResults) {
+    return !!tvResults && tvResults.length > 0 && !!movieResults && movieResults.length > 0;
+  }
+  function resultHasBothTypes(results) {
+    if (!results) return false;
+    return results.some((item) => item.mediaType === "movie") && results.some((item) => item.mediaType === "tv");
+  }
+  function tvSortValue(sort) {
+    return sort.replace("release_date", "first_air_date");
+  }
+  function mediaInfoOf(item) {
+    return isRecord(item.mediaInfo) ? item.mediaInfo : null;
+  }
+  var resultKey = (item) => `${String(item.mediaType)}-${String(item.id)}`;
+  function selectCardResults(results, policy) {
+    const seen = /* @__PURE__ */ new Set();
+    const items = [];
+    for (const item of results) {
+      const key = resultKey(item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const info = mediaInfoOf(item);
+      if (policy.excludeLibrary && info?.jellyfinMediaId) continue;
+      if (policy.excludeBlocklisted && policy.blockedStatus !== void 0 && info?.status === policy.blockedStatus) continue;
+      items.push(item);
+    }
+    return items;
+  }
+
+  // client/src/features/seerr/discovery/card-rendering.ts
+  var looksOf = (item) => JSON.stringify({ ...item, popularity: 0, voteCount: 0, voteAverage: Number(item.voteAverage || 0).toFixed(1) });
+  function createCardRendering(JE) {
+    const scroll = JE.seamlessScroll;
+    if (!scroll?.appendInSlices || !scroll.cardsInView) throw new Error("The Seerr scroll engine is not loaded");
+    const { appendInSlices, cardsInView } = scroll;
+    function filterCardResults(results) {
+      const hiddenContent = discoveryContext(JE).peer("hiddenContent");
+      const visible = hiddenContent ? hiddenContent.filterJellyseerrResults(results, "discovery") : results;
+      return selectCardResults(visible, {
+        excludeLibrary: JE.pluginConfig?.JellyseerrExcludeLibraryItems === true,
+        excludeBlocklisted: JE.pluginConfig?.JellyseerrExcludeBlocklistedItems === true,
+        blockedStatus: JE.seerrStatus?.MEDIA.BLOCKED
+      });
+    }
+    const drawnFrom = /* @__PURE__ */ new WeakMap();
+    function createDiscoveryCard(item, cardClass) {
+      const card = JE.jellyseerrUI?.createJellyseerrCard?.(item, true, true);
+      if (!card) return null;
+      drawnFrom.set(card, item);
+      card.classList.remove("portraitCard", "overflowPortraitCard");
+      card.classList.add(cardClass);
+      card.setAttribute("data-media-type", String(item.mediaType));
+      JE.discoveryRoles?.decorateCard?.(card, item);
+      const id = openableItemId(mediaInfoOf(item));
+      if (id) {
+        card.setAttribute("data-library-item", "true");
+        card.setAttribute("data-jellyfin-media-id", id);
+        card.classList.add("jellyseerr-card-in-library");
+        const titleLink = card.querySelector(".cardText-first a");
+        if (titleLink) {
+          const name = String(item.title || item.name || "");
+          titleLink.textContent = name;
+          titleLink.title = name;
+          titleLink.href = `#!/details?id=${encodeURIComponent(id)}`;
+          titleLink.removeAttribute("target");
+          titleLink.removeAttribute("rel");
+        }
+      }
+      return card;
+    }
+    function createCardsFragment(results, options = {}) {
+      const { cardClass = "portraitCard" } = options;
+      const fragment = document.createDocumentFragment();
+      for (const item of filterCardResults(results)) {
+        const card = createDiscoveryCard(item, cardClass);
+        if (card) fragment.appendChild(card);
+      }
+      return fragment;
+    }
+    function appendCards(container, results, options = {}) {
+      const { cardClass = "portraitCard", isCurrent } = options;
+      const items = filterCardResults(results);
+      if (items.length === 0) return Promise.resolve(0);
+      return appendInSlices(container, items, (item) => createDiscoveryCard(item, cardClass), {
+        syncCount: cardsInView(container),
+        isCurrent
+      });
+    }
+    function redraw(card, item, cardClass) {
+      const inUse = card.contains(document.activeElement) || !!card.querySelector(".jellyseerr-overview");
+      const next = inUse ? null : createDiscoveryCard(item, cardClass);
+      if (!next) {
+        Object.assign(drawnFrom.get(card) ?? {}, item);
+        return card;
+      }
+      card.replaceWith(next);
+      return next;
+    }
+    function correctCards(container, results, options = {}) {
+      const { cardClass = "portraitCard", whole = false } = options;
+      const answered = new Set(results.map(resultKey));
+      const wanted = new Map(filterCardResults(results).map((item) => [resultKey(item), item]));
+      const cards = /* @__PURE__ */ new Map();
+      for (const card of Array.from(container.children)) {
+        const drawn = drawnFrom.get(card);
+        if (!drawn) continue;
+        const key = resultKey(drawn), item = wanted.get(key);
+        if (item) cards.set(key, looksOf(drawn) === looksOf(item) ? card : redraw(card, item, cardClass));
+        else if (whole || answered.has(key)) card.remove();
+      }
+      let place = container.firstElementChild;
+      for (const [key, item] of whole ? wanted : []) {
+        const card = cards.get(key) ?? createDiscoveryCard(item, cardClass);
+        if (card && card === place) place = place.nextElementSibling;
+        else if (card) container.insertBefore(card, place);
+      }
+      JE.jellyseerrUI?.releasePosters?.();
+    }
+    return { createCardsFragment, appendCards, correctCards, appendInSlices, cardsInView };
+  }
 
   // client/src/features/seerr/discovery/discovery.css
   var discovery_default = `/* ===== Discovery sections: the join with the page =====
@@ -605,11 +425,12 @@ html:has(.jellyseerr-sort-menu[data-over-list]) .jellyseerr-discovery-section:ha
 
 /* ===== The join with a list page (studio, genre, tag) =====
    On a single page the library's closing paging line only repeats the one above the list, and
-   stands between the list and the section: it goes. A list with more pages keeps it. */
-:has(> .jellyseerr-discovery-section) > div:has(> .paging):not(.itemsViewSettingsContainer):not(:has(.btnNextPage, .btnPreviousPage)) { display: none; }
+   stands between the list and the section: it goes. A list with more pages keeps it. (No :has() on what holds the cards,
+   here or below: with one, every card or tag added styles the page again.) */
+.flex:has(> .paging):has(+ .jellyseerr-discovery-section):not(.itemsViewSettingsContainer):not(:has(.btnNextPage, .btnPreviousPage)) { display: none; }
 /* Jellyfin's A-Z rail belongs to the library's list: it leaves while it would run beside the section. */
-.page:has(.jellyseerr-discovery-section[data-jellyseerr-rail="away"]) .alphaPicker-fixed { opacity: 0; visibility: hidden; transition: opacity .2s, visibility .2s; }
-@media (prefers-reduced-motion: reduce) { .page:has(.jellyseerr-discovery-section[data-jellyseerr-rail="away"]) .alphaPicker-fixed { transition: none; } }
+.alphaPicker-fixed[data-jellyseerr-rail="away"] { opacity: 0; visibility: hidden; transition: opacity .2s, visibility .2s; }
+@media (prefers-reduced-motion: reduce) { .alphaPicker-fixed[data-jellyseerr-rail="away"] { transition: none; } }
 /* On a list longer than the screen: one line that goes to the section. It belongs to Jellyfin's
    toolbar: on its axis, nearer to it than to the posters, the action in the weight of the
    toolbar's buttons and the rest of the phrase after it. It is as wide as its words. */
@@ -703,307 +524,13 @@ html.layout-tv .jellyseerr-sort-menu .jellyseerr-menu-groupbox[data-group="profi
 /* On a phone the rows are as tall as the rows of Jellyfin's menus there. */
 @media (max-width: 600px) { html:not(.layout-tv) .jellyseerr-sort-menu .actionSheetMenuItem { min-height: 48px; } }
 
-/* ===== A section's place while it loads, and the line that says Seerr did not answer ===== */
+/* ===== A section's place while it loads (the line that says Seerr did not answer: details/scroll/section-message.css) ===== */
 .jellyseerr-card-placeholder { pointer-events: none; }
-.jellyseerr-section-message { display: flex; flex-wrap: wrap; align-items: center; gap: .6em 1em; padding: .9em 0; color: var(--jf-palette-text-secondary, rgba(255,255,255,.7)); }
-.jellyseerr-section-message-action { margin: 0; flex: none; }
-.jellyseerr-section-message-inline { display: inline-flex; flex-direction: column; justify-content: center; vertical-align: middle; white-space: normal; padding: 1em 1.5em; max-width: 14em; text-align: center; }
 `;
 
   // client/src/features/seerr/discovery/discovery-styles.ts
-  function injectStyleOnce(id, css) {
-    if (typeof document === "undefined" || !document.head || document.getElementById(id)) return;
-    const style = document.createElement("style");
-    style.id = id;
-    style.textContent = css;
-    document.head.appendChild(style);
-  }
   function injectDiscoveryStyles() {
     injectStyleOnce("jellyseerr-discovery-styles", discovery_default);
-  }
-
-  // client/src/features/seerr/discovery/busy.ts
-  var HOLD_LIST_MS = 8e3;
-  function circle(className) {
-    const row = document.createElement("div");
-    row.className = className;
-    row.setAttribute("aria-hidden", "true");
-    const spinner = document.createElement("div");
-    spinner.className = "mdl-spinner mdlSpinnerActive";
-    for (const layer of [1, 2, 3, 4]) {
-      const one = document.createElement("div");
-      one.className = `mdl-spinner__layer mdl-spinner__layer-${layer}`;
-      for (const [side, part] of [["left", "Left"], ["right", "Right"]]) {
-        const clip = document.createElement("div");
-        clip.className = `mdl-spinner__circle-clipper mdl-spinner__${side}`;
-        const arc = document.createElement("div");
-        arc.className = `mdl-spinner__circle mdl-spinner__circle${part}`;
-        clip.appendChild(arc);
-        one.appendChild(clip);
-      }
-      spinner.appendChild(one);
-    }
-    row.appendChild(spinner);
-    return row;
-  }
-  function heldAt(section, header) {
-    const bar = parseFloat(section.style.getPropertyValue("--jellyseerr-sticky-top")) || 0;
-    const tuck = parseFloat(header.style.getPropertyValue("--jellyseerr-header-tuck")) || 0;
-    return section.getBoundingClientRect().top + window.scrollY - bar + tuck + 2;
-  }
-  function createDiscoveryBusy() {
-    const holdTimers = /* @__PURE__ */ new WeakMap();
-    function mark(section) {
-      const list = section?.querySelector(".itemsContainer");
-      if (section && list && !section.querySelector(".jellyseerr-busy")) list.before(circle("jellyseerr-busy"));
-    }
-    function hold(control) {
-      const section = control?.closest?.(".jellyseerr-discovery-section");
-      const list = section?.querySelector(".itemsContainer");
-      if (!section || !list) return;
-      list.style.minHeight = `${list.offsetHeight}px`;
-      list.dataset.held = section.querySelector(".jellyseerr-discovery-header")?.hasAttribute("data-stuck") ? "stuck" : "join";
-      mark(section);
-      window.clearTimeout(holdTimers.get(list));
-      holdTimers.set(list, window.setTimeout(() => release(list), HOLD_LIST_MS));
-    }
-    function release(list) {
-      if (!list) return;
-      window.clearTimeout(holdTimers.get(list));
-      holdTimers.delete(list);
-      const held = list.dataset.held;
-      if (!held) return;
-      delete list.dataset.held;
-      const section = list.closest(".jellyseerr-discovery-section");
-      const header = section?.querySelector(".jellyseerr-discovery-header");
-      if (held === "stuck" && section && header) window.scrollTo({ top: heldAt(section, header) });
-      list.style.minHeight = "";
-    }
-    injectStyleOnce("jellyseerr-discovery-busy-styles", discovery_busy_default);
-    return { circle, hold, release, mark, heldAt, HOLD_LIST_MS };
-  }
-
-  // client/src/features/seerr/discovery/domain.ts
-  var FILTER_MODES = { MIXED: "mixed", MOVIES: "movies", TV: "tv" };
-  var SORT_OPTIONS = [
-    { value: "", label: "Popular", labelKey: "discovery_sort_popular" },
-    { value: "vote_average.desc", label: "Top rated", labelKey: "discovery_sort_top_rated" },
-    { value: "vote_count.desc", label: "Most votes", labelKey: "discovery_sort_most_votes" },
-    { value: "release_date.desc", label: "Newest", labelKey: "discovery_sort_newest" },
-    { value: "release_date.asc", label: "Oldest", labelKey: "discovery_sort_oldest" }
-  ];
-  function isRecord2(value) {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-  }
-  function isFilterMode(value) {
-    return value === FILTER_MODES.MIXED || value === FILTER_MODES.MOVIES || value === FILTER_MODES.TV;
-  }
-  function abortError(message = "Aborted") {
-    const error = new Error(message);
-    error.name = "AbortError";
-    return error;
-  }
-  function throwIfAborted(signal) {
-    if (signal?.aborted) throw abortError();
-  }
-  function decodeError(what) {
-    const error = new Error(`Unexpected ${what} response`);
-    error.name = "DecodeError";
-    return error;
-  }
-  function interleaveArrays(first, second) {
-    const result = [];
-    const left = first[Symbol.iterator]();
-    const right = second[Symbol.iterator]();
-    for (; ; ) {
-      const a = left.next();
-      const b = right.next();
-      if (a.done && b.done) return result;
-      if (!a.done) result.push(a.value);
-      if (!b.done) result.push(b.value);
-    }
-  }
-  function filterByMediaType(results, mode) {
-    if (mode === FILTER_MODES.MOVIES) return results.filter((item) => item.mediaType === "movie");
-    if (mode === FILTER_MODES.TV) return results.filter((item) => item.mediaType === "tv");
-    return results;
-  }
-  function hasBothTypes(tvResults, movieResults) {
-    return !!tvResults && tvResults.length > 0 && !!movieResults && movieResults.length > 0;
-  }
-  function resultHasBothTypes(results) {
-    if (!results) return false;
-    return results.some((item) => item.mediaType === "movie") && results.some((item) => item.mediaType === "tv");
-  }
-  function tvSortValue(sort) {
-    return sort.replace("release_date", "first_air_date");
-  }
-  function mediaInfoOf(item) {
-    return isRecord2(item.mediaInfo) ? item.mediaInfo : null;
-  }
-  var resultKey = (item) => `${String(item.mediaType)}-${String(item.id)}`;
-  function selectCardResults(results, policy) {
-    const seen = /* @__PURE__ */ new Set();
-    const items = [];
-    for (const item of results) {
-      const key = resultKey(item);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const info = mediaInfoOf(item);
-      if (policy.excludeLibrary && info?.jellyfinMediaId) continue;
-      if (policy.excludeBlocklisted && policy.blockedStatus !== void 0 && info?.status === policy.blockedStatus) continue;
-      items.push(item);
-    }
-    return items;
-  }
-  function isGenreEntry(value) {
-    return isRecord2(value) && typeof value.id === "number" && typeof value.name === "string";
-  }
-  function decodeGenreList(value) {
-    if (!Array.isArray(value)) throw decodeError("genre list");
-    return value.filter(isGenreEntry);
-  }
-
-  // client/src/features/seerr/discovery/card-rendering.ts
-  var BUILD_SLICE_MS = 8;
-  function createYield() {
-    if (typeof MessageChannel === "undefined") return () => new Promise((resolve) => setTimeout(resolve, 0));
-    const channel = new MessageChannel();
-    const waiters = [];
-    channel.port1.onmessage = () => waiters.shift()?.();
-    return () => new Promise((resolve) => {
-      waiters.push(resolve);
-      channel.port2.postMessage(null);
-    });
-  }
-  function firstSizedBox(elements) {
-    for (const element of elements) {
-      const box = element?.getBoundingClientRect();
-      if (box && box.width > 0 && box.height > 0) return box;
-    }
-    return null;
-  }
-  function createCardRendering(JE) {
-    const yieldToBrowser = createYield();
-    function filterCardResults(results) {
-      const hiddenContent = discoveryContext(JE).peer("hiddenContent");
-      const visible = hiddenContent ? hiddenContent.filterJellyseerrResults(results, "discovery") : results;
-      return selectCardResults(visible, {
-        excludeLibrary: JE.pluginConfig?.JellyseerrExcludeLibraryItems === true,
-        excludeBlocklisted: JE.pluginConfig?.JellyseerrExcludeBlocklistedItems === true,
-        blockedStatus: JE.seerrStatus?.MEDIA.BLOCKED
-      });
-    }
-    function createDiscoveryCard(item, cardClass) {
-      const card = JE.jellyseerrUI?.createJellyseerrCard?.(item, true, true);
-      if (!card) return null;
-      card.classList.remove("portraitCard", "overflowPortraitCard");
-      card.classList.add(cardClass);
-      card.setAttribute("data-media-type", String(item.mediaType));
-      JE.discoveryRoles?.decorateCard?.(card, item);
-      const mediaId = mediaInfoOf(item)?.jellyfinMediaId;
-      if (mediaId) {
-        const id = String(mediaId);
-        card.setAttribute("data-library-item", "true");
-        card.setAttribute("data-jellyfin-media-id", id);
-        card.classList.add("jellyseerr-card-in-library");
-        const titleLink = card.querySelector(".cardText-first a");
-        if (titleLink) {
-          const name = String(item.title || item.name || "");
-          titleLink.textContent = name;
-          titleLink.title = name;
-          titleLink.href = `#!/details?id=${encodeURIComponent(id)}`;
-          titleLink.removeAttribute("target");
-          titleLink.removeAttribute("rel");
-        }
-      }
-      return card;
-    }
-    function createCardsFragment(results, options = {}) {
-      const { cardClass = "portraitCard" } = options;
-      const fragment = document.createDocumentFragment();
-      for (const item of filterCardResults(results)) {
-        const card = createDiscoveryCard(item, cardClass);
-        if (card) fragment.appendChild(card);
-      }
-      return fragment;
-    }
-    function cardsInView(container, options = {}) {
-      const scroll = JE.seamlessScroll;
-      if (!scroll?.cardsNeeded || !container.isConnected) return 0;
-      const rect = container.getBoundingClientRect();
-      if (options.horizontal) {
-        const row = firstSizedBox([container, container.closest(".emby-scroller"), container.closest(".verticalSection")]);
-        if (!row || row.bottom <= 0 || row.top >= window.innerHeight) return 0;
-        let last = container.lastElementChild;
-        while (last && !last.classList.contains("card")) last = last.previousElementSibling;
-        const end = last ? last.getBoundingClientRect().right : rect.left;
-        const gapPx2 = window.innerWidth * 1.5 - end;
-        return gapPx2 > 0 ? scroll.cardsNeeded(container, { deficitPx: gapPx2, horizontal: true }, Infinity) : 0;
-      }
-      const gapPx = window.innerHeight * 1.5 - rect.bottom;
-      return gapPx > 0 ? scroll.cardsNeeded(container, { deficitPx: gapPx }, Infinity) : 0;
-    }
-    async function appendInSlices(container, items, createCard, options = {}) {
-      const { syncCount = 0, isCurrent = () => true } = options;
-      const iterator = items[Symbol.iterator]();
-      let next = iterator.next();
-      const build = (fragment, minCount, budgetMs) => {
-        const start = performance.now();
-        let count = 0;
-        while (!next.done && (count < minCount || performance.now() - start < budgetMs)) {
-          const card = createCard(next.value);
-          next = iterator.next();
-          if (card) {
-            fragment.appendChild(card);
-            count++;
-          }
-        }
-        return count;
-      };
-      let pending = document.createDocumentFragment();
-      let syncCards = [];
-      let settled = false;
-      try {
-        let appended = 0;
-        if (syncCount > 0) {
-          appended = build(pending, syncCount, 0);
-          if (appended > 0) {
-            syncCards = Array.from(pending.children);
-            container.appendChild(pending);
-          }
-          pending = document.createDocumentFragment();
-        }
-        let built = build(pending, 0, BUILD_SLICE_MS);
-        while (!next.done) {
-          await yieldToBrowser();
-          if (!isCurrent()) {
-            settled = true;
-            return appended;
-          }
-          built += build(pending, 1, BUILD_SLICE_MS);
-        }
-        if (built > 0) container.appendChild(pending);
-        settled = true;
-        return appended + built;
-      } finally {
-        if (pending.firstChild) JE.jellyseerrUI?.releasePosters?.(pending);
-        if (!settled && syncCards.length > 0) {
-          syncCards.forEach((card) => card.remove());
-          JE.jellyseerrUI?.releasePosters?.();
-        }
-      }
-    }
-    function appendCards(container, results, options = {}) {
-      const { cardClass = "portraitCard", isCurrent } = options;
-      const items = filterCardResults(results);
-      if (items.length === 0) return Promise.resolve(0);
-      return appendInSlices(container, items, (item) => createDiscoveryCard(item, cardClass), {
-        syncCount: cardsInView(container),
-        isCurrent
-      });
-    }
-    return { createCardsFragment, appendCards, appendInSlices, cardsInView };
   }
 
   // client/src/features/seerr/discovery/discovery-filter-panel.css
@@ -1217,8 +744,8 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
 
   // client/src/features/seerr/discovery/filter-data.ts
   var FILTERS_API = "/JellyfinEnhanced/jellyseerr/filters";
-  var isRecord3 = (value) => typeof value === "object" && value !== null;
-  var rowsOf = (value) => (Array.isArray(value) ? value : []).filter(isRecord3);
+  var isRecord2 = (value) => typeof value === "object" && value !== null;
+  var rowsOf = (value) => (Array.isArray(value) ? value : []).filter(isRecord2);
   var byName = (a, b) => a.name.localeCompare(b.name);
   function createFilterData({ region, fetch, fetchGenres }) {
     let genres = null;
@@ -1275,7 +802,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       const lists = [];
       for (const kind of ["movie", "tv"]) {
         const body = await fetch(`${FILTERS_API}/certifications/${kind}`);
-        const all = isRecord3(body) && isRecord3(body.certifications) ? body.certifications : {};
+        const all = isRecord2(body) && isRecord2(body.certifications) ? body.certifications : {};
         const country = rowsOf(all[region]).length > 0 ? region : "US";
         const own = rowsOf(all[country]).filter((row) => typeof row.certification === "string" && row.certification !== "").sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)).map((row) => ({ id: `${kind}:${country}:${String(row.certification)}`, name: String(row.certification) }));
         if (own.length > 0) lists.push({ kind, ratings: own });
@@ -1309,9 +836,205 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       /** The keywords TMDB has for what is typed; `signal` ends the request when a newer search starts. */
       async searchKeywords(query, signal) {
         const body = await fetch(`/JellyfinEnhanced/tmdb/search/keyword?query=${encodeURIComponent(query)}`, { signal });
-        return rowsOf(isRecord3(body) ? body.results : null).filter((row) => typeof row.name === "string" && /^\d+$/.test(String(row.id ?? ""))).map((row) => ({ id: String(row.id), name: String(row.name) }));
+        return rowsOf(isRecord2(body) ? body.results : null).filter((row) => typeof row.name === "string" && /^\d+$/.test(String(row.id ?? ""))).map((row) => ({ id: String(row.id), name: String(row.name) }));
       }
     };
+  }
+
+  // client/src/features/seerr/discovery/filters.ts
+  var FEED_FILTERS = ["year", "score", "votes", "runtime", "genres", "withoutGenres", "language", "withoutLanguage", "rating", "services", "keywords", "without"];
+  var PERSON_FILTERS = ["role", "year", "score", "votes", "genres", "withoutGenres", "language", "withoutLanguage"];
+  var LOADED_FILTERS = ["year", "score", "votes", "genres", "withoutGenres", "language", "withoutLanguage"];
+  var FILTER_SWITCHES = Object.freeze({
+    role: "JellyseerrFilterRole",
+    year: "JellyseerrFilterYear",
+    score: "JellyseerrFilterScore",
+    votes: "JellyseerrFilterVotes",
+    runtime: "JellyseerrFilterRuntime",
+    genres: "JellyseerrFilterGenres",
+    language: "JellyseerrFilterLanguage",
+    rating: "JellyseerrFilterContentRating",
+    services: "JellyseerrFilterStreaming",
+    keywords: "JellyseerrFilterKeywords",
+    without: "JellyseerrFilterKeywords",
+    withoutGenres: "JellyseerrFilterGenres",
+    withoutLanguage: "JellyseerrFilterLanguage"
+  });
+  var RANGE_IDS = ["year", "score", "votes", "runtime"];
+  var MATCH_DEFAULTS = Object.freeze({ genres: "all", keywords: "all", services: "any" });
+  var GENRE_ROUTE = /\/genre\/(\d+)(?:$|[/?])/;
+  var KEYWORD_ROUTE = /\/keyword\/\d+(?:$|[/?])/;
+  var LIST_IDS = ["role", "genres", "withoutGenres", "language", "withoutLanguage", "rating", "services", "keywords", "without"];
+  var RANGE_PARAMS = Object.freeze({ score: "voteAverage", votes: "voteCount", runtime: "withRuntime" });
+  var isRecord3 = (value) => typeof value === "object" && value !== null;
+  var isRangeId = (id) => id === "year" || id === "score" || id === "votes" || id === "runtime";
+  function offeredFilters(scope, config) {
+    const switches = isRecord3(config) ? config : null;
+    const ids = scope === "person" ? PERSON_FILTERS : scope === "loaded" ? LOADED_FILTERS : FEED_FILTERS;
+    return ids.filter((id) => switches?.[FILTER_SWITCHES[id]] !== false);
+  }
+  function keepSwitchedOn(selection, config) {
+    const isOn = ([id]) => !isRecord3(config) || config[FILTER_SWITCHES[id]] !== false;
+    const { match, ...filters } = selection;
+    const kept = Object.entries(filters).filter(isOn);
+    const rules = Object.entries(match ?? {}).filter(isOn);
+    if (kept.length === Object.keys(filters).length && rules.length === Object.keys(match ?? {}).length) return selection;
+    return { ...Object.fromEntries(kept), ...rules.length > 0 ? { match: Object.fromEntries(rules) } : {} };
+  }
+  var isRangeSet = (range) => !!range && (range[0] !== "" || range[1] !== "");
+  function activeFilterCount(selection) {
+    const chosen = selection || {};
+    return RANGE_IDS.map((id) => chosen[id]).filter(isRangeSet).length + LIST_IDS.map((id) => chosen[id]).filter((list) => !!list && list.length > 0).length;
+  }
+  function matchOf(selection, id) {
+    const chosen = selection?.match?.[id];
+    return chosen === "all" || chosen === "any" ? chosen : MATCH_DEFAULTS[id];
+  }
+  function routeFeed(path, kind, selection, query) {
+    let asked = query;
+    let keep = null;
+    const ownGenre = GENRE_ROUTE.exec(path)?.[1];
+    if (ownGenre && matchOf(selection, "genres") === "any") {
+      const ticked = (selection?.genres ?? []).map((genre) => genreIdFor(genre, kind)).filter((id) => id !== ownGenre);
+      const others = ticked.filter((id) => id !== "");
+      if (ticked.length > 0) {
+        asked = asked.replace(/&genre=[^&]*/, "");
+        const until = `${kind === "tv" ? "firstAirDate" : "primaryReleaseDate"}Lte`;
+        if (others.length === 0) asked = `${asked.replace(new RegExp(`&${until}=[^&]*`), "")}&${until}=1800-01-01`;
+        else keep = (item) => Array.isArray(item?.genreIds) && item.genreIds.some((id) => others.includes(String(id)));
+      }
+    }
+    if (KEYWORD_ROUTE.test(path)) asked = asked.replace(/(&keywords=)([^&]*)/, (_, name, value) => name + value.replace(/%7C/gi, "%2C"));
+    const allowed = notExcluded(selection, kind);
+    if (allowed) {
+      const kept = keep;
+      keep = kept ? (item) => kept(item) && allowed(item) : allowed;
+    }
+    return { query: asked, keep };
+  }
+  function notExcluded(selection, kind) {
+    const genres = selection?.withoutGenres ?? [];
+    const languages = new Set((selection?.withoutLanguage ?? []).map((language) => language.id));
+    if (genres.length === 0 && languages.size === 0) return null;
+    return (item) => {
+      const own = Array.isArray(item?.genreIds) ? item.genreIds.map(String) : [];
+      const itemKind = kind ?? (item?.mediaType === "tv" ? "tv" : "movie");
+      if (genres.some((genre) => {
+        const id = genreIdFor(genre, itemKind);
+        return id !== "" && own.includes(id);
+      })) return false;
+      return !(languages.size > 0 && typeof item?.originalLanguage === "string" && languages.has(item.originalLanguage));
+    };
+  }
+  function checkableOnLoaded(selection) {
+    const chosen = selection || {};
+    return !isRangeSet(chosen.runtime) && [chosen.role, chosen.rating, chosen.services, chosen.keywords, chosen.without].every((list) => !list || list.length === 0);
+  }
+  function dayOf(text, last) {
+    const typed = String(text ?? "").trim();
+    if (/^\d{4}$/.test(typed)) return `${typed}-${last ? "12-31" : "01-01"}`;
+    const [, month, day] = /^(\d{4}-(?:0[1-9]|1[0-2]))(?:-(\d\d))?$/.exec(typed) ?? [];
+    if (!month) return null;
+    const end = String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate());
+    if (!day) return `${month}-${last ? end : "01"}`;
+    return day >= "01" && day <= end ? typed : null;
+  }
+  function numberOf(id, text) {
+    const typed = String(text ?? "").trim().replace(",", ".");
+    if (id === "score") {
+      const score = /^\d{1,2}(\.\d)?$/.test(typed) ? Number(typed) : NaN;
+      return score >= 0 && score <= 10 ? score : null;
+    }
+    return /^\d{1,7}$/.test(typed) ? Number(typed) : null;
+  }
+  function isBound(id, text, upper) {
+    return String(text ?? "").trim() === "" || (id === "year" ? dayOf(text, upper) !== null : numberOf(id, text) !== null);
+  }
+  function isReversed(id, range) {
+    const [from, to] = range;
+    if (from.trim() === "" || to.trim() === "") return false;
+    if (id === "year") {
+      const first = dayOf(from, false);
+      const last = dayOf(to, true);
+      return first !== null && last !== null && first > last;
+    }
+    const low = numberOf(id, from);
+    const high = numberOf(id, to);
+    return low !== null && high !== null && low > high;
+  }
+  var genreIdFor = (genre, kind) => genre.id.split("/")[kind === "movie" ? 0 : 1] ?? "";
+  function feedFilterQuery(selection, kind, region) {
+    const chosen = selection || {};
+    const pairs = [];
+    const date = kind === "tv" ? "firstAirDate" : "primaryReleaseDate";
+    const anyGenre = matchOf(chosen, "genres") === "any";
+    const allGenres = (chosen.genres ?? []).map((genre) => genreIdFor(genre, kind));
+    const genres = anyGenre ? allGenres.filter(Boolean) : allGenres;
+    if (genres.includes("") || anyGenre && allGenres.length > 0 && genres.length === 0) return `&${date}Lte=1800-01-01`;
+    const from = chosen.year ? dayOf(chosen.year[0], false) : null;
+    const to = chosen.year ? dayOf(chosen.year[1], true) : null;
+    if (from) pairs.push([`${date}Gte`, from]);
+    if (to) pairs.push([`${date}Lte`, to]);
+    for (const id of ["score", "votes", "runtime"]) {
+      const range = chosen[id];
+      const low = range ? numberOf(id, range[0]) : null;
+      const high = range ? numberOf(id, range[1]) : null;
+      if (low !== null) pairs.push([`${RANGE_PARAMS[id]}Gte`, String(low)]);
+      if (high !== null) pairs.push([`${RANGE_PARAMS[id]}Lte`, String(high)]);
+    }
+    const join = (id) => matchOf(chosen, id) === "any" ? "|" : ",";
+    if (genres.length > 0) pairs.push(["genre", genres.join(join("genres"))]);
+    if (chosen.language?.length) pairs.push(["language", chosen.language.map((language) => language.id).join("|")]);
+    const ratings = (chosen.rating ?? []).map((rating) => rating.id.split(":")).filter((parts) => parts[0] === kind && parts.length === 3);
+    if (chosen.rating?.length && ratings.length === 0) return `&${date}Lte=1800-01-01`;
+    if (ratings.length > 0) {
+      pairs.push(["certification", ratings.map((parts) => parts[2] ?? "").join("|")], ["certificationCountry", ratings[0]?.[1] ?? "US"]);
+    }
+    if (chosen.services?.length) pairs.push(["watchProviders", chosen.services.map((service) => service.id).join(join("services"))], ["watchRegion", region]);
+    if (chosen.keywords?.length) pairs.push(["keywords", chosen.keywords.map((keyword) => keyword.id).join(join("keywords"))]);
+    if (chosen.without?.length) pairs.push(["excludeKeywords", chosen.without.map((keyword) => keyword.id).join(",")]);
+    return pairs.map(([name, value]) => `&${name}=${encodeURIComponent(value)}`).join("");
+  }
+  function keepByFilters(results, selection) {
+    const chosen = selection || {};
+    if (activeFilterCount(chosen) === 0) return results;
+    const from = chosen.year ? dayOf(chosen.year[0], false) : null;
+    const to = chosen.year ? dayOf(chosen.year[1], true) : null;
+    const bounds = ["score", "votes"].map((id) => {
+      const range = chosen[id];
+      return [id, range ? numberOf(id, range[0]) : null, range ? numberOf(id, range[1]) : null];
+    });
+    const languages = new Set((chosen.language ?? []).map((language) => language.id));
+    const allowed = notExcluded(chosen);
+    return results.filter((item) => {
+      if (allowed && !allowed(item)) return false;
+      if (chosen.role?.length && !chosen.role.some((role) => role.id === "cast" ? item.jeCredit?.acted === true : item.jeCredit?.departments?.includes(role.id) === true)) return false;
+      if (from || to) {
+        const date = (typeof item.releaseDate === "string" && item.releaseDate ? item.releaseDate : typeof item.firstAirDate === "string" ? item.firstAirDate : "").slice(0, 10);
+        if (!date || from && date < from || to && date > to) return false;
+      }
+      for (const [id, low, high] of bounds) {
+        const value = Number(id === "score" ? item.voteAverage : item.voteCount) || 0;
+        if (low !== null && value < low || high !== null && value > high) return false;
+      }
+      if (chosen.genres?.length) {
+        const own = Array.isArray(item.genreIds) ? item.genreIds.map(String) : [];
+        const kind = item.mediaType === "tv" ? "tv" : "movie";
+        const has = (genre) => own.includes(genreIdFor(genre, kind)) && genreIdFor(genre, kind) !== "";
+        if (!(matchOf(chosen, "genres") === "any" ? chosen.genres.some(has) : chosen.genres.every(has))) return false;
+      }
+      return languages.size === 0 || typeof item.originalLanguage === "string" && languages.has(item.originalLanguage);
+    });
+  }
+  function rolesOf(results, actingName, nameOf) {
+    const counts = /* @__PURE__ */ new Map();
+    let acted = 0;
+    for (const item of results || []) {
+      if (item.jeCredit?.acted) acted++;
+      for (const department of item.jeCredit?.departments ?? []) counts.set(department, (counts.get(department) ?? 0) + 1);
+    }
+    const crew = Array.from(counts).sort((a, b) => Number(a[0] === "Crew") - Number(b[0] === "Crew") || b[1] - a[1] || a[0].localeCompare(b[0])).map(([id]) => ({ id, name: nameOf(id) }));
+    return acted > 0 ? [{ id: "cast", name: actingName }, ...crew] : crew;
   }
 
   // client/src/features/seerr/discovery/menu-remote.ts
@@ -1475,7 +1198,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
     const { label: say, data, locale } = options;
     const any = say("discovery_filter_any", "Any");
     const anyOf = (id) => NONE_OF.has(id) ? say("discovery_filter_none", "None") : any;
-    const nameOf2 = (id) => say(NAMES[id][0], NAMES[id][1]);
+    const nameOf = (id) => say(NAMES[id][0], NAMES[id][1]);
     const menuRow2 = (name, iconName, iconHidden) => {
       const menu = JE.discoveryMenu;
       if (!menu) throw new Error("Discovery menu is not loaded");
@@ -1515,7 +1238,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       const set = usable(id, options.selection()[id]);
       return {
         id,
-        name: nameOf2(id),
+        name: nameOf(id),
         any,
         set: set[0] !== "" || set[1] !== "",
         value: sayRange(id, set),
@@ -1527,8 +1250,8 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
           const row = document.createElement("div");
           row.className = "jellyseerr-menu-range";
           const mode = id === "score" ? "decimal" : "numeric";
-          const from = field(nameOf2(id), say("discovery_filter_from", "From"), mode);
-          const to = field(nameOf2(id), say("discovery_filter_to", "To"), mode);
+          const from = field(nameOf(id), say("discovery_filter_from", "From"), mode);
+          const to = field(nameOf(id), say("discovery_filter_to", "To"), mode);
           const now = options.selection()[id];
           from.value = now?.[0] ?? "";
           to.value = now?.[1] ?? "";
@@ -1652,7 +1375,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       const track = document.createElement("div");
       track.className = "jellyseerr-menu-match-track";
       track.setAttribute("role", "radiogroup");
-      track.setAttribute("aria-label", say("discovery_filter_match_label", "{filter}: {rule}", { filter: nameOf2(id), rule: lead.textContent }));
+      track.setAttribute("aria-label", say("discovery_filter_match_label", "{filter}: {rule}", { filter: nameOf(id), rule: lead.textContent }));
       line.append(lead, track);
       const halves = [
         ["all", say("discovery_filter_match_all", "all ticked")],
@@ -1715,7 +1438,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       if (!given && !chosenNow && partner && pickedOf(partner).some((entry) => entry.id === item.id)) {
         const elsewhere = document.createElement("div");
         elsewhere.className = "listItemBodyText secondary jellyseerr-menu-given jellyseerr-menu-elsewhere";
-        elsewhere.textContent = say("discovery_filter_ticked_under", "Ticked under {list}", { list: nameOf2(partner) });
+        elsewhere.textContent = say("discovery_filter_ticked_under", "Ticked under {list}", { list: nameOf(partner) });
         row.querySelector(".actionsheetListItemBody")?.appendChild(elsewhere);
       }
       if (given) {
@@ -1769,7 +1492,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       const picked = pickedOf(id);
       return {
         id,
-        name: nameOf2(id),
+        name: nameOf(id),
         any: anyOf(id),
         set: picked.length > 0,
         value: sayList(picked, id),
@@ -1818,7 +1541,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
             const rule = ruleOf(id, handle);
             if (long) {
               const whole = Array.from(list.children);
-              const search = field(nameOf2(id), searchWord(id), "search");
+              const search = field(nameOf(id), searchWord(id), "search");
               search.classList.add("jellyseerr-menu-search");
               const bar = document.createElement("div");
               bar.className = "jellyseerr-menu-searchbar";
@@ -1857,7 +1580,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       const picked = pickedOf(id);
       return {
         id,
-        name: nameOf2(id),
+        name: nameOf(id),
         any: anyOf(id),
         set: picked.length > 0,
         value: sayList(picked, id),
@@ -1886,7 +1609,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
               handle.placed();
             }));
           };
-          const search = field(nameOf2(id), say("discovery_filter_search_keywords", "Search keywords"), "search");
+          const search = field(nameOf(id), say("discovery_filter_search_keywords", "Search keywords"), "search");
           search.classList.add("jellyseerr-menu-search");
           const bar = document.createElement("div");
           bar.className = "jellyseerr-menu-searchbar";
@@ -2005,8 +1728,9 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
   var isRecord4 = (value) => typeof value === "object" && value !== null;
   var isProfile = (value) => isRecord4(value) && typeof value.id === "string" && typeof value.name === "string" && typeof value.filters === "string";
   var withProfile = (list, saved) => {
-    const at = list.findIndex((profile) => profile.id === saved.id);
-    return at < 0 ? [...list, saved] : list.map((profile, index) => index === at ? saved : profile);
+    const isIt = (profile) => profile.id === saved.id || profile.name.toLowerCase() === saved.name.toLowerCase();
+    const at = list.findIndex(isIt);
+    return at < 0 ? [...list, saved] : list.flatMap((profile, index) => index === at ? [saved] : isIt(profile) ? [] : [profile]);
   };
   async function refusal(error) {
     if (!isRecord4(error)) return null;
@@ -2086,7 +1810,11 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
     async function remove(id) {
       const api2 = client();
       if (!api2) throw new Error("Saved filters are not reachable");
-      await api2.ajax({ type: "DELETE", url: api2.url(`/${encodeURIComponent(id)}`) });
+      try {
+        await api2.ajax({ type: "DELETE", url: api2.url(`/${encodeURIComponent(id)}`) });
+      } catch (error) {
+        if (await refusal(error) !== "missing") throw error;
+      }
       keep((list) => list.filter((profile) => profile.id !== id));
     }
     JE.session?.onUserChange("discovery-filter-profiles", () => {
@@ -2336,6 +2064,8 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
     const credits = /* @__PURE__ */ new Map();
     const wiring = /* @__PURE__ */ new WeakMap();
     let filterData = null;
+    const followers = /* @__PURE__ */ new WeakMap();
+    let askedRegion = null;
     function adminRegion() {
       if (JE.pluginConfig?.ElsewhereUseSeerrRegion && JE.pluginConfig.JellyseerrEnabled) {
         void JE.jellyseerrAPI?.getStreamingRegion?.();
@@ -2360,12 +2090,6 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
     const MIXED = () => JE.discoveryFilter?.MODES?.MIXED ?? "mixed";
     const filterModeOf = (name) => JE.discoveryFilter?.getFilterMode?.(name) ?? MIXED();
     const isFilterMode2 = (id) => Object.values(JE.discoveryFilter?.MODES ?? { MIXED: "mixed", MOVIES: "movies", TV: "tv" }).includes(id);
-    function heldAt2(section, header) {
-      if (typeof JE.discoveryBusy?.heldAt === "function") return JE.discoveryBusy.heldAt(section, header);
-      const bar = parseFloat(section.style.getPropertyValue("--jellyseerr-sticky-top")) || 0;
-      const tuck = parseFloat(header.style.getPropertyValue("--jellyseerr-header-tuck")) || 0;
-      return section.getBoundingClientRect().top + window.scrollY - bar + tuck + 2;
-    }
     function roomUnderMenu(section, header, open) {
       if (!section) return;
       const bar = parseFloat(section.style.getPropertyValue("--jellyseerr-sticky-top")) || 0;
@@ -2392,7 +2116,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       const name = document.createElement("span");
       name.className = "jellyseerr-filters-name";
       button.append(icon2, name, " ", typeWord);
-      const offered = offeredFilters(scope, JE.pluginConfig);
+      const offered = () => offeredFilters(scope, JE.pluginConfig);
       const typeOf = () => {
         const tabs = header.querySelector("[data-type-group]");
         return tabs ? JE.discoveryFilter?.typePickerOf?.(tabs) : void 0;
@@ -2401,7 +2125,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       const paintSet = (focusAt = -1) => {
         const section = sectionOf();
         let line = section?.querySelector(".jellyseerr-filters-set") ?? null;
-        const tokens = filterTokens({ offered, label, locale: localeOf(), selection: selectionOf(moduleName), ownGenre });
+        const tokens = filterTokens({ offered: offered(), label, locale: localeOf(), selection: selectionOf(moduleName), ownGenre });
         const focused = document.activeElement;
         const keyedAt = line && focusAt < 0 && focused instanceof HTMLButtonElement ? Array.from(line.querySelectorAll("button")).indexOf(focused) : -1;
         if (!section || tokens.length === 0) {
@@ -2485,7 +2209,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         if (place) button.classList.toggle("emby-tab-button-active", set > 0);
         button.toggleAttribute("data-type-on", typed > 0);
         typeWord.textContent = typed > 0 ? typeOf()?.groupOf().choices?.find((choice) => choice.selected)?.name ?? "" : "";
-        button.toggleAttribute("data-type-only", offered.length === 0);
+        button.toggleAttribute("data-type-only", offered().length === 0);
         name.textContent = set > 0 ? `${filtersLabel}: ${set}` : filtersLabel;
         const roles = selectionOf(moduleName).role ?? [];
         const section = sectionOf();
@@ -2512,17 +2236,22 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         JE.discoveryBusy?.hold?.(button);
         onChange();
       }
+      followers.set(button, (changed) => {
+        if (changed.has(moduleName)) undoTo = null;
+        paint();
+        if (changed.has(moduleName)) onChange();
+      });
       const open = () => {
         const menu = JE.discoveryMenu;
         const type = typeOf();
         const typeInMenu = !!type && !type.tabsShowing();
         const groups = type && typeInMenu ? [{ ...type.groupOf(), open: true }] : [];
-        if (profilesHost && profiles.reachable()) groups.push(profiles.group({ label, host: profilesHost, scope, offered, locale: localeOf() }));
+        if (profilesHost && profiles.reachable()) groups.push(profiles.group({ label, host: profilesHost, scope, offered: offered(), locale: localeOf() }));
         const mode = filterModeOf(moduleName);
         const pageKinds = (header.closest("[data-je-kinds]")?.getAttribute("data-je-kinds") ?? "").split(",").filter((kind) => kind === "movie" || kind === "tv");
         const kinds = mode === "movies" ? ["movie"] : mode === "tv" ? ["tv"] : pageKinds.length > 0 ? pageKinds : null;
         groups.push(...filterMenuGroups(JE, {
-          offered,
+          offered: offered(),
           data: dataOf(),
           locale: localeOf(),
           label,
@@ -2549,7 +2278,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
           clearLabel,
           doneLabel: label("discovery_filters_done", "Done"),
           noneLabel: label("discovery_filters_none", "Nothing matches these filters."),
-          undoLabel: () => undoWords({ offered, label, locale: localeOf(), ownGenre, before: undoTo ?? {}, now: selectionOf(moduleName) }),
+          undoLabel: () => undoWords({ offered: offered(), label, locale: localeOf(), ownGenre, before: undoTo ?? {}, now: selectionOf(moduleName) }),
           canUndo: () => undoTo !== null && undoFrom === setNow(),
           // (Back to what was set before the last change; the menu then says every group again.)
           onUndo() {
@@ -2577,8 +2306,8 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         const tv = document.documentElement.classList.contains("layout-tv");
         if (!tv) roomUnderMenu(section, header, true);
         const room = window.innerHeight - button.getBoundingClientRect().bottom - 12;
-        const wanted = JE.discoveryMenu?.groupedMenuRoom?.(offered.length + 1) ?? 0;
-        const to = section && !tv && room < wanted ? Math.round(heldAt2(section, header)) : 0;
+        const wanted = JE.discoveryMenu?.groupedMenuRoom?.(offered().length + 1) ?? 0;
+        const to = section && !tv && room < wanted ? Math.round(heldAt(section, header)) : 0;
         if (to <= window.scrollY + 1) {
           open();
           return;
@@ -2618,6 +2347,40 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       note.classList.add("jellyseerr-filters-none");
       container.after(note);
     }
+    async function follow(answers) {
+      if (answers) filterData = null;
+      if (JE.pluginConfig?.ElsewhereUseSeerrRegion && JE.pluginConfig.JellyseerrEnabled) await JE.jellyseerrAPI?.getStreamingRegion?.();
+      const moved = askedRegion !== null && askedRegion !== adminRegion();
+      const changed = /* @__PURE__ */ new Set();
+      for (const [name, before] of [...moreFilters]) {
+        const kept = keepSwitchedOn(before, JE.pluginConfig);
+        if (kept !== before) keepSelection(name, kept);
+        if (kept !== before || moved && kept.services?.length) changed.add(name);
+      }
+      document.querySelectorAll(".jellyseerr-filters-btn").forEach((button) => followers.get(button)?.(changed));
+    }
+    JE.live?.feature({
+      name: "seerr-filters",
+      answers: true,
+      config: [
+        "JellyseerrFilterContentRating",
+        "JellyseerrFilterGenres",
+        "JellyseerrFilterKeywords",
+        "JellyseerrFilterLanguage",
+        "JellyseerrFilterRole",
+        "JellyseerrFilterRuntime",
+        "JellyseerrFilterScore",
+        "JellyseerrFilterStreaming",
+        "JellyseerrFilterVotes",
+        "JellyseerrFilterYear",
+        "DEFAULT_REGION",
+        "ElsewhereUseSeerrRegion"
+      ],
+      busy: () => !!document.querySelector('.jellyseerr-filters-btn[aria-expanded="true"]'),
+      apply: (change) => {
+        void follow(change.answers);
+      }
+    });
     injectStyleOnce("jellyseerr-discovery-filter-panel-styles", discovery_filter_panel_default);
     return {
       FILTER_SWITCHES,
@@ -2637,7 +2400,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       createFilterData,
       createFiltersControl,
       /** What a feed's request carries for the section's further filters (the sort is the caller's). */
-      feedQuery: (name, kind) => feedFilterQuery(selectionOf(name), kind, adminRegion()),
+      feedQuery: (name, kind) => feedFilterQuery(selectionOf(name), kind, askedRegion = adminRegion()),
       /** A person's titles the section's filters keep; the titles are also kept as what the Role list is made of. */
       keep(name, results) {
         credits.set(name, results);
@@ -2773,6 +2536,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
   var CUT_AT = 0.6;
   function createDiscoveryMenu(JE) {
     let closeOpen = null;
+    let openAt = null;
     let bodies = 0;
     function openMenu({ anchor, title, choices = [], groups, clearLabel, doneLabel, noneLabel, undoLabel, onUndo, canUndo, onPick, onClear, onClose }) {
       closeOpen?.();
@@ -2975,6 +2739,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         stopOutcome?.();
         backdrop.remove();
         container.remove();
+        JE.discoveryBusy?.show?.();
         onClose?.();
         if (anchor.isConnected) anchor.focus();
       }
@@ -3337,6 +3102,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         const y = window.innerHeight / 2;
         const half = 1.3 * (parseFloat(section ? getComputedStyle(section).fontSize : "") || 16);
         sheet.toggleAttribute("data-over-list", box.left < x + half && x - half < box.right && box.top < y + half && y - half < box.bottom);
+        JE.discoveryBusy?.show?.();
       }
       function place(keep = false) {
         fitValues();
@@ -3443,9 +3209,12 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       document.addEventListener("keydown", onKey, true);
       (items().find((item) => item.getAttribute("aria-checked") === "true") ?? items()[0])?.focus();
       closeOpen = close;
+      openAt = anchor;
       return close;
     }
-    return { openMenu, menuRow, groupedMenuRoom };
+    return { openMenu, menuRow, groupedMenuRoom, closeOrphan: () => {
+      if (openAt?.isConnected === false) closeOpen?.();
+    } };
   }
 
   // client/src/features/seerr/discovery/discovery-roles.css
@@ -3521,7 +3290,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         for (let shown = items.length - 1; shown >= 1 && !done; shown--) done = fits(said(items, shown));
         if (done) continue;
         const more = items.length > 1 ? ` +${items.length - 1}` : "";
-        const words = (items[0] ?? "").replace(/\s*[(（].*$/, "").split(/\s+/).filter(Boolean);
+        const words = (items[0] ?? "").replace(/\s*[(\uff08].*$/, "").split(/\s+/).filter(Boolean);
         for (let count = words.length; count >= 1 && !done; count--) done = fits(`${words.slice(0, count).join(" ")}…${more}`);
       }
     }
@@ -3547,6 +3316,20 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
     return element;
   }
 
+  // client/src/features/seerr/core/ui/placeholder-cards.ts
+  function buildPlaceholderCards(count, cardClass) {
+    const fragment = document.createDocumentFragment();
+    const shape = cardClass === "portraitCard" ? "portrait" : "overflowPortrait";
+    for (let index = 0; index < count; index++) {
+      const card = document.createElement("div");
+      card.className = `card ${cardClass} jellyseerr-card-placeholder`;
+      card.setAttribute("aria-hidden", "true");
+      card.innerHTML = `<div class="cardBox cardBox-bottompadded"><div class="cardScalable"><div class="cardPadder cardPadder-${shape}"></div></div><div class="cardText cardTextCentered cardText-first">&nbsp;</div><div class="cardText cardTextCentered cardText-secondary jellyseerr-meta">&nbsp;</div></div>`;
+      fragment.appendChild(card);
+    }
+    return fragment;
+  }
+
   // client/src/features/seerr/discovery/section.ts
   var PLACEHOLDER_CARDS = 10;
   var RAIL_FLAG = "data-jellyseerr-rail";
@@ -3565,18 +3348,6 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
     itemsContainer.className = "itemsContainer vertical-wrap";
     section.appendChild(itemsContainer);
     return section;
-  }
-  function buildPlaceholderCards(count, cardClass) {
-    const fragment = document.createDocumentFragment();
-    const shape = cardClass === "portraitCard" ? "portrait" : "overflowPortrait";
-    for (let index = 0; index < count; index++) {
-      const card = document.createElement("div");
-      card.className = `card ${cardClass} jellyseerr-card-placeholder`;
-      card.setAttribute("aria-hidden", "true");
-      card.innerHTML = `<div class="cardBox cardBox-bottompadded"><div class="cardScalable"><div class="cardPadder cardPadder-${shape}"></div></div><div class="cardText cardTextCentered cardText-first">&nbsp;</div><div class="cardText cardTextCentered cardText-secondary">&nbsp;</div></div>`;
-      fragment.appendChild(card);
-    }
-    return fragment;
   }
   function clearPlaceholders(container) {
     container.querySelectorAll(".jellyseerr-card-placeholder").forEach((card) => card.remove());
@@ -3634,7 +3405,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
     lead.appendChild(go);
     jump.appendChild(lead);
     const note = header.getAttribute("data-jump-note") ?? "";
-    const mark = /^[\s]*[,;:.،؛、，]+/.exec(note)?.[0] ?? "";
+    const mark = /^[\s]*[,;:.\u060c\u061b\u3001\uff0c]+/.exec(note)?.[0] ?? "";
     if (mark) lead.append(mark.trim());
     if (note.length > mark.length) jump.append(note.slice(mark.length));
     return jump;
@@ -3770,8 +3541,8 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         header.toggleAttribute(STUCK_FLAG, stuck);
         if (stuck) fitTitle();
         const rail = page?.querySelector(".alphaPicker-fixed");
-        if (rail && top < rail.getBoundingClientRect().bottom) section.setAttribute(RAIL_FLAG, "away");
-        else section.removeAttribute(RAIL_FLAG);
+        if (rail && top < rail.getBoundingClientRect().bottom) rail.setAttribute(RAIL_FLAG, "away");
+        else rail?.removeAttribute(RAIL_FLAG);
         if (!jump.isConnected) return;
         const start = top + window.scrollY - (jump.hidden ? 0 : jump.offsetHeight);
         const place = jump.hidden ? jump.nextElementSibling : jump;
@@ -3798,7 +3569,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         sizes?.disconnect();
         watcher?.disconnect();
         jump.remove();
-        section.removeAttribute(RAIL_FLAG);
+        page?.querySelector(`[${RAIL_FLAG}]`)?.removeAttribute(RAIL_FLAG);
         header.removeAttribute(STUCK_FLAG);
         header.removeAttribute(TYPE_WORD_OFF);
         header.style.removeProperty("--jellyseerr-header-tuck");
@@ -3919,7 +3690,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
     }
     function createSortControl(moduleName, onSortChange) {
       const sortLabel = label("discovery_sort_label", "Sort");
-      const nameOf2 = (value) => {
+      const nameOf = (value) => {
         const entry = SORT_OPTIONS.find((option) => option.value === value) ?? SORT_OPTIONS[0];
         return entry ? label(entry.labelKey, entry.label) : "";
       };
@@ -3934,7 +3705,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       chevron.setAttribute("aria-hidden", "true");
       button.append(text, chevron);
       const paint = () => {
-        const current = nameOf2(getSortMode(moduleName));
+        const current = nameOf(getSortMode(moduleName));
         text.textContent = current;
         button.setAttribute("aria-label", `${sortLabel}: ${current}`);
       };
@@ -4114,104 +3885,13 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
     document.head.appendChild(style);
   }
 
-  // client/src/features/seerr/discovery/managed-fetch.ts
-  var userChanged = () => abortError("User changed during request");
-  function currentCheck(JE) {
-    const session = JE.session;
-    if (!session) return () => true;
-    const epoch = session.getEpoch();
-    return () => session.isCurrent(epoch);
-  }
-  function createManagedFetch(JE, client) {
-    return async function fetchWithManagedRequest(path, cachePrefix, options = {}) {
-      const api = client();
-      if (!api) throw new Error("Jellyfin ApiClient is unavailable");
-      const url = api.getUrl(path);
-      const { signal } = options;
-      const manager = JE.requestManager;
-      const stillCurrent = currentCheck(JE);
-      if (!manager) {
-        if (!api.ajax) throw new Error("Jellyfin ApiClient cannot issue requests");
-        const data = await api.ajax({
-          type: "GET",
-          url,
-          headers: { "X-Jellyfin-User-Id": api.getCurrentUserId() },
-          dataType: "json"
-        });
-        if (!stillCurrent()) throw userChanged();
-        throwIfAborted(signal);
-        return data;
-      }
-      const cacheKey = `${cachePrefix}:${path}`;
-      const cached = manager.getCached(cacheKey);
-      if (cached) return cached;
-      const fetchPage = async () => {
-        const requestedAt = manager.cacheStamp?.();
-        const token = api.accessToken();
-        const response = await manager.fetchWithRetry(url, {
-          method: "GET",
-          headers: {
-            "X-Jellyfin-User-Id": api.getCurrentUserId(),
-            Authorization: `MediaBrowser Token="${token}"`,
-            Accept: "application/json"
-          },
-          ...signal ? { signal } : {}
-        });
-        const data = await response.json();
-        if (!stillCurrent()) throw userChanged();
-        manager.setCache(cacheKey, data, requestedAt);
-        return data;
-      };
-      return manager.deduplicatedFetch(cacheKey, () => manager.withConcurrencyLimit(() => {
-        if (!stillCurrent()) return Promise.reject(userChanged());
-        const hit = manager.getCached(cacheKey);
-        return hit ? Promise.resolve(hit) : fetchPage();
-      }), signal);
-    };
-  }
-  var GENRE_LIST_PREFIX = "je-tmdb-genres:";
-  var GENRE_LIST_TTL_MS = 30 * 60 * 1e3;
-  function readStoredGenreList(deps, key) {
-    try {
-      const raw = deps.storage().getItem(key);
-      if (!raw) return null;
-      const entry = JSON.parse(raw);
-      if (!isRecord2(entry) || typeof entry.storedAt !== "number") return null;
-      const age = deps.now() - entry.storedAt;
-      if (!(age >= 0 && age < GENRE_LIST_TTL_MS)) return null;
-      const { genres } = entry;
-      if (!Array.isArray(genres) || genres.length === 0 || !genres.every(isGenreEntry)) return null;
-      return genres;
-    } catch {
-      return null;
-    }
-  }
-  function createGenreListFetch(JE, deps) {
-    return async function fetchTmdbGenreList(mediaType, options = {}) {
-      const serverId = JE.session?.getServerId?.();
-      const userId = JE.session?.getUserId?.();
-      const key = serverId && userId ? `${GENRE_LIST_PREFIX}${serverId}:${userId}:${mediaType}` : null;
-      const stored = key ? readStoredGenreList(deps, key) : null;
-      if (stored) return stored;
-      const stillCurrent = currentCheck(JE);
-      const data = await deps.fetchWithManagedRequest(`/JellyfinEnhanced/tmdb/genres/${mediaType}`, "genre", options);
-      const genres = decodeGenreList(data);
-      if (key && genres.length > 0 && stillCurrent()) {
-        try {
-          deps.storage().setItem(key, JSON.stringify({ storedAt: deps.now(), genres }));
-        } catch {
-        }
-      }
-      return genres;
-    };
-  }
-
   // client/src/features/seerr/discovery/page-ready.ts
   var LIST_GRACE_MS = 1500;
   var DETAIL_GRACE_MS = 3e3;
   var OVERALL_WAIT_MS = 3e4;
   var POLL_MS = 100;
   var VISIBLE_DETAIL = ".itemDetailPage:not(.hide)";
+  var LOADING = ".docspinner.mdlSpinnerActive";
   function detailAnchor(page) {
     return page.querySelector(".detailPageSecondaryContainer") ?? page;
   }
@@ -4240,18 +3920,19 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
     }
     return function waitForPageReady(signal, options = {}) {
       const type = options.type ?? "list";
-      const find = (allowStale) => type === "detail" ? findDetail(options, allowStale) : findList(options, allowStale);
+      const find = (stale) => type === "detail" ? findDetail(options, stale) : findList(options, stale);
       return new Promise((resolve) => {
         if (signal?.aborted) {
           resolve(null);
           return;
         }
+        let allowStale = false;
+        const isDrawn = (page) => type === "detail" || page.children.length > 0 || allowStale && !document.querySelector(LOADING);
         const immediate = find(false);
-        if (immediate) {
+        if (immediate && isDrawn(immediate)) {
           resolve(immediate);
           return;
         }
-        let allowStale = false;
         let timeoutId;
         let pollId;
         let subscription;
@@ -4263,15 +3944,17 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
           clearInterval(pollId);
           clearTimeout(timeoutId);
           signal?.removeEventListener("abort", abort);
+          document.removeEventListener("viewshow", recheck);
           resolve(result);
         };
         const abort = () => finish(null);
         const recheck = () => {
           const found = find(allowStale);
-          if (found) finish(found);
+          if (found && isDrawn(found)) finish(found);
         };
         signal?.addEventListener("abort", abort, { once: true });
         subscription = JE.helpers?.onBodyMutation?.(`jellyseerr-discovery-container-detect-${++sequence}`, recheck);
+        document.addEventListener("viewshow", recheck);
         pollId = setInterval(recheck, POLL_MS);
         timeoutId = setTimeout(() => {
           allowStale = true;
@@ -4317,11 +4000,11 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         purgeLegacy();
         try {
           const parsed = JSON.parse(deps.storage().getItem(key) || "null");
-          const stored = isRecord2(parsed) ? parsed.entries : null;
-          if (!isRecord2(stored)) return entries;
+          const stored = isRecord(parsed) ? parsed.entries : null;
+          if (!isRecord(stored)) return entries;
           const now = deps.now();
           for (const [entryKey, entry] of Object.entries(stored)) {
-            if (!isRecord2(entry)) continue;
+            if (!isRecord(entry)) continue;
             const { storedAt, value } = entry;
             if (typeof storedAt !== "number") continue;
             const age = now - storedAt;
@@ -4362,7 +4045,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
               if (entries.size <= MAX_ENTRIES) break;
               entries.delete(oldest);
             }
-            if (!persisted(key) || !isValid(value)) return;
+            if (!persisted(key) || !isValid(value) || key !== storageKey()) return;
             try {
               const stored = [...entries].filter(([, entry]) => isValid(entry.value));
               deps.storage().setItem(key, JSON.stringify({ entries: Object.fromEntries(stored) }));
@@ -4376,10 +4059,10 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
   }
 
   // client/src/features/seerr/discovery/discovery-filter-utils.ts
-  function createDiscoveryFilter(JE, client) {
+  function createDiscoveryFilter(JE) {
     const storage = () => window.sessionStorage;
     const now = () => Date.now();
-    const fetchWithManagedRequest = createManagedFetch(JE, client);
+    const { fetchWithManagedRequest, fetchTmdbGenreList } = entryOf(JE);
     return {
       MODES: FILTER_MODES,
       SORT_OPTIONS,
@@ -4389,7 +4072,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       hasBothTypes,
       resultHasBothTypes,
       fetchWithManagedRequest,
-      fetchTmdbGenreList: createGenreListFetch(JE, { storage, now, fetchWithManagedRequest }),
+      fetchTmdbGenreList,
       createSessionCache: createSessionCacheFactory({
         storage,
         now,
@@ -4419,8 +4102,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
     JE.discoverySection = createDiscoverySection(JE);
     JE.discoveryFilters = createFilterPanel(JE, label, api);
     injectFilterStyles();
-    JE.discoveryFilter = createDiscoveryFilter(JE, api);
-    JE.discoveryAddress = createDiscoveryAddress(JE);
+    JE.discoveryFilter = createDiscoveryFilter(JE);
   })();
 })();
 })();

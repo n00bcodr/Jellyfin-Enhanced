@@ -1,27 +1,18 @@
 import type { UiHost } from '../../host/ui-host';
+import { escapeHtml } from './escape-html';
+import { pressOnce } from './held-key';
+import { messageLine } from './message-line';
 import { createTapTracker } from './tap-tracker';
 import { isTvBackKey } from './tv-back';
+
+/** How long nothing may have scrolled before the page counts as resting: longer than the pause between two turns of a wheel. */
+const SCROLL_REST_MS = 250;
 
 /** Browser primitives are injected; scroll and gesture ownership stays in this instance. */
 export function createUi(host: UiHost) {
     const document = host.document;
-    /**
-     * Escapes HTML special characters to prevent XSS when interpolating into
-     * HTML strings (innerHTML sinks, template literals, JE.toast, ...).
-     * Non-string values are stringified first (null/undefined become '').
-     * @param str - The value to escape.
-     * @returns The escaped string safe for HTML interpolation.
-     */
-    function escapeHtml(str: unknown) {
-        const s = typeof str === 'string' ? str : String(str ?? '');
-        return s
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#039;');
-    }
-
+    // (Before the first message: only a line that is there already is read from.)
+    if (document.body) messageLine(document);
     /**
      * Add custom CSS to the page, deduped by id. Injecting the same id again
      * replaces the previous style element.
@@ -29,12 +20,7 @@ export function createUi(host: UiHost) {
      * @param css - The CSS content
      */
     function injectCss(id: string, css: string) {
-        // Remove existing style with same ID
-        const existing = document.getElementById(id);
-        if (existing) {
-            existing.remove();
-        }
-
+        document.getElementById(id)?.remove();
         const style = document.createElement('style');
         style.id = id;
         style.textContent = css;
@@ -49,13 +35,12 @@ export function createUi(host: UiHost) {
      */
     function removeCss(id: string) {
         const existing = document.getElementById(id);
-        if (existing) {
-            existing.remove();
-            host.log(`Removed CSS: ${id}`);
-            return true;
-        }
-        return false;
+        existing?.remove();
+        return !!existing;
     }
+
+    /** The newest notice without a button. */
+    let lastToast: { element: HTMLElement; until: number; isOpen(): boolean } | null = null;
 
     /**
      * Displays a short-lived toast notification (moved from enhanced/ui.js).
@@ -64,13 +49,15 @@ export function createUi(host: UiHost) {
      * @param html The (already localized/escaped) content to display.
      * @param [duration] How long to show the toast, in ms (default: the Toast Notification Duration setting; 0 there turns toasts off).
      * @param [options] An action button (Undo): the toast stays at least 6 seconds so it can be pressed, and closes
-     *   when it is.
+     *   when it is. `failed` for something that did not work: a screen reader says it at once, any other toast when
+     *   it has finished its sentence. `unseen` for a message that Jellyfin's own box shows, which has nothing for a
+     *   screen reader: only said, also when toasts are off.
      * @returns The toast, or null when toasts are off.
      */
     function toast(html: string, duration?: number, options?: ToastOptions): HTMLElement | null {
         const configured = host.toastDuration();
         // A duration of 0 in the plugin settings turns toasts off, including ones that pass their own duration.
-        if (configured === 0) return null;
+        if (configured === 0 && !options?.unseen) return null;
         const action = options?.action;
         const ms = Math.max(duration ?? configured ?? 1500, action ? 6000 : 0);
 
@@ -80,13 +67,16 @@ export function createUi(host: UiHost) {
         const toastBorder = `1px solid ${themeVars.primaryAccent || 'rgba(255,255,255,0.1)'}`;
         const blurValue = themeVars.blur || '30px';
 
+        // Quick repeats (speed, tracks) take the place of the one before instead of lying on it. One with a button stays, and so
+        // does one that would still be there after this one.
+        const until = host.monotonicNow() + ms, covered = !action && !options?.unseen && lastToast?.isOpen() && lastToast.until <= until ? lastToast : null;
         const t = document.createElement('div');
         t.className = 'jellyfin-enhanced-toast';
         Object.assign(t.style, {
             position: 'fixed',
             bottom: '20px',
             right: '20px',
-            transform: 'translateX(100%)',
+            transform: covered ? 'translateX(0)' : 'translateX(100%)',
             background: toastBg,
             color: '#fff',
             padding: '10px 14px',
@@ -101,6 +91,9 @@ export function createUi(host: UiHost) {
             transition: 'transform 0.3s ease-out',
             maxWidth: 'clamp(280px, 80vw, 350px)'
         });
+        if (options?.failed) t.setAttribute('role', 'alert');
+        (options?.failed ? document.body : messageLine(document, options?.unseen)).appendChild(t);
+        if (options?.unseen) t.style.clipPath = 'inset(50%)';
         t.innerHTML = html; // Note: the calling function should pass the localized string
         let closed = false;
         const close = (): void => {
@@ -110,9 +103,7 @@ export function createUi(host: UiHost) {
             host.setTimeout(() => t.remove(), 300);
         };
         if (action) {
-            t.style.display = 'flex';
-            t.style.alignItems = 'center';
-            t.style.gap = '12px';
+            Object.assign(t.style, { display: 'flex', alignItems: 'center', gap: '12px' });
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'jellyfin-enhanced-toast-action';
@@ -123,12 +114,13 @@ export function createUi(host: UiHost) {
             });
             button.addEventListener('click', () => {
                 close();
-                try { action.onClick(); } catch (err) { console.warn('🪼 Jellyfin Enhanced: toast action failed', err); }
+                action.onClick();
             });
             t.appendChild(button);
         }
-        document.body.appendChild(t);
-        host.setTimeout(() => t.style.transform = 'translateX(0)', 10);
+        covered?.element.remove();
+        if (!options?.unseen) lastToast = action ? null : { element: t, until, isOpen: () => !closed && t.isConnected };
+        if (!covered) host.setTimeout(() => t.style.transform = 'translateX(0)', 10);
         host.setTimeout(close, ms);
         return t;
     }
@@ -136,10 +128,18 @@ export function createUi(host: UiHost) {
     // One capture listener per installed UI runtime; siblings do not cancel taps.
     let lastScrollTs = 0;
     let lastScrollTarget: EventTarget | null = null;
+    /** Until when the page counts as scrolling, on the clock that never jumps. */
+    let scrollingUntil = 0;
     document.addEventListener('scroll', event => {
         lastScrollTs = host.now();
         lastScrollTarget = event.target;
+        scrollingUntil = host.monotonicNow() + SCROLL_REST_MS;
     }, { capture: true, passive: true });
+
+    /** Whether anything on the page scrolled a moment ago (SCROLL_REST_MS): for work that can wait until a scroll is over. */
+    function isScrolling(): boolean {
+        return host.monotonicNow() < scrollingUntil;
+    }
     const tapHost = {
         contains: host.contains,
         scrolledRecentlyWithin: (element: HTMLElement, quietWindow: number) =>
@@ -228,17 +228,20 @@ export function createUi(host: UiHost) {
     }
 
     /**
-     * Call when a window opens. The returned function, called on close, gives focus back to the opener on
-     * the TV layout, so the remote keeps its place.
+     * Call when a window opens. The returned function, called on close, gives focus back to the opener, so
+     * the remote, the keyboard and a screen reader keep their place.
      * @param [fallback] - Where focus goes instead when the opener was disabled meanwhile.
      */
     function rememberFocus(fallback?: (opener: Element) => Element | null | undefined): () => void {
         const opener = document.activeElement;
         return () => {
-            if (!isTvLayout() || !opener || opener === document.body) return;
+            if (!opener || opener === document.body) return;
             const disabled = 'disabled' in opener && opener.disabled === true;
             const target = disabled ? fallback?.(opener) : opener;
-            if (target instanceof HTMLElement) target.focus();
+            if (!(target instanceof HTMLElement)) return;
+            if (isTvLayout()) { pressOnce(); target.focus(); }
+            // A text field would open the keyboard of a phone.
+            else if (!target.matches('input, textarea')) { pressOnce(); target.focus({ preventScroll: true }); }
         };
     }
 
@@ -264,7 +267,7 @@ export function createUi(host: UiHost) {
             .je-skeleton-cards > .card { flex: 0 0 auto; }
             .je-skeleton-card { border-radius: 8px; }
             .je-skeleton-text { height: 1.2em; width: 70%; margin: 0.4em auto 0; border-radius: 4px; }
-            .je-skeleton-grid { display: grid; gap: 1em; grid-template-columns: repeat(auto-fill, minmax(var(--je-skeleton-min, 340px), 1fr)); }
+            .je-skeleton-grid { display: grid; gap: 1em; grid-template-columns: repeat(auto-fill, minmax(min(var(--je-skeleton-min, 340px), 100%), 1fr)); }
             .je-skeleton-block { height: var(--je-skeleton-height, 7em); border-radius: 6px; }
             .je-skeleton-bar, .je-skeleton-card, .je-skeleton-text, .je-skeleton-block {
                 background: linear-gradient(90deg, rgba(255,255,255,0.06) 25%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.06) 75%);
@@ -320,10 +323,17 @@ export function createUi(host: UiHost) {
             '<div class="je-skeleton-block"></div>'.repeat(count) + '</div>';
     }
 
-    return { escapeHtml, toast, injectCss, removeCss, createSkeletonRows, skeletonGridHtml,
+    /** The same blocks for a place that takes an element. */
+    function skeletonGrid(...options: Parameters<typeof skeletonGridHtml>) {
+        const el = document.createElement('div');
+        el.innerHTML = skeletonGridHtml(...options);
+        return el;
+    }
+
+    return { escapeHtml, toast, injectCss, removeCss, createSkeletonRows, skeletonGridHtml, skeletonGrid, isScrolling,
         addTouchTapListener, addDelegatedTouchTapListener, isTvLayout, isTvBackKey, swallowTvBack, rememberFocus };
 }
 export type Ui = ReturnType<typeof createUi>;
 
-/** A toast's optional action button (e.g. Undo). */
-export interface ToastOptions { action?: { label: string; onClick: () => void } }
+/** A toast's optional action button (e.g. Undo), and whether it tells of something that failed. */
+export interface ToastOptions { action?: { label: string; onClick: () => void }; failed?: boolean; unseen?: boolean }

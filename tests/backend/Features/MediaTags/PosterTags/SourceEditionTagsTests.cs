@@ -153,7 +153,7 @@ public class SourceEditionTagsTests
         controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", user.Id.ToString())], "test"));
         JsonElement Read(string? version)
         {
-            var result = Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagData(user.Id, [movie.Id.ToString()], mediaSourceId: version));
+            var result = Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagData(user.Id, [movie.Id.ToString()], mediaSourceId: version).GetAwaiter().GetResult());
             var json = JsonSerializer.Serialize(result.Value);
             Assert.DoesNotContain("/private", json);
             return JsonDocument.Parse(json).RootElement.GetProperty("Items")[0];
@@ -428,6 +428,26 @@ public class StructuredSourceFactsTests
         }
     }
 
+    [Fact]
+    public void ARevisionTakesNoMemoryForTheValuesItHashes()
+    {
+        // A full build hashes every file of the library, some 40 values for each of its tracks: made into objects and
+        // strings one by one they were a fifth of everything the build left for the server to clean up.
+        var version = new MediaSourceInfo
+        {
+            Id = "s1", Path = "/movies/Film.mkv", Container = "mkv", Size = 50_000_000_000, Bitrate = 60_000_000, RunTimeTicks = 72_000_000_000,
+            MediaStreams = Enumerable.Range(0, 20).Select(index => new MediaBrowser.Model.Entities.MediaStream
+            {
+                Index = index, Type = MediaBrowser.Model.Entities.MediaStreamType.Audio, Codec = "truehd", Channels = 8, SampleRate = 48_000, BitRate = 640_000, Language = "eng", RealFrameRate = 23.976f,
+            }).ToArray(),
+        };
+        var revision = string.Empty;
+        for (var i = 0; i < 3; i++) revision = TagCacheService.MediaRevision(version);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Equal(revision, TagCacheService.MediaRevision(version));
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 4096);
+    }
+
     // Every input Jellyfin's ConditionProcessor can test against a device profile, mapped to the change of
     // one media fact it reads. A new ProfileConditionValue in a Jellyfin update fails the inventory check until
     // it is mapped here (and hashed by MediaRevision if it reads a new fact). The enum differs by target:
@@ -490,5 +510,49 @@ public class StructuredSourceFactsTests
             return source;
         }
         Assert.NotEqual(TagCacheService.MediaRevision(Version(false)), TagCacheService.MediaRevision(Version(true)));
+    }
+
+    /// <summary>The limit is real time: a worker the processor leaves waiting for a moment must still read an ordinary name.</summary>
+    [Fact]
+    public void ABusyProcessorDoesNotMakeANameUnreadable()
+    {
+        var patterns = typeof(MediaNamingTags).GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+            .SelectMany(field => field.GetValue(null) switch
+            {
+                System.Text.RegularExpressions.Regex one => [one],
+                (System.Text.RegularExpressions.Regex Pattern, string Label)[] rules => rules.Select(rule => rule.Pattern),
+                _ => Enumerable.Empty<System.Text.RegularExpressions.Regex>(),
+            }).ToList();
+        Assert.True(patterns.Count > 40);
+        Assert.All(patterns, pattern => Assert.True(pattern.MatchTimeout >= TimeSpan.FromSeconds(1)));
+    }
+
+    private sealed class Movie : MediaBrowser.Controller.Entities.Movies.Movie
+    {
+        public int NameReads;
+        public required int Versions { get; init; }
+        public override string Name { get { NameReads++; return "Film"; } set { } }
+        public override List<MediaSourceInfo> GetMediaSources(bool enablePathSubstitution)
+            => Enumerable.Range(0, Versions).Select(i => new MediaSourceInfo { Id = "v" + i, Path = $"/films/Film.2020.WEB-DL.v{i}.mkv", MediaStreams = [] }).ToList();
+    }
+
+    /// <summary>The item's own label is its only version's: the name is taken apart once for both.</summary>
+    [Fact]
+    public void TheOnlyVersionOfAFilmHasItsNameReadOnce()
+    {
+        using var fixture = new ApiPluginFixture();
+        fixture.Plugin.Configuration.TagCacheServerMode = true;
+        using var cache = new TagCacheService(Mock.Of<ILibraryManager>(), fixture.Core.Paths.Object, Mock.Of<MediaBrowser.Model.Globalization.ILocalizationManager>(), fixture.Core.Logger, new MatroskaLanguageCache(fixture.Core.Paths.Object, fixture.Core.Logger));
+        int Reads(int versions)
+        {
+            var film = new Movie { Id = Guid.NewGuid(), Versions = versions, Path = "/films/Film.2020.WEB-DL.v0.mkv" };
+            var entry = cache.BuildEntryOnDemand(film);
+            Assert.Equal("WEB", entry!.Source);
+            Assert.All(entry.StreamData!.Sources!, source => Assert.Equal("WEB", source.Source));
+            return film.NameReads;
+        }
+
+        // Three versions are read once each and once for the item; one version once for both.
+        Assert.Equal(3, Reads(3) - Reads(1));
     }
 }

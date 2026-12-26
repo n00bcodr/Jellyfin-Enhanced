@@ -3,11 +3,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../../helpers/harness.mjs';
 
-function setup(t, plugin = async () => stateFixture()) {
+function setup(t, plugin = async () => stateFixture(), page = {}) {
   let epoch = 0;
   const listeners = new Map();
   const calls = [];
-  const h = createHarness({ JE: {
+  const h = createHarness({ ...page, JE: {
     pluginConfig: { SpoilerBlurEnabled: true },
     core: { api: { plugin: (...args) => { calls.push(args); return plugin(...args); } } },
     session: { getEpoch: () => epoch, isCurrent: e => e === epoch, onUserChange: (key, fn) => listeners.set(key, fn) },
@@ -140,6 +140,21 @@ test('spoiler identity cookie follows login, switch and logout',t=>{
   assert.match(h.window.document.cookie,/je-spoiler-uid=first/);
   h.switchUser('second'); assert.match(h.window.document.cookie,/je-spoiler-uid=second/);
   h.switchUser(null); assert.equal(h.window.document.cookie,'');
+});
+for (const [url, secure] of [['https://jellyfin.test/web/index.html', true], ['http://jellyfin.test/web/index.html', false]]) test(`the cookie of a page opened over ${url.split(':')[0]} ${secure ? 'never travels without https' : 'is one the browser accepts there'}`, t => {
+  const h = setup(t, undefined, { url }), written = [];
+  Object.defineProperty(h.window.document, 'cookie', { configurable: true, get: () => '', set: text => written.push(text) });
+  h.window.ApiClient = { getCurrentUserId: () => 'first' };
+  h.load('enhanced/spoilerguard/identity.js'); h.switchUser('second'); h.switchUser(null);
+  assert.deepEqual([...new Set(written.map(text => text.split('=')[1].split(';')[0]))], ['first', 'second', '']);
+  assert.deepEqual([...new Set(written.map(text => /; Secure\b/.test(text)))], [secure]);
+});
+test('a cookie the server signed before the page knew about https keeps its value and gets the mark',t=>{
+  const h=setup(t,undefined,{url:'https://jellyfin.test/web/index.html'}),written=[];
+  Object.defineProperty(h.window.document,'cookie',{configurable:true,get:()=>'other=1; je-spoiler-uid=0123456789abcdef0123456789abcdef.signed; last=2',set:text=>written.push(text)});
+  h.window.ApiClient={getCurrentUserId:()=>'0123456789abcdef0123456789abcdef'};
+  h.load('enhanced/spoilerguard/identity.js');
+  assert.deepEqual([...new Set(written)],['je-spoiler-uid=0123456789abcdef0123456789abcdef.signed; path=/; SameSite=Lax; Secure']);
 });
 test('spoiler identity cookie the server signed for this user is kept, and one for another user is replaced',t=>{
   // The server answers an unsigned cookie with its signed value ("<id>.<signature>"); writing the bare id over it

@@ -37,9 +37,10 @@ public class PrivacyCachePagingTests
         // The same access revision as a whole-cache read, on every page.
         cache.GetCacheForUser(viewer, out _, out _, out var whole);
         Assert.All(revisions, r => Assert.Equal(whole, r));
-        // Another load and VisibleKeys reuse the index.
+        // Another load and an access reconcile's visible list reuse the index.
         LoadAll(cache, viewer, 3000);
-        Assert.Equal(seen, cache.VisibleKeys(viewer, cache.Version));
+        cache.GetReconcileForUser(viewer, long.MaxValue, null, false, out _, out _, out _, out _, out var visible);
+        Assert.Equal(seen, visible);
         Assert.Equal(1, cache.SortedKeyBuilds - before);
     }
 

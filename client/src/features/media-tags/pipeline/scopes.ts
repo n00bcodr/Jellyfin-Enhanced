@@ -27,12 +27,12 @@ export interface ScopeHost {
     detectRow: (() => ((el: Element) => string) | null);
 }
 /** The administrator's switch for a group's scope (true when unset). */
-export function scopeDefaultOf(group: string, scope: ScopeId, plugin: JsonRecord | undefined): boolean {
+function scopeDefaultOf(group: string, scope: ScopeId, plugin: JsonRecord | undefined): boolean {
     if (group === 'rating') return plugin?.[`RatingTagsOn${RATING_SCOPE_KEYS[scope]}`] !== false;
     return either(either(plugin?.TagGroupScopes, group), scope) !== false;
 }
 /** The personal switch for a group's scope, or null when it follows the administrator. */
-export function scopeOwnOf(group: string, scope: ScopeId, settings: JsonRecord | undefined): boolean | null {
+function scopeOwnOf(group: string, scope: ScopeId, settings: JsonRecord | undefined): boolean | null {
     const value = either(either(settings?.tagGroupScopes ?? settings?.TagGroupScopes, group), scope);
     if (typeof value === 'boolean') return value;
     if (group === 'rating' && settings?.[`ratingTagsOn${RATING_SCOPE_KEYS[scope]}`] === false) return false;
@@ -110,7 +110,7 @@ export type TagScopes = ReturnType<typeof createTagScopes>;
 const MATRIX_GROUPS = ['quality', 'genre', 'language', 'rating', 'ageRating', 'status', 'awards', 'people', 'logos', 'custom'];
 const reasons: { readonly people: Readonly<Record<string, string>> } = { people: { position: 'tag_scope_people_na', limit: 'tag_scope_people_na', scopes: 'tag_scope_people_na' } };
 const surfaces: Readonly<Record<string, Readonly<Record<string, string>>>> = { admin: {}, hub: {}, itemEditor: { scopes: 'tag_item_editor_scope_note' } };
-export const SETTINGS_MATRIX = {
+const SETTINGS_MATRIX = {
     groups: MATRIX_GROUPS,
     controls: ['enable', 'position', 'limit', 'scopes'],
     // Groups without a control, everywhere, and why.

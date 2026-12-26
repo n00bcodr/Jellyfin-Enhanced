@@ -10,12 +10,12 @@ BookmarkCurrentTime handler continues calling the public modal API.
 retain bookmark.json's document shape and extension fields. Updates, deletion,
 delete-all, episode backfill, replacement/copy and offset adjustment all serialize
 behind preceding work on the same owner. Replacement and offset adjustment save
-once and restore the affected records if persistence fails. Saves opt into the
-settings facade's `throwOnError` behavior; stale failed saves still fail, while
-notifications and UI work are gated by the owner and session epoch. Old saves
+once and restore the affected records if persistence fails. Saves send their
+operations with the loaded revision ([bookmark-documents.md](bookmark-documents.md));
+stale failed saves still fail, while notifications and UI work are gated by the owner and session epoch. Old saves
 can roll back their captured old map without touching a new account's map.
 
-`bookmarks-host.ts` specifies the consumed host surface, validates unknown item
+`host.ts` specifies the consumed host surface, validates unknown item
 and session responses, and captures identity leases. `domain.ts` contains
 timestamp parsing/formatting and presentation filtering. Invalid display records
 are excluded from the view without deleting them from saved documents; legacy
@@ -34,13 +34,10 @@ allows reinitialization.
 
 ## Persistence boundary
 
-This slice does **not** provide multi-tab CAS. bookmark.json is still saved through
-the existing unconditional whole-document user-settings route. The client queue
-coordinates this instance only; two tabs or devices can overwrite one another's
-snapshots. Revisioned bookmark persistence, cross-writer conflict handling and
-atomic server-side batches remain an outstanding backend slice. No new route,
-controller, persistence service, settings facade or host serializer was changed
-here.
+The client queue coordinates this page only. Between tabs and devices the server
+decides: a save names the revision it was made on and is refused when another writer
+was faster, and the client then reads the document again and retries once. The route,
+its operations and the conflict rules are in [bookmark-documents.md](bookmark-documents.md).
 
 ## Validation
 

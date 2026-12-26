@@ -1,39 +1,28 @@
 /**
- * @file Settings-tab wiring: feature toggles, quality-tag categories, subtitle
- * styling/position controls and subtitle presets (the poster tag group
- * editor is ui-panel-tag-editor.ts).
+ * @file Settings-tab wiring: feature toggles, subtitle styling/position
+ * controls and subtitle presets. The Media Tags section's settings controls
+ * are wired apart (media-tags-settings.ts), because that section can arrive
+ * after the panel has opened (media-tags-section.ts).
  * Strict TypeScript replacement of the module split from ui.js (same markup, ids and behaviour).
  */
 import type { JsonValue } from '../../contracts/generated';
 import { apiClient, optionalApiClient, panelHost, registry, settingsPanelContext, type FontFamilyPreset, type FontSizePreset, type PanelBridge } from './host';
 import type { PanelContext } from './context';
-import { closestTarget, controlChecked, controlValue, inputById, isDisabled, queryElements, queryInput, requireId, selectById, setDisabled } from '../shared/dom';
-import { audioLanguageOptions, decodeCultures } from './language-options';
-import { entryAt } from '../shared/settings-values';
+import { closestTarget, controlChecked, controlValue, inputById, queryElements, requireId, selectById } from '../shared/dom';
+import { entryAt, isSafeCssColor } from '../shared/settings-values';
+import { installMediaTagsSettings } from './media-tags-settings';
+import { bindSettingToggle } from './setting-toggles';
 import { activeSubtitleIsBitmap, clampPauseDelay, clampPosition, colorWithAlpha } from './subtitle-format';
 
 type Deps = Pick<PanelBridge, 'internals' | 'core' | 'currentSettings' | 'userConfig' | 'pluginConfig' | 'saveUserSettings' | 'toast' | 't'
     | 'escapeHtml' | 'setSettingInherited' | 'isSettingInherited' | 'inheritedSettingKeys'
-    | 'addRandomButton' | 'pauseScreenInstance' | 'getSubtitleTextShadow' | 'applySavedStylesWhenReady' | 'applySubtitlePosition'
+    | 'addRandomButton' | 'getSubtitleTextShadow' | 'applySavedStylesWhenReady' | 'applySubtitlePosition'
     | 'applySubtitleStyles' | 'decodeSubtitleColor' | 'subtitlePresets' | 'fontSizePresets' | 'fontFamilyPresets' | 'subtitleTextEffectPresets'>;
-type SettingsContext = Pick<PanelContext, 'createToast' | 'resetAutoCloseTimer'> & Partial<Pick<PanelContext, 'help' | 'registerSearch' | 'onClose'>>;
-type MiscContext = Pick<PanelContext, 'primaryAccentColor' | 'resetAutoCloseTimer' | 'closePanel'>;
+type SettingsContext = Pick<PanelContext, 'resetAutoCloseTimer'> & Partial<Pick<PanelContext, 'help' | 'registerSearch' | 'onClose' | 'onHide' | 'whenWanted' | 'saveLater' | 'mediaTagsPending'>>;
+type MiscContext = Pick<PanelContext, 'primaryAccentColor' | 'resetAutoCloseTimer' | 'closePanel'> & Partial<Pick<PanelContext, 'whenWanted'>>;
 type PresetType = 'style' | 'font-size' | 'font-family' | 'text-effect';
 
-/** Panel toggles of the poster tag groups the layout controller places. */
-const TAG_GROUP_TOGGLES = ['qualityTagsToggle', 'genreTagsToggle', 'languageTagsToggle', 'ratingTagsToggle', 'ageRatingTagsToggle', 'statusTagsToggle', 'awardsTagsToggle', 'logoTagsToggle', 'customTagsToggle'];
-const DETAIL_CHIP_TOGGLES: Readonly<Record<string, string>> = { showWatchProgressToggle: 'watchProgress', showFileSizesToggle: 'fileSize', showItemBitrateToggle: 'bitrate', showAudioLanguagesToggle: 'audioLanguage' }; // details-page chips, removed when switched off
-
-/** Whether any server tag-cache entry carries logos. */
-const anyEntryHasLogos = (entries: Iterable<unknown>): boolean => {
-    for (const entry of entries) {
-        const logos: unknown = entry !== null && typeof entry === 'object' ? Reflect.get(entry, 'Logos') : undefined;
-        if (Array.isArray(logos) && logos.length > 0) return true;
-    }
-    return false;
-};
-
-/** A random-source list item from /Users/{id}/Items (untrusted). */
+/** A random-source list item from /Items (untrusted). */
 interface SourceItem { id: string; name: string; type: unknown }
 const sourceItems = (response: unknown): SourceItem[] => {
     const items: unknown = response !== null && typeof response === 'object' ? Reflect.get(response, 'Items') : undefined;
@@ -45,8 +34,9 @@ const sourceItems = (response: unknown): SourceItem[] => {
     });
 };
 
-export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
+function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
     const internal = registry(JE);
+    installMediaTagsSettings(JE, internal, featureCtx);
 
     const { showReleaseNotesNotification } = internal;
 
@@ -74,134 +64,13 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
     };
 
     /**
-     * Re-measure corner stacking on every card that still has tag overlays.
-     * Called after a tag type's overlays are removed by its panel toggle, so
-     * an overlay that was stacked above them (e.g. the age rating badge over
-     * the rating chip) drops back into its corner instead of keeping a stale
-     * translateY.
-     */
-    const restackTagCorners = () => {
-        const restack = JE.core?.tagRenderer?.applyCornerStacking;
-        if (typeof restack !== 'function') return;
-        const hosts = new Set<Element>();
-        document.querySelectorAll('[data-je-corner]').forEach(el => { if (el.parentElement) hosts.add(el.parentElement); });
-        hosts.forEach(host => restack(host));
-    };
-
-    /**
-     * Remove one tag group from every card after its toggle is switched off:
-     * through the layout controller (which also drops its pill facts, dots
-     * and hover copies), plus any wrapper it does not manage.
-     * @param group - Layout group id (e.g. 'ageRating').
-     * @param containerClass - The group's wrapper class.
-     */
-    const removeTagGroup = (group: string, containerClass: string) => {
-        JE.core?.tagLayout?.removeGroupEverywhere(group);
-        document.querySelectorAll(`.${containerClass}`).forEach(el => el.remove());
-        restackTagCorners();
-    };
-    // An imported Media Tags document turns groups off the same way (ui-panel-tag-portable.ts).
-    internal.removeTagGroup = removeTagGroup;
-
-    /**
-     * The Logos group was switched on. When nobody showed it before, the
-     * server only now looks the logos up and republishes every entry in the
-     * background, so the cards on the page were drawn from entries without
-     * them: once a delta brings entries with logos, redraw the group once.
-     * Entries that already carry logos (someone else shows the group) need
-     * no wait.
-     */
-    const redrawLogosWhenServerHasThem = () => {
-        const pipeline = featureCtx.peer('tagPipeline');
-        if (!pipeline?.waitForServerCache || anyEntryHasLogos(pipeline.serverEntries?.() || [])) return;
-        pipeline.waitForServerCache(anyEntryHasLogos).then((ready) => {
-            if (ready && JE.currentSettings?.logoTagsEnabled) featureCtx.peer('reinitializeLogoTags')?.();
-        }).catch(() => {});
-    };
-
-    /** Feature toggles that bring their tag group back (initialize) or remove it from every card. */
-    const TAG_TOGGLE_ACTIONS: Readonly<Record<string, { on(): void; off(): void }>> = {
-        qualityTagsToggle: { on: () => { const peerFn = featureCtx.peer('initializeQualityTags'); if (typeof peerFn === 'function') peerFn(); }, off: () => removeTagGroup('quality', 'quality-overlay-container') },
-        genreTagsToggle: { on: () => { const peerFn = featureCtx.peer('initializeGenreTags'); if (typeof peerFn === 'function') peerFn(); }, off: () => removeTagGroup('genre', 'genre-overlay-container') },
-        languageTagsToggle: { on: () => { const peerFn = featureCtx.peer('initializeLanguageTags'); if (typeof peerFn === 'function') peerFn(); }, off: () => removeTagGroup('language', 'language-overlay-container') },
-        ratingTagsToggle: { on: () => { const peerFn = featureCtx.peer('initializeRatingTags'); if (typeof peerFn === 'function') peerFn(); }, off: () => removeTagGroup('rating', 'rating-overlay-container') },
-        ageRatingTagsToggle: { on: () => { const peerFn = featureCtx.peer('initializeAgeRatingTags'); if (typeof peerFn === 'function') peerFn(); }, off: () => removeTagGroup('ageRating', 'age-rating-overlay-container') },
-        logoTagsToggle: {
-            on: () => { const peerFn = featureCtx.peer('initializeLogoTags'); if (typeof peerFn === 'function') peerFn(); redrawLogosWhenServerHasThem(); },
-            off: () => { featureCtx.peer('tagPipeline')?.stopWaitingForServerCache?.(); removeTagGroup('logos', 'logo-overlay-container'); }
-        },
-        statusTagsToggle: { on: () => { const peerFn = featureCtx.peer('initializeStatusTags'); if (typeof peerFn === 'function') peerFn(); }, off: () => removeTagGroup('status', 'status-overlay-container') },
-        awardsTagsToggle: { on: () => featureCtx.peer('initializeAwardsTags')?.(), off: () => removeTagGroup('awards', 'awards-overlay-container') },
-        customTagsToggle: { on: () => { const peerFn = featureCtx.peer('initializeCustomTags'); if (typeof peerFn === 'function') peerFn(); }, off: () => removeTagGroup('custom', 'custom-overlay-container') },
-        peopleTagsToggle: {
-            on: () => { const peerFn = featureCtx.peer('initializePeopleTags'); if (typeof peerFn === 'function') peerFn(); },
-            off: () => {
-                document.querySelectorAll('.je-people-place-banner').forEach(el => el.remove());
-                document.querySelectorAll('.je-people-age-container').forEach(el => el.remove());
-                document.querySelectorAll('.je-deceased-poster').forEach(el => el.classList.remove('je-deceased-poster'));
-            }
-        },
-    };
-
-    /**
-     * Updates ↑/↓ button enabled state to reflect each row's position in the list
-     * @param group - The container holding the category rows
-     */
-    function refreshQualityCatArrowStates(group: HTMLElement) {
-        const rows = queryElements(group, '.je-quality-cat-row');
-        rows.forEach((row, idx) => {
-            const upBtn = row.querySelector('.je-cat-up');
-            const downBtn = row.querySelector('.je-cat-down');
-            const isFirst = idx === 0;
-            const isLast = idx === rows.length - 1;
-            if (upBtn instanceof HTMLElement) {
-                setDisabled(upBtn, isFirst);
-                upBtn.style.cursor = isFirst ? 'not-allowed' : 'pointer';
-                upBtn.style.opacity = isFirst ? '0.4' : '1';
-            }
-            if (downBtn instanceof HTMLElement) {
-                setDisabled(downBtn, isLast);
-                downBtn.style.cursor = isLast ? 'not-allowed' : 'pointer';
-                downBtn.style.opacity = isLast ? '0.4' : '1';
-            }
-        });
-    }
-
-    /** A nested sub-toggle list under a master toggle (expander, collapse when turned off). */
-    const wireNestedList = (masterId: string, wrapId: string, groupId: string, expanderId: string) => {
-        const master = inputById(masterId);
-        const wrap = document.getElementById(wrapId);
-        const group = document.getElementById(groupId);
-        const expander = document.getElementById(expanderId);
-        if (master && wrap) {
-            master.addEventListener('change', () => {
-                wrap.style.display = master.checked ? 'block' : 'none';
-                // Collapse the list when the feature is turned off so it returns
-                // collapsed the next time the user enables it.
-                if (!master.checked && group && expander) {
-                    group.style.display = 'none';
-                    expander.setAttribute('aria-expanded', 'false');
-                }
-            });
-        }
-        // The chevron rotation is driven by CSS via the aria-expanded attribute.
-        if (expander && group) {
-            expander.addEventListener('click', () => {
-                const expanded = expander.getAttribute('aria-expanded') === 'true';
-                expander.setAttribute('aria-expanded', expanded ? 'false' : 'true');
-                group.style.display = expanded ? 'none' : 'block';
-            });
-        }
-        return group;
-    };
-
-    /**
-     * Wires the feature toggles, quality-tag category controls and subtitle
-     * styling/position controls of the Settings tab.
+     * Wires the feature toggles and subtitle styling/position controls of the
+     * Settings tab. The Media Tags section's controls are wired with them
+     * unless that section's code is still loading (ctx.mediaTagsPending).
      * @param ctx Shared panel context assembled in ui-panel.ts.
      */
     internal.wireSettingsListeners = function(ctx: SettingsContext) {
-        const { createToast, resetAutoCloseTimer } = ctx;
+        const { resetAutoCloseTimer } = ctx;
 
         // Detail-page languages belong to UI Settings, including search results.
         const unregisterAudioSearch = ctx.registerSearch?.({
@@ -216,37 +85,12 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
         });
         if (unregisterAudioSearch) ctx.onClose?.(unregisterAudioSearch);
 
-        const addSettingToggleListener = (id: string, settingKey: string, featureKey: string, requiresRefresh = false) => {
-            requireId(id).addEventListener('change', (e) => {
-                const checked = controlChecked(e.target);
-                JE.currentSettings[settingKey] = checked;
-                // The layout settings depend on which tag types are on (caption
-                // space is reserved only while a group can fill it).
-                JE.core?.tagLayout?.invalidateSettings();
-                JE.saveUserSettings('settings.json', JE.currentSettings);
-                let toastMessage = createToast(featureKey, checked === true);
-
-                // Handle tag features with dynamic re-initialization
-                const tagAction = Object.prototype.hasOwnProperty.call(TAG_TOGGLE_ACTIONS, id) ? TAG_TOGGLE_ACTIONS[id] : undefined;
-                if (tagAction) {
-                    if (checked) tagAction.on();
-                    else tagAction.off();
-                    requiresRefresh = false; // No longer needs refresh
-                }
-                // Re-present every card for the new set of groups: caption space
-                // is reserved on every card when a group that can fill it comes
-                // on, and given back once none is left.
-                if (TAG_GROUP_TOGGLES.includes(id)) featureCtx.peer('reinitializeTagLayout')?.();
-
-                if (requiresRefresh) {
-                    toastMessage += ".<br> Refresh page to apply.";
-                }
-                JE.toast(toastMessage);
-                if (id === 'randomButtonToggle') JE.addRandomButton(); else if (id === 'subtitleSyncButtonEnabled') featureCtx.peer('addSubtitleSyncButton')?.(); else if (id === 'pipButtonEnabled' || id === 'jumpBackButtonEnabled') featureCtx.peer('addPlayerButtons')?.();
-                if (!checked && DETAIL_CHIP_TOGGLES[id]) document.querySelectorAll(`.mediaInfoItem-${DETAIL_CHIP_TOGGLES[id]}`).forEach(el => el.remove());
-                resetAutoCloseTimer();
-            });
-        };
+        const addSettingToggleListener = (id: string, setting: string, feature: string, apply?: (checked: boolean) => void) =>
+            bindSettingToggle(JE, ctx, { id, setting, feature, ...(apply && { apply }) });
+        /** A details-page chip's switch: switched off, the chip leaves the page. */
+        const addDetailChipToggle = (id: string, setting: string, feature: string, chip: string) => addSettingToggleListener(id, setting, feature, (checked) => {
+            if (!checked) document.querySelectorAll(`.mediaInfoItem-${chip}`).forEach(el => el.remove());
+        });
 
         /** A select that stores its value under one setting key. */
         const addSelectListener = (id: string, settingKey: string) => {
@@ -263,221 +107,24 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
         addSettingToggleListener('autoResumeToggle', 'autoResumeEnabled', 'feature_auto_resume');
         addSettingToggleListener('autoPipToggle', 'autoPipEnabled', 'feature_auto_pip');
         for (const [type, feature] of [['Intro', 'feature_auto_skip_intro'], ['Outro', 'feature_auto_skip_outro'], ['Recap', 'panel_settings_auto_skip_recap'], ['Preview', 'panel_settings_auto_skip_preview'], ['Commercial', 'panel_settings_auto_skip_commercial']] as const) addSettingToggleListener(`autoSkip${type}Toggle`, `autoSkip${type}`, feature);
-        addSettingToggleListener('randomButtonToggle', 'randomButtonEnabled', 'feature_random_button');
+        addSettingToggleListener('randomButtonToggle', 'randomButtonEnabled', 'feature_random_button', () => JE.addRandomButton());
         addSettingToggleListener('randomUnwatchedOnly', 'randomUnwatchedOnly', 'feature_unwatched_only');
         addSettingToggleListener('randomScopeCurrentContainer', 'randomScopeCurrentContainer', 'feature_random_scope_current');
-        addSettingToggleListener('showWatchProgressToggle', 'showWatchProgress', 'feature_watch_progress_display');
+        addDetailChipToggle('showWatchProgressToggle', 'showWatchProgress', 'feature_watch_progress_display', 'watchProgress');
         // Watch progress selects
         addSelectListener('watchProgressModeSelect', 'watchProgressMode');
         addSelectListener('watchProgressTimeFormatSelect', 'watchProgressTimeFormat');
-        addSettingToggleListener('showFileSizesToggle', 'showFileSizes', 'feature_file_size_display');
-        addSettingToggleListener('showItemBitrateToggle', 'showItemBitrate', 'feature_bitrate_display');
-        addSettingToggleListener('showAudioLanguagesToggle', 'showAudioLanguages', 'feature_audio_language_display');
+        addDetailChipToggle('showFileSizesToggle', 'showFileSizes', 'feature_file_size_display', 'fileSize');
+        addDetailChipToggle('showItemBitrateToggle', 'showItemBitrate', 'feature_bitrate_display', 'bitrate');
+        // Only built while the administrator offers the badge and there is a Requests tab for it.
+        if (document.getElementById('requestsStatusBadgeToggle')) {
+            addSettingToggleListener('requestsStatusBadgeToggle', 'requestsStatusBadgeEnabled', 'panel_settings_ui_request_updates', () => {
+                featureCtx.peer('requestsTabBadge')?.settingChanged?.();
+            });
+        }
+        addDetailChipToggle('showAudioLanguagesToggle', 'showAudioLanguages', 'feature_audio_language_display', 'audioLanguage');
         addSettingToggleListener('removeContinueWatchingToggle', 'removeContinueWatchingEnabled', 'feature_remove_continue_watching');
-        document.getElementById('nativePosterTagsToggle')?.addEventListener('change', (event) => {
-            if (JE.pluginConfig?.NativePosterTagsEnabled !== true) return;
-            const enabled = controlChecked(event.target);
-            // Record the explicit choice so saveUserSettings writes it (an untouched user stays unset = on).
-            JE.userConfig = JE.userConfig || { shortcuts: { Shortcuts: [] } };
-            JE.userConfig.settings = JE.userConfig.settings || {};
-            JE.userConfig.settings.useNativePosterTags = enabled;
-            JE.currentSettings.useNativePosterTags = enabled;
-            JE.saveUserSettings('settings.json', JE.currentSettings);
-            JE.toast(JE.t('toast_native_poster_tags_saved'));
-            resetAutoCloseTimer();
-        });
-        addSettingToggleListener('qualityTagsToggle', 'qualityTagsEnabled', 'feature_quality_tags', true);
-        // Show or hide the nested category section when the master quality-tags toggle changes
-        const qualitySubGroup = wireNestedList('qualityTagsToggle', 'qualityTagsSubWrap', 'qualityTagsSubToggles', 'qualityTagsSubToggleExpander');
-        // Wire the per-category sub-toggle controls via event delegation
-        if (qualitySubGroup) {
-            // Persist sub-toggle state and re-render existing cards with the new filter
-            qualitySubGroup.addEventListener('change', (e) => {
-                const target = e.target;
-                if (!(target instanceof HTMLInputElement) || target.type !== 'checkbox') return;
-                const row = target.closest('.je-quality-cat-row');
-                if (!(row instanceof HTMLElement)) return;
-                const settingKey = row.dataset.catKey;
-                if (!settingKey) return;
-                // Any change is the user's own, even back to the administrator's value.
-                JE.setSettingInherited?.(JE.currentSettings, settingKey, false);
-                JE.currentSettings[settingKey] = target.checked;
-                JE.saveUserSettings('settings.json', JE.currentSettings);
-                const reinitQuality = featureCtx.peer('reinitializeQualityTags'); if (typeof reinitQuality === 'function' && JE.currentSettings.qualityTagsEnabled) {
-                    reinitQuality();
-                }
-                resetAutoCloseTimer();
-            });
-            // Handle ↑/↓ stack reorder buttons
-            qualitySubGroup.addEventListener('click', (e) => {
-                const btn = closestTarget(e, '.je-cat-up, .je-cat-down');
-                if (!btn || isDisabled(btn)) return;
-                const row = btn.closest('.je-quality-cat-row');
-                if (!row) return;
-                const isUp = btn.classList.contains('je-cat-up');
-                const sibling = isUp ? row.previousElementSibling : row.nextElementSibling;
-                if (!sibling || !sibling.classList.contains('je-quality-cat-row')) return;
-                const parent = sibling.parentNode;
-                if (!parent) return;
-
-                // Move the row in the DOM so the user sees the change immediately
-                if (isUp) {
-                    parent.insertBefore(row, sibling);
-                } else {
-                    parent.insertBefore(sibling, row);
-                }
-
-                // Normalize order values to 1..N from visual position so any
-                // pre-existing duplicates (e.g. admin set two rows to the same
-                // value via XML) self-heal on the next user reorder. The whole
-                // order is the user's now (none of it follows the admin's).
-                queryElements(qualitySubGroup, '.je-quality-cat-row').forEach((r, idx) => {
-                    const orderKey = r.dataset.orderKey;
-                    if (!orderKey) return;
-                    JE.setSettingInherited?.(JE.currentSettings, orderKey, false);
-                    JE.currentSettings[orderKey] = idx + 1;
-                });
-                JE.saveUserSettings('settings.json', JE.currentSettings);
-
-                refreshQualityCatArrowStates(qualitySubGroup);
-                const reinitQuality = featureCtx.peer('reinitializeQualityTags'); if (typeof reinitQuality === 'function' && JE.currentSettings.qualityTagsEnabled) {
-                    reinitQuality();
-                }
-                resetAutoCloseTimer();
-            });
-        }
-
-        // Nullable display preferences retain live admin inheritance until explicitly chosen.
-        queryElements(document, '[data-quality-display-key]').forEach(select => {
-            select.addEventListener('change', () => {
-                const key = select.dataset.qualityDisplayKey ?? '';
-                const value = controlValue(select);
-                if (value === '') {
-                    if (!JE.setSettingInherited?.(JE.currentSettings, key, true)) JE.currentSettings[key] = null;
-                } else {
-                    JE.setSettingInherited?.(JE.currentSettings, key, false);
-                    JE.currentSettings[key] = key === 'qualityHideSdr' ? value === 'true' : value;
-                }
-                JE.saveUserSettings('settings.json', JE.currentSettings);
-                featureCtx.peer('reinitializeQualityTags')?.();
-                featureCtx.peer('reinitializeTagLayout')?.();
-                resetAutoCloseTimer();
-            });
-        });
-
-        // Low-quality sources are a gate within Source, separate from category ordering.
-        const lowSourceToggle = inputById('showLowQualitySourceTagToggle');
-        if (lowSourceToggle) lowSourceToggle.addEventListener('change', () => {
-            JE.setSettingInherited?.(JE.currentSettings, 'showLowQualitySourceTag', false);
-            JE.currentSettings.showLowQualitySourceTag = lowSourceToggle.checked;
-            JE.saveUserSettings('settings.json', JE.currentSettings);
-            if (JE.currentSettings.qualityTagsEnabled) featureCtx.peer('reinitializeQualityTags')?.();
-            resetAutoCloseTimer();
-        });
-
-        // Series and seasons share a quality policy; the summary supports switching without refetching.
-        // The empty option follows the administrator (saved as null); a named policy is the user's.
-        const aggregationSelect = selectById('seriesQualityAggregationSelect');
-        if (aggregationSelect) {
-            const policy = JE.currentSettings.seriesQualityAggregation;
-            aggregationSelect.value = JE.isSettingInherited?.(JE.currentSettings, 'seriesQualityAggregation')
-                ? '' : String(policy || 'representative');
-            aggregationSelect.addEventListener('change', () => {
-                const chosen = aggregationSelect.value;
-                if (!chosen) {
-                    if (!JE.setSettingInherited?.(JE.currentSettings, 'seriesQualityAggregation', true)) JE.currentSettings.seriesQualityAggregation = null;
-                } else {
-                    JE.setSettingInherited?.(JE.currentSettings, 'seriesQualityAggregation', false);
-                    JE.currentSettings.seriesQualityAggregation = chosen;
-                }
-                JE.saveUserSettings('settings.json', JE.currentSettings);
-                featureCtx.peer('reinitializeQualityTags')?.();
-                resetAutoCloseTimer();
-            });
-        }
-
-        // "Follow server settings": all nullable Quality switches, orders, display
-        // preferences and the series policy follow the administrator again (saved as null).
-        const qualityFollowServer = document.getElementById('qualityTagsFollowServer');
-        if (qualityFollowServer) qualityFollowServer.addEventListener('click', () => {
-            for (const key of JE.inheritedSettingKeys || []) {
-                if (!JE.setSettingInherited?.(JE.currentSettings, key, true)) JE.currentSettings[key] = null;
-            }
-            JE.saveUserSettings('settings.json', JE.currentSettings);
-            if (qualitySubGroup) queryElements(qualitySubGroup, '.je-quality-cat-row').forEach(row => {
-                const input = queryInput(row, 'input[type="checkbox"]');
-                const value = JE.currentSettings[row.dataset.catKey ?? ''];
-                if (input && typeof value === 'boolean') input.checked = value;
-            });
-            queryElements(document, '[data-quality-display-key]').forEach(select => { if (select instanceof HTMLSelectElement) select.value = ''; });
-            const lowSource = JE.currentSettings.showLowQualitySourceTag;
-            if (lowSourceToggle && typeof lowSource === 'boolean') lowSourceToggle.checked = lowSource;
-            if (aggregationSelect) aggregationSelect.value = '';
-            if (qualitySubGroup) {
-                const orderOf = (r: HTMLElement) => Number(JE.currentSettings[r.dataset.orderKey ?? '']) || Number(r.dataset.defaultOrder) || 0;
-                const rows = queryElements(qualitySubGroup, '.je-quality-cat-row');
-                rows.sort((a, b) => (orderOf(a) - orderOf(b)) || (Number(a.dataset.defaultOrder) - Number(b.dataset.defaultOrder)))
-                    .forEach(r => qualitySubGroup.appendChild(r));
-                refreshQualityCatArrowStates(qualitySubGroup);
-            }
-            if (JE.currentSettings.qualityTagsEnabled) featureCtx.peer('reinitializeQualityTags')?.();
-            featureCtx.peer('reinitializeTagLayout')?.();
-            JE.toast(JE.t('toast_quality_tags_follow_server'));
-            resetAutoCloseTimer();
-        });
-
-        // Preferred audio language for the sound tag (#433). The fixed choices
-        // (server default / my Jellyfin audio language / none) are in the
-        // template; the language list comes from Jellyfin's cultures endpoint,
-        // like the display-language dropdown.
-        const audioLangSelect = selectById('qualityTagsAudioLanguageSelect');
-        if (audioLangSelect) {
-            const savedLanguage = () => {
-                const value = JE.currentSettings.qualityTagsPreferredAudioLanguage;
-                return value ? String(value) : '';
-            };
-            // The fixed choices exist already; a language is selected once the list loads.
-            const initial = savedLanguage();
-            if (Array.from(audioLangSelect.options).some(o => o.value === initial)) audioLangSelect.value = initial;
-            (async () => {
-                try {
-                    const client = apiClient();
-                    const cultures = decodeCultures(await client.ajax({ type: 'GET', url: client.getUrl('/Localization/Cultures'), dataType: 'json' }));
-                    audioLanguageOptions(cultures).forEach(({ code, name }) => {
-                        const option = document.createElement('option');
-                        option.value = code;
-                        option.textContent = name;
-                        option.style.background = 'rgba(30,30,30,1)';
-                        option.style.color = '#fff';
-                        audioLangSelect.appendChild(option);
-                    });
-                } catch (err) {
-                    console.warn('🪼 Jellyfin Enhanced: Failed to load audio language options:', err);
-                }
-                // Read the setting only now: the user may have picked one of the
-                // fixed choices while the list was loading.
-                const saved = savedLanguage();
-                // A saved code the list doesn't offer (e.g. a hand-edited pt-BR) still shows as selected.
-                if (saved && !Array.from(audioLangSelect.options).some(o => o.value === saved)) {
-                    const option = document.createElement('option');
-                    option.value = saved;
-                    option.textContent = saved;
-                    audioLangSelect.appendChild(option);
-                }
-                audioLangSelect.value = saved;
-            })();
-            audioLangSelect.addEventListener('change', () => {
-                JE.currentSettings.qualityTagsPreferredAudioLanguage = audioLangSelect.value;
-                JE.saveUserSettings('settings.json', JE.currentSettings);
-                const reinitQuality = featureCtx.peer('reinitializeQualityTags'); if (typeof reinitQuality === 'function' && JE.currentSettings.qualityTagsEnabled) {
-                    reinitQuality();
-                }
-                resetAutoCloseTimer();
-            });
-        }
-
-        addSettingToggleListener('genreTagsToggle', 'genreTagsEnabled', 'feature_genre_tags', true);
-        addSettingToggleListener('pauseScreenToggle', 'pauseScreenEnabled', 'feature_custom_pause_screen', true);
+        addSettingToggleListener('pauseScreenToggle', 'pauseScreenEnabled', 'feature_custom_pause_screen', () => featureCtx.peer('initializePauseScreen')?.());
 
         const pauseScreenDelayInput = document.getElementById('pauseScreenDelayInput');
         if (pauseScreenDelayInput instanceof HTMLInputElement) {
@@ -490,88 +137,16 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
                 pauseScreenDelayInput.value = String(val);
                 JE.currentSettings.pauseScreenDelaySeconds = val;
                 JE.saveUserSettings('settings.json', JE.currentSettings);
-                // Push the new delay into the already-running pause-screen
-                // instance so it takes effect immediately, without a page reload.
-                if (JE.pauseScreenInstance) {
-                    JE.pauseScreenInstance.pauseScreenDelayMs = val * 1000;
-                }
+                // The running pause screen takes the new delay over.
+                featureCtx.peer('initializePauseScreen')?.();
             });
         }
-        addSettingToggleListener('languageTagsToggle', 'languageTagsEnabled', 'feature_language_tags', true);
-        addSettingToggleListener('ratingTagsToggle', 'ratingTagsEnabled', 'feature_rating_tags', true);
-        addSettingToggleListener('ageRatingTagsToggle', 'ageRatingTagsEnabled', 'feature_age_rating_tags', true);
-        addSettingToggleListener('statusTagsToggle', 'statusTagsEnabled', 'feature_status_tags', true);
-        if (document.getElementById('awardsTagsToggle')) addSettingToggleListener('awardsTagsToggle', 'awardsTagsEnabled', 'feature_awards_tags', true);
-        addSettingToggleListener('logoTagsToggle', 'logoTagsEnabled', 'feature_logo_tags', true);
-        addSettingToggleListener('customTagsToggle', 'customTagsEnabled', 'feature_custom_tags', true);
-        addSettingToggleListener('peopleTagsToggle', 'peopleTagsEnabled', 'feature_people_tags', true);
-        addSettingToggleListener('tagsHideOnHoverToggle', 'tagsHideOnHover', 'feature_tags_hide_on_hover', false);
-        // --- Tag layout, label density and edge spacing ---
-        // Either choice promotes a document saved before layouts existed to the
-        // normalized version (its corners, positions, arrival order, full labels
-        // and limits carry over, so only the chosen value changes), then every
-        // card is re-presented from the facts it already holds.
-        const saveTagLayoutSetting = (key: string, value: string | undefined) => {
-            JE.core?.tagLayout?.promoteLegacySettings(JE.currentSettings);
-            JE.currentSettings[key] = value;
-            JE.currentSettings.tagLayoutSettingsVersion = 1;
-            JE.saveUserSettings('settings.json', JE.currentSettings);
-            const peerFn = featureCtx.peer('reinitializeTagLayout'); if (typeof peerFn === 'function') peerFn();
-            JE.toast(JE.t('toast_tag_layout_updated'));
-            resetAutoCloseTimer();
-        };
-        // The Media Tags hub's layout tiles and density pills (radio groups).
-        document.getElementById('jeTagLayoutChoice')?.addEventListener('change', (e) => saveTagLayoutSetting('tagLayout', controlValue(e.target)));
-        document.getElementById('jeTagDensityChoice')?.addEventListener('change', (e) => saveTagLayoutSetting('tagLabelDensity', controlValue(e.target)));
-        document.getElementById('jeTagScaleChoice')?.addEventListener('change', (e) => saveTagLayoutSetting('tagScale', controlValue(e.target)));
-        document.getElementById('jeTagGapChoice')?.addEventListener('change', (e) => saveTagLayoutSetting('tagGap', controlValue(e.target)));
-        document.getElementById('jeTagEdgeChoice')?.addEventListener('change', (e) => saveTagLayoutSetting('tagEdgeSpacing', controlValue(e.target)));
-
-        // --- Tag Styles: user presets ---
-        // The empty choice stores null (follow the admin's preset); the web
-        // stylesheet is re-fetched right away, native posters pick the change
-        // up through the per-user settings digest.
-        document.getElementById('jeTagPresetChoice')?.addEventListener('change', (e) => {
-            JE.currentSettings.tagStylePreset = controlValue(e.target) || null;
-            JE.saveUserSettings('settings.json', JE.currentSettings);
-            const peerFn = featureCtx.peer('initializeTagStyles'); if (typeof peerFn === 'function') peerFn();
-            JE.toast(JE.t('toast_tag_style_preset_updated'));
-            resetAutoCloseTimer();
-        });
-
-        // Live-toggle the body class so hover fade CSS applies immediately (no refresh needed)
-        const hideOnHoverCheckbox = inputById('tagsHideOnHoverToggle');
-        if (hideOnHoverCheckbox) {
-            hideOnHoverCheckbox.addEventListener('change', () => {
-                document.body.classList.toggle('je-tags-hide-on-hover', hideOnHoverCheckbox.checked);
-            });
-        }
-
-        /** A delegated sub-toggle list whose rows carry their setting key (data-cat-key). */
-        const wireCatKeyToggles = (group: HTMLElement | null, enabledKey: string, reinitialize: () => void) => {
-            if (!group) return;
-            group.addEventListener('change', (e) => {
-                const target = e.target;
-                if (!(target instanceof HTMLInputElement) || target.type !== 'checkbox') return;
-                const row = target.closest('.je-quality-cat-row');
-                const settingKey = row instanceof HTMLElement ? row.dataset.catKey : undefined;
-                if (!settingKey) return;
-                JE.currentSettings[settingKey] = target.checked;
-                JE.saveUserSettings('settings.json', JE.currentSettings);
-                if (JE.currentSettings[enabledKey]) reinitialize();
-                resetAutoCloseTimer();
-            });
-        };
-        // Rating tag scope (item types / home rows): nested under the master
-        // toggle exactly like the quality-tag categories above.
-        wireCatKeyToggles(wireNestedList('ratingTagsToggle', 'ratingTagsSubWrap', 'ratingTagsSubToggles', 'ratingTagsSubToggleExpander'),
-            'ratingTagsEnabled', () => { const peerFn = featureCtx.peer('reinitializeRatingTags'); if (typeof peerFn === 'function') peerFn(); });
-        // Status tag badges (Trending / New / Just Added): same nested
-        // sub-toggle pattern as the rating scope above.
-        wireCatKeyToggles(wireNestedList('statusTagsToggle', 'statusTagsSubWrap', 'statusTagsSubToggles', 'statusTagsSubToggleExpander'),
-            'statusTagsEnabled', () => { const peerFn = featureCtx.peer('reinitializeStatusTags'); if (typeof peerFn === 'function') peerFn(); });
-        addSettingToggleListener('disableCustomSubtitleStyles', 'disableCustomSubtitleStyles', 'feature_disable_custom_subtitle_styles', true);
-        for (const [id, feature] of [['longPress2xEnabled', 'feature_long_press_2x_speed'], ['subtitleSyncButtonEnabled', 'feature_subtitle_sync_button'], ['pipButtonEnabled', 'feature_pip_button'], ['jumpBackButtonEnabled', 'feature_jump_back_button']] as const) addSettingToggleListener(id, id, feature);
+        addSettingToggleListener('disableCustomSubtitleStyles', 'disableCustomSubtitleStyles', 'feature_disable_custom_subtitle_styles', () => JE.applySavedStylesWhenReady());
+        addSettingToggleListener('longPress2xEnabled', 'longPress2xEnabled', 'feature_long_press_2x_speed');
+        addSettingToggleListener('subtitleSyncButtonEnabled', 'subtitleSyncButtonEnabled', 'feature_subtitle_sync_button', () => featureCtx.peer('addSubtitleSyncButton')?.());
+        const redrawPlayerButtons = () => featureCtx.peer('addPlayerButtons')?.();
+        addSettingToggleListener('pipButtonEnabled', 'pipButtonEnabled', 'feature_pip_button', redrawPlayerButtons);
+        addSettingToggleListener('jumpBackButtonEnabled', 'jumpBackButtonEnabled', 'feature_jump_back_button', redrawPlayerButtons);
 
         // --- Dynamic subtitle-styling warnings ---
         // Both warnings only matter when JE's custom subtitle styling is actually
@@ -591,22 +166,23 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
             const disableStylesCheckbox = document.getElementById('disableCustomSubtitleStyles');
             const stylesEnabled = () => !JE.currentSettings.disableCustomSubtitleStyles;
 
-            // Read once, when the panel opens -- this setting doesn't change while
+            const asked = (look: () => void) => { if (ctx.whenWanted) ctx.whenWanted('subtitles', look); else look(); };
+            // Read once in each opening of the section -- this setting doesn't change while
             // the panel is up, so there's no need to re-read localStorage on every
             // DOM mutation.
             if (positionNote) {
                 let isCustom = false;
-                try {
+                const readAppearance = () => { try {
                     const userId = optionalApiClient()?.getCurrentUserId?.();
                     const raw = userId && localStorage.getItem(`${userId}-localplayersubtitleappearance3`);
                     const appearance: unknown = raw ? JSON.parse(raw) : null;
                     isCustom = appearance !== null && typeof appearance === 'object' && Reflect.get(appearance, 'subtitleStyling') === 'Custom';
-                } catch { /* ignore, treat as not-custom */ }
+                } catch { isCustom = false; } };
 
                 const applyPositionNoteState = () => {
                     positionNote.style.display = (stylesEnabled() && !isCustom) ? 'flex' : 'none';
                 };
-                applyPositionNoteState();
+                asked(() => { readAppearance(); applyPositionNoteState(); });
                 if (disableStylesCheckbox) disableStylesCheckbox.addEventListener('change', applyPositionNoteState);
             }
 
@@ -616,24 +192,22 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
             // the video pixels by a server-side transcode when the client can't
             // render them (confirmed live: a PGS track here shows up as
             // TranscodeReasons: ["SubtitleCodecNotSupported", ...] with no DOM
-            // element at all). Checked once against the live playback session
-            // rather than polled, since it's a network call, not a cheap read.
+            // element at all). Checked once against the live playback session, as the
+            // section opens, rather than polled: it's a network call, not a cheap read.
             if (formatWarning) {
-                (async () => {
-                    let isUnsupportedFormat = false;
+                let isUnsupportedFormat = false;
+                const applyFormatWarningState = () => {
+                    formatWarning.style.display = (stylesEnabled() && isUnsupportedFormat) ? 'flex' : 'none';
+                };
+                if (disableStylesCheckbox) disableStylesCheckbox.addEventListener('change', applyFormatWarningState);
+                asked(async () => {
                     try {
-                        const client = apiClient();
-                        const userId = client.getCurrentUserId?.();
-                        const sessions = userId ? await client.getSessions({ ControllableByUserId: userId }) : [];
+                        const client = apiClient(), device = client.deviceId?.();
+                        const sessions = device ? await client.getSessions({ DeviceId: device }) : [];
                         isUnsupportedFormat = activeSubtitleIsBitmap(sessions);
-                    } catch { /* leave hidden on failure */ }
-
-                    const applyFormatWarningState = () => {
-                        formatWarning.style.display = (stylesEnabled() && isUnsupportedFormat) ? 'flex' : 'none';
-                    };
+                    } catch { isUnsupportedFormat = false; }
                     applyFormatWarningState();
-                    if (disableStylesCheckbox) disableStylesCheckbox.addEventListener('change', applyFormatWarningState);
-                })();
+                });
             }
         })();
 
@@ -653,12 +227,15 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
         const customBgColorPicker = inputById('customSubtitleBgColorPicker');
         const customBgAlpha = inputById('customSubtitleBgAlpha');
 
-        const updateCustomSubtitleColors = () => {
+        const updateCustomSubtitleColors = (moved: Element) => {
             if (!customTextColorPicker || !customTextAlpha || !customBgColorPicker || !customBgAlpha) {
                 throw new TypeError('The custom subtitle colour controls are incomplete');
             }
-            const textColor = colorWithAlpha(customTextColorPicker.value, customTextAlpha.value);
-            const bgColor = colorWithAlpha(customBgColorPicker.value, customBgAlpha.value);
+            // Only the colour that was moved: another device may have changed the other one, which this panel does not show yet.
+            const { customSubtitleTextColor: text, customSubtitleBgColor: background } = JE.currentSettings;
+            const isText = moved === customTextColorPicker || moved === customTextAlpha;
+            const textColor = !isText && isSafeCssColor(text) ? text : colorWithAlpha(customTextColorPicker.value, customTextAlpha.value);
+            const bgColor = isText && isSafeCssColor(background) ? background : colorWithAlpha(customBgColorPicker.value, customBgAlpha.value);
 
             JE.currentSettings.customSubtitleTextColor = textColor;
             JE.currentSettings.customSubtitleBgColor = bgColor;
@@ -685,15 +262,16 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
             }
             syncPreviewTextShadow(bgColor);
 
-            JE.saveUserSettings('settings.json', JE.currentSettings);
             JE.applySavedStylesWhenReady();
             resetAutoCloseTimer();
         };
 
-        if (customTextColorPicker) customTextColorPicker.addEventListener('input', updateCustomSubtitleColors);
-        if (customTextAlpha) customTextAlpha.addEventListener('input', updateCustomSubtitleColors);
-        if (customBgColorPicker) customBgColorPicker.addEventListener('input', updateCustomSubtitleColors);
-        if (customBgAlpha) customBgAlpha.addEventListener('input', updateCustomSubtitleColors);
+        // Every step of a drag shows at once; it is saved when the control is let go of. A panel that closes with the
+        // colours still open saves them too.
+        for (const control of [customTextColorPicker, customTextAlpha, customBgColorPicker, customBgAlpha]) {
+            control?.addEventListener('input', () => { updateCustomSubtitleColors(control); ctx.saveLater?.(); });
+            control?.addEventListener('change', () => { updateCustomSubtitleColors(control); JE.saveUserSettings('settings.json', JE.currentSettings); });
+        }
 
         // --- Subtitle position drag grid ---
         const posGrid = document.getElementById('subtitlePositionGrid');
@@ -767,6 +345,7 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
             document.addEventListener('mouseup', endDrag);
             document.addEventListener('touchmove', onTouchMove, { passive: true });
             document.addEventListener('touchend', endDrag);
+            ctx.onHide?.(endDrag);
             ctx.onClose?.(() => {
                 document.removeEventListener('mousemove', onMouseMove);
                 document.removeEventListener('mouseup', endDrag);
@@ -787,6 +366,7 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
                 resetAutoCloseTimer();
             });
         }
+        if (!ctx.mediaTagsPending) internal.wireMediaTagsSettings?.(ctx);
     };
 
     /**
@@ -820,37 +400,45 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
         // Random source picker: lists the user's playlists and collections; '' = whole library.
         const sourceSelect = selectById('randomSourceSelect');
         if (sourceSelect) {
-            const savedId = String(JE.currentSettings.randomSourceId || '');
-            const client = apiClient();
-            const userId = client.getCurrentUserId() ?? '';
-            client.ajax({ type: 'GET', url: client.getUrl(`/Users/${userId}/Items?IncludeItemTypes=Playlist,BoxSet&Recursive=true&SortBy=SortName`), dataType: 'json' })
-                .then(async response => {
-                    if (!sourceSelect.isConnected) return; // panel closed before the list arrived
-                    const groups = { Playlist: 'panel_settings_random_button_source_playlists', BoxSet: 'panel_settings_random_button_source_collections' };
-                    const all = sourceItems(response);
-                    for (const [type, labelKey] of Object.entries(groups)) {
-                        const items = all.filter(item => item.type === type);
-                        if (items.length === 0) continue;
-                        const group = document.createElement('optgroup');
-                        group.label = JE.t(labelKey);
-                        items.forEach(item => group.appendChild(new Option(item.name, item.id, false, item.id === savedId)));
-                        sourceSelect.appendChild(group);
-                    }
-                    // A saved source missing from the list is either gone (show why picks fall back) or
-                    // still readable but filtered out of lists, e.g. hidden with Hidden Content, in which
-                    // case the button still draws from it, so show its real name.
-                    if (savedId && sourceSelect.value !== savedId) {
-                        const saved: unknown = await apiClient().getItem(userId, savedId).catch(() => null);
-                        if (!sourceSelect.isConnected || JE.currentSettings.randomSourceId !== savedId) return;
-                        const type: unknown = saved !== null && typeof saved === 'object' ? Reflect.get(saved, 'Type') : undefined;
-                        const name: unknown = saved !== null && typeof saved === 'object' ? Reflect.get(saved, 'Name') : undefined;
-                        const label = (type === 'Playlist' || type === 'BoxSet') && typeof name === 'string'
-                            ? name
-                            : JE.t('panel_settings_random_button_source_missing');
-                        sourceSelect.appendChild(new Option(label, savedId, false, true));
-                    }
-                })
-                .catch(err => console.warn('🪼 Jellyfin Enhanced: Could not list playlists for the random source picker', err));
+            const listSources = () => {
+                const savedId = String(JE.currentSettings.randomSourceId || '');
+                const client = apiClient();
+                const userId = client.getCurrentUserId() ?? '';
+                // Never "the whole library" for a source whose name is still on its way.
+                if (savedId && sourceSelect.value !== savedId) sourceSelect.appendChild(new Option('…', savedId, false, true));
+                client.ajax({ type: 'GET', url: client.getUrl('/Items', { userId, IncludeItemTypes: 'Playlist,BoxSet', Recursive: true, SortBy: 'SortName' }), dataType: 'json' })
+                    .then(async response => {
+                        if (!sourceSelect.isConnected) return; // panel closed before the list arrived
+                        const chosen = sourceSelect.value;
+                        for (const listed of Array.from(sourceSelect.children).slice(1)) listed.remove();
+                        const groups = { Playlist: 'panel_settings_random_button_source_playlists', BoxSet: 'panel_settings_random_button_source_collections' };
+                        const all = sourceItems(response);
+                        for (const [type, labelKey] of Object.entries(groups)) {
+                            const items = all.filter(item => item.type === type);
+                            if (items.length === 0) continue;
+                            const group = document.createElement('optgroup');
+                            group.label = JE.t(labelKey);
+                            items.forEach(item => group.appendChild(new Option(item.name, item.id, false, item.id === chosen)));
+                            sourceSelect.appendChild(group);
+                        }
+                        // A saved source missing from the list is either gone (show why picks fall back) or
+                        // still readable but filtered out of lists, e.g. hidden with Hidden Content, in which
+                        // case the button still draws from it, so show its real name.
+                        if (savedId && chosen === savedId && sourceSelect.value !== savedId) {
+                            const saved: unknown = await apiClient().getItem(userId, savedId).catch(() => null);
+                            if (!sourceSelect.isConnected || JE.currentSettings.randomSourceId !== savedId) return;
+                            const type: unknown = saved !== null && typeof saved === 'object' ? Reflect.get(saved, 'Type') : undefined;
+                            const name: unknown = saved !== null && typeof saved === 'object' ? Reflect.get(saved, 'Name') : undefined;
+                            const label = (type === 'Playlist' || type === 'BoxSet') && typeof name === 'string'
+                                ? name
+                                : JE.t('panel_settings_random_button_source_missing');
+                            sourceSelect.appendChild(new Option(label, savedId, false, true));
+                        }
+                    })
+                    .catch(err => console.warn('🪼 Jellyfin Enhanced: Could not list playlists for the random source picker', err));
+            };
+            if (ctx.whenWanted) ctx.whenWanted('random-button', listSources);
+            else listSources();
             sourceSelect.addEventListener('change', () => {
                 JE.currentSettings.randomSourceId = sourceSelect.value;
                 JE.saveUserSettings('settings.json', JE.currentSettings);

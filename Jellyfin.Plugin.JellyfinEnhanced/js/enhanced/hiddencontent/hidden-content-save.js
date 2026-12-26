@@ -1,6 +1,9 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/tab-container.ts
+  var KEEP_MS = 30 * 6e4;
+
   // client/src/host/context.ts
   function sharedModule(id) {
     const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
@@ -14,7 +17,7 @@
   // client/src/features/hidden-content/host.ts
   var browser = window;
   if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
-  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard, Emby: browser.Emby };
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
   function getApi() {
     const api = browser.ApiClient;
     if (!api) throw new Error("Hidden Content API unavailable");
@@ -71,11 +74,23 @@
     const epoch = JE.session?.getEpoch(), userId = api.getCurrentUserId(), root = api.getUrl("/"), token = api.accessToken?.(), route = location.hash;
     return { api, destination: JSON.stringify([root, userId]), current: () => {
       try {
-        return browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || location.hash === route && state.view === version);
+        return !!browser.document && browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || state.view === version && browser.location.hash === route);
       } catch {
         return false;
       }
     } };
+  }
+  var REQUEST_TIMEOUT_MS = 3e4;
+  async function withTimeout(request) {
+    let timer;
+    const timedOut = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("hidden-content request timed out")), REQUEST_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([request, timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
   function enqueueWrite(JE, operation) {
     const token = lease(JE), queues = runtime(JE).queues;
@@ -96,29 +111,48 @@
     return runtime(JE).queues.get(token.destination) ?? Promise.resolve();
   }
 
+  // client/src/features/shared/saved-answer.ts
+  var isWhole = (answer) => !!answer && typeof answer === "object" && "headers" in answer && "json" in answer && typeof answer.json === "function";
+  async function readSaved(answer) {
+    return isWhole(answer) ? { body: await answer.json(), stamp: answer.headers.get("X-JE-Live") } : { body: answer, stamp: null };
+  }
+
   // client/generated-shared/stub/client/src/features/hidden-content/model.ts
   var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
   var export1 = /* @__PURE__ */ sharedExport(shared, "decodeDocument");
   var export6 = /* @__PURE__ */ sharedExport(shared, "decodeUsers");
-  var export11 = /* @__PURE__ */ sharedExport(shared, "record");
-  var export16 = /* @__PURE__ */ sharedExport(shared, "withPlainNames");
+  var export15 = /* @__PURE__ */ sharedExport(shared, "onlyHidesMore");
+  var export16 = /* @__PURE__ */ sharedExport(shared, "record");
+  var export17 = /* @__PURE__ */ sharedExport(shared, "sameValue");
+  var export23 = /* @__PURE__ */ sharedExport(shared, "withPlainNames");
 
   // client/src/features/hidden-content/hidden-content-save.ts
   (function(JE) {
     if (!installOnce(JE, "hidden-content-save")) return;
     "use strict";
     const internal = registry(JE, "hiddenContent");
-    const { getHiddenData, assertWritable, rebaseOnto } = internal;
+    const { getHiddenData, assertWritable, rebaseOnto, storedList, storedText } = internal;
     function decodeAdded(value) {
-      const added = export11(value).added;
+      const added = export16(value).added;
       if (typeof added !== "number" || !Number.isInteger(added) || added < 0) throw new Error("Invalid hidden-content mutation response");
       return added;
     }
     let saveTimeout = null;
     const SAVE_DEBOUNCE_MS = 500;
+    let burst = null;
+    let startsNow = false;
     let saveGeneration = 0;
     function debouncedSave() {
-      if (saveTimeout) clearTimeout(saveTimeout);
+      const first = !burst;
+      if (burst) clearTimeout(burst);
+      burst = setTimeout(() => {
+        burst = null;
+      }, SAVE_DEBOUNCE_MS);
+      if (saveTimeout) {
+        if (startsNow) return;
+        clearTimeout(saveTimeout);
+      }
+      startsNow = first;
       const identity = lease(JE);
       const scheduledGeneration = saveGeneration;
       saveTimeout = setTimeout(async () => {
@@ -129,18 +163,18 @@
           reconcileAfterSave(sent, scheduledGeneration, identity);
         } catch (e) {
           console.warn("🪼 Jellyfin Enhanced: debouncedSave failed; scheduling background retry", e);
-          if (scheduledGeneration === saveGeneration && identity.current() && pendingRetryHandle == null) scheduleFlushRetry(0, scheduledGeneration);
+          if (scheduledGeneration === saveGeneration && identity.current() && pendingRetryHandle == null) scheduleFlushRetry(0, scheduledGeneration, e);
         }
-      }, SAVE_DEBOUNCE_MS);
+      }, first ? 0 : SAVE_DEBOUNCE_MS);
     }
     async function fetchHiddenContentUsers() {
       const token = lease(JE), api = token.api;
       try {
-        const res = await api.ajax({
+        const res = await withTimeout(api.ajax({
           type: "GET",
           url: api.getUrl("/JellyfinEnhanced/admin/hidden-content-users"),
           dataType: "json"
-        });
+        }));
         return token.current() ? export6(res) : null;
       } catch (e) {
         if (e instanceof Object && "status" in e && e.status === 403) console.warn("🪼 Jellyfin Enhanced: Hidden Content admin user-list denied (not an admin).");
@@ -151,13 +185,13 @@
       const token = lease(JE), api = token.api;
       if (!targetUserId) return [];
       try {
-        const res = await api.ajax({
+        const res = await withTimeout(api.ajax({
           type: "GET",
           url: api.getUrl(`/JellyfinEnhanced/admin/hidden-content/${targetUserId}`),
           dataType: "json"
-        });
+        }));
         if (!token.current()) return null;
-        const hc = export16(export1(export11(res).hiddenContent));
+        const hc = export23(export1(export16(res).hiddenContent));
         const items = hc.items;
         return Object.entries(items).map(([key, item]) => ({ ...item, _key: key }));
       } catch (e) {
@@ -169,12 +203,12 @@
       if (!targetUserId || !Array.isArray(keys) || keys.length === 0) return false;
       const api = lease(JE).api;
       try {
-        await api.ajax({
+        await withTimeout(api.ajax({
           type: "POST",
           url: api.getUrl(`/JellyfinEnhanced/admin/hidden-content/${targetUserId}/unhide`),
           data: JSON.stringify(keys),
           contentType: "application/json"
-        });
+        }));
         return true;
       } catch (e) {
         if (e instanceof Object && "status" in e && e.status === 403) console.warn("🪼 Jellyfin Enhanced: Hidden Content admin unhide denied (not an admin).");
@@ -185,56 +219,46 @@
       if (!targetUserId || !Array.isArray(items) || items.length === 0) return false;
       const api = lease(JE).api;
       try {
-        const res = await api.ajax({
+        const res = await withTimeout(api.ajax({
           type: "POST",
           url: api.getUrl(`/JellyfinEnhanced/admin/hidden-content/${targetUserId}/hide`),
           data: JSON.stringify(items),
           contentType: "application/json"
-        });
+        }));
         return decodeAdded(res);
       } catch (e) {
         if (e instanceof Object && "status" in e && e.status === 403) console.warn("🪼 Jellyfin Enhanced: Hidden Content admin hide denied (not an admin / disabled).");
         return false;
       }
     }
-    const SAVE_REQUEST_TIMEOUT_MS = 3e4;
-    async function withTimeout(request) {
-      let timer;
-      const timedOut = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("hidden-content request timed out")), SAVE_REQUEST_TIMEOUT_MS);
-      });
-      try {
-        return await Promise.race([request, timedOut]);
-      } finally {
-        clearTimeout(timer);
-      }
-    }
     function directSaveHiddenContent() {
-      return enqueueWrite(JE, async (api) => {
+      const save = enqueueWrite(JE, async (api) => {
         assertWritable();
-        const userId = api.getCurrentUserId();
+        const token = lease(JE), userId = api.getCurrentUserId();
         if (!userId) throw new Error("no current user");
-        const stored = export1(await withTimeout(api.ajax({
+        const held = storedText(), current = held !== null && !!JE.live && await withTimeout(JE.live.unchanged("hiddenContent"));
+        const stored = current && storedText() === held ? held : export1(await withTimeout(api.ajax({
           type: "GET",
           url: api.getUrl(`/JellyfinEnhanced/user-settings/${userId}/hidden-content.json?_=${Date.now()}`),
           dataType: "json"
         })));
-        const { merged, saved } = rebaseOnto(stored);
-        const snapshot = JSON.stringify(merged);
-        if (snapshot !== JSON.stringify(stored)) {
-          await withTimeout(api.ajax({
-            type: "POST",
-            url: api.getUrl(`/JellyfinEnhanced/user-settings/${userId}/hidden-content.json`),
-            data: snapshot,
-            contentType: "application/json"
-          }));
-        }
-        return JSON.stringify(saved());
+        const { merged, saved } = rebaseOnto(stored), before = storedList();
+        if (export17(merged, stored)) return saved();
+        const answer = await withTimeout(api.ajax({
+          type: "POST",
+          url: api.getUrl(`/JellyfinEnhanced/user-settings/${userId}/hidden-content.json`),
+          data: JSON.stringify(merged),
+          contentType: "application/json"
+        }));
+        const { stamp } = await withTimeout(readSaved(answer)), written = saved();
+        if (token.current()) JE.live?.saved({ document: "hiddenContent", written, stamp, onlyHides: export15(before, written) });
+        return written;
       });
+      return JE.live?.wrote(save) ?? save;
     }
-    function reconcileAfterSave(snapshotSent, generation, identity) {
+    function reconcileAfterSave(sent, generation, identity) {
       if (generation !== saveGeneration || !identity.current()) return;
-      if (snapshotSent === JSON.stringify(getHiddenData())) {
+      if (export17(sent, getHiddenData())) {
         cancelPendingRetry();
       } else {
         debouncedSave();
@@ -248,13 +272,14 @@
       if (pendingRetryHandle != null) clearTimeout(pendingRetryHandle);
       pendingRetryHandle = null;
     }
-    function scheduleFlushRetry(attempt, generation) {
+    function scheduleFlushRetry(attempt, generation, error) {
       if (generation !== saveGeneration) return;
-      if (attempt >= FLUSH_RETRY_DELAYS_MS.length) {
-        console.error("🪼 Jellyfin Enhanced: hidden-content save retries exhausted; local change may be lost on reload");
+      const tooLarge = Object(error).status === 413;
+      if (attempt >= FLUSH_RETRY_DELAYS_MS.length || tooLarge) {
+        console.error("🪼 Jellyfin Enhanced: hidden-content save not possible; local change may be lost on reload");
         try {
           if (typeof JE?.toast === "function") {
-            JE.toast(JE.t("hidden_content_save_failed_persistent"), 5e3);
+            JE.toast(JE.t(tooLarge ? "save_too_large" : "hidden_content_not_saved_yet"), 5e3, { failed: true });
           }
         } catch (_) {
         }
@@ -275,7 +300,7 @@
           reconcileAfterSave(sent, generation, identity);
         } catch (err) {
           console.warn(`🪼 Jellyfin Enhanced: hidden-content save retry ${attempt + 1} failed`, err);
-          if (identity.current()) scheduleFlushRetry(attempt + 1, generation);
+          if (identity.current()) scheduleFlushRetry(attempt + 1, generation, err);
           else pendingRetryHandle = null;
         }
       }, FLUSH_RETRY_DELAYS_MS[attempt]);
@@ -293,7 +318,7 @@
         reconcileAfterSave(sent, generation, identity);
       } catch (e) {
         console.warn("🪼 Jellyfin Enhanced: flushPendingSave failed; scheduling background retry", e);
-        if (identity.current() && pendingRetryHandle == null) scheduleFlushRetry(0, generation);
+        if (identity.current() && pendingRetryHandle == null) scheduleFlushRetry(0, generation, e);
         throw e;
       }
     }
@@ -308,6 +333,10 @@
       if (saveTimeout) {
         clearTimeout(saveTimeout);
         saveTimeout = null;
+      }
+      if (burst) {
+        clearTimeout(burst);
+        burst = null;
       }
       cancelPendingRetry();
       pendingRetryHandle = null;

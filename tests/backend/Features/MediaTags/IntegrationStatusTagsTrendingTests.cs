@@ -11,7 +11,7 @@ public class IntegrationStatusTagsTrendingTests
 {
     private const string SeerrPage = "{\"results\":[{\"id\":7,\"mediaType\":\"movie\"},{\"id\":8,\"mediaType\":\"tv\"}]}";
 
-    private static async Task<TrendingSnapshot> Fetch(Func<HttpRequestMessage, HttpResponseMessage> tmdb, bool withSeerr)
+    private static async Task<TrendingSnapshot> Fetch(Func<HttpRequestMessage, HttpResponseMessage> tmdb, bool withSeerr, string addresses = "http://seerr.test")
     {
         using var env = new IntegrationEnvironment();
         using var transport = new IntegrationTransport((request, _) => Task.FromResult(
@@ -21,7 +21,7 @@ public class IntegrationStatusTagsTrendingTests
         {
             TMDB_API_KEY = "key",
             JellyseerrEnabled = withSeerr,
-            JellyseerrUrls = withSeerr ? "http://seerr.test" : string.Empty,
+            JellyseerrUrls = withSeerr ? addresses : string.Empty,
             JellyseerrApiKey = withSeerr ? "seerr-key" : string.Empty,
         };
         StatusTagsTrendingService.Invalidate();
@@ -116,6 +116,15 @@ public class IntegrationStatusTagsTrendingTests
         Assert.Equal("seerr-week", snapshot.Source);
         Assert.Equal(1, snapshot.Movies["7"]);
         Assert.Equal(2, snapshot.Series["8"]);
+    }
+
+    // A proxy in front of the first address asks for a new sign-in, and calls it a success.
+    [Fact]
+    public async Task SeerrsSecondAddressIsAskedWhenAProxyAnswersForTheFirst()
+    {
+        var snapshot = await Fetch(request => IntegrationTransport.Response(request.RequestUri!.Host == "proxy.test" ? "{\"message\":\"Login required\"}" : "{\"results\":[]}"),
+            withSeerr: true, addresses: "http://proxy.test\nhttp://seerr.test");
+        Assert.Equal(("seerr-week", 1), (snapshot.Source, snapshot.Movies.GetValueOrDefault("7")));
     }
 
     [Fact]

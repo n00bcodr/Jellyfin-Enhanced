@@ -12,6 +12,7 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Querying;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using static Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental.SeerrParentalFilter;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 {
@@ -20,14 +21,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly Logger _logger;
         private readonly IUserManager _userManager;
-        private readonly ILibraryManager _libraryManager;
         private readonly Shared.Parental.SeerrParentalFilter _parentalFilter;
+
+        private static readonly TimeSpan TmdbTimeout = TimeSpan.FromSeconds(15);
 
         // Track which movies have already been requested to avoid duplicates (with timestamps for expiry)
         private readonly Dictionary<string, Dictionary<string, DateTime>> _requestedMovies = new();
         private readonly object _movieCacheLock = new();
-        private readonly Dictionary<string, (string JellyseerrUserId, DateTime CachedAt)> _jellyseerrUserIdCache = new();
-        private readonly object _userIdCacheLock = new();
+        private readonly AutoRequestSender _sender;
 
         // 4K flag per Radarr server id from Seerr's /service/radarr, cached briefly so custom-mode
         // requests don't re-read the server list every time. Keyed by the configured Seerr URLs and a
@@ -40,63 +41,53 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             IHttpClientFactory httpClientFactory,
             Logger logger,
             IUserManager userManager,
-            ILibraryManager libraryManager,
             Shared.Parental.SeerrParentalFilter parentalFilter)
         {
             _httpClientFactory = httpClientFactory;
             _logger = logger;
             _userManager = userManager;
-            _libraryManager = libraryManager;
             _parentalFilter = parentalFilter;
+            _sender = new AutoRequestSender(httpClientFactory, logger, "[Auto-Movie-Request]");
         }
 
-        private static string[] GetConfiguredUrls(string? urls)
-        {
-            return (urls ?? string.Empty)
-                .Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(url => url.Trim().TrimEnd('/'))
-                .Where(url => !string.IsNullOrWhiteSpace(url))
-                .ToArray();
-        }
-
-        private static string NormalizeUserId(string userId)
-        {
-            return userId.Replace("-", string.Empty).ToLowerInvariant();
-        }
-
-        private static TimeSpan GetJellyseerrUserIdCacheTtl()
-        {
-            var minutes = JellyfinEnhanced.Instance?.Configuration?.JellyseerrUserIdCacheTtlMinutes ?? 30;
-            return TimeSpan.FromMinutes(Math.Max(1, minutes));
-        }
-
-        // Checks a movie to determine if the next movie in collection should be requested.
-        // Event-driven entry point called when a user starts watching a movie.
-        public async Task CheckMovieForCollectionRequestAsync(BaseItem movieItem, Guid userId)
+        /// <summary>
+        /// Checks a movie to determine if the next movie in collection should be requested.
+        /// Event-driven entry point called when a user starts watching a movie.
+        /// </summary>
+        /// <param name="movieItem">The movie being watched.</param>
+        /// <param name="userId">Who watches it.</param>
+        /// <returns>False when TMDB or Seerr gave no answer to which movie is next, or to its age rating for a watcher with a limit: nothing was asked for, and it may be tried again.</returns>
+        public async Task<bool> CheckMovieForCollectionRequestAsync(BaseItem movieItem, Guid userId)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || !config.AutoMovieRequestEnabled || !config.JellyseerrEnabled)
             {
-                return;
+                return true;
             }
 
             if (string.IsNullOrEmpty(config.TMDB_API_KEY))
             {
                 _logger.Warning("[Auto-Movie-Request] TMDB API key is not configured. Auto movie requests require TMDB API access.");
-                return;
+                return true;
             }
 
             var user = _userManager.GetUserById(userId);
             if (user == null)
             {
-                return;
+                return true;
+            }
+
+            if (Shared.Seerr.SeerrUserLookup.IsJellyseerrImportBlocked(user.Id.ToString("N"), config))
+            {
+                _logger.Debug($"[Auto-Movie-Request] {user.Username} is a blocked user; nothing is looked up or requested");
+                return true;
             }
 
             // Ensure this is a movie
             var movie = movieItem as Movie;
             if (movie == null)
             {
-                return;
+                return true;
             }
 
             // Get TMDB ID
@@ -104,32 +95,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             if (string.IsNullOrEmpty(tmdbId))
             {
                 _logger.Debug($"[Auto-Movie-Request] '{movie.Name}' has no TMDB ID");
-                return;
+                return true;
             }
 
             // Get collection info from TMDB
-            var collectionInfo = await GetTmdbCollectionIdAsync(tmdbId);
+            var (collectionInfo, tmdbAnswered) = await GetTmdbCollectionIdAsync(tmdbId);
             if (collectionInfo == null)
             {
                 // _logger.Debug($"[Auto-Movie-Request] '{movie.Name}' is not part of a TMDB collection");
-                return;
+                return tmdbAnswered;
             }
 
             _logger.Info($"[Auto-Movie-Request] '{movie.Name}' is part of {collectionInfo.Name} (TMDB collection {collectionInfo.Id})");
 
             // Get collection details from Jellyseerr
-            var nextMovieInfo = await GetNextMovieInCollectionAsync(collectionInfo.Id, tmdbId);
+            var (nextMovieInfo, seerrAnswered) = await GetNextMovieInCollectionAsync(collectionInfo.Id, tmdbId);
             if (nextMovieInfo == null)
             {
                 // _logger.Debug($"[Auto-Movie-Request] No next movie found or next movie is already available/requested");
-                return;
+                return seerrAnswered;
             }
 
             // The watcher's parental limit refuses this request as it refuses their manual one (fails closed).
-            if (await _parentalFilter.IsBlockedAsync("movie", nextMovieInfo.TmdbId, user.Id.ToString("N")).ConfigureAwait(false))
+            if (_parentalFilter.TryGetRestrictedPolicy(user.Id.ToString("N"), out var limit))
             {
-                _logger.Info($"[Auto-Movie-Request] Not requesting '{nextMovieInfo.Title}' (TMDB {nextMovieInfo.TmdbId}) for {user.Username}: outside their parental limit");
-                return;
+                var check = await _parentalFilter.CheckTitleAsync("movie", nextMovieInfo.TmdbId, limit, default).ConfigureAwait(false);
+                if (check != TitleCheck.Permitted)
+                {
+                    var why = check == TitleCheck.Blocked ? "outside their parental limit" : "whether it is within their parental limit could not be read";
+                    _logger.Info($"[Auto-Movie-Request] Not requesting '{nextMovieInfo.Title}' (TMDB {nextMovieInfo.TmdbId}) for {user.Username}: {why}");
+                    return check == TitleCheck.Blocked;
+                }
             }
 
             // Check if we've already requested this movie (in-memory cache with 1-hour expiry)
@@ -156,7 +152,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 if (_requestedMovies[user.Id.ToString()].ContainsKey(requestKey))
                 {
                     _logger.Debug($"[Auto-Movie-Request] Already requested '{nextMovieInfo.Title}' (cached)");
-                    return;
+                    return true;
                 }
 
                 // Reserve the slot so concurrent callers see it immediately
@@ -164,7 +160,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             }
 
             // Resolve quality profile settings based on configuration mode
-            var qualitySettings = await ResolveQualityProfileAsync(tmdbId);
+            var (qualitySettings, qualityAnswered) = await ResolveQualityProfileAsync(tmdbId);
+            if (!qualityAnswered)
+            {
+                // Made now, the request would ask for the usual quality instead of the one that was chosen.
+                lock (_movieCacheLock)
+                {
+                    if (_requestedMovies.ContainsKey(user.Id.ToString()))
+                    {
+                        _requestedMovies[user.Id.ToString()].Remove(requestKey);
+                    }
+                }
+                _logger.Info($"[Auto-Movie-Request] Not requesting '{nextMovieInfo.Title}' (TMDB {nextMovieInfo.TmdbId}) yet: the quality to request it in could not be read from Seerr");
+                return false;
+            }
 
             // A 4K request is tracked in Seerr's status4k, not status, so the collection check above
             // can't see it. Treat a pending, processing or available 4K copy as already requested.
@@ -178,19 +187,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     }
                 }
                 _logger.Debug($"[Auto-Movie-Request] Next movie already available or requested in 4K (status4k: {nextMovieInfo.Status4k})");
-                return;
+                return true;
             }
 
             // Request the movie
-            var success = await RequestMovie(nextMovieInfo.TmdbId.ToString(), user.Id.ToString(), qualitySettings);
+            var result = await RequestMovie(nextMovieInfo.TmdbId, user.Id.ToString(), qualitySettings);
 
-            if (success)
+            if (result is AutoRequestResult.Requested or AutoRequestResult.NothingToRequest)
             {
                 _logger.Info($"[Auto-Movie-Request] ✓ Requested '{nextMovieInfo.Title}' (TMDB {nextMovieInfo.TmdbId}) for {user.Username}");
             }
             else
             {
-                // Remove sentinel so a future attempt can retry
+                // Remove sentinel so a future attempt can retry: it reads the title's status in Seerr first
                 lock (_movieCacheLock)
                 {
                     if (_requestedMovies.ContainsKey(user.Id.ToString()))
@@ -198,16 +207,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                         _requestedMovies[user.Id.ToString()].Remove(requestKey);
                     }
                 }
-                _logger.Warning($"[Auto-Movie-Request] ✗ Failed to request '{nextMovieInfo.Title}' (TMDB {nextMovieInfo.TmdbId}) for {user.Username}");
+                _logger.Warning(result == AutoRequestResult.Unknown
+                    ? $"[Auto-Movie-Request] Seerr gave no clear answer to the request for '{nextMovieInfo.Title}' (TMDB {nextMovieInfo.TmdbId}) for {user.Username}; it may have been made"
+                    : $"[Auto-Movie-Request] ✗ Failed to request '{nextMovieInfo.Title}' (TMDB {nextMovieInfo.TmdbId}) for {user.Username}");
             }
+
+            return true;
         }
 
-        // Jellyseerr movie status
-        private class MovieStatus
-        {
-            public bool IsAvailable { get; set; }
-            public bool IsRequested { get; set; }
-        }
+        // Whether an error status is an answer to the question. A server that is overloaded or broken has not answered.
+        private static bool IsAnswer(int status) => status is >= 400 and < 500 and not 408 and not 429;
+
+        private static bool IsNotDeclined(JsonElement request)
+            => !(request.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.Number
+                && status.GetInt32() == RequestRemovalPlanner.RequestDeclined);
+
+        // Whether it is Seerr that refused. A sign-in in front of it, or another page at its address, has not answered for it.
+        private static bool IsAnswer(Shared.Seerr.SeerrError error) => error.Code == Shared.Seerr.SeerrErrorCode.UpstreamError && IsAnswer(error.HttpStatus);
 
         // Collection info from TMDB
         private class CollectionInfo
@@ -233,25 +249,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             public bool Is4k { get; set; }
         }
 
-        // Gets TMDB collection ID and name for a movie
-        private async Task<CollectionInfo?> GetTmdbCollectionIdAsync(string tmdbId)
+        // Gets TMDB collection ID and name for a movie, and whether TMDB answered (a movie in no collection has none)
+        private async Task<(CollectionInfo? Collection, bool Answered)> GetTmdbCollectionIdAsync(string tmdbId)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || string.IsNullOrEmpty(config.TMDB_API_KEY))
             {
-                return null;
+                return (null, true);
             }
 
             try
             {
-                var httpClient = _httpClientFactory.CreateClient();
-                var requestUrl = $"https://api.themoviedb.org/3/movie/{tmdbId}?api_key={config.TMDB_API_KEY}";
+                using var httpClient = Shared.Arr.PublicServiceHttp.CreateClient(_httpClientFactory, TmdbTimeout);
+                var requestUrl = $"https://api.themoviedb.org/3/movie/{tmdbId}?api_key={Uri.EscapeDataString(config.TMDB_API_KEY.Trim())}";
 
-                var response = await httpClient.GetAsync(requestUrl);
+                using var response = await httpClient.GetAsync(requestUrl);
                 if (!response.IsSuccessStatusCode)
                 {
                     _logger.Debug($"[Auto-Movie-Request] TMDB returned {response.StatusCode} for movie {tmdbId}");
-                    return null;
+                    return (null, IsAnswer((int)response.StatusCode));
                 }
 
                 var content = await response.Content.ReadAsStringAsync();
@@ -264,11 +280,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                             collectionProp.TryGetProperty("id", out var idProp) &&
                             collectionProp.TryGetProperty("name", out var nameProp))
                         {
-                            return new CollectionInfo
+                            return (new CollectionInfo
                             {
                                 Id = idProp.GetInt32(),
                                 Name = nameProp.GetString() ?? "Unknown Collection"
-                            };
+                            }, true);
                         }
                     }
                 }
@@ -276,29 +292,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             catch (Exception ex)
             {
                 _logger.Warning($"[Auto-Movie-Request] Error querying TMDB: {ex.Message}");
+                return (null, false);
             }
 
-            return null;
+            return (null, true);
         }
 
-        // Gets next movie in collection from Jellyseerr collection endpoint
-        private async Task<MovieInfo?> GetNextMovieInCollectionAsync(int collectionId, string currentTmdbId)
+        // Gets next movie in collection from Jellyseerr collection endpoint, and whether Seerr answered (there may be none to ask for)
+        private async Task<(MovieInfo? Movie, bool Answered)> GetNextMovieInCollectionAsync(int collectionId, string currentTmdbId)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
-                return null;
+                return (null, true);
             }
 
+            var answered = false;
             try
             {
-                var urls = GetConfiguredUrls(config.JellyseerrUrls);
+                var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.LinesAndCommas);
                 var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
 
                 foreach (var url in urls)
                 {
-                    var trimmedUrl = url.Trim().TrimEnd('/');
-                    var requestUrl = $"{trimmedUrl}/api/v1/collection/{collectionId}";
+                    var requestUrl = $"{url}/api/v1/collection/{collectionId}";
 
                     try
                     {
@@ -309,6 +326,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                         if (error != null)
                         {
                             _logger.Debug($"[Auto-Movie-Request] Jellyseerr collection fetch failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay}");
+                            answered |= IsAnswer(error);
                             continue;
                         }
 
@@ -356,7 +374,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                                             if (statusValue == 5 || statusValue == 2 || statusValue == 3)
                                             {
                                                 _logger.Debug($"[Auto-Movie-Request] Next movie already available or requested (status: {statusValue})");
-                                                return null;
+                                                return (null, true);
                                             }
                                         }
                                     }
@@ -375,7 +393,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                                             if (releaseDate > DateTime.Now)
                                             {
                                                 _logger.Debug($"[Auto-Movie-Request] Next movie is not yet released (release date: {releaseDateStr}), skipping");
-                                                return null;
+                                                return (null, true);
                                             }
                                         }
                                     }
@@ -384,25 +402,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                                     if (nextPart.TryGetProperty("id", out var nextIdProp) &&
                                         nextPart.TryGetProperty("title", out var titleProp))
                                     {
-                                        return new MovieInfo
+                                        return (new MovieInfo
                                         {
                                             TmdbId = nextIdProp.GetInt32(),
                                             Title = titleProp.GetString() ?? "Unknown Title",
                                             Status4k = status4k
-                                        };
+                                        }, true);
                                     }
                                 }
                                 else
                                 {
                                     // _logger.Debug($"[Auto-Movie-Request] Current movie is the last in collection or not found");
-                                    return null;
+                                    return (null, true);
                                 }
                             }
                         }
                     }
                     catch (Exception ex)
                     {
-                        _logger.Debug($"[Auto-Movie-Request] Error checking Jellyseerr at {trimmedUrl}: {ex.Message}");
+                        _logger.Debug($"[Auto-Movie-Request] Error checking Jellyseerr at {url}: {ex.Message}");
                         continue;
                     }
                 }
@@ -412,20 +430,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 _logger.Warning($"[Auto-Movie-Request] Error querying Jellyseerr collection: {ex.Message}");
             }
 
-            return null;
+            return (null, answered);
         }
 
-        // Gets the quality profile of a movie from its existing Jellyseerr request
-        private async Task<QualityProfileSettings?> GetOriginalMovieQualityProfileAsync(string tmdbId)
+        // Gets the quality profile of a movie from its existing Jellyseerr request, and whether Seerr answered (one nobody requested has none)
+        private async Task<(QualityProfileSettings? Settings, bool Answered)> GetOriginalMovieQualityProfileAsync(string tmdbId)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
-                return null;
+                return (null, true);
             }
 
-            var urls = GetConfiguredUrls(config.JellyseerrUrls);
+            var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.LinesAndCommas);
             var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
+            var answered = false;
 
             foreach (var url in urls)
             {
@@ -435,10 +454,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
                         HttpMethod.Get, requestUrl, config.JellyseerrApiKey);
                     using var response = await httpClient.SendAsync(request);
-                    var (content, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUrl);
+                    var (content, error) = await Shared.Seerr.SeerrHttpHelper.ReadDocumentAsync(response, requestUrl, "id");
                     if (error != null)
                     {
                         _logger.Debug($"[Auto-Movie-Request] Quality profile lookup for movie {tmdbId} failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay}");
+                        answered |= IsAnswer(error);
                         continue;
                     }
 
@@ -447,9 +467,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                         var root = doc.RootElement;
                         if (root.TryGetProperty("mediaInfo", out var mediaInfo) &&
                             mediaInfo.TryGetProperty("requests", out var requests) &&
-                            requests.GetArrayLength() > 0)
+                            // A declined request stays in Seerr's list and says nothing about the film's quality.
+                            requests.EnumerateArray().FirstOrDefault(IsNotDeclined) is { ValueKind: JsonValueKind.Object } firstRequest)
                         {
-                            var firstRequest = requests[0];
                             var settings = new QualityProfileSettings();
 
                             if (firstRequest.TryGetProperty("profileId", out var profileId) &&
@@ -473,16 +493,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                                 settings.Is4k = true;
                             }
 
-                            if (settings.ProfileId.HasValue || settings.ServerId.HasValue)
+                            // (Seerr's plain 4K button chooses neither a server nor a profile.)
+                            if (settings.ProfileId.HasValue || settings.ServerId.HasValue || settings.Is4k)
                             {
                                 _logger.Debug($"[Auto-Movie-Request] Found quality profile for TMDB {tmdbId}: profileId={settings.ProfileId}, serverId={settings.ServerId}, rootFolder={settings.RootFolder}, is4k={settings.Is4k}");
-                                return settings;
+                                return (settings, true);
                             }
                         }
                     }
 
                     _logger.Debug($"[Auto-Movie-Request] No request records found for TMDB {tmdbId} in Jellyseerr");
-                    return null;
+                    return (null, true);
                 }
                 catch (HttpRequestException ex)
                 {
@@ -501,36 +522,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 }
             }
 
-            return null;
+            return (null, answered);
         }
 
-        // Resolves quality profile settings based on configuration mode
-        private async Task<QualityProfileSettings?> ResolveQualityProfileAsync(string watchedTmdbId)
+        // Resolves quality profile settings based on configuration mode, and says whether what they depend on could be read
+        private async Task<(QualityProfileSettings? Settings, bool Answered)> ResolveQualityProfileAsync(string watchedTmdbId)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null)
             {
-                return null;
+                return (null, true);
             }
 
             var mode = config.AutoMovieRequestQualityMode ?? "default";
 
             if (mode == "original")
             {
-                var settings = await GetOriginalMovieQualityProfileAsync(watchedTmdbId);
+                var (settings, answered) = await GetOriginalMovieQualityProfileAsync(watchedTmdbId);
+                if (!answered) return (null, false);
                 if (settings == null)
                 {
                     _logger.Warning($"[Auto-Movie-Request] Could not determine quality profile for watched movie TMDB {watchedTmdbId}, falling back to default");
-                    return null;
+                    return (null, true);
                 }
 
                 if (settings.Is4k && config.AutoMovieRequestFallbackOn4k)
                 {
                     _logger.Info($"[Auto-Movie-Request] Original movie used a 4K quality profile, falling back to default (AutoMovieRequestFallbackOn4k is enabled)");
-                    return null;
+                    return (null, true);
                 }
 
-                return settings;
+                return (settings, true);
             }
 
             if (mode == "custom")
@@ -556,13 +578,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     // so a 4K server has to be requested as a 4K request.
                     if (settings.ServerId.HasValue)
                     {
-                        settings.Is4k = await IsRadarrServer4kAsync(settings.ServerId.Value);
+                        if (await IsRadarrServer4kAsync(settings.ServerId.Value) is not { } is4k) return (null, false);
+                        settings.Is4k = is4k;
                     }
-                    return settings;
+                    return (settings, true);
                 }
 
                 _logger.Warning("[Auto-Movie-Request] Custom quality profile mode selected but no values configured, falling back to default");
-                return null;
+                return (null, true);
             }
 
             // "default" mode or unrecognized - no quality profile settings
@@ -570,12 +593,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             {
                 _logger.Warning($"[Auto-Movie-Request] Unrecognized quality mode '{mode}', treating as default");
             }
-            return null;
+            return (null, true);
         }
 
-        // Returns whether the given Radarr server is a 4K server in Seerr. If the server list can't be
-        // read or doesn't contain the id, logs a warning and returns false (request sent without is4k).
-        private async Task<bool> IsRadarrServer4kAsync(int serverId)
+        // Returns whether the given Radarr server is a 4K server in Seerr, null when the server list could not be read.
+        // If the list doesn't contain the id, logs a warning and returns false (request sent without is4k).
+        private async Task<bool?> IsRadarrServer4kAsync(int serverId)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
@@ -587,7 +610,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             Dictionary<int, bool>? is4kById = null;
             lock (_radarrServerCacheLock)
             {
-                if (_radarrServerCache is { } cached &&
+                // (A server that a kept list does not have may be new in Seerr.)
+                if (_radarrServerCache is { } cached && cached.Is4kById.ContainsKey(serverId) &&
                     cached.Urls == config.JellyseerrUrls &&
                     cached.ApiKeyHash == apiKeyHash &&
                     DateTime.UtcNow - cached.CachedAt < RadarrServerCacheTtl)
@@ -599,7 +623,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             if (is4kById == null)
             {
                 var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
-                var urls = GetConfiguredUrls(config.JellyseerrUrls);
+                var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.LinesAndCommas);
                 for (var i = 0; i < urls.Length; i++)
                 {
                     var url = urls[i];
@@ -655,8 +679,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
             if (is4kById == null)
             {
-                _logger.Warning($"[Auto-Movie-Request] Could not read the Radarr server list from Jellyseerr; requesting with custom server {serverId} as a non-4K request");
-                return false;
+                _logger.Warning($"[Auto-Movie-Request] Could not read the Radarr server list from Jellyseerr; whether custom server {serverId} is a 4K server is not known");
+                return null;
             }
 
             if (!is4kById.TryGetValue(serverId, out var isServer4k))
@@ -685,159 +709,43 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         }
 
         // Requests a movie from Jellyseerr
-        private async Task<bool> RequestMovie(string tmdbId, string jellyfinUserId, QualityProfileSettings? qualitySettings = null)
+        private async Task<AutoRequestResult> RequestMovie(int tmdbId, string jellyfinUserId, QualityProfileSettings? qualitySettings)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
                 _logger.Warning("[Auto-Movie-Request] Jellyseerr configuration is missing");
-                return false;
+                return AutoRequestResult.NotSent;
             }
 
-            // Get Jellyseerr user ID
-            var jellyseerrUserId = await GetJellyseerrUserId(jellyfinUserId);
-            if (string.IsNullOrEmpty(jellyseerrUserId))
+            var requestBody = new Dictionary<string, object>
             {
-                _logger.Warning($"[Auto-Movie-Request] Could not find Jellyseerr user for Jellyfin user {jellyfinUserId}");
-                return false;
-            }
+                { "mediaType", "movie" },
+                { "mediaId", tmdbId }
+            };
 
-            var urls = GetConfiguredUrls(config.JellyseerrUrls);
-            var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
-
-            foreach (var url in urls)
+            if (qualitySettings != null)
             {
-                try
-                {
-                    var requestUri = $"{url.Trim().TrimEnd('/')}/api/v1/request";
-
-                    var requestBody = new Dictionary<string, object>
-                    {
-                        { "mediaType", "movie" },
-                        { "mediaId", int.Parse(tmdbId) }
-                    };
-
-                    if (qualitySettings != null)
-                    {
-                        if (qualitySettings.ServerId.HasValue && qualitySettings.ServerId.Value >= 0)
-                            requestBody["serverId"] = qualitySettings.ServerId.Value;
-                        if (qualitySettings.ProfileId.HasValue && qualitySettings.ProfileId.Value > 0)
-                            requestBody["profileId"] = qualitySettings.ProfileId.Value;
-                        if (!string.IsNullOrEmpty(qualitySettings.RootFolder))
-                            requestBody["rootFolder"] = qualitySettings.RootFolder;
-                        if (qualitySettings.Is4k)
-                            requestBody["is4k"] = true;
-                    }
-
-                    var jsonContent = JsonSerializer.Serialize(requestBody);
-
-                    using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                        HttpMethod.Post, requestUri, config.JellyseerrApiKey, jellyseerrUserId, jsonContent);
-                    using var response = await httpClient.SendAsync(request);
-                    var (_, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
-
-                    if (error == null)
-                    {
-                        return true;
-                    }
-                    _logger.Warning($"[Auto-Movie-Request] Jellyseerr request failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
-                }
-                catch (Exception ex)
-                {
-                    _logger.Error($"[Auto-Movie-Request] Exception requesting movie from Jellyseerr at {url}: {ex.Message}");
-                }
+                if (qualitySettings.ServerId.HasValue && qualitySettings.ServerId.Value >= 0)
+                    requestBody["serverId"] = qualitySettings.ServerId.Value;
+                if (qualitySettings.ProfileId.HasValue && qualitySettings.ProfileId.Value > 0)
+                    requestBody["profileId"] = qualitySettings.ProfileId.Value;
+                if (!string.IsNullOrEmpty(qualitySettings.RootFolder))
+                    requestBody["rootFolder"] = qualitySettings.RootFolder;
+                if (qualitySettings.Is4k)
+                    requestBody["is4k"] = true;
             }
 
-            return false;
+            return await _sender.SendAsync(jellyfinUserId, requestBody, config);
         }
 
-        // Gets the Jellyseerr user ID for a Jellyfin user
-        private async Task<string?> GetJellyseerrUserId(string jellyfinUserId)
-        {
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
-            {
-                return null;
-            }
-
-            var normalizedJellyfinUserId = NormalizeUserId(jellyfinUserId);
-
-            lock (_userIdCacheLock)
-            {
-                if (_jellyseerrUserIdCache.TryGetValue(normalizedJellyfinUserId, out var cached) &&
-                    DateTime.UtcNow - cached.CachedAt < GetJellyseerrUserIdCacheTtl())
-                {
-                    return cached.JellyseerrUserId;
-                }
-            }
-
-            var urls = GetConfiguredUrls(config.JellyseerrUrls);
-            var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
-
-            foreach (var url in urls)
-            {
-                try
-                {
-                    var requestUri = $"{url.Trim().TrimEnd('/')}/api/v1/user?take=1000";
-                    using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                        HttpMethod.Get, requestUri, config.JellyseerrApiKey);
-                    using var response = await httpClient.SendAsync(request);
-                    var (content, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
-
-                    if (error == null && content != null)
-                    {
-                        var usersResponse = JsonSerializer.Deserialize<JsonElement>(content);
-
-                        if (usersResponse.TryGetProperty("results", out var usersArray))
-                        {
-                            foreach (var userElement in usersArray.EnumerateArray())
-                            {
-                                if (userElement.TryGetProperty("jellyfinUserId", out var jfUserId) &&
-                                    userElement.TryGetProperty("id", out var id))
-                                {
-                                    var jellyseerrJfUserId = jfUserId.GetString();
-                                    if (!string.IsNullOrEmpty(jellyseerrJfUserId))
-                                    {
-                                        // Normalize both IDs for comparison (remove dashes)
-                                        var normalizedJellyseerrId = jellyseerrJfUserId.Replace("-", "").ToLowerInvariant();
-
-                                        if (normalizedJellyseerrId == normalizedJellyfinUserId)
-                                        {
-                                            var jellyseerrUserId = id.GetInt32().ToString();
-                                            lock (_userIdCacheLock)
-                                            {
-                                                _jellyseerrUserIdCache[normalizedJellyfinUserId] = (jellyseerrUserId, DateTime.UtcNow);
-                                            }
-                                            return jellyseerrUserId;
-                                        }
-                                    }
-                                }
-                            }
-                            _logger.Warning($"[Auto-Movie-Request] No Jellyseerr user found for Jellyfin user {jellyfinUserId}");
-                        }
-                    }
-                    else if (error != null)
-                    {
-                        _logger.Warning($"[Auto-Movie-Request] Failed to fetch users from Jellyseerr: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.Error($"[Auto-Movie-Request] Exception while trying to get Jellyseerr user ID from {url}: {ex.Message}");
-                }
-            }
-
-            return null;
-        }
-
-        // Clears the request cache (useful for testing or resetting)
-        public void ClearRequestCache()
+        // Forgets what was requested, for tests.
+        internal void ClearRequestCache()
         {
             lock (_movieCacheLock)
             {
                 _requestedMovies.Clear();
             }
-            _logger.Info("[Auto-Movie-Request] Cleared auto movie request cache");
         }
     }
 }

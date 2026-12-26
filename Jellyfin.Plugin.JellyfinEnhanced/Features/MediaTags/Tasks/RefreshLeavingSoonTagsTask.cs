@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
@@ -19,13 +20,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
     public sealed class RefreshLeavingSoonTagsTask : IScheduledTask, IConfigurableScheduledTask
     {
         private readonly TagCacheService _cache;
-        private readonly UserConfigurationManager _users;
         private readonly Logger _logger;
 
-        public RefreshLeavingSoonTagsTask(TagCacheService cache, UserConfigurationManager users, Logger logger)
+        public RefreshLeavingSoonTagsTask(TagCacheService cache, Logger logger)
         {
             _cache = cache;
-            _users = users;
             _logger = logger;
         }
 
@@ -49,11 +48,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             }
 
             await _cache.RefreshLeavingAsync(force: false, cancellationToken).ConfigureAwait(false);
+            // Also when this run came too early to ask again: the dashboard shows only how the last run ended.
+            var attempt = _cache.LastLeavingAttempt();
+            if (attempt.Error != null)
+                throw new InvalidOperationException($"What is leaving soon could not be read at {ServerTime(attempt.At)} ({attempt.Error}). "
+                    + $"The first run after {ServerTime(attempt.Next)} asks again. The Jellyfin Enhanced log says more.");
             _logger.Debug("[LeavingSoon] Scheduled refresh checked (it only contacts the source once the refresh interval has passed).");
             progress.Report(100);
         }
 
-        private bool AnyUserShowsBadge()
-            => _users.GetAllUserIds().Any(id => _users.GetUserConfiguration<JellyfinEnhancedUserSettings>(id, "settings.json").StatusTagsLeaving);
+        private static string ServerTime(long? ms) => ms is not { } time ? "?"
+            : DateTimeOffset.FromUnixTimeMilliseconds(time).ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+
+        private bool AnyUserShowsBadge() => _cache.AnyUserShows(TagCacheService.ShownTags.Leaving, readAgain: true);
     }
 }

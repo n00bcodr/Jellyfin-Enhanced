@@ -53,6 +53,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
     {
         private const int MaxMemoEntries = 4096;
         private static readonly TimeSpan MemoTtl = TimeSpan.FromMinutes(15);
+        // A build that failed is tried again sooner, but not by every poster request.
+        private static readonly TimeSpan FailedMemoTtl = TimeSpan.FromMinutes(1);
         private static readonly TimeSpan BuildWait = TimeSpan.FromSeconds(20);
 
         // Entries are replaced, never mutated (TagCacheEntry contract), so the
@@ -120,10 +122,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
         public PosterTagDataSnapshot? GetPinnedSnapshot(Guid ownerId, JUser viewer, bool includeStatus = false)
         {
             if (!_tagCache.TryGetEntry(ownerId, out var entry)) return null;
-            entry = _tagCache.FilterQualityForUser(entry, viewer);
-            if (includeStatus) entry = _tagCache.FilterStatusForUser(entry, viewer);
-            entry = _tagCache.FilterCustomTagsForUser(entry, ownerId, viewer);
-            entry = _tagCache.FilterLeavingForUser(entry, viewer);
+            entry = _tagCache.FilterForUser(entry, ownerId, viewer, includeStatus: includeStatus);
             var reviews = _reviews.Get(entry, viewer);
             var hash = DataKey(entry, reviews).Substring(0, 6);
             // Never collide with the "not pinned" value.
@@ -154,11 +153,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 entry = built;
             }
 
-            entry = TagCacheService.ApplySourceRatingAvailability(entry);
-            entry = _tagCache.FilterQualityForUser(entry, user, item);
-            if (includeStatus) entry = _tagCache.FilterStatusForUser(entry, user);
-            entry = _tagCache.FilterCustomTagsForUser(entry, item.Id, user);
-            entry = _tagCache.FilterLeavingForUser(entry, user);
+            // A snapshot is already what the viewer sees; reading more now would draw what its token was not made for.
+            entry = _tagCache.FilterForUser(TagCacheService.ApplySourceRatingAvailability(entry), item.Id, user, snapshot == null ? item : null, includeStatus);
             var stripped = false;
             var policy = CreateSpoilerPolicy(httpContext, user);
             if (policy != null)
@@ -233,7 +229,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
         private async Task<TagCacheEntry?> GetOrBuildAsync(BaseItem item, CancellationToken cancellationToken)
         {
             var now = DateTime.UtcNow;
-            if (_memo.TryGetValue(item.Id, out var memo) && now - memo.BuiltAt < MemoTtl)
+            if (_memo.TryGetValue(item.Id, out var memo) && now - memo.BuiltAt < (memo.Entry == null ? FailedMemoTtl : MemoTtl))
                 return CurrentCustomTags(item, memo.Entry, memo.CustomTags);
 
             var mine = new Lazy<Task<(TagCacheEntry? Entry, string CustomTags)>>(() => BuildAsync(item), LazyThreadSafetyMode.ExecutionAndPublication);
@@ -262,6 +258,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             var fingerprint = _tagCache.CustomTagMatchFingerprint;
             if (entry == null || matchedUnder == fingerprint) return entry;
             var current = _tagCache.RematchCustomTags(item, entry);
+            if (current == null) return entry; // not known now: the next read matches it again
             lock (_memoLock)
             {
                 if (_memo.TryGetValue(item.Id, out var memo) && ReferenceEquals(memo.Entry, entry))

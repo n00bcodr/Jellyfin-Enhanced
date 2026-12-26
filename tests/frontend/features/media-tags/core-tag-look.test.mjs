@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness, plain } from '../../helpers/harness.mjs';
+import { plain } from '../../helpers/harness.mjs';
+import { tagRenderers } from '../../helpers/tag-renderers.mjs';
 
 const MOVIE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const OTHER = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -22,51 +23,41 @@ function entry(overrides = {}) {
   };
 }
 
+/** What the panel saved and said during the test on the page. */
+let writes, toasts;
+const page = (files) => tagRenderers({
+  files: ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', ...files,
+    'tags/tag-layout-styles.js', 'tags/qualitytags.js', 'tags/genretags.js', 'tags/rating-sources.js', 'tags/ratingtags.js', 'tags/ageratingtags.js'],
+  start: ['Quality', 'Genre', 'Rating', 'AgeRating'],
+  html: () => card(MOVIE),
+  settings: {
+    qualityTagsEnabled: true, ratingTagsEnabled: true, ageRatingTagsEnabled: true, genreTagsEnabled: true,
+    qualityTagsPreferredAudioLanguage: 'none', tagLayoutSettingsVersion: 1,
+  },
+  JE: {
+    t: (key, params) => params ? `${key}:${JSON.stringify(params)}` : key,
+    saveUserSettings: (file, doc) => { writes.push(plain(doc)); return Promise.resolve(); },
+    toast: message => toasts.push(message),
+  },
+});
+const lookPage = page(['core/tag-look.js']), plainPage = page([]);
+
 /**
  * The real renderers, layout controller and tag look module over a page of
  * cards, rendering through the pipeline's server-cache path
  * (setCardContext, then every enabled renderer).
  */
-function setup(t, { html = card(MOVIE), settings = {}, plugin = {}, withLook = true } = {}) {
-  const renderers = new Map();
-  const writes = [];
-  const toasts = [];
-  const userChange = [];
+function setup(t, { withLook = true, ...options } = {}) {
+  writes = [];
+  toasts = [];
   let renderCalls = 0;
-  const h = createHarness({
-    html,
-    JE: {
-      currentSettings: {
-        qualityTagsEnabled: true, ratingTagsEnabled: true, ageRatingTagsEnabled: true, genreTagsEnabled: true,
-        qualityTagsPreferredAudioLanguage: 'none', tagLayoutSettingsVersion: 1, ...settings,
-      },
-      pluginConfig: { TagCacheServerMode: true, ...plugin },
-      t: (key, params) => params ? `${key}:${JSON.stringify(params)}` : key,
-      cdn: { flagSvg: code => `http://jellyfin.test/flags/${code}.svg` },
-      session: { getUserId: () => 'a', getServerId: () => 's', getEpoch: () => 0, isCurrent: () => true, onUserChange: (name, fn) => userChange.push(fn) },
-      _cacheManager: { register() {}, markDirty() {} },
-      saveUserSettings: (file, doc) => { writes.push(plain(doc)); return Promise.resolve(); },
-      tagPipeline: {
-        registerRenderer: (name, r) => renderers.set(name, r), getRenderer: name => renderers.get(name),
-        clearProcessed() {}, scheduleScan() {}, peekReviewRatings: () => null, getReviewRatingsRequestedAt: () => 0,
-        getReviewRatings: async () => null, onReviewRatingsChanged() {},
-      },
-    },
-  });
-  t.after(() => h.close());
-  const files = ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js'];
-  if (withLook) files.push('core/tag-look.js');
-  files.push('tags/tag-layout-styles.js', 'tags/qualitytags.js', 'tags/genretags.js', 'tags/rating-sources.js', 'tags/ratingtags.js', 'tags/ageratingtags.js');
-  for (const file of files) h.load(file);
-  const JE = h.JE;
-  JE.toast = message => toasts.push(message);
-  JE.initializeQualityTags(); JE.initializeGenreTags(); JE.initializeRatingTags(); JE.initializeAgeRatingTags();
-  const layout = JE.core.tagLayout;
+  const h = (withLook ? lookPage : plainPage)(t, options);
+  const { JE, layout, renderers, userChange } = h;
   const hostOf = id => h.document.querySelector(`[data-id="${id}"] .je-tag-host`);
-  return Object.assign(h, {
-    layout, look: JE.core.tagLook, writes, toasts, hostOf,
+  return {
+    ...h, look: JE.core.tagLook, writes, toasts, hostOf,
     /** Run the session's user-change handlers (a user switch). */
-    switchUser() { for (const fn of userChange) fn(); },
+    switchUser() { for (const fn of userChange.values()) fn(); },
     get renderCalls() { return renderCalls; },
     /** Render an entry into a card the way the pipeline's server-cache path does. */
     render(id = MOVIE, e = entry()) {
@@ -78,7 +69,7 @@ function setup(t, { html = card(MOVIE), settings = {}, plugin = {}, withLook = t
     /** Layout the card is presented in. */
     layoutOf: id => hostOf(id).dataset.jeLayout,
     async settle() { await JE.reinitializeTagLayout(); },
-  });
+  };
 }
 
 const rule = (when, layout, density = 'full', extra = {}) => ({ id: `r${Math.abs(JSON.stringify(when).split('').reduce((a, c) => a * 31 + c.charCodeAt(0) | 0, 7))}`, enabled: true, when, layout, density, ...extra });
@@ -222,6 +213,21 @@ test('locks are capped at 500, the oldest dropped first', async t => {
   assert.ok(saved[MOVIE], 'the new lock is kept');
   assert.equal(saved['0'.padStart(32, '0')], undefined, 'the oldest went');
   assert.ok(saved['1'.padStart(32, '0')]);
+});
+
+test('a full list of 500 item looks is kept whole, edited one entry at a time, and drops its oldest for a new one', t => {
+  const { look } = setup(t);
+  const id = i => i.toString(16).padStart(32, '0');
+  const stored = Array.from({ length: 500 }, (_, i) => ({ ItemId: id(i + 1), Layout: 'bands', Density: 'full', LockedAt: 1000 - i }));
+  assert.equal(look.normalizeItemOverrides(stored).size, 500);
+  assert.deepEqual(plain(look.itemOverridesWith(stored, id(1), null)).map(e => e.ItemId), stored.slice(1).map(e => e.ItemId));
+  const change = next => { const { Set, Remove, Expected } = plain(look.itemOverrideMutation(stored, next)); return [Set.map(e => e.ItemId), Remove, Object.keys(Expected)]; };
+  assert.deepEqual(change(stored), [[], [], []]);
+  assert.deepEqual(change(look.itemOverridesWith(stored, id(500), { layout: 'caption', density: 'full' })), [[id(500)], [], [id(500)]]);
+  assert.deepEqual(change(look.itemOverridesWith(stored, MOVIE, { layout: 'caption', density: 'full' })), [[MOVIE], [id(500)], [id(500), MOVIE]]);
+  // Undo brings a removed look back to a list with one free place, never to a full one.
+  assert.equal(plain(look.restoreItemOverrides(stored.slice(1), [stored[0]])).length, 500);
+  assert.deepEqual(plain(look.restoreItemOverrides(stored, [{ ...stored[0], ItemId: MOVIE }])).map(e => e.ItemId), stored.map(e => e.ItemId));
 });
 
 test('rule and lock changes re-present the cards without refetching or re-rendering', async t => {
@@ -418,7 +424,10 @@ test('saveItemOverride keeps the per-user projection: the stored answer never ad
   assert.equal(await h.look.saveItemOverride(MOVIE, { layout: 'bands' }, { api }), true);
   assert.deepEqual(h.JE.pluginConfig.TagLookItemOverrides.map((o) => o.ItemId).sort(), [MOVIE, OTHER].sort(),
     'the edited item and the items already served, not the item this user cannot see');
-  assert.equal(await h.look.saveItemOverride(MOVIE, null, { api: { get: async () => ({ TagLookItemOverrides: [stored[0], ...h.JE.pluginConfig.TagLookItemOverrides] }), patch: async () => ({ values: { TagLookItemOverrides: [stored[0]] } }) } }), true);
+  // The server's own list: this page shows the look gone before the server has heard of it.
+  const onServer = [stored[0], ...h.JE.pluginConfig.TagLookItemOverrides], removed = [];
+  assert.equal(await h.look.saveItemOverride(MOVIE, null, { api: { get: async () => ({ TagLookItemOverrides: onServer }), patch: async (changes) => { removed.push(...changes.TagLookItemOverrides.Remove); return { values: { TagLookItemOverrides: [stored[0]] } }; } } }), true);
+  assert.deepEqual(plain(removed), [MOVIE]);
   assert.equal(h.JE.pluginConfig.TagLookItemOverrides, null);
 });
 
@@ -447,7 +456,8 @@ test('saveItemOverride sends only affected entries, retries once on a conflict a
   await h.settle();
   assert.equal(h.layoutOf(MOVIE), 'bands', 'the stored list is in the plugin configuration now');
 
-  assert.equal(await h.look.saveItemOverride(MOVIE, null, { api: { get: async () => ({ TagLookItemOverrides: h.JE.pluginConfig.TagLookItemOverrides }), patch: async () => ({ values: { TagLookItemOverrides: stored } }) } }), true);
+  const kept = h.JE.pluginConfig.TagLookItemOverrides;
+  assert.equal(await h.look.saveItemOverride(MOVIE, null, { api: { get: async () => ({ TagLookItemOverrides: kept }), patch: async () => ({ values: { TagLookItemOverrides: stored } }) } }), true);
   await h.settle();
   assert.equal(h.layoutOf(MOVIE), 'corners');
   assert.equal(await h.look.saveItemOverride(MOVIE, { layout: 'bands' }, { api: { get: async () => ({}), patch: async () => { throw Object.assign(new Error('forbidden'), { status: 403 }); } } }), false);

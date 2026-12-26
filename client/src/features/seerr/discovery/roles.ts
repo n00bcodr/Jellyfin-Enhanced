@@ -5,7 +5,7 @@
 // by the Role filter leads its line, so it is the last to go.
 // Published as JE.discoveryRoles { decorateCard, fitRoleLines, ROLE_ASKED }.
 import rolesCss from './discovery-roles.css';
-import { injectStyleOnce } from './discovery-styles';
+import { injectStyleOnce } from './style-once';
 import type { DiscoveryRolesFacade, SeerrResult, Say } from './types';
 
 /** The crew departments the section's Role filter asks for, as the section itself records them. */
@@ -94,7 +94,7 @@ export function createDiscoveryRoles(label: Say): DiscoveryRolesFacade {
             if (done) continue;
             // The first alone does not fit: without what it has in brackets, then with fewer of its words (never part of a word).
             const more = items.length > 1 ? ` +${items.length - 1}` : '';
-            const words = (items[0] ?? '').replace(/\s*[(（].*$/, '').split(/\s+/).filter(Boolean);
+            const words = (items[0] ?? '').replace(/\s*[(\uff08].*$/, '').split(/\s+/).filter(Boolean);
             for (let count = words.length; count >= 1 && !done; count--) done = fits(`${words.slice(0, count).join(' ')}…${more}`);
         }
     }

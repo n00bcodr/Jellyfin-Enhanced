@@ -1,12 +1,15 @@
 using Microsoft.AspNetCore.Mvc;
 using System.Text;
 using System.Text.Json;
+using Jellyfin.Database.Implementations;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using static Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr.SeerrCaches;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb;
@@ -24,6 +27,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         private readonly IUserDataManager _userDataManager;
         private readonly ILibraryManager _libraryManager;
         private readonly TmdbResponseCache _tmdbResponseCache;
+        private readonly IDbContextFactory<JellyfinDbContext> _dbContextFactory;
         private readonly UserDisplayResolver _userDisplayResolver;
         private readonly LibraryItemLookup _libraryItemLookup;
         private readonly SeerrUserLookup _seerrUserLookup;
@@ -38,7 +42,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             UserConfigurationManager userConfigurationManager,
             SeerrParentalFilter parentalFilter,
             Shared.SpoilerGuard.SpoilerSeerrRedactor spoilerSeerrRedactor,
-            TmdbResponseCache tmdbResponseCache)
+            Shared.SpoilerGuard.SpoilerUserResolver spoilerResolver,
+            TmdbResponseCache tmdbResponseCache,
+            IDbContextFactory<JellyfinDbContext> dbContextFactory)
             : base(userManager, logger, userConfigurationManager)
         {
             _httpClientFactory = httpClientFactory;
@@ -47,27 +53,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             _parentalFilter = parentalFilter;
             _spoilerSeerrRedactor = spoilerSeerrRedactor;
             _tmdbResponseCache = tmdbResponseCache;
-            _userDisplayResolver = new UserDisplayResolver(userManager);
+            _dbContextFactory = dbContextFactory;
+            _userDisplayResolver = new UserDisplayResolver(_requestUsers);
             _libraryItemLookup = new LibraryItemLookup(libraryManager, logger);
             _seerrUserLookup = new SeerrUserLookup(httpClientFactory, logger, _userDisplayResolver);
-            _spoilerPendingService = new Shared.SpoilerGuard.SpoilerPendingService(userConfigurationManager, logger, _userDisplayResolver, _libraryItemLookup);
+            _spoilerPendingService = new Shared.SpoilerGuard.SpoilerPendingService(userConfigurationManager, logger, _libraryItemLookup, spoilerResolver);
         }
 
-        private async Task<bool> IsSeerrReachableCached()
-        {
-            var cached = TryGetCachedSeerrReachability();
-            if (cached.HasValue)
-            {
-                return cached.Value;
-            }
-
-            bool active = await ProbeJellyseerrStatusAsync();
-            lock (_seerrStatusCacheLock)
-            {
-                _seerrStatusCache = (active, DateTime.UtcNow);
-            }
-            return active;
-        }
+        private Task<bool> IsSeerrReachableCached() => SeerrReachableAsync(ProbeJellyseerrStatusAsync);
 
         /// <summary>Adds the request's discover filters to a Seerr path (see <see cref="Services.DiscoverFilters"/>).</summary>
         private string AppendDiscoverFilters(string basePath)
@@ -108,72 +101,65 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                    apiPath.StartsWith("/api/v1/tv/", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static bool IsPublicScopeApiPath(string apiPath)
+        /// <summary>
+        /// Sent by a client that can show an answer from before the cache's TTL passed: it gets one at once, marked by
+        /// status 203, asks again without this header and corrects what it shows.
+        /// </summary>
+        internal const string AcceptPastHeader = "X-JE-Accept-Past";
+
+        // What a page opens with: the first page of a discover feed, the genre lists and the genre tiles. Later pages are read
+        // while the reader scrolls and have to belong to the first page they follow. A page without a title, or no tile at
+        // all, is worth asking for again.
+        private static bool IsKeptPast(string apiPath, string json)
+            => apiPath.StartsWith("/api/v1/genres/", StringComparison.OrdinalIgnoreCase)
+                || (apiPath.StartsWith("/api/v1/discover/genreslider/", StringComparison.OrdinalIgnoreCase) && json.Contains('{', StringComparison.Ordinal))
+                || (!json.Contains("\"results\":[]", StringComparison.Ordinal)
+                    && apiPath.StartsWith("/api/v1/discover/", StringComparison.OrdinalIgnoreCase)
+                    && (apiPath.Contains("?page=1&", StringComparison.Ordinal) || apiPath.EndsWith("?page=1", StringComparison.Ordinal)));
+
+        // A list that is none, a page or a filmography without its list, a title without its number: a proxy's own message
+        // ("Login required") comes as JSON and with status 200 too. Handed on, it would be read as "nothing there", and kept.
+        private static bool IsUnreadable(string apiPath, string json)
         {
-            // Genre slider, network/studio/keyword discovery — pure TMDB
-            // metadata, identical across users.
-            if (apiPath.Contains("/discover/genreslider/", StringComparison.OrdinalIgnoreCase)) return true;
-            // Query-string-form discovery (the shape JE actually emits).
-            // Discovery responses include media.requests/requestedBy etc.
-            // BUT the proxy uses X-Api-User header to filter requestedBy
-            // server-side, so the body is per-user — except for very simple
-            // shapes (no requestedBy filter, no language). Keep these
-            // per-user to be safe; only the truly content-only TMDB sliders
-            // and direct genre/keyword/person lookups are shared.
-            if (apiPath.StartsWith("/api/v1/genres/", StringComparison.OrdinalIgnoreCase)) return true;
-            if (apiPath.StartsWith("/api/v1/person/", StringComparison.OrdinalIgnoreCase)) return true;
-            if (apiPath.StartsWith("/api/v1/keyword", StringComparison.OrdinalIgnoreCase)) return true;
-            // For discover/movies?genre=X and discover/tv?genre=X paths
-            // (query-string discovery), the response includes mediaInfo
-            // for items the user has watched. Keep per-user.
-            // Per-user response includes mediaInfo.requestedBy filtered to
-            // the calling user's perspective and 4K availability based on
-            // user permission, so KEEP per-user for movie/{id}, tv/{id},
-            // collection/{id}, similar/recommendations, search, and
-            // /discover/* with any filter.
-            return false;
+            var path = apiPath.Split('?')[0];
+            bool Under(string start) => path.StartsWith("/api/v1/" + start, StringComparison.OrdinalIgnoreCase);
+            bool Ends(string end) => path.EndsWith(end, StringComparison.OrdinalIgnoreCase);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            JsonValueKind Kind(string name) => root.TryGetProperty(name, out var value) ? value.ValueKind : JsonValueKind.Undefined;
+            if (Under("genres/") || Under("discover/genreslider/") || Under("languages") || Under("watchproviders/") || Under("overrideRule")
+                || Under("service/sonarr/lookup/") || Under("settings/") || Ends("/service/sonarr") || Ends("/service/radarr"))
+                return root.ValueKind != JsonValueKind.Array;
+            if (root.ValueKind != JsonValueKind.Object) return true;
+            if (Under("service/")) return Kind("server") != JsonValueKind.Object;
+            if (Under("certifications/")) return Kind("certifications") != JsonValueKind.Object;
+            if (Ends("/quota")) return Kind("movie") == JsonValueKind.Undefined && Kind("tv") == JsonValueKind.Undefined;
+            if (Under("discover/") || Under("search") || Ends("/similar") || Ends("/recommendations") || Ends("/user") || Ends("/request") || Ends("/issue"))
+                return Kind("results") is not (JsonValueKind.Array or JsonValueKind.Null);
+            if (Ends("/combined_credits")) return Kind("cast") != JsonValueKind.Array && Kind("crew") != JsonValueKind.Array;
+            if (Ends("/ratingscombined")) return Kind("rt") != JsonValueKind.Object && Kind("imdb") != JsonValueKind.Object;
+            if (Ends("/ratings")) return Kind("title") != JsonValueKind.String && Kind("criticsScore") != JsonValueKind.Number;
+            return Kind("id") != JsonValueKind.Number;
         }
 
-        private static void EvictMovieTvCacheForRequest(string body)
-        {
-            if (string.IsNullOrEmpty(body)) return;
-            try
-            {
-                using var doc = JsonDocument.Parse(body);
-                if (!doc.RootElement.TryGetProperty("mediaId", out var mediaIdEl)) return;
-                if (!doc.RootElement.TryGetProperty("mediaType", out var mediaTypeEl)) return;
-                var mediaId = mediaIdEl.GetInt32();
-                var mediaType = mediaTypeEl.GetString();
-                if (mediaType != "movie" && mediaType != "tv") return;
-                // The cache key shape is `{userId}:{apiPath}`. We want to match
-                // EITHER the bare detail (apiPath ends with `/api/v1/movie/12`)
-                // OR a sub-path (apiPath starts with `/api/v1/movie/12/` —
-                // for `/similar`, `/recommendations`, `/season/1`, etc).
-                var bareSuffix = $":/api/v1/{mediaType}/{mediaId}";
-                var subPathInfix = $":/api/v1/{mediaType}/{mediaId}/";
-                lock (_responseCacheLock)
-                {
-                    var keys = _responseCache.Keys
-                        .Where(k =>
-                            k.EndsWith(bareSuffix, StringComparison.Ordinal)
-                            || k.Contains(subPathInfix, StringComparison.Ordinal))
-                        .ToList();
-                    foreach (var k in keys) _responseCache.Remove(k);
-                }
-            }
-            catch { /* best-effort eviction */ }
-        }
+        /// <summary>
+        /// Reads the caller's Spoiler Guard state once, before a route sends several proxied reads at the same
+        /// time. Each of them looks for it in HttpContext.Items and stores it there when it is missing, and that
+        /// dictionary takes one writer at a time.
+        /// </summary>
+        /// <param name="callerId">The authenticated caller.</param>
+        private void LoadGuardsBeforeParallelReads(string? callerId) => _ = _spoilerSeerrRedactor.LoadRows(callerId, HttpContext, _requestUsers);
 
         /// <summary>
         /// Runs the caller's parental-rating limit over a proxied Seerr body:
         /// list responses come back filtered, blocked detail/sub-resource
         /// responses become 403. Unrestricted users pass through untouched.
         /// </summary>
-        private async Task<IActionResult> ApplyParentalFilterAsync(string json, string apiPath, string jellyfinUserId)
+        private async Task<IActionResult> ApplyParentalFilterAsync(string json, string apiPath, string jellyfinUserId, string apiKey = "")
         {
             try
             {
-                var result = await _parentalFilter.ApplyAsync(json, apiPath, jellyfinUserId, HttpContext.RequestAborted);
+                var result = await _parentalFilter.ApplyAsync(json, apiPath, jellyfinUserId, HttpContext.RequestAborted, _requestUsers.Get);
                 if (result.Block) return ParentalBlockedResult();
                 if (result.RetryLater)
                 {
@@ -185,18 +171,58 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 }
                 // After the parental filter, which reads what this removes, and on the way
                 // out of the shared response cache, so one user's guards never reach another.
-                return Content(_spoilerSeerrRedactor.RedactSeerr(result.Body, apiPath, jellyfinUserId, HttpContext), "application/json");
+                var body = _spoilerSeerrRedactor.RedactSeerr(result.Body, apiPath, jellyfinUserId, HttpContext, _requestUsers);
+                var servers = Shared.Seerr.SeerrServices.KindIn(apiPath);
+                return SeerrAnswer(MarkHiddenItems(body, jellyfinUserId), rules: string.Equals(apiPath, OverrideRules, StringComparison.OrdinalIgnoreCase),
+                    unnamed: servers != null && !Shared.Arr.ArrServiceNames.ToldTo(false, Guid.TryParse(jellyfinUserId, out var id) ? _requestUsers.Get(id) : null) ? servers : null, apiKey: apiKey);
             }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
             {
                 return StatusCode(499); // browser went away (also reachable from the response-cache path)
             }
+            catch (System.IO.InvalidDataException)
+            {
+                return UncheckableAnswer(); // the redactor has logged why
+            }
         }
 
-        private async Task<bool> IsRequestBodyParentalBlockedAsync(string body, string jellyfinUserId)
+        // Per caller, so after the shared response cache like the two filters before it.
+        private string MarkHiddenItems(string json, string jellyfinUserId)
+            => Guid.TryParse(jellyfinUserId, out var userId) && _requestUsers.Get(userId) is { } user
+                ? Shared.Seerr.SeerrLibraryItems.MarkHidden(json, _libraryManager, user, _logger)
+                : json;
+
+        private const string OverrideRules = "/api/v1/overrideRule";
+
+        /// <summary>
+        /// Every successful Seerr answer leaves here. People's e-mail addresses are for Jellyfin administrators; an
+        /// answer that cannot be checked for them is a failure for anyone else.
+        /// </summary>
+        /// <param name="json">The answer, with the other filters applied.</param>
+        /// <param name="unreadable">For the answer to a write: what to report when it cannot be checked.</param>
+        /// <param name="rules">Whether these are the override rules, which only Seerr administrators are given.</param>
+        /// <param name="unnamed">What of Seerr's servers is listed here (<see cref="Shared.Seerr.SeerrServices.KindIn"/>) when this caller does not read their names.</param>
+        /// <param name="apiKey">The API key of the Seerr those servers were read from.</param>
+        private IActionResult SeerrAnswer(string json, Shared.Seerr.SeerrRequestOutcome? unreadable = null, bool rules = false, string? unnamed = null, string apiKey = "")
+        {
+            if (IsAdminUser()) return Content(json, "application/json");
+            if ((unnamed == null || Shared.Seerr.SeerrServices.TryUnname(json, unnamed, apiKey, out json))
+                && Shared.Seerr.SeerrPeople.TryRedact(json, out var redacted, rules)) return Content(redacted, "application/json");
+            _logger.Warning("A Seerr answer could not be read, so it was not sent on: it may hold people's e-mail addresses, or names that are not for everybody.");
+            return UncheckableAnswer(unreadable);
+        }
+
+        // Seerr answered, with something that is not sent on because what it holds could not be checked.
+        private ObjectResult UncheckableAnswer(Shared.Seerr.SeerrRequestOutcome? outcome = null)
+            => StatusCode(502, new Shared.Seerr.SeerrError { Code = Shared.Seerr.SeerrErrorCode.ParseError }.ToProxyErrorResponse(admin: false, outcome));
+
+        /// <param name="body">The JSON body of a write that names one title.</param>
+        /// <param name="idProperty">The body's property with the title's TMDB id.</param>
+        /// <param name="jellyfinUserId">The calling Jellyfin user.</param>
+        private async Task<bool> IsTitleBodyParentalBlockedAsync(string body, string idProperty, string jellyfinUserId)
         {
             // Unrestricted users: nothing to check, whatever the body looks like.
-            if (!_parentalFilter.TryGetRestrictedPolicy(jellyfinUserId, out _)) return false;
+            if (!_parentalFilter.TryGetRestrictedPolicy(jellyfinUserId, out _, _requestUsers.Get)) return false;
 
             // Restricted users: a body we cannot identify as an allowed movie/tv
             // title is refused (fail closed), including string ids like "550".
@@ -204,7 +230,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             {
                 using var doc = JsonDocument.Parse(body);
                 var rootEl = doc.RootElement;
-                if (rootEl.ValueKind != JsonValueKind.Object || !rootEl.TryGetProperty("mediaId", out var idEl)) return true;
+                if (rootEl.ValueKind != JsonValueKind.Object || !rootEl.TryGetProperty(idProperty, out var idEl)) return true;
                 int mediaId;
                 if (idEl.ValueKind == JsonValueKind.Number)
                 {
@@ -216,7 +242,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 }
                 var mediaType = rootEl.TryGetProperty("mediaType", out var mtEl) && mtEl.ValueKind == JsonValueKind.String ? mtEl.GetString() : null;
                 if (mediaType != "movie" && mediaType != "tv") return true;
-                return mediaId <= 0 || await _parentalFilter.IsBlockedAsync(mediaType, mediaId, jellyfinUserId);
+                return mediaId <= 0 || await _parentalFilter.IsBlockedAsync(mediaType, mediaId, jellyfinUserId, default, _requestUsers.Get);
             }
             catch (JsonException)
             {
@@ -256,15 +282,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
         }
 
+        /// <summary>The settings, and how often the kept answers were cleared before they were read: a save replaces the settings first,
+        /// then clears those.</summary>
+        private static (long CacheClears, Configuration.PluginConfiguration? Config) SeerrSettings() => (SeerrResponses.Clears, JellyfinEnhanced.Instance?.Configuration);
+
         /// <param name="callerResolved">Receives the caller's linked Seerr user once it is looked up, for an action that
         /// shapes the reply by it (the issue detail's canComment) without resolving the caller a second time.</param>
-        private async Task<IActionResult> ProxyJellyseerrRequest(string apiPath, HttpMethod method, string? content = null, Action<JellyseerrUser?>? callerResolved = null)
+        /// <param name="settings">What <see cref="SeerrSettings"/> gave an action that has used it already; null: the present ones.</param>
+        /// <param name="forWrite">A read that a write waits for: like that one it runs to its end when the browser goes away.</param>
+        private async Task<IActionResult> ProxyJellyseerrRequest(string apiPath, HttpMethod method, string? content = null, Action<JellyseerrUser?>? callerResolved = null,
+            (long CacheClears, Configuration.PluginConfiguration? Config)? settings = null, bool forWrite = false)
         {
             // Propagate client disconnects (superseded search queries, page
             // navigations) to the upstream Seerr/TMDB call so we stop doing
             // work nobody will read. Only GETs are cancellable: POSTs (requests,
             // issues) must run to completion even if the browser goes away.
-            var ct = method == HttpMethod.Get ? HttpContext.RequestAborted : CancellationToken.None;
+            var ct = method == HttpMethod.Get && !forWrite ? HttpContext.RequestAborted : CancellationToken.None;
 
             // Writes are not idempotent: every failed write says whether it may have
             // been applied (docs/rewrite/seerr-proxy-outcomes.md), and once one has been
@@ -272,7 +305,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             var isWrite = method != HttpMethod.Get;
             Shared.Seerr.SeerrRequestOutcome? notSent = isWrite ? Shared.Seerr.SeerrRequestOutcome.NotSent : null;
 
-            var config = JellyfinEnhanced.Instance?.Configuration;
+            var (cacheClears, config) = settings ?? SeerrSettings();
             if (config == null || !config.JellyseerrEnabled || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
                 _logger.Warning("Seerr integration is not configured or enabled.");
@@ -293,20 +326,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             // both ID-extraction and the non-admin permission check below.
             // Previously made TWO calls (and TWO Seerr round-trips when
             // JellyseerrDisableCache=true), doubling load on debugging admins.
-            var seerrUser = await _seerrUserLookup.GetJellyseerrUser(jellyfinUserId);
+            var (seerrUser, lookupFailed) = await _seerrUserLookup.FindJellyseerrUser(jellyfinUserId, config);
+            // The settings were saved while the former Seerr was asked who this is. (Who brings settings has a path with the
+            // caller's number in that Seerr, and stays with it.)
+            if (!isWrite && settings == null && SeerrResponses.Clears != cacheClears) return await ProxyJellyseerrRequest(apiPath, method, content, callerResolved);
             callerResolved?.Invoke(seerrUser);
             var jellyseerrUserId = seerrUser?.Id.ToString();
             if (string.IsNullOrEmpty(jellyseerrUserId))
             {
-                _logger.Warning($"Could not find a Jellyseerr user for Jellyfin user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}. Aborting request.");
-                // When GetJellyseerrUserId returns null because every Seerr URL
+                if (!lookupFailed)
+                    _logger.Warning($"Could not find a Jellyseerr user for Jellyfin user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}. Aborting request.");
+                // When the lookup finds nobody because every Seerr URL
                 // is returning a Cloudflare/proxy HTML challenge, the generic
                 // "user not linked" message misleads the admin. Do one quick
                 // reachability probe so the frontend gets a structured reason
                 // it can render in a banner, matching /jellyseerr/user-status.
                 // The probe is cached so a Seerr outage doesn't fan out N
                 // status probes from the negative-user-cache window.
-                bool reachable = await IsSeerrReachableCached();
+                // Seerr's /status needs no API key, so it says nothing when the user list itself was refused or broke off.
+                bool reachable = !lookupFailed && await IsSeerrReachableCached();
 
                 if (!reachable)
                 {
@@ -318,12 +356,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                         : "Can't reach Seerr right now. Please try again in a moment.";
                     return StatusCode(502, Shared.Seerr.SeerrProxyErrorResponse.Create("unreachable", unreachableMsg, notSent));
                 }
-                if (Shared.Seerr.SeerrUserLookup.IsJellyseerrImportBlocked(jellyfinUserId, JellyfinEnhanced.Instance?.Configuration ?? new Configuration.PluginConfiguration()))
+                if (Shared.Seerr.SeerrUserLookup.IsJellyseerrImportBlocked(jellyfinUserId, config))
                 {
                     return StatusCode(403, Shared.Seerr.SeerrProxyErrorResponse.Create("blocked", "Your administrator has disabled Seerr for your account.", notSent));
                 }
                 return NotFound(Shared.Seerr.SeerrProxyErrorResponse.Create("unlinked", "Current Jellyfin user is not linked to a Jellyseerr user.", notSent));
             }
+
+            // Whom a request is for is taken out of it: Seerr does not know the field, and only administrators can choose somebody.
+            var meant = method == HttpMethod.Post && apiPath.StartsWith("/api/v1/request", StringComparison.OrdinalIgnoreCase) ? PersonMeant.In(content) : null;
+            content = meant?.Request.ToJsonString() ?? content;
 
             // Enforce Seerr permissions for write operations and sensitive reads.
             // Jellyfin admins bypass all permission checks (they can do anything in Seerr).
@@ -332,7 +374,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             if (!IsAdminUser())
             {
                 // reuse the Seerr user we already resolved at
-                // line ~647 — no second GetJellyseerrUser call.
+                // line ~647 — no second lookup.
                 if (seerrUser != null)
                 {
                     var perms = seerrUser.Permissions;
@@ -388,55 +430,84 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     }
                 }
             }
+            else if (meant != null)
+            {
+                if (await FindPersonMeantAsync(meant, (cacheClears, config)) is { } refused) return refused;
+                content = meant.Request.ToJsonString();
+            }
+
+            if (method == HttpMethod.Post && apiPath.StartsWith("/api/v1/request", StringComparison.OrdinalIgnoreCase))
+            {
+                (content, var noFolder) = await WithFolderPathAsync(content, config, jellyseerrUserId);
+                if (noFolder != null) return noFolder;
+            }
 
             // Only Seerr admins may read the override rules (Permission.ADMIN in Seerr 3.x and
             // Jellyseerr 2.x), and Seerr applies them itself when a request is created. The proxy
             // acts as the linked Seerr user, so anyone else has none to read here, not Seerr's 403.
-            if (method == HttpMethod.Get && string.Equals(apiPath, "/api/v1/overrideRule", StringComparison.OrdinalIgnoreCase)
+            if (method == HttpMethod.Get && string.Equals(apiPath, OverrideRules, StringComparison.OrdinalIgnoreCase)
                 && seerrUser != null && !JellyseerrPermissionHelper.HasPermission(seerrUser.Permissions, JellyseerrPermission.ADMIN))
             {
                 return Content("[]", "application/json");
             }
 
-            // Check server-side response cache for cacheable endpoints.
-            // bifurcate cache key. Public discovery
-            // endpoints return identical content for all users, so include the
-            // user-id in the key only for endpoints whose response actually
-            // varies per-user (mediaInfo.requests, watchlist, partial-requests
-            // setting, requested-by-me filters, etc).
+            // The server-side response cache keeps every answer for the user it was given to. Seerr reads as
+            // the linked account, so even TMDB metadata (genres, people, keywords) comes in that account's
+            // display language, and titles carry its request and watchlist state.
             bool isCacheable = IsCacheableApiPath(apiPath, method) && !config.JellyseerrDisableCache;
-            bool isPublicScope = IsPublicScopeApiPath(apiPath);
-            var cacheKey = isPublicScope
-                ? $"public:{apiPath}"
-                : $"{jellyfinUserId}:{apiPath}";
+            var cacheKey = $"{jellyfinUserId}:{apiPath}";
             // Parental ratings (#581): a restricted user may not request a title
-            // above their limit, whichever surface the request came from.
-            if (method == HttpMethod.Post
-                && apiPath.StartsWith("/api/v1/request", StringComparison.OrdinalIgnoreCase)
+            // above their limit, whichever surface the request came from, nor put it on their watchlist.
+            var titleIdProperty = method != HttpMethod.Post ? null
+                : apiPath.StartsWith("/api/v1/request", StringComparison.OrdinalIgnoreCase) ? "mediaId"
+                : apiPath.StartsWith("/api/v1/watchlist", StringComparison.OrdinalIgnoreCase) ? "tmdbId"
+                : null;
+            if (titleIdProperty != null
                 && content != null
-                && await IsRequestBodyParentalBlockedAsync(content, jellyfinUserId))
+                && await IsTitleBodyParentalBlockedAsync(content, titleIdProperty, jellyfinUserId))
             {
                 return StatusCode(403, Shared.Seerr.SeerrProxyErrorResponse.Create("parental_block", "This title is above your parental rating limit.", notSent));
             }
 
-            if (isCacheable)
+            if (isCacheable && SeerrResponses.TryGet(cacheKey, GetResponseCacheTtl, out var cachedContent))
             {
-                string? cachedContent = null;
-                lock (_responseCacheLock)
+                return await ApplyParentalFilterAsync(cachedContent, apiPath, jellyfinUserId);
+            }
+            // The limit and the guards of now, as over any answer. One they cannot pass as it is waits for Seerr instead.
+            if (isCacheable && Request.Headers.ContainsKey(AcceptPastHeader) && SeerrResponses.TryGetPast(cacheKey, out var pastContent))
+            {
+                if (await ApplyParentalFilterAsync(pastContent, apiPath, jellyfinUserId) is ContentResult past)
                 {
-                    if (_responseCache.TryGetValue(cacheKey, out var cached) &&
-                        DateTime.UtcNow - cached.CachedAt < GetResponseCacheTtl())
-                    {
-                        cachedContent = cached.Content;
-                    }
+                    past.StatusCode = StatusCodes.Status203NonAuthoritative;
+                    return past;
                 }
-                if (cachedContent != null)
-                {
-                    return await ApplyParentalFilterAsync(cachedContent, apiPath, jellyfinUserId);
-                }
+                Response.Headers.Remove("Retry-After");
             }
 
-            var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            // The same read by this user is on its way (another row, tab or device): its answer serves both.
+            IDisposable? lead = null;
+            if (isCacheable && SeerrResponses.JoinOrLead(cacheKey, cacheClears, out lead) is { } underway)
+            {
+                try
+                {
+                    await underway.WaitAsync(ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    return StatusCode(499);
+                }
+
+                if (SeerrResponses.TryGet(cacheKey, GetResponseCacheTtl, out var shared))
+                {
+                    return await ApplyParentalFilterAsync(shared, apiPath, jellyfinUserId);
+                }
+
+                // The settings were saved, or the title requested, while this waited: what was read above is from before.
+                if (SeerrResponses.Clears != cacheClears) return await ProxyJellyseerrRequest(apiPath, method, content, callerResolved);
+            }
+
+            using var leading = lead;
+            var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.Lines);
             var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
             httpClient.Timeout = TimeSpan.FromSeconds(15);
 
@@ -449,10 +520,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 lastErrorBody = Shared.Seerr.SeerrProxyErrorResponse.Create("unreachable", "Can't reach Seerr right now. Please try again in a moment.", notSent);
             }
 
+            // Set once a URL answered this read. The answer's status and text stay together: a later URL that
+            // cannot be reached does not replace either.
+            var readAnswered = false;
             foreach (var url in urls)
             {
-                var trimmedUrl = url.Trim();
-                var requestUri = $"{trimmedUrl.TrimEnd('/')}{apiPath}";
+                var requestUri = $"{url}{apiPath}";
                 // High-frequency endpoints that don't need a per-call INFO line.
                 // also covers /search/keyword (typeahead) and item-
                 // detail endpoints (movie/tv/season) which more-info-modal hits
@@ -485,6 +558,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     string? json = null;
                     Shared.Seerr.SeerrError? error = null;
                     var upstreamStatus = 0;
+                    var repeated = false;
                     // Seerr answers 5xx when its own TMDB call fails, which happens in
                     // bursts (a cold page fires several TMDB calls at once) and clears
                     // within a second. Retry idempotent GETs a couple of times before
@@ -503,47 +577,45 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                         var transient = error != null && error.HttpStatus >= 500 && error.HttpStatus <= 599
                             && error.Code != Shared.Seerr.SeerrErrorCode.HtmlResponse
                             && error.Code != Shared.Seerr.SeerrErrorCode.Cloudflare5xx;
+                        repeated = transient && attempt > 1;
                         if (!transient || attempt == attempts) break;
-                        _logger.Debug($"Seerr returned {error!.HttpStatus} for {apiPath}; retrying ({attempt}/{attempts - 1})");
+                        _logger.Debug($"Seerr returned {error!.HttpStatus} for {Shared.Seerr.SeerrHttpHelper.WithoutQuery(apiPath)}; retrying ({attempt}/{attempts - 1})");
                         await Task.Delay(TimeSpan.FromMilliseconds(400 * attempt), ct);
                     }
 
-                    // A 2xx that is not a complete JSON document cannot confirm the write
-                    // (truncated, empty or garbled), so it is reported as unknown below.
-                    if (isWrite && error == null && json != null && !Shared.Seerr.SeerrRequestOutcomes.IsUsableWriteResponse(json))
+                    // A 2xx that is not a complete JSON document (truncated, empty or garbled), or not what Seerr answers to a
+                    // write, cannot confirm it, so that is reported as unknown below. A read of it would show a title without its
+                    // requests, or half a list, and be kept as that; so would a read of JSON that is something else than asked for.
+                    if (error == null && json != null
+                        && (isWrite ? !Shared.Seerr.SeerrRequestOutcomes.ConfirmsWrite(json, upstreamStatus)
+                            : !Shared.Seerr.SeerrRequestOutcomes.IsUsableWriteResponse(json) || IsUnreadable(apiPath, json)))
                     {
-                        error = new Shared.Seerr.SeerrError
-                        {
-                            Code = Shared.Seerr.SeerrErrorCode.ParseError,
-                            HttpStatus = upstreamStatus,
-                            Url = requestUri,
-                            Message = $"Seerr answered {upstreamStatus} from {requestUri} with a body that is not valid JSON; the write may have been applied.",
-                            UserMessage = "Got an unexpected response from Seerr. Please try again in a moment."
-                        };
+                        error = isWrite
+                            ? Shared.Seerr.SeerrError.UnusableWriteAnswer(upstreamStatus, requestUri)
+                            : Shared.Seerr.SeerrError.UnusableReadAnswer(upstreamStatus, requestUri);
                         json = null;
                     }
 
                     if (error == null && json != null)
                     {
+                        // Seerr answers 202 when a request had nothing left to create (every season
+                        // already requested). That is not a success: no request exists afterwards.
+                        if (method == HttpMethod.Post
+                            && upstreamStatus == 202
+                            && apiPath.StartsWith("/api/v1/request", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return SeerrWriteFailure(409, Shared.Seerr.SeerrProxyErrorResponse.Create(
+                                "nothing_to_request",
+                                Shared.Seerr.SeerrHttpHelper.ExtractSeerrMessage(json) ?? "Everything you selected has already been requested.",
+                                Shared.Seerr.SeerrRequestOutcome.Rejected), apiPath, content, url);
+                        }
+
                         // Cache only verified-JSON 2xx responses. The Content-Type
                         // guard inside ReadResponseAsync prevents HTML challenge
                         // pages from being cached as JSON for 10 min.
                         if (isCacheable)
                         {
-                            lock (_responseCacheLock)
-                            {
-                                _responseCache[cacheKey] = (json, DateTime.UtcNow);
-
-                                if (_responseCache.Count > 200 || _responseCache.Count % 50 == 0)
-                                {
-                                    var staleKeys = _responseCache
-                                        .Where(kv => DateTime.UtcNow - kv.Value.CachedAt > GetResponseCacheTtl())
-                                        .Select(kv => kv.Key)
-                                        .ToList();
-                                    foreach (var key in staleKeys)
-                                        _responseCache.Remove(key);
-                                }
-                            }
+                            SeerrResponses.Set(cacheKey, json, GetResponseCacheTtl, cacheClears, IsKeptPast(apiPath, json));
                         }
                         // a successful POST /api/v1/request changes
                         // mediaInfo.requests on the corresponding /movie/{id}
@@ -554,14 +626,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                             && apiPath.StartsWith("/api/v1/request", StringComparison.OrdinalIgnoreCase)
                             && content != null)
                         {
-                            EvictMovieTvCacheForRequest(content);
+                            Shared.Seerr.SeerrCaches.ForgetTitle(Shared.Seerr.SeerrCaches.TitleOf(content));
                         }
                         return method == HttpMethod.Get
-                            ? await ApplyParentalFilterAsync(json, apiPath, jellyfinUserId)
-                            : Content(json, "application/json");
+                            ? await ApplyParentalFilterAsync(json, apiPath, jellyfinUserId, config.JellyseerrApiKey)
+                            : SeerrAnswer(json, Shared.Seerr.SeerrRequestOutcome.Unknown);
                     }
 
-                    _logger.Warning($"Seerr request failed for user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {trimmedUrl}: code={error!.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
+                    // Every row of every page meets the same outage, so it is said once a minute; a refusal of one path, and any
+                    // write, is about what was asked.
+                    if (isWrite || !IsOutage(error!) || OutageLog.IsNews("Seerr " + url, $"{error!.Code} {error.HttpStatus}"))
+                        _logger.Warning($"Seerr request failed for user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {url}: code={error!.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
 
                     // Map structured error → HTTP status + structured envelope.
                     // The frontend can switch on `code` to display a meaningful
@@ -582,12 +657,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                         // Seerr (or something in front of it) answered this write: report
                         // that answer; another URL would be a second, independent write.
                         var outcome = Shared.Seerr.SeerrRequestOutcomes.ForUpstreamError(error);
-                        return SeerrWriteFailure(lastStatusCode, error.ToProxyErrorResponse(IsAdminUser(), outcome), apiPath, content, trimmedUrl);
+                        return SeerrWriteFailure(lastStatusCode, error.ToProxyErrorResponse(IsAdminUser(), outcome), apiPath, content, url);
                     }
 
                     // admins keep the upstream URL in the response;
                     // non-admins get a sanitised version that strips it.
-                    lastErrorBody = IsAdminUser() ? error.ToAdminResponseShape() : error.ToResponseShape();
+                    var admin = IsAdminUser();
+                    lastErrorBody = repeated
+                        ? error.ToProxyErrorResponse(admin, null) with { Repeated = true }
+                        : admin ? error.ToAdminResponseShape() : error.ToResponseShape();
+                    readAnswered = true;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -601,13 +680,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 }
                 catch (Exception ex)
                 {
-                    _logger.Error($"Failed to connect to Seerr URL for user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}: {trimmedUrl}. Error: {ex.Message}");
+                    if (isWrite || OutageLog.IsNews("Seerr " + url, ex.Message))
+                        _logger.Error($"Failed to connect to Seerr URL for user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}: {url}. Error: {ex.Message}");
                     var message = IsAdminUser()
-                        ? $"Failed to reach {trimmedUrl}: {ex.Message}"
+                        ? $"Failed to reach {url}: {ex.Message}"
                         : "Can't reach Seerr right now. Please try again in a moment.";
                     if (!isWrite)
                     {
-                        lastErrorBody = new { error = true, code = "unreachable", message };
+                        if (!readAnswered)
+                        {
+                            lastErrorBody = new { error = true, code = "unreachable", message };
+                        }
+
                         continue;
                     }
 
@@ -616,7 +700,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     // reset, a response cut short) may have been applied.
                     if (writeDispatched && !Shared.Seerr.SeerrRequestOutcomes.IsProvablyUnsent(ex))
                     {
-                        return SeerrWriteFailure(502, Shared.Seerr.SeerrProxyErrorResponse.Create("unreachable", message, Shared.Seerr.SeerrRequestOutcome.Unknown), apiPath, content, trimmedUrl);
+                        return SeerrWriteFailure(502, Shared.Seerr.SeerrProxyErrorResponse.Create("unreachable", message, Shared.Seerr.SeerrRequestOutcome.Unknown), apiPath, content, url);
                     }
 
                     lastErrorBody = Shared.Seerr.SeerrProxyErrorResponse.Create("unreachable", message, notSent);
@@ -625,6 +709,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 
             return StatusCode(lastStatusCode, lastErrorBody);
         }
+
+        // The service as a whole, not the title or list that was asked for.
+        private static bool IsOutage(Shared.Seerr.SeerrError error)
+            => error.HttpStatus is >= 500 or 401 or 429 || error.Code is Shared.Seerr.SeerrErrorCode.HtmlResponse or Shared.Seerr.SeerrErrorCode.UpstreamRedirect or Shared.Seerr.SeerrErrorCode.Cloudflare5xx or Shared.Seerr.SeerrErrorCode.ParseError;
 
         /// <summary>
         /// Ends a write that was handed to a Seerr URL without a usable success. Never
@@ -646,7 +734,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 && apiPath.StartsWith("/api/v1/request", StringComparison.OrdinalIgnoreCase)
                 && content != null)
             {
-                EvictMovieTvCacheForRequest(content);
+                Shared.Seerr.SeerrCaches.ForgetTitle(Shared.Seerr.SeerrCaches.TitleOf(content));
             }
             return StatusCode(status, body);
         }
@@ -664,6 +752,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         private void LogPollingRequest(string userDisplay, string requestUri, string dedupKey)
         {
             var now = DateTime.UtcNow;
+
+            // The key holds the user and the query: drop what nobody polls any more.
+            if (_pollLogDedup.Count > 500)
+            {
+                foreach (var old in _pollLogDedup.Where(entry => now - entry.Value.LastLogged > 2 * _pollLogInterval)) _pollLogDedup.TryRemove(old);
+            }
+
             _pollLogDedup.AddOrUpdate(
                 dedupKey,
                 _ =>

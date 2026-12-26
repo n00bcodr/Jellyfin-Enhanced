@@ -13,13 +13,22 @@
 import { createChecker } from './taint.mjs';
 import { plusOperands } from './escape.mjs';
 import {
-  calleeName, lastName, lineOf, receiverOf, resolve, scopeName, snippet, ts, unwrap, walk,
+  calleeName, lastName, lineOf, receiverOf, resolve, scopeName, snippet, ts, unwrap, walk, nodesOf,
 } from './lib.mjs';
 
 export const CSS_SAFE_CALLS = new Set(['encodeURIComponent', 'cssColorOr']);
 export const CSS_VALIDATORS = name => name === 'isCssColor' || /^isSafe[A-Z]/.test(name) || /^isValid\w*Colou?r$/.test(name);
 
-const STYLE_ATTRIBUTE_OPEN = /\bstyle\s*=\s*(["'])(?:(?!\1)[^])*$/i;
+/** Does the text end inside a `style="…"` attribute: is its last quote of either kind the one that opens it? */
+export function endsInStyleAttribute(text) {
+  return ['"', "'"].some(quote => {
+    const at = text.lastIndexOf(quote), name = at < 0 ? '' : text.slice(0, at).trimEnd();
+    return name.endsWith('=') && /\bstyle$/i.test(name.slice(0, -1).trimEnd().slice(-6));
+  });
+}
+
+/** Whether endsInStyleAttribute can hold anywhere in a text: it is looked at piece by piece only then. */
+const mentionsStyle = text => /\bstyle/i.test(text);
 
 function createsStyleElement(node) {
   let found = false;
@@ -69,18 +78,21 @@ export function cssSinkArguments(node) {
 export function styleAttributeValues(node) {
   const out = [];
   if (ts.isTemplateExpression(node)) {
+    if (!mentionsStyle(node.head.text) && !node.templateSpans.some(span => mentionsStyle(span.literal.text))) return out;
     let before = node.head.text;
     for (const span of node.templateSpans) {
-      if (STYLE_ATTRIBUTE_OPEN.test(before)) out.push(span.expression);
+      if (endsInStyleAttribute(before)) out.push(span.expression);
       before += `0${span.literal.text}`;
     }
   } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken
     && !(ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.PlusToken)) {
+    const operands = plusOperands(node);
+    if (!mentionsStyle(operands.map(o => (ts.isStringLiteralLike(o) ? o.text : ts.isTemplateExpression(o) ? o.head.text : '0')).join(''))) return out;
     let before = '';
-    for (const operand of plusOperands(node)) {
+    for (const operand of operands) {
       if (ts.isStringLiteralLike(operand)) { before += operand.text; continue; }
       if (ts.isTemplateExpression(operand)) { before += operand.head.text; continue; }   // its own spans are checked as a template
-      if (STYLE_ATTRIBUTE_OPEN.test(before)) out.push(operand);
+      if (endsInStyleAttribute(before)) out.push(operand);
       before += '0';
     }
   }
@@ -90,6 +102,8 @@ export function styleAttributeValues(node) {
 export function createCssChecker(project) {
   return createChecker(project, {
     safeCalls: (call, name) => CSS_SAFE_CALLS.has(name) || (name === 'escape' && receiverOf(call)?.getText() === 'CSS'),
+    // Reported where the CSS is built, not inside the escaper.
+    unsafeCalls: new Set(['escapeHtml']),
     validators: CSS_VALIDATORS,
     translations: new Set(),
     producers: new Set(['getThemeVariables']),
@@ -103,7 +117,9 @@ export function scanCss(project) {
   const out = [];
   for (const sf of project.files) {
     const expressions = [];
-    walk(sf, node => { expressions.push(...cssSinkArguments(node), ...styleAttributeValues(node)); });
+    for (const node of nodesOf(sf, ts.SyntaxKind.BinaryExpression, ts.SyntaxKind.CallExpression, ts.SyntaxKind.TemplateExpression)) {
+      expressions.push(...cssSinkArguments(node), ...styleAttributeValues(node));
+    }
     for (const expression of expressions) {
       for (const leaf of checker.leaves(expression)) {
         if (seen.has(leaf)) continue;

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness, plain, deferred } from '../helpers/harness.mjs';
+import { createHarness, jsonResponse, plain, deferred } from '../helpers/harness.mjs';
 import { bootstrapFixture, contractValue } from '../contracts/fixtures.mjs';
+import { readBookmarks, readExtras, storedBookmarks } from '../fixtures/bookmark-document.mjs';
 
 const modules = ['core/navigation.js', 'core/session.js', 'enhanced/config.js'];
 const payload = (extra = {}) => bootstrapFixture({ ComponentScripts: modules, ...extra });
@@ -15,12 +16,16 @@ async function until(predicate) {
 }
 // Script transport is simulated; plugin.js, config.js and session.js execute unchanged.
 // Optional feature callbacks are spies to verify the bootstrap dispatch contract.
-function setup(t, { data = payload(), ajax, bundle = 'ok', dev = false, storage = {}, admin = () => false, expectedConsoleErrors = [] } = {}) {
+function setup(t, { data = payload(), ajax, bundle = 'ok', dev = false, storage = {}, admin = () => false, locale, expectedConsoleErrors = [] } = {}) {
   let userId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
   let serverId = 'server-a';
-  const calls = [], scripts = [], initialized = [];
+  const calls = [], scripts = [], initialized = [], logged = [];
   let translationLoads = 0;
-  const h = createHarness({ expectedConsoleErrors, html: `<script plugin="Jellyfin Enhanced" version="1.2.3-build123"${dev ? ' dev="true"' : ''}></script>`,
+  const h = createHarness({ expectedConsoleErrors, fetch: async address => {
+    if (locale) return jsonResponse(locale);
+    if (/\/bundle\.js$|\/js\/.*\.js$/.test(new URL(address).pathname)) return new Response(''); // Brought into the browser's cache; the script tag below runs it.
+    throw new Error(`Unexpected network request: ${address}`);
+  }, html: `<script plugin="Jellyfin Enhanced" version="1.2.3-build123"${dev ? ' dev="true"' : ''}></script>`,
     apiClient: { serverId: () => serverId, getCurrentUserId: () => userId, getCurrentUser: async () => ({ Id: userId, Policy: { IsAdministrator: admin(userId) } }), ajax: async request => {
       const path = new URL(request.url).pathname; calls.push(path);
       if (ajax) return ajax(path, request);
@@ -45,7 +50,8 @@ function setup(t, { data = payload(), ajax, bundle = 'ok', dev = false, storage 
     scripts.push(node);
     queueMicrotask(() => {
       const path = new URL(node.src).pathname;
-      if (path.endsWith('/translations.js')) h.window.JellyfinEnhanced.loadTranslations = async () => { translationLoads++; return { greeting: 'Hello' }; };
+      if (path.endsWith('/translations.js') && locale) h.load('enhanced/translations.js');
+      else if (path.endsWith('/translations.js')) h.window.JellyfinEnhanced.loadTranslations = async () => { translationLoads++; return { greeting: 'Hello' }; };
       else if (path.endsWith('/contracts/bootstrap.js')) h.load('contracts/bootstrap.js');
       else if (path.endsWith('/bundle.js')) {
         if (bundle === 'error') { node.onerror(); return; }
@@ -56,13 +62,15 @@ function setup(t, { data = payload(), ajax, bundle = 'ok', dev = false, storage 
       } else {
         const name = path.split('/js/')[1];
         if (modules.includes(name)) executeModule(name);
+        else if (name === 'others/splashscreen.js') h.window.JellyfinEnhanced.initializeSplashScreen ??= () => {}; // The loader looks for what it leaves behind.
       }
       node.onload?.();
     });
     return result;
   };
+  h.window.console.log = (...line) => logged.push(line.join(' '));
   h.load('plugin.js');
-  return { ...h, calls, scripts, initialized, get translationLoads() { return translationLoads; }, get plugin() { return h.window.JellyfinEnhanced; },
+  return { ...h, calls, scripts, initialized, logged, get translationLoads() { return translationLoads; }, get plugin() { return h.window.JellyfinEnhanced; },
     switchServer(id) { serverId = id; h.window.JellyfinEnhanced.session?.checkNow('test'); },
     switchUser(id) { userId = id; h.window.JellyfinEnhanced.session.checkNow('test'); } };
 }
@@ -88,6 +96,13 @@ for (const bundle of ['error', 'malformed']) test(`bundle ${bundle} falls back t
   assert.ok(components[0].src.includes('core/navigation.js'));
   assert.ok(components.every(s => s.async === false));
   assert.equal(h.plugin.session.getUserId(), 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+});
+
+test('the escaper of the loader escapes every value, not only strings, before the UI kit has loaded', t => {
+  const h = setup(t, {});
+  assert.equal(h.plugin.escapeHtml(['<img src=x>']), '&lt;img src=x&gt;');
+  assert.equal(h.plugin.escapeHtml({ toString: () => '"&\'' }), '&quot;&amp;&#039;');
+  assert.equal(h.plugin.escapeHtml(null), '');
 });
 
 test('development mode bypasses bundle and executes manifest modules', async t => {
@@ -152,8 +167,24 @@ test('translation cache clear removes stale locales but preserves newer entries 
   assert.equal(h.window.localStorage.getItem('JE_translation_fr'), 'new');
   assert.equal(h.window.localStorage.getItem('JE_translation_ts_fr'), '3000');
   assert.equal(h.window.localStorage.getItem('unrelated'), 'keep');
-  assert.equal(h.window.localStorage.getItem('JE_translation_clear_ts'), '2000');
+  assert.equal(h.window.localStorage.getItem('JE_translations_cleared_ts'), '2000');
   assert.equal(h.translationLoads, 2);
+});
+
+test("a server's translation cache clear is handled once, not again on the next page load", async t => {
+  const cleared = Date.now() - 60_000;
+  // The real loader and the real translations module; `locale` is every locale file.
+  const load = async storage => {
+    const h = setup(t, { data: payload({ PublicConfig: { ClearTranslationCacheTimestamp: cleared } }), locale: { greeting: 'Hello' }, storage });
+    await until(() => h.plugin.initialized);
+    return { clears: h.logged.filter(line => line.includes('Server-triggered translation cache clear')).length, storage: { ...h.window.localStorage } };
+  };
+  const first = await load({ 'JE_translation_en_1.2.3': '{"greeting":"Old"}', 'JE_translation_ts_en_1.2.3': String(cleared - 1000) });
+  assert.equal(first.clears, 1);
+  assert.equal(first.storage['JE_translation_en_1.2.3'], '{"greeting":"Hello"}', 'the entry from before the clear was replaced');
+  const second = await load(first.storage);
+  assert.equal(second.clears, 0);
+  assert.deepEqual(second.storage, first.storage, 'nothing is removed or fetched again');
 });
 
 test('translation cache already newer than invalidation avoids redundant reload', async t => {
@@ -255,11 +286,11 @@ test('a same-tab user switch serves the incoming user\'s item looks from the boo
   assert.equal(h.calls.filter(p => p.endsWith('/bootstrap')).length, 2);
 });
 
-test('a same-tab user switch on the per-endpoint fallback refetches the public config for the item looks', async t => {
+test('a same-tab user switch on the per-endpoint fallback refetches the public config for the item looks and Seerr\'s address', async t => {
   let id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
   const h = setup(t, { ajax: async path => {
-    if (path.endsWith('/bootstrap')) return payload({ UserId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', PublicConfig: { TagLookItemOverrides: LOOK_A } });
-    if (path.endsWith('/public-config')) return { TagLookItemOverrides: id === 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' ? LOOK_B : LOOK_A, QualityTagsEnabled: true };
+    if (path.endsWith('/bootstrap')) return payload({ UserId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', PublicConfig: { TagLookItemOverrides: LOOK_A, JellyseerrBaseUrl: 'http://seerr.invalid' } });
+    if (path.endsWith('/public-config')) return { TagLookItemOverrides: id === 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' ? LOOK_B : LOOK_A, JellyseerrBaseUrl: '', JellyseerrUrlMappings: '', QualityTagsEnabled: true };
     if (path.endsWith('/private-config') || path.startsWith('/JellyfinEnhanced/user-settings/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/')) return {};
     throw new Error(`Unexpected endpoint ${path}`);
   } });
@@ -270,6 +301,7 @@ test('a same-tab user switch on the per-endpoint fallback refetches the public c
   id = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'; h.switchUser('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
   await loaded;
   assert.deepEqual(plain(h.plugin.pluginConfig.TagLookItemOverrides), LOOK_B);
+  assert.equal(h.plugin.pluginConfig.JellyseerrBaseUrl, '', 'who is shut out of Seerr does not keep the address of the user before');
   assert.equal(h.plugin.pluginConfig.QualityTagsEnabled, false, 'only the per-user fields are taken from it');
   assert.ok(h.calls.includes('/JellyfinEnhanced/public-config'));
 });
@@ -379,7 +411,7 @@ test('a hidden list booted and saved in the shape the server answers and stores 
     [undashed]: { itemId: undashed, name: 'Episode', type: 'Episode' } }, settings: { filterSearch: true } });
   const requests = [];
   const h = setup(t, { ajax: async (path, request) => {
-    if (path.endsWith('/bootstrap')) return payload({ UserSettings: { HiddenContent: plain(stored) } });
+    if (path.endsWith('/bootstrap')) return payload({ PublicConfig: { HiddenContentEnabled: true }, UserSettings: { HiddenContent: plain(stored) } });
     if (path !== '/JellyfinEnhanced/user-settings/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/hidden-content.json') throw new Error(`Unexpected endpoint ${path}`);
     requests.push({ type: request.type, body: request.data && JSON.parse(request.data) });
     if (request.type === 'GET') return plain(stored);
@@ -465,6 +497,14 @@ test('bookmark snapshot loading preserves uppercase record IDs and pairs content
   assert.deepEqual(Object.keys(h.plugin.userConfig.bookmark.bookmarks), ['Bm_UPPER']);
   assert.equal(h.plugin.userConfig.bookmark.bookmarks.Bm_UPPER.timestamp, 2.5);
   assert.equal(h.plugin.userConfig.bookmarkBinding.userId, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+});
+
+test('the loader decodes a bookmark document field by field and leaves ids and unknown content alone', async t => {
+  const h = setup(t, { data: payload({ UserSettings: { Bookmark: null, BookmarkSnapshot: { Revision: 'snapshot:1', Document: storedBookmarks } } }) });
+  await until(() => h.plugin.initialized);
+  const document = plain(h.plugin.userConfig.bookmark);
+  assert.deepEqual(document.bookmarks, readBookmarks);
+  for (const [field, value] of Object.entries(readExtras)) assert.deepEqual(document[field], value);
 });
 
 // BUG-008: the per-file fallback needs the component-script manifest. A failed manifest request is retried once

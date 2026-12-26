@@ -4,7 +4,7 @@ import type { DefineSections } from '../engine/schema';
  * A KefinTweaks custom home section that reads the Leaving soon item list (GET leaving-soon/items, upstream
  * 6c922d10), as KefinTweaks' Import takes it.
  */
-export const KEFIN_LEAVING_SOON_SECTION = JSON.stringify({
+const KEFIN_LEAVING_SOON_SECTION = JSON.stringify({
     id: 'leaving-soon', type: 'home', name: 'Leaving Soon', enabled: true, order: 72, cardFormat: 'Poster', userConfigurable: true,
     queries: [{ path: '/JellyfinEnhanced/leaving-soon/items', queryOptions: { Limit: 20 } }],
 }, null, 2);
@@ -49,6 +49,9 @@ function wireKefinCopy(root: Document): void {
     });
 }
 
+/** The server stores these as whole numbers. */
+const wholeNumber = (value: number): number => Math.round(value);
+
 export function defineArr(define: DefineSections): void {
 /* *arr tab sections. Sonarr/Radarr instance editors are custom items; their JS in configPage.html binds by id.
  * See jeAdmin.js for the field spec. */
@@ -58,9 +61,9 @@ define({
         items: [
             { type: 'note', html: 'Automated TV show collection management and monitoring. Add one instance per Sonarr server.' },
             { type: 'custom', html: '<div id="sonarrInstancesList"></div>'
-                + '<div class="je-arr-action-row"><button id="addSonarrInstance" class="jea-btn" type="button">+ Add Sonarr instance</button>'
-                + '<button type="button" id="validateSonarrMappingsBtn" class="jea-btn">Validate Mappings</button>'
-                + '<button id="importSonarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button></div>'
+                + '<div class="je-arr-action-row je-arr-instance-actions"><button id="addSonarrInstance" class="jea-btn je-arr-add" type="button">+ Add Sonarr instance</button>'
+                + '<button id="importSonarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button>'
+                + '<button type="button" id="validateSonarrMappingsBtn" class="jea-btn">Validate Mappings</button></div>'
                 + '<div id="sonarrSeerrImportPicker" class="je-arr-seerr-import-picker" style="display:none;"></div>'
                 + '<div id="sonarrMappingsValidationResult"></div>' }
         ]
@@ -70,9 +73,9 @@ define({
         items: [
             { type: 'note', html: 'Automated movie collection management and monitoring. Add one instance per Radarr server.' },
             { type: 'custom', html: '<div id="radarrInstancesList"></div>'
-                + '<div class="je-arr-action-row"><button id="addRadarrInstance" class="jea-btn" type="button">+ Add Radarr instance</button>'
-                + '<button type="button" id="validateRadarrMappingsBtn" class="jea-btn">Validate Mappings</button>'
-                + '<button id="importRadarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button></div>'
+                + '<div class="je-arr-action-row je-arr-instance-actions"><button id="addRadarrInstance" class="jea-btn je-arr-add" type="button">+ Add Radarr instance</button>'
+                + '<button id="importRadarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button>'
+                + '<button type="button" id="validateRadarrMappingsBtn" class="jea-btn">Validate Mappings</button></div>'
                 + '<div id="radarrSeerrImportPicker" class="je-arr-seerr-import-picker" style="display:none;"></div>'
                 + '<div id="radarrMappingsValidationResult"></div>' }
         ]
@@ -113,8 +116,8 @@ define({
             ] }
         ]
     },
-    // Maintainerr and Reclaimerr (upstream da0ea773): the main form owns these fields (saved with the page's Save
-    // button). Exactly one of the two is the removal tool: each card has a Use switch, turning one on turns the other
+    // Maintainerr and Reclaimerr (upstream da0ea773): the main form owns these fields (saved and
+    // applied like every other field of the page). Exactly one of the two is the removal tool: each card has a Use switch, turning one on turns the other
     // off (page/service-status.ts), and the settings of the one that is off are kept and collapse. The options both
     // share (the live state, the item menu, the home row, the refresh interval) are in the Leaving soon card. The cards
     // live here, the Services tab shows linked copies, and the Media Tags tab (Status badges > Leaving soon) shows the
@@ -124,7 +127,7 @@ define({
     'arr-maintainerr': {
         title: 'Maintainerr', iconImg: 'selfhst/svg/maintainerr.svg', attrs: { 'data-dep-setup': '' },
         items: [
-            { type: 'note', html: 'Maintainerr decides which items leave your library and when. Jellyfin Enhanced reads its collections for the <strong>Leaving soon</strong> tag and home row, and lets administrators <strong>mark, keep and postpone</strong> removals from an item\'s &#8942; menu. Set Maintainerr up first: the plugin never creates collections. It adds items to the <em>manual</em> collection you made for that library. The shared options are in the <strong>Leaving soon</strong> card.' },
+            { type: 'note', html: 'Maintainerr decides which items leave your library and when. Jellyfin Enhanced reads its collections for the <strong>Leaving soon</strong> tag and home row, and lets administrators <strong>mark, keep and postpone</strong> removals from an item\'s <span class="je-sign">&#8942;</span> menu. Set Maintainerr up first: the plugin never creates collections. It adds items to the <em>manual</em> collection you made for that library. The shared options are in the <strong>Leaving soon</strong> card.' },
             { id: 'LeavingSoonMaintainerrEnabled', prop: 'LeavingSoonMaintainerrEnabled', type: 'toggle', default: true, label: 'Use Maintainerr',
               desc: 'Only one of Maintainerr and Reclaimerr feeds <strong>Leaving soon</strong> and the item menu, so they never clash: turning one on turns the other off. The settings of the one that is off are kept.' },
             { id: 'LeavingSoonMaintainerrUrl', prop: 'LeavingSoonMaintainerrUrl', type: 'text', label: 'Maintainerr URL', placeholder: 'http://maintainerr:6246', showIf: 'LeavingSoonMaintainerrEnabled',
@@ -136,7 +139,7 @@ define({
     'arr-reclaimerr': {
         title: 'Reclaimerr', iconImg: 'selfhst/svg/reclaimerr.svg', attrs: { 'data-dep-setup': '' },
         items: [
-            { type: 'note', html: 'Reclaimerr decides which items leave your library, like Maintainerr. Needs <strong>Reclaimerr 0.6.15 or newer</strong> (development builds such as <code>0.6.15-dev.1</code> count). Jellyfin Enhanced reads what Reclaimerr will remove (cleanup candidates, scheduled deletions and approved requests waiting for their day) for the <strong>Leaving soon</strong> tag, page and home row. Administrators can <strong>mark, keep and postpone</strong> from an item\'s &#8942; menu and approve or deny removal requests on the Leaving soon page, and users can <strong>request a removal</strong>. The shared options are in the <strong>Leaving soon</strong> card.' },
+            { type: 'note', html: 'Reclaimerr decides which items leave your library, like Maintainerr. Needs <strong>Reclaimerr 0.6.15 or newer</strong> (development builds such as <code>0.6.15-dev.1</code> count). Jellyfin Enhanced reads what Reclaimerr will remove (cleanup candidates, scheduled deletions and approved requests waiting for their day) for the <strong>Leaving soon</strong> tag, page and home row. Administrators can <strong>mark, keep and postpone</strong> from an item\'s <span class="je-sign">&#8942;</span> menu and approve or deny removal requests on the Leaving soon page, and users can <strong>request a removal</strong>. The shared options are in the <strong>Leaving soon</strong> card.' },
             { id: 'ReclaimerrEnabled', prop: 'ReclaimerrEnabled', type: 'toggle', default: false, label: 'Use Reclaimerr',
               desc: 'Turning this on turns Maintainerr off (and the other way round). Its settings below are kept either way.' },
             { id: 'ReclaimerrUrl', prop: 'ReclaimerrUrl', type: 'text', label: 'Reclaimerr URL', placeholder: 'http://reclaimerr:8000', showIf: 'ReclaimerrEnabled',
@@ -145,7 +148,7 @@ define({
               toConfig: (v) => String(v || '').trim(), fromConfig: (v) => String(v || ''),
               desc: 'Create it in Reclaimerr under <em>Settings &gt; Integrations</em> with manage access to <strong>candidates</strong>, <strong>scheduled deletions</strong>, <strong>delete requests</strong> and <strong>users</strong>, and read access to <strong>media</strong>. Also add read access to <strong>events</strong> (the Leaving soon page\'s Recently removed list). On Reclaimerr 0.6.25 or newer add <strong>delete requests: create</strong> too (users\' requests then need no sign-in below).' },
             { id: 'ReclaimerrUserRequests', prop: 'ReclaimerrUserRequests', type: 'toggle', default: false, label: 'Let users request removals', showIf: 'ReclaimerrEnabled',
-              desc: 'Adds <strong>Request removal</strong> to the &#8942; menu (needs <strong>Mark, keep and postpone from the item menu</strong> on), filed as the user\'s linked Reclaimerr account. With Reclaimerr 0.6.25 or newer and the token\'s <strong>delete requests: create</strong> scope that is all it takes, except for a single season. Otherwise, in Reclaimerr, set <code>FORWARD_AUTH_ENABLED=true</code> and add this server\'s IP to <code>FORWARD_AUTH_TRUSTED_PROXIES</code>. Anything that reaches Reclaimerr from that IP can sign in as any Reclaimerr user, so use one only this server uses.' },
+              desc: 'Adds <strong>Request removal</strong> to the <span class="je-sign">&#8942;</span> menu (needs <strong>Mark, keep and postpone from the item menu</strong> on), filed as the user\'s linked Reclaimerr account. With Reclaimerr 0.6.25 or newer and the token\'s <strong>delete requests: create</strong> scope that is all it takes, except for a single season. Otherwise, in Reclaimerr, set <code>FORWARD_AUTH_ENABLED=true</code> and add this server\'s IP to <code>FORWARD_AUTH_TRUSTED_PROXIES</code>. Anything that reaches Reclaimerr from that IP can sign in as any Reclaimerr user, so use one only this server uses.' },
             { id: 'ReclaimerrUserHeader', prop: 'ReclaimerrUserHeader', type: 'text', default: 'Remote-User', label: 'User header', showIf: 'ReclaimerrUserRequests',
               toConfig: (v) => String(v || '').trim() || 'Remote-User',
               desc: 'The header Reclaimerr reads the user from: its <code>FORWARD_AUTH_USER_HEADER</code> (default <code>Remote-User</code>).' },
@@ -177,11 +180,11 @@ define({
             { type: 'custom', html: '<div class="inputContainer jea-row"><div class="je-api-row"><span id="maintainerrStatusIndicator" class="material-icons" aria-hidden="true"></span>'
                 + '<button type="button" id="maintainerrRefreshBtn" class="jea-btn"><i class="material-icons" aria-hidden="true" style="font-size:1.1em;vertical-align:middle;margin-right:4px">refresh</i>Refresh now</button></div>'
                 + '<div id="maintainerrStatusLine" class="jea-hint">&nbsp;</div><div id="maintainerrRowLine" class="jea-hint"></div>'
-                + '<div class="jea-hint">Save first: Refresh uses the saved settings. Cards never ask the removal tool; the server reads it on the schedule below and keeps the answer in the tag cache.</div></div>' },
+                + '<div class="jea-hint">Refresh uses the saved settings. Cards never ask the removal tool; the server reads it on the schedule below and keeps the answer in the tag cache.</div></div>' },
             { id: 'LeavingSoonMaintainerrActions', prop: 'LeavingSoonMaintainerrActions', type: 'toggle', default: true, label: 'Mark, keep and postpone from the item menu',
-              desc: 'Administrators get <strong>Mark for removal</strong>, <strong>Keep</strong> and <strong>Postpone removal</strong> in a movie or series\' &#8942; menu (with Reclaimerr, each takes an exact day). Maintainerr: items are added to or removed from its existing manual collection for their library. Marking applies at once, with an Undo.' },
+              desc: 'Administrators get <strong>Mark for removal</strong>, <strong>Keep</strong> and <strong>Postpone removal</strong> in a movie or series\' <span class="je-sign">&#8942;</span> menu (with Reclaimerr, each takes an exact day). Maintainerr: items are added to or removed from its existing manual collection for their library. Marking applies at once, with an Undo.' },
             { id: 'LeavingSoonHomeRow', prop: 'LeavingSoonHomeRow', type: 'toggle', default: true, label: 'Leaving soon home row',
-              desc: 'A <strong>Leaving soon</strong> row on the <a class="sectionTitle" href="https://github.com/IAmParadox27/jellyfin-plugin-home-sections/" target="_blank" rel="noopener">Home Screen Sections</a> home page, soonest removal first. Needs the Home Screen Sections and File Transformation plugins. It is added enabled for everyone; users with their own section list can turn it on or off there.' },
+              desc: 'A <strong>Leaving soon</strong> row on the <a class="sectionTitle" href="https://github.com/IAmParadox27/jellyfin-plugin-home-sections/" target="_blank" rel="noopener noreferrer">Home Screen Sections</a> home page, soonest removal first. Needs the Home Screen Sections and File Transformation plugins. It is added enabled for everyone; users with their own section list can turn it on or off there.' },
             { type: 'custom', html: '<div class="inputContainer jea-row"><button type="button" id="leavingSoonCopyKefinBtn" class="jea-btn"><i class="material-icons" aria-hidden="true" style="font-size:1.1em;vertical-align:middle;margin-right:4px">content_copy</i><span>' + KEFIN_COPY_LABEL + '</span></button>'
                 + '<div class="jea-hint">Copies a Leaving soon section for KefinTweaks. In KefinTweaks, open Enhanced Home Screen, New Section, Advanced, Import and paste it.</div></div>',
               init: wireKefinCopy },
@@ -202,11 +205,38 @@ define({
               desc: 'When off (default), a single matching Sonarr/Radarr instance renders as a plain icon/text.<br/>When on, it also shows the episode count (e.g. 22/41) and a colored left border indicating download status. Multi-instance dropdowns always show this detail.' }
         ]
     },
+    'arr-search': {
+        title: 'Search & Manage', icon: 'search',
+        items: [
+            { id: 'arrSearchEnabled', prop: 'ArrSearchEnabled', type: 'toggle', main: true, label: 'Enable Search in the item menu',
+              desc: 'Adds <strong>Search in Sonarr/Radarr</strong> and <strong>Interactive Search</strong> to the item menu for administrators. Automatic search works for movies, series, seasons and episodes. Interactive Search lets you pick a release for a movie, season or episode.' },
+            { id: 'arrSearchManageEnabled', prop: 'ArrSearchManageEnabled', type: 'toggle', label: 'Enable Manage (monitor and add)',
+              desc: 'Adds <strong>Manage in Sonarr/Radarr</strong> to the item menu. Administrators can change monitoring, add a movie or series, start a search and follow downloads.' },
+            { id: 'arrStatusArtworkProgressEnabled', prop: 'ArrStatusArtworkProgressEnabled', type: 'toggle', default: true, label: 'Show download progress on artwork',
+              desc: 'While a title is in a Sonarr/Radarr download queue, its poster on the details page and its library cards show a ring with the percentage (a spinning ring when the percentage is unknown, a full pulsing ring while it is being imported). A better copy of a title you already have shows the ring without darkening the artwork. Administrators only. Needs Search to be on and an enabled Sonarr or Radarr instance.' },
+            { id: 'arrArrivalEnabled', prop: 'ArrArrivalEnabled', type: 'toggle', default: true, label: 'Pick up Sonarr/Radarr imports right away and refresh open pages',
+              desc: 'When Sonarr or Radarr imports a file for a movie or series that is already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan, and an open details page refreshes itself (a season or series page once per visit). Never while you are playing, typing or have a dialog open. Brand-new movies and series are still left to the library scan. If Jellyfin sees your media under different folders than Sonarr/Radarr, add <strong>Path mappings</strong> on each instance above. The pickup runs on the server for everyone who can see the library, with or without an administrator signed in; only the download ring and the open-page refresh are administrator-only. Needs Search to be on and an enabled Sonarr or Radarr instance.' },
+            // A linked copy of the Requests card's Poll Interval (engine/mirrors.ts keeps the two in step; the original saves it), so
+            // the setting stays reachable while the ring or pickup uses it with that page or its auto-refresh off.
+            { id: 'downloadsPollIntervalSeconds--mirror', type: 'number', manual: true, min: 30, max: 300, label: 'Poll Interval (seconds)',
+              desc: 'How often the download ring and import pickup check Sonarr/Radarr (more often while a download is moving and a page shows its progress). The same setting as <strong>Poll Interval</strong> under Requests Page, which also sets how often that page auto-refreshes. Minimum is 30 seconds.',
+              showIf: { anyOf: ['arrStatusArtworkProgressEnabled', 'arrArrivalEnabled'] } },
+            // Upstream has the two properties without a control; here every setting can be changed from this page.
+            { type: 'group', title: 'Pickup timing', showIf: 'arrArrivalEnabled', items: [
+                { id: 'arrBridgeStableSeconds', prop: 'ArrBridgeStableSeconds', type: 'number', min: 0, max: 60, default: 3, label: 'Wait for a finished file (seconds)',
+                  toConfig: wholeNumber,
+                  desc: 'An imported file is picked up once it has stopped changing for this long (0&ndash;60). Raise it when files are still being copied to slow or network storage after the import.' },
+                { id: 'arrBridgeMetadataWaitMinutes', prop: 'ArrBridgeMetadataWaitMinutes', type: 'number', min: 1, max: 120, default: 10, label: 'Wait for metadata (minutes)',
+                  toConfig: wholeNumber,
+                  desc: 'How long (1&ndash;120) pickup waits for Jellyfin to read an imported file and its metadata. After that, a file Jellyfin has read is shown as it is, and any other import is left to the library scan.' }
+            ] }
+        ]
+    },
     'arr-tags': {
         title: 'Tags Sync', icon: 'label',
         items: [
             { id: 'arrTagsSyncEnabled', prop: 'ArrTagsSyncEnabled', type: 'toggle', main: true, label: 'Enable Tags Sync',
-              desc: 'Fetches all tags from Radarr and Sonarr instances defined above and adds them as Jellyfin tags.<br/><strong>Note:</strong> Run the sync task from Dashboard &gt; Scheduled Tasks &gt; "Sync Tags from *arr to Jellyfin" and configure how often it should run.' },
+              desc: 'Fetches all tags from Radarr and Sonarr instances defined above and adds them as Jellyfin tags.<br/><strong>Note:</strong> The sync runs once by itself after you save a change here. Set how often it runs after that in Dashboard &gt; Scheduled Tasks &gt; "Sync Tags from *arr to Jellyfin".' },
             { id: 'arrTagsPrefix', prop: 'ArrTagsPrefix', type: 'text', default: 'JE Arr Tag: ', label: 'Tag Prefix', placeholder: 'JE Arr Tag: ',
               desc: 'Prefix to add before each tag (e.g., "JE Arr Tag: " will result in "JE Arr Tag: 1 - Jellyfish")' },
             { id: 'arrTagsClearOldTags', prop: 'ArrTagsClearOldTags', type: 'toggle', default: true, label: 'Clear old tags before sync',

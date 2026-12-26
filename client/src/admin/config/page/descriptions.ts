@@ -1,10 +1,6 @@
-import type { PageModules } from './modules';
 import { asHtml } from './dom';
 
-/** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type DescriptionsDeps = Pick<PageModules, 'context'>;
-
-export function createDescriptions(m: DescriptionsDeps) {
+export function createDescriptions() {
             // === Setting-description visibility toggle ===
             // Some admins want the full explanatory text under every setting;
             // others (who know the plugin) want a compact page. Persist the
@@ -25,7 +21,7 @@ export function createDescriptions(m: DescriptionsDeps) {
                 }
             }
 
-    /** Runs this module's start-up work, in the page's original order. */
+    /** Runs this module's start-up work, before the page's first picture. */
     function wire(): void {
             (function initDescriptionVisibility() {
                 let show = true;

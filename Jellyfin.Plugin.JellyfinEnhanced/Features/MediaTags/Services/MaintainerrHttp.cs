@@ -79,19 +79,34 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
             // A client that followed a redirect anyway (not ClientName's) answered for another address: refuse it.
             if (response.RequestMessage?.RequestUri is { } answered && answered != target) throw new RedirectException();
+            var answer = await ReadAsync(response, limit.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) throw new MaintainerrException((int)response.StatusCode, ErrorMessage(answer));
+            if (answer.Length == 0 && method != HttpMethod.Get) return JsonDocument.Parse("{}");
+            try
+            {
+                return JsonDocument.Parse(answer);
+            }
+            catch (JsonException ex)
+            {
+                throw new NotToolAnswerException(config, ex);
+            }
+        }
+
+        /// <summary>Reads an answer of which only the headers have arrived; over <see cref="MaxResponseBytes"/> it throws.</summary>
+        internal static async Task<byte[]> ReadAsync(HttpResponseMessage response, CancellationToken token)
+        {
             if (response.Content.Headers.ContentLength > MaxResponseBytes) throw new InvalidDataException();
-            await using var stream = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             using var buffer = new MemoryStream();
             var chunk = new byte[81920];
             int read;
-            while ((read = await stream.ReadAsync(chunk, limit.Token).ConfigureAwait(false)) > 0)
+            while ((read = await stream.ReadAsync(chunk, token).ConfigureAwait(false)) > 0)
             {
                 if (buffer.Length + read > MaxResponseBytes) throw new InvalidDataException();
                 buffer.Write(chunk, 0, read);
             }
 
-            if (!response.IsSuccessStatusCode) throw new MaintainerrException((int)response.StatusCode, ErrorMessage(buffer.ToArray()));
-            return buffer.Length == 0 && method != HttpMethod.Get ? JsonDocument.Parse("{}") : JsonDocument.Parse(buffer.ToArray());
+            return buffer.ToArray();
         }
 
         /// <summary>
@@ -122,9 +137,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             MaintainerrException m => m.Reason ?? ("HTTP " + m.Status.ToString(CultureInfo.InvariantCulture)),
             ReclaimerrApi.VersionException v => v.Message,
             HttpRequestException { StatusCode: { } code } => "HTTP " + ((int)code).ToString(CultureInfo.InvariantCulture),
+            HttpRequestException { InnerException: Shared.Arr.RefusedAddressException } => "address not allowed",
             HttpRequestException => "not reachable",
             TaskCanceledException or TimeoutException => "timed out",
             LeavingSoonService.DateRangeException => "a delete date is out of range",
+            NotToolAnswerException { FromReclaimerr: true } => "not a Reclaimerr answer",
+            NotToolAnswerException => "not a Maintainerr answer",
+            // What is left are the readers of Maintainerr's collections, refusing JSON of another shape.
             JsonException => "not a Maintainerr collections answer",
             InvalidDataException => "answer too large",
             UnauthorizedAccessException => "address not allowed",

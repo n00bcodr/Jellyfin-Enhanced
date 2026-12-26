@@ -85,14 +85,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             }
 
             var reserve = config.MdblistFetchReserve > 0 ? config.MdblistFetchReserve : 400;
-            await MdblistRatingsFetchRunner.RunAsync(
-                _libraryManager, _mdblistService, _logger, reserve, progress, cancellationToken)
+            // The scores of the batches at once, those of the titles they left out after their lookups.
+            var answered = await MdblistRatingsFetchRunner.RunAsync(
+                _libraryManager, _mdblistService, _logger, reserve, progress, cancellationToken, Publish, askFailedAgain: true)
                 .ConfigureAwait(false);
+            Publish();
 
             // The tag cache copies the scores it finds in the MDBList cache when it is built or refreshed, so what this run
             // just saved would wait for the next rebuild. Publish it now, with no further MDBList calls.
-            try { MediaTagsApi.TagCache.RefreshRatingSourceAvailability(); }
-            catch (Exception ex) { _logger.Warning($"MDBList Ratings Fetch: could not publish the new scores to the tag cache: {ex.Message}"); }
+            void Publish()
+            {
+                try { MediaTagsApi.TagCache.RefreshRatingSourceAvailability(); }
+                catch (Exception ex) { _logger.Warning($"MDBList Ratings Fetch: could not publish the new scores to the tag cache: {ex.Message}"); }
+            }
+
+            // Shown as failed in Scheduled Tasks, after everything that did come in was saved and published.
+            if (!answered)
+                throw new InvalidOperationException("MDBList could not be read completely: the ratings already known were kept, and the rest is looked up at the next run. "
+                    + "The Jellyfin Enhanced log says why.");
         }
     }
 }

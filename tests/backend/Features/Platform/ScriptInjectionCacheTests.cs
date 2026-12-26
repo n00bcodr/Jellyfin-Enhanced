@@ -117,6 +117,7 @@ public class ScriptInjectionCacheTests
         Assert.Equal(200, context.Response.StatusCode);
         Assert.Equal(expected, context.Response.Headers.ContentEncoding.ToString());
         Assert.Equal("Accept-Encoding", context.Response.Headers.Vary.ToString());
+        Assert.Equal("nosniff", context.Response.Headers.XContentTypeOptions.ToString());
         Assert.Equal(Raw(context).Length, context.Response.ContentLength);
         Assert.Equal(Expected(Shell, f.Plugin.BuildScriptTag()), Decoded(context));
         // The static handler is always asked for the plain file, so nothing has to be decoded.
@@ -248,6 +249,24 @@ public class ScriptInjectionCacheTests
         }
 
         Assert.True(expected.Split(tag).Length <= 2, "the tag is injected at most once");
+    }
+
+    [Fact]
+    public void TheTagInIndexHtmlIsFoundAgainWholeWithWhatItDoesWhenTheServerRefusesIt()
+    {
+        using var f = new ApiPluginFixture();
+        var web = Path.Combine(f.Core.Root, "web");
+        Directory.CreateDirectory(web);
+        var index = Path.Combine(web, "index.html");
+        File.WriteAllText(index, "<html><body>a</body></html>");
+        f.Plugin.InjectScript();
+        f.Plugin.InjectScript();
+        var tag = f.Plugin.BuildScriptTag();
+        Assert.Equal($"<html><body>a{tag}\n</body></html>", File.ReadAllText(index));
+        Assert.Equal(1, tag.Split('>').Length - 2);
+        Assert.Matches("^<script( [a-z]+=\"[^\"]*\")* onerror=\"[^\"]+\" defer></script>$", tag);
+        f.Plugin.OnUninstalling();
+        Assert.Equal("<html><body>a</body></html>", File.ReadAllText(index));
     }
 
     [Fact]

@@ -34,9 +34,10 @@
       });
     };
   }
-  function createBodyDispatch(afterPaint, report) {
+  function createBodyDispatch(afterPaint, report, isCardChange) {
     const subscribers = /* @__PURE__ */ new Map();
     let pending = [];
+    let pendingOutside = [];
     let starts = /* @__PURE__ */ new Map();
     let scheduled = false;
     let generation = 0;
@@ -50,38 +51,46 @@
     const reset = () => {
       generation++;
       pending = [];
+      pendingOutside = [];
       starts.clear();
       scheduled = false;
     };
     return {
       subscribers,
       reset,
+      /** The records waiting for the next flush to the priority-0 subscribers, oldest first. A copy, so reading it changes nothing. */
+      waiting: () => pending.slice(),
       dispatch(records) {
         const epoch = generation;
         const snapshot = [...subscribers].sort((a, b) => b[1].priority - a[1].priority);
+        const outside = snapshot.some(([, sub]) => sub.outsideCards) ? records.filter((record) => !isCardChange(record)) : [];
         for (const [id, sub] of snapshot) {
           if (epoch !== generation) return;
           if (subscribers.get(id) !== sub) continue;
-          if (sub.priority > 0) invoke(id, sub, records);
+          if (sub.outsideCards && outside.length === 0) continue;
+          if (sub.priority > 0) invoke(id, sub, sub.outsideCards ? outside : records);
           else {
-            if (!starts.has(sub)) starts.set(sub, pending.length);
+            if (!starts.has(sub)) starts.set(sub, (sub.outsideCards ? pendingOutside : pending).length);
           }
         }
         if (epoch !== generation || starts.size === 0) return;
         for (const record of records) pending.push(record);
+        for (const record of outside) pendingOutside.push(record);
         if (scheduled) return;
         scheduled = true;
         afterPaint(() => {
           if (epoch !== generation) return;
           scheduled = false;
-          const batch = pending;
+          const all = pending, outside2 = pendingOutside;
           const offsets = starts;
           pending = [];
+          pendingOutside = [];
           starts = /* @__PURE__ */ new Map();
           for (const [id, sub] of [...subscribers].sort((a, b) => b[1].priority - a[1].priority)) {
             if (epoch !== generation) return;
             const start = offsets.get(sub);
             if (subscribers.get(id) === sub && start !== void 0) {
+              const batch = sub.outsideCards ? outside2 : all;
               invoke(id, sub, start === 0 ? batch : batch.slice(start));
             }
           }
@@ -95,7 +104,8 @@
     const afterNextPaint = createPaintQueue(host);
     const body = createBodyDispatch(
       afterNextPaint,
-      (id, error) => host.report(`Error in body observer subscriber "${id}":`, error)
+      (id, error) => host.report(`Error in body observer subscriber "${id}":`, error),
+      host.isCardChange
     );
     const owners = /* @__PURE__ */ new Map();
     const waits = /* @__PURE__ */ new Set();
@@ -125,7 +135,7 @@
     }
     function onBodyMutation(id, callback, options) {
       disconnectObserver(id);
-      const sub = { callback, priority: typeof options?.priority === "number" ? options.priority : 0 };
+      const sub = { callback, priority: typeof options?.priority === "number" ? options.priority : 0, outsideCards: options?.outsideCards === true };
       const owner = { managed: false, disconnect() {
         if (owners.get(id) !== owner) return;
         owners.delete(id);
@@ -239,7 +249,6 @@
         }, opts.timeout ?? 1e4);
       });
     }
-    host.onUnload(disconnectAllObservers);
     return {
       onBodyMutation,
       removeBodySubscriber,
@@ -248,10 +257,16 @@
       disconnectAllObservers,
       waitForElement,
       afterNextPaint,
+      /** The records waiting for the next flush to the priority-0 subscribers: what a subscriber hears next. */
+      pendingMutations: body.waiting,
       getObserverCount: () => [...owners.values()].filter((owner) => owner.managed).length,
       getBodySubscriberCount: () => body.subscribers.size
     };
   }
+
+  // client/src/core/dom/own-insides.ts
+  var INSIDES = "[data-je-config-page], .osdPositionText, .osdDurationText, .startTimeText, .endTimeText, .endsAtText, .videoSubtitlesInner, .videoSecondarySubtitlesInner, .je-tag-host, #jellyfin-enhanced-panel";
+  var isPageChange = (record) => (record.addedNodes.length > 0 || record.removedNodes.length > 0) && !(record.target instanceof Element && record.target.closest(INSIDES));
 
   // client/src/host/dom-host.ts
   function domBridge() {
@@ -260,17 +275,27 @@
     return host.JellyfinEnhanced;
   }
   function browserDomHost() {
-    const noise = ".osdPositionText, .osdDurationText, .startTimeText, .endTimeText, .endsAtText, .videoSubtitlesInner, .videoSecondarySubtitlesInner, .je-tag-host";
     return {
       document,
       createObserver: (callback) => new MutationObserver(callback),
-      isStructuralChange: (record) => (record.addedNodes.length > 0 || record.removedNodes.length > 0) && !(record.target instanceof Element && record.target.closest(noise)),
+      isStructuralChange: isPageChange,
+      isCardChange(record) {
+        if (!record.target.isConnected || record.target instanceof Element && record.target.closest(".card")) return true;
+        let cards = false;
+        for (const nodes of [record.addedNodes, record.removedNodes]) {
+          for (const node of nodes) {
+            if (!(node instanceof Element)) continue;
+            if (!node.classList.contains("card")) return false;
+            cards = true;
+          }
+        }
+        return cards;
+      },
       isBodyTarget: (node) => node === document.body || node === document.documentElement || node === document,
       setTimeout: (callback, delay) => window.setTimeout(callback, delay),
       clearTimeout: (id) => window.clearTimeout(id),
       requestFrame: (callback) => window.requestAnimationFrame(callback),
       cancelFrame: (id) => window.cancelAnimationFrame(id),
-      onUnload: (callback) => window.addEventListener("beforeunload", callback),
       report: (context, error) => console.error(`🪼 Jellyfin Enhanced: ${context}`, error),
       warn: (context, error) => console.warn(`🪼 Jellyfin Enhanced: ${context}`, error)
     };

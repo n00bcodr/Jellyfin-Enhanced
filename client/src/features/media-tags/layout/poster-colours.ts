@@ -1,5 +1,5 @@
 /// <reference lib="es2021.weakref" />
-import { logPrefix, ALGORITHM, SAMPLE_SIZE, MIN_ALPHA, NEAR_BLACK, NEAR_WHITE, GREY_CHROMA, MIN_SATURATION, MAX_SATURATION, MIN_LIGHTNESS, MAX_LIGHTNESS, BORDER_STEP, NEUTRAL, SLICE_CARDS, MAX_DECODES, STEP_MIN_MS, SLICE_BUDGET_MS, MEMORY_CAP, STORE_CAP, PERSIST_DELAY_MS, SWEEP_MS, FAILED, STALE, dominant, textContrast, hsl, normalise, coloursOf, css, keyOf } from './poster-colour-rules';
+import { logPrefix, ALGORITHM, SAMPLE_SIZE, NEUTRAL, SLICE_CARDS, MAX_DECODES, STEP_MIN_MS, SLICE_BUDGET_MS, MEMORY_CAP, STORE_CAP, PERSIST_DELAY_MS, SWEEP_MS, FAILED, STALE, dominant, normalise, coloursOf, css, keyOf } from './poster-colour-rules';
 import type { RGB } from './poster-colour-rules';
 interface Job {
     key: string;
@@ -515,6 +515,8 @@ export function createPosterColours(host: PosterColourHost) {
             return dominant(data, w, h);
         }
         catch (err) {
+            // A picture from another site: in Firefox its canvas can never be read again, whatever is drawn on it.
+            canvas = null;
             return failure(job, err);
         }
         finally {

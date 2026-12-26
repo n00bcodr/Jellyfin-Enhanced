@@ -54,8 +54,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
         /// <summary>Composition/pixel revision within the renderer version (part of every composite key).</summary>
         // 8.5 tightens code-only language padding while keeping the shared chip font; 8.6 fits band rows
         // as a priority prefix within a height budget (RowBudget), like the web. 7 keeps a wide flush top-centre tab
-        // on the edge beside the app's badge (upstream 4a44e223; upstream's 7 is ca32aa70, deferred here).
-        public const string CompositionVersion = "7";
+        // on the edge beside the app's badge (upstream 4a44e223, upstream's 8). 8 sizes tags on wide images as on a
+        // poster of the same height (upstream ca32aa70, upstream's 7); after both, the version matches upstream's.
+        public const string CompositionVersion = "8";
 
         /// <summary>
         /// Every version that changes a composite's pixels and is not already part of

@@ -24,7 +24,7 @@
     let ctx = coreContexts.get(JE);
     if (!ctx) {
       ctx = featureContext("seerr", JE, {
-        internalSlots: ["jellyseerrUi"],
+        internalSlots: ["jellyseerrUi", "seerrAsked"],
         internalsObject: () => JE.internals || (JE.internals = {})
       });
       coreContexts.set(JE, ctx);
@@ -40,8 +40,7 @@
 
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export19 = /* @__PURE__ */ sharedExport(shared, "isRecord");
-  var export20 = /* @__PURE__ */ sharedExport(shared, "isSafeTmdbImagePath");
+  var export21 = /* @__PURE__ */ sharedExport(shared, "isRecord");
   var export22 = /* @__PURE__ */ sharedExport(shared, "isString");
 
   // client/generated-shared/stub/client/src/features/seerr/core/display.ts
@@ -53,7 +52,8 @@
   var shared3 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
   var export02 = /* @__PURE__ */ sharedExport(shared3, "DISPLAY");
   var export52 = /* @__PURE__ */ sharedExport(shared3, "getBadgeConfig");
-  var export12 = /* @__PURE__ */ sharedExport(shared3, "resolveDisplayStatus");
+  var export7 = /* @__PURE__ */ sharedExport(shared3, "getChipConfig");
+  var export11 = /* @__PURE__ */ sharedExport(shared3, "resolveDisplayStatus");
 
   // client/src/features/seerr/core/runtime.ts
   var LOG_UI = "🪼 Jellyfin Enhanced: Seerr UI:";
@@ -68,14 +68,6 @@
     installed.add(name);
     return true;
   }
-  var ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" };
-  function escapeWith(JE) {
-    return (value) => {
-      const escape = JE.escapeHtml;
-      if (typeof escape === "function") return escape(value);
-      return String(value ?? "").replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
-    };
-  }
   function thrownProperty(error, key) {
     if (typeof error !== "object" || error === null) return void 0;
     const value = Reflect.get(error, key);
@@ -85,12 +77,38 @@
     return thrownProperty(error, "name") === "AbortError";
   }
 
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/features/shared/ignored-providers.ts
+  function ignoredProviders(entries) {
+    const tests = entries.map((entry) => {
+      const wanted = entry.toLowerCase();
+      try {
+        const pattern = new RegExp(entry, "i");
+        return (name) => name.toLowerCase() === wanted || pattern.test(name);
+      } catch {
+        return (name) => name.toLowerCase().includes(wanted);
+      }
+    });
+    return (name) => tests.some((test) => test(name));
+  }
+
+  // client/src/core/tmdb-image.ts
+  var isSafeTmdbImagePath = (path) => typeof path === "string" && /^\/[\w.-]+\.(?:jpe?g|png|webp|avif|svg)$/i.test(path);
+  function tmdbImage(size, path) {
+    const file = isSafeTmdbImagePath(path) ? path : "";
+    return file && `https://image.tmdb.org/t/p/${size}${file}`;
+  }
+
   // client/src/features/seerr/core/ui/badges.ts
   function sanitizeProviders(list) {
     if (!Array.isArray(list)) return null;
     const providers = [];
     for (const entry of list) {
-      if (export19(entry) && export22(entry.provider_name) && export20(entry.logo_path)) {
+      if (export21(entry) && export22(entry.provider_name) && isSafeTmdbImagePath(entry.logo_path)) {
         providers.push({ ...entry, provider_name: entry.provider_name, logo_path: entry.logo_path });
       }
     }
@@ -103,7 +121,6 @@
     const { JE, document: document2, window: window2 } = host;
     if (!firstInstall(JE, "ui-badges")) return;
     const internals = groupInternals(JE);
-    const escapeHtml = escapeWith(JE);
     const badgeIconTemplates = /* @__PURE__ */ new Map();
     function appendBadgeIcon(badge, iconHtml) {
       let template = badgeIconTemplates.get(iconHtml);
@@ -129,7 +146,7 @@
         status = info.status || 1;
       }
       const downloads = export5(item);
-      const displayStatus = export12(status, downloads);
+      const displayStatus = export11(status, downloads);
       const config = export52(displayStatus);
       if (!config) {
         badge.style.display = "none";
@@ -139,6 +156,10 @@
       else badge.innerHTML = config.icon;
       badge.className = `jellyseerr-status-badge ${config.cssClass}`;
       badge.style.display = "flex";
+      badge.closest(".jellyseerr-poster-image")?.setAttribute(
+        "aria-label",
+        [item.title || item.name, JE.t(export7(displayStatus).labelKey)].filter(Boolean).join(", ")
+      );
       if (displayStatus === export02.PARTIAL && item.mediaType === "tv" && downloads) {
         badge.style.cursor = "pointer";
         internals.addDownloadProgressHover?.(badge, item);
@@ -190,18 +211,18 @@
       if (rest.length > 0) providerFlushTimer = window2.setTimeout(flushProviderBatch, PROVIDER_BATCH_DELAY_MS);
       const batch = { controller: new AbortController(), lookups };
       for (const lookup of lookups) lookup.batch = batch;
-      const epoch = JE.session?.getEpoch();
+      const epoch = JE.session?.getEpoch(), asked = JE.core?.api?.manager?.cacheStamp?.();
       const items = lookups.map((l) => l.key).join(",");
       const api = JE.core?.api;
       const pending = api ? api.plugin(`/watch-providers?items=${items}&region=${region}`, { signal: batch.controller.signal, priority: "low" }) : Promise.reject(new Error("core API unavailable"));
       pending.then((data) => {
-        const results = export19(data) && export19(data.results) ? data.results : {};
+        const results = export21(data) && export21(data.results) ? data.results : {};
         const cacheable = !JE.session || epoch === void 0 || JE.session.isCurrent(epoch);
         for (const lookup of lookups) {
           const providers = sanitizeProviders(results[lookup.key]);
           if (providers && cacheable) {
             try {
-              JE.core?.api?.manager?.setCache?.(lookup.cacheKey, providers);
+              JE.core?.api?.manager?.setCache?.(lookup.cacheKey, providers, asked);
             } catch (error) {
               console.debug(`${LOG_UI} Provider cache write skipped:`, error);
             }
@@ -251,22 +272,14 @@
       const config = JE.pluginConfig;
       if (!config?.TmdbEnabled && !config?.JellyseerrEnabled) return;
       const defaults = configList(config.DEFAULT_PROVIDERS);
-      const ignored = configList(config.IGNORE_PROVIDERS);
+      const ignored = ignoredProviders(configList(config.IGNORE_PROVIDERS));
       try {
         if (followsSeerrRegion()) await JE.jellyseerrAPI?.getStreamingRegion();
         let providers = await getFlatrateProviders(mediaType, tmdbId, signal);
-        if (signal && !container.isConnected) return;
+        if (signal && (signal.aborted || !container.isConnected)) return;
         if (!providers || providers.length === 0) return;
         if (defaults.length > 0) providers = providers.filter((p) => defaults.includes(p.provider_name));
-        if (ignored.length > 0) {
-          try {
-            const patterns = ignored.map((pattern) => new RegExp(pattern, "i"));
-            providers = providers.filter((p) => !patterns.some((regex) => regex.test(p.provider_name)));
-          } catch (error) {
-            console.error(`${LOG_UI} Invalid regex in IGNORE_PROVIDERS setting.`, error);
-          }
-        }
-        providers = providers.filter((p) => export20(p.logo_path));
+        providers = providers.filter((p) => !ignored(p.provider_name) && isSafeTmdbImagePath(p.logo_path));
         for (const provider of providers.slice(0, 4)) {
           const img = document2.createElement("img");
           img.loading = "lazy";
@@ -275,7 +288,8 @@
           img.width = 92;
           img.height = 92;
           img.alt = provider.provider_name || "";
-          img.src = `https://image.tmdb.org/t/p/w92${provider.logo_path}`;
+          img.referrerPolicy = "no-referrer";
+          img.src = tmdbImage("w92", provider.logo_path);
           img.title = provider.provider_name;
           img.onerror = () => {
             img.remove();
@@ -312,13 +326,13 @@
       if (!container) return;
       const badge = document2.createElement("div");
       badge.className = "jellyseerr-collection-badge";
-      badge.innerHTML = `<span class="material-icons">collections</span><span>${escapeHtml(item.collection.name ?? "") || JE.t("jellyseerr_card_badge_collection")}</span>`;
-      badge.title = `Part of ${item.collection.name || "collection"}`;
+      badge.innerHTML = `<span class="material-icons" aria-hidden="true">collections</span><span>${escapeHtml(item.collection.name ?? "") || JE.t("jellyseerr_card_badge_collection")}</span>`;
+      if (item.collection.name) badge.title = JE.t("jellyseerr_card_part_of", { name: item.collection.name });
       container.appendChild(badge);
     }
     internals.setStatusBadge = setStatusBadge;
     internals.fetchProviderIcons = fetchProviderIcons;
-    internals.isSafeTmdbImagePath = export20;
+    internals.setHasIcons = setHasIcons;
     internals.addMediaTypeBadge = addMediaTypeBadge;
     internals.addCollectionMembershipBadge = addCollectionMembershipBadge;
   }

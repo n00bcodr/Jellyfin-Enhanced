@@ -1,10 +1,11 @@
 using System;
-using System.Collections.Concurrent;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 {
@@ -25,7 +26,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         // admin turning protection on while the server is running.
         private static readonly TimeSpan NoCsrfTtl = TimeSpan.FromMinutes(10);
 
-        private static readonly ConcurrentDictionary<string, CacheEntry> Cache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly BoundedMap<string, CacheEntry> Cache = new(64, comparer: StringComparer.OrdinalIgnoreCase);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -55,8 +56,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
             if (response.StatusCode == HttpStatusCode.Forbidden)
             {
-                await response.Content.LoadIntoBufferAsync().ConfigureAwait(false);
-                var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                // This runs before HttpClient's own limit does. An answer that cannot be read ends the write: it is not sent again.
+                string text;
+                try
+                {
+                    await response.Content.LoadIntoBufferAsync(SeerrHttpHelper.MaxBufferedBytes, cancellationToken).ConfigureAwait(false);
+                    text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch
+                {
+                    response.Dispose();
+                    throw;
+                }
+
                 if (text.Contains("csrf", StringComparison.OrdinalIgnoreCase))
                 {
                     response.Dispose();

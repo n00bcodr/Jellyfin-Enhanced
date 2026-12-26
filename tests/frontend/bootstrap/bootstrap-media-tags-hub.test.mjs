@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createHarness, jsRoot } from '../helpers/harness.mjs';
+import { createApiClient, createHarness, jsRoot } from '../helpers/harness.mjs';
+import { sharedWindow } from '../helpers/shared-window.mjs';
 
 const en = JSON.parse(readFileSync(resolve(jsRoot, 'locales/en.json'), 'utf8'));
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 const KIDS = '22222222222222222222222222222222';
 const LOCKED = 'cccccccccccccccccccccccccccccccc';
@@ -14,51 +17,24 @@ const otherToggles = ['autoPauseToggle', 'autoResumeToggle', 'autoPipToggle', 'a
   'randomButtonToggle', 'randomUnwatchedOnly', 'randomScopeCurrentContainer', 'showWatchProgressToggle', 'showFileSizesToggle', 'showItemBitrateToggle', 'showAudioLanguagesToggle',
   'removeContinueWatchingToggle', 'pauseScreenToggle', 'disableCustomSubtitleStyles', 'longPress2xEnabled', 'pipButtonEnabled', 'jumpBackButtonEnabled', 'subtitleSyncButtonEnabled', 'randomIncludeMovies', 'randomIncludeShows'];
 
-/**
- * The real panel host (ui-panel.js) around the real Media Tags hub with
- * every tag section in it (group editor, rules and locks, live preview) and
- * the real settings wiring; the other panel sections are stubbed. The panel
- * nav and search come from the host. jsdom has no layout, so element boxes
- * are faked (the host skips invisible controls when it keeps Tab inside).
- * @param {import('node:test').TestContext} t
- * @param {{stored?: object, plugin?: object, admin?: boolean, observer?: boolean}} [options]
- */
-function setup(t, { stored = {}, plugin = {}, admin = false, observer = false, phone = false, realUi = false } = {}) {
-  const writes = [], requests = [], observers = [];
-  class FakeIntersectionObserver {
-    constructor(callback) { this.callback = callback; this.targets = []; this.disconnected = false; observers.push(this); }
-    observe(el) { this.targets.push(el); }
-    disconnect() { this.disconnected = true; this.targets = []; }
-    fire() { this.callback(this.targets.map(target => ({ target, isIntersecting: true }))); }
-  }
-  const media = { matches: phone, addEventListener() {}, removeEventListener() {} };
-  const h = createHarness({
-    html: otherToggles.filter(id => !realUi || !['showWatchProgressToggle', 'showFileSizesToggle', 'showItemBitrateToggle', 'showAudioLanguagesToggle', 'removeContinueWatchingToggle'].includes(id)).map(id => `<input type="checkbox" id="${id}">`).join('') + '<input id="pauseScreenDelayInput"><button id="releaseNotesBtn"></button><button id="opener">open</button>',
-    JE: {
-      pluginConfig: { HelpPanelAutocloseDelay: 60000, ...plugin },
-      userConfig: { settings: { tagLayoutSettingsVersion: 1, qualityTagsEnabled: true, ratingTagsEnabled: true, statusTagsEnabled: true, ...stored, isAdmin: admin }, shortcuts: { Shortcuts: [] } },
-      currentSettings: {},
-      t: (key, params) => (params ? `${key}:${Object.values(params).join('|')}` : key),
-      toast() {}, keyListener() {}, initializeShortcuts() {}, state: { activeShortcuts: { x: 1 } }, pauseScreenInstance: {},
-      themer: { getThemeVariables: () => ({ panelBg: '#000', secondaryBg: '#111', primaryAccent: '#0af', altAccent: '#222', blur: '0px', textColor: '#fff', logo: '' }) },
-    },
-    apiClient: {
-      getUrl: (path, query) => `http://jellyfin.test/${path}${query ? `?${new URLSearchParams(query)}` : ''}`,
-      ajax: async request => {
-        requests.push(request.url);
-        if (request.type !== 'GET') { writes.push(JSON.parse(request.data).Settings); return null; }
-        const url = new URL(request.url);
-        if (url.pathname.includes('/user-settings/')) return null;
-        if (url.pathname.endsWith('/UserViews')) return { Items: [{ Id: KIDS, Name: 'Kids' }] };
-        if (url.pathname.endsWith('/Genres')) return { Items: [{ Name: 'Drama' }] };
-        if (url.pathname.includes('/Items')) return { Items: [{ Id: LOCKED, Name: 'Locked Show', Type: 'Series' }] };
-        if (url.pathname.endsWith('/tag-styles')) return { quality: { '4K': { background: 'rgba(1, 2, 3, 0.5)', color: 'rgba(255, 255, 255, 1)' } } };
-        return null;
-      },
-    },
-    globals: { matchMedia: () => media, ...(observer ? { IntersectionObserver: FakeIntersectionObserver } : {}) },
-  });
-  t.after(() => h.close());
+const detailToggles = ['showWatchProgressToggle', 'showFileSizesToggle', 'showItemBitrateToggle', 'showAudioLanguagesToggle', 'removeContinueWatchingToggle'];
+const frame = realUi => otherToggles.filter(id => !realUi || !detailToggles.includes(id)).map(id => `<input type="checkbox" id="${id}">`).join('')
+  + '<input id="pauseScreenDelayInput"><button id="releaseNotesBtn"></button><button id="opener">open</button>';
+const uiStub = '<section class="je-pane" data-pane="ui"><h3 class="je-pane-title">UI</h3></section>';
+
+/** JE as each test finds it (what the modules published stays). */
+const bridge = ({ stored = {}, plugin = {}, admin = false } = {}) => ({
+  pluginConfig: { HelpPanelAutocloseDelay: 60000, ...plugin },
+  userConfig: { settings: { tagLayoutSettingsVersion: 1, qualityTagsEnabled: true, ratingTagsEnabled: true, statusTagsEnabled: true, ...stored, isAdmin: admin }, settingsRevision: 'fixture-loaded', shortcuts: { Shortcuts: [] } },
+  currentSettings: {},
+  t: (key, params) => (params ? `${key}:${Object.values(params).join('|')}` : key),
+  toast() {}, keyListener() {}, initializeShortcuts() {}, state: { activeShortcuts: { x: 1 } }, pauseScreenInstance: {},
+  themer: { getThemeVariables: () => ({ panelBg: '#000', secondaryBg: '#111', primaryAccent: '#0af', altAccent: '#222', blur: '0px', textColor: '#fff', logo: '' }) },
+});
+
+/** A window with the real panel host (ui-panel.js) around the real Media Tags hub; `realUi` has the real UI Settings pane too. */
+function open(realUi = false) {
+  const h = createHarness({ html: frame(realUi), JE: bridge(), globals: { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) } });
   // Boxes for every element: jsdom lays nothing out.
   h.window.Element.prototype.getClientRects = function () { return [{ width: 1, height: 1 }]; };
   for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js', 'tags/tag-layout-styles.js', 'tags/rating-sources.js', 'enhanced/config.js', 'enhanced/icons.js', 'enhanced/helpers.js']) h.load(file);
@@ -66,7 +42,7 @@ function setup(t, { stored = {}, plugin = {}, admin = false, observer = false, p
   h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
   for (const file of ['ui-panel-settings.js', 'ui-panel-tag-editor.js', 'ui-panel-tag-looks.js', 'ui-panel-tag-preview.js', 'ui-panel-media-tags.js']) h.load(`enhanced/settingspanel/${file}`);
   const ui = h.JE.internals.enhancedUi;
-  let uiPane = '<section class="je-pane" data-pane="ui"><h3 class="je-pane-title">UI</h3></section>';
+  let uiPane = uiStub;
   if (realUi) {
     Object.assign(h.JE, { fontSizePresets: [{size:1},{size:1},{size:1}], fontFamilyPresets: [{family:'sans-serif'}],
       subtitlePresets: [], subtitleTextEffectPresets: [], decodeSubtitleColor: () => ({swatch:'#fff',alphaValue:255}), getSubtitleTextShadow: () => 'none' });
@@ -81,7 +57,56 @@ function setup(t, { stored = {}, plugin = {}, admin = false, observer = false, p
     + `<div class="je-panel-main"><button id="jePanelBack"></button>${uiPane}${ui.buildMediaTagsHubHtml(ctx)}</div></div>`;
   for (const name of ['wireShortcutEditor', 'wireHiddenContentListeners', 'wireLanguageControls']) ui[name] = () => {};
   h.load('enhanced/settingspanel/ui-panel.js');
-  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  return h;
+}
+
+/** The panel closes as a user closes it, so nothing of it listens or waits any more. */
+const closePanel = h => h?.document.getElementById('closeSettingsPanel')?.click();
+let page = null;
+const shared = sharedWindow({ open: () => (page = open()), leave: async h => { closePanel(h); await settle(); } });
+
+/**
+ * The real panel host (ui-panel.js) around the real Media Tags hub with
+ * every tag section in it (group editor, rules and locks, live preview) and
+ * the real settings wiring; the other panel sections are stubbed. The panel
+ * nav and search come from the host. jsdom has no layout, so element boxes
+ * are faked (the host skips invisible controls when it keeps Tab inside).
+ * The modules are loaded once for the file; the page, JE's state, the server and the browser are each test's own.
+ * @param {import('node:test').TestContext} t
+ * @param {{stored?: object, plugin?: object, admin?: boolean, observer?: boolean}} [options]
+ */
+function setup(t, { stored = {}, plugin = {}, admin = false, observer = false, phone = false, realUi = false } = {}) {
+  const writes = [], requests = [], observers = [];
+  class FakeIntersectionObserver {
+    constructor(callback) { this.callback = callback; this.targets = []; this.disconnected = false; observers.push(this); }
+    observe(el) { this.targets.push(el); }
+    disconnect() { this.disconnected = true; this.targets = []; }
+    fire() { this.callback(this.targets.map(target => ({ target, isIntersecting: true }))); }
+  }
+  const media = { matches: phone, addEventListener() {}, removeEventListener() {} };
+  let h;
+  if (realUi) { h = open(true); t.after(() => h.close()); } else { closePanel(page); h = shared(t); }
+  h.document.body.innerHTML = frame(realUi);
+  const { t: text, ...state } = bridge({ stored, plugin, admin });
+  Object.assign(h.JE, state, realUi ? {} : { t: text });
+  h.window.matchMedia = () => media;
+  if (observer) h.window.IntersectionObserver = FakeIntersectionObserver;
+  h.window.ApiClient = createApiClient({
+    getUrl: (path, query) => `http://jellyfin.test/${path}${query ? `?${new URLSearchParams(query)}` : ''}`,
+    ajax: async request => {
+      requests.push(request.url);
+      if (request.type !== 'GET') { writes.push(JSON.parse(request.data).Settings); return null; }
+      const url = new URL(request.url);
+      if (url.pathname.includes('/user-settings/')) return null;
+      if (url.pathname.endsWith('/UserViews')) return { Items: [{ Id: KIDS, Name: 'Kids' }] };
+      if (url.pathname.endsWith('/Genres')) return { Items: [{ Name: 'Drama' }] };
+      if (url.pathname.includes('/Items')) return { Items: [{ Id: LOCKED, Name: 'Locked Show', Type: 'Series' }] };
+      if (url.pathname.endsWith('/tag-styles')) return { quality: { '4K': { background: 'rgba(1, 2, 3, 0.5)', color: 'rgba(255, 255, 255, 1)' } } };
+      return null;
+    },
+  });
+  h.JE.currentSettings = h.JE.loadSettings();
+  const ui = h.JE.internals.enhancedUi;
   const $ = selector => h.document.querySelector(selector);
   return {
     ...h, ui, writes, requests, observers, settle, $,
@@ -103,6 +128,70 @@ function setup(t, { stored = {}, plugin = {}, admin = false, observer = false, p
     },
   };
 }
+
+test('a tap on a tag switch redraws the live preview once, after the switch shows its new state', async t => {
+  const h = setup(t);
+  await h.open();
+  const afterPaint = [], dom = h.JE.core.dom, renderer = h.JE.core.tagRenderer, ensureStyles = renderer.ensureStyles;
+  let redraws = 0;
+  h.JE.core.dom = { ...dom, afterNextPaint: callback => { afterPaint.push(callback); } };
+  renderer.ensureStyles = function (...args) { redraws++; return ensureStyles.apply(this, args); };
+  t.after(() => { renderer.ensureStyles = ensureStyles; if (dom) h.JE.core.dom = dom; else delete h.JE.core.dom; });
+  const toggle = h.$('#ratingTagsToggle'), chip = () => h.$('.je-mtp-sample[data-sample="movie"] .rating-overlay-container');
+  assert.ok(chip(), 'the preview shows the rating');
+  // As a browser runs a real tap: the click, then the change, and what each of them left for later in between.
+  toggle.addEventListener('click', event => event.preventDefault(), { once: true });
+  h.click(toggle); await h.settle();
+  await h.change(toggle, false); await h.settle();
+  assert.equal(h.JE.currentSettings.ratingTagsEnabled, false);
+  assert.equal(redraws, 0, 'nothing is redrawn while the tap is being answered');
+  while (afterPaint.length) { afterPaint.shift()(); await h.settle(); }
+  assert.equal(redraws, 1, 'one redraw for the whole tap');
+  assert.equal(chip(), null, 'and it shows the new setting');
+});
+
+test('badges, categories, sources and places are drawn before the posters follow, each tag type once for all that was pressed', async t => {
+  const h = setup(t, { stored: { languageTagsEnabled: true } });
+  await h.open();
+  const afterPaint = [], drawn = [], dom = h.JE.core.dom, { tagRenderer, tagScopes } = h.JE.core, reinitialize = tagRenderer.reinitialize;
+  h.JE.core.dom = { ...dom, afterNextPaint: callback => { afterPaint.push(callback); } };
+  h.JE.core.tagScopes = { ...tagScopes, setOwn() {} };
+  tagRenderer.reinitialize = name => { drawn.push(name); };
+  for (const [name, member] of [['quality', 'Quality'], ['status', 'Status'], ['language', 'Language']]) h.JE[`reinitialize${member}Tags`] = () => { drawn.push(name); };
+  h.JE.reinitializeRatingTags = () => { drawn.push('rating'); throw new Error('one that cannot be drawn'); };
+  t.after(() => {
+    tagRenderer.reinitialize = reinitialize;
+    if (tagScopes) h.JE.core.tagScopes = tagScopes; else delete h.JE.core.tagScopes;
+    if (dom) h.JE.core.dom = dom; else delete h.JE.core.dom;
+  });
+  const flip = el => { el.checked = !el.checked; el.dispatchEvent(new h.window.Event('change', { bubbles: true })); };
+  const [category, another] = h.document.querySelectorAll('#qualityTagsSubToggles .je-quality-cat-row input');
+  for (const el of [category, another, h.$('#showLowQualitySourceTagToggle'), h.$('[data-rating-source]'), h.$('#statusTagsTrendingToggle'), h.$('#statusTagsNewReleaseToggle')]) flip(el);
+  const place = h.document.createElement('input');
+  Object.assign(place, { type: 'checkbox', id: 'place' });
+  Object.assign(place.dataset, { jeScopeGroup: 'genre', jeScope: 'home' });
+  h.$('#jeTagGroupEditor').append(place);
+  flip(place);
+  assert.deepEqual(drawn, [], 'the press only shows its switch');
+  h.expectConsoleError(/could not be drawn again/);
+  while (afterPaint.length) afterPaint.shift()();
+  await h.settle();
+  assert.deepEqual(drawn, ['quality', 'rating', 'status', 'genre'], 'the others are drawn although one cannot be');
+  flip(h.$('#statusTagsTrendingToggle'));
+  h.JE.currentSettings.statusTagsEnabled = false;
+  while (afterPaint.length) afterPaint.shift()();
+  await h.settle();
+  assert.equal(drawn.length, 4, 'a tag type that is off by then is not drawn');
+  const strict = h.$('[data-language-priority-strict]');
+  strict.value = 'true';
+  strict.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  await h.settle();
+  assert.equal(h.$('[data-language-priority-status]').textContent, 'language_priority_saved');
+  flip(h.$('input[data-language-key]'));
+  assert.equal(drawn.length, 4, 'the preferred languages are saved and shown before the posters follow');
+  while (afterPaint.length) afterPaint.shift()();
+  assert.deepEqual(drawn.slice(4), ['language']);
+});
 
 test('the hub is a real tablist: roles, names, roving tabindex and Left/Right/Home/End with automatic activation', async t => {
   const h = setup(t);
@@ -187,6 +276,37 @@ test('a user with presets allowed gets Colours with eight tiles painted from eac
   assert.equal(chip.style.getPropertyPriority('background'), 'important', 'the user\'s own preset stylesheet cannot bleed into another tile');
   await h.change(h.$('input[name="jeTagPreset"][value="glass"]'), true);
   assert.equal(h.saved().tagStylePreset, 'glass');
+});
+
+test('the preset tiles are asked for when somebody goes for Colours, painted together, and kept for the next time', async t => {
+  const h = setup(t, { plugin: { TagStylesAllowUserPreset: true } });
+  const ajax = h.window.ApiClient.ajax, waiting = [];
+  h.window.ApiClient.ajax = async request => {
+    const answer = await ajax(request);
+    if (request.url.includes('/tag-styles')) await new Promise(resolve => waiting.push(resolve));
+    return answer;
+  };
+  const styles = () => h.requests.filter(u => u.includes('/tag-styles')).length;
+  const painted = () => Array.from(h.document.querySelectorAll('.je-mth-preset-chips [data-chip="quality"]'), chip => chip.style.getPropertyValue('background')).filter(Boolean).length;
+  await h.open();
+  h.tab('colours').dispatchEvent(new h.window.Event('pointerover', { bubbles: true }));
+  await h.settle();
+  assert.equal(styles(), 8, 'asked for before the tab opens');
+  h.click(h.tab('colours'));
+  waiting.splice(0, 7).forEach(answer => answer());
+  await h.settle();
+  assert.equal(styles(), 8, 'and only once');
+  assert.equal(painted(), 0, 'not one after the other');
+  waiting.shift()();
+  await h.settle();
+  assert.equal(painted(), 8);
+
+  h.$('#closeSettingsPanel').click();
+  await h.open();
+  h.click(h.tab('colours'));
+  await h.settle();
+  assert.equal(painted(), 8, 'complete at once the next time');
+  assert.equal(styles(), 8, 'without asking again');
 });
 
 test('an admin gets the Server tab with four Media Tags tab pointers and the colour editor card', async t => {
@@ -430,6 +550,36 @@ test('the preview is built only once Media Tags is on screen and torn down with 
   assert.equal(h.document.querySelectorAll('.je-tag-host').length, 0);
 });
 
+test('while the preview is folded away behind the phone strip only the sample the strip follows is drawn; all of them once it shows', async t => {
+  const h = setup(t, { observer: true }), sizes = [];
+  h.window.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; this.open = true; sizes.push(this); }
+    observe(el) { this.target = el; }
+    disconnect() { this.open = false; }
+  };
+  t.after(() => { delete h.window.ResizeObserver; });
+  await h.open();
+  const drawn = () => Array.from(h.document.querySelectorAll('.je-mtp-sample'), el => (el.querySelector('.je-tag-host') ? el.dataset.sample : null)).filter(Boolean);
+  const fold = h.$('#jeMthPreview');
+  fold.style.display = 'none';
+  h.observers.at(-1).fire();
+  assert.deepEqual(drawn(), ['movie']);
+  assert.match(h.$('.je-mth-strip-text').textContent, /panel_media_tags_preview_title_movie/);
+  h.click(h.tab('rules'));
+  await h.settle();
+  assert.match(h.$('.je-mth-strip-text').textContent, /panel_media_tags_preview_title_episode/, 'the strip has the look of the episode, which was not drawn before');
+  assert.ok(drawn().includes('episode'));
+  assert.ok(drawn().length < 4);
+
+  const size = sizes.find(s => s.target === fold);
+  fold.style.display = '';
+  size.callback([]);
+  await h.settle();
+  assert.equal(drawn().length, 4, 'complete when it is unfolded');
+  h.$('#closeSettingsPanel').click();
+  assert.equal(size.open, false);
+});
+
 test('the last open tab comes back on the next open, per user; a tab the user no longer has falls back to Layout', async t => {
   const h = setup(t);
   await h.open();
@@ -571,81 +721,89 @@ test('turning inherited shape defaults off persists an explicit opt-out through 
   assert.equal(reload.$('.je-mtp-sample[data-sample="episode"] .je-tag-host').dataset.jeLayout, 'corners');
 });
 
-for (const slot of ['tl', 'tc', 'tr', 'ml', 'c', 'mr', 'bl', 'bc', 'br']) {
-  test(`shape editor and preview retain ${slot} through shape, rule and lock precedence`, async t => {
-    const shape = { layout: 'corners', slots: [{ group: 'quality', slot }] };
-    const h = setup(t, { stored: { tagShapeOverrides: { landscape: shape, list: shape } } });
-    await h.open();
-    const placed = sample => h.$(`.je-mtp-sample[data-sample="${sample}"] [data-je-slot="${slot}"] [data-je-group="quality"]`);
-    assert.ok(placed('episode'));
-    assert.ok(placed('list'));
-    for (const name of ['landscape', 'list']) {
-      const row = h.$(`[data-shape="${name}"] [data-shape-group="quality"]`);
+test('shape editor and preview retain every position through shape, rule and lock precedence', async t => {
+  const SLOTS = ['tl', 'tc', 'tr', 'ml', 'c', 'mr', 'bl', 'bc', 'br'];
+  const look = slot => ({ layout: 'corners', slots: [{ group: 'quality', slot }] });
+  const h = setup(t, { stored: { tagShapeOverrides: { landscape: look('br'), list: look('bl') } } });
+  await h.open();
+  const at = sample => h.$(`.je-mtp-sample[data-sample="${sample}"] [data-je-group="quality"]`)?.closest('[data-je-slot]')?.dataset.jeSlot;
+  const source = () => h.$('.je-mtp-sample[data-sample="episode"] .je-mtp-meta').textContent;
+  assert.deepEqual([at('episode'), at('list')], ['br', 'bl'], 'the preview shows the stored positions');
+  for (const slot of SLOTS) {
+    for (const [shape, sample] of [['landscape', 'episode'], ['list', 'list']]) {
+      const row = h.$(`[data-shape="${shape}"] [data-shape-group="quality"]`);
       const pills = [...row.querySelectorAll('[data-shape-action="slot"]')].map(pill => pill.dataset.value);
-      for (const anchor of ['tl', 'tc', 'tr', 'ml', 'c', 'mr', 'bl', 'bc', 'br']) assert.ok(pills.includes(anchor));
+      for (const anchor of SLOTS) assert.ok(pills.includes(anchor), `the ${shape} editor at ${slot} offers ${anchor}`);
       h.click(row.querySelector(`[data-shape-action="slot"][data-value="${slot}"]`));
       await h.settle();
-      assert.ok(h.saved().tagShapeOverrides[name].slots.some(s => s.group === 'quality' && s.slot === slot));
+      assert.ok(h.saved().tagShapeOverrides[shape].slots.some(s => s.group === 'quality' && s.slot === slot), `the ${shape} editor saves ${slot}`);
+      assert.equal(at(sample), slot, `the preview follows the ${shape} editor to ${slot}`);
     }
+  }
+  const id = h.$('.je-mtp-sample[data-sample="episode"] .je-mtp-card').dataset.id;
+  for (const slot of SLOTS) {
+    h.JE.currentSettings.tagLayoutLocks = null;
     await h.JE.core.tagLook.saveRules([{ id: 'episode', when: [{ field: 'type', value: 'Episode' }], layout: 'bands',
-      shapes: { landscape: shape, list: shape } }]);
+      shapes: { landscape: look(slot), list: look(slot) } }]);
     await h.settle(); await h.settle();
-    assert.ok(placed('episode'));
-    assert.match(h.$('.je-mtp-sample[data-sample="episode"] .je-mtp-meta').textContent, /source_rule/);
-    const id = h.$('.je-mtp-sample[data-sample="episode"] .je-mtp-card').dataset.id;
-    h.JE.currentSettings.tagLayoutLocks = { [id]: { layout: 'summary', lockedAt: 1, shapes: { landscape: shape } } };
+    assert.equal(at('episode'), slot, `a rule places the episode at ${slot}`);
+    assert.match(source(), /source_rule/, `rule at ${slot}`);
+    const locked = SLOTS.at(SLOTS.indexOf(slot) - 1);   // another position than the rule's
+    h.JE.currentSettings.tagLayoutLocks = { [id]: { layout: 'summary', lockedAt: 1, shapes: { landscape: look(locked) } } };
     h.ui.mediaTagsHub.refreshPreview();
     await h.settle(); await h.settle();
-    assert.ok(placed('episode'));
-    assert.match(h.$('.je-mtp-sample[data-sample="episode"] .je-mtp-meta').textContent, /source_lock/);
-  });
-}
+    assert.equal(at('episode'), locked, `a lock places the episode at ${locked}`);
+    assert.match(source(), /source_lock/, `lock at ${locked}`);
+  }
+});
 
 // Exercise the actual panel host, delegated clicks, settings transport and
-// preview resolver at both ends of the 1..10, All sequence in each editor.
-for (const editor of ['landscape', 'list', 'default']) {
-  for (const initial of [0, 1, 10]) {
-    test(`${editor} quality cap boundary ${initial}: saved limits, disabled controls and preview agree`, async t => {
-      const shape = editor !== 'default';
-      const h = setup(t, { stored: shape
-        ? { tagShapeOverrides: { [editor]: { layout: 'bands', density: 'compact', caps: { quality: initial } } } }
-        : { tagGroupCaps: { quality: initial } } });
-      await h.open();
-      h.click(h.tab(shape ? 'layout' : 'groups'));
-      const row = () => h.$(shape ? `[data-shape="${editor}"] [data-shape-group="quality"]` : '.je-tge-row[data-group="quality"]');
-      if (!shape) h.click(row().querySelector('.je-tge-expand'));
-      const step = dir => row().querySelector(shape ? `[data-shape-action="cap"][data-value="${dir}"]` : `[data-step="${dir}"]`);
-      const value = () => row().querySelector('output').textContent;
-      const sample = shape ? editor === 'landscape' ? 'episode' : 'list' : 'movie';
-      const chips = () => h.$(`.je-mtp-sample[data-sample="${sample}"]`).querySelectorAll('[data-je-group="quality"] .quality-overlay-label').length;
-      const available = shape ? 2 : 5;
-      assert.equal(chips(), initial === 0 ? available : Math.min(initial, available));
-      assert.equal(step(-1).disabled, initial === 1);
-      assert.equal(step(1).disabled, initial === 0);
-      if (initial !== 10) {
-        const count = h.writes.length;
-        h.click(step(initial === 0 ? 1 : -1)); await h.settle();
-        assert.equal(h.writes.length, count, 'a disabled boundary press does not save');
-      }
-      let current = initial;
-      // Travel across 10/All in both directions, and down to 1 and back.
-      const directions = initial === 0 ? [-1, 1, -1, ...Array(9).fill(-1), 1]
-        : initial === 1 ? [1, -1] : [1, -1, -1, 1];
-      for (const dir of directions) {
-        current = dir < 0 ? current === 0 ? 10 : current - 1 : current === 10 ? 0 : current + 1;
-        h.click(step(dir)); await h.settle();
-        const saved = h.saved();
-        assert.equal(shape ? saved.tagShapeOverrides[editor].caps.quality : saved.tagGroupCaps.quality, current);
-        if (shape) assert.equal(saved.tagGroupCaps, null, 'shape edits leave the default caps alone');
-        assert.equal(value(), current === 0
-          ? shape ? 'panel_settings_ui_tag_editor_summary_all' : 'panel_settings_ui_tag_editor_cap_all'
-          : String(current));
-        assert.equal(step(-1).disabled, current === 1);
-        assert.equal(step(1).disabled, current === 0);
-        assert.equal(chips(), current === 0 ? available : Math.min(current, available), 'preview follows the saved cap');
-      }
-    });
-  }
+// preview resolver over the whole 1..10, All sequence in each editor, each
+// from another stored cap (0 is All).
+for (const [editor, stored] of [['landscape', 1], ['list', 10], ['default', 0]]) {
+  test(`${editor} quality cap from ${stored || 'All'} through 1..10 and All: saved limits, disabled controls and preview agree`, async t => {
+    const shape = editor !== 'default';
+    const h = setup(t, { stored: shape
+      ? { tagShapeOverrides: { [editor]: { layout: 'bands', density: 'compact', caps: { quality: stored } } } }
+      : { tagGroupCaps: { quality: stored } } });
+    await h.open();
+    h.click(h.tab(shape ? 'layout' : 'groups'));
+    const row = () => h.$(shape ? `[data-shape="${editor}"] [data-shape-group="quality"]` : '.je-tge-row[data-group="quality"]');
+    if (!shape) h.click(row().querySelector('.je-tge-expand'));
+    const step = dir => row().querySelector(shape ? `[data-shape-action="cap"][data-value="${dir}"]` : `[data-step="${dir}"]`);
+    const sample = shape ? editor === 'landscape' ? 'episode' : 'list' : 'movie';
+    const available = shape ? 2 : 5;
+    let cap = stored;
+    /** The editor and the preview show `cap`, and a press on the button that is disabled there does nothing. */
+    const check = async () => {
+      const where = `${editor} at ${cap || 'All'}`;
+      assert.equal(row().querySelector('output').textContent, cap === 0
+        ? shape ? 'panel_settings_ui_tag_editor_summary_all' : 'panel_settings_ui_tag_editor_cap_all'
+        : String(cap), `${where}: the value`);
+      assert.equal(step(-1).disabled, cap === 1, `${where}: fewer`);
+      assert.equal(step(1).disabled, cap === 0, `${where}: more`);
+      const chips = h.$(`.je-mtp-sample[data-sample="${sample}"]`).querySelectorAll('[data-je-group="quality"] .quality-overlay-label').length;
+      assert.equal(chips, cap === 0 ? available : Math.min(cap, available), `${where}: the preview follows the saved cap`);
+      if (cap > 1) return;
+      const count = h.writes.length;
+      h.click(step(cap === 0 ? 1 : -1)); await h.settle();
+      assert.equal(h.writes.length, count, `${where}: a disabled boundary press does not save`);
+    };
+    const press = async dir => {
+      cap = dir < 0 ? cap === 0 ? 10 : cap - 1 : cap === 10 ? 0 : cap + 1;
+      h.click(step(dir)); await h.settle();
+      const saved = h.saved();
+      assert.equal(shape ? saved.tagShapeOverrides[editor].caps.quality : saved.tagGroupCaps.quality, cap, `${editor} saves ${cap || 'All'}`);
+      if (shape) assert.equal(saved.tagGroupCaps, null, `${editor} at ${cap || 'All'}: shape edits leave the default caps alone`);
+      await check();
+    };
+    await check();
+    if (stored === 0) await press(-1);
+    while (cap !== 0) await press(1);
+    if (stored === 1) { await press(-1); await press(-1); return; }
+    while (cap !== 1) await press(-1);
+    await press(1);
+  });
 }
 
 test('Tag size and Gap controls save, redraw all live samples and restore on reopen', async t => {

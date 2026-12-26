@@ -20,7 +20,7 @@ names each facade member this slice uses and types every reply as `unknown`.
 | `seerr-detail-link.js` | `seerr-detail-link-entry.ts` |
 | `hss-discovery-handler.js` | `hss-discovery-entry.ts` |
 | `item-details.js` | `details-page/item-details-entry.ts`, with `rows.ts` |
-| `issue-reporter.js` | `issues/issue-reporter-entry.ts`, with `issue-model.ts`, `report-markup.ts` |
+| `issue-reporter.js` | `issues/issue-reporter-entry.ts`, with `issue-model.ts`, `report-form.ts` (season and episode), `issue-list.ts`, `issue-thread.ts`, `open-issues.ts` (the number on the button), `report-markup.ts` |
 | `seamless-scroll.js` | `scroll/seamless-scroll-entry.ts`, with `seamless-scroll.ts` |
 
 `domain/` holds pure logic with no browser state: narrowing (`json.ts`), calendar
@@ -114,7 +114,8 @@ and recorded with a `SEERR-DETAILS-*` id in the slice's report.
 
 ## Tests
 
-`tests/frontend/pages/pages-seerr-details-{moreinfo,issue-reporter,links,request-more,scroll}.test.mjs`
+`tests/frontend/pages/pages-seerr-details-{moreinfo,issue-reporter,links,request-more,scroll}.test.mjs`,
+`tests/frontend/pages/pages-seerr-{issue-list,issue-reply,report-at-once}.test.mjs`
 run the emitted scripts over stubbed facades, with the real `seerr-status.js` and
 `modal.js` where they matter; `tests/frontend/helpers/seerr-details.mjs` is their
 shared fixture. `tests/browser/seerr-details-rewrite.spec.cjs` is a small journey in a

@@ -3,11 +3,11 @@
 (() => {
   // client/src/host/context.ts
   function featureContext(feature, core, slots) {
-    const shared4 = core.core?.featureContext;
-    if (typeof shared4 !== "function") {
+    const shared3 = core.core?.featureContext;
+    if (typeof shared3 !== "function") {
       throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
     }
-    return shared4(feature, core, slots);
+    return shared3(feature, core, slots);
   }
   function sharedModule(id) {
     const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
@@ -18,74 +18,18 @@
     return namespace[name];
   }
 
-  // client/src/features/seerr/host-core.ts
-  var coreContexts = /* @__PURE__ */ new WeakMap();
-  function seerrCoreContext(JE) {
-    let ctx = coreContexts.get(JE);
-    if (!ctx) {
-      ctx = featureContext("seerr", JE, {
-        internalSlots: ["jellyseerrUi"],
-        internalsObject: () => JE.internals || (JE.internals = {})
-      });
-      coreContexts.set(JE, ctx);
-    }
-    return ctx;
-  }
-  function seerrCoreHost() {
-    const host = window;
-    const JE = host.JellyfinEnhanced;
-    if (!JE) throw new Error("Jellyfin Enhanced must be initialized before the Seerr core group");
-    return { JE, window: host, document, apiClient: () => host.ApiClient, liveBridge: () => host.JellyfinEnhanced };
-  }
-
-  // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
-  var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export3 = /* @__PURE__ */ sharedExport(shared, "decodeCollectionParts");
-  var export18 = /* @__PURE__ */ sharedExport(shared, "isNumber");
-  var export19 = /* @__PURE__ */ sharedExport(shared, "isRecord");
-  var export20 = /* @__PURE__ */ sharedExport(shared, "isSafeTmdbImagePath");
-  var export22 = /* @__PURE__ */ sharedExport(shared, "isString");
-
-  // client/generated-shared/stub/client/src/features/seerr/core/status.ts
-  var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
-  var export1 = /* @__PURE__ */ sharedExport(shared2, "MEDIA");
-
-  // client/src/features/seerr/core/runtime.ts
-  var LOG_UI = "🪼 Jellyfin Enhanced: Seerr UI:";
-  function groupInternals(JE) {
-    const own = seerrCoreContext(JE).own;
-    return own.jellyseerrUi || (own.jellyseerrUi = { state: { jellyseerrHoverPopover: null, jellyseerrHoverLock: false, active4KPopup: null } });
-  }
-  function firstInstall(JE, name) {
-    const internals = groupInternals(JE);
-    const installed = internals.installed || (internals.installed = /* @__PURE__ */ new Set());
-    if (installed.has(name)) return false;
-    installed.add(name);
-    return true;
-  }
-  var ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" };
-  function escapeWith(JE) {
-    return (value) => {
-      const escape = JE.escapeHtml;
-      if (typeof escape === "function") return escape(value);
-      return String(value ?? "").replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
-    };
-  }
-  function translated(JE, key, fallback, params) {
-    const text2 = params ? JE.t(key, params) : JE.t(key);
-    return text2 && text2 !== key ? text2 : fallback;
-  }
+  // client/src/features/seerr/origin.ts
   function text(read) {
     try {
       const value = read();
-      return export22(value) && value ? value : null;
+      return typeof value === "string" && value ? value : null;
     } catch {
       return null;
     }
   }
   function captureOrigin(host) {
     const session = host.JE.session;
-    const epoch = session ? session.getEpoch() : null;
+    const epoch = session?.getEpoch?.() ?? null;
     const user = () => text(() => host.apiClient()?.getCurrentUserId?.());
     const server = () => text(() => {
       const client = host.apiClient();
@@ -101,199 +45,589 @@
     const startServer = server();
     return {
       epoch,
-      current: () => host.apiClient() === startClient && root() === startRoot && token() === startToken && (!session || epoch === null || session.isCurrent(epoch)) && user() === startUser && server() === startServer
+      current: () => host.apiClient() === startClient && root() === startRoot && token() === startToken && (epoch === null || session?.isCurrent?.(epoch) !== false) && user() === startUser && server() === startServer
     };
+  }
+
+  // client/src/features/seerr/host-core.ts
+  var coreContexts = /* @__PURE__ */ new WeakMap();
+  function seerrCoreContext(JE) {
+    let ctx = coreContexts.get(JE);
+    if (!ctx) {
+      ctx = featureContext("seerr", JE, {
+        internalSlots: ["jellyseerrUi", "seerrAsked"],
+        internalsObject: () => JE.internals || (JE.internals = {})
+      });
+      coreContexts.set(JE, ctx);
+    }
+    return ctx;
+  }
+  var askPage = (host) => ({ JE: host.JE, own: seerrCoreContext(host.JE).own, lease: () => captureOrigin(host) });
+  function seerrCoreHost() {
+    const host = window;
+    const JE = host.JellyfinEnhanced;
+    if (!JE) throw new Error("Jellyfin Enhanced must be initialized before the Seerr core group");
+    return { JE, window: host, document, apiClient: () => host.ApiClient, liveBridge: () => host.JellyfinEnhanced };
+  }
+
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/core/answer-first.ts
+  var FAILURE_MS = 6e3;
+  function createAnswerFirst(say, report) {
+    const lines = /* @__PURE__ */ new Map();
+    let told = 0;
+    function attempt(step) {
+      try {
+        step();
+      } catch (error) {
+        report(error);
+      }
+    }
+    const givesState = ({ press }) => press.state !== void 0;
+    function both({ takeBack: later }, { takeBack: earlier }) {
+      return () => {
+        attempt(later);
+        attempt(earlier);
+      };
+    }
+    async function send(key, line) {
+      while (lines.get(key) === line) {
+        const [entry] = line;
+        if (!entry) {
+          lines.delete(key);
+          return;
+        }
+        const { press } = entry;
+        try {
+          const answer = await press.send();
+          if (lines.get(key) !== line) return;
+          line.shift();
+          attempt(() => {
+            press.done?.(answer);
+          });
+        } catch (error) {
+          if (lines.get(key) !== line) return;
+          line.shift();
+          const next = givesState(entry) && line.find(givesState);
+          if (next) {
+            next.takeBack = both(next, entry);
+            continue;
+          }
+          told = Date.now() + FAILURE_MS;
+          attempt(entry.takeBack);
+          attempt(() => {
+            const text3 = press.failed(error);
+            if (text3) say(text3);
+          });
+        }
+      }
+    }
+    return {
+      press(press) {
+        const running = lines.get(press.key), line = running ?? [];
+        const before = line.filter(givesState).pop();
+        if (before && before.press.state === press.state) return;
+        const entry = { press, takeBack() {
+        } };
+        line.push(entry);
+        lines.set(press.key, line);
+        try {
+          entry.takeBack = press.show();
+        } catch (error) {
+          line.pop();
+          if (!running) lines.delete(press.key);
+          throw error;
+        }
+        if (givesState(entry) && before && before !== line[0] && before === line[line.length - 2]) {
+          line.splice(-2, 1);
+          entry.takeBack = both(entry, before);
+          const sent = line.slice(0, -1).filter(givesState).pop();
+          if (sent && sent.press.state === press.state) {
+            line.pop();
+            sent.takeBack = both(entry, sent);
+          }
+        }
+        if (!running) void send(press.key, line);
+      },
+      unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
+      busy: () => lines.size > 0 || Date.now() < told,
+      /** Another user: nothing of the one before is sent, shown or said any more. */
+      forget() {
+        lines.clear();
+        told = 0;
+      }
+    };
+  }
+  function answerFirst(JE) {
+    const core = JE.core ?? (JE.core = {});
+    if (core.answerFirst) return core.answerFirst;
+    const { press, forget, ...rest } = createAnswerFirst(
+      (text3) => {
+        JE.toast?.(escapeHtml(text3), FAILURE_MS, { failed: true });
+      },
+      (error) => {
+        console.error("🪼 Jellyfin Enhanced: after a press:", error);
+      }
+    );
+    JE.session?.onUserChange?.("answer-first", forget);
+    return core.answerFirst = {
+      ...rest,
+      press(what) {
+        JE.session?.checkNow?.("answer-first");
+        press(what);
+      }
+    };
+  }
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/features/shared/seerr-failure.ts
+  function property(value, key) {
+    if (typeof value !== "object" || value === null) return void 0;
+    const found = Reflect.get(value, key);
+    return found;
+  }
+  var text2 = (value) => typeof value === "string" && value ? value : null;
+  function errorStatus(error) {
+    const status = property(error, "status");
+    return typeof status === "number" ? status : null;
+  }
+  function errorBody(error) {
+    const body = property(error, "responseJSON");
+    const outcome = property(body, "requestOutcome");
+    return {
+      message: text2(property(body, "message")),
+      code: text2(property(body, "code")),
+      requestOutcome: outcome === "unknown" || outcome === "rejected" || outcome === "not_sent" ? outcome : null
+    };
+  }
+  function mayHaveGoneThrough(error) {
+    const { requestOutcome } = errorBody(error);
+    if (requestOutcome !== null) return requestOutcome === "unknown";
+    const status = errorStatus(error);
+    return status === null || status >= 500;
+  }
+
+  // client/src/features/seerr/core/runtime.ts
+  var LOG_UI = "🪼 Jellyfin Enhanced: Seerr UI:";
+  function groupInternals(JE) {
+    const own = seerrCoreContext(JE).own;
+    return own.jellyseerrUi || (own.jellyseerrUi = { state: { jellyseerrHoverPopover: null, jellyseerrHoverLock: false, active4KPopup: null } });
+  }
+  function firstInstall(JE, name) {
+    const internals = groupInternals(JE);
+    const installed = internals.installed || (internals.installed = /* @__PURE__ */ new Set());
+    if (installed.has(name)) return false;
+    installed.add(name);
+    return true;
+  }
+  function translated(JE, key, fallback, params) {
+    const text3 = params ? JE.t(key, params) : JE.t(key);
+    return text3 && text3 !== key ? text3 : fallback;
+  }
+  function dialogTurn(JE) {
+    const internals = groupInternals(JE);
+    const turn = internals.dialogTurns = (internals.dialogTurns ?? 0) + 1;
+    const page = window.location.hash;
+    return () => internals.dialogTurns === turn && window.location.hash === page;
   }
   function thrownProperty(error, key) {
     if (typeof error !== "object" || error === null) return void 0;
     const value = Reflect.get(error, key);
     return value;
   }
-  function errorStatus(error) {
-    const status = thrownProperty(error, "status");
-    return export18(status) ? status : null;
-  }
-  function errorBody(error) {
-    const body = thrownProperty(error, "responseJSON");
-    if (!export19(body)) return { message: null, code: null, requestOutcome: null };
-    return {
-      message: export22(body.message) && body.message ? body.message : null,
-      code: export22(body.code) && body.code ? body.code : null,
-      requestOutcome: body.requestOutcome === "unknown" || body.requestOutcome === "rejected" || body.requestOutcome === "not_sent" ? body.requestOutcome : null
-    };
-  }
   var RequestNotSentError = class extends Error {
-    constructor(reason, detail) {
+    /** `unread`: what had to be known first could not be read; `status`: the answer to that. */
+    constructor(reason, detail, status = null) {
       super(detail);
       this.reason = reason;
+      this.status = status;
       this.name = "SeerrRequestNotSent";
     }
   };
+  function isIdentityChange(error) {
+    return thrownProperty(error, "name") === "SeerrRequestNotSent" && thrownProperty(error, "reason") === "identity-changed";
+  }
   function classifyFailure(error, quotaEnabled) {
     if (error instanceof RequestNotSentError || error instanceof Error && error.name === "SeerrRequestNotSent") return "not-sent";
     const status = errorStatus(error);
     const { message, requestOutcome } = errorBody(error);
-    if (requestOutcome === "unknown") return "uncertain";
     if (requestOutcome === "not_sent") return "not-sent";
-    if (status === null || status >= 500 && requestOutcome !== "rejected") return "uncertain";
+    if (mayHaveGoneThrough(error)) return "uncertain";
     if (status === 403 && quotaEnabled && /quota\s+exceeded/i.test(message || "")) return "quota";
     if (status === 404) return "user-not-found";
     if (status === 403) return "permission";
     return "rejected";
   }
-  function hashQuery(location) {
-    const query = location.hash.split("?")[1];
-    return new URLSearchParams(query).get("query");
+  var REQUEST_ERROR_CODES = ["request_as_unknown", "folder_unknown", "no_request_permission", "no_issue_permission", "no_issue_view_permission"];
+  function requestErrorText(JE, error) {
+    const status = errorStatus(error);
+    if (status === 404) return JE.t("jellyseerr_btn_user_not_found");
+    const { code, message } = errorBody(error);
+    if (code && REQUEST_ERROR_CODES.includes(code)) return JE.t(`jellyseerr_err_${code}`);
+    if (message) return message;
+    return status === 403 ? JE.t("jellyseerr_err_no_request_permission") : JE.t("jellyseerr_btn_error");
+  }
+  function hasRequestReason(error) {
+    const status = errorStatus(error);
+    const { code, message } = errorBody(error);
+    return status === 404 || status === 403 || !!message || !!code && REQUEST_ERROR_CODES.includes(code);
+  }
+  function uncertainMessage(JE) {
+    return translated(JE, "jellyseerr_request_outcome_unknown", "Request status unknown. Check Seerr before requesting again.");
   }
 
-  // client/generated-shared/stub/client/src/features/seerr/core/ui/icon-markup.ts
-  var shared3 = /* @__PURE__ */ sharedModule("features/seerr/core/ui/icon-markup");
-  var export0 = /* @__PURE__ */ sharedExport(shared3, "ICONS");
+  // client/generated-shared/stub/client/src/features/seerr/core/status.ts
+  var shared = /* @__PURE__ */ sharedModule("features/seerr/core/status");
+  var export0 = /* @__PURE__ */ sharedExport(shared, "DISPLAY");
+  var export1 = /* @__PURE__ */ sharedExport(shared, "MEDIA");
+  var export2 = /* @__PURE__ */ sharedExport(shared, "REQUEST");
+  var export6 = /* @__PURE__ */ sharedExport(shared, "getButtonConfig");
+  var export9 = /* @__PURE__ */ sharedExport(shared, "isRequestable");
+  var export11 = /* @__PURE__ */ sharedExport(shared, "resolveDisplayStatus");
+
+  // client/src/features/seerr/core/ask.ts
+  var MEDIA_ASKED = "jellyseerr-media-asked";
+  function statusAfter(answer, is4k) {
+    const { status, media } = answer ?? {};
+    if (status === export2.PENDING) return export1.PENDING;
+    if (status === export2.APPROVED) return export1.PROCESSING;
+    return Number(is4k ? media?.status4k : media?.status) || export1.PROCESSING;
+  }
+  var askedOf = (own, mediaType, tmdbId, is4k) => own.seerrAsked?.find((asked) => asked.mediaType === mediaType && asked.is4k === is4k && asked.tmdbId === String(tmdbId));
+  var isAsked = (...title) => !!askedOf(...title);
+  var isWaiting = (...title) => askedOf(...title)?.waits === true;
+  var isUnsure = (error) => classifyFailure(error, true) === "uncertain";
+  function tell(asked, step, status) {
+    const { mediaType, tmdbId, is4k } = asked;
+    document.dispatchEvent(new CustomEvent(MEDIA_ASKED, { detail: { mediaType, tmdbId, is4k, step, status } }));
+  }
+  function sentence({ JE }, { title, mediaType, is4k }, error) {
+    const t = JE.t ?? ((key) => key);
+    const name = is4k ? `${title} (4K)` : title;
+    if (JE.jellyseerrUI?.isQuotaError?.(error)) {
+      void JE.jellyseerrUI.showQuotaErrorDialog?.(error, mediaType);
+      return null;
+    }
+    if (isUnsure(error)) return `${name}: ${uncertainMessage({ t })}`;
+    const what = t("jellyseerr_not_requested", { title: name });
+    return hasRequestReason(error) ? `${what} ${requestErrorText({ t }, error)}` : what;
+  }
+  function follow({ JE, own }) {
+    const all = own.seerrAsked = [];
+    JE.session?.onUserChange?.("seerr-asked", () => {
+      for (const former of all.splice(0)) tell(former, "undone");
+    });
+    return all;
+  }
+  function askAtOnce(page, ask) {
+    const { JE, own } = page;
+    const { mediaType, is4k } = ask, tmdbId = String(ask.tmdbId);
+    const asked = { mediaType, tmdbId, is4k, waits: !!ask.turn };
+    const account = page.lease();
+    const all = own.seerrAsked ?? follow(page);
+    const over = () => {
+      const at = all.indexOf(asked);
+      if (at >= 0) all.splice(at, 1);
+    };
+    const end = (step, status) => {
+      over();
+      tell(asked, step, status);
+    };
+    pressOnce();
+    answerFirst(JE).press({
+      key: `seerr:${mediaType}:${tmdbId}:${is4k ? "4k" : "hd"}`,
+      // (A film is asked for once; of a show each press can mean other seasons.)
+      ...mediaType === "movie" && { state: true },
+      show() {
+        all.push(asked);
+        tell(asked, "asked");
+        return () => {
+          if (all.includes(asked)) end("undone");
+        };
+      },
+      send: () => ask.send(),
+      done(answer) {
+        if (!account.current()) {
+          end("undone");
+          return;
+        }
+        const status = statusAfter(answer, is4k);
+        end("made", status);
+        ask.done?.(status, answer);
+        ask.settled?.(true);
+      },
+      failed(error) {
+        if (!account.current() || isIdentityChange(error)) return null;
+        ask.settled?.(false);
+        if (isUnsure(error)) tell(asked, "unsure");
+        if (!ask.failed) return sentence(page, ask, error);
+        ask.failed(error);
+        return null;
+      }
+    });
+    void ask.turn?.then(() => {
+      asked.waits = false;
+      if (all.includes(asked)) tell(asked, "sent");
+    });
+  }
+
+  // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
+  var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
+  var export3 = /* @__PURE__ */ sharedExport(shared2, "decodeCollectionParts");
+  var export21 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export22 = /* @__PURE__ */ sharedExport(shared2, "isString");
+
+  // client/src/features/seerr/core/advanced-options.ts
+  var field = (root, id) => {
+    const element = root.querySelector(`#${id}`);
+    return element instanceof HTMLSelectElement || element instanceof HTMLInputElement ? element.value : "";
+  };
+  var UNREAD_SERVER = "unread";
+  var YOURSELF = "yourself";
+  function requester(root, idPrefix) {
+    const chosen = root.querySelector(`#${idPrefix}-user option:checked`);
+    const userId = chosen && !chosen.dataset[YOURSELF] ? parseInt(chosen.value, 10) : NaN;
+    if (!chosen || !Number.isInteger(userId)) return {};
+    const { account } = chosen.dataset;
+    return account === void 0 ? { userId } : { userId, requestedFor: { jellyfinUserId: account || null, name: chosen.textContent ?? "" } };
+  }
+  function readAdvancedOptions(root, idPrefix) {
+    if (!/^[A-Za-z0-9_-]+$/.test(idPrefix)) return null;
+    const server = field(root, `${idPrefix}-server`);
+    const quality = field(root, `${idPrefix}-quality`);
+    const folder = field(root, `${idPrefix}-folder`);
+    const person = requester(root, idPrefix);
+    if (server && root.querySelector(`#${idPrefix}-server option:checked`)?.dataset[UNREAD_SERVER]) return { serverId: parseInt(server, 10), ...person };
+    if (!server || !quality || !folder) return null;
+    const tags = Array.from(root.querySelectorAll(`#${idPrefix}-tags .jellyseerr-tag-chip.selected`)).map((chip) => parseInt(chip.dataset.tagId || "", 10)).filter((id) => Number.isInteger(id));
+    return { serverId: parseInt(server, 10), profileId: parseInt(quality, 10), rootFolder: folder, tags, ...person };
+  }
+  function autoApproveNotice(JE, escapeHtml2, mediaType, is4k) {
+    if (!JE.jellyseerrAPI?.willAutoApprove?.(mediaType, !!is4k)) return "";
+    return `<div class="jellyseerr-auto-approve"><span class="material-icons" aria-hidden="true">check_circle</span><span>${escapeHtml2(JE.t("jellyseerr_auto_approve_notice"))}</span></div>`;
+  }
+
+  // client/src/core/tmdb-image.ts
+  var isSafeTmdbImagePath = (path) => typeof path === "string" && /^\/[\w.-]+\.(?:jpe?g|png|webp|avif|svg)$/i.test(path);
+  function tmdbImage(size, path) {
+    const file = isSafeTmdbImagePath(path) ? path : "";
+    return file && `https://image.tmdb.org/t/p/${size}${file}`;
+  }
 
   // client/src/features/seerr/core/ui/request-modals.ts
-  var select = (root, id) => {
-    const element = root.querySelector(`#${id}`);
-    return element instanceof HTMLSelectElement ? element : null;
+  var ROW_CLASSES = {
+    [export0.AVAILABLE]: "available",
+    [export0.AVAILABLE_UPDATING]: "available",
+    [export0.PARTIAL]: "partially-available",
+    [export0.PROCESSING]: "processing",
+    [export0.REQUESTED]: "pending",
+    [export0.PENDING]: "pending",
+    [export0.BLOCKED]: "blocked"
   };
-  function chosenSettings(root, prefix) {
-    const server = select(root, `${prefix}-server`)?.value;
-    const quality = select(root, `${prefix}-quality`)?.value;
-    const folder = select(root, `${prefix}-folder`)?.value;
-    if (!server || !quality || !folder) return null;
-    return { serverId: parseInt(server, 10), profileId: parseInt(quality, 10), rootFolder: folder, tags: [] };
-  }
   function installRequestModals(host) {
-    const { JE, document: document2, window: window2 } = host;
+    const { JE } = host;
     if (!firstInstall(JE, "ui-request-modals")) return;
     const ui = JE.jellyseerrUI || (JE.jellyseerrUI = {});
     const internals = groupInternals(JE);
-    const escapeHtml = escapeWith(JE);
-    const icons = () => internals.icons ?? export0;
     const posterNotFound = () => JE.cdn?.url?.("ibb", "fdbkXQdP/jellyseerr-poster-not-found.png") ?? "";
-    function showMovieRequested(tmdbId) {
-      const id = String(tmdbId);
-      if (!/^\d+$/.test(id)) return;
-      for (const button of document2.querySelectorAll(`.jellyseerr-request-button[data-tmdb-id="${id}"]`)) {
-        if (button.dataset.mediaType && button.dataset.mediaType !== "movie") continue;
-        button.innerHTML = `<span>${JE.t("jellyseerr_btn_requested")}</span>${icons().requested}`;
-        button.classList.remove("jellyseerr-button-request");
-        button.classList.add("jellyseerr-button-pending");
-      }
-    }
+    const showUser = () => !!JE.helpers?.isAdmin?.();
     function addQuotaChip(modalElement, mediaType) {
       const body = modalElement.querySelector(".jellyseerr-modal-body");
-      const api = JE.jellyseerrAPI;
-      if (!body || !api) return;
-      api.fetchUserQuota().then((quota) => {
-        const chip = internals.buildQuotaChip?.(quota, mediaType) ?? null;
-        if (chip && document2.body.contains(modalElement)) body.insertBefore(chip, body.firstChild);
-      }).catch((error) => console.warn(`${LOG_UI} Quota chip render failed:`, error));
+      if (body instanceof HTMLElement) void internals.showQuotaLine?.(body, mediaType, () => true);
     }
+    let openMovie = null;
+    const refused = /* @__PURE__ */ new Map();
+    JE.session?.onUserChange?.("seerr-refused-movie", () => {
+      refused.clear();
+    });
     async function showMovieRequestModal(tmdbId, title, searchResultItem, is4k = false) {
       const modal = JE.jellyseerrModal;
       const api = JE.jellyseerrAPI;
       if (!modal || !api) return;
+      const movie = `${tmdbId}:${is4k}`;
+      if (openMovie === movie) return;
       const origin = captureOrigin(host);
-      const backdropPath = export19(searchResultItem) && export22(searchResultItem.backdropPath) ? searchResultItem.backdropPath : null;
+      const backdropPath = export21(searchResultItem) && export22(searchResultItem.backdropPath) ? searchResultItem.backdropPath : null;
+      dialogTurn(JE);
       let optionsFailed = false;
       const { modalElement, show } = modal.create({
         title: JE.t("jellyseerr_modal_title_movie"),
         subtitle: title,
-        bodyHtml: modal.createAdvancedOptionsHTML("movie"),
+        bodyHtml: autoApproveNotice(JE, escapeHtml, "movie", is4k) + modal.createAdvancedOptionsHTML("movie", { showUser: showUser() }),
         backdropPath,
-        onSave: async (modalEl, requestBtn, closeFn) => {
-          const settings = optionsFailed ? {} : chosenSettings(modalEl, "movie");
-          if (!settings) {
+        onClose: () => {
+          if (openMovie === movie) openMovie = null;
+        },
+        onSave: (modalEl, _button, closeFn) => {
+          const settings = optionsFailed ? null : readAdvancedOptions(modalEl, "movie");
+          if (!settings && !optionsFailed) {
             JE.toast?.(JE.t("jellyseerr_modal_toast_options_missing"), 3e3);
             return;
           }
-          if (!origin.current()) {
-            closeFn();
-            return;
-          }
-          requestBtn.disabled = true;
-          requestBtn.innerHTML = `${JE.t("jellyseerr_modal_requesting")}<span class="jellyseerr-button-spinner"></span>`;
-          try {
-            await api.requestMedia(tmdbId, "movie", settings, is4k, searchResultItem);
-            if (!origin.current()) {
-              closeFn();
-              return;
+          closeFn();
+          if (!origin.current()) return;
+          refused.delete(movie);
+          askAtOnce(askPage(host), {
+            mediaType: "movie",
+            tmdbId,
+            is4k,
+            title,
+            send: () => api.requestMedia(tmdbId, "movie", settings ?? {}, is4k, searchResultItem),
+            settled(made) {
+              if (settings && !made) refused.set(movie, settings);
             }
-            showMovieRequested(tmdbId);
-            closeFn();
-          } catch (error) {
-            if (!origin.current() || classifyFailure(error, true) === "not-sent") {
-              closeFn();
-              return;
-            }
-            await internals.handleRequestError?.(error, "movie", requestBtn, JE.t("jellyseerr_modal_request"));
-          }
+          });
         }
       });
+      openMovie = movie;
       show();
       addQuotaChip(modalElement, "movie");
       try {
         const data = await api.fetchAdvancedRequestData("movie");
-        if (origin.current()) modal.populateAdvancedOptions(modalElement, data, "movie", is4k);
+        if (origin.current()) modal.populateAdvancedOptions(modalElement, data, "movie", is4k, refused.get(movie) ?? null);
       } catch (error) {
         optionsFailed = true;
         console.error(`${LOG_UI} Failed to load advanced options:`, error);
-        JE.toast?.(JE.t("jellyseerr_err_load_server_options"), 3e3);
+        if (origin.current()) JE.toast?.(JE.t("jellyseerr_err_load_server_options"), 3e3, { failed: true });
       }
     }
-    async function showCollectionRequestModal(collectionId, collectionName, searchResultItem = null) {
+    function askForCollection(parts, selected, settings) {
+      const origin = captureOrigin(host), page = askPage(host), api = JE.jellyseerrAPI;
+      if (!api) return;
+      const partById = new Map(parts.map((part) => [part.id, part]));
+      let last = Promise.resolve(), left = selected.length;
+      let made = 0, failures = 0, uncertain = 0, quotaHit = null, reason = "";
+      let unsent = selected.length;
+      const stay = (event) => {
+        event.preventDefault();
+        event.returnValue = "";
+      };
+      window.addEventListener("beforeunload", stay);
+      const tellAll = async () => {
+        let text3 = `${JE.t("jellyseerr_toast_collection_requested") || "Requested"} ${made} of ${selected.length} ${JE.t("jellyseerr_toast_movies") || "movies"}`;
+        if (failures > 0) text3 += " " + JE.t("jellyseerr_toast_collection_failed_count", { count: failures });
+        if (reason) text3 += " " + escapeHtml(reason);
+        if (uncertain > 0) {
+          text3 += " " + translated(JE, "jellyseerr_toast_collection_uncertain_count", `${uncertain} with unknown status (check Seerr before requesting again)`, { count: uncertain });
+        }
+        JE.toast?.(text3, 4e3, { failed: failures + uncertain > 0 });
+        if (quotaHit) await ui.showQuotaErrorDialog?.(quotaHit, "movie");
+      };
+      if (selected.length > 1) JE.toast?.(`${JE.t("jellyseerr_btn_requesting") || "Requesting"} ${selected.length} ${JE.t("jellyseerr_toast_movies") || "movies"}`, 4e3);
+      for (const id of selected) {
+        const part = partById.get(id), turn = last.catch(() => void 0);
+        const answer = last = turn.then(() => {
+          if (--unsent === 0) window.removeEventListener("beforeunload", stay);
+          if (quotaHit || !origin.current()) throw new RequestNotSentError("identity-changed", "Not sent");
+          return api.requestMedia(id, "movie", settings, false, part);
+        });
+        answer.then(() => {
+          made++;
+        }, (error) => {
+          if (quotaHit || !origin.current()) return;
+          if (ui.isQuotaError?.(error)) {
+            quotaHit = error;
+            return;
+          }
+          if (classifyFailure(error, true) === "uncertain") uncertain++;
+          else failures++;
+          if (["request_as_unknown", "folder_unknown"].includes(String(errorBody(error).code))) reason = requestErrorText(JE, error);
+          console.error(`Failed to request movie ${id}:`, error);
+        }).then(() => {
+          if (--left === 0 && origin.current()) void tellAll();
+        }).catch(() => void 0);
+        askAtOnce(page, { mediaType: "movie", tmdbId: id, is4k: false, title: part?.title ?? "", turn: id === selected[0] ? void 0 : turn, send: () => answer, failed() {
+        } });
+      }
+    }
+    async function showCollectionRequestModal(collectionId, collectionName) {
       const modal = JE.jellyseerrModal;
       const api = JE.jellyseerrAPI;
       if (!modal || !api) return;
       const origin = captureOrigin(host);
+      const myTurn = dialogTurn(JE);
+      const label = (key, fallback) => JE.t(key) || fallback;
+      const dialogTitle = label("jellyseerr_modal_request_collection", "Request Collection");
+      const buttonText = label("jellyseerr_modal_request_selected_movies", "Request Selected Movies");
+      let closed = false;
+      const standIn = modal.create({
+        title: dialogTitle,
+        subtitle: collectionName,
+        bodyHtml: "",
+        buttonText,
+        loading: true,
+        onSave() {
+        },
+        onClose: () => {
+          closed = true;
+        }
+      });
+      standIn.show();
+      const showAdvanced = api.shouldShowAdvanced();
+      const advancedData = showAdvanced ? api.fetchAdvancedRequestData("movie") : null;
+      advancedData?.catch(() => void 0);
+      const withRequests = api.requestsFromNow?.();
       let details;
       try {
         details = await api.fetchCollectionDetails(collectionId);
       } catch {
         details = null;
       }
-      if (!origin.current()) return;
-      if (!export19(details)) {
-        JE.toast?.(JE.t("jellyseerr_toast_collection_fetch_failed"), 4e3);
+      if (closed || !myTurn() || !origin.current()) {
+        standIn.close?.();
         return;
       }
-      const parts = export3(details);
+      if (!export21(details)) {
+        standIn.close?.();
+        JE.toast?.(JE.t("jellyseerr_toast_collection_fetch_failed"), 4e3, { failed: true });
+        return;
+      }
+      const read = export3(details), parts = withRequests?.(read) ?? read;
       if (parts.length === 0) {
+        standIn.close?.();
         JE.toast?.(JE.t("jellyseerr_toast_no_movies_in_collection"), 4e3);
         return;
       }
-      const showAdvanced = api.shouldShowAdvanced();
-      const label = (key, fallback) => JE.t(key) || fallback;
       const rows = parts.map((movie) => {
         const hasActiveDownloads = (movie.mediaInfo?.downloadStatus?.length ?? 0) > 0;
-        const rawStatus = movie.mediaInfo?.status || export1.UNKNOWN;
-        const status = rawStatus === export1.DELETED && hasActiveDownloads ? export1.PROCESSING : rawStatus;
-        const isDisabled = status === export1.AVAILABLE || status === export1.PENDING || status === export1.PROCESSING;
-        let statusClass = "not-requested";
-        let statusText = label("jellyseerr_season_status_not_requested", "Not Requested");
-        if (status === export1.AVAILABLE) {
-          statusClass = "available";
-          statusText = label("jellyseerr_btn_available", "Available");
-        } else if (status === export1.PARTIALLY_AVAILABLE) {
-          statusClass = "partially-available";
-          statusText = label("jellyseerr_btn_partially_available", "Partially Available");
-        } else if (status === export1.PROCESSING) {
-          statusClass = hasActiveDownloads ? "processing" : "pending";
-          statusText = hasActiveDownloads ? label("jellyseerr_btn_processing", "Processing") : label("jellyseerr_btn_requested", "Requested");
-        } else if (status === export1.PENDING) {
-          statusClass = "pending";
-          statusText = label("jellyseerr_btn_pending", "Pending");
-        }
+        const { own } = askPage(host), status = isAsked(own, "movie", movie.id, false) ? export1.PROCESSING : movie.mediaInfo?.status;
+        const requestable = export9(status, hasActiveDownloads);
+        const display = export11(status, hasActiveDownloads);
+        const statusClass = requestable ? "not-requested" : ROW_CLASSES[display] ?? "not-requested";
+        const statusText = requestable ? label("jellyseerr_season_status_not_requested", "Not Requested") : isWaiting(own, "movie", movie.id, false) ? label("jellyseerr_btn_requesting", "Requesting") : JE.t(export6(display).labelKey);
         const year = movie.releaseDate ? Number(String(movie.releaseDate).slice(0, 4)) : NaN;
-        const poster = export20(movie.posterPath) ? `https://image.tmdb.org/t/p/w92${movie.posterPath}` : posterNotFound();
+        const poster = tmdbImage("w92", movie.posterPath) || posterNotFound();
         return `
                 <div class="jellyseerr-collection-movie-row">
                     <input type="checkbox"
                            class="jellyseerr-collection-checkbox"
                            id="movie-${escapeHtml(movie.id)}"
                            data-tmdb-id="${escapeHtml(movie.id)}"
-                           ${isDisabled ? "disabled" : "checked"}>
-                    <img src="${escapeHtml(poster)}" alt="${escapeHtml(movie.title ?? "")}" class="jellyseerr-collection-movie-poster">
+                           ${requestable ? "checked" : "disabled"}>
+                    <img referrerpolicy="no-referrer" src="${escapeHtml(poster)}" alt="${escapeHtml(movie.title ?? "")}" class="jellyseerr-collection-movie-poster">
                     <div class="jellyseerr-collection-movie-details">
                         <div class="title">${escapeHtml(movie.title ?? "")}</div>
                         <div class="year">${escapeHtml(Number.isNaN(year) ? "" : year)}</div>
@@ -303,6 +637,7 @@
             `;
       }).join("");
       const bodyHtml = `
+            ${autoApproveNotice(JE, escapeHtml, "movie", false)}
             <div class="jellyseerr-collection-list" style="max-height: 600px; overflow-y: auto;">
                 <div class="jellyseerr-collection-header-row">
                     <input type="checkbox" class="jellyseerr-collection-checkbox" id="jellyseerr-select-all-movies">
@@ -312,100 +647,46 @@
                 </div>
                 ${rows}
             </div>
-            ${showAdvanced ? modal.createAdvancedOptionsHTML("movie") : ""}
+            ${showAdvanced ? modal.createAdvancedOptionsHTML("movie", { showUser: showUser() }) : ""}
         `;
-      const buttonText = label("jellyseerr_modal_request_selected_movies", "Request Selected Movies");
       let optionsFailed = false;
       const backdrop = export22(details.backdrop_path) && details.backdrop_path ? details.backdrop_path : export22(details.backdropPath) ? details.backdropPath : null;
       const instance = modal.create({
-        title: label("jellyseerr_modal_request_collection", "Request Collection"),
+        title: dialogTitle,
         subtitle: collectionName,
         bodyHtml,
         backdropPath: backdrop,
         buttonText,
-        onSave: async (modalEl, requestBtn, closeFn) => {
-          const restore = () => {
-            requestBtn.disabled = false;
-            requestBtn.textContent = buttonText;
-          };
+        onClose: () => {
+          closed = true;
+        },
+        onSave: (modalEl, _button, closeFn) => {
           if (!origin.current()) {
             closeFn();
             return;
           }
-          requestBtn.disabled = true;
-          requestBtn.innerHTML = `${label("jellyseerr_modal_requesting", "Requesting")}<span class="jellyseerr-button-spinner"></span>`;
-          let settings = {};
-          if (showAdvanced && !optionsFailed) {
-            const chosen = chosenSettings(modalEl, "movie");
-            if (!chosen) {
-              JE.toast?.(label("jellyseerr_modal_toast_options_missing", "Please select all options"), 3e3);
-              restore();
-              return;
-            }
-            settings = chosen;
+          const chosen = showAdvanced && !optionsFailed ? readAdvancedOptions(modalEl, "movie") : {};
+          if (!chosen) {
+            JE.toast?.(label("jellyseerr_modal_toast_options_missing", "Please select all options"), 3e3);
+            return;
           }
-          try {
-            const selected = [...new Set(Array.from(modalEl.querySelectorAll(".jellyseerr-collection-movie-row .jellyseerr-collection-checkbox:checked:not(:disabled)")).map((checkbox) => parseInt(checkbox.dataset.tmdbId || "", 10)).filter((id) => Number.isInteger(id) && id > 0))];
-            if (selected.length === 0) {
-              JE.toast?.(label("jellyseerr_modal_toast_select_movie", "Please select at least one movie"), 3e3);
-              restore();
-              return;
-            }
-            let successCount = 0;
-            let failures = 0;
-            let uncertain = 0;
-            let quotaHitError = null;
-            for (const id of selected) {
-              if (!origin.current()) break;
-              try {
-                await api.requestMedia(id, "movie", settings, false, searchResultItem);
-                successCount++;
-              } catch (error) {
-                if (ui.isQuotaError?.(error)) {
-                  quotaHitError = error;
-                  break;
-                }
-                const kind = classifyFailure(error, true);
-                if (kind === "not-sent" && !origin.current()) break;
-                if (kind === "uncertain") uncertain++;
-                else failures++;
-                console.error(`Failed to request movie ${id}:`, error);
-              }
-            }
-            if (!origin.current()) {
-              closeFn();
-              return;
-            }
-            let toastText = `${label("jellyseerr_toast_collection_requested", "Requested")} ${successCount} of ${selected.length} ${label("jellyseerr_toast_movies", "movies")}`;
-            if (failures > 0) toastText += " " + JE.t("jellyseerr_toast_collection_failed_count", { count: failures });
-            if (uncertain > 0) {
-              toastText += " " + translated(JE, "jellyseerr_toast_collection_uncertain_count", `${uncertain} with unknown status (check Seerr before requesting again)`, { count: uncertain });
-            }
-            JE.toast?.(toastText, 4e3);
-            if (quotaHitError) await ui.showQuotaErrorDialog?.(quotaHitError, "movie");
-            closeFn();
-            const query = hashQuery(window2.location);
-            window2.setTimeout(() => {
-              if (query && origin.current()) void JE.jellyseerr?.fetchAndRenderResults(query);
-            }, 1e3);
-          } catch {
-            JE.toast?.(label("jellyseerr_modal_toast_request_fail", "Request failed"), 4e3);
-            restore();
+          const selected = [...new Set(Array.from(modalEl.querySelectorAll(".jellyseerr-collection-movie-row .jellyseerr-collection-checkbox:checked:not(:disabled)")).map((checkbox) => parseInt(checkbox.dataset.tmdbId || "", 10)).filter((id) => Number.isInteger(id) && id > 0))];
+          if (selected.length === 0) {
+            JE.toast?.(label("jellyseerr_modal_toast_select_movie", "Please select at least one movie"), 3e3);
+            return;
           }
+          closeFn();
+          askForCollection(parts, selected, chosen);
         }
       });
-      if (showAdvanced) {
-        try {
-          const data = await api.fetchAdvancedRequestData("movie");
-          modal.populateAdvancedOptions(instance.modalElement, data, "movie", false);
-        } catch (error) {
-          optionsFailed = true;
-          console.error("Failed to load advanced options:", error);
-          JE.toast?.(JE.t("jellyseerr_err_load_server_options"), 3e3);
-        }
-      }
-      if (!origin.current()) return;
-      instance.show();
+      instance.show(standIn);
+      const options = advancedData?.then((data) => {
+        if (origin.current()) modal.populateAdvancedOptions(instance.modalElement, data, "movie", false);
+      }).catch((error) => {
+        optionsFailed = true;
+        console.error("Failed to load advanced options:", error);
+        if (!closed && origin.current()) JE.toast?.(JE.t("jellyseerr_err_load_server_options"), 3e3, { failed: true });
+      });
       const selectAll = instance.modalElement.querySelector("#jellyseerr-select-all-movies");
       const list = instance.modalElement.querySelector(".jellyseerr-collection-list");
       if (!(selectAll instanceof HTMLInputElement) || !list) return;
@@ -424,6 +705,7 @@
         if (target instanceof HTMLElement && target.classList.contains("jellyseerr-collection-checkbox") && target.id !== "jellyseerr-select-all-movies") updateSelectAllState();
       });
       updateSelectAllState();
+      await options;
     }
     ui.showMovieRequestModal = showMovieRequestModal;
     ui.showCollectionRequestModal = showCollectionRequestModal;

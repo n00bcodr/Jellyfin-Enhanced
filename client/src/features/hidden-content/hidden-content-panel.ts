@@ -1,8 +1,15 @@
 import { getApi } from './host';
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
-import { lease } from './host';
-import { decodeSeerrItem, decodeSeerrSearch, type HiddenItem } from './model';
-import { hiddenContentContext, host, registry, type HiddenHost } from './host';
+import { installOnce, onDispose } from './host';
+import { lease, pageLease } from './host';
+import { posterFallback } from './poster-fallback';
+import { newestFirst, tmdbKinds, type HiddenItem } from './model';
+import { drawnCards, growList } from '../shared/grow-list';
+import { hiddenContentContext, host, registry, seerrPeers, type HiddenHost } from './host';
+import { focusWindow, holdFocus } from '../shared/modal-focus';
+import { ask, holdHere } from '../shared/question';
+import { dateLocale } from '../shared/date-locale';
+import { tmdbImage } from '../../core/tmdb-image';
+import { followTitleLink } from '../shared/open-title';
 /**
  * @file Hidden Content — management panel overlay (searchable grid of hidden
  * items with unhide actions) and the shared hidden-item card factory.
@@ -11,10 +18,11 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
 (function (JE: HiddenHost) {
     if(!installOnce(JE,'hidden-content-panel'))return;
     'use strict';
+    JE.core.lifecycle?.register('hidden-content-links').addListener(document, 'click', followTitleLink);
     const internal = registry(JE, 'hiddenContent');
-    const featureCtx = hiddenContentContext(JE);
+    const seerr = seerrPeers(JE, hiddenContentContext(JE));
 
-    const { getHiddenData, unhideItem, unhideAll } = internal;
+    const { getAllHiddenItems, getHiddenCount, unhideItem, unhideAll } = internal;
 
     /** Max poster width when loading images from TMDB / Jellyfin. */
     const POSTER_MAX_WIDTH = 300;
@@ -36,6 +44,7 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
         header.appendChild(h2);
         const closeBtn = document.createElement('button');
         closeBtn.className = 'je-hidden-management-close';
+        closeBtn.setAttribute('aria-label', JE.t('awards_close'));
         closeBtn.textContent = '\u00D7';
         header.appendChild(closeBtn);
         return header;
@@ -49,14 +58,19 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
      * @returns {HTMLElement} The card element.
      */
     function createItemCard(item: HiddenItem, onNavigate?: () => void) {
-        const imageToken=lease(JE,true);
+        const imageToken=pageLease(JE);
         const card = document.createElement('div');
         card.className = 'je-hidden-item-card';
         card.dataset.itemId = item.itemId || "";
 
         const hasJellyfinId = !!item.itemId;
-        const hasTmdbId = !!item.tmdbId;
-        const mediaType = item.type === 'Series' ? 'tv' : 'movie';
+        // Only a film's or a show's: the TMDB id of an episode, a season or a person is some other title's.
+        const tmdbId = tmdbKinds(item.type).length ? String(item.tmdbId || '') : '';
+        const hasTmdbId = !!tmdbId;
+        const ofShow = item.type === 'Episode' || item.type === 'Season';
+        const mediaType = item.type === 'Series' || ofShow ? 'tv' : 'movie';
+        // What Seerr can find when the TMDB id is not known. An episode has a name of its own, so only its show's will do.
+        const searchName = item.type === 'Person' ? '' : (ofShow ? item.seriesName : item.name) || '';
 
         // Clickable poster area that navigates to item detail
         const posterLink = document.createElement('a');
@@ -65,14 +79,15 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
             posterLink.href = `#/details?id=${item.itemId}`;
         } else if (hasTmdbId) {
             posterLink.href = '#';
-            posterLink.dataset.tmdbId = String(item.tmdbId);
+            posterLink.dataset.tmdbId = tmdbId;
             posterLink.dataset.mediaType = mediaType;
         }
 
         if (item.posterPath) {
             const img = document.createElement('img');
             img.className = 'je-hidden-item-poster';
-            img.src = `https://image.tmdb.org/t/p/w${POSTER_MAX_WIDTH}${item.posterPath}`;
+            img.referrerPolicy = 'no-referrer';
+            img.src = tmdbImage(`w${POSTER_MAX_WIDTH}`, item.posterPath);
             img.alt = '';
             img.loading = 'lazy';
             posterLink.appendChild(img);
@@ -82,57 +97,7 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
             img.src = `${getApi().getUrl('/Items/' + item.itemId + '/Images/Primary', { maxWidth: POSTER_MAX_WIDTH })}`;
             img.alt = '';
             img.loading = 'lazy';
-            img.onerror = function() {
-                const self = img;
-                // Switch card to Jellyseerr navigation
-                if (hasTmdbId && featureCtx.peer('jellyseerrMoreInfo')) {
-                    card.dataset.jellyfinRemoved = '1';
-                }
-                // Item removed from Jellyfin — fall back to TMDB poster
-                if (hasTmdbId && item.posterPath) {
-                    self.src = `https://image.tmdb.org/t/p/w${POSTER_MAX_WIDTH}${item.posterPath}`;
-                    self.onerror = function() { img.style.display = 'none'; };
-                } else if (hasTmdbId && featureCtx.peer('jellyseerrAPI')) {
-                    // No posterPath stored — fetch it from Jellyseerr
-                    self.onerror = function() { img.style.display = 'none'; };
-                    const fetchFn = mediaType === 'tv'
-                        ? featureCtx.peer('jellyseerrAPI')!.fetchTvShowDetails
-                        : featureCtx.peer('jellyseerrAPI')!.fetchMovieDetails;
-                    fetchFn(parseInt(String(item.tmdbId), 10)).then(decodeSeerrItem).then(function(details) {
-                        if(!imageToken.current() || !img.isConnected)return;
-                        const path = details && (details.posterPath || details.poster_path);
-                        if (path) {
-                            self.src = `https://image.tmdb.org/t/p/w${POSTER_MAX_WIDTH}${path}`;
-                        } else {
-                            self.style.display = 'none';
-                        }
-                    }).catch(function() { self.style.display = 'none'; });
-                } else if (item.type !== 'Person' && item.name && featureCtx.peer('jellyseerrAPI') && featureCtx.peer('jellyseerrMoreInfo')) {
-                    // No TMDB id stored and the Jellyfin media is gone — resolve via a Seerr search
-                    // so the card opens the more-info modal instead of a blank poster + dead link.
-                    self.style.display = 'none';
-                    const wantType = (item.type === 'Series' || item.type === 'Episode' || item.type === 'Season') ? 'tv' : 'movie';
-                    featureCtx.peer('jellyseerrAPI')!.search(item.name).then(decodeSeerrSearch).then(function(res) {
-                        if(!imageToken.current() || !img.isConnected)return;
-                        const results = (res && res.results) || [];
-                        const hit = results.find(function(r) { return r.mediaType === wantType; })
-                            || results.find(function(r) { return r.mediaType === 'movie' || r.mediaType === 'tv'; });
-                        if (hit && hit.id) {
-                            card.dataset.jellyfinRemoved = '1';
-                            card.dataset.resolvedTmdbId = String(hit.id);
-                            card.dataset.resolvedMediaType = hit.mediaType || wantType;
-                            const p = hit.posterPath || hit.poster_path;
-                            if (p) {
-                                self.src = `https://image.tmdb.org/t/p/w${POSTER_MAX_WIDTH}${p}`;
-                                self.style.display = '';
-                                self.onerror = function() { img.style.display = 'none'; };
-                            }
-                        }
-                    }).catch(function() {});
-                } else {
-                    self.style.display = 'none';
-                }
-            };
+            img.onerror = () => posterFallback(imageToken, seerr, img, card, { itemId: item.itemId || '', tmdbId, mediaType, searchName }, POSTER_MAX_WIDTH);
             posterLink.appendChild(img);
         } else {
             const placeholder = document.createElement('div');
@@ -147,12 +112,12 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
         const nameLink = document.createElement('a');
         nameLink.className = 'je-hidden-item-name';
         nameLink.title = item.name || '';
-        nameLink.textContent = item.name || 'Unknown';
+        nameLink.textContent = item.name || JE.t('requests_unknown');
         if (hasJellyfinId) {
             nameLink.href = `#/details?id=${item.itemId}`;
         } else if (hasTmdbId) {
             nameLink.href = '#';
-            nameLink.dataset.tmdbId = String(item.tmdbId);
+            nameLink.dataset.tmdbId = tmdbId;
             nameLink.dataset.mediaType = mediaType;
         }
         info.appendChild(nameLink);
@@ -162,19 +127,19 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
         for (const link of navigableLinks) {
             link.addEventListener('click', (e) => {
                 // If item was removed from Jellyfin, fall back to the Seerr modal — using the
-                // stored TMDB id, or one resolved at render time by a Seerr search.
+                // stored TMDB id, or one found by its name (posterFallback).
                 const removedId = (card.dataset.jellyfinRemoved === '1')
-                    ? (hasTmdbId ? item.tmdbId : card.dataset.resolvedTmdbId)
+                    ? (tmdbId || card.dataset.resolvedTmdbId)
                     : '';
-                if (hasJellyfinId && removedId && featureCtx.peer('jellyseerrMoreInfo')) {
+                if (hasJellyfinId && removedId && seerr.moreInfo) {
                     e.preventDefault();
-                    featureCtx.peer('jellyseerrMoreInfo')!.open(parseInt(String(removedId), 10), hasTmdbId ? mediaType : (card.dataset.resolvedMediaType || mediaType));
+                    seerr.moreInfo.open(parseInt(String(removedId), 10), mediaType);
                     if (onNavigate) onNavigate();
                 } else if (hasJellyfinId) {
                     if (onNavigate) onNavigate();
-                } else if (hasTmdbId && featureCtx.peer('jellyseerrMoreInfo')) {
+                } else if (hasTmdbId && seerr.moreInfo) {
                     e.preventDefault();
-                    featureCtx.peer('jellyseerrMoreInfo')!.open(parseInt(String(item.tmdbId), 10), mediaType);
+                    seerr.moreInfo.open(parseInt(tmdbId, 10), mediaType);
                     if (onNavigate) onNavigate();
                 } else if (!hasJellyfinId) {
                     e.preventDefault();
@@ -184,7 +149,7 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
 
         const metaDiv = document.createElement('div');
         metaDiv.className = 'je-hidden-item-meta';
-        const hiddenDate = item.hiddenAt ? new Date(item.hiddenAt).toLocaleDateString() : '';
+        const hiddenDate = item.hiddenAt ? new Date(item.hiddenAt).toLocaleDateString(dateLocale()) : '';
         const _scope = (item.hideScope || 'global').toLowerCase();
         const _scopeText =
             _scope === 'continuewatching' ? JE.t('hidden_content_scope_cw_label') :
@@ -213,20 +178,20 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
         const token=lease(JE,true);
         document.querySelector('.je-hidden-management-overlay')?.remove();
 
-        const data = getHiddenData();
-        const items = Object.entries(data.items || {}).map(([key, item]) => ({ ...item, _key: key }));
-
         const overlay = document.createElement('div');
         overlay.className = 'je-hidden-management-overlay';
 
         const panel = document.createElement('div');
         panel.className = 'je-hidden-management-panel';
 
-        const header = createManagementHeader(items.length);
+        const header = createManagementHeader(getHiddenCount());
+        let closeQuestion: (() => void) | undefined;
         const closeOverlay = () => {
+            closeQuestion?.();
             release();
+            stopGrid();
             overlay.remove();
-            document.removeEventListener('keydown', escHandler);
+            releaseFocus();
         };
         header.querySelector('.je-hidden-management-close')?.addEventListener('click', closeOverlay);
         panel.appendChild(header);
@@ -237,71 +202,60 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
         const gridContainer = document.createElement('div');
         panel.appendChild(gridContainer);
 
-        /**
-         * Renders the item grid, optionally filtered by search text.
-         * @param {string} [filter] Search text to filter by name.
-         */
-        function renderGrid(filter?: string) {
-            const filtered = filter
-                ? items.filter(i => i.name?.toLowerCase().includes(filter.toLowerCase()))
-                : items;
+        const unhide = (card: HTMLElement, key: string) => {
+            if (!token.current() || !overlay.isConnected) return;
+            const place = [...card.parentElement?.children ?? []].indexOf(card), focused = card.contains(document.activeElement);
+            unhideItem(key);
+            renderGrid(drawnCards(gridContainer.firstElementChild));
+            if (!focused) return;
+            // The card is gone: the one in its place, or the last one, has the focus now.
+            const cards = gridContainer.querySelectorAll('.je-hidden-item-card');
+            cards[Math.min(place, cards.length - 1)]?.querySelector<HTMLElement>('.je-hidden-item-unhide')?.focus();
+            focusWindow(JE, panel);
+        };
 
-            filtered.sort((a, b) => {
-                const da = a.hiddenAt ? new Date(a.hiddenAt).getTime() : 0;
-                const db = b.hiddenAt ? new Date(b.hiddenAt).getTime() : 0;
-                return db - da;
-            });
+        let stopGrid = () => {};
+        /**
+         * Draws the count and the entries that match the search text, from the list as it is now.
+         * @param atLeast How many cards to draw at once: those that were there, when one has just gone.
+         */
+        function renderGrid(atLeast = 0) {
+            const filter = toolbar.searchInput.value.toLowerCase(), items = getAllHiddenItems();
+            const filtered = newestFirst(items.filter(i => !filter || i.name?.toLowerCase().includes(filter)));
+            header.querySelector('h2')!.textContent = `${JE.t('hidden_content_manage_title')} (${items.length})`;
+            stopGrid();
 
             if (filtered.length === 0) {
                 const emptyDiv = document.createElement('div');
                 emptyDiv.className = 'je-hidden-management-empty';
-                emptyDiv.textContent = JE.t('hidden_content_manage_empty');
+                emptyDiv.textContent = JE.t(items.length ? 'hidden_content_admin_add_none' : 'hidden_content_manage_empty');
                 gridContainer.replaceChildren(emptyDiv);
                 return;
             }
 
             const grid = document.createElement('div');
             grid.className = 'je-hidden-management-grid';
-
-            for (const item of filtered) {
-                const card = createItemCard(item, () => overlay.remove());
-
-                card.querySelector('.je-hidden-item-unhide')?.addEventListener('click', () => {
-                    card.classList.add('je-hidden-item-removing');
-                    setTimeout(() => {
-                        if (!token.current() || !overlay.isConnected) return;
-                        unhideItem(item._key || item.itemId || "");
-                        card.remove();
-                        const remaining = gridContainer.querySelectorAll('.je-hidden-item-card').length;
-                        header.querySelector('h2')!.textContent = `${JE.t('hidden_content_manage_title')} (${remaining})`;
-                        if (remaining === 0) {
-                            const emptyDiv = document.createElement('div');
-                            emptyDiv.className = 'je-hidden-management-empty';
-                            emptyDiv.textContent = JE.t('hidden_content_manage_empty');
-                            gridContainer.replaceChildren(emptyDiv);
-                        }
-                    }, 300);
-                });
-
-                grid.appendChild(card);
-            }
-
             gridContainer.replaceChildren(grid);
+            stopGrid = growList(grid, filtered, item => {
+                const card = createItemCard(item, closeOverlay);
+                card.querySelector('.je-hidden-item-unhide')?.addEventListener('click', () => unhide(card, item._key));
+                return card;
+            }, { atLeast });
         }
 
         renderGrid();
 
-        toolbar.searchInput.addEventListener('input', () => renderGrid(toolbar.searchInput.value));
+        toolbar.searchInput.addEventListener('input', () => { renderGrid(); });
 
-        toolbar.unhideAllBtn.addEventListener('click', () => {
-            if (!token.current() || !confirm(JE.t('hidden_content_clear_confirm'))) return;
+        toolbar.unhideAllBtn.addEventListener('click', () => { void unhideEverything(); });
+        async function unhideEverything(): Promise<void> {
+            if (!token.current()) return;
+            const question = { text: JE.t('hidden_content_clear_confirm'), accept: JE.t('hidden_content_clear_all') };
+            // It goes with the panel, when somebody else signs in too.
+            if (!await ask(JE, question, (element, closed) => closeQuestion = holdHere(JE)(element, closed)) || !token.current()) return;
             unhideAll();
-            const emptyDiv = document.createElement('div');
-            emptyDiv.className = 'je-hidden-management-empty';
-            emptyDiv.textContent = JE.t('hidden_content_manage_empty');
-            gridContainer.replaceChildren(emptyDiv);
-            header.querySelector('h2')!.textContent = `${JE.t('hidden_content_manage_title')} (0)`;
-        });
+            renderGrid();
+        }
 
         overlay.appendChild(panel);
 
@@ -309,13 +263,9 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
             if (e.target === overlay) closeOverlay();
         });
 
-        const escHandler = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') closeOverlay();
-        };
-        document.addEventListener('keydown', escHandler);
-
         const release=onDispose(JE,closeOverlay);
         document.body.appendChild(overlay);
+        const releaseFocus = holdFocus(JE, panel, closeOverlay);
     }
 
     /**

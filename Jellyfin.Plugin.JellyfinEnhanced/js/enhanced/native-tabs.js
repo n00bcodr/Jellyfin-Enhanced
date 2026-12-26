@@ -77,11 +77,32 @@
     return element;
   }
 
+  // client/src/features/chrome/backdrop-lowering.ts
+  function createBackdropLowering() {
+    const lowered = /* @__PURE__ */ new Map();
+    return (holder, onOurPage) => {
+      for (const [el, zIndex] of lowered) {
+        if (onOurPage && el.isConnected) continue;
+        el.style.zIndex = zIndex;
+        lowered.delete(el);
+      }
+      if (!onOurPage) return;
+      for (const el of holder.querySelectorAll(".backdropImage:not(.je-backdrop)")) {
+        if (el.style.zIndex === "auto") continue;
+        lowered.set(el, el.style.zIndex);
+        el.style.zIndex = "auto";
+      }
+    };
+  }
+
+  // client/src/features/shared/header-button.ts
+  var headerButton = (JE2, id) => document.getElementById(id) ?? JE2.headerActions?.find?.(id) ?? null;
+
   // client/src/core/ui/tv-back.ts
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 10009 || code === 461;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
   }
 
   // client/src/features/chrome/native-tabs.ts
@@ -121,6 +142,15 @@
     const match = /^#\/home(?:\.html)?\?(?:[^#]*&)?tab=(\d+)/.exec(href);
     return match ? parseInt(match[1] ?? "", 10) : null;
   }
+  function readBackdrop(response) {
+    const items = typeof response === "object" && response !== null && "Items" in response ? response.Items : null;
+    const item = Array.isArray(items) ? items[0] : null;
+    if (typeof item !== "object" || item === null || !("Id" in item) || typeof item.Id !== "string") return null;
+    const tags = "BackdropImageTags" in item ? item.BackdropImageTags : null;
+    const tag = Array.isArray(tags) ? tags[0] : null;
+    return typeof tag === "string" && tag ? { id: item.Id, tag } : null;
+  }
+  var BACKDROP_RETRY = 5 * 60 * 1e3;
   var isOwnSlot = (element) => element.id.indexOf(OWN_ID_PREFIX) === 0;
   var slotIndex = (element) => parseInt(element.getAttribute("data-index") ?? "", 10);
   var isTabs = (element) => element instanceof HTMLElement;
@@ -134,13 +164,15 @@
     let selectingTab = false;
     let watchedTabs = null;
     let lastTabStripInput = 0;
-    let wasOffHomePage = false;
     let customTabCount = null;
     let customTabsFetching = false;
     let checkedSlider = null;
     let visibilityCache = {};
+    let stripHidden = null;
     let backdrop = null;
     let backdropLoading = false;
+    let backdropMissedAt = null;
+    const lowerBackdrops = createBackdropLowering();
     const watchedBackgrounds = /* @__PURE__ */ new WeakSet();
     let scope = captureIdentity(JE2.session, readClient());
     const hash = () => window.location.hash;
@@ -153,6 +185,7 @@
       customTabsFetching = false;
       checkedSlider = null;
       backdrop = null;
+      backdropMissedAt = null;
       backdropLoading = false;
       removeBorrowedBackdrop();
     }
@@ -220,6 +253,14 @@
       if (isTabs(tabs2) && btn?.classList.contains("emby-tab-button-active") && tabs2.selectedTabIndex === previous) tabs2.selectedTabIndex = index;
       console.log(`${LOG} "${entry.title}" moved from index ${previous} to ${index} (another tab now uses ${previous})`);
     }
+    function rename(entry, title) {
+      if (entry.title === title) return;
+      entry.title = title;
+      const label = document.querySelector(`#${OWN_ID_PREFIX}btn-${entry.id} > .emby-button-foreground`);
+      if (label) label.textContent = title;
+      const link = headerButton(JE2, OWN_ID_PREFIX + "link-" + entry.id);
+      if (link) link.title = title;
+    }
     function createReservedSlot(kind, index) {
       let el;
       if (kind === "btn") {
@@ -282,23 +323,19 @@
         console.error(`${LOG} "${entry.title}" failed to mount:`, error);
       }
     }
+    function opens(opener, entry) {
+      for (const type of ["pointerenter", "pointerdown", "focus", "click"]) opener.addEventListener(type, () => entry.prepare?.(type === "click"));
+    }
     function ensureInjected() {
       if (entries.length === 0) return;
       if (!isHomeHash(hash())) {
-        if (!wasOffHomePage) {
-          wasOffHomePage = true;
-          console.debug(`${LOG} not on home page (hash=${hash()}), skipping`);
-        }
+        linkFromElsewhere();
         return;
       }
-      wasOffHomePage = false;
       syncScope();
       const slider = document.querySelector(".emby-tabs-slider");
       const root = getTabsRoot();
-      if (!slider || !root) {
-        console.debug(`${LOG} waiting for DOM - .emby-tabs-slider ${slider ? "found" : "MISSING"}, tab panel root ${root ? "found" : "MISSING"}`);
-        return;
-      }
+      if (!slider || !root) return;
       if (slider !== checkedSlider) {
         checkedSlider = slider;
         refreshCustomTabCount();
@@ -320,6 +357,7 @@
           label.className = "emby-button-foreground";
           label.textContent = entry.title;
           btn.appendChild(label);
+          opens(btn, entry);
           slider.appendChild(btn);
           addedTabButton = true;
           console.log(`${LOG} added tab button "${entry.title}" at data-index=${entry.index}`);
@@ -332,7 +370,6 @@
           panel.setAttribute("data-index", String(entry.index));
           root.appendChild(panel);
           mount(entry, panel);
-          console.log(`${LOG} added tab panel "${entry.title}" at data-index=${entry.index}`);
         } else if (existing.parentElement !== root) {
           existing.classList.remove("is-active");
           root.appendChild(existing);
@@ -367,7 +404,7 @@
       return group;
     }
     function removeGroupIfEmpty() {
-      const group = document.getElementById("je-native-tabs-group");
+      const group = headerButton(JE2, "je-native-tabs-group");
       if (group && group.children.length <= 1) group.remove();
     }
     function isTabButtonVisible(btn, id) {
@@ -378,10 +415,15 @@
       visibilityCache[id] = { btn, ts: now, visible };
       return visible;
     }
+    function linkFromElsewhere() {
+      if (stripHidden === false || entries.every((entry) => document.getElementById(OWN_ID_PREFIX + "link-" + entry.id))) return;
+      if (document.querySelector(".MuiToolbar-root") && !document.body.classList.contains("dashboardDocument") && !/^#\/(dashboard|metadata|configurationpage)/.test(hash())) entries.forEach(ensureDiscoverable);
+    }
     function ensureDiscoverable(entry) {
       const btn = document.getElementById(OWN_ID_PREFIX + "btn-" + entry.id);
       const linkId = OWN_ID_PREFIX + "link-" + entry.id;
-      if (entry.index == null || btn && isTabButtonVisible(btn, entry.id)) {
+      if (btn) stripHidden = !isTabButtonVisible(btn, entry.id);
+      if (btn && !stripHidden) {
         document.getElementById(linkId)?.remove();
         removeGroupIfEmpty();
         return;
@@ -399,21 +441,53 @@
       link.title = entry.title;
       const icon = document.createElement("i");
       icon.className = "material-icons";
+      icon.setAttribute("aria-hidden", "true");
       icon.textContent = entry.icon || "tab";
       link.appendChild(icon);
+      opens(link, entry);
       link.addEventListener("click", () => {
-        if (entry.index != null) window.location.hash = deepLinkHash(hash(), entry.index, entry.id);
+        openTab(entry);
       });
       group.insertBefore(link, separator);
       console.log(`${LOG} tab button for "${entry.title}" is hidden (experimental layout), added header-tray fallback link`);
+    }
+    function openTab(entry) {
+      const index = entry.index ?? entries.indexOf(entry) + 100;
+      const target = deepLinkHash(hash(), index, entry.id);
+      const root = isHomeHash(hash()) ? getTabsRoot() : null;
+      if (!root || !selectTab(index, root)) {
+        window.location.hash = target;
+        return;
+      }
+      const from = hash();
+      JE2.core.dom.afterNextPaint(() => {
+        if (hash() === from) window.location.hash = target;
+      });
+    }
+    function selectTab(index, root) {
+      const tabs2 = document.querySelector('[is="emby-tabs"]');
+      if (!isTabs(tabs2) || !tabs2.selectedIndex) return false;
+      const btn = tabs2.querySelectorAll(".emby-tab-button")[index];
+      const panel = root.querySelectorAll(".tabContent")[index];
+      if (!btn || !panel || slotIndex(btn) !== index || slotIndex(panel) !== index) return false;
+      selectingTab = true;
+      try {
+        tabs2.selectedIndex(index);
+      } finally {
+        selectingTab = false;
+      }
+      return true;
     }
     function watchUserTabChanges(tabs2) {
       if (!tabs2 || tabs2 === watchedTabs) return;
       watchedTabs = tabs2;
       tabs2.addEventListener("beforetabchange", (event) => {
+        const picked = parseInt(String(event instanceof CustomEvent ? event.detail?.selectedTabIndex : void 0), 10);
+        const place = document.querySelector(`#${OWN_ID_PREFIX}panel-${entries.find((entry) => entry.index === picked)?.id} > :empty:first-child`);
+        const blocks = place && JE2.core.ui?.skeletonGrid?.(12);
+        if (blocks) place.append(blocks);
         if (selectingTab) return;
         const urlIndex = parseInt(hashParam(hash(), "tab") ?? "", 10);
-        const picked = parseInt(String(event instanceof CustomEvent ? event.detail?.selectedTabIndex : void 0), 10);
         if (picked !== (isNaN(urlIndex) ? 0 : urlIndex) || Date.now() - lastTabStripInput < 1e3) userPickedHash = linkOf(hash());
       });
       tabs2.addEventListener("tabchange", (event) => {
@@ -479,12 +553,7 @@
       const strays = () => [...root.querySelectorAll(".tabContent.is-active")].filter((el) => el !== panel).concat([...tabs2.querySelectorAll(".emby-tab-button-active")].filter((el) => el !== btn));
       const isApplied = () => select() === wantedIndex && panel.classList.contains("is-active") && btn.classList.contains("emby-tab-button-active") && strays().length === 0;
       if (!isApplied()) {
-        selectingTab = true;
-        try {
-          select(wantedIndex);
-        } finally {
-          selectingTab = false;
-        }
+        selectTab(wantedIndex, root);
         strays().forEach((el) => el.classList.remove("is-active", "emby-tab-button-active"));
       }
       if (isApplied()) appliedDeepLink = { hash: current, root, panel, tabs: tabs2, btn };
@@ -503,14 +572,17 @@
       const holder = document.querySelector(".backdropContainer");
       if (!bg || !holder) return;
       syncScope();
-      const onOurPage = !!document.querySelector("#indexPage .tabContent.is-active .jellyfinenhanced, #indexPage .tabContent.is-active .sections.bookmarks");
-      if (!onOurPage || !isHomeHash(hash())) {
+      const onOurPage = isHomeHash(hash()) && !!document.querySelector("#indexPage .tabContent.is-active .jellyfinenhanced, #indexPage .tabContent.is-active .sections.bookmarks");
+      lowerBackdrops(holder, onOurPage);
+      if (!onOurPage) {
         removeBorrowedBackdrop();
         return;
       }
       if (!watchedBackgrounds.has(bg)) {
         watchedBackgrounds.add(bg);
-        new MutationObserver(syncBackdrop).observe(bg, { attributes: true, attributeFilter: ["class"] });
+        const observer = new MutationObserver(syncBackdrop);
+        observer.observe(bg, { attributes: true, attributeFilter: ["class"] });
+        observer.observe(holder, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
       }
       if (bg.classList.contains("withBackdrop")) return;
       const borrowed = backdrop;
@@ -524,29 +596,33 @@
         bg.classList.add("withBackdrop");
         return;
       }
-      if (backdropLoading) return;
+      if (backdropLoading || backdropMissedAt !== null && Date.now() - backdropMissedAt < BACKDROP_RETRY) return;
       const client = readClient();
       if (!client) return;
       const owner = scope;
       backdropLoading = true;
       const finish = () => {
-        if (owner === scope) backdropLoading = false;
+        if (owner !== scope) return;
+        backdropLoading = false;
+        backdropMissedAt = backdrop ? null : Date.now();
       };
-      (async () => client.getItems(client.getCurrentUserId(), {
-        SortBy: "Random",
-        Limit: 1,
-        Recursive: true,
-        IncludeItemTypes: "Movie,Series",
-        ImageTypes: "Backdrop"
-      }))().then((response) => {
-        if (owner !== scope || !isSameIdentity(owner, ownerNow())) return;
-        const items = typeof response === "object" && response !== null && "Items" in response ? response.Items : null;
-        const item = Array.isArray(items) ? items[0] : null;
-        if (typeof item !== "object" || item === null || !("Id" in item) || typeof item.Id !== "string") return;
-        const tags = "BackdropImageTags" in item ? item.BackdropImageTags : null;
-        const tag = Array.isArray(tags) ? tags[0] : null;
-        if (typeof tag !== "string" || !tag) return;
-        backdrop = { owner, url: client.getImageUrl(item.Id, { type: "Backdrop", tag, maxWidth: 1920, quality: 70 }) };
+      const stale = () => owner !== scope || !isSameIdentity(owner, ownerNow());
+      (async () => {
+        for (const kind of Math.random() < 0.5 ? ["Movie", "Series"] : ["Series", "Movie"]) {
+          const found = readBackdrop(await client.getItems(client.getCurrentUserId(), {
+            SortBy: "Random",
+            Limit: 1,
+            Recursive: true,
+            IncludeItemTypes: kind,
+            ImageTypes: "Backdrop",
+            EnableTotalRecordCount: false
+          }));
+          if (found || stale()) return found;
+        }
+        return null;
+      })().then((found) => {
+        if (!found || stale()) return;
+        backdrop = { owner, url: client.getImageUrl(found.id, { type: "Backdrop", tag: found.tag, maxWidth: 1920, quality: 70 }) };
         finish();
         syncBackdrop();
       }).catch(() => {
@@ -562,11 +638,14 @@
       });
     }
     const facade = {
-      /** Register a self-contained Home tab. Repeated registration of an id is a no-op. */
-      register(id, title, onMount, icon) {
-        if (entries.some((e) => e.id === id)) return;
-        entries.push({ id, title, onMount, icon, index: null });
-        console.log(`${LOG} registered "${title}" (id=${id})`);
+      /** Register a self-contained Home tab. Registered again it stays as it is, but for its title: that may be in another language now. */
+      register(id, title, onMount, icon, prepare) {
+        const known = entries.find((e) => e.id === id);
+        if (known) {
+          rename(known, title);
+          return;
+        }
+        entries.push({ id, title, onMount, icon, index: null, prepare });
         scheduleInject();
       },
       unregister(id) {
@@ -574,7 +653,7 @@
         delete visibilityCache[id];
         document.getElementById(OWN_ID_PREFIX + "btn-" + id)?.remove();
         document.getElementById(OWN_ID_PREFIX + "panel-" + id)?.remove();
-        document.getElementById(OWN_ID_PREFIX + "link-" + id)?.remove();
+        headerButton(JE2, OWN_ID_PREFIX + "link-" + id)?.remove();
         removeGroupIfEmpty();
       }
     };
@@ -590,7 +669,7 @@
         category.click();
         return true;
       }
-      const active = isHomeHash(hash()) ? document.querySelector(".tabContent.pageTabContent.is-active") : null;
+      const active = isHomeHash(hash()) ? getTabsRoot()?.querySelector(".tabContent.pageTabContent.is-active") : null;
       const home = document.querySelector('.emby-tabs-slider .emby-tab-button[data-index="0"]');
       if (!active || !home || !isOwnSlot(active)) return false;
       userPickedHash = linkOf(hash());

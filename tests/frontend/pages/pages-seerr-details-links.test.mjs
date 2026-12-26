@@ -12,16 +12,15 @@ function detailLink(t, { html = view('a', false, links()), config = {}, item = a
   const { session, switchUser } = sessionFixture();
   let observed = null;
   const opened = [];
-  const disconnects = [];
   const h = createHarness({ html, url, JE: {
     pluginConfig: { JellyseerrEnabled: true, JellyseerrShowDetailPageLink: true, ...config }, t: key => key, session,
     cdn: { selfhst: path => `/cdn/${path}` }, core: { ui: { isTvLayout: () => tv } },
     jellyseerrAPI: { resolveJellyseerrBaseUrl: () => base }, jellyseerrMoreInfo: { open: async (...args) => opened.push(args) },
-    helpers: { getItemCached: item, getExternalLinkIconSize: () => 21, createObserver: (id, callback) => { observed = callback; return { disconnect: () => disconnects.push(id) }; }, ...helpers }
+    helpers: { getItemCached: item, onBodyMutation: (_id, callback) => { observed = callback; return { unsubscribe() {} }; }, ...helpers }
   } });
   t.after(() => h.close());
   h.load('jellyseerr/seerr-detail-link.js');
-  return { ...h, opened, disconnects, switchUser, link: () => h.document.querySelector('.seerr-link'), init: () => h.JE.initializeSeerrDetailLinkScript(),
+  return { ...h, opened, switchUser, link: () => h.document.querySelector('.seerr-link'), init: () => h.JE.initializeSeerrDetailLinkScript(),
     async mutate() { observed(); await new Promise(resolve => setTimeout(resolve, 130)); for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); } };
 }
 
@@ -33,7 +32,7 @@ test('with the modal off the link goes to the title on Seerr, keeping the base s
   assert.equal(link.getAttribute('href'), 'https://home.test/seerr/movie/603');
   assert.equal(link.target, '_blank');
   assert.equal(link.rel, 'noopener noreferrer');
-  assert.equal(link.querySelector('img').style.width, '21px');
+  assert.equal(link.querySelector('img').style.width, '18px');
   assert.equal(link.title, 'jellyseerr_card_view_on_jellyseerr');
   assert.equal(link.previousSibling.textContent, ' ');
 });
@@ -58,11 +57,27 @@ test('a series links as TV, and the text form reads Seerr after a comma', async 
   assert.equal(h.link().previousSibling.textContent, ', ');
 });
 
-test('no base and no modal: nothing to link to', async t => {
-  const h = detailLink(t, { base: '' });
+test('with metadata icons on, which paint the row of links black, the link stays an icon', async t => {
+  const h = detailLink(t, { config: { JellyseerrShowDetailPageLinkAsText: true, MetadataIconsEnabled: true } });
+  h.init();
+  await h.mutate();
+  assert.equal(h.link().textContent, '');
+  assert.ok(h.link().querySelector('img.seerr-link-img'));
+  assert.equal(h.link().previousSibling.textContent, ' ');
+});
+
+test('no base and no modal: nothing to link to, and Jellyfin is not asked for the title at every change of the page', async t => {
+  let asked = 0;
+  const h = detailLink(t, { base: '', item: async () => { asked++; return { Type: 'Movie' }; } });
   h.init();
   await h.mutate();
   assert.equal(h.link(), null);
+  await h.mutate(); await h.mutate();
+  assert.equal(asked, 0);
+  // Signed in to Seerr meanwhile: the next change of the page brings the link.
+  h.JE.jellyseerrAPI.resolveJellyseerrBaseUrl = () => 'https://home.test/seerr';
+  await h.mutate();
+  assert.equal(h.link().getAttribute('href'), 'https://home.test/seerr/movie/603');
 });
 
 test('only movies and series with a TMDB link get one, once', async t => {
@@ -79,6 +94,27 @@ test('only movies and series with a TMDB link get one, once', async t => {
   await twice.mutate();
   await twice.mutate();
   assert.equal(twice.document.querySelectorAll('.seerr-link').length, 1);
+});
+
+test('what is no film and no show is asked for once, however often its page changes; without a TMDB link not at all', async t => {
+  const asked = [];
+  let known = false;
+  const h = detailLink(t, { html: view('a', false, links('https://www.themoviedb.org/tv/1399/season/1')), item: async id => { asked.push(id); return known ? { Type: 'Season' } : null; } });
+  h.init();
+  await h.mutate();
+  known = true;
+  await h.mutate();
+  const answered = asked.length;
+  for (let i = 0; i < 4; i++) await h.mutate();
+  assert.equal(asked.length, answered, 'a season stays a season');
+  assert.ok(answered >= 2, 'one that could not be read is asked for again');
+  h.window.history.pushState(null, '', '#!/details?id=b');
+  await h.mutate();
+  assert.equal(asked.at(-1), 'b', 'the next page is another item');
+  const album = [], music = detailLink(t, { html: view('a', false, links('https://musicbrainz.org/release/1')), item: async id => { album.push(id); return { Type: 'MusicAlbum' }; } });
+  music.init();
+  for (let i = 0; i < 3; i++) await music.mutate();
+  assert.deepEqual(album, []);
 });
 
 test('a link on a hidden view leaves with its separator', async t => {
@@ -120,16 +156,11 @@ test('a lookup that ends after an account change adds nothing', async t => {
   assert.equal(h.link(), null);
 });
 
-test('turned off, it installs nothing; turned off later, it stops watching', async t => {
+// Turned on or off later: pages-seerr-details-live.test.mjs.
+test('turned off, it installs nothing', async t => {
   const off = detailLink(t, { config: { JellyseerrShowDetailPageLink: false } });
   off.init();
   assert.equal(off.document.getElementById('seerr-detail-link-styles'), null);
-  const h = detailLink(t);
-  h.init();
-  h.JE.pluginConfig.JellyseerrShowDetailPageLink = false;
-  await h.mutate();
-  assert.deepEqual(h.disconnects, ['seerr-detail-link']);
-  assert.equal(h.link(), null);
 });
 
 function hss(t, { je = {}, html } = {}) {

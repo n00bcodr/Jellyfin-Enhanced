@@ -8,7 +8,7 @@ import type { JsonValue } from '../../contracts/generated';
 type Value = JsonValue | undefined;
 
 /** The array index a stored value names (`list[value]` in the legacy code), or undefined. */
-export function indexKey(value: Value): number | undefined {
+function indexKey(value: Value): number | undefined {
     if (typeof value === 'number') return Number.isInteger(value) && value >= 0 ? value : undefined;
     if (typeof value === 'string' && value !== '' && String(Number(value)) === value) {
         const n = Number(value);
@@ -27,36 +27,6 @@ export function entryAt<T>(list: readonly T[], value: Value, fallback: number): 
 export function numeric(value: Value, fallback: number): number {
     const v = value ?? fallback;
     return typeof v === 'number' ? v : Number(v);
-}
-
-/** A stored string, or undefined for any other JSON type. */
-export function stringValue(value: Value): string | undefined {
-    return typeof value === 'string' ? value : undefined;
-}
-
-/** A stored boolean, or undefined for any other JSON type. */
-export function booleanValue(value: Value): boolean | undefined {
-    return typeof value === 'boolean' ? value : undefined;
-}
-
-/** A finite stored number, or undefined. */
-export function finiteNumber(value: Value): number | undefined {
-    return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
-/** A JSON object (not an array), or undefined. */
-export function objectValue(value: Value): { [key: string]: JsonValue } | undefined {
-    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
-}
-
-/** A JSON array, or undefined. */
-export function arrayValue(value: Value): JsonValue[] | undefined {
-    return Array.isArray(value) ? value : undefined;
-}
-
-/** The value interpolated into markup or CSS the way a template literal would. */
-export function text(value: Value): string {
-    return String(value);
 }
 
 /** Whether a value is plain JSON (what JSON.parse returns). */

@@ -4,7 +4,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHarness, jsRoot, plain } from '../../../helpers/harness.mjs';
 import { readAll } from '../../../helpers/admin-tags-declarations.mjs';
-import { BASE, boot, setup, TWO_PAGES } from '../../../helpers/admin-tags-page.mjs';
+import { BASE, sharedAdminPage, TWO_PAGES } from '../../../helpers/admin-tags-page.mjs';
+import { settle } from '../../../helpers/runtime/clock.mjs';
 
 // The Media Tags admin tab (js/enhanced/admintags/*) is generated from strict TypeScript
 // (client/src/features/media-tags/admin). These tests drive the generated scripts: the text contract
@@ -13,7 +14,7 @@ import { BASE, boot, setup, TWO_PAGES } from '../../../helpers/admin-tags-page.m
 
 const sectionsDir = resolve(jsRoot, 'enhanced/admintags/sections');
 const sectionFiles = () => readdirSync(sectionsDir).filter((f) => f.endsWith('.js')).sort();
-const settle = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+const { boot, setup } = sharedAdminPage({ sections: ['layout-display'] });
 
 test('the server, What\'s New and the docs generator read the same declarations from the generated modules as from the hand-written ones', () => {
   const baseline = JSON.parse(readFileSync(new URL('./admin-tags-rewrite.declarations.json', import.meta.url), 'utf8'));
@@ -82,22 +83,22 @@ test('the facade, module order and section order are the hand-written tab\'s', (
 
 test('ADMIN-TAGS-01: the Leaving soon state chip is on when up to date and off without a source, not always a warning', async (t) => {
   const good = { Collections: 1, CollectionsFound: 1, Items: 4, Dated: 3, LastSuccess: Date.UTC(2026, 9, 30, 9), NextRefresh: Date.UTC(2026, 9, 30, 15), LastError: null };
-  const h = setup(t, { config: { LeavingSoonCollections: 'Leaving Soon' }, routes: { '/admin/leaving-soon': () => good } });
+  const h = setup(t, { sections: ['badges-leaving'], config: { LeavingSoonCollections: 'Leaving Soon' }, routes: { '/admin/leaving-soon': () => good } });
   await settle();
   assert.equal(h.$('[data-leaving-state]').textContent, 'Up to date');
   assert.equal(h.$('[data-leaving-state]').dataset.state, 'on');
-  const empty = setup(t, { routes: { '/admin/leaving-soon': () => good } });
+  const empty = setup(t, { sections: ['badges-leaving'], routes: { '/admin/leaving-soon': () => good } });
   await settle();
   assert.equal(empty.$('[data-leaving-state]').textContent, 'No source set');
   assert.equal(empty.$('[data-leaving-state]').dataset.state, 'off');
-  const failing = setup(t, { config: { LeavingSoonCollections: 'Leaving Soon' }, routes: { '/admin/leaving-soon': () => ({ ...good, LastError: 'timeout' }) } });
+  const failing = setup(t, { sections: ['badges-leaving'], config: { LeavingSoonCollections: 'Leaving Soon' }, routes: { '/admin/leaving-soon': () => ({ ...good, LastError: 'timeout' }) } });
   await settle();
   assert.equal(failing.$('[data-leaving-state]').textContent, 'Last refresh failed: timeout');
   assert.equal(failing.$('[data-leaving-state]').dataset.state, 'warn');
 });
 
 test('ADMIN-TAGS-02: every listener a page puts on its kept root ends with the page, so rebuilt views never double them', (t) => {
-  const h = boot(t, { server: structuredClone(BASE) });
+  const h = boot(t, { sections: ['overview', 'group-genre'], server: structuredClone(BASE) });
   const root = h.document.getElementById('jeTaRoot');
   const unowned = [];
   const add = root.addEventListener.bind(root);

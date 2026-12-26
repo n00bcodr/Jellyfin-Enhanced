@@ -1,12 +1,14 @@
-using Jellyfin.Data;
-using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Database.Implementations;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Model.Entities;
+using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Activity.Services;
 
@@ -32,17 +34,22 @@ internal sealed class ActivityFeedItem
 /// </summary>
 internal sealed class ActivityFeedBuilder(
     ILibraryManager libraryManager,
-    IUserManager userManager,
+    IDbContextFactory<JellyfinDbContext> databases,
     IItemRepository itemRepository,
     Logger logger)
 {
     private const int CandidatePageSize = 64;
+    private const string TmdbProvider = nameof(MetadataProvider.Tmdb);
 
-    private sealed record Candidate(ActivityFeedItem Row, Guid ItemId, Guid AuthorId, string? TmdbId = null);
+    /// <summary>The question <see cref="NumberedTitles"/> keeps these answers under: titles as Jellyfin lists them, so without the other versions of a film.</summary>
+    private const string ReviewedTitles = "listed:";
+
+    private sealed record Candidate(ActivityFeedItem Row, Guid ItemId, Guid AuthorId, string? TmdbId = null, string? MediaType = null);
 
     /// <summary>
-    /// Merges lightweight records in stable timestamp order, checking access in
-    /// bounded pages and continuing past filtered/deleted records until limit is met.
+    /// Merges lightweight records in stable timestamp order. What the viewer may reach of the recorded activity is
+    /// asked once for all of it (the store is capped), and for reviews in bounded pages, because each needs its own
+    /// lookup; filtered and deleted records are passed over until limit is met.
     /// <paramref name="spoilerGuards"/> is the viewer's Spoiler Guard, as the other rows JE builds apply it.
     /// </summary>
     public List<ActivityFeedItem> Build(
@@ -97,18 +104,21 @@ internal sealed class ActivityFeedBuilder(
                     Timestamp = occurred.ToUnixTimeMilliseconds(),
                     Rating = review.Rating,
                     Content = review.Content
-                }, Guid.Empty, authorId, review.TmdbId.Split(':')[0]));
+                }, Guid.Empty, authorId, review.TmdbId.Split(':')[0], review.MediaType));
             }
         }
 
+        var ownOnly = config.ActivityFeedOwnOnlyForNonAdmins && !viewerIsAdmin && !config.IsTrustedUser(viewer.Id);
+        if (ownOnly) candidates.RemoveAll(c => c.AuthorId != viewer.Id);
+        var authors = UserRow.Read(databases, candidates.Select(c => c.AuthorId).Where(id => id != Guid.Empty && id != viewer.Id));
+        authors[viewer.Id] = UserRow.Of(viewer);
+
         // OrderBy is stable: equal timestamps retain activity-before-review and
         // store enumeration order, matching the previous merged feed.
-        var ownOnly = config.ActivityFeedOwnOnlyForNonAdmins && !viewerIsAdmin;
         var ordered = candidates
-            .Where(c => !ownOnly || c.AuthorId == viewer.Id)
+            .Where(c => viewerIsAdmin || c.AuthorId == viewer.Id || !ShouldHideAuthor(authors.GetValueOrDefault(c.AuthorId), config, c.TmdbId != null))
             .OrderByDescending(c => c.Row.Timestamp).ToArray();
-        var authors = new Dictionary<Guid, JUser?> { [viewer.Id] = viewer };
-        var providerItems = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var providerItems = new Dictionary<(string? MediaType, string TmdbId), Guid[]>();
         var items = new Dictionary<Guid, BaseItem?>();
         var summaries = new Dictionary<Guid, object>();
         var results = new List<ActivityFeedItem>(limit);
@@ -116,13 +126,8 @@ internal sealed class ActivityFeedBuilder(
         // resolve to the same card (see the merge below).
         var shownRows = new Dictionary<(Guid Author, Guid Item, string Type), ActivityFeedItem>();
 
-        JUser? GetAuthor(Guid id)
-        {
-            if (id == Guid.Empty) return null;
-            if (!authors.TryGetValue(id, out var author))
-                authors[id] = author = userManager.GetUserById(id);
-            return author;
-        }
+        // The candidates before it have been taken.
+        var next = 0;
 
         BaseItem? GetItem(Guid id)
         {
@@ -131,32 +136,98 @@ internal sealed class ActivityFeedBuilder(
             return item;
         }
 
-        var next = 0;
+        // Every copy of the reviewed title; episode/season reviews use the parent TMDB id. TMDB numbers movies and
+        // series separately, so the kind belongs to the number (a review without one matches either).
+        Guid[] ReviewedItems(string tmdbId, string? mediaType)
+        {
+            if (!providerItems.ContainsKey((mediaType, tmdbId))) FindReviewedItems();
+            if (!providerItems.TryGetValue((mediaType, tmdbId), out var ids))
+            {
+                providerItems[(mediaType, tmdbId)] = ids = itemRepository
+                    .GetItemIdsByProviders(new Dictionary<string, string> { [TmdbProvider] = tmdbId }, KindsOf(mediaType))?.ToArray() ?? [];
+            }
+            return ids;
+        }
+
+        // The same for the titles of the next reviews at once. Jellyfin compares the numbers of every title of the kind with
+        // the ones asked for, so it is asked only about the items that carry one of them, which an index knows. What fails
+        // here is asked for one by one, above. Which copies carry a number is remembered, whoever asked; what the viewer may
+        // open of them is asked anew each time.
+        void FindReviewedItems()
+        {
+            var numbered = NumberedTitles.Of(libraryManager);
+            var changes = numbered.Changes;
+            var asked = ordered[(next - 1)..].Where(c => c.TmdbId != null).Take(CandidatePageSize).Select(c => (c.MediaType, TmdbId: c.TmdbId!)).Distinct().Where(k => !providerItems.ContainsKey(k)).ToArray();
+            Guid[]? carriers = null;
+            foreach (var kind in asked.GroupBy(k => k.MediaType))
+            {
+                var known = new Dictionary<(string Provider, string Value), List<ProviderMatch>>();
+                var numbers = numbered.Recall(ReviewedTitles + kind.Key, kind.Select(k => (TmdbProvider, k.TmdbId)), known).Select(n => n.Value).ToArray();
+                foreach (var (_, number) in kind.Where(k => !numbers.Contains(k.TmdbId)))
+                    providerItems[(kind.Key, number)] = known.TryGetValue((TmdbProvider, number), out var titles) ? [.. titles.Select(t => t.ItemId)] : [];
+                if (numbers.Length == 0) continue;
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    carriers ??= databases.GetItemIdsByProviderValues(TmdbProvider, asked.Select(k => k.TmdbId).Distinct().ToArray());
+                    var query = new InternalItemsQuery { ItemIds = carriers, HasAnyProviderIds = new() { [TmdbProvider] = numbers }, Recursive = true };
+                    if (KindsOf(kind.Key) is { } kinds) query.IncludeItemTypes = kinds;
+                    // Without an id Jellyfin would be asked about every item.
+                    var copies = (carriers.Length == 0 ? [] : itemRepository.GetItemIdsList(query)).Select(id => (Id: id, TmdbId: GetItem(id)?.GetProviderId(MetadataProvider.Tmdb)))
+                        .ToLookup(c => c.TmdbId, c => c.Id, StringComparer.OrdinalIgnoreCase);
+                    foreach (var number in numbers) providerItems[(kind.Key, number)] = copies[number].ToArray();
+                    numbered.Keep(ReviewedTitles + kind.Key, [.. numbers.Select(n => (TmdbProvider, n))],
+                        numbers.ToDictionary(n => (TmdbProvider, n), n => copies[n].Select(id => new ProviderMatch(id, null)).ToList()), changes);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.Warning($"Looking up reviewed titles one by one: {ex.Message}");
+                }
+            }
+        }
+
+        // What the viewer may reach of the ids asked about so far.
+        var asked = new HashSet<Guid>();
+        var permitted = new HashSet<Guid>();
+        var shownAsOwner = new Dictionary<Guid, Guid>();
+        var byNameFavorites = new HashSet<Guid>();
+        void AskAccess(IEnumerable<Guid> ids)
+        {
+            var pageIds = ids.Where(asked.Add).ToArray();
+            if (pageIds.Length == 0) return;
+            // By-name items are in no library, so no question about libraries is ever about them; they have their own rule.
+            var asPage = pageIds.ToHashSet();
+            var byName = ByNameIds(ordered
+                .Where(c => c.Row.ActivityType == ActivityService.ActivityTypeFavorited && asPage.Contains(c.ItemId))
+                .Select(c => c.ItemId).Distinct().ToArray(), GetItem);
+            asPage.ExceptWith(byName);
+            permitted.UnionWith(PermittedIds(viewer, asPage));
+            // Jellyfin 12 hides alternate versions from every user query, so entries stored
+            // against them never pass the query above, even for their author. Only those are
+            // resolved again, with the rule Jellyfin itself applies to them; the stored id stays
+            // what was played or favorited (#1013).
+            foreach (var (id, owner) in ResolveHiddenVersions(viewer, asPage.Where(id => !permitted.Contains(id)).ToArray(), GetItem))
+                shownAsOwner[id] = owner;
+            byNameFavorites.UnionWith(PermittedByNameIds(viewer, byName));
+        }
+
+        Guid ShownId(Candidate candidate, Guid itemId)
+            => permitted.Contains(itemId) ? itemId
+                : shownAsOwner.TryGetValue(itemId, out var owner) ? owner
+                : candidate.Row.ActivityType == ActivityService.ActivityTypeFavorited && byNameFavorites.Contains(itemId) ? itemId
+                : Guid.Empty;
+
         while (next < ordered.Length && results.Count < limit)
         {
-            var page = new List<(Candidate Candidate, Guid ItemId, JUser? Author)>(CandidatePageSize);
+            var page = new List<(Candidate Candidate, Guid[] ItemIds)>(CandidatePageSize);
             while (next < ordered.Length && page.Count < CandidatePageSize)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var candidate = ordered[next++];
                 try
                 {
-                    var author = GetAuthor(candidate.AuthorId);
-                    if (ShouldHideAuthor(author, viewer.Id, viewerIsAdmin, config, candidate.Row.ActivityType == "Reviewed"))
-                        continue;
-
-                    var itemId = candidate.ItemId;
-                    if (candidate.TmdbId != null && !providerItems.TryGetValue(candidate.TmdbId, out itemId))
-                    {
-                        // Keep existing provider resolution: episode/season reviews
-                        // use the parent TMDB id and the first repository match.
-                        var matches = itemRepository.GetItemIdsByProviders(new Dictionary<string, string>
-                        {
-                            ["Tmdb"] = candidate.TmdbId
-                        });
-                        providerItems[candidate.TmdbId] = itemId = matches?.FirstOrDefault() ?? Guid.Empty;
-                    }
-                    if (itemId != Guid.Empty) page.Add((candidate, itemId, author));
+                    var itemIds = candidate.TmdbId == null ? [candidate.ItemId] : ReviewedItems(candidate.TmdbId, candidate.MediaType);
+                    if (itemIds.Length > 0) page.Add((candidate, itemIds));
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -167,26 +238,13 @@ internal sealed class ActivityFeedBuilder(
             // Empty/invalid/hidden-author-only feeds never enumerate the library.
             if (page.Count == 0) continue;
             cancellationToken.ThrowIfCancellationRequested();
-            var pageIds = page.Select(p => p.ItemId).Distinct().ToArray();
-            var permitted = PermittedIds(viewer, pageIds);
-            // Jellyfin 12 hides alternate versions from every user query and gives by-name
-            // items no library, so entries stored against them never pass the query above,
-            // even for their author. Only those are resolved again, each with the rule
-            // Jellyfin itself applies to them; the stored id stays what was played or
-            // favorited (#1013).
-            var shownAsOwner = ResolveHiddenVersions(viewer, pageIds.Where(id => !permitted.Contains(id)).ToArray(), GetItem);
-            var byNameFavorites = PermittedByNameIds(viewer, page
-                .Where(p => p.Candidate.Row.ActivityType == ActivityService.ActivityTypeFavorited
-                    && !permitted.Contains(p.ItemId) && !shownAsOwner.ContainsKey(p.ItemId))
-                .Select(p => p.ItemId).Distinct().ToArray(), GetItem);
-            foreach (var (candidate, itemId, author) in page)
+            AskAccess(page.SelectMany(p => p.ItemIds).Concat(ordered.Where(c => c.TmdbId == null).Select(c => c.ItemId)));
+            foreach (var (candidate, itemIds) in page)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Guid shownId;
-                if (permitted.Contains(itemId)) shownId = itemId;
-                else if (shownAsOwner.TryGetValue(itemId, out var owner)) shownId = owner;
-                else if (candidate.Row.ActivityType == ActivityService.ActivityTypeFavorited && byNameFavorites.Contains(itemId)) shownId = itemId;
-                else continue;
+                // The first copy the viewer may open.
+                var shownId = itemIds.Select(id => ShownId(candidate, id)).FirstOrDefault(id => id != Guid.Empty);
+                if (shownId == Guid.Empty) continue;
                 // Reviews keep one row each (per-season reviews share their series' card).
                 // Other rows for one person and title merge into the newest, which keeps
                 // the highest progress and any completion, as a rewatch of one item does.
@@ -203,28 +261,54 @@ internal sealed class ActivityFeedBuilder(
                 {
                     // Reviews of a guarded title stay out, as the details page hides its Reviews panel.
                     if (candidate.TmdbId != null && spoilerGuards != null && GetItem(shownId) is { } reviewed
-                        && spoilerGuards.ForTitle(reviewed is not MediaBrowser.Controller.Entities.Movies.Movie, candidate.TmdbId, null, shownId.ToString("N"))?.HideReviews == true) continue;
+                        && spoilerGuards.ForTitle(IsSeries(candidate, reviewed), candidate.TmdbId, null, shownId.ToString("N"))?.HideReviews == true) continue;
                     if (!summaries.TryGetValue(shownId, out var summary))
                     {
                         var item = GetItem(shownId);
                         if (item == null) continue;
                         summaries[shownId] = summary = BuildSummary(item, GetItem, spoilerGuards);
                     }
-                    candidate.Row.UserName = author?.Username ?? candidate.Row.UserId;
-                    candidate.Row.UserHasPrimaryImage = author?.ProfileImage != null;
+                    var author = authors.GetValueOrDefault(candidate.AuthorId);
+                    // Nobody's name for a deleted account; the page then says "User".
+                    candidate.Row.UserName = author?.Name ?? string.Empty;
+                    candidate.Row.UserHasPrimaryImage = author?.HasImage == true;
                     candidate.Row.Item = summary;
                     results.Add(candidate.Row);
                     if (candidate.TmdbId == null) shownRows[rowKey] = candidate.Row;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    logger.Warning($"Skipping activity item {itemId:N}: {ex.Message}");
+                    logger.Warning($"Skipping activity item {shownId:N}: {ex.Message}");
                 }
             }
         }
-        MergeLaterVersionPlays(ordered[next..], shownRows, viewer, GetItem, cancellationToken);
+
+        // Watches past the page that filled the feed still count for the shown rows they belong to, so a row's progress
+        // and completion never depend on the limit or on how many rows the viewer may see. They never add a row.
+        foreach (var candidate in ordered[next..])
+        {
+            if (candidate.TmdbId != null || candidate.Row.ActivityType != ActivityService.ActivityTypeWatched
+                || !shownRows.TryGetValue((candidate.AuthorId, ShownId(candidate, candidate.ItemId), candidate.Row.ActivityType), out var row)) continue;
+            row.Completed |= candidate.Row.Completed;
+            row.Progress = Math.Max(row.Progress, candidate.Row.Progress);
+        }
+
         return results;
     }
+
+    private static Jellyfin.Data.Enums.BaseItemKind[]? KindsOf(string? mediaType) => mediaType switch
+    {
+        "movie" => [Jellyfin.Data.Enums.BaseItemKind.Movie],
+        "tv" => [Jellyfin.Data.Enums.BaseItemKind.Series],
+        _ => null
+    };
+
+    private static bool IsSeries(Candidate review, BaseItem item) => review.MediaType switch
+    {
+        "tv" => true,
+        "movie" => false,
+        _ => item is not MediaBrowser.Controller.Entities.Movies.Movie
+    };
 
     // Jellyfin's by-name kinds: items with no library of their own (its
     // BaseItemRepository and SimilarItemsAccessFilter use the same list).
@@ -238,47 +322,41 @@ internal sealed class ActivityFeedBuilder(
     ];
 
     /// <summary>
-    /// Returns the ids in <paramref name="ids"/> the viewer may reach. The query is scoped the
-    /// way Jellyfin scopes a user's own: ConfigureUserAccess first (library roots; the
-    /// constructor already carries parental and tag rules), then the ids, because setting
-    /// ItemIds first makes Jellyfin skip the library scope. <paramref name="widen"/> may switch
-    /// on one of Jellyfin's own access modes before the scope is set.
+    /// Returns the ids in <paramref name="ids"/> the viewer may reach, by the library, parental and
+    /// tag rules of a user's own query. <paramref name="owned"/> switches on Jellyfin's access mode
+    /// for versions.
     /// </summary>
-    private HashSet<Guid> PermittedIds(JUser viewer, Guid[] ids, Action<InternalItemsQuery>? widen = null)
-    {
-        var permitted = new HashSet<Guid>();
-        if (ids.Length == 0) return permitted;
+    private HashSet<Guid> PermittedIds(JUser viewer, IReadOnlyCollection<Guid> ids, bool owned = false)
         // A user query collapses items sharing a presentation key to one id, and every version
         // of a title shares its primary's key. Grouping runs after the access filters, so
         // turning it off only stops reachable ids from being dropped.
-        var query = new InternalItemsQuery(viewer) { Recursive = true, GroupByPresentationUniqueKey = false };
-        widen?.Invoke(query);
-        libraryManager.ConfigureUserAccess(query, viewer);
-        query.ItemIds = ids;
-        var requested = new HashSet<Guid>(ids);
-        foreach (var id in libraryManager.GetItemIds(query))
-        {
-            if (requested.Contains(id)) permitted.Add(id);
-        }
-        return permitted;
-    }
+        => VisibleItems.Among(libraryManager, viewer, ids, () => new InternalItemsQuery(viewer) { Recursive = true, GroupByPresentationUniqueKey = false, IncludeOwnedItems = owned });
 
     /// <summary>
-    /// Returns the favorited people, genres, studios and music artists or genres in
-    /// <paramref name="ids"/> the viewer may reach. Naming their kinds in IncludeItemTypes makes
-    /// Jellyfin apply its by-name rule instead of the library one: no restriction for users
-    /// without content restrictions, otherwise an item behind the name the user can reach (as
-    /// /Persons does). Jellyfin exempts those kinds by type, so only items that really have no
-    /// library are kept: a music artist can also be a folder in a music library
-    /// (MusicArtist.IsAccessedByName is ParentId.IsEmpty()), and that one stays under the
-    /// library rule the page query already applied.
+    /// Returns the people, genres, studios and music artists or genres in <paramref name="ids"/> that are in no
+    /// library. A music artist can also be a folder in a music library (MusicArtist.IsAccessedByName is
+    /// ParentId.IsEmpty()), and that one stays under the library rule.
     /// </summary>
-    private HashSet<Guid> PermittedByNameIds(JUser viewer, Guid[] ids, Func<Guid, BaseItem?> getItem)
+    private HashSet<Guid> ByNameIds(Guid[] ids, Func<Guid, BaseItem?> getItem)
     {
-        HashSet<Guid> permitted;
+        if (ids.Length == 0) return [];
         try
         {
-            permitted = PermittedIds(viewer, ids, query => query.IncludeItemTypes = ItemByNameKinds);
+            var named = libraryManager.GetItemIds(new InternalItemsQuery { IncludeItemTypes = ItemByNameKinds, ItemIds = ids }).ToHashSet();
+            named.IntersectWith(ids);
+            named.RemoveWhere(id =>
+            {
+                try
+                {
+                    return getItem(id) is not { } item || !item.ParentId.Equals(Guid.Empty);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.Warning($"Skipping activity item {id:N}: {ex.Message}");
+                    return true;
+                }
+            });
+            return named;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -286,19 +364,32 @@ internal sealed class ActivityFeedBuilder(
             logger.Warning($"Skipping favorited people, genres and studios: {ex.Message}");
             return [];
         }
-        permitted.RemoveWhere(id =>
+    }
+
+    /// <summary>
+    /// Returns the by-name items in <paramref name="ids"/> the viewer may reach. Naming their kinds in
+    /// IncludeItemTypes makes Jellyfin apply its by-name rule instead of the library one: no restriction
+    /// for users without content restrictions, otherwise an item behind the name the user can reach (as
+    /// /Persons does).
+    /// </summary>
+    private HashSet<Guid> PermittedByNameIds(JUser viewer, HashSet<Guid> ids)
+    {
+        if (ids.Count == 0) return [];
+        try
         {
-            try
-            {
-                return getItem(id) is not { } item || !item.ParentId.Equals(Guid.Empty);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.Warning($"Skipping activity item {id:N}: {ex.Message}");
-                return true;
-            }
-        });
-        return permitted;
+            var query = new InternalItemsQuery(viewer) { Recursive = true, GroupByPresentationUniqueKey = false, IncludeItemTypes = ItemByNameKinds };
+            // Only the second rule needs the viewer's libraries, and Jellyfin reads every collection to name them.
+            // They come before the ids: a query that names its items gets none.
+            if (query.UserHasContentRestrictions) libraryManager.ConfigureUserAccess(query, viewer);
+            query.ItemIds = [.. ids];
+            return [.. libraryManager.GetItemIds(query).Where(ids.Contains)];
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Optional rows: on failure they stay hidden and the rest of the feed still loads.
+            logger.Warning($"Skipping favorited people, genres and studios: {ex.Message}");
+            return [];
+        }
     }
 
     /// <summary>
@@ -314,7 +405,7 @@ internal sealed class ActivityFeedBuilder(
         try
         {
             var owners = new Dictionary<Guid, Guid>();
-            var reachable = PermittedIds(viewer, denied, query => query.IncludeOwnedItems = true);
+            var reachable = PermittedIds(viewer, denied, owned: true);
             foreach (var id in denied)
             {
                 if (!reachable.Contains(id)) continue;
@@ -347,86 +438,37 @@ internal sealed class ActivityFeedBuilder(
     }
 
     /// <summary>
-    /// Merges watches the feed did not read (past the page that filled it) into the shown rows
-    /// they belong to, so a row's progress and completion never depend on the limit or on how
-    /// many rows the viewer may see. Only people whose shown watch is still partial can gain
-    /// anything; their later entries resolve through the same access queries as the feed's own
-    /// rows and can only update a shown row, never add one.
-    /// </summary>
-    private void MergeLaterVersionPlays(
-        Candidate[] later,
-        Dictionary<(Guid Author, Guid Item, string Type), ActivityFeedItem> shownRows,
-        JUser viewer,
-        Func<Guid, BaseItem?> getItem,
-        CancellationToken cancellationToken)
-    {
-        var partial = new HashSet<Guid>(shownRows
-            .Where(r => r.Key.Type == ActivityService.ActivityTypeWatched && !r.Value.Completed)
-            .Select(r => r.Key.Author));
-        if (partial.Count == 0) return;
-        var pending = later
-            .Where(c => c.TmdbId == null && c.Row.ActivityType == ActivityService.ActivityTypeWatched
-                && partial.Contains(c.AuthorId) && (c.Row.Completed || c.Row.Progress > 0))
-            .ToList();
-        for (var start = 0; start < pending.Count; start += CandidatePageSize)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var chunk = pending.GetRange(start, Math.Min(CandidatePageSize, pending.Count - start));
-            var ids = chunk.Select(c => c.ItemId).Distinct().ToArray();
-            HashSet<Guid> permitted;
-            try
-            {
-                permitted = PermittedIds(viewer, ids);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.Warning($"Skipping older activity merges: {ex.Message}");
-                return;
-            }
-            var owners = ResolveHiddenVersions(viewer, ids.Where(id => !permitted.Contains(id)).ToArray(), getItem);
-            foreach (var candidate in chunk)
-            {
-                var shownId = permitted.Contains(candidate.ItemId) ? candidate.ItemId
-                    : owners.TryGetValue(candidate.ItemId, out var owner) ? owner : Guid.Empty;
-                if (shownId == Guid.Empty
-                    || !shownRows.TryGetValue((candidate.AuthorId, shownId, candidate.Row.ActivityType), out var row)) continue;
-                row.Completed |= candidate.Row.Completed;
-                row.Progress = Math.Max(row.Progress, candidate.Row.Progress);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Preserves admin/self exceptions and the configured missing-author fallback. The hidden/disabled author
+    /// Preserves the configured missing-author fallback; the caller lets administrators and the author pass. The hidden/disabled author
     /// settings are review settings: they filter review entries only, so watched and favorited entries of a
     /// hidden or disabled user stay visible (#1160).
     /// </summary>
-    private static bool ShouldHideAuthor(JUser? author, Guid viewerId, bool viewerIsAdmin, PluginConfiguration config, bool isReview)
+    private static bool ShouldHideAuthor(UserRow? author, PluginConfiguration config, bool isReview)
     {
-        if (viewerIsAdmin || author?.Id == viewerId) return false;
         if (author == null)
             return config.HideReviewsFromHiddenUsers || config.HideReviewsFromDisabledUsers;
         if (!isReview) return false;
-        if (config.HideReviewsFromHiddenUsers && author.HasPermission(PermissionKind.IsHidden)) return true;
-        return config.HideReviewsFromDisabledUsers && author.HasPermission(PermissionKind.IsDisabled);
+        if (config.HideReviewsFromHiddenUsers && author.IsHidden) return true;
+        return config.HideReviewsFromDisabledUsers && author.IsDisabled;
     }
 
     /// <summary>
-    /// Hydrates only emitted cards; episode series lookups share the request's item cache. An episode title
+    /// Hydrates only emitted cards; series lookups share the request's item cache. An episode title or season name
     /// Spoiler Guard hides from the viewer becomes the name Jellyfin's own item responses give it.
     /// </summary>
     private static object BuildSummary(BaseItem item, Func<Guid, BaseItem?> getItem, SpoilerSeerrRedactor.GuardedRows? spoilerGuards)
     {
         var episode = item as MediaBrowser.Controller.Entities.TV.Episode;
         var series = episode != null && episode.SeriesId != Guid.Empty ? getItem(episode.SeriesId) : null;
-        var hideTitle = episode != null && spoilerGuards != null && spoilerGuards.HidesEpisodeTitle(
-            series?.GetProviderId(MetadataProvider.Tmdb), series?.GetProviderId(MetadataProvider.Tvdb), series?.GetProviderId("Shoko Series"),
-            episode.Id, episode.GetProviderId(MetadataProvider.Tvdb), episode.SeriesId);
         return new
         {
             Id = item.Id.ToString("N"),
-            Name = !hideTitle ? item.Name
-                : episode!.ParentIndexNumber is { } season && episode.IndexNumber is { } number ? $"Season {season}, Episode {number}" : string.Empty,
+            Name = item switch
+            {
+                MediaBrowser.Controller.Entities.TV.Episode when spoilerGuards != null => spoilerGuards.ShownEpisodeTitle(episode!, series),
+                MediaBrowser.Controller.Entities.TV.Season season when spoilerGuards != null
+                    => spoilerGuards.ShownSeasonName(season, season.SeriesId == Guid.Empty ? null : getItem(season.SeriesId)),
+                _ => item.Name,
+            },
             Type = item.GetBaseItemKind().ToString(),
             ProductionYear = item.ProductionYear,
             SeriesName = episode?.SeriesName,

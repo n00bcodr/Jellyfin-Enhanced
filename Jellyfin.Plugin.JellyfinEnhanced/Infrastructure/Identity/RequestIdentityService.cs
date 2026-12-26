@@ -1,8 +1,8 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using MediaBrowser.Controller.Session;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 
@@ -62,7 +62,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
     //      request IP; ambiguous (multiple candidates) behind shared IPs.
     //   5. None.
     //
-    // Trust model (documented in research/spoiler-guard-identity-attempts.md):
+    // Trust model:
     // markers and cookies are DISAMBIGUATION signals, not authentication —
     // consumers must never grant access based on them, only choose which
     // user's own preferences (e.g. spoiler policy) to apply. Both are keyed
@@ -83,7 +83,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
         public const string SpoilerUidCookie = "je-spoiler-uid";
 
         private static readonly TimeSpan PerKeyWarnInterval = TimeSpan.FromHours(1);
-        private static readonly ConcurrentDictionary<string, DateTime> _warnedAt = new();
+        private static readonly BoundedMap<string, bool> _warned = new(256, PerKeyWarnInterval);
 
         // Short-TTL cache of the per-IP session scan. A single page load fires
         // a burst of image requests from one IP; without this each one would
@@ -93,13 +93,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
         // (e.g. a Seerr instance polling the server). Cache the scan result
         // for a couple of seconds so a burst pays for one scan, not dozens.
         private static readonly TimeSpan IpScanCacheTtl = TimeSpan.FromSeconds(2);
-        private static readonly ConcurrentDictionary<string, IpScanCacheEntry> _ipScanCache = new();
-
-        private sealed class IpScanCacheEntry
-        {
-            public required DateTime CachedAt { get; init; }
-            public required IReadOnlyCollection<Guid> IpUsers { get; init; }
-        }
+        private static readonly BoundedMap<string, IReadOnlyCollection<Guid>> _ipScanCache = new(512, IpScanCacheTtl);
 
         // F8: negative-cache for a je-spoiler-uid cookie that names a user
         // with NO session on the request IP. Without it, a stale/forged
@@ -109,7 +103,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
         // moment earlier is never suppressed for longer than the ordinary
         // scan staleness they'd face anyway.
         private static readonly TimeSpan CookieMissNegativeCacheTtl = TimeSpan.FromSeconds(2);
-        private static readonly ConcurrentDictionary<string, DateTime> _cookieMissCache = new(StringComparer.Ordinal);
+        private static readonly BoundedMap<string, bool> _cookieMissCache = new(512, CookieMissNegativeCacheTtl, StringComparer.Ordinal);
 
         // TTL-cached user count for the single-user shortcut so we don't
         // enumerate users per request (user enumeration is a DB query in JF12).
@@ -160,7 +154,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
         /// </summary>
         public void InvalidateUserTopology()
         {
-            _singleUser = null; // atomic volatile reference write
+            // Under the counting lock: a count in progress may be from before the change, so its
+            // answer is published first and then dropped here.
+            lock (_singleUserLock)
+            {
+                _singleUser = null;
+            }
         }
 
         // The lone user's id when the server has exactly one account, else
@@ -184,14 +183,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
                 Guid? result;
                 try
                 {
-                    Guid? only = null;
-                    var count = 0;
-                    foreach (var u in _userManager.GetUsers())
-                    {
-                        if (++count > 1) { only = null; break; }
-                        only = u.Id;
-                    }
-                    result = count == 1 ? only : null;
+                    // The ids alone: Jellyfin 12's GetUsers() reads every account with its permissions, preferences and
+                    // schedules (seconds with some hundred accounts), and anonymous poster requests wait here for it.
+                    var ids = _userManager.GetUsersIds().Take(2).ToArray();
+                    result = ids.Length == 1 ? ids[0] : null;
                 }
                 catch (Exception ex)
                 {
@@ -282,25 +277,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
                 {
                     var ipKey = TryGetNormalizedIpKey(httpContext);
                     var missKey = ipKey != null ? ipKey + "|" + cookieUid.ToString("N") : null;
-                    var now = DateTime.UtcNow;
-                    var recentMiss = missKey != null
-                        && _cookieMissCache.TryGetValue(missKey, out var missAt)
-                        && (now - missAt) < CookieMissNegativeCacheTtl;
-                    if (!recentMiss)
+                    if (missKey == null || !_cookieMissCache.TryGetValue(missKey, out _))
                     {
                         ipUsers = ScanActiveSessionUsersFresh(httpContext);
-                        if (missKey != null && !ipUsers.Contains(cookieUid))
-                        {
-                            _cookieMissCache[missKey] = now;
-                            if (_cookieMissCache.Count > 512)
-                            {
-                                foreach (var kvp in _cookieMissCache)
-                                {
-                                    if ((now - kvp.Value) >= CookieMissNegativeCacheTtl)
-                                        _cookieMissCache.TryRemove(kvp.Key, out _);
-                                }
-                            }
-                        }
+                        if (missKey != null && !ipUsers.Contains(cookieUid)) _cookieMissCache[missKey] = true;
                     }
                 }
                 if (ipUsers.Contains(cookieUid))
@@ -375,11 +355,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
             if (remoteIpRaw == null) return Array.Empty<Guid>();
             var ipKey = NormalizeIp(remoteIpRaw).ToString();
 
-            if (_ipScanCache.TryGetValue(ipKey, out var hit) && (DateTime.UtcNow - hit.CachedAt) < IpScanCacheTtl)
-            {
-                return hit.IpUsers;
-            }
-            return ScanAndCache(ipKey, httpContext);
+            return _ipScanCache.TryGetValue(ipKey, out var hit) ? hit : ScanAndCache(ipKey, httpContext);
         }
 
         // Forces a fresh (uncached) scan and refreshes the cache. Used when a
@@ -397,19 +373,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
 
         private IReadOnlyCollection<Guid> ScanAndCache(string ipKey, Microsoft.AspNetCore.Http.HttpContext httpContext)
         {
-            var now = DateTime.UtcNow;
             var ipUsers = ScanActiveSessionUsers(httpContext);
-            _ipScanCache[ipKey] = new IpScanCacheEntry { CachedAt = now, IpUsers = ipUsers };
-
-            // Opportunistic prune so the cache can't grow unbounded across
-            // many distinct client IPs over a long uptime.
-            if (_ipScanCache.Count > 512)
-            {
-                foreach (var kvp in _ipScanCache)
-                {
-                    if ((now - kvp.Value.CachedAt) >= IpScanCacheTtl) _ipScanCache.TryRemove(kvp.Key, out _);
-                }
-            }
+            _ipScanCache[ipKey] = ipUsers;
             return ipUsers;
         }
 
@@ -536,11 +501,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
 
         private void WarnRateLimited(string key, string message)
         {
-            var now = DateTime.UtcNow;
-            var stored = _warnedAt.AddOrUpdate(key, now,
-                (_, last) => (now - last) >= PerKeyWarnInterval ? now : last);
-            if (stored != now) return;
-            _logger.Warning(message);
+            if (_warned.TryAdd(key, true)) _logger.Warning(message);
         }
     }
 }

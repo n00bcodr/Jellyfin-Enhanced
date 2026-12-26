@@ -1,7 +1,10 @@
 /** The Elsewhere settings form's pickers: type to filter, arrow keys and Enter to pick, each pick a removable tag. */
 import type { DebounceHelper } from './host';
 
-export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeholder: string, options: readonly string[], selectedValues: string[]): HTMLDivElement {
+let lists = 0;
+
+/** @param removeLabel - What a pick's × is called, before the pick's own name. */
+export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeholder: string, options: readonly string[], selectedValues: string[], removeLabel: string): HTMLDivElement {
     const container = document.createElement('div');
     container.style.cssText = 'position: relative; margin-bottom: 6px;';
 
@@ -9,7 +12,7 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
     const filterOptions = (filterText: string) => {
         const value = filterText.toLowerCase();
         if (value.length === 0) {
-            dropdown.style.display = 'none';
+            setOpen(false);
             return;
         }
         showDropdown(options.filter(option => option.toLowerCase().includes(value) && !selectedValues.includes(option)));
@@ -60,6 +63,22 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
     let selectedIndex = -1;
     let filteredOptions: string[] = [];
 
+    // A screen reader hears that suggestions opened, and each one the arrow keys reach.
+    dropdown.id = `je-elsewhere-options-${++lists}`;
+    dropdown.setAttribute('role', 'listbox');
+    dropdown.setAttribute('aria-label', placeholder);
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-controls', dropdown.id);
+    input.setAttribute('aria-label', placeholder);
+    const setOpen = (open: boolean) => {
+        dropdown.style.display = open ? 'block' : 'none';
+        input.setAttribute('aria-expanded', String(open));
+        input.removeAttribute('aria-activedescendant');
+        selectedIndex = -1;
+    };
+    setOpen(false);
+
     function updateSelected(): void {
         selectedContainer.replaceChildren();
         for (const value of selectedValues) {
@@ -77,14 +96,17 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
                 `;
             tag.textContent = value;
             tag.dataset.value = value;
-            const remove = document.createElement('span');
+            const remove = document.createElement('button');
+            remove.type = 'button';
             remove.textContent = '×';
-            remove.style.cssText = 'cursor: pointer; font-weight: bold; font-size: 14px;';
+            remove.setAttribute('aria-label', `${removeLabel}: ${value}`);
+            remove.style.cssText = 'cursor: pointer; font: inherit; font-weight: bold; font-size: 14px; background: none; border: 0; padding: 0; margin: 0; color: inherit;';
             remove.onclick = () => {
                 const index = selectedValues.indexOf(value);
                 if (index > -1) {
                     selectedValues.splice(index, 1);
                     updateSelected();
+                    (selectedContainer.querySelectorAll('button')[index] ?? input).focus();
                 }
             };
             tag.appendChild(remove);
@@ -94,9 +116,8 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
 
     function showDropdown(matches: string[]): void {
         dropdown.replaceChildren();
-        dropdown.style.display = 'block';
+        setOpen(matches.length > 0);
         filteredOptions = matches;
-        selectedIndex = -1;
         matches.forEach((option, index) => {
             const item = document.createElement('div');
             item.textContent = option;
@@ -108,6 +129,8 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
                     font-size: 14px;
                 `;
             item.dataset.index = String(index);
+            item.id = `${dropdown.id}-${index}`;
+            item.setAttribute('role', 'option');
             item.onmouseenter = () => {
                 clearSelection();
                 item.style.background = '#333';
@@ -123,11 +146,13 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
     }
     function updateSelection(): void {
         clearSelection();
+        input.removeAttribute('aria-activedescendant');
         if (selectedIndex >= 0 && selectedIndex < filteredOptions.length) {
             const item = dropdown.querySelector<HTMLElement>(`[data-index="${selectedIndex}"]`);
             if (item) {
                 item.style.background = '#333';
                 item.scrollIntoView({ block: 'nearest' });
+                input.setAttribute('aria-activedescendant', item.id);
             }
         }
     }
@@ -137,8 +162,7 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
             updateSelected();
         }
         input.value = '';
-        dropdown.style.display = 'none';
-        selectedIndex = -1;
+        setOpen(false);
     }
 
     input.oninput = () => {
@@ -170,15 +194,16 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
                 break;
             }
             case 'Escape':
-                dropdown.style.display = 'none';
-                selectedIndex = -1;
+                // Left alone, it is also Jellyfin's Back on a TV.
+                event.preventDefault();
+                setOpen(false);
                 break;
         }
     };
     input.onblur = () => {
         // Delay hiding to allow clicks on dropdown items
         setTimeout(() => {
-            if (!dropdown.contains(document.activeElement)) dropdown.style.display = 'none';
+            if (!dropdown.contains(document.activeElement)) setOpen(false);
         }, 200);
     };
 

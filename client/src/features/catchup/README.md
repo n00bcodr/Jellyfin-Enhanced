@@ -10,12 +10,12 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 
 | source | output | load position |
 |---|---|---|
-| `catchup-activity.ts` | `js/enhanced/catchup/catchup-activity.js` | 61 |
-| `catchup-core.ts` | `js/enhanced/catchup/catchup-core.js` | 58 |
-| `catchup-custom-tab.ts` | `js/enhanced/catchup/catchup-custom-tab.js` | 63 |
-| `catchup-deck.ts` | `js/enhanced/catchup/catchup-deck.js` | 60 |
-| `catchup-page.ts` | `js/enhanced/catchup/catchup-page.js` | 62 |
-| `catchup-styles.ts` | `js/enhanced/catchup/catchup-styles.js` | 59 |
+| `catchup-activity.ts` | `js/enhanced/catchup/catchup-activity.js` | 62 |
+| `catchup-core.ts` | `js/enhanced/catchup/catchup-core.js` | 59 |
+| `catchup-custom-tab.ts` | `js/enhanced/catchup/catchup-custom-tab.js` | 64 |
+| `catchup-deck.ts` | `js/enhanced/catchup/catchup-deck.js` | 61 |
+| `catchup-page.ts` | `js/enhanced/catchup/catchup-page.js` | 63 |
+| `catchup-styles.ts` | `js/enhanced/catchup/catchup-styles.js` | 60 |
 
 ## Public API and global slots
 

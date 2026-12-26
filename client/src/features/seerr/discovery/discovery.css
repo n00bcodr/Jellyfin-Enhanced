@@ -116,11 +116,12 @@
 
 /* ===== The join with a list page (studio, genre, tag) =====
    On a single page the library's closing paging line only repeats the one above the list, and
-   stands between the list and the section: it goes. A list with more pages keeps it. */
-:has(> .jellyseerr-discovery-section) > div:has(> .paging):not(.itemsViewSettingsContainer):not(:has(.btnNextPage, .btnPreviousPage)) { display: none; }
+   stands between the list and the section: it goes. A list with more pages keeps it. (No :has() on what holds the cards,
+   here or below: with one, every card or tag added styles the page again.) */
+.flex:has(> .paging):has(+ .jellyseerr-discovery-section):not(.itemsViewSettingsContainer):not(:has(.btnNextPage, .btnPreviousPage)) { display: none; }
 /* Jellyfin's A-Z rail belongs to the library's list: it leaves while it would run beside the section. */
-.page:has(.jellyseerr-discovery-section[data-jellyseerr-rail="away"]) .alphaPicker-fixed { opacity: 0; visibility: hidden; transition: opacity .2s, visibility .2s; }
-@media (prefers-reduced-motion: reduce) { .page:has(.jellyseerr-discovery-section[data-jellyseerr-rail="away"]) .alphaPicker-fixed { transition: none; } }
+.alphaPicker-fixed[data-jellyseerr-rail="away"] { opacity: 0; visibility: hidden; transition: opacity .2s, visibility .2s; }
+@media (prefers-reduced-motion: reduce) { .alphaPicker-fixed[data-jellyseerr-rail="away"] { transition: none; } }
 /* On a list longer than the screen: one line that goes to the section. It belongs to Jellyfin's
    toolbar: on its axis, nearer to it than to the posters, the action in the weight of the
    toolbar's buttons and the rest of the phrase after it. It is as wide as its words. */
@@ -214,8 +215,5 @@ html.layout-tv .jellyseerr-sort-menu .jellyseerr-menu-groupbox[data-group="profi
 /* On a phone the rows are as tall as the rows of Jellyfin's menus there. */
 @media (max-width: 600px) { html:not(.layout-tv) .jellyseerr-sort-menu .actionSheetMenuItem { min-height: 48px; } }
 
-/* ===== A section's place while it loads, and the line that says Seerr did not answer ===== */
+/* ===== A section's place while it loads (the line that says Seerr did not answer: details/scroll/section-message.css) ===== */
 .jellyseerr-card-placeholder { pointer-events: none; }
-.jellyseerr-section-message { display: flex; flex-wrap: wrap; align-items: center; gap: .6em 1em; padding: .9em 0; color: var(--jf-palette-text-secondary, rgba(255,255,255,.7)); }
-.jellyseerr-section-message-action { margin: 0; flex: none; }
-.jellyseerr-section-message-inline { display: inline-flex; flex-direction: column; justify-content: center; vertical-align: middle; white-space: normal; padding: 1em 1.5em; max-width: 14em; text-align: center; }

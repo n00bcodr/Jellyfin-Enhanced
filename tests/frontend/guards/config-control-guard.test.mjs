@@ -1,6 +1,7 @@
 // C1: every settable PluginConfiguration property has a control on the admin configuration page
 // (config-control.mjs). Ratcheted by config-control-guard-baseline.json. Adapted from Jellyfin Canopy's
 // Tests/Configuration/ConfigControlCoverageTests.cs (GPL-3.0).
+// je-test: with client-sources
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { guard } from './guards.mjs';

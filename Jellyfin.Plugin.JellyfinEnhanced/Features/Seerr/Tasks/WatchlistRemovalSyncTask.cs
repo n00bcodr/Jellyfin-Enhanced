@@ -1,3 +1,6 @@
+using Jellyfin.Database.Implementations;
+using Jellyfin.Database.Implementations.Entities;
+using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
@@ -10,6 +13,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -27,6 +31,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         private readonly ILibraryManager _libraryManager;
         private readonly IUserManager _userManager;
         private readonly IUserDataManager _userDataManager;
+        private readonly IDbContextFactory<JellyfinDbContext> _databases;
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly UserConfigurationManager _userConfigurationManager;
         private readonly Logger _logger;
@@ -35,6 +40,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             ILibraryManager libraryManager,
             IUserManager userManager,
             IUserDataManager userDataManager,
+            IDbContextFactory<JellyfinDbContext> databases,
             IHttpClientFactory httpClientFactory,
             UserConfigurationManager userConfigurationManager,
             Logger logger)
@@ -42,6 +48,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             _libraryManager = libraryManager;
             _userManager = userManager;
             _userDataManager = userDataManager;
+            _databases = databases;
             _httpClientFactory = httpClientFactory;
             _userConfigurationManager = userConfigurationManager;
             _logger = logger;
@@ -94,8 +101,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             }
 
             var mode = WatchlistSyncPlanner.ParseMode(config.WatchlistRemovalSync);
-            var seerrUrl = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(u => u.Trim()).FirstOrDefault(u => u.Length > 0);
+            var seerrUrl = SeerrAddresses.Parse(config.JellyseerrUrls, SeerrAddressSeparators.Lines).FirstOrDefault();
             if (seerrUrl == null)
             {
                 _logger.Warning($"{Tag} No valid Seerr URL found.");
@@ -108,71 +114,93 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             var httpClient = SeerrHttpHelper.CreateClient(_httpClientFactory);
             var seerrUserMap = await GetSeerrUserMap(httpClient, seerrUrl, config.JellyseerrApiKey, cancellationToken);
-            if (seerrUserMap == null || seerrUserMap.Count == 0)
+            if (seerrUserMap == null)
             {
                 _logger.Warning($"{Tag} Unable to load the Seerr user list; nothing removed.");
-                progress?.Report(100);
-                return;
+                throw new SeerrTaskException("Seerr's user list could not be read, so nothing was removed.");
             }
 
             var blockedIds = JellyseerrUserImportHelper.GetBlockedUserIds(config.JellyseerrImportBlockedUsers);
             var users = _userManager.GetUsers()
                 .Where(u => !blockedIds.Contains(u.Id.ToString().Replace("-", ""), StringComparer.OrdinalIgnoreCase))
                 .ToList();
+            foreach (var user in users.Where(user => !seerrUserMap.ContainsKey(user.Id.ToString().Replace("-", "")))) EndNotesOfAnyAccount(user, config);
 
-            var libraryItems = _libraryManager.GetItemList(new InternalItemsQuery
+            if (seerrUserMap.Count == 0)
             {
-                IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
-                HasTmdbId = true,
-                Recursive = true
-            });
+                _logger.Warning($"{Tag} No Seerr user is linked to a Jellyfin user; nothing removed.");
+                progress?.Report(100);
+                return;
+            }
+
+            var watchlists = LibraryWatchlists.Read(
+                _libraryManager,
+                _userDataManager,
+                _databases,
+                users.Where(user => seerrUserMap.ContainsKey(user.Id.ToString().Replace("-", ""))),
+                (user, ex) => _logger.Error($"{Tag} Could not read the Jellyfin watchlist of {user.Username}: {ex.Message}"),
+                cancellationToken);
 
             // A movie with several versions is several library items sharing one TMDB id, and a
             // like can sit on any of them, so every item per key is kept.
-            var byKey = new Dictionary<string, List<BaseItem>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in libraryItems)
-            {
-                if (item.ProviderIds == null || !item.ProviderIds.TryGetValue("Tmdb", out var tmdbStr)
-                    || !int.TryParse(tmdbStr, out var tmdbId) || tmdbId <= 0) continue;
-                var mediaType = item.GetBaseItemKind() == BaseItemKind.Movie ? "movie" : "tv";
-                var key = WatchlistSyncPlanner.Key(mediaType, tmdbId);
-                if (!byKey.TryGetValue(key, out var versions)) byKey[key] = versions = new List<BaseItem>();
-                versions.Add(item);
-            }
-            var inLibrary = new HashSet<string>(byKey.Keys, StringComparer.OrdinalIgnoreCase);
+            var byKey = watchlists.Titles.ToLookup(title => title.Key, StringComparer.OrdinalIgnoreCase);
+            var inLibrary = new HashSet<string>(byKey.Select(versions => versions.Key), StringComparer.OrdinalIgnoreCase);
 
             var processed = 0;
             var removedFromSeerr = 0;
             var removedFromJellyfin = 0;
+            var failedUsers = 0;
 
             foreach (var user in users)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    if (!seerrUserMap.TryGetValue(user.Id.ToString().Replace("-", ""), out var seerrUserId))
+                    if (!seerrUserMap.TryGetValue(user.Id.ToString().Replace("-", ""), out var account))
                     {
                         continue;
                     }
 
+                    // Unread is not empty: that would look like "everything was removed".
+                    if (watchlists.Of(user) is not { } liked)
+                    {
+                        failedUsers++;
+                        continue;
+                    }
+
+                    var seerrUserId = account.Id;
                     var seerrList = await SeerrWatchlistReader.ReadKeysAsync(httpClient, seerrUrl, seerrUserId, config.JellyseerrApiKey, m => _logger.Warning($"{Tag} {m}"), cancellationToken);
                     if (seerrList == null)
                     {
                         // An unreadable list must never look like "everything was removed".
                         _logger.Warning($"{Tag} Could not read the Seerr watchlist for {user.Username}; skipping this user.");
+                        failedUsers++;
                         continue;
                     }
 
-                    var jellyfinList = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var (key, versions) in byKey)
+                    var jellyfinList = new HashSet<string>(liked.Select(title => title.Key), StringComparer.OrdinalIgnoreCase);
+
+                    var before = WatchlistSyncPlanner.SyncedBefore(_userConfigurationManager.GetWatchlistSyncState(user.Id), config, account);
+                    var plan = WatchlistSyncPlanner.Compute(before, jellyfinList, seerrList, inLibrary, mode);
+
+                    // A title can come to Seerr, or move to a page already read, while its list is read. So it is only taken off
+                    // here, or forgotten when it is off this list too, when a second look does not find it either.
+                    if (before.Any(key => !plan.NextSynced.Contains(key) && !plan.RemoveFromSeerr.Contains(key)))
                     {
-                        if (versions.Any(v => _userDataManager.GetUserData(user, v)?.Likes == true)) jellyfinList.Add(key);
+                        var again = await SeerrWatchlistReader.ReadKeysAsync(httpClient, seerrUrl, seerrUserId, config.JellyseerrApiKey, m => _logger.Warning($"{Tag} {m}"), cancellationToken);
+                        if (again == null)
+                        {
+                            _logger.Warning($"{Tag} Could not read the Seerr watchlist for {user.Username} a second time; skipping this user.");
+                            failedUsers++;
+                            continue;
+                        }
+
+                        seerrList.UnionWith(again);
+                        plan = WatchlistSyncPlanner.Compute(before, jellyfinList, seerrList, inLibrary, mode);
                     }
 
-                    var state = _userConfigurationManager.GetWatchlistSyncState(user.Id);
-                    var plan = WatchlistSyncPlanner.Compute(state.Synced, jellyfinList, seerrList, inLibrary, mode);
-                    var next = new HashSet<string>(plan.NextSynced, StringComparer.OrdinalIgnoreCase);
-
+                    var next = plan.NextSynced;
+                    var refused = false;
                     foreach (var key in plan.RemoveFromSeerr)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -182,29 +210,31 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                             removedFromSeerr++;
                             _logger.Info($"{Tag} Removed from Seerr watchlist: {key} for {user.Username}");
                         }
-                        else next.Add(key); // retry next run
+                        else
+                        {
+                            next.Add(key); // retry next run
+                            refused = true;
+                        }
                     }
 
                     foreach (var key in plan.RemoveFromJellyfin)
                     {
-                        if (!byKey.TryGetValue(key, out var versions)) { next.Add(key); continue; }
-                        foreach (var version in versions)
+                        var versions = byKey[key].ToList();
+                        if (versions.Count == 0) { next.Add(key); continue; }
+                        foreach (var (id, data) in _userDataManager.StatesToSave(_libraryManager, user, versions.Select(title => title.Id)))
                         {
-                            var data = _userDataManager.GetUserData(user, version);
-                            if (data?.Likes != true) continue;
-                            data.Likes = null;
-                            _userDataManager.SaveUserData(user, version, data, UserDataSaveReason.UpdateUserRating, default);
+                            if (data.Likes != true || _libraryManager.FindItem(id) is not { } version) continue;
+                            _userDataManager.SaveLikes(user, version, data, null, _logger);
                         }
 
                         removedFromJellyfin++;
                         _logger.Info($"{Tag} Removed from Jellyfin watchlist: {versions[0].Name} for {user.Username}");
                     }
 
-                    _userConfigurationManager.SaveWatchlistSyncState(user.Id, new WatchlistSyncState
-                    {
-                        Synced = next.OrderBy(k => k, StringComparer.Ordinal).ToList(),
-                        UpdatedAt = DateTime.UtcNow
-                    });
+                    // The sync to Seerr may still run, and have noted more titles meanwhile.
+                    next.UnionWith(WatchlistSyncPlanner.SyncedBefore(_userConfigurationManager.GetWatchlistSyncState(user.Id), config, account).Except(before, StringComparer.OrdinalIgnoreCase));
+                    _userConfigurationManager.SaveWatchlistSyncState(user.Id, WatchlistSyncPlanner.NoteOf(next, config, account));
+                    if (refused) failedUsers++;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -213,6 +243,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 catch (Exception ex)
                 {
                     _logger.Error($"{Tag} Error processing user {user.Username}: {ex.Message}");
+                    failedUsers++;
                 }
 
                 processed++;
@@ -221,6 +252,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             _logger.Info($"{Tag} Completed. Removed {removedFromSeerr} from Seerr and {removedFromJellyfin} from Jellyfin across {processed} users");
             progress?.Report(100);
+            SeerrTaskException.ThrowIfUsersFailed(failedUsers);
+        }
+
+        // Notes of a released version name no account and count for any. Somebody without one gets a new one, with an empty list.
+        private void EndNotesOfAnyAccount(User user, PluginConfiguration config)
+        {
+            try
+            {
+                var state = _userConfigurationManager.GetWatchlistSyncState(user.Id);
+                if (state.Seerr != null || state.Synced.Count == 0) return;
+                state.Seerr = WatchlistSyncPlanner.SeerrOf(config, string.Empty);
+                _userConfigurationManager.SaveWatchlistSyncState(user.Id, state);
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"{Tag} Could not look at what was synced for {user.Username}: {ex.Message}");
+            }
         }
 
         private static (string MediaType, int TmdbId) SplitKey(string key)
@@ -229,40 +277,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             return (key[..i], int.Parse(key[(i + 1)..]));
         }
 
-        private async Task<Dictionary<string, string>?> GetSeerrUserMap(HttpClient httpClient, string seerrUrl, string apiKey, CancellationToken cancellationToken)
+        private async Task<Dictionary<string, SeerrLinkedUsers.Account>?> GetSeerrUserMap(HttpClient httpClient, string seerrUrl, string apiKey, CancellationToken cancellationToken)
         {
-            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            const int pageSize = 1000;
-            var skip = 0;
             try
             {
-                while (true)
+                var (links, error) = await SeerrLinkedUsers.ReadAllAsync(httpClient, seerrUrl, apiKey, cancellationToken);
+                if (error != null)
                 {
-                    var uri = $"{seerrUrl.TrimEnd('/')}/api/v1/user?take={pageSize}&skip={skip}";
-                    using var request = SeerrHttpHelper.BuildRequest(HttpMethod.Get, uri, apiKey);
-                    using var response = await httpClient.SendAsync(request, cancellationToken);
-                    var (content, error) = await SeerrHttpHelper.ReadResponseAsync(response, uri, cancellationToken);
-                    if (error != null)
-                    {
-                        _logger.Warning($"{Tag} Failed to get Seerr users: code={error.Code} status={error.HttpStatus}");
-                        return null;
-                    }
-
-                    var json = JsonSerializer.Deserialize<JsonElement>(content!);
-                    if (!json.TryGetProperty("results", out var results)) return null;
-
-                    var count = 0;
-                    foreach (var user in results.EnumerateArray())
-                    {
-                        count++;
-                        if (!user.TryGetProperty("jellyfinUserId", out var jf) || !user.TryGetProperty("id", out var id)) continue;
-                        var normalized = (jf.GetString() ?? string.Empty).Replace("-", string.Empty);
-                        if (normalized.Length > 0) result[normalized] = id.GetInt32().ToString();
-                    }
-
-                    skip += count;
-                    if (count < pageSize || skip >= 100000) break;
+                    _logger.Warning($"{Tag} Failed to get Seerr users: code={error.Code} status={error.HttpStatus} — {error.Message}");
                 }
+
+                return links;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -273,21 +298,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 _logger.Error($"{Tag} Error building Seerr user map: {ex.Message}");
                 return null;
             }
-
-            return result;
         }
 
-        // A successful DELETE has an empty body, so the status code is checked directly.
         private async Task<bool> RemoveFromSeerr(HttpClient httpClient, string seerrUrl, string seerrUserId, string apiKey, string mediaType, int tmdbId, string username, CancellationToken cancellationToken)
         {
             try
             {
-                // Seerr 3.x requires mediaType on this call and answers 400 without it.
-                var uri = $"{seerrUrl.TrimEnd('/')}/api/v1/watchlist/{tmdbId}?mediaType={Uri.EscapeDataString(mediaType)}";
-                using var request = SeerrHttpHelper.BuildRequest(HttpMethod.Delete, uri, apiKey, seerrUserId);
-                using var response = await httpClient.SendAsync(request, cancellationToken);
-                if (response.IsSuccessStatusCode || (int)response.StatusCode == 404) return true;
-                _logger.Warning($"{Tag} Failed to remove TMDB:{tmdbId} from Seerr for {username}: HTTP {(int)response.StatusCode}");
+                // Seerr answers 400 without mediaType since 3.2, and to a parameter it does not know before that. The number
+                // alone is enough there: a list has it once, for a film or for a series.
+                var uri = $"{seerrUrl}/api/v1/watchlist/{tmdbId}";
+                using var request = SeerrHttpHelper.BuildRequest(HttpMethod.Delete, $"{uri}?mediaType={Uri.EscapeDataString(mediaType)}", apiKey, seerrUserId);
+                using var first = await httpClient.SendAsync(request, cancellationToken);
+                using var older = await KnowsNoMediaType(first, cancellationToken) ? SeerrHttpHelper.BuildRequest(HttpMethod.Delete, uri, apiKey, seerrUserId) : null;
+                using var second = older == null ? null : await httpClient.SendAsync(older, cancellationToken);
+                var response = second ?? first;
+                if (SeerrHttpHelper.IsDeleted(response)) return true;
+                _logger.Warning($"{Tag} Failed to remove TMDB:{tmdbId} from Seerr for {username}: HTTP {(int)response.StatusCode} {response.Content.Headers.ContentType?.MediaType}");
                 return false;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -300,5 +326,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 return false;
             }
         }
+
+        private static async Task<bool> KnowsNoMediaType(HttpResponseMessage response, CancellationToken cancellationToken)
+            => response.StatusCode == System.Net.HttpStatusCode.BadRequest && SeerrHttpHelper.IsJsonContentType(response)
+                && SeerrHttpHelper.ExtractSeerrMessage(await response.Content.ReadAsStringAsync(cancellationToken))?.Contains("Unknown query parameter", StringComparison.Ordinal) == true;
     }
 }

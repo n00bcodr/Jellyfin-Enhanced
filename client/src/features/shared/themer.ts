@@ -124,9 +124,6 @@ export function createThemer(JE: ThemeBridge) {
             // Default fallback
             if (!found) found = { key: 'default', ...fallback() };
 
-            if (!this.activeTheme || this.activeTheme.key !== found.key) {
-                console.log(`🪼 Jellyfin Enhanced: Detected ${found.name} theme`);
-            }
             this.activeTheme = found;
             this.lastDetectedAt = Date.now();
             return found;
@@ -213,7 +210,6 @@ export function createThemer(JE: ThemeBridge) {
          */
         registerTheme(themeKey: string, themeConfig: Theme) {
             this.registerThemes({ [themeKey]: themeConfig });
-            console.log(`🪼 Jellyfin Enhanced: Registered theme - ${themeConfig.name} (identifier: ${names(themeConfig.uniqueIdentifier).join(', ')})`);
         },
 
         /** Register several themes at once, ahead of the default one. */

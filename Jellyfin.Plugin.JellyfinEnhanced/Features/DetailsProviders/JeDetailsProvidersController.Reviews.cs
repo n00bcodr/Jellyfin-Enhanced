@@ -1,5 +1,7 @@
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -20,9 +22,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         private static bool IsValidRating(double? rating) =>
             !rating.HasValue || (rating.Value >= 0.5 && rating.Value <= 5 && Math.Abs(rating.Value * 2 - Math.Round(rating.Value * 2)) < 0.0001);
 
-        private static readonly System.Text.RegularExpressions.Regex _tmdbIdRegex =
-            new System.Text.RegularExpressions.Regex(@"^\d+$", System.Text.RegularExpressions.RegexOptions.Compiled);
-
         // Extended key for season/episode reviews: {tmdbId}:s{n} or {tmdbId}:s{n}e{n}. Each number is a
         // 32-bit id (at most 10 digits), and \z, unlike $, does not accept a trailing newline.
         private static readonly System.Text.RegularExpressions.Regex _tmdbIdExtendedRegex =
@@ -34,6 +33,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         // While user reviews are switched off no user posts, reads or removes one; the admin
         // routes stay, so text posted earlier can still be found and removed.
         private static bool UserReviewsOff => JellyfinEnhanced.Instance?.Configuration?.ShowUserReviews != true;
+
+        private ObjectResult ReviewsUnreadable() => StatusCode(500, new { message = "The reviews could not be read. Check the server log." });
 
         [HttpGet("reviews/{mediaType}/{tmdbId}")]
         [Authorize]
@@ -52,7 +53,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             var ctx = CreateReviewVisibilityContext(nameof(GetItemReviews), itemLabel);
 
             var suffix = $":{mediaType}:{tmdbId}";
-            var store = _userConfigurationManager.GetAllReviews();
+            var store = ReadReviews();
+            if (store == null) return ReviewsUnreadable();
             var results = new List<object>();
 
             foreach (var kvp in store.Reviews)
@@ -72,7 +74,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                     results.Add(new
                     {
                         userId = review.UserId,
-                        userName = jellyfinUser != null ? jellyfinUser.Username : review.UserId,
+                        userName = jellyfinUser?.Username ?? string.Empty,
                         tmdbId = review.TmdbId,
                         mediaType = review.MediaType,
                         content = review.Content,
@@ -134,8 +136,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             if (requested.Count == 0)
                 return BadRequest(new { message = "No valid keys. Expected comma-separated 'movie:<tmdbId>' or 'tv:<tmdbId>[:s<n>[:e<n>]]' entries." });
 
+            var store = ReadReviews();
+            if (store == null) return ReviewsUnreadable();
             var ctx = CreateReviewVisibilityContext(nameof(GetReviewRatings), $"{requested.Count} keys");
-            foreach (var (key, sum, count) in AggregateVisibleReviewRatings(ctx, requested.ContainsKey))
+            foreach (var (key, sum, count) in AggregateVisibleReviewRatings(store, ctx, requested.ContainsKey))
             {
                 requested[key] = (sum, count);
             }
@@ -202,7 +206,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         }
 
         [HttpPost("reviews/admin/{userIdN}/{mediaType}/{tmdbId}")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult AdminUpsertReview(string userIdN, string mediaType, string tmdbId, [FromBody] ReviewPayload payload)
         {
@@ -327,15 +331,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 var user = _userManager.GetUserById(userGuid);
                 if (user == null) return;
 
-                var item = _libraryItemLookup.FindLibraryItemByTmdb(user, mediaType, tmdbId);
+                // The object Jellyfin keeps, not the one a search answers with: its own buttons save the state in that one.
+                var item = _libraryManager.FindItem(_libraryItemLookup.FindLibraryItemByTmdb(user, mediaType, tmdbId)?.Id ?? Guid.Empty);
                 if (item == null)
                 {
                     _logger.Debug($"[ReviewRatingMirror] No library item for {mediaType}:{tmdbId}; nothing to mirror for {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
                     return;
                 }
 
-                var userData = _userDataManager.GetUserData(user, item);
-                if (userData == null) return;
+                if (!_userDataManager.StatesToSave(_libraryManager, user, item.Id).TryGetValue(item.Id, out var userData)) return;
 
                 if (newRating.HasValue)
                 {
@@ -379,7 +383,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         /// <param name="limit">Page size, 1-1000, default 500.</param>
         /// <param name="offset">Number of matching reviews to skip, default 0.</param>
         [HttpGet("reviews/admin/all")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult AdminListReviews(
             [FromQuery] string? since = null,
@@ -447,9 +451,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 {
                     var review = m.Review;
                     string displayName = review.UserId;
-                    if (Guid.TryParseExact(review.UserId, "N", out var authorGuid))
+                    if (Guid.TryParseExact(review.UserId, "N", out var authorGuid) && authorGuid != Guid.Empty)
                     {
-                        var author = _userManager.GetUserById(authorGuid);
+                        var author = _requestUsers.Get(authorGuid);
                         if (author != null) displayName = author.Username;
                     }
 
@@ -482,7 +486,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         }
 
         [HttpDelete("reviews/admin/{userIdN}/{mediaType}/{tmdbId}")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult AdminDeleteReview(string userIdN, string mediaType, string tmdbId)
         {

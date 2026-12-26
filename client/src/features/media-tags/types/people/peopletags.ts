@@ -37,7 +37,7 @@ export function createPeopleTags(ctx: MediaTagsContext) {
             'JellyfinEnhanced-peopleTagsCacheIdentityOwner'
         ];
         const MAX_CACHED_PEOPLE = 3000;
-        const CACHE_TTL = Number(JE.pluginConfig?.TagsCacheTtlDays || 30) * 24 * 60 * 60 * 1000;
+        const cacheTtl = (): number => Number(JE.pluginConfig?.TagsCacheTtlDays || 30) * 24 * 60 * 60 * 1000;
         // Must not exceed the server's people/info cap (MaxPeopleInfoBatchSize).
         const BATCH_SIZE = 100;
         // The start of the cast row (what is on screen) is requested on its own
@@ -58,14 +58,14 @@ export function createPeopleTags(ctx: MediaTagsContext) {
         let peopleStore = new Map<string, StoredPerson>();
         try {
             for (const key of LEGACY_KEYS) localStorage.removeItem(key);
-            const loaded = loadPeopleStore(localStorage.getItem(CACHE_KEY), storeOwner, Date.now(), CACHE_TTL, MAX_CACHED_PEOPLE);
+            const loaded = loadPeopleStore(localStorage.getItem(CACHE_KEY), storeOwner, Date.now(), cacheTtl(), MAX_CACHED_PEOPLE);
             peopleStore = loaded.people;
             if (loaded.rewrite) persistPeopleStore();
         } catch (e) {
             console.warn(`${logPrefix} Could not read people cache`, e);
             peopleStore = new Map();
         }
-        const Hot = (JE._hotCache = JE._hotCache || { ttl: CACHE_TTL });
+        const Hot = (JE._hotCache = JE._hotCache || { ttl: cacheTtl() });
         const sharedHot = Hot.peopleTags;
         const hotPeople: Map<string, unknown> = typeof sharedHot === 'object' ? sharedHot : new Map();
         Hot.peopleTags = hotPeople;
@@ -273,10 +273,10 @@ export function createPeopleTags(ctx: MediaTagsContext) {
          * */
         function getCachedFacts(personKey: string, now: number): PersonFacts | null {
             const hot = hotPeople.get(personKey);
-            if (isHotPerson(hot) && now - hot.timestamp < CACHE_TTL) return hot.data;
+            if (isHotPerson(hot) && now - hot.timestamp < cacheTtl()) return hot.data;
 
             const entry = peopleStore.get(personKey);
-            if (entry && now - entry.ts < CACHE_TTL) {
+            if (entry && now - entry.ts < cacheTtl()) {
                 const data = { birthDate: entry.b, deathDate: entry.d, birthPlace: entry.p };
                 hotPeople.set(personKey, { data, timestamp: entry.ts });
                 return data;
@@ -565,7 +565,7 @@ export function createPeopleTags(ctx: MediaTagsContext) {
 
             const icon = document.createElement('span');
             icon.className = 'je-msym-rounded je-people-age-icon';
-            icon.textContent = iconName;
+            icon.setAttribute('aria-hidden', 'true'); icon.setAttribute('translate', 'no'); icon.textContent = iconName;
             icon.style.cssText = 'font-size: 13px;';
             ageChip.appendChild(icon);
 
@@ -646,7 +646,7 @@ export function createPeopleTags(ctx: MediaTagsContext) {
 
                 const locationIcon = document.createElement('span');
                 locationIcon.className = 'je-msym-rounded je-people-place-icon';
-                locationIcon.textContent = 'place';
+                locationIcon.setAttribute('aria-hidden', 'true'); locationIcon.setAttribute('translate', 'no'); locationIcon.textContent = 'place';
                 locationIcon.style.cssText = 'font-size: 14px; opacity: 0.9;';
                 placeContainer.appendChild(locationIcon);
 

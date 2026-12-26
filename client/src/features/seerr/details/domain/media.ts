@@ -1,4 +1,5 @@
 import type { MediaType, TmdbId } from '../../host-details';
+import { openableItemId } from '../../core/library-item';
 import { calendarYear } from './dates';
 import { filled, idText, isRecord, num, record, records, str, type JsonRecord } from './json';
 
@@ -20,11 +21,26 @@ export function anyTitle(details: JsonRecord): string {
     return filled(details.title) ?? filled(details.name) ?? '';
 }
 
+/**
+ * What a card already says of its title, to open More Info on while its details load: poster, name, year and Seerr
+ * state, in copies the modal may change. Nothing else of the card is taken: its synopsis can be from before a Spoiler
+ * Guard, which only the details know of. Null when it is not that title.
+ */
+export function openingDetails(known: unknown, tmdbId: TmdbId, mediaType: MediaType): JsonRecord | null {
+    if (!isRecord(known) || String(known.id) !== String(tmdbId) || !titleOf(known, mediaType)) return null;
+    const seed: JsonRecord = {};
+    for (const key of ['id', 'title', 'name', 'releaseDate', 'firstAirDate', 'jeYear', 'posterPath']) if (known[key] !== undefined) seed[key] = known[key];
+    if (isRecord(known.mediaInfo)) seed.mediaInfo = { ...known.mediaInfo };
+    return seed;
+}
+
 /** One side of a title's Seerr state, with the defaults the request logic expects. */
 export interface MediaState {
     status: number; status4k: number;
     downloads: readonly unknown[]; downloads4k: readonly unknown[];
     jellyfinId: string | null; jellyfinId4k: string | null;
+    /** The same items, where this user can open them. */
+    openId: string | null; openId4k: string | null;
 }
 export function mediaState(details: JsonRecord): MediaState {
     const info = record(details.mediaInfo) ?? {};
@@ -33,6 +49,7 @@ export function mediaState(details: JsonRecord): MediaState {
         downloads: Array.isArray(info.downloadStatus) ? info.downloadStatus : [],
         downloads4k: Array.isArray(info.downloadStatus4k) ? info.downloadStatus4k : [],
         jellyfinId: filled(info.jellyfinMediaId), jellyfinId4k: filled(info.jellyfinMediaId4k),
+        openId: openableItemId(info), openId4k: openableItemId(info, true),
     };
 }
 
@@ -101,17 +118,17 @@ export function streamingProviders(details: JsonRecord, region: string, fallback
     return { region: str(entry?.iso_3166_1) || region, providers: unique };
 }
 
-export function formatRuntime(minutes: number): string {
+function formatRuntime(minutes: number): string {
     return `${minutes >= 60 ? `${Math.floor(minutes / 60)}h ` : ''}${minutes % 60 ? `${minutes % 60}m` : ''}`.trim();
 }
 
-export function runtimeText(details: JsonRecord, mediaType: MediaType): string {
+export function runtimeText(details: JsonRecord, mediaType: MediaType, t: (key: string, fallback: string, params: Record<string, number>) => string): string {
     if (mediaType === 'movie') {
         const runtime = num(details.runtime);
         return runtime ? formatRuntime(runtime) : 'N/A';
     }
     const first = Array.isArray(details.episodeRunTime) ? num(details.episodeRunTime[0]) : undefined;
-    return first !== undefined ? `${first} min episodes` : 'N/A';
+    return first !== undefined ? t('jellyseerr_modal_episode_minutes', '', { minutes: first }) : 'N/A';
 }
 
 /** The year shown in the title. Spoiler Guard can leave only this of a hidden date. */

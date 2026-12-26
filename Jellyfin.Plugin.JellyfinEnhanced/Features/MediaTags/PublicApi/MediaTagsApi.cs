@@ -23,6 +23,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PublicApi
 
             /// <summary><c>TagCacheService.Instance?.PublishSourceRatings(tmdbId)</c>.</summary>
             public static void PublishSourceRatings(string tmdbId) => TagCacheService.Instance?.PublishSourceRatings(tmdbId);
+
+            /// <summary><c>TagCacheService.Instance?.WarmUserAccess(userId, lookupUser)</c>; the warm runs in the background.</summary>
+            public static void WarmUserAccess(System.Guid userId, System.Func<JUser?> lookupUser) => TagCacheService.Instance?.WarmUserAccess(userId, lookupUser);
+
+            /// <summary><c>TagCacheService.Instance?.StartupLoad</c>: done once the start has loaded the index; true when it has entries.</summary>
+            public static System.Threading.Tasks.Task<bool> StartupLoad => TagCacheService.Instance?.StartupLoad ?? System.Threading.Tasks.Task.FromResult(false);
+
+            /// <summary><c>TagCacheService.AccessFingerprint(user)</c>: the same text for the same rights, also after a restart.</summary>
+            public static string AccessFingerprint(JUser user) => TagCacheService.AccessFingerprint(user);
+
+            /// <summary><c>TagCacheService.Instance?.GetAudioLanguages(item, user, mayShow)</c>.</summary>
+            public static System.Collections.Generic.IReadOnlyDictionary<string, string[]>? AudioLanguages(MediaBrowser.Controller.Entities.BaseItem item, JUser user, System.Func<MediaBrowser.Controller.Entities.BaseItem, bool> mayShow)
+                => TagCacheService.Instance?.GetAudioLanguages(item, user, mayShow);
         }
 
         /// <summary>Forwards to the static <see cref="PosterTags.NativeClientPolicy"/> members other features read.</summary>

@@ -10,7 +10,6 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
 namespace JE.Tests.Features.MediaTags;
 
 /// <summary>Native score numbers follow the user's locale with the web's Intl decimal separator and digits.</summary>
-[Collection("Plugin singleton")]
 public class ScoreNumbersTests
 {
     [Theory]
@@ -66,7 +65,6 @@ public class ScoreNumbersTests
 }
 
 /// <summary>Native chip words (Dual/Multi, Mixed, editions) come from the same vocabulary the web translates.</summary>
-[Collection("Plugin singleton")]
 public class NativeChipVocabularyTests
 {
     [Fact]
@@ -93,7 +91,6 @@ public class NativeChipVocabularyTests
 }
 
 /// <summary>Premiere dates are calendar days in the viewer's time zone, not UTC instants.</summary>
-[Collection("Plugin singleton")]
 public class StatusPremiereDayTests
 {
     [Theory]
@@ -152,7 +149,6 @@ public class StatusPremiereDayTests
 }
 
 /// <summary>Complete Season and Series Finale need proof: every episode 1..N present, and a finale identity TMDB confirms.</summary>
-[Collection("Plugin singleton")]
 public class StatusCompletionProofTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.Parse("2026-11-05T12:00:00Z");
@@ -244,7 +240,6 @@ public class StatusCompletionProofTests
 }
 
 /// <summary>Combined episode files and library finale dates keep their real episode range and calendar day.</summary>
-[Collection("Plugin singleton")]
 public class StatusEpisodeRangeTests
 {
     [Fact]

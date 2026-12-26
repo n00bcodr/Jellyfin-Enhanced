@@ -604,10 +604,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             private void PaintStatus(SKCanvas canvas, PosterTagPlan plan, PlannedItem item, SKRect local, float border, TileSpace space)
             {
                 var colors = TagColors.Decode(item.Style[(item.Style.IndexOf('\n') + 1)..]);
-                using var shape = new SKRoundRect(local, Math.Clamp(plan.CardWidth * 0.03f, 4, 6));
+                using var shape = new SKRoundRect(local, Math.Clamp(item.Css.SizingWidth * 0.03f, 4, 6));
                 PaintBox(canvas, shape, colors.Background ?? new SKColor(15, 15, 15, CssColor.AlphaByte(0.72f)),
                     colors.Border ?? new SKColor(255, 255, 255, CssColor.AlphaByte(0.18f)), border, ChipShadow, item.FlushEdges);
-                float x = 1 + PosterTagCss.Lu(Math.Clamp(plan.CardWidth * 0.05f, 5, 10) * item.Css.Scale);
+                float x = 1 + PosterTagCss.Lu(Math.Clamp(item.Css.SizingWidth * 0.05f, 5, 10) * item.Css.Scale);
                 float fontSize = item.Css.ChipFontSize;
                 float top = 1 + PosterTagCss.Lu(item.Css.ChipPaddingV);
                 DrawText(canvas, item.TextLayout!, x, top + Assets.TextMetrics.BaselineOffset(fontSize, PosterTagCss.Lu(fontSize * 1.15f)),

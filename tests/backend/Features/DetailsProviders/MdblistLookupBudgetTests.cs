@@ -73,5 +73,9 @@ public class MdblistLookupBudgetTests
         // Another account viewing a details page still gets its ratings looked up.
         Assert.True((await lab.Ask(viewer, 100_002)).GetProperty("Found").GetBoolean());
         Assert.Equal(MdblistService.UserLookupsPerWindow + 1, lab.Lookups.Count);
+
+        // Another key has a quota of its own, of which nobody has used anything.
+        lab.Plugin.Plugin.Configuration.MdblistApiKey = "new-key";
+        Assert.True((await lab.Ask(script, 100_003)).GetProperty("Found").GetBoolean());
     }
 }

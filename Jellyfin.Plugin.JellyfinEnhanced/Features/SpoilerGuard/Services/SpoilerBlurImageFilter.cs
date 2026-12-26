@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -7,6 +6,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
@@ -14,6 +16,8 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Trickplay;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Media;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
@@ -39,7 +43,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
     // controller actions so EVERY client (web, TV, iOS, Android) receives the
     // protected bytes from the native image API. No client-side awareness or
     // DOM manipulation needed.
-    public sealed class SpoilerBlurImageFilter : IAsyncActionFilter, IDisposable
+    public sealed partial class SpoilerBlurImageFilter : IAsyncActionFilter
     {
         private const string ImageController = "Image";
         // Trickplay tile-sheet endpoint (Videos/{id}/Trickplay/{w}/{i}.jpg).
@@ -99,204 +103,40 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
         // Re-warn at most once per hour per surface so a real Jellyfin upgrade
         // changing the response shape isn't permanently invisible.
         private static readonly TimeSpan ShapeWarnInterval = TimeSpan.FromHours(1);
-        private static readonly ConcurrentDictionary<string, DateTime> _warnedShapeAt = new();
-
-        // Rate-limited warning helper + per-request user-state caching now
-        // live on SpoilerUserResolver (single shared HttpContext.Items key
-        // across both filters).
+        private static readonly BoundedMap<string, bool> _warnedShape = new(64, ShapeWarnInterval);
 
         private readonly ILibraryManager _libraryManager;
         private readonly IChapterManager _chapterManager;
-        private readonly IUserManager _userManager;
         private readonly IUserDataManager _userDataManager;
         private readonly SpoilerUserResolver _resolver;
         private readonly ImageBlurService _blurService;
         private readonly SpoilerNextUnwatchedService _nextUnwatched;
+        private readonly UserIdentityCache _identities;
         private readonly Logger _logger;
         // Bounds the protected images read, decoded and re-encoded at once; the rest wait their turn.
         private readonly SemaphoreSlim _decodeSlots = new(ImageBlurService.MaxConcurrentDecodes, ImageBlurService.MaxConcurrentDecodes);
 
+        /// <summary>Gets or sets the clock the wait for a file Jellyfin is still writing runs on.</summary>
+        internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
         public SpoilerBlurImageFilter(
             ILibraryManager libraryManager,
-            IUserManager userManager,
             IUserDataManager userDataManager,
             IChapterManager chapterManager,
             SpoilerUserResolver resolver,
             ImageBlurService blurService,
             SpoilerNextUnwatchedService nextUnwatched,
+            UserIdentityCache identities,
             Logger logger)
         {
             _libraryManager = libraryManager;
-            _userManager = userManager;
             _userDataManager = userDataManager;
             _chapterManager = chapterManager;
             _resolver = resolver;
             _blurService = blurService;
             _nextUnwatched = nextUnwatched;
+            _identities = identities;
             _logger = logger;
-
-            // When a user marks an episode (or season/series) played or
-            // unplayed, evict the per-(user, season) "any episode watched?"
-            // cache for that season so the next image fetch reflects the
-            // new state immediately. Without this, the 30-second TTL
-            // produces a stale-blur window in the wrong direction —
-            // marking an episode UN-played returns the cached "any-watched=
-            // true" entry and renders the season poster CLEAR for up to
-            // 30s, a privacy regression.
-            _userDataManager.UserDataSaved += OnUserDataSaved;
-        }
-
-        private void OnUserDataSaved(object? sender, MediaBrowser.Controller.Library.UserDataSaveEventArgs e)
-        {
-            // Dispatch off the IUserDataManager publish thread. Other
-            // UserDataSaved consumers (resume tracking, scheduled tasks,
-            // integrations) share that thread; a malicious user
-            // burst-toggling Played would otherwise pile up synchronous
-            // O(K) cache scans on the publish path. Task.Run drops the
-            // work onto the threadpool — fire-and-forget is safe because
-            // a missed eviction just leaves stale cache for ≤30s (TTL).
-            if (e?.Item == null || e.UserId == Guid.Empty) return;
-
-            // Snapshot the values we need so the lambda captures don't
-            // race against post-event mutation.
-            var userId = e.UserId;
-            Guid? seasonId = null;
-            Guid? seriesId = null;
-            switch (e.Item)
-            {
-                case Episode ep:
-                    seasonId = ep.SeasonId;
-                    seriesId = ep.SeriesId;
-                    break;
-                case Season s:
-                    seasonId = s.Id;
-                    seriesId = s.SeriesId;
-                    break;
-                case Series ser:
-                    seriesId = ser.Id;
-                    break;
-                // Explicit Movie no-op. The Movie image path doesn't use
-                // _watchedCache (it reads UserData.Played directly per
-                // request), so there's nothing to invalidate here. Listed
-                // for future-proofing — if a movie-level server cache is
-                // added later, this is the hook.
-                case MediaBrowser.Controller.Entities.Movies.Movie:
-                    return;
-            }
-
-            if (!seasonId.HasValue && !seriesId.HasValue) return;
-
-            // Per-(user, scope) coalesce. A "Mark season watched" sweep on
-            // a 24-episode season fires 24 events → 24 queued threadpool
-            // tasks all racing the same _watchedCache; coalescing per-user
-            // only would collapse cross-season events (seasons A and B for
-            // the same user collide and drop B's eviction). Keyed by
-            // (userId, scopeId) where scopeId is seasonId for
-            // episode/season events and seriesId for series events.
-            // Same-season repeats coalesce; cross-season events each get
-            // their own dispatch.
-            var scopeId = seasonId.HasValue && seasonId.Value != Guid.Empty
-                ? seasonId.Value
-                : seriesId!.Value;
-            var dedupKey = (userId, scopeId);
-            if (!_pendingInvalidations.TryAdd(dedupKey, 0))
-            {
-                return;
-            }
-
-            // Protect the dispatcher itself. If Task.Run throws
-            // synchronously (OOM, threadpool denial-of-service), the
-            // lambda's `finally` never runs — the dedup key would stay
-            // in the dictionary forever and that scope's events would
-            // be silently dropped until process restart. Catch + remove.
-            try
-            {
-                Task.Run(() =>
-                {
-                    try
-                    {
-                        // Instance-field _disposed read at execution time
-                        // so post-Dispose lambdas no-op fast.
-                        if (_disposed) return;
-                        if (seasonId.HasValue && seasonId.Value != Guid.Empty)
-                        {
-                            var key = userId.ToString("N") + ":" + seasonId.Value.ToString("N");
-                            // Surface eviction-key-mismatch as a debug
-                            // breadcrumb. If a future refactor desyncs the
-                            // build-key from the read-key, evictions
-                            // silently become no-ops; counting the
-                            // no-removal cases makes that observable.
-                            if (!_watchedCache.TryRemove(key, out _))
-                            {
-                                // Hit may not exist (cold cache); not an error.
-                                // _logger.Info($"[SpoilerBlur] UserDataSaved: no cache entry for season key {key} (cold cache or already evicted).");
-                            }
-                        }
-                        else if (seriesId.HasValue && seriesId.Value != Guid.Empty)
-                        {
-                            // Series-level event — invalidate every cached season
-                            // for this user (keys are "{userN}:{seasonN}", so we
-                            // iterate). Cheap: cache is small (≤512) and this is
-                            // rare. ToArray so the snapshot survives a concurrent
-                            // insert and future framework changes to Keys.
-                            var prefix = userId.ToString("N") + ":";
-                            foreach (var k in _watchedCache.Keys.ToArray())
-                            {
-                                if (k.StartsWith(prefix, StringComparison.Ordinal))
-                                    _watchedCache.TryRemove(k, out _);
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _resolver.WarnRateLimited(
-                            "userdata-saved-handler:" + ex.GetType().FullName,
-                            $"Spoiler Guard: failed to invalidate season cache on UserDataSaved: {ex.Message}");
-                    }
-                    finally
-                    {
-                        _pendingInvalidations.TryRemove(dedupKey, out _);
-                    }
-                });
-            }
-            catch (Exception ex)
-            {
-                // Synchronous Task.Run failure (rare). Release the dedup
-                // slot so subsequent events for this scope can dispatch
-                // again, and surface the failure with rate-limited warn.
-                _pendingInvalidations.TryRemove(dedupKey, out _);
-                _resolver.WarnRateLimited(
-                    "userdata-saved-dispatch:" + ex.GetType().FullName,
-                    $"Spoiler Guard: Task.Run dispatch threw synchronously: {ex.Message}");
-            }
-        }
-
-        // Per-(user, scope) dedup gate for the OnUserDataSaved Task.Run
-        // dispatch. Scope is seasonId for episode/season events, seriesId
-        // for series events. Static so a hot-reload preserves the dedup
-        // state across plugin instances (matches _watchedCache,
-        // _warnedShapeAt pattern in this file).
-        private static readonly ConcurrentDictionary<(Guid, Guid), byte> _pendingInvalidations = new();
-
-        // This filter is a Singleton subscribed to
-        // IUserDataManager.UserDataSaved. Without an unsubscribe path,
-        // hot-reload / plugin disable+re-enable leaks the event handler
-        // delegate (memory leak + double-fire on next event). DI containers
-        // dispose Singletons at host shutdown; the plugin's OnUninstalling
-        // also calls Dispose via the service provider.
-        private bool _disposed;
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            try
-            {
-                _userDataManager.UserDataSaved -= OnUserDataSaved;
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning($"SpoilerBlurImageFilter: unsubscribe on Dispose threw: {ex.Message}");
-            }
         }
 
         public Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
@@ -374,12 +214,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
 
             // Read the item up front so we can pick the effective user by
             // spoiler scope (below) rather than by identity alone.
-            var item = _libraryManager.GetItemById(itemId);
+            var item = _libraryManager.FindItem(itemId);
             if (item == null)
             {
                 await next().ConfigureAwait(false);
                 return;
             }
+            // Part 2 of a split film or episode, a trailer and a deleted scene are protected as their title is, until
+            // the title is watched. Their Primary is a frame of their file, not the title's poster, and the title's
+            // resume point says nothing about their scenes, so neither the settings that keep a poster nor a
+            // progressive reveal apply to them.
+            var requested = item;
+            item = StackedParts.TitleOf(_libraryManager, item);
+            var isPart = !ReferenceEquals(item, requested);
+            var isExtra = StackedParts.IsExtra(requested);
 
             // User identification — handles ClaimsPrincipal first, then falls
             // back to session-by-IP for anonymous browser <img> requests and
@@ -392,69 +240,75 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             var candidates = _resolver.ResolveCandidateUserIds(context.HttpContext);
             Guid effectiveUserId = Guid.Empty;
             UserSpoilerBlur? userState = null;
+            long seen = -1;
+            var shownByChoice = false;
             foreach (var candidate in candidates)
             {
                 if (candidate == Guid.Empty) continue;
                 var candidateState = _resolver.LoadUserState(context.HttpContext, candidate);
-                if (candidateState.Series.Count == 0
-                    && candidateState.Movies.Count == 0
-                    && candidateState.Collections.Count == 0)
+                if (SpoilerUserResolver.GuardsNothing(candidateState))
                 {
                     continue; // this candidate protects nothing
                 }
-                if (ItemInSpoilerScope(candidateState, item))
+                if (IsProtected(candidateState, item, isExtra))
                 {
+                    // Would see it as it is, so has no say in what the others see.
+                    if (ShowsByChoice(candidateState.Prefs, item, isExtra, isTrickplay, imageType))
+                    {
+                        shownByChoice = true;
+                        continue;
+                    }
+
+                    // Several people guard it and any of them may be asking: whoever has seen the least of it decides,
+                    // or the progress of one shows the others what they have not seen yet.
+                    if (userState != null)
+                    {
+                        if (seen < 0) seen = SeenOf(pluginConfig, userState, effectiveUserId, item, imageType);
+                        var less = SeenOf(pluginConfig, candidateState, candidate, item, imageType);
+                        if (less >= seen) continue;
+                        seen = less;
+                    }
+
                     effectiveUserId = candidate;
                     userState = candidateState;
-                    break;
                 }
             }
             if (userState == null)
             {
+                // A choice can be taken back, so what it shows is not kept by a browser or a proxy.
+                if (shownByChoice) RegisterNoStoreOnStarting(context.HttpContext);
                 await next().ConfigureAwait(false);
                 return;
             }
 
-            var jUser = _userManager.GetUserById(effectiveUserId);
+            // Only the user's identity is used (the movie and episode branches pass it
+            // to GetUserData, which reads just its Id), so a user that exists is kept
+            // across requests instead of read from the database for every guarded image.
+            var jUser = _identities.Get(effectiveUserId);
             if (jUser == null)
             {
                 await next().ConfigureAwait(false);
                 return;
             }
 
-            // Trickplay opt-out (admin SpoilerBlurTrickplay=false, or every
-            // in-scope candidate set Prefs.HideTrickplay=false). Checked before
+            // Trickplay opt-out (admin SpoilerBlurTrickplay=false). Checked before
             // the movie/episode branches so the progressive-reveal trickplay
             // lookup is skipped. Same rationale as the artwork tier with its
             // toggle OFF: pass the original bytes through BUT with no-store, so
             // turning protection back on takes effect on the next fetch instead
             // of a browser/proxy holding the unprotected sheet.
-            if (isTrickplay && !TrickplayProtectionApplies(context.HttpContext, pluginConfig, candidates, item))
+            if (isTrickplay && !pluginConfig.SpoilerBlurTrickplay)
             {
                 RegisterNoStoreOnStarting(context.HttpContext);
                 await next().ConfigureAwait(false);
                 return;
             }
 
-            // Collections are a SHORTCUT for "blur all movies in this
-            // collection" — the collection's own art and Overview pass
-            // through clear (it's the entry point the user just clicked,
-            // same model as Series). The blur is applied per-movie based
-            // on each movie's individual watched state.
-            if (item is MediaBrowser.Controller.Entities.Movies.BoxSet)
+            // The item is guarded for this user (IsProtected); what is left is whether it is still hidden.
+            if (item is MediaBrowser.Controller.Entities.Movies.Movie movie)
             {
-                await next().ConfigureAwait(false);
-                return;
-            }
-            else if (item is MediaBrowser.Controller.Entities.Movies.Movie movie)
-            {
-                if (!_resolver.IsMovieInSpoilerScope(userState, movie.Id))
-                {
-                    await next().ConfigureAwait(false);
-                    return;
-                }
                 var movieUd = _userDataManager.GetUserData(jUser, movie);
-                if (movieUd?.Played == true)
+                if (movieUd?.Played == true || _resolver.HasPlayedAnotherVersion(_userDataManager, jUser, movie.Id))
                 {
                     RegisterNoStoreOnStarting(context.HttpContext);
                     await next().ConfigureAwait(false);
@@ -465,7 +319,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 // poster surface) pass through unblurred. Chapter thumbs,
                 // Screenshots, and (when SpoilerBlurArtwork is on)
                 // Backdrop / Art continue to follow the protection logic.
-                if (pluginConfig.SpoilerKeepMoviePosters
+                if (pluginConfig.SpoilerKeepMoviePosters && !isPart
                     && (string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase)
                         || string.Equals(imageType, "Thumb", StringComparison.OrdinalIgnoreCase)))
                 {
@@ -478,7 +332,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 // StartPositionTicks are BEFORE the user's resume point
                 // pass through unblurred (they've already seen those
                 // scenes); chapters at-or-after the resume point blur.
-                if (string.Equals(imageType, "Chapter", StringComparison.OrdinalIgnoreCase)
+                if (!isPart && string.Equals(imageType, "Chapter", StringComparison.OrdinalIgnoreCase)
                     && TryGetImageIndex(context, out var chapterIdx))
                 {
                     long? watchedThroughTicks = null;
@@ -521,7 +375,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 // played case is handled earlier, so here the movie is
                 // partially watched (PlaybackPositionTicks > 0). Tiles that
                 // straddle or lead the resume point still blur (fail-closed).
-                if (isTrickplay
+                if (isTrickplay && !isPart
                     && movieUd != null && !movieUd.Played && movieUd.PlaybackPositionTicks > 0
                     && await TrickplayTileFullyWatchedAsync(context, movie.Id, movieUd.PlaybackPositionTicks).ConfigureAwait(false))
                 {
@@ -532,28 +386,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             }
             else
             {
-                // Episode / Season path: spoiler-list keyed by parent series.
-                Guid seriesId;
-                switch (item)
-                {
-                    case Episode ep:
-                        seriesId = ep.SeriesId;
-                        break;
-                    case Season seasonItem:
-                        seriesId = seasonItem.SeriesId;
-                        break;
-                    default:
-                        await next().ConfigureAwait(false);
-                        return;
-                }
-
-                if (seriesId == Guid.Empty
-                    || !userState.Series.ContainsKey(seriesId.ToString("N")))
-                {
-                    await next().ConfigureAwait(false);
-                    return;
-                }
-
                 if (item is Episode episode)
                 {
                     var userData = _userDataManager.GetUserData(jUser, episode);
@@ -578,7 +410,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                     // Primary/Thumb pass; chapter images, screenshots,
                     // backdrops and trickplay stay protected.
                     if (pluginConfig.SpoilerKeepEpisodeThumbnails
-                        && !isTrickplay
+                        && !isTrickplay && !isExtra
                         && (string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase)
                             || string.Equals(imageType, "Thumb", StringComparison.OrdinalIgnoreCase)))
                     {
@@ -586,28 +418,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                         await next().ConfigureAwait(false);
                         return;
                     }
-                    if (!isTrickplay
+                    if (!isTrickplay && !isExtra
                         && (string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase)
                             || string.Equals(imageType, "Thumb", StringComparison.OrdinalIgnoreCase))
-                        && pluginConfig.SpoilerAdvancedMode
                         && !pluginConfig.SpoilerNextEpisodeStripImage
-                        && userState.Prefs?.UseAdvancedCategories != false)
+                        && _nextUnwatched.CategoryFor(
+                            pluginConfig, userState, effectiveUserId, episode.SeriesId, episode.Id, episode.ParentIndexNumber, episode.IndexNumber) == SpoilerEpisodeCategory.NextEpisode)
                     {
-                        var boundary = _nextUnwatched.GetBoundary(effectiveUserId, seriesId);
-                        var category = SpoilerNextUnwatchedService.Categorize(
-                            boundary, episode.Id, episode.ParentIndexNumber, episode.IndexNumber);
-                        if (category == SpoilerEpisodeCategory.NextEpisode)
-                        {
-                            RegisterNoStoreOnStarting(context.HttpContext);
-                            await next().ConfigureAwait(false);
-                            return;
-                        }
+                        RegisterNoStoreOnStarting(context.HttpContext);
+                        await next().ConfigureAwait(false);
+                        return;
                     }
 
                     // Progressive trickplay reveal for a partially-watched
                     // episode: tile sheets whose whole range is before the
                     // resume point are scenes already seen — pass them through.
-                    if (isTrickplay
+                    if (isTrickplay && !isPart
                         && userData != null && userData.PlaybackPositionTicks > 0
                         && await TrickplayTileFullyWatchedAsync(context, episode.Id, userData.PlaybackPositionTicks).ConfigureAwait(false))
                     {
@@ -616,26 +442,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                         return;
                     }
                 }
-                else
+                else if (item is Season season && !isExtra)
                 {
                     // Season path: blur if S2+ and the user has watched zero
                     // episodes from this season; pass-through otherwise.
-                    var season = (Season)item;
-                    var seasonNum = season.IndexNumber.GetValueOrDefault(int.MaxValue);
                     // Always show Season 1 (and Specials S0) so the user has some
                     // entry point. Future seasons get blurred until at least one
                     // episode is watched.
-                    if (seasonNum <= 1)
+                    if (SpoilerUserResolver.SeasonAlwaysShows(season.IndexNumber))
                     {
                         await next().ConfigureAwait(false);
                         return;
                     }
-                    // Poster opt-out (admin or per-user): the season poster
-                    // (Primary only) passes like a watched season.
-                    var posterExempt = string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase)
-                        && (pluginConfig.SpoilerKeepSeasonPosters
-                            || !AnyCandidateStillHides(context.HttpContext, candidates, item, p => p?.HideSeasonPosters));
-                    if (posterExempt || HasWatchedAnyEpisodeInSeason(jUser, season))
+                    // Poster opt-out by the admin: the season poster (Primary only) passes like a watched season.
+                    var posterExempt = pluginConfig.SpoilerKeepSeasonPosters && string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase);
+                    if (posterExempt || HasWatchedAnyEpisodeInSeason(effectiveUserId, season))
                     {
                         RegisterNoStoreOnStarting(context.HttpContext);
                         await next().ConfigureAwait(false);
@@ -655,26 +476,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 return;
             }
 
-            // Cache key incorporates the blur mode so toggling between "blur"
-            // and "hide" doesn't serve stale entries from the wrong mode.
+            // Cache key incorporates the blur mode (so toggling between "blur"
+            // and "hide" doesn't serve stale entries from the wrong mode) and
+            // the intensity; RenderCacheKey adds a digest of the bytes Jellyfin
+            // serves, the render's only other input.
             var spoilerMode = string.Equals(pluginConfig.SpoilerBlurMode, "hide", StringComparison.OrdinalIgnoreCase)
                 ? "hide" : "blur";
-            TryGetImageIndex(context, out var imageIndex);
-            var cacheKey = BuildItemCacheKey(item, imageType, context, pluginConfig.SpoilerBlurIntensity, ImageVersion(item, imageType, imageIndex))
+            var cacheKey = pluginConfig.SpoilerBlurIntensity.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 + ":" + spoilerMode;
 
             var executed = await next().ConfigureAwait(false);
-            if (executed.Canceled || executed.Exception != null) return;
+            if (executed.Exception != null && !executed.ExceptionHandled) return;
 
             var originalResult = executed.Result;
             var holdsSlot = false;
             try
             {
+                // Before the slot is taken: a wait for Jellyfin's own writer needs none.
+                if (originalResult is PhysicalFileResult { FileName: { Length: > 0 } file } && File.Exists(file))
+                {
+                    await SettledFile.WaitAsync(file, Clock, executed.HttpContext.RequestAborted).ConfigureAwait(false);
+                }
+
                 await _decodeSlots.WaitAsync(executed.HttpContext.RequestAborted).ConfigureAwait(false);
                 holdsSlot = true;
                 if (spoilerMode == "hide")
                 {
-                    await ReplaceWithStockCardAsync(executed, pluginConfig.SpoilerBlurIntensity, cacheKey, imageType, item, userState).ConfigureAwait(false);
+                    await ReplaceWithStockCardAsync(executed, pluginConfig.SpoilerBlurIntensity, cacheKey, imageType, item, isExtra, userState).ConfigureAwait(false);
                 }
                 else
                 {
@@ -683,7 +511,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             }
             catch (OperationCanceledException) when (!holdsSlot)
             {
-                // The client left while waiting for a decode slot: nothing was read. Never the original.
+                // The client left while waiting for the file or a decode slot: nothing was read. Never the original.
                 executed.Result = new FileContentResult(_blurService.HardcodedFallbackJpeg, "image/jpeg");
             }
             catch (Exception ex)
@@ -928,245 +756,43 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             }
         }
 
-        // Query params Jellyfin's image controller uses to shape the
-        // output (resize / re-encode). Two clients requesting the same
-        // episode at different sizes must NOT share the same cached
-        // blurred bytes — a TV asking for 720p must not receive a
-        // 300px-encoded thumb cached for the web client.
-        private static readonly string[] _sizeShapingParams =
-        {
-            "maxWidth", "maxHeight", "fillWidth", "fillHeight",
-            "width", "height", "quality", "format",
-        };
-
-        // The image a request resolves to, as path@date ("_" when unknown, e.g. a trickplay tile, whose
-        // width and index are keyed apart). Jellyfin serves the item's current image whatever `tag` the
-        // caller sends (the tag only sets its cache headers), so this, not the tag, tells images apart:
-        // a made-up tag cannot force a new decode, and replaced artwork is not served from the cache.
-        private string ImageVersion(BaseItem item, string imageType, int imageIndex)
-        {
-            try
-            {
-                if (!Enum.TryParse<MediaBrowser.Model.Entities.ImageType>(imageType, out var type)) return "_";
-                if (type == MediaBrowser.Model.Entities.ImageType.Chapter)
-                {
-                    var chapter = _chapterManager.GetChapter(item.Id, imageIndex);
-                    if (chapter == null || string.IsNullOrEmpty(chapter.ImagePath)) return "_";
-                    return chapter.ImagePath + "@" + chapter.ImageDateModified.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                }
-                var image = item.GetImageInfo(type, imageIndex);
-                return image == null ? "_" : image.Path + "@" + image.DateModified.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            }
-            catch (Exception)
-            {
-                return "_";
-            }
-        }
-
-        private static string BuildItemCacheKey(BaseItem item, string imageType, ActionExecutingContext context, int sigma, string imageVersion)
-        {
-            string? index = null;
-            var query = context.HttpContext.Request.Query;
-            if (context.ActionArguments.TryGetValue("imageIndex", out var idx) && idx != null)
-                index = idx.ToString();
-
-            // Trickplay tiles bind their size + tile position as ROUTE
-            // arguments (GetTrickplayTileImage(itemId, width, index)), not
-            // query params, so _sizeShapingParams (which scans the query
-            // string) and `imageIndex` both miss them. Without folding these
-            // in, every tile-sheet width and every tile of an item would
-            // collapse onto one cache entry and serve the wrong blurred tile.
-            var routeKey = new System.Text.StringBuilder();
-            if (context.ActionArguments.TryGetValue("width", out var w) && w != null)
-                routeKey.Append("w=").Append(w).Append(';');
-            if (context.ActionArguments.TryGetValue("index", out var i) && i != null)
-                routeKey.Append("i=").Append(i).Append(';');
-
-            // Include the size-shaping query params so different output
-            // sizes get distinct cache entries. Use the FULL param name in
-            // the key — using just the first letter caused maxWidth=300
-            // and maxHeight=300 to collide on `m300;`.
-            var sizeKey = new System.Text.StringBuilder();
-            foreach (var p in _sizeShapingParams)
-            {
-                if (query.TryGetValue(p, out var v))
-                {
-                    sizeKey.Append(p).Append('=').Append(v.ToString()).Append(';');
-                }
-            }
-
-            return $"{item.Id:N}|{imageType}|{index ?? "_"}|{imageVersion}|{sigma}|{routeKey}{sizeKey}";
-        }
-
-        // Per-(user, season) "any episode watched?" cache. Home-page rows can
-        // request the same season's Primary + Backdrop + Thumb in quick
-        // succession; without caching we'd hit the library DB three times for
-        // the same answer. The cache TTL is short because a user marking an
-        // episode watched should flip the season's poster from blurred to
-        // clear on next page load — too long a TTL means stale state. 30s is
-        // long enough to cover a full home-page render but short enough that
-        // mark-watched → next-navigation roundtrips see fresh data.
-        private static readonly TimeSpan SeasonWatchedCacheTtl = TimeSpan.FromSeconds(30);
-
-        private sealed class WatchedCacheEntry
-        {
-            public required bool AnyWatched { get; init; }
-            public required DateTime ExpiresAt { get; init; }
-        }
-
-        private static readonly ConcurrentDictionary<string, WatchedCacheEntry> _watchedCache = new();
-
-        // Does this candidate's spoiler state cover the item at all? Used to
+        // Does this candidate's spoiler state protect the item's images? Used to
         // pick the effective user when a shared-IP request yields several
-        // candidates: the first candidate that protects the item wins, so an
-        // anonymous request never leaks an opted-in user's artwork. Mirrors
-        // the per-branch scope checks in the main filter body:
-        //   Episode / Season → parent series on the user's Series list
-        //   Movie            → IsMovieInSpoilerScope (direct or via collection)
-        //   BoxSet / other   → not protected here (its own art passes through)
-        private bool ItemInSpoilerScope(UserSpoilerBlur userState, BaseItem item)
+        // candidates: of those that protect the item the one who has seen the
+        // least of it wins, so an anonymous request never leaks an opted-in user's artwork. A guarded
+        // series shows its own art, and so does a collection: they are the way in.
+        // Its extras do not.
+        private bool IsProtected(UserSpoilerBlur userState, BaseItem item, bool isExtra)
+            => (isExtra || item is not Series) && _resolver.IsGuarded(userState, item);
+
+        /// <summary>How much of an item somebody who guards it has seen, only to compare them: nothing, up to a point, all of it.</summary>
+        private long SeenOf(PluginConfiguration config, UserSpoilerBlur state, Guid userId, BaseItem item, string imageType)
         {
-            switch (item)
-            {
-                case Episode ep:
-                    return ep.SeriesId != Guid.Empty
-                        && userState.Series.ContainsKey(ep.SeriesId.ToString("N"));
-                case Season season:
-                    return season.SeriesId != Guid.Empty
-                        && userState.Series.ContainsKey(season.SeriesId.ToString("N"));
-                case MediaBrowser.Controller.Entities.Movies.Movie movie:
-                    return _resolver.IsMovieInSpoilerScope(userState, movie.Id);
-                default:
-                    return false;
-            }
+            if (_identities.Get(userId) is not { } user) return long.MaxValue; // nobody who could be asking
+            if (item is Season season) return HasWatchedAnyEpisodeInSeason(userId, season) ? 1 : 0;
+            if (item is not (MediaBrowser.Controller.Entities.Movies.Movie or Episode)) return 0;
+            var data = _userDataManager.GetUserData(user, item);
+            if (data?.Played == true || (item is not Episode && _resolver.HasPlayedAnotherVersion(_userDataManager, user, item.Id))) return long.MaxValue;
+            // Having begun it opens chapters and previews up to there, but not the item's own picture.
+            var ownPicture = string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase) || string.Equals(imageType, "Thumb", StringComparison.OrdinalIgnoreCase);
+            if (!ownPicture && data?.PlaybackPositionTicks > 0) return data.PlaybackPositionTicks;
+            // The next one to watch may keep its picture, so somebody who is not that far has seen less.
+            return item is Episode episode && !config.SpoilerNextEpisodeStripImage
+                && _nextUnwatched.CategoryFor(config, state, userId, episode.SeriesId, episode.Id, episode.ParentIndexNumber, episode.IndexNumber) == SpoilerEpisodeCategory.NextEpisode ? 1 : 0;
         }
 
-        // Is trickplay protection on for this in-scope trickplay request? The
-        // admin switch (SpoilerBlurTrickplay) caps everything. Otherwise each
-        // user may opt out with Prefs.HideTrickplay=false. Only called for
-        // trickplay routes, after an in-scope candidate was found.
-        private bool TrickplayProtectionApplies(
-            Microsoft.AspNetCore.Http.HttpContext httpContext,
-            Configuration.PluginConfiguration pluginConfig,
-            IReadOnlyList<Guid> candidates,
-            BaseItem item)
-            => pluginConfig.SpoilerBlurTrickplay
-                && AnyCandidateStillHides(httpContext, candidates, item, p => p?.HideTrickplay);
+        // The two kinds of pictures people may uncover for themselves (null and true follow the administrator): seek previews,
+        // and the posters of the seasons that are covered at all.
+        private static bool ShowsByChoice(SpoilerBlurUserPrefs? prefs, BaseItem item, bool isExtra, bool isTrickplay, string imageType)
+            => isTrickplay
+                ? prefs?.HideTrickplay == false
+                : prefs?.HideSeasonPosters == false && item is Season season && !isExtra && !SpoilerUserResolver.SeasonAlwaysShows(season.IndexNumber)
+                    && string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase);
 
-        // Per-user image opt-outs (null/true inherit the admin's protection,
-        // false opts out). Fail-CLOSED on a shared-IP request: the image is only
-        // exempt when EVERY candidate whose scope covers the item opted out; one
-        // in-scope candidate still inheriting keeps it protected, matching the
-        // "protect if ANY opted in" effective-user pick. LoadUserState is cached
-        // per request, so re-walking the candidates costs no extra disk reads.
-        private bool AnyCandidateStillHides(
-            Microsoft.AspNetCore.Http.HttpContext httpContext,
-            IReadOnlyList<Guid> candidates,
-            BaseItem item,
-            Func<SpoilerBlurUserPrefs?, bool?> preference)
-        {
-            foreach (var candidate in candidates)
-            {
-                if (candidate == Guid.Empty) continue;
-                var candidateState = _resolver.LoadUserState(httpContext, candidate);
-                if (preference(candidateState.Prefs) != false
-                    && ItemInSpoilerScope(candidateState, item))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        // A movie is "in spoiler scope" when either (a) the user has it
-        // directly opted in via the per-movie toggle, OR (b) the movie is
-        // a member of a collection (BoxSet) the user has opted in.
-        // BoxSets are NOT direct parents of their member movies in
-        // Jellyfin's data model — they reference movies via
-        // LinkedChildren. So we iterate opted-in collections, check
-        // whether each contains the movie ID.
-        private bool HasWatchedAnyEpisodeInSeason(JUser user, Season season)
-        {
-            var key = user.Id.ToString("N") + ":" + season.Id.ToString("N");
-            var now = DateTime.UtcNow;
-            if (_watchedCache.TryGetValue(key, out var hit) && hit.ExpiresAt > now)
-            {
-                return hit.AnyWatched;
-            }
-
-            bool anyWatched = false;
-            bool determinationFailed = false;
-            // Diagnostic counters kept for the commented _logger.Info below —
-            // uncomment to troubleshoot unexpected blur/passthrough decisions.
-            int total = 0, withUd = 0;
-            try
-            {
-                // `shouldIncludeMissingEpisodes: false` skips episodes Jellyfin
-                // has metadata for but no media file — they can't have been
-                // "played", so iterating them just wastes work.
-                foreach (var child in season.GetEpisodes(user, new MediaBrowser.Controller.Dto.DtoOptions(false), shouldIncludeMissingEpisodes: false))
-                {
-                    total++;
-                    if (child is not Episode ep) continue;
-                    var ud = _userDataManager.GetUserData(user, ep);
-                    if (ud != null) withUd++;
-                    if (ud?.Played == true)
-                    {
-                        anyWatched = true;
-                        break;
-                    }
-                }
-                // _logger.Info($"[seasondiag] season={season.Id} {season.Name} total={total} withUd={withUd} anyWatched={anyWatched}");
-            }
-            catch (Exception ex)
-            {
-                // Fail CLOSED (assume not watched → BLUR). The user opted
-                // into spoiler protection for this series; defaulting to
-                // pass-through on a transient DB-contention exception
-                // can produce a real bug pattern: 24 simultaneous
-                // season-image requests overwhelm GetEpisodes for the
-                // late seasons in the burst, exceptions cache as
-                // "watched" for 30s, and the user sees later seasons
-                // unblurred until the cache TTL expires. If the user
-                // enabled Spoiler Guard, they want blur on uncertainty,
-                // not exposure.
-                _resolver.WarnRateLimited(
-                    "season-watched:" + ex.GetType().FullName,
-                    $"Spoiler Guard: HasWatchedAnyEpisodeInSeason failed for season {season.Id} — failing CLOSED (blur). {ex.Message}");
-                anyWatched = false;
-                determinationFailed = true;
-            }
-
-            // Don't cache exception results. Caching a fail-open
-            // `anyWatched=true` for 30s would make one transient DB
-            // hiccup persist across the full TTL even after the
-            // contention subsided. Only cache successful determinations;
-            // let the next call retry, which under typical conditions
-            // succeeds.
-            if (!determinationFailed)
-            {
-                _watchedCache[key] = new WatchedCacheEntry
-                {
-                    AnyWatched = anyWatched,
-                    ExpiresAt = now + SeasonWatchedCacheTtl,
-                };
-            }
-
-            // Periodic eviction so the dictionary doesn't grow unbounded
-            // across long server uptimes. Snapshot via ToArray so a
-            // concurrent insert during the scan can't trip
-            // InvalidOperationException — `ConcurrentDictionary` enumerator
-            // only guarantees stable iteration when snapshotted.
-            if (_watchedCache.Count > 512)
-            {
-                foreach (var kvp in _watchedCache.ToArray())
-                {
-                    if (kvp.Value.ExpiresAt < now) _watchedCache.TryRemove(kvp.Key, out _);
-                }
-            }
-
-            return anyWatched;
-        }
+        // Fail CLOSED (assume not watched → BLUR) when Jellyfin cannot say, e.g. while a burst of season images
+        // overwhelms its database. A failed answer is not kept, so the next request asks again.
+        private bool HasWatchedAnyEpisodeInSeason(Guid userId, Season season)
+            => _resolver.KnownWatched("image filter", season.Id, () => _nextUnwatched.StartedSeasonsOf(userId, [season.SeriesId]).GetValueOrDefault(season.SeriesId)?.Contains(season.Id) == true);
 
         // Stock-card replacement path. Used when SpoilerBlurMode == "hide".
         // Instead of returning a flat dark-grey rectangle, try a "safe
@@ -1174,7 +800,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
         // grid of "this show / this franchise" art rather than a sea of
         // blank dark cards. The parent image type is picked by source
         // aspect to avoid distortion:
-        //   Episode (16:9 thumb)        → Series Backdrop (16:9)
+        //   Episode, extra (16:9 thumb) → Series Backdrop (16:9)
         //   Season (2:3 poster)         → Series Primary (2:3)
         //   Movie via Collection (2:3)  → Collection Primary (2:3)
         // When no safe parent art exists (movie directly opted in, series
@@ -1187,6 +813,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             string cacheKey,
             string imageType,
             MediaBrowser.Controller.Entities.BaseItem item,
+            bool isExtra,
             UserSpoilerBlur userState)
         {
             if (executed.Result == null) return;
@@ -1204,12 +831,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             }
             if (originalBytes == null || originalBytes.Length == 0)
             {
-                MaybeWarnShapeMismatch(executed.Result);
-                ApplyNoStoreToResponse(executed.HttpContext);
+                ServeNoImage(executed);
                 return;
             }
 
-            var parentBytes = TryGetParentArtBytes(item, userState, originalBytes, cacheKey + ":pp");
+            var parentBytes = TryGetParentArtBytes(item, isExtra, userState, originalBytes);
             if (parentBytes != null && parentBytes.Length > 0)
             {
                 executed.Result = new FileContentResult(parentBytes, "image/jpeg");
@@ -1224,7 +850,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             // has content rather than rendering as a flat dark "broken"
             // tile. Visually consistent with what the user would see in
             // blur-mode for the same item.
-            var blurred = _blurService.Blur(originalBytes, sigma, cacheKey);
+            var blurred = _blurService.Blur(originalBytes, sigma, RenderCacheKey(cacheKey, originalBytes));
             if (blurred != null)
             {
                 executed.Result = new FileContentResult(blurred, "image/jpeg");
@@ -1233,7 +859,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 return;
             }
 
-            var stock = _blurService.StockCard(originalBytes, cacheKey);
+            // Not cached (null key), as in blur mode: the blur may have failed
+            // for a passing reason (memory), and the render key is shared by
+            // every user who gets these bytes, so a cached dark card would
+            // stand in for their blur until evicted.
+            var stock = _blurService.StockCard(originalBytes, null);
             if (stock == null)
             {
                 // Skia render failed on a flat-fill — practically unreachable
@@ -1250,98 +880,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             executed.Result = new FileContentResult(stock, "image/jpeg");
             if (executed.HttpContext.Response.HasStarted) return;
             ApplyNoStoreHeadersDirect(executed.HttpContext, imageType);
-        }
-
-        // Returns the bytes of a "safe parent" art image scaled to roughly
-        // match the original-image dimensions. Picks the parent image type
-        // by the source's aspect so ResizeToMatch's non-uniform scale stays
-        // proportional:
-        //
-        //   Episode (16:9 thumb)        → Series Backdrop
-        //   Season (2:3 poster)         → Series Primary
-        //   Movie via Collection (2:3)  → Collection Primary
-        //
-        // Returns null when no safe parent exists (movie directly opted in,
-        // or the picked image type is missing on the parent) — caller then
-        // falls back to blurring the original (then a flat dark stock card,
-        // then the hardcoded fallback JPEG). JPEG-encoded, suitable for
-        // FileContentResult.
-        private byte[]? TryGetParentArtBytes(
-            MediaBrowser.Controller.Entities.BaseItem item,
-            UserSpoilerBlur userState,
-            byte[] originalBytes,
-            string cacheKey)
-        {
-            try
-            {
-                Guid parentId = Guid.Empty;
-                var parentImageType = MediaBrowser.Model.Entities.ImageType.Primary;
-
-                if (item is Episode ep)
-                {
-                    // Episode Primary is the episode thumbnail (16:9). Series
-                    // Backdrop is also 16:9, so ResizeToMatch's non-uniform
-                    // scale stays proportional.
-                    parentId = ep.SeriesId;
-                    parentImageType = MediaBrowser.Model.Entities.ImageType.Backdrop;
-                }
-                else if (item is Season s)
-                {
-                    // Season Primary is the season poster (2:3). Keep Primary
-                    // here so we feed a 2:3 source into a 2:3 target slot — a
-                    // Series Backdrop would squash 16:9 → 2:3, which is what
-                    // we just fixed in the inverse direction for episodes.
-                    parentId = s.SeriesId;
-                    parentImageType = MediaBrowser.Model.Entities.ImageType.Primary;
-                }
-                else if (item is MediaBrowser.Controller.Entities.Movies.Movie movie)
-                {
-                    // Movie directly opted-in has no safe parent (its own
-                    // Primary IS the spoiler). For collection-opted movies,
-                    // fall back to the collection's Primary art (2:3, same
-                    // aspect as the movie's own poster).
-                    if (!userState.Movies.ContainsKey(movie.Id.ToString("N")))
-                    {
-                        parentId = _resolver.FindOptedInCollectionForMovie(userState, movie.Id) ?? Guid.Empty;
-                    }
-                }
-
-                if (parentId == Guid.Empty) return null;
-                var parent = _libraryManager.GetItemById(parentId);
-                if (parent == null) return null;
-
-                var imgInfo = parent.GetImageInfo(parentImageType, 0);
-                if (imgInfo == null || string.IsNullOrEmpty(imgInfo.Path)) return null;
-                if (!System.IO.File.Exists(imgInfo.Path)) return null;
-
-                // The resize cache key MUST include the chosen parent id +
-                // image type: for a collection-opted movie the parent is
-                // picked from the requesting user's Collections, so the same
-                // movie/size/mode key can resolve to DIFFERENT collection art
-                // for two users. Without this, user B (movie in Collection B)
-                // could be served user A's Collection A art from the cache.
-                var parentArtKey = cacheKey + ":" + parentId.ToString("N") + ":" + parentImageType;
-                // A cached resize needs no read of the parent's file; a file too large to read gets none.
-                if (_blurService.TryGetCached(parentArtKey, out var cachedArt)) return cachedArt;
-                if (new System.IO.FileInfo(imgInfo.Path).Length > ImageBlurService.MaxSourceBytes) return null;
-
-                // Cache via the same LRU as StockCard — same cacheKey
-                // shape so successive identical requests are free.
-                var fileBytes = System.IO.File.ReadAllBytes(imgInfo.Path);
-                if (fileBytes == null || fileBytes.Length == 0) return null;
-
-                // Resize to roughly match the original dimensions so the
-                // card layout doesn't shift. Use the original's probe
-                // dimensions; cap at MaxDecodeEdgePx via ImageBlurService.
-                return _blurService.ResizeToMatch(fileBytes, originalBytes, parentArtKey);
-            }
-            catch (Exception ex)
-            {
-                _resolver.WarnRateLimited(
-                    "parent-art:" + ex.GetType().FullName,
-                    $"Spoiler Guard: parent-art fallback failed for item {item?.Id}: {ex.Message}");
-                return null;
-            }
         }
 
         private async Task ReplaceWithBlurredAsync(ActionExecutedContext executed, int sigma, string cacheKey, string imageType = "")
@@ -1363,12 +901,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             }
             if (originalBytes == null || originalBytes.Length == 0)
             {
-                MaybeWarnShapeMismatch(executed.Result);
-                ApplyNoStoreToResponse(executed.HttpContext);
+                ServeNoImage(executed);
                 return;
             }
 
-            var blurred = _blurService.Blur(originalBytes, sigma, cacheKey);
+            var blurred = _blurService.Blur(originalBytes, sigma, RenderCacheKey(cacheKey, originalBytes));
             if (blurred == null)
             {
                 // Blur failed, and we already consumed the source stream during
@@ -1440,6 +977,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             return (await File.ReadAllBytesAsync(path).ConfigureAwait(false), contentType, false);
         }
 
+        // Nothing to blur was read. A file that is missing or empty now can be the whole image by the time MVC
+        // sends it (Jellyfin rewrites its resized images in place), and another plugin's redirect leads to the image
+        // itself, so a placeholder goes out instead. A result that carries no image (404, 304) stays as it is.
+        private void ServeNoImage(ActionExecutedContext executed)
+        {
+            if (executed.Result is not (IStatusCodeActionResult or EmptyResult))
+            {
+                _resolver.WarnRateLimited(
+                    "image-unreadable",
+                    $"Spoiler Guard: a protected image could not be read (its file is empty or missing, or another plugin answered: {executed.Result!.GetType().Name}), so a placeholder is served in its place.");
+                executed.Result = new FileContentResult(_blurService.HardcodedFallbackJpeg, "image/jpeg");
+            }
+            else
+            {
+                MaybeWarnShapeMismatch(executed.Result!);
+            }
+
+            ApplyNoStoreToResponse(executed.HttpContext);
+        }
+
         // A source too large to read is neither decoded nor passed through: a placeholder goes out.
         private void ServeTooLargePlaceholder(ActionExecutedContext executed)
         {
@@ -1450,15 +1007,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             ApplyNoStoreToResponse(executed.HttpContext);
         }
 
+        // Render-cache key for the blur of one original: the request's mode
+        // and intensity key plus a SHA-256 digest of the bytes Jellyfin
+        // served. The render is a function of those bytes and the intensity
+        // alone, so every user, watched state and JE tag decoration
+        // that gets the same bytes shares one entry, while anything that
+        // changes the bytes gets its own: another size, format (Jellyfin
+        // negotiates it per client), drawn indicator, image version or media
+        // source, a replaced image, or a read of a file Jellyfin was still
+        // writing.
+        private static string RenderCacheKey(string cacheKey, byte[] original)
+            => cacheKey + ":" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original));
+
         private void MaybeWarnShapeMismatch(IActionResult result)
         {
             var key = result?.GetType().FullName ?? "(null)";
-            var now = DateTime.UtcNow;
-            var stored = _warnedShapeAt.AddOrUpdate(
-                key,
-                now,
-                (_, last) => (now - last) >= ShapeWarnInterval ? now : last);
-            if (stored != now) return;
+            if (!_warnedShape.TryAdd(key, true)) return;
             _logger.Warning($"Spoiler Guard: image action produced an unrecognized result type ({key}); blur is no-op for this shape. Re-warns hourly. Likely a Jellyfin upgrade changed the image controller's return type.");
         }
     }

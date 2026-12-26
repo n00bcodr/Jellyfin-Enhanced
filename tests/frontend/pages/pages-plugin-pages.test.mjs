@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import vm from 'node:vm';
 import { repositoryRoot } from '../helpers/discovery.mjs';
+import { keptFixture, liveFixture, unreadYet } from '../helpers/live.mjs';
 import { createPluginHost, emittedPage, pageNames, tick } from '../helpers/plugin-pages-host.mjs';
+import { sameElements } from '../helpers/same-elements.mjs';
 
 const WAIT = 5000, FIRST_POLL = 50;
 const spy = calls => new Proxy({}, { get: (_, name) => (...args) => { calls.push(name); return args; } });
@@ -36,9 +38,9 @@ test('every generated page keeps its template markup around exactly one generate
         assert.equal(html.replace(script, ''), template(name).replace('<!-- JE_TYPED_SCRIPT:main -->', ''), name);
         const source = html.match(/<script>([\s\S]*)<\/script>/)[1];
         assert.doesNotThrow(() => new vm.Script(source), name);
-        assert.match(source, /sourceMappingURL=data:application\/json/, name);
+        assert.doesNotMatch(source, /sourceMappingURL|base64/, `${name}: the source map stays out of the page`);
         assert.doesNotMatch(source, /<!--|\$\{/, name);
-        const map = JSON.parse(Buffer.from(source.match(/base64,(\S+)/)[1], 'base64'));
+        const map = JSON.parse(readFileSync(resolve(repositoryRoot, 'client/html-maps/PluginPages', `${name}.html.main.js.map`), 'utf8'));
         assert.ok(map.sources.some(path => path.endsWith('pages/page-mount.ts')), name);
     }
 });
@@ -59,6 +61,29 @@ for (const name of pageNames) {
         if (page.log) assert.ok(h.logs.some(line => line.includes(page.log)), page.log);
         assert.equal(h.pending(), 0, 'no wait timer survives');
         assert.deepEqual(h.errors, []);
+    });
+
+    test(`${name}: opened by its address it is drawn once the browser has been read`, async t => {
+        const calls = [], kept = unreadYet(keptFixture());
+        const h = createPluginHost(t, { JE: {} });
+        const view = await h.open(name);
+        h.advance(WAIT - FIRST_POLL * 2); // JE is there late.
+        h.window.JellyfinEnhanced = { ...page.bridge(calls), live: { ...liveFixture().live, kept } };
+        h.advance(FIRST_POLL * 10);
+        assert.deepEqual(calls, [], 'what the page showed last is still being read');
+        assert.equal(view.querySelector('#je-error').style.display, 'none', 'which is no reason to give up');
+        kept.read();
+        h.advance(FIRST_POLL);
+        assert.deepEqual(calls, page.calls);
+    });
+
+    test(`${name}: opens in a tab from before an update, whose JE keeps nothing`, async t => {
+        const calls = [], { kept, ...live } = liveFixture().live;
+        const h = createPluginHost(t, { JE: { ...page.bridge(calls), live } });
+        const view = await h.open(name);
+        h.advance(FIRST_POLL);
+        assert.equal(view.querySelector('#je-loading'), null);
+        assert.deepEqual([calls, h.errors], [page.calls, []]);
     });
 
     test(`${name}: reports not ready after the timeout, in its own view, without rendering`, async t => {
@@ -119,12 +144,13 @@ test('feature-off pages: a missing feature facade keeps the page in its not-read
 
 test('the stale cached copy of the page does not receive the new mount', async t => {
     const targets = [];
-    const h = createPluginHost(t, { JE: { recommendationsPage: { renderForCustomTab: element => targets.push(element) }, activityPage: { injectStyles() {}, renderForCustomTab: element => { targets.push(element); }, stopPolling() {} } } });
+    const h = createPluginHost(t, { JE: { recommendationsPage: { renderForCustomTab: element => { targets.push(element); element.textContent = `shown ${targets.length}`; } }, activityPage: { injectStyles() {}, renderForCustomTab: element => { targets.push(element); }, stopPolling() {} } } });
     const first = await h.open('RecommendationsPage');
     h.advance(FIRST_POLL);
     const second = await h.open('RecommendationsPage', { first: true });
     h.advance(FIRST_POLL);
-    assert.deepEqual(targets, [first.querySelector('#je-recommendations-container'), second.querySelector('#je-recommendations-container')]);
+    sameElements(targets, [first.querySelector('#je-recommendations-container'), second.querySelector('#je-recommendations-container')]);
+    assert.deepEqual(targets.map(element => element.textContent), ['shown 1', 'shown 2'], 'the cached copy keeps what it showed');
 });
 
 test('unrelated containers survive a mount: custom tabs and the standalone pages', async t => {
@@ -153,7 +179,8 @@ test('unrelated containers survive a mount: custom tabs and the standalone pages
 });
 
 test('global feature lookups resolve to the mounted page whatever the document order', async t => {
-    for (const [name, selector] of [['DownloadsPage', '#je-downloads-container'], ['CalendarPage', '#je-calendar-container'], ['HiddenContentPage', '#je-hidden-content-container']]) {
+    // The new view ahead of the standalone page and the cached view, and behind both.
+    for (const first of [true, false]) for (const [name, selector] of [['DownloadsPage', '#je-downloads-container'], ['CalendarPage', '#je-calendar-container'], ['HiddenContentPage', '#je-hidden-content-container']]) {
         const seen = [];
         const id = selector.slice(1);
         const h = createPluginHost(t, { JE: {
@@ -161,13 +188,13 @@ test('global feature lookups resolve to the mounted page whatever the document o
             calendarPage: { injectStyles() {}, loadSettings() {}, renderPage() { seen.push(h.document.getElementById(id)); }, refresh: async () => {}, handleEventClick() {} },
             hiddenContent: {}, hiddenContentPage: { injectStyles() {}, renderPage() { seen.push(h.document.getElementById(id)); } }
         }, seedDom: `<div id="standalone" data-type="custom" class="page mainAnimatedPage hide"><div id="${id}"></div></div>` });
-        const one = await h.open(name, { first: true });
+        const one = await h.open(name, { first });
         const oneContainer = one.querySelector(selector);
         h.advance(FIRST_POLL);
-        const two = await h.open(name, { first: true });
+        const two = await h.open(name, { first });
         const twoContainer = two.querySelector(selector);
         h.advance(FIRST_POLL);
-        assert.deepEqual(seen, [oneContainer, twoContainer], name);
+        sameElements(seen, [oneContainer, twoContainer], `${name}, first: ${first}`);
         await h.leave();
         assert.equal(h.document.getElementById(id).closest('#standalone') !== null, true, `${name}: id returns to its owner`);
     }
@@ -351,12 +378,26 @@ test('a custom tab that took over a shared poller keeps it when the page is left
     assert.deepEqual(stops, ['stop']);
 });
 
-test('beforeunload stops polling work like the baseline page', async t => {
+test('an unload the viewer cancels leaves the mounted page running', async t => {
+    const calls = [];
+    const h = createPluginHost(t, { JE: facades.DownloadsPage.bridge(calls) });
+    const view = await h.open('DownloadsPage');
+    h.advance(FIRST_POLL);
+    h.window.dispatchEvent(new h.window.Event('beforeunload', { cancelable: true }));
+    assert.equal(calls.includes('stopPolling'), false);
+    await h.leave();
+    calls.length = 0;
+    await h.restore('DownloadsPage', view);
+    h.advance(FIRST_POLL);
+    assert.equal(h.window.JellyfinEnhanced.downloadsPage._state._pluginPageVisible, true, 'the mount still answers its view');
+});
+
+test('leaving the document stops polling work like the baseline page', async t => {
     const calls = [];
     const h = createPluginHost(t, { JE: facades.DownloadsPage.bridge(calls) });
     await h.open('DownloadsPage');
     h.advance(FIRST_POLL);
-    h.window.dispatchEvent(new h.window.Event('beforeunload'));
+    h.window.dispatchEvent(new h.window.Event('pagehide'));
     assert.equal(calls.at(-1), 'stopPolling');
     assert.equal(h.window.JellyfinEnhanced.downloadsPage._state._pluginPageVisible, false);
 });

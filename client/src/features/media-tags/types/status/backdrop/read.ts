@@ -112,7 +112,7 @@ function chipBeneath(host: HTMLElement, slot: HTMLElement, opacity: number, box:
  * The artwork a host sits on (reads only, no layout): the card image's <img> once it has loaded, or the image
  * container's background image once the lazy loader set it.
  */
-export function artworkOf(host: HTMLElement): { box: HTMLElement; container: Element; url: string; img: HTMLImageElement | null } | { wait: Element; img: HTMLImageElement | null } | null {
+function artworkOf(host: HTMLElement): { box: HTMLElement; container: Element; url: string; img: HTMLImageElement | null } | { wait: Element; img: HTMLImageElement | null } | null {
     const parent = host.parentElement;
     if (!parent) return null;
     const container = parent.classList.contains('cardScalable') ? parent.querySelector('.cardImageContainer') : parent;

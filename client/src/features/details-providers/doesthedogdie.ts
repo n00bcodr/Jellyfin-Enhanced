@@ -1,22 +1,24 @@
 /** Content warnings (DoesTheDogDie votes) on item-details pages, with a per-user trigger picker. */
 import { api, bridge, currentUserId } from './host';
 import type { DddBridge } from './host';
-import { detailPageHook, detailsLease, hashItemId, lookupDetailsItem } from './page';
-import type { DetailsLease } from './page';
+import type { LiveChange, Undo } from '../../core/live';
+import { answerFirst } from '../../core/answer-first';
+import { liveFeature } from '../shared/live-feature';
+import { detailsLease, hashItemId, lookupDetailsItem } from './page';
+import { lookupSeriesIds } from './series-ids';
+import { holdPlace, onDetailsDrawn, visibleDetailPage } from '../shared/details-drawn';
 import { externalLink, pathSegment } from './links';
 import {
     capitalize, dddPercent, dddTone, dddView, decodeDddCatalog, decodeDddEntry, decodeDddTriggers,
     filterCatalog, isUnconfirmed, resolveProviderTarget
 } from './provider-domain';
 import type { DddCatalogTopic, DddEntry, DddTopic } from './provider-domain';
+import { holdFocus } from '../shared/modal-focus';
+import { dateLocale } from '../shared/date-locale';
 
 const JE = bridge<DddBridge>('DoesTheDogDie');
 
-JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
-    if (!JE.pluginConfig?.DoesTheDogDieEnabled) {
-        console.log('🪼 Jellyfin Enhanced: DoesTheDogDie feature disabled.');
-        return;
-    }
+function initializeDoesTheDogDieScript(undo: Undo): (change: LiveChange) => void {
     const logPrefix = '🪼 Jellyfin Enhanced: DoesTheDogDie:';
     const SECTION_CLASS = 'je-ddd-section';
     // Wording required by DoesTheDogDie, so not translated.
@@ -27,13 +29,23 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
      * load is not remembered as "no picks", and the picker will not save over
      * picks it could not read.
      */
-    let picked: { owner: string; ids: Set<number> } | null = null;
+    let picked: { owner: string; ids: ReadonlySet<number> } | null = null;
+    let reading: { owner: string; ids: Promise<ReadonlySet<number> | null> } | null = null;
+    /** Picks that are on their way to the server, over the ones it has. */
+    let pressed: ReadonlySet<number> | null = null;
+    /** Picks the server did not take: the picker starts with them the next time. */
+    let refused: ReadonlySet<number> | null = null;
+    /** Draws the section on the page anew with the picks there are now. */
+    let redraw: (() => void) | null = null;
     let catalogPromise: Promise<DddCatalogTopic[]> | null = null;
+    let closePicker: (() => void) | null = null;
+    /** Rises with every change: an answer asked for before it is not shown. */
+    let revision = 0;
     const owner = () => `${api().getUrl('/')}|${api().accessToken()}|${currentUserId() ?? ''}|${JE.session ? JE.session.getEpoch() : 0}`;
-    JE.session?.onUserChange('doesthedogdie', () => {
-        picked = null;
-        document.querySelectorAll('.je-ddd-modal').forEach(modal => modal.remove());
-    });
+    undo(JE.session?.onUserChange('doesthedogdie', () => {
+        picked = reading = pressed = refused = null;
+        closePicker?.();
+    }));
 
     function injectCss(): void {
         const styleId = 'je-ddd-styles';
@@ -42,6 +54,7 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
         style.id = styleId;
         style.textContent = DDD_CSS;
         document.head.appendChild(style);
+        undo(() => { style.remove(); });
     }
     function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string | null, textContent?: string | null): HTMLElementTagNameMap[K] {
         const node = document.createElement(tag);
@@ -50,23 +63,32 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
         return node;
     }
 
-    async function loadPicked(): Promise<Set<number> | null> {
+    function loadPicked(): Promise<ReadonlySet<number> | null> {
         const key = owner();
-        if (picked && picked.owner === key) return picked.ids;
+        if (picked?.owner === key) return Promise.resolve(picked.ids);
+        // The page and the picker can ask at the same time.
+        if (reading?.owner === key) return reading.ids;
+        const mine = { owner: key, ids: readPicked(key).finally(() => { if (reading === mine) reading = null; }) };
+        reading = mine;
+        return mine.ids;
+    }
+    async function readPicked(key: string): Promise<ReadonlySet<number> | null> {
+        const asked = revision;
         try {
             const client = api();
             const userId = client.getCurrentUserId();
-            const doc = await client.ajax({
+            const doc: unknown = await client.ajax({
                 type: 'GET',
                 url: client.getUrl(`/JellyfinEnhanced/user-settings/${userId}/ddd-triggers.json?_=${Date.now()}`),
                 dataType: 'json'
             });
             const ids = decodeDddTriggers(doc);
             if (!ids) throw new Error('Invalid trigger document');
-            // A response for a previous account is never adopted.
+            // A response for a previous account is never adopted, nor one from before a change.
             if (owner() !== key) return null;
-            picked = { owner: key, ids: new Set(ids) };
-            return picked.ids;
+            const read = new Set(ids);
+            if (asked === revision) picked ??= { owner: key, ids: read };
+            return picked?.owner === key ? picked.ids : read;
         } catch (e) {
             console.warn(`${logPrefix} Could not load your triggers.`, e);
             return null;
@@ -77,7 +99,7 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
         const pct = dddPercent(topic);
         const node = el('span', `je-ddd-chip ${dddTone(pct)}`);
         node.title = `${topic.Yes} / ${topic.No}`;
-        node.append(el('span', 'je-ddd-dot'), el('b', null, capitalize(topic.Name)), el('small', null, `${pct}% · ${(topic.Yes + topic.No).toLocaleString()}`));
+        node.append(el('span', 'je-ddd-dot'), el('b', null, capitalize(topic.Name)), el('small', null, `${pct}% · ${(topic.Yes + topic.No).toLocaleString(dateLocale())}`));
         return node;
     }
     function clearChip(topic: DddTopic): HTMLSpanElement {
@@ -87,7 +109,7 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
         return node;
     }
 
-    function buildSection(entry: DddEntry, picks: ReadonlySet<number>, rebuild: () => void): HTMLDetailsElement {
+    function buildSection(entry: DddEntry, picks: ReadonlySet<number>, expanded = false): HTMLDetailsElement {
         const view = dddView(entry.Topics, picks);
         const section = el('details', `detailSection ${SECTION_CLASS}`);
         // Starts closed, as a warning's name can give away the plot; the user's last choice is kept.
@@ -100,19 +122,29 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
             settings.contentWarningsExpanded = section.open;
             JE.saveUserSettings('settings.json', settings);
         });
-        const summary = el('summary', 'sectionTitle', JE.t('ddd_title'));
-        const gear = el('i', 'material-icons je-ddd-gear', 'settings');
+        const summary = el('summary', 'sectionTitle focusable', JE.t('ddd_title'));
+        const gear = el('i', 'material-icons je-ddd-gear focusable', 'settings');
         gear.title = JE.t('ddd_choose_triggers');
         gear.setAttribute('role', 'button');
-        gear.addEventListener('click', event => {
+        gear.setAttribute('aria-label', gear.title);
+        gear.tabIndex = 0;
+        const pick = (event: Event) => {
+            // The heading around it opens and closes the section, by key as by click.
             event.preventDefault();
             event.stopPropagation();
-            void openPicker(rebuild);
-        });
-        summary.append(gear, el('i', 'material-icons expand-icon', 'expand_more'));
+            void openPicker();
+        };
+        gear.addEventListener('click', pick);
+        // On the way to it: the list of triggers is there by the press.
+        const comes = () => { void loadPicked(); getCatalog().catch(() => {}); };
+        gear.addEventListener('pointerenter', comes, { passive: true });
+        gear.addEventListener('focus', comes);
+        gear.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') pick(event); });
+        const arrow = el('i', 'material-icons expand-icon', 'expand_more');
+        arrow.setAttribute('aria-hidden', 'true');
+        summary.append(gear, arrow);
         section.appendChild(summary);
 
-        let expanded = false;
         const body = el('div');
         section.appendChild(body);
         const render = () => {
@@ -129,7 +161,7 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
             if (view.rest.length) {
                 const more = el('button', 'je-ddd-more', expanded ? JE.t('ddd_hide_others') : JE.t('ddd_show_others', { count: view.rest.length }));
                 more.type = 'button';
-                more.addEventListener('click', () => { expanded = !expanded; render(); });
+                more.addEventListener('click', () => { expanded = !expanded; render(); body.querySelector<HTMLElement>('.je-ddd-more')?.focus({ preventScroll: true }); });
                 body.appendChild(more);
                 if (expanded) {
                     body.appendChild(el('div', 'je-ddd-label', JE.t('ddd_other_label')));
@@ -155,7 +187,8 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
         return catalogPromise;
     }
 
-    async function openPicker(onSaved: () => void): Promise<void> {
+    const visibleGear = () => document.querySelector<HTMLElement>(`#itemDetailPage:not(.hide) .${SECTION_CLASS} .je-ddd-gear`);
+    async function openPicker(): Promise<void> {
         const key = owner();
         const modal = el('div', 'je-ddd-modal');
         const box = el('div', 'je-ddd-box');
@@ -174,12 +207,14 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
         modal.appendChild(box);
         document.body.appendChild(modal);
 
-        const close = () => modal.remove();
-        cancel.addEventListener('click', close);
+        const close = () => { modal.remove(); release(); closePicker = null; };
+        const release = holdFocus(JE, modal, close, visibleGear);
+        closePicker = close;
+        cancel.addEventListener('click', () => { refused = null; close(); });
         modal.addEventListener('click', event => { if (event.target === modal) close(); });
 
         let topics: DddCatalogTopic[];
-        let current: Set<number> | null;
+        let current: ReadonlySet<number> | null;
         try {
             [topics, current] = await Promise.all([getCatalog(), loadPicked()]);
         } catch {
@@ -192,53 +227,64 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
             list.textContent = JE.t('ddd_picker_failed');
             return;
         }
-        const draft = new Set(current);
-        const fill = (query: string) => {
-            list.replaceChildren();
-            let lastGroup: string | null = null;
-            for (const topic of filterCatalog(topics, query)) {
-                const group = topic.Category ? `${topic.Group} / ${topic.Category}` : topic.Group;
-                if (group !== lastGroup) {
-                    list.appendChild(el('div', 'je-ddd-group', group));
-                    lastGroup = group;
-                }
-                const row = el('label', 'je-ddd-row');
-                const checkbox = el('input');
-                checkbox.type = 'checkbox';
-                checkbox.checked = draft.has(topic.Id);
-                checkbox.addEventListener('change', () => { if (checkbox.checked) draft.add(topic.Id); else draft.delete(topic.Id); });
-                row.append(checkbox, el('span', null, capitalize(topic.Name)));
-                list.appendChild(row);
+        const draft = new Set(refused ?? pressed ?? current);
+        // Every trigger has its row, which a search shows or hides.
+        const rows: { topic: DddCatalogTopic; row: HTMLElement; heading: HTMLElement }[] = [];
+        let lastGroup: string | null = null, heading = el('div');
+        for (const topic of filterCatalog(topics, '')) {
+            const group = topic.Category ? `${topic.Group} / ${topic.Category}` : topic.Group;
+            if (group !== lastGroup) heading = el('div', 'je-ddd-group', group);
+            lastGroup = group;
+            const row = el('label', 'je-ddd-row');
+            const checkbox = el('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = draft.has(topic.Id);
+            checkbox.addEventListener('change', () => { if (checkbox.checked) draft.add(topic.Id); else draft.delete(topic.Id); });
+            row.append(checkbox, el('span', null, capitalize(topic.Name)));
+            rows.push({ topic, row, heading });
+        }
+        list.replaceChildren(...new Set(rows.flatMap(({ heading, row }) => [heading, row])));
+        const filter = () => {
+            const found = new Set(filterCatalog(topics, search.value)), headings = new Set<HTMLElement>();
+            for (const { topic, row, heading } of rows) {
+                row.hidden = !found.has(topic);
+                if (!row.hidden) headings.add(heading);
             }
+            for (const { heading } of rows) heading.hidden = !headings.has(heading);
         };
-        fill('');
-        search.addEventListener('input', () => fill(search.value));
-        let saving = false;
-        const failure = el('div', 'je-ddd-save-error');
-        failure.setAttribute('role', 'alert');
-        buttons.before(failure);
+        search.addEventListener('input', filter);
+        // Typed while the list was on its way.
+        if (search.value) filter();
         save.disabled = false;
-        save.addEventListener('click', async () => {
-            if (saving || !modal.isConnected || owner() !== key) return;
-            saving = true;
-            save.disabled = true;
-            const submitted = new Set(draft);
-            try {
-                await JE.saveUserSettings('ddd-triggers.json', { Triggers: Array.from(submitted) }, {
-                    throwOnError: true, isCurrent: () => owner() === key
-                });
-                if (owner() !== key) return;
-                picked = { owner: key, ids: submitted };
-                if (modal.isConnected) { close(); onSaved(); }
-            } catch (_) {
-                if (owner() === key && modal.isConnected) {
-                    const key = 'ddd_picker_save_failed';
-                    const text = JE.t(key);
-                    failure.textContent = text && text !== key ? text : 'Could not save your choices. Try again.';
-                }
-            } finally {
-                saving = false;
-                if (owner() === key && modal.isConnected) save.disabled = false;
+        save.addEventListener('click', () => {
+            if (!modal.isConnected || owner() !== key) return;
+            savePicks(draft, key);
+            close();
+        });
+    }
+    /** The section shows the picks from the press on. */
+    function savePicks(ids: ReadonlySet<number>, key: string): void {
+        const presses = answerFirst(JE), Triggers = [...ids];
+        presses.press({
+            key: 'content-warnings',
+            state: [...ids].sort((a, b) => a - b).join(),
+            show() {
+                refused = null;
+                pressed = ids;
+                redraw?.();
+                return () => { pressed = null; redraw?.(); };
+            },
+            async send() {
+                await JE.saveUserSettings('ddd-triggers.json', { Triggers }, { throwOnError: true, isCurrent: () => owner() === key });
+            },
+            done() {
+                picked = { owner: key, ids };
+                if (presses.unconfirmed('content-warnings') === undefined) pressed = null;
+            },
+            failed() {
+                refused = ids;
+                const text = JE.t('ddd_picker_save_failed');
+                return text && text !== 'ddd_picker_save_failed' ? text : 'Could not save your choices. Try again.';
             }
         });
     }
@@ -248,7 +294,13 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
         root.querySelectorAll(`.${SECTION_CLASS}`).forEach(node => node.remove());
     }
     function insertSection(page: Element, section: HTMLElement): void {
+        const held = page.querySelector(`.${SECTION_CLASS} :focus`);
         removeSection(page);
+        placeSection(page, section);
+        // (The other triggers can all be among the picked ones now: then there is no button for them.)
+        if (held) (held.matches('.je-ddd-more') && section.querySelector<HTMLElement>('.je-ddd-more') || section.querySelector<HTMLElement>('.je-ddd-gear'))?.focus({ preventScroll: true });
+    }
+    function placeSection(page: Element, section: HTMLElement): void {
         // Above Reviews, else the same anchors Awards uses.
         const reviews = page.querySelector('.tmdb-reviews-section');
         if (reviews?.parentNode) {
@@ -278,47 +330,78 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
         }
     }
 
-    async function processPage(page: Element): Promise<void> {
+    async function processPage(page: Element, opening = false): Promise<void> {
+        const asked = revision;
         try {
             const itemId = hashItemId();
             const userId = currentUserId();
             if (!itemId || !userId) return;
-            const lease: DetailsLease = detailsLease(JE.session, itemId, page);
+            const visit = detailsLease(JE.session, itemId, page);
+            const lease = { current: () => revision === asked && visit.current() };
             const item = await lookupDetailsItem(JE.helpers, itemId, true, userId);
             // Seasons and episodes use their series' TMDB id.
-            const { target } = await resolveProviderTarget(item, false, seriesId => lookupDetailsItem(JE.helpers, seriesId, true, userId));
+            const { target } = await resolveProviderTarget(item, false, seriesId => lookupSeriesIds(JE.helpers, itemId, seriesId, userId));
             // A superseded visit stops before any provider request.
             if (!lease.current()) return;
             if (!target) {
                 if (lease.current()) removeSection(page);
                 return;
             }
+            const none = holdPlace(page, `.${SECTION_CLASS}`, () => buildSection({ ItemId: undefined, Topics: [] }, new Set()), section => insertSection(page, section), opening);
+            const reading = loadPicked();
             const entry = await fetchEntry(target.mediaType, target.tmdbId);
             if (!entry) {
-                if (lease.current()) removeSection(page);
+                if (lease.current()) none();
                 return;
             }
-            const picks = await loadPicked() ?? new Set<number>();
+            const picks = await reading ?? new Set<number>();
             if (!lease.current()) return;
-            const rebuild = () => {
-                if (!lease.current()) return;
-                insertSection(page, buildSection(entry, picked?.owner === owner() ? picked.ids : picks, rebuild));
+            const isExpanded = () => !!page.querySelector('.je-ddd-label');
+            // (Saved while the warnings were on their way: those.)
+            const now = () => pressed ?? (picked?.owner === owner() ? picked.ids : picks);
+            redraw = () => {
+                if (lease.current()) insertSection(page, buildSection(entry, now(), isExpanded()));
+                // Saved in a picker from before a change.
+                else if (visit.current()) void processPage(page);
             };
-            rebuild();
+            // Drawn again after a change: the other triggers stay open.
+            insertSection(page, buildSection(entry, now(), asked > 0 && isExpanded()));
         } catch (error) {
             console.error(`${logPrefix} Error processing page:`, error);
         }
     }
 
     injectCss();
-    const unregister = JE.helpers.onViewPage(
-        detailPageHook(() => !!JE.pluginConfig?.DoesTheDogDieEnabled, () => unregister?.(), page => { void processPage(page); }, true),
-        { pages: null, fetchItem: false, immediate: true });
-};
+    undo(onDetailsDrawn(JE.helpers, (page, opening) => { void processPage(page, opening); }));
+    undo(() => {
+        revision++;
+        redraw = null;
+        closePicker?.();
+        document.querySelectorAll(`.${SECTION_CLASS}`).forEach(part => { part.remove(); });
+    });
 
+    return ({ config, settings, answers, words }) => {
+        if (settings.has('contentWarningsExpanded')) for (const section of document.querySelectorAll<HTMLDetailsElement>(`.${SECTION_CLASS}`)) section.open = JE.currentSettings?.contentWarningsExpanded === true;
+        if (!config.size && !answers && !words) return;
+        revision++;
+        // The picks may have been changed on another device, and another key may know more triggers.
+        picked = reading = catalogPromise = null;
+        const page = visibleDetailPage();
+        if (page) void processPage(page);
+    };
+}
+
+JE.initializeDoesTheDogDieScript = liveFeature(JE, {
+    name: 'content-warnings', config: ['DoesTheDogDieEnabled'], settings: ['contentWarningsExpanded'], answers: true, words: true,
+    enabled: () => !!JE.pluginConfig?.DoesTheDogDieEnabled,
+    // Triggers are being picked.
+    busy: () => !!document.querySelector('.je-ddd-modal'),
+    start: initializeDoesTheDogDieScript
+});
 
 const DDD_CSS = `
                 .je-ddd-section { display: flex !important; flex-direction: column; width: 100%; min-width: 0; margin: 1.5em 0; }
+                .layout-tv .je-ddd-section:not([open]) > :not(summary) { display: none; } /* as .tmdb-reviews-section: a TV remote */
                 .je-ddd-section > summary { cursor: pointer; display: flex; align-items: center; gap: .5em; }
                 .je-ddd-gear { margin-left: auto; opacity: .75; cursor: pointer; font-size: 1.2em; padding: .2em; border-radius: 50%; }
                 .je-ddd-gear:hover { opacity: 1; background: rgba(255,255,255,.1); }
@@ -346,6 +429,7 @@ const DDD_CSS = `
                 .je-ddd-group { position: sticky; top: 0; background: #262626; padding: 6px 10px; font-size: .75em; text-transform: uppercase; letter-spacing: .06em; opacity: .85; }
                 .je-ddd-row { display: flex; gap: 10px; align-items: center; padding: 8px 10px; cursor: pointer; }
                 .je-ddd-row:hover { background: #2a2a2a; }
+                .je-ddd-list [hidden] { display: none; }
                 .je-ddd-btns { display: flex; justify-content: flex-end; gap: 8px; }
                 .je-ddd-btns button { padding: 9px 16px; border-radius: 6px; border: 1px solid #444; background: #2a2a2a; color: #fff; cursor: pointer; }
                 .je-ddd-btns button.je-ddd-save { background: #0078d4; border: none; }

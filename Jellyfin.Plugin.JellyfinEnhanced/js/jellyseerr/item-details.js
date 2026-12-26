@@ -10,6 +10,37 @@
     return shared(feature, core, slots);
   }
 
+  // client/src/features/seerr/origin.ts
+  function text(read) {
+    try {
+      const value = read();
+      return typeof value === "string" && value ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  function captureOrigin(host) {
+    const session = host.JE.session;
+    const epoch = session?.getEpoch?.() ?? null;
+    const user = () => text(() => host.apiClient()?.getCurrentUserId?.());
+    const server = () => text(() => {
+      const client = host.apiClient();
+      const id = client?.serverId;
+      return typeof id === "function" ? Reflect.apply(id, client, []) : id;
+    });
+    const startClient = host.apiClient();
+    const root = () => text(() => host.apiClient()?.getUrl("/"));
+    const token = () => text(() => host.apiClient()?.accessToken?.());
+    const startRoot = root();
+    const startToken = token();
+    const startUser = user();
+    const startServer = server();
+    return {
+      epoch,
+      current: () => host.apiClient() === startClient && root() === startRoot && token() === startToken && (epoch === null || session?.isCurrent?.(epoch) !== false) && user() === startUser && server() === startServer
+    };
+  }
+
   // client/src/features/seerr/host-details.ts
   function bridge() {
     const host = window;
@@ -30,7 +61,7 @@
     let ctx = detailsContexts.get(JE2);
     if (!ctx) {
       ctx = featureContext("seerr", JE2, {
-        internalSlots: ["moreInfoModal"],
+        internalSlots: ["moreInfoModal", "seerrAsked"],
         internalsObject: () => JE2.internals ?? (JE2.internals = {})
       });
       detailsContexts.set(JE2, ctx);
@@ -39,13 +70,13 @@
   }
   function translator(JE2) {
     return (key, fallback = "", params) => {
-      const text = params ? JE2.t?.(key, params) : JE2.t?.(key);
-      return text || fallback;
+      const text2 = params ? JE2.t?.(key, params) : JE2.t?.(key);
+      return text2 || fallback;
     };
   }
   function identityLease(JE2) {
-    const epoch = JE2.session?.getEpoch?.();
-    return () => epoch === void 0 || typeof JE2.session?.isCurrent !== "function" || JE2.session.isCurrent(epoch);
+    const host = window;
+    return captureOrigin({ JE: JE2, apiClient: () => host.ApiClient }).current;
   }
   var SEERR_LOG = "🪼 Jellyfin Enhanced:";
 
@@ -76,6 +107,13 @@
     return filled(value);
   }
 
+  // client/src/features/seerr/core/library-item.ts
+  function openableItemId(info, is4k = false) {
+    const id = is4k ? info?.jellyfinMediaId4k : info?.jellyfinMediaId;
+    const hidden = is4k ? info?.jellyfinMediaId4kHidden : info?.jellyfinMediaIdHidden;
+    return typeof id === "string" && id !== "" && hidden !== true ? id : null;
+  }
+
   // client/src/features/seerr/details/domain/media.ts
   function tmdbIdOf(details) {
     return num(details.id) ?? idText(details.id) ?? "";
@@ -100,6 +138,7 @@
   // client/src/features/seerr/details/details-page/rows.ts
   var logPrefix = `${SEERR_LOG} Seerr Item Details:`;
   var PENDING_ROWS_CLASS = "je-seerr-rows-pending";
+  var SECTION = ".jellyseerr-details-section";
   var NAME_WAIT_MS = 5e3;
   var PREBUILD_SLICE_MS = 8;
   var NON_RENDERED_TAGS = /* @__PURE__ */ new Set(["SCRIPT", "STYLE", "TEMPLATE", "LINK", "META"]);
@@ -175,6 +214,7 @@
     let waitingRows = null;
     const viewItems = /* @__PURE__ */ new WeakMap();
     const leftMarkers = /* @__PURE__ */ new WeakSet();
+    const contents = /* @__PURE__ */ new WeakMap();
     function sectionResults(results) {
       if (results.length === 0) return [];
       let filtered = results;
@@ -189,7 +229,7 @@
       section.setAttribute("data-jellyseerr-section", "true");
       const titleElement = document.createElement("h2");
       titleElement.className = "sectionTitle sectionTitle-cards focuscontainer-x padded-right";
-      titleElement.textContent = title || "Recommended";
+      titleElement.textContent = title;
       section.appendChild(titleElement);
       const scroller = createCustomElement("div", "emby-scroller");
       scroller.className = "padded-top-focusscale padded-bottom-focusscale no-padding emby-scroller";
@@ -212,7 +252,7 @@
       const card = JE2.jellyseerrUI?.createJellyseerrCard ? JE2.jellyseerrUI.createJellyseerrCard(item, true, true) : null;
       if (!card) return card;
       const titleLink = card.querySelector(".cardText-first a");
-      const jellyfinMediaId = jellyfinMediaIdOf(item);
+      const jellyfinMediaId = openableItemId(record(record(item)?.mediaInfo));
       if (jellyfinMediaId) {
         card.setAttribute("data-library-item", "true");
         card.setAttribute("data-jellyfin-media-id", jellyfinMediaId);
@@ -310,10 +350,11 @@
       if (shownForOther(run.page, run.itemId)) return;
       insertRows(run, marker);
     }
+    const titleOf = (name) => name === "Recommended" ? t2("jellyseerr_recommended_title", "Recommended") : t2("jellyseerr_similar_title", "Similar");
     function rowSpecs({ recommended, similar }) {
       const rows2 = [];
-      if (recommended.length > 0) rows2.push({ name: "Recommended", results: recommended.slice(0, 20), title: t2("jellyseerr_recommended_title", "Recommended"), total: recommended.length });
-      if (similar.length > 0) rows2.push({ name: "Similar", results: similar.slice(0, 20), title: t2("jellyseerr_similar_title", "Similar"), total: similar.length });
+      if (recommended.length > 0) rows2.push({ name: "Recommended", results: recommended.slice(0, 20), title: titleOf("Recommended"), total: recommended.length });
+      if (similar.length > 0) rows2.push({ name: "Similar", results: similar.slice(0, 20), title: titleOf("Similar"), total: similar.length });
       return rows2;
     }
     function rowSection(run, row) {
@@ -329,6 +370,7 @@
       for (const row of rowSpecs(run)) {
         const section = rowSection(run, row);
         if (!section) continue;
+        contents.set(section, { name: row.name, results: sectionResults(row.results) });
         if (before) {
           before.before(section);
         } else if (row.name === "Similar") {
@@ -339,6 +381,36 @@
           anchor.after(section);
         }
         console.debug(`${logPrefix} Added ${row.name} section with ${row.total} items`);
+      }
+    }
+    function takeAway(section) {
+      JE2.jellyseerrUI?.releasePosters?.(section);
+      section.remove();
+    }
+    function renewRows(run) {
+      const { detailPageContent, anchor } = run;
+      const specs = rowSpecs(run);
+      const there = [...detailPageContent.querySelectorAll(SECTION)];
+      let previous = anchor;
+      const formerOf = (name) => there.find((section) => contents.get(section)?.name === name);
+      const names = run.late && !formerOf("Recommended") ? ["Similar", "Recommended"] : ["Recommended", "Similar"];
+      for (const name of names) {
+        const former = formerOf(name);
+        const row = specs.find((spec) => spec.name === name);
+        const results = row ? sectionResults(row.results) : [];
+        if (former && (run.late || JSON.stringify(results) === JSON.stringify(contents.get(former)?.results))) {
+          previous = former;
+          continue;
+        }
+        const section = row && createJellyseerrSection(results, row.title);
+        if (section) {
+          contents.set(section, { name, results });
+          const focused = former?.contains(document.activeElement);
+          previous.after(section);
+          previous = section;
+          if (focused) section.querySelector("a, button")?.focus();
+        }
+        if (former) takeAway(former);
       }
     }
     function prebuildRows(run) {
@@ -501,7 +573,12 @@
       run.prebuilt = prebuilt;
       return true;
     }
-    function placeRows(run) {
+    function placeRows(run, renew = false) {
+      if (renew && run.page && !run.page.classList.contains("hide") && run.sameAccount() && run.detailPageContent.querySelector(SECTION)) {
+        renewRows(run);
+        processedItems2.add(run.itemId);
+        return true;
+      }
       if (canDeferRows(run)) {
         processedItems2.add(run.itemId);
         return deferRows(run);
@@ -514,6 +591,23 @@
       placeRows,
       noteViewItem,
       shownForOther,
+      /** Builds still waiting come to nothing: a build whose marker is gone inserts no rows (commitLeftRows). */
+      dropWaiting() {
+        document.querySelectorAll(`.${PENDING_ROWS_CLASS}`).forEach((marker) => {
+          marker.remove();
+        });
+      },
+      /** Takes the rows off every details page, or only off those kept in the background. */
+      removeRows({ hidden = false } = {}) {
+        document.querySelectorAll(`${hidden ? ".libraryPage.hide " : ""}${SECTION}`).forEach(takeAway);
+      },
+      /** The rows' titles in the language of now; their cards see to themselves. */
+      retitle() {
+        for (const section of document.querySelectorAll(SECTION)) {
+          const title = section.querySelector("h2"), name = contents.get(section)?.name;
+          if (title && name) title.textContent = titleOf(name);
+        }
+      },
       /** Rows still waiting on a view Jellyfin has left go to the shown one now. */
       retargetWaiting(itemId) {
         if (waitingRows?.itemId === itemId) waitingRows.retarget();
@@ -528,10 +622,39 @@
           detailPageContent,
           anchor: moreLikeThisSection,
           recommended: found.recommended,
-          similar: found.similar
+          similar: found.similar,
+          late: found.late
         };
       }
     };
+  }
+
+  // client/src/features/shared/seerr-failure.ts
+  function property(value, key) {
+    if (typeof value !== "object" || value === null) return void 0;
+    const found = Reflect.get(value, key);
+    return found;
+  }
+  function errorStatus(error) {
+    const status = property(error, "status");
+    return typeof status === "number" ? status : null;
+  }
+
+  // client/src/features/shared/last-shown.ts
+  function isAway(error) {
+    const status = errorStatus(error);
+    return status === null || status === 408 || status === 429 || status >= 500;
+  }
+  var ASK_AGAIN = [5e3, 3e4, 12e4];
+
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE2, feature) {
+    let started = false;
+    return JE2.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
   }
 
   // client/src/features/seerr/details/details-page/item-details-entry.ts
@@ -540,11 +663,23 @@
   var logPrefix2 = `${SEERR_LOG} Seerr Item Details:`;
   var requestMoreLogPrefix = `${SEERR_LOG} Series Request More:`;
   var REQUEST_MORE_BTN_CLASS = "je-series-request-more-btn";
+  var REQUEST_MORE_HEADING_CLASS = "je-series-request-more-heading";
+  var REQUEST_MORE_STYLE = "je-series-request-more-styles";
+  var running = false;
   var processedItems = /* @__PURE__ */ new Set();
   var processedRequestMoreItems = /* @__PURE__ */ new Set();
   var requestMoreInFlight = /* @__PURE__ */ new Map();
   var currentAbortController = null;
   var requestMoreAbortController = null;
+  var loadingItemId = null;
+  var rowsAgain = createAsker((itemId) => {
+    processedItems.delete(itemId);
+    void renderSimilarAndRecommended(itemId, true);
+  });
+  var requestMoreAgain = createAsker((itemId) => {
+    void renderSeriesRequestMoreButton(itemId);
+  });
+  var known = null;
   var rows = createDetailRows(JE, processedItems, scheduleSimilarAndRecommended);
   function abortError() {
     return new DOMException("Aborted", "AbortError");
@@ -560,6 +695,7 @@
       const series = record(JE.helpers?.getItemCached ? await JE.helpers.getItemCached(seriesId, { userId }) : await client.getItem(userId, seriesId));
       return series?.Type === "Series" ? series : null;
     } catch (error) {
+      if (isAway(error)) throw error;
       console.debug(`${logPrefix2} Could not load series ${seriesId} for ${str(item.Name) ?? ""}:`, error);
       return null;
     }
@@ -592,7 +728,7 @@
     } catch (error) {
       if (isAbort(error)) throw error;
       console.error(`${logPrefix2} Error getting TMDB ID:`, error);
-      return none;
+      return { ...none, unanswered: isAway(error) };
     }
   }
   function waitForDetailPageReady(signal) {
@@ -632,21 +768,46 @@
   }
   function scheduleSimilarAndRecommended(itemId) {
     requestAnimationFrame(() => {
-      if (detailsItemIdFromHash() === itemId) void renderSimilarAndRecommended(itemId);
+      if (running && detailsItemIdFromHash() === itemId) void renderSimilarAndRecommended(itemId);
     });
   }
-  async function renderSimilarAndRecommended(itemId) {
+  function createAsker(ask) {
+    let times = 0, timer;
+    return {
+      /** Whether this visit has asked again already. */
+      asked: () => times > 0,
+      later(itemId) {
+        const wait = ASK_AGAIN[times];
+        if (wait === void 0) return;
+        clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          if (!running || detailsItemIdFromHash() !== itemId) return;
+          times++;
+          ask(itemId);
+        }, wait);
+      },
+      stop() {
+        clearTimeout(timer);
+        times = 0;
+      }
+    };
+  }
+  async function renderSimilarAndRecommended(itemId, renew = false) {
     if (processedItems.has(itemId)) {
       rows.retargetWaiting(itemId);
       return;
     }
+    if (loadingItemId === itemId) return;
     currentAbortController?.abort();
     const controller = new AbortController();
     currentAbortController = controller;
+    loadingItemId = itemId;
     const { signal } = controller;
     const sameAccount = identityLease(JE);
     const metrics = JE.requestManager;
     if (metrics?.metrics?.enabled) metrics.startMeasurement?.("similar-recommended");
+    let placed = false;
+    let toGo = renew && !rowsAgain.asked();
     try {
       const showSimilar = JE.pluginConfig?.JellyseerrShowSimilar === true;
       const showRecommended = JE.pluginConfig?.JellyseerrShowRecommended === true;
@@ -656,27 +817,44 @@
       }
       const api = JE.jellyseerrAPI;
       if (!api) return;
-      const status = record(await api.checkUserStatus());
+      const status = record(await api.checkUserStatus({ again: rowsAgain.asked() }));
       if (signal.aborted) return;
-      if (!status?.active) {
-        console.debug(`${logPrefix2} Jellyseerr is not active, skipping`);
+      if (!status?.active || status.userFound === false) {
+        console.debug(`${logPrefix2} Jellyseerr is not active, or has no such account, skipping`);
+        if (status?.reason === "unreachable") rowsAgain.later(itemId);
+        else toGo = renew;
         return;
       }
-      const { tmdbId, type } = await getTmdbIdFromItem(itemId, signal, { viaSeries: true });
+      const former = known?.itemId === itemId && known.sameAccount() ? known : null;
+      const { tmdbId, type, unanswered } = former ? { ...former, unanswered: false } : await getTmdbIdFromItem(itemId, signal, { viaSeries: true });
       if (signal.aborted) return;
       if (!tmdbId || !type) {
         console.debug(`${logPrefix2} No valid TMDB ID found for item, skipping`);
+        if (unanswered) rowsAgain.later(itemId);
         return;
       }
+      const about = known = former ?? { itemId, sameAccount, tmdbId, type };
       console.debug(`${logPrefix2} Fetching similar and recommended content for TMDB ID ${tmdbId} (${type})`);
-      const options = { signal };
-      const empty = Promise.resolve({ results: [] });
+      const options = { signal, throwOnError: true };
+      let missing = false;
+      const list2 = async (name, wanted, films, shows) => {
+        if (!wanted) return null;
+        try {
+          return about[name] ?? (about[name] = await (type === "movie" ? films : shows)(tmdbId, options));
+        } catch (error) {
+          if (isAbort(error)) throw error;
+          console.warn(`${logPrefix2} Similar or recommended titles could not be read:`, error);
+          missing || (missing = isAway(error));
+          return null;
+        }
+      };
       const [similarData, recommendedData, pageReady] = await Promise.all([
-        showSimilar ? type === "movie" ? api.fetchSimilarMovies(tmdbId, options) : api.fetchSimilarTvShows(tmdbId, options) : empty,
-        showRecommended ? type === "movie" ? api.fetchRecommendedMovies(tmdbId, options) : api.fetchRecommendedTvShows(tmdbId, options) : empty,
+        list2("similar", showSimilar, api.fetchSimilarMovies, api.fetchSimilarTvShows),
+        list2("recommended", showRecommended, api.fetchRecommendedMovies, api.fetchRecommendedTvShows),
         waitForDetailPageReady(signal)
       ]);
       if (signal.aborted) return;
+      if (missing) rowsAgain.later(itemId);
       const similarResults = records(record(similarData)?.results);
       const recommendedResults = records(record(recommendedData)?.results);
       if (similarResults.length === 0 && recommendedResults.length === 0) {
@@ -702,7 +880,7 @@
         return;
       }
       if (signal.aborted) return;
-      const placed = rows.placeRows(rows.newRun(itemId, signal, { page: pageReady, recommended, similar, sameAccount }));
+      placed = rows.placeRows(rows.newRun(itemId, signal, { page: pageReady, recommended, similar, sameAccount, late: rowsAgain.asked() }), renew);
       if (placed && metrics?.metrics?.enabled) metrics.endMeasurement?.("similar-recommended");
     } catch (error) {
       if (isAbort(error)) {
@@ -710,6 +888,9 @@
         return;
       }
       console.error(`${logPrefix2} Error rendering similar and recommended sections:`, error);
+    } finally {
+      if (currentAbortController === controller) loadingItemId = null;
+      if (toGo && !placed && !signal.aborted) rows.removeRows();
     }
   }
   function pollUntil(predicate, signal, intervalMs, timeoutMs) {
@@ -786,10 +967,10 @@
     icon.textContent = "download";
     icon.style.marginRight = "0.4em";
     icon.style.fontSize = "1.1em";
-    const text = document.createElement("span");
-    text.textContent = label;
+    const text2 = document.createElement("span");
+    text2.textContent = label;
     button.appendChild(icon);
-    button.appendChild(text);
+    button.appendChild(text2);
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -798,22 +979,35 @@
     });
     return button;
   }
-  async function runSeriesRequestMoreCheck(itemId) {
+  function removeRequestMoreButtons() {
+    document.querySelectorAll(`.${REQUEST_MORE_BTN_CLASS}`).forEach((button) => {
+      button.parentElement?.classList.remove(REQUEST_MORE_HEADING_CLASS);
+      button.remove();
+    });
+  }
+  async function runSeriesRequestMoreCheck(itemId, renew = false) {
     requestMoreAbortController?.abort();
     const controller = new AbortController();
     requestMoreAbortController = controller;
     const { signal } = controller;
     const sameAccount = identityLease(JE);
     const stale = () => signal.aborted || !sameAccount();
+    let placed = false;
     try {
       if (!JE.pluginConfig?.JellyseerrEnabled || JE.pluginConfig.JellyseerrShowRequestMoreOnSeries === false) return;
       const api = JE.jellyseerrAPI;
       if (!api) return;
-      const status = record(await api.checkUserStatus());
-      if (stale() || !status?.active) return;
-      const { tmdbId, type } = await getTmdbIdFromItem(itemId, signal);
-      if (stale() || !tmdbId || type !== "tv") return;
-      const tvDetails = await api.fetchTvShowDetails(tmdbId);
+      const status = record(await api.checkUserStatus({ again: requestMoreAgain.asked() }));
+      if (stale()) return;
+      if (!status?.active) {
+        if (status?.reason === "unreachable") requestMoreAgain.later(itemId);
+        return;
+      }
+      const { tmdbId, type, unanswered } = await getTmdbIdFromItem(itemId, signal);
+      if (stale()) return;
+      if (unanswered) requestMoreAgain.later(itemId);
+      if (!tmdbId || type !== "tv") return;
+      const tvDetails = await api.fetchTvShowDetails(tmdbId, { skipCache: false, throwOnError: true });
       if (stale() || !isRecord(tvDetails)) return;
       const checker = await waitForChecker(signal);
       if (stale()) return;
@@ -821,7 +1015,7 @@
         console.warn(`${requestMoreLogPrefix} checkForUnrequestedSeasons unavailable after 3s, skipping`);
         return;
       }
-      const hasUnrequested = await checker(tvDetails, signal);
+      const hasUnrequested = await checker(tvDetails, signal, { throwOnError: true });
       if (stale()) return;
       const name = filled(tvDetails.name) ?? anyTitle(tvDetails);
       if (!hasUnrequested) {
@@ -833,15 +1027,22 @@
       if (stale()) return;
       if (!heading) {
         console.debug(`${requestMoreLogPrefix} Seasons heading not found, skipping`);
+        requestMoreAgain.later(itemId);
         return;
       }
-      if (heading.querySelector(`.${REQUEST_MORE_BTN_CLASS}`)) {
-        processedRequestMoreItems.add(itemId);
-        return;
-      }
-      heading.classList.add("je-series-request-more-heading");
-      heading.appendChild(buildSeriesRequestMoreButton(tvDetails, () => !sameAccount()));
       processedRequestMoreItems.add(itemId);
+      placed = true;
+      const former = heading.querySelector(`.${REQUEST_MORE_BTN_CLASS}`);
+      if (former && !renew) return;
+      const button = buildSeriesRequestMoreButton(tvDetails, () => !sameAccount());
+      if (former) {
+        const focused = document.activeElement === former;
+        former.replaceWith(button);
+        if (focused) button.focus();
+        return;
+      }
+      heading.classList.add(REQUEST_MORE_HEADING_CLASS);
+      heading.appendChild(button);
       console.debug(`${requestMoreLogPrefix} Added Request More button for "${name}"`);
     } catch (error) {
       if (isAbort(error)) {
@@ -849,13 +1050,16 @@
         return;
       }
       console.error(`${requestMoreLogPrefix} Error rendering button:`, error);
+      if (!stale() && isAway(error)) requestMoreAgain.later(itemId);
+    } finally {
+      if (renew && !placed && !stale()) removeRequestMoreButtons();
     }
   }
-  function renderSeriesRequestMoreButton(itemId) {
+  function renderSeriesRequestMoreButton(itemId, renew = false) {
     if (processedRequestMoreItems.has(itemId)) return Promise.resolve();
     const inFlight = requestMoreInFlight.get(itemId);
     if (inFlight) return inFlight;
-    const run = runSeriesRequestMoreCheck(itemId).finally(() => {
+    const run = runSeriesRequestMoreCheck(itemId, renew).finally(() => {
       if (requestMoreInFlight.get(itemId) === run) requestMoreInFlight.delete(itemId);
     });
     requestMoreInFlight.set(itemId, run);
@@ -865,26 +1069,42 @@
     const itemId = detailsItemIdFromHash();
     if (!itemId) return;
     requestAnimationFrame(() => {
-      if (detailsItemIdFromHash() !== itemId) return;
+      if (!running || detailsItemIdFromHash() !== itemId) return;
       void renderSimilarAndRecommended(itemId);
       void renderSeriesRequestMoreButton(itemId);
     });
   }
-  function cleanup() {
+  function stopRows() {
     currentAbortController?.abort();
     currentAbortController = null;
+    loadingItemId = null;
+    rowsAgain.stop();
+    known = null;
+    processedItems.clear();
+  }
+  function stopRequestMore() {
+    requestMoreAgain.stop();
     requestMoreAbortController?.abort();
     requestMoreAbortController = null;
-    processedItems.clear();
     processedRequestMoreItems.clear();
     requestMoreInFlight.clear();
   }
+  function cleanup() {
+    stopRows();
+    stopRequestMore();
+  }
+  function removeAll() {
+    rows.dropWaiting();
+    cleanup();
+    rows.removeRows();
+    removeRequestMoreButtons();
+  }
   function injectRequestMoreStyles() {
-    if (document.getElementById("je-series-request-more-styles")) return;
+    if (document.getElementById(REQUEST_MORE_STYLE)) return;
     const style = document.createElement("style");
-    style.id = "je-series-request-more-styles";
+    style.id = REQUEST_MORE_STYLE;
     style.textContent = `
-            h2.sectionTitle.sectionTitle-cards.je-series-request-more-heading {
+            h2.sectionTitle.sectionTitle-cards.${REQUEST_MORE_HEADING_CLASS} {
                 display: flex;
                 align-items: center;
                 flex-wrap: wrap;
@@ -892,23 +1112,54 @@
         `;
     document.head.appendChild(style);
   }
-  function initialize() {
+  var ROW_SETTINGS = ["JellyseerrShowSimilar", "JellyseerrShowRecommended", "JellyseerrExcludeLibraryItems", "JellyseerrExcludeBlocklistedItems"];
+  function refresh(change) {
+    const itemId = detailsItemIdFromHash();
+    if (change.answers || ROW_SETTINGS.some((name) => change.config.has(name))) {
+      rows.dropWaiting();
+      stopRows();
+      rows.removeRows({ hidden: true });
+      if (itemId) void renderSimilarAndRecommended(itemId, true);
+    } else if (change.words) {
+      rows.retitle();
+    }
+    if (change.answers || change.words || change.config.has("JellyseerrShowRequestMoreOnSeries")) {
+      stopRequestMore();
+      if (itemId) void renderSeriesRequestMoreButton(itemId, true);
+    }
+  }
+  var lifecycle = JE.core?.lifecycle?.register("jellyseerr-item-details");
+  lifecycle?.onTeardown(cleanup);
+  JE.session?.onUserChange?.("jellyseerr-item-details", removeAll);
+  function start(undo) {
     console.debug(`${logPrefix2} Initializing Recommendations and Similar sections`);
+    const navigation = JE.core?.navigation;
+    if (!lifecycle || !navigation) return;
+    running = true;
+    undo(() => {
+      running = false;
+      removeAll();
+      document.getElementById(REQUEST_MORE_STYLE)?.remove();
+    });
     injectRequestMoreStyles();
-    const core = JE.core;
-    if (!core?.lifecycle || !core.navigation) return;
-    const lifecycle = core.lifecycle.register("jellyseerr-item-details");
-    lifecycle.onTeardown(cleanup);
-    lifecycle.teardownOn("navigate");
-    JE.session?.onUserChange?.("jellyseerr-item-details", cleanup);
-    core.navigation.onNavigate(() => handleItemDetailsPage());
+    undo(lifecycle.teardownOn("navigate"));
+    undo(navigation.onNavigate(() => handleItemDetailsPage()));
     handleItemDetailsPage();
-    core.navigation.onViewPage((_view, _element, _hash, _item, rawEvent) => {
+    undo(navigation.onViewPage((_view, _element, _hash, _item, rawEvent) => {
       rows.noteViewItem(rawEvent);
       handleItemDetailsPage();
-    });
+    }));
+    return refresh;
   }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initialize);
+  var initialize = liveFeature(JE, {
+    name: "seerr-details-rows",
+    answers: true,
+    words: true,
+    config: ["JellyseerrEnabled", "JellyseerrShowSimilar", "JellyseerrShowRecommended", "JellyseerrExcludeLibraryItems", "JellyseerrExcludeBlocklistedItems", "JellyseerrShowRequestMoreOnSeries"],
+    enabled: () => !!JE.pluginConfig?.JellyseerrEnabled,
+    start
+  });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initialize, { once: true });
   else initialize();
 })();
 })();

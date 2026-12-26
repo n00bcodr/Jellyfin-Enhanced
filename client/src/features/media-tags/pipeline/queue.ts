@@ -1,14 +1,13 @@
 import type { RenderExtras } from './contract';
 import { idText, isRecord, type JsonRecord, memberRecord, members, normalizeItemId, record } from './dto';
-import { isMediaType, logPrefix, type PipelineFns, type PipelineState, type QueuedCard } from './state';
+import { neededSeriesId } from './lookup-needs';
+import { CARD_IMAGE_SELECTOR, isMediaType, logPrefix, SERVER_BATCH_LIMIT, type PipelineFns, type PipelineState, type QueuedCard } from './state';
 import type { TagRuntimeBridge } from './tag-pipeline';
 
-const FETCH_DEBOUNCE_MS = 150; // Debounce only the batch API call, not the scan
+const FETCH_DEBOUNCE_MS = 50; // Debounce only the batch API call, not the scan
 // Separate, much larger threshold for yielding during batch render (see processBatch).
 const RENDER_YIELD_CHUNK = 40;
 // ── Queue Processing ───────────────────────────────────────────────
-
-const SERVER_BATCH_LIMIT = 200;
 
 /**
  * The fetch queue: debounced scheduling and the batched /tag-data requests that render queued cards.
@@ -33,6 +32,24 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
 
 
     /**
+     * Put the queued cards in document order. The sort is stable: cards no longer
+     * on the page keep their order, after the others (the drain drops them).
+     */
+    function queueInDocumentOrder(): void {
+        const rank = new Map<Element, number>();
+        for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) rank.set(el, rank.size);
+        const gone = rank.size;
+        s.requestQueue.sort((a, b) => (rank.get(a.el) ?? gone) - (rank.get(b.el) ?? gone));
+    }
+
+
+    function clearOld(card: QueuedCard): void {
+        card.clear?.();
+        card.clear = undefined;
+    }
+
+
+    /**
      * Drain the request queue in SERVER_BATCH_LIMIT-sized chunks.
      * */
     async function processQueue(): Promise<void> {
@@ -48,6 +65,11 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
             // Chunk into batches of SERVER_BATCH_LIMIT to avoid 400 errors
             while (s.requestQueue.length > 0) {
                 if (myGeneration !== s.batchGeneration) break; // navigation happened
+                // More than one batch's worth is split in document order, not in the order the scan
+                // drew them (the visible ones first): which cards share a batch decides
+                // which series its response already carries, and so which parent-series lookups
+                // follow (and what a card shows if one fails).
+                if (s.requestQueue.length > SERVER_BATCH_LIMIT) queueInDocumentOrder();
                 const batch = s.requestQueue.splice(0, SERVER_BATCH_LIMIT)
                     // Drop cards invalidated or removed from the DOM since they were queued (e.g. a
                     // page like search re-renders its whole result set on every
@@ -63,8 +85,9 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
                 if (myGeneration !== s.batchGeneration) break;
                 s.activeBatch = [];
                 // Cards still waiting for item data the batch didn't bring
-                // (failed, or no such item) show their tags without it.
+                // (failed, or no such item) show their tags without it, and none from before.
                 for (const entry of batch) {
+                    if (deps.stillShows(entry)) clearOld(entry);
                     if (entry.awaiting) JE.core.tagLayout?.releaseCardContext?.(entry.renderTarget, entry.awaiting);
                 }
             }
@@ -126,56 +149,40 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
             if (needsLatestEpisode) answered.forEach(item => deps.rememberItemFacts(memberRecord(item)));
             const items = answered.map(memberRecord);
             const stripRevision = typeof response.StripRevision === 'string' ? response.StripRevision : null;
-            s.tagStripRevision = stripRevision;
-
-            // Build parent series lookup for rating fallback
-            const parentSeriesNeeded = new Set<string>();
-            for (const item of items) {
-                const seriesId = idText(item.SeriesId);
-                if ((item.Type === 'Season' || item.Type === 'Episode') && seriesId &&
-                    !item.CommunityRating && !item.CriticRating) {
-                    parentSeriesNeeded.add(seriesId);
-                }
-                // Genre also needs parent series for Season items
-                if (item.Type === 'Season' && seriesId) {
-                    parentSeriesNeeded.add(seriesId);
-                }
+            // Made under another Spoiler Guard strip than the tags on the page: every card is looked at again.
+            if (deps.noteStripRevision(stripRevision)) {
+                deps.scanPage();
+                return;
             }
 
-            // Batch-fetch any parent series items we need (these are likely already in the same response)
-            const parentSeriesMap = new Map<string, JsonRecord>();
+            // Series the answer already carries need no further request.
+            const answeredItems = new Map<string, JsonRecord>();
             for (const item of items) {
                 // An item without an id fails the batch here: nothing in it could be matched to a card.
                 if (item.Id === undefined || item.Id === null) throw new TypeError('A tag-data item has no id');
-                parentSeriesMap.set(normalizeItemId(item.Id), item);
+                answeredItems.set(normalizeItemId(item.Id), item);
             }
-            // For parent series not in this batch, fetch individually
-            for (const seriesId of parentSeriesNeeded) {
-                const normalizedId = normalizeItemId(seriesId);
-                if (!parentSeriesMap.has(normalizedId)) {
-                    try {
-                        const parent = await deps.getParentSeries(userId, seriesId);
-                        if (!isCurrent()) return;
-                        if (parent) parentSeriesMap.set(normalizedId, parent);
-                    } catch {}
-                }
+
+            // What the enabled renderers need beyond the answer: asked for in one go, before any card is drawn.
+            const enabled = [...s.renderers.values()].filter(renderer => renderer.isEnabled());
+            const anyNeedsFirstEp = enabled.some(renderer => renderer.needsFirstEpisode);
+            const firstEpisodeIds = new Map<JsonRecord, string | null>();
+            const seriesIds = new Map<JsonRecord, string>();
+            for (const item of items) {
+                const firstEpisode = isRecord(item.FirstEpisode) ? item.FirstEpisode : null;
+                if (anyNeedsFirstEp && firstEpisode?.NeedsStreamFetch) firstEpisodeIds.set(item, idText(firstEpisode.Id));
+                const seriesId = neededSeriesId(item, enabled);
+                if (seriesId && !answeredItems.has(normalizeItemId(seriesId))) seriesIds.set(item, seriesId);
             }
+            deps.warmFirstEpisodes(userId, [...firstEpisodeIds].flatMap(([item, episodeId]) => (episodeId ? [{ parentId: String(item.Id), episodeId }] : [])));
+            deps.warmParentSeries(userId, [...new Set(seriesIds.values())]);
 
             // Render each item as soon as its data is ready.
-            // Items that DON'T need first-episode data (Movies, Episodes) render immediately.
-            // Items that DO (Series, Season) render after their first-episode fetch completes.
-            // This way a slow first-episode lookup doesn't block everything else.
+            // Items that need nothing more (Movies, most Episodes) render immediately.
+            // The others (Series, Season, children of a series elsewhere) render once their lookups answered.
+            // This way a slow lookup doesn't block everything else.
 
-            // Hosts rendered since the last corner-stacking pass: measured once
-            // per yield chunk (below) rather than once per card.
-            let pendingHosts: HTMLElement[] = [];
-            const stackPendingHosts = () => {
-                if (pendingHosts.length === 0) return;
-                JE.core.tagRenderer.applyCornerStacking(pendingHosts);
-                pendingHosts = [];
-            };
-
-            const renderItem = (item: JsonRecord, firstEpisode: JsonRecord | null): void => {
+            const renderItem = (item: JsonRecord, firstEpisode: JsonRecord | null, lookedUpSeries: JsonRecord | null = null): void => {
                 // Re-check per render: first-episode/parent-series awaits can
                 // span a navigation OR a user switch (clearProcessed bumps the
                 // generation) — stale data must not be rendered or persisted.
@@ -189,8 +196,7 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
                 let parentSeries: JsonRecord | null = null;
                 let ratingParentSeries: JsonRecord | null = null;
                 if (item.SeriesId) {
-                    const parentId = normalizeItemId(item.SeriesId);
-                    parentSeries = parentSeriesMap.get(parentId) || null;
+                    parentSeries = answeredItems.get(normalizeItemId(item.SeriesId)) ?? lookedUpSeries;
                     if ((item.Type === 'Season' || item.Type === 'Episode') &&
                         !item.CommunityRating && !item.CriticRating) {
                         ratingParentSeries = parentSeries;
@@ -211,63 +217,52 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
                         renderTarget = deps.resolveRenderTarget(el);
                     }
                     const extras: RenderExtras = { firstEpisode, parentSeries, ratingParentSeries, renderTarget, stripRevision };
+                    clearOld(entry);
                     // Dropped by the layout when the card shows another item by now.
                     if (JE.core.tagLayout?.setCardContext?.(renderTarget, item, itemId, entry.cardId) === false) continue;
-                    for (const [name, renderer] of s.renderers) {
-                        if (!renderer.isEnabled()) continue;
-                        try {
-                            renderer.render(renderTarget, item, extras);
-                        } catch (err) {
-                            console.warn(`${logPrefix} Renderer "${name}" failed for item ${itemId}:`, err);
-                        }
-                    }
-                    pendingHosts.push(renderTarget);
+                    deps.drawWithRenderers(renderer => renderer.render(renderTarget, item, extras));
                 }
             };
 
-            // Check if ANY enabled renderer actually needs first-episode data
-            let anyNeedsFirstEp = false;
-            for (const [, r] of s.renderers) {
-                if (r.isEnabled() && r.needsFirstEpisode) { anyNeedsFirstEp = true; break; }
-            }
-
-            // Process all items: render immediately what we can, fetch first episodes in parallel.
             // Yield every RENDER_YIELD_CHUNK items so a large batch (e.g. a
-            // broad search) can't block the main thread in one long synchronous stretch.
-            const pendingFirstEps: Promise<void>[] = [];
+            // broad search, or a page of series whose first episodes arrive together)
+            // can't block the main thread in one long synchronous stretch.
             let renderedSinceYield = 0;
-            for (const item of items) {
-                const firstEpisode = isRecord(item.FirstEpisode) ? item.FirstEpisode : null;
-                if (anyNeedsFirstEp && firstEpisode?.NeedsStreamFetch) {
-                    // Series/Season: fetch first episode in background, render when ready.
-                    // These land one at a time, so their hosts are stacked in one
-                    // batched frame rather than measured individually.
-                    pendingFirstEps.push(
-                        deps.getFirstEpisode(userId, String(item.Id), idText(firstEpisode.Id))
-                            .then(ep => renderItem(item, ep))
-                            .catch(() => renderItem(item, null))
-                            .then(() => {
-                                for (const host of pendingHosts) JE.core.tagRenderer.scheduleCornerStacking(host);
-                                pendingHosts = [];
-                            })
-                    );
-                } else {
-                    // Movies, Episodes, etc: render immediately (no extra fetch needed)
-                    renderItem(item, firstEpisode);
-                    if (++renderedSinceYield >= RENDER_YIELD_CHUNK) {
-                        renderedSinceYield = 0;
-                        stackPendingHosts();
-                        await deps.idleYield();
-                        if (!isCurrent()) return; // navigation or user switch while yielded
-                    }
-                }
-            }
-            stackPendingHosts();
+            let yielding: Promise<void> | null = null;
+            const countRender = (): void => {
+                if (++renderedSinceYield < RENDER_YIELD_CHUNK) return;
+                renderedSinceYield = 0;
+                yielding = deps.idleYield().then(() => { yielding = null; });
+            };
 
-            // Wait for all first-episode renders to complete before marking batch done
-            if (pendingFirstEps.length > 0) {
-                await Promise.all(pendingFirstEps);
+            /** Draw one item once its lookups answered (null for one that failed). */
+            const renderWhenLookedUp = async (item: JsonRecord): Promise<void> => {
+                const episodeId = firstEpisodeIds.get(item);
+                const seriesId = seriesIds.get(item);
+                const [firstEpisode, series] = await Promise.all([
+                    episodeId !== undefined ? deps.getFirstEpisode(userId, String(item.Id), episodeId) : isRecord(item.FirstEpisode) ? item.FirstEpisode : null,
+                    seriesId ? deps.getParentSeries(userId, seriesId) : null,
+                ]);
+                while (yielding) await yielding;
+                if (!isCurrent()) return;
+                renderItem(item, firstEpisode, series);
+                countRender();
+            };
+
+            const waiting: Promise<void>[] = [];
+            for (const item of items) {
+                if (firstEpisodeIds.has(item) || seriesIds.has(item)) {
+                    waiting.push(renderWhenLookedUp(item).catch(err => console.warn(`${logPrefix} Drawing item ${String(item.Id)} failed:`, err)));
+                    continue;
+                }
+                renderItem(item, isRecord(item.FirstEpisode) ? item.FirstEpisode : null);
+                countRender();
+                while (yielding) await yielding;
+                if (!isCurrent()) return; // navigation or user switch while yielded
             }
+
+            // Wait for the rest before marking the batch done.
+            await Promise.all(waiting);
         } catch (err) {
             if (!isCurrent()) return;
             console.warn(`${logPrefix} Batch fetch failed, falling back to individual fetches:`, err);
@@ -295,13 +290,10 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
                     const extras: RenderExtras = { firstEpisode, parentSeries: null, ratingParentSeries: null, renderTarget, stripRevision: null };
                     const layout = JE.core.tagLayout;
                     if (layout?.cardIdentity && layout.cardIdentity(renderTarget) !== cardId) continue;
+                    clearOld(queued);
                     if (!deps.needsLibraryFacts() && layout?.setCardContext?.(renderTarget, item, itemId, cardId) === false) continue;
 
-                    for (const [, renderer] of s.renderers) {
-                        if (!renderer.isEnabled()) continue;
-                        try { renderer.render(renderTarget, item, extras); } catch {}
-                    }
-                    JE.core.tagRenderer.applyCornerStacking(renderTarget);
+                    deps.drawWithRenderers(renderer => renderer.render(renderTarget, item, extras));
                 } catch {}
             }
         }

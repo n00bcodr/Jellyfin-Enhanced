@@ -23,8 +23,9 @@
       if (!host.ApiClient) throw new Error("Jellyfin API unavailable");
       return host.ApiClient;
     };
-    const ApiClient2 = {
+    const ApiClient = {
       getCurrentUserId: () => host.ApiClient?.getCurrentUserId() ?? null,
+      accessToken: () => host.ApiClient?.accessToken?.() ?? "",
       deviceId: () => host.ApiClient?.deviceId?.() ?? "",
       serverId: () => {
         const id = host.ApiClient?.serverId;
@@ -35,7 +36,7 @@
       ajax: (options) => requireApi().ajax(options),
       getItem: (userId, itemId) => requireApi().getItem(userId, itemId)
     };
-    return { JE: JE2, ApiClient: ApiClient2, ctx };
+    return { JE: JE2, ApiClient, ctx };
   }
 
   // client/src/features/player/lifetime.ts
@@ -111,15 +112,34 @@
     return typeof value === "string" && /^[\w\s,.'-]+$/.test(value) && (value.split("'").length - 1) % 2 === 0;
   }
 
+  // client/src/features/shared/osd-playback.ts
+  function playerVideo() {
+    const container = document.querySelector(".videoPlayerContainer");
+    if (container) return container.querySelector("video");
+    return Array.from(document.querySelectorAll("video")).find((video) => !video.closest(".page")) ?? null;
+  }
+
+  // client/src/features/shared/subtitle-looks.ts
+  var SUBTITLE_LOOKS = [
+    { textColor: "#FFFFFFFF", bgColor: "transparent" },
+    { textColor: "#FFFFFFFF", bgColor: "#000000FF" },
+    { textColor: "#FFFFFFFF", bgColor: "#000000B2" },
+    { textColor: "#FFFF00FF", bgColor: "#000000B2" },
+    { textColor: "#FFFFFFFF", bgColor: "#444444B2" },
+    { textColor: "#000000FF", bgColor: "#FFFFFFFF" }
+  ];
+
   // client/src/features/player/subtitles.ts
-  var { JE, ApiClient } = playerHost();
+  var { JE } = playerHost();
   var lifetime = createPlayerLifetime(JE, "subtitles");
   var subtitleObserver = null;
   var currentSubtitleStyle = { textColor: "", bgColor: "", fontSize: 1.2, fontFamily: "inherit", textShadow: void 0 };
   var STYLED_ATTR = "data-je-subtitle-styled";
   var ORIGINAL_STYLE_ATTR = "data-je-original-style";
   var TEXT_SELECTOR = ".videoSubtitlesInner, .videoSecondarySubtitlesInner";
+  var PLAYER_CLASSES = ["videoPlayerContainer", "videoSubtitles", "videoSubtitlesInner", "videoSecondarySubtitlesInner"];
   var isSafeFontSize = (value) => typeof value === "number" && Number.isFinite(value) && value > 0;
+  var leastPx = (vw) => Number((vw * 40 / 3).toFixed(1));
   function markStyled(el) {
     if (el.hasAttribute(STYLED_ATTR)) return;
     el.setAttribute(ORIGINAL_STYLE_ATTR, el.getAttribute("style") || "");
@@ -132,27 +152,31 @@
     if (original) el.setAttribute("style", original);
     else el.removeAttribute("style");
   }
+  var named = (key, preset) => Object.defineProperty(preset, "name", { get: () => JE.t(key), enumerable: true });
   JE.subtitlePresets = [
-    { name: "Clean White", textColor: "#FFFFFFFF", bgColor: "transparent", previewText: "Aa" },
-    { name: "Classic Black Box", textColor: "#FFFFFFFF", bgColor: "#000000FF", previewText: "Aa" },
-    { name: "Netflix Style", textColor: "#FFFFFFFF", bgColor: "#000000B2", previewText: "Aa" },
-    { name: "Cinema Yellow", textColor: "#FFFF00FF", bgColor: "#000000B2", previewText: "Aa" },
-    { name: "Soft Gray", textColor: "#FFFFFFFF", bgColor: "#444444B2", previewText: "Aa" },
-    { name: "High Contrast", textColor: "#000000FF", bgColor: "#FFFFFFFF", previewText: "Aa" }
-  ];
+    "panel_settings_subtitles_style_clean_white",
+    "panel_settings_subtitles_style_classic_black_box",
+    "panel_settings_subtitles_style_netflix",
+    "panel_settings_subtitles_style_cinema_yellow",
+    "panel_settings_subtitles_style_soft_gray",
+    "panel_settings_subtitles_style_high_contrast"
+  ].flatMap((key, index) => {
+    const look = SUBTITLE_LOOKS[index];
+    return look ? [named(key, { ...look, previewText: "Aa" })] : [];
+  });
   JE.fontSizePresets = [
-    { name: "Tiny", size: 0.8, previewText: "Aa" },
-    { name: "Small", size: 1, previewText: "Aa" },
-    { name: "Normal", size: 1.2, previewText: "Aa" },
-    { name: "Large", size: 1.8, previewText: "Aa" },
-    { name: "Extra Large", size: 2, previewText: "Aa" },
-    { name: "Gigantic", size: 3, previewText: "Aa" }
+    named("panel_settings_subtitles_size_tiny", { size: 0.8, previewText: "Aa" }),
+    named("panel_settings_subtitles_size_small", { size: 1, previewText: "Aa" }),
+    named("panel_settings_subtitles_size_normal", { size: 1.2, previewText: "Aa" }),
+    named("panel_settings_subtitles_size_large", { size: 1.8, previewText: "Aa" }),
+    named("panel_settings_subtitles_size_extra_large", { size: 2, previewText: "Aa" }),
+    named("panel_settings_subtitles_size_gigantic", { size: 3, previewText: "Aa" })
   ];
   JE.fontFamilyPresets = [
-    { name: "Default", family: "inherit", previewText: "AaBb" },
+    named("common_default", { family: "inherit", previewText: "AaBb" }),
     { name: "Noto Sans", family: "Noto Sans,sans-serif", previewText: "AaBb" },
-    { name: "Sans Serif", family: "Arial,Helvetica,sans-serif", previewText: "AaBb" },
-    { name: "Typewriter", family: "Courier New,Courier,monospace", previewText: "AaBb" },
+    named("panel_settings_subtitles_font_sans_serif", { family: "Arial,Helvetica,sans-serif", previewText: "AaBb" }),
+    named("panel_settings_subtitles_font_typewriter", { family: "Courier New,Courier,monospace", previewText: "AaBb" }),
     { name: "Roboto", family: "Roboto Mono,monospace", previewText: "AaBb" }
   ];
   var AUTO_SHADOW = "0 0 4px #000, 0 0 8px #000, 1px 1px 2px #000";
@@ -168,11 +192,11 @@
     return parts.join(", ");
   }
   JE.subtitleTextEffectPresets = [
-    { name: "Auto", shadow: null, previewText: "Aa" },
-    { name: "None", shadow: "none", previewText: "Aa" },
-    { name: "Shadow", shadow: AUTO_SHADOW, previewText: "Aa" },
-    { name: "Outline", shadow: outlineShadow(0.08, "#000"), previewText: "Aa" },
-    { name: "Outline + Shadow", shadow: `${outlineShadow(0.08, "#000")}, 0.12em 0.12em 0.2em rgba(0,0,0,0.85)`, previewText: "Aa" }
+    named("panel_settings_subtitles_text_effect_auto", { shadow: null, previewText: "Aa" }),
+    named("panel_settings_subtitles_text_effect_none", { shadow: "none", previewText: "Aa" }),
+    named("panel_settings_subtitles_text_effect_shadow", { shadow: AUTO_SHADOW, previewText: "Aa" }),
+    named("panel_settings_subtitles_text_effect_outline", { shadow: outlineShadow(0.08, "#000"), previewText: "Aa" }),
+    named("panel_settings_subtitles_text_effect_outline_shadow", { shadow: `${outlineShadow(0.08, "#000")}, 0.12em 0.12em 0.2em rgba(0,0,0,0.85)`, previewText: "Aa" })
   ];
   JE.getSubtitleTextShadow = (bgColor, presetIndex) => {
     const index = presetIndex ?? JE.currentSettings.selectedTextEffectPresetIndex;
@@ -231,7 +255,9 @@
     markStyled(element);
     element.style.setProperty("background-color", currentSubtitleStyle.bgColor, "important");
     element.style.setProperty("color", currentSubtitleStyle.textColor, "important");
-    element.style.setProperty("font-size", `${currentSubtitleStyle.fontSize}vw`, "important");
+    const { fontSize } = currentSubtitleStyle;
+    element.style.setProperty("font-size", `${fontSize}vw`, "important");
+    element.style.setProperty("font-size", `max(${fontSize}vw, ${leastPx(fontSize)}px)`, "important");
     element.style.setProperty("font-family", currentSubtitleStyle.fontFamily, "important");
     element.style.setProperty("text-shadow", currentSubtitleStyle.textShadow || "none", "important");
     element.style.setProperty("border-radius", "5px", "important");
@@ -247,12 +273,16 @@
     element.style.setProperty("margin-top", "0", "important");
     element.style.setProperty("margin-bottom", "0", "important");
   }
+  var isPlayerElement = (node) => node instanceof Element && PLAYER_CLASSES.some((name) => node.classList.contains(name));
   function startSubtitleObserver() {
     if (subtitleObserver) subtitleObserver.unsubscribe();
     subtitleObserver = JE.helpers.onBodyMutation("subtitles", (mutations) => {
+      const offVideoPage = JE.isVideoPage?.() === false;
       for (const mutation of mutations) {
+        const intoPlayer = !offVideoPage || isPlayerElement(mutation.target);
         for (const node of mutation.addedNodes) {
           if (node instanceof HTMLElement) {
+            if (!intoPlayer && !isPlayerElement(node)) continue;
             if (node.matches(TEXT_SELECTOR)) {
               forceApplyInlineStyles(node);
             } else if (node.querySelectorAll) {
@@ -264,7 +294,7 @@
           }
         }
       }
-    });
+    }, { outsideCards: true });
   }
   JE.applySubtitleStyles = (rawTextColor, rawBgColor, rawFontSize, rawFontFamily, textShadow) => {
     const textColor = isSafeCssColor(rawTextColor) ? rawTextColor : "#FFFFFFFF";
@@ -290,7 +320,7 @@
                 video.htmlvideoplayer::cue {
                     background-color: ${bgColor} !important;
                     color: ${textColor} !important;
-                    font-size: ${fontSize}vw !important;
+                    font-size: ${fontSize}vw !important; font-size: max(${fontSize}vw, ${leastPx(fontSize)}px) !important;
                     font-family: ${fontFamily} !important;
                     text-shadow: ${textShadow || "none"} !important;
                 }`;
@@ -301,7 +331,7 @@
     }
   };
   JE.applySavedStylesWhenReady = () => {
-    if (!document.querySelector("video")) {
+    if (!playerVideo()) {
       if (subtitleObserver) {
         subtitleObserver.unsubscribe();
         subtitleObserver = null;
@@ -328,6 +358,22 @@
     }
   };
   lifetime.onReset(removeInjectedStyles);
+  JE.live?.feature({
+    name: "subtitle-styles",
+    settings: [
+      "disableCustomSubtitleStyles",
+      "customSubtitleTextColor",
+      "customSubtitleBgColor",
+      "selectedFontSizePresetIndex",
+      "selectedFontFamilyPresetIndex",
+      "selectedTextEffectPresetIndex",
+      "subtitleHorizontalPosition",
+      "subtitleVerticalPosition"
+    ],
+    apply: () => {
+      JE.applySavedStylesWhenReady();
+    }
+  });
 })();
 })();
 //# sourceMappingURL=subtitles.js.map

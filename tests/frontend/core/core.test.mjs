@@ -20,6 +20,18 @@ test('navigation reports changed URLs once across push, replace and duplicate ev
   off(); window.history.pushState({}, '', '#!/home'); assert.equal(calls, 2);
 });
 
+test('on Back the page that is left ends before the view Jellyfin kept gets its parts', t => {
+  const h = createHarness({ url: 'http://jellyfin.test/web/#/details?id=b', html: '<div class="libraryPage" id="view"></div>' }); t.after(() => h.close());
+  const { window, document } = h, order = [];
+  // Jellyfin's router listens first, and shows the view it kept at once.
+  window.addEventListener('popstate', () => { document.getElementById('view').dispatchEvent(new window.CustomEvent('viewshow', { bubbles: true })); });
+  h.load('core/navigation.js');
+  h.JE.core.navigation.onNavigate(() => order.push('left')); h.JE.core.navigation.onViewPage(() => order.push('shown'));
+  window.History.prototype.replaceState.call(window.history, null, '', '#/details?id=a'); // the browser's own change of address
+  window.dispatchEvent(new window.PopStateEvent('popstate')); window.dispatchEvent(new window.Event('hashchange'));
+  assert.deepEqual(order, ['left', 'shown']);
+});
+
 test('view fallback preserves event target, filters pages and fetches the URL item', async t => {
   const { window, JE, document } = setup(t, { html: '<div class="libraryPage" data-type="item" id="view"></div>',
     url: 'http://jellyfin.test/web/#!/details?id=abc', apiClient: { getItem: async (user,id) => ({ user,id }) } }, ['navigation']);
@@ -241,6 +253,37 @@ test('subscribing during priority dispatch does not revisit the current subscrib
  const {JE,document}=setup(t,{},['dom-observer']);let calls=0;
  JE.core.dom.onBodyMutation('first',()=>{calls++;if(calls===1)JE.core.dom.onBodyMutation('new',()=>{}, {priority:2});},{priority:1});
  document.body.append(document.createElement('div'));await Promise.resolve();assert.equal(calls,1);
+});
+
+test('pendingMutations() lists the records waiting for the next flush to the subscribers, as a copy',async t=>{
+  const frames=[],timers=[];
+  const {JE,document}=setup(t,{globals:{requestAnimationFrame:fn=>frames.push(fn),setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){}}},['dom-observer']);
+  const heard=[];JE.core.dom.onBodyMutation('test',batch=>heard.push(...batch));
+  assert.equal(JE.core.dom.pendingMutations().length,0);
+  const node=document.createElement('div');document.body.append(node);await Promise.resolve();
+  const pending=JE.core.dom.pendingMutations();
+  assert.equal(pending.length,1);assert.equal(pending[0].addedNodes[0],node);assert.equal(heard.length,0,'not delivered yet');
+  pending.length=0;assert.equal(JE.core.dom.pendingMutations().length,1,'reading it changes nothing');
+  for(const fn of frames.splice(0))fn();for(const fn of timers.splice(0))fn();
+  assert.equal(heard.length,1,'the flush delivers it');assert.equal(JE.core.dom.pendingMutations().length,0);
+});
+
+test('what the settings page draws in itself does not wake body subscribers; the page coming or going does',async t=>{
+  const {JE,document}=setup(t,{html:'<main></main>'},['dom-observer']);let calls=0;
+  JE.core.dom.onBodyMutation('test',()=>calls++,{priority:1});
+  const page=document.createElement('div');page.setAttribute('data-je-config-page','');page.innerHTML='<form><fieldset></fieldset></form>';
+  document.querySelector('main').append(page);await Promise.resolve();assert.equal(calls,1,'the page itself');
+  page.append(document.createElement('div'));page.querySelector('fieldset').innerHTML='<p>1</p><p>2</p>';await Promise.resolve();assert.equal(calls,1,'drawn inside it');
+  page.remove();await Promise.resolve();assert.equal(calls,2,'the page is gone');
+});
+
+test('what the settings panel draws in itself does not wake body subscribers; the panel coming or going does',async t=>{
+  const {JE,document}=setup(t,{html:'<main></main>'},['dom-observer']);let calls=0;
+  JE.core.dom.onBodyMutation('test',()=>calls++,{priority:1});
+  const panel=document.createElement('div');panel.id='jellyfin-enhanced-panel';panel.innerHTML='<section></section>';
+  document.body.append(panel);await Promise.resolve();assert.equal(calls,1,'the panel itself');
+  panel.querySelector('section').innerHTML='<ul><li>1</li></ul>';panel.querySelector('li').remove();await Promise.resolve();assert.equal(calls,1,'drawn inside it');
+  panel.remove();await Promise.resolve();assert.equal(calls,2,'the panel is gone');
 });
 
 test('chips drawn inside a card tag host do not wake body subscribers; the host coming or going does',async t=>{

@@ -17,6 +17,12 @@ export interface PageView {
 
 export interface PageDefinition<Facade> {
     readonly name: string;
+    /** The setting that switches the page on. Whoever has the page open when it goes off is taken to Home. */
+    readonly flag: string;
+    /** Further settings that decide what is shown, for a page whose feature does not follow them itself. */
+    readonly follows?: readonly string[];
+    /** What the page shows changed while it is open: draw it `anew`, or only bring it up to date. Omitted when the feature does so itself. */
+    update?(facade: Facade, view: PageView, anew: boolean): void;
     readonly pageSelector: string;
     readonly containerSelector: string;
     createContainer(): HTMLElement;
@@ -48,7 +54,7 @@ function preceding(start: Element, selector: string): Element | null {
  * so the running script identifies its own copy of the markup. Ids cannot: cached
  * views keep earlier copies and getElementById returns the first, which may be stale.
  */
-export function locateMarkup(script: Element | null, pageSelector: string): MountedMarkup | null {
+function locateMarkup(script: Element | null, pageSelector: string): MountedMarkup | null {
     if (script) {
         const page = preceding(script, pageSelector);
         if (page) return { page, loading: asHtml(preceding(script, '#je-loading')), error: asHtml(preceding(script, '#je-error')) };
@@ -137,6 +143,7 @@ export function mountPluginPage<Facade>(definition: PageDefinition<Facade>): voi
     let renderedFacade: Facade | null = null;
     let renderedIdentity: string | null = null;
     let activation = new AbortController();
+    let unfollow: (() => void) | undefined;
 
     const pageView = (): PageView => ({ container, signal: activation.signal, reclaim: lease.reclaim });
     function stopWaiting(): void {
@@ -161,22 +168,45 @@ export function mountPluginPage<Facade>(definition: PageDefinition<Facade>): voi
         }
         if (definition.loadedMessage) console.log(`🪼 Jellyfin Enhanced: ${definition.loadedMessage}`);
     }
-    function poll(): boolean {
+    /** Follows the settings while the page is shown (docs/rewrite/live.md). */
+    function follow(bridge: PagesBridge): void {
+        const updates = !!definition.update;
+        unfollow ??= bridge.live?.feature({
+            name: 'plugin-page', config: [definition.flag, ...definition.follows ?? []], answers: updates, words: updates,
+            apply(change) {
+                if (bridge.pluginConfig?.[definition.flag] !== true) {
+                    if (change.config.has(definition.flag)) location.hash = '#/home';
+                } else if (renderedFacade !== null) {
+                    definition.update?.(renderedFacade, pageView(), change.config.size > 0 || change.words);
+                } else if (timer === null) begin(); // Opened before it was switched on.
+            }
+        });
+    }
+    /** Whether it is drawn; undefined while only the browser is being read for what the page showed last, which ends by itself. */
+    function poll(): boolean | undefined {
         const bridge = pagesBridge();
+        if (bridge) follow(bridge);
         const facade = bridge && signedIn() ? definition.resolve(bridge) : null;
         if (!facade) return false;
+        // (Nothing is kept in a tab from before an update: this script comes with the page, from the server of now.)
+        if (bridge?.live?.kept?.known?.ready) return undefined;
         complete(facade);
         return true;
     }
     function startWaiting(): void {
         let waited = 0;
         timer = window.setInterval(() => {
-            if (poll()) return;
+            if (poll() !== false) return;
             waited += INTERVAL_MS;
             if (waited < MAX_WAIT_MS) return;
             stopWaiting();
             showFailure();
         }, INTERVAL_MS);
+    }
+    function begin(): void {
+        if (loading) loading.style.display = '';
+        if (error) error.style.display = 'none';
+        startWaiting();
     }
     function activate(): void {
         if (active) return;
@@ -187,14 +217,14 @@ export function mountPluginPage<Facade>(definition: PageDefinition<Facade>): voi
             lease.clearDisplaced();
         }
         lease.acquire();
-        if (loading) loading.style.display = '';
-        if (error) error.style.display = 'none';
-        startWaiting();
+        begin();
     }
     function deactivate(): void {
         if (!active) return;
         active = false;
         stopWaiting();
+        unfollow?.();
+        unfollow = undefined;
         if (renderedFacade !== null) {
             try { definition.suspend?.(renderedFacade, pageView()); }
             catch (failure) { console.error(`🪼 Jellyfin Enhanced: ${definition.name} page failed to stop.`, failure); }
@@ -228,7 +258,11 @@ export function mountPluginPage<Facade>(definition: PageDefinition<Facade>): voi
     view?.addEventListener('viewhide', () => { hiddenByEvent = true; sync(); }, listening);
     view?.addEventListener('viewdestroy', dispose, listening);
     for (const type of ['hashchange', 'popstate', 'je:navigate']) window.addEventListener(type, sync, listening);
-    window.addEventListener('beforeunload', dispose, listening);
+    // The document's own pagehide: jellyfin-web sends a bubbling one from each view it leaves, a persisted one may be
+    // shown again, and at `beforeunload` the viewer can still choose to stay.
+    window.addEventListener('pagehide', event => {
+        if ((event.target === window || event.target === document) && !event.persisted) dispose();
+    }, listening);
     // A transition means this content belongs to someone else, wherever the view is now.
     document.addEventListener('je:user-changed', () => {
         deactivate();

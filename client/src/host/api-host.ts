@@ -1,5 +1,6 @@
 import { createApi, type CoreApi } from '../core/api/api';
-import { abortError, type IdentityLease } from '../core/api/types';
+import { abortError, abortLike, type IdentityLease } from '../core/api/types';
+import type { Live } from '../core/live';
 import type { Session, SessionLease } from '../core/session';
 interface ApiClientHost {
     getCurrentUserId(): unknown;
@@ -9,6 +10,7 @@ interface ApiClientHost {
     _serverInfo?: { Id?: unknown };
 }
 interface ApiBridge {
+    live?: Pick<Live, 'seen'>;
     core?: { api?: CoreApi; navigation?: { onNavigate(callback: () => void): unknown } };
     session?: Session;
     requestManager?: CoreApi['manager'];
@@ -20,20 +22,23 @@ interface Snapshot {
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
 /**
  * AbortSignal.any, composed by hand where the browser lacks it (Chrome before 116, Firefox
- * before 124, Safari before 17.4): aborts with the first input's reason and then lets go of
- * every input. Jellyfin's web client polyfills ES built-ins, not this DOM method.
+ * before 124, Safari before 17.4): aborts with the first input's reason. It listens to every
+ * input until then or until `detach`; the native one holds its inputs weakly and needs neither.
+ * Jellyfin's web client polyfills ES built-ins, not this DOM method.
  */
-function anySignal(signals: AbortSignal[]): AbortSignal {
-    if (typeof AbortSignal.any === 'function') return AbortSignal.any(signals);
+function anySignal(signals: AbortSignal[]): { signal: AbortSignal; detach(): void } {
+    if (typeof AbortSignal.any === 'function') return { signal: AbortSignal.any(signals), detach() { /* nothing is held */ } };
     const controller = new AbortController();
+    const detach = (): void => { for (const signal of signals) signal.removeEventListener('abort', onAbort); };
     const aborted = signals.find(signal => signal.aborted);
-    if (aborted) { controller.abort(aborted.reason); return controller.signal; }
+    if (aborted) { abortLike(controller, aborted); return { signal: controller.signal, detach }; }
     function onAbort(event: Event): void {
-        for (const signal of signals) signal.removeEventListener('abort', onAbort);
-        controller.abort(event.target instanceof AbortSignal ? event.target.reason : undefined);
+        detach();
+        if (event.target instanceof AbortSignal) abortLike(controller, event.target);
+        else controller.abort();
     }
     for (const signal of signals) signal.addEventListener('abort', onAbort);
-    return controller.signal;
+    return { signal: controller.signal, detach };
 }
 /** Narrow host boundary; only the named Jellyfin methods are consumed here. */
 export function installApi(): void {
@@ -88,7 +93,11 @@ export function installApi(): void {
     }
     const api = createApi({ acquireLease, onIdentityChange: callback => { handlers.add(callback); },
         onNavigate: callback => { je.core?.navigation?.onNavigate(() => { synchronize(); callback(); }); },
-        fetch: (url, options) => window.fetch(url, options), controller: () => new AbortController(),
+        fetch: async (url, options) => {
+            const response = await window.fetch(url, options);
+            je.live?.seen(response.headers.get('X-JE-Live'));
+            return response;
+        }, controller: () => new AbortController(),
         combineSignals: anySignal,
         now: () => performance.now(), wallNow: () => Date.now(), random: () => Math.random(),
         setTimer: (callback, ms) => window.setTimeout(callback, ms), clearTimer: timer => window.clearTimeout(timer),

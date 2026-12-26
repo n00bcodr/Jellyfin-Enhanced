@@ -21,7 +21,7 @@ const TWO={item:id=>({...MOVIE,ProviderIds:{Tmdb:id==='movie-1'?'1':'2'}}),data:
  * with idle callbacks run by idle(); `background`: with scheduler.postTask instead. `real`: the real Seerr
  * cards (ui/*) instead of counting stand-ins.
  */
-function setup(t,{html=page(),config={},status={active:true},card,item=()=>MOVIE,data,prebuild=false,background=false,real=false,je={}}={}){
+function setup(t,{html=page(),config={},status={active:true},card,item=()=>MOVIE,data,prebuild=false,background=false,real=false,je={},errors=[]}={}){
  const frames=new Map(),timers=new Map(),navs=[],views=[],teardowns=[],ends=[],idles=new Map(),tasks=[],made=[],releases=[];
  const network={similar:0,recommended:0},waiting={similar:[],recommended:[]},cache={};
  const counts={status:0,item:0,cards:0,released:0,tvDetails:0},asked=[];let timerId=0,epoch=0,idleId=0,frameId=0;
@@ -44,15 +44,15 @@ function setup(t,{html=page(),config={},status={active:true},card,item=()=>MOVIE
   if(cache[kind])return Promise.resolve(cache[kind]);
   network[kind]++;const d=deferred();waiting[kind].push(d);return d.promise;
  };
- const h=createHarness({html,url:'http://jellyfin.test/web/index.html#!/details?id=movie-1',globals,
-  JE:{pluginConfig:{JellyseerrShowSimilar:true,JellyseerrShowRecommended:true,...config},
+ const h=createHarness({html,url:'http://jellyfin.test/web/index.html#!/details?id=movie-1',globals,expectedConsoleErrors:errors,
+  JE:{pluginConfig:{JellyseerrEnabled:true,JellyseerrShowRequestMoreOnSeries:false,JellyseerrShowSimilar:true,JellyseerrShowRecommended:true,...config},
    t:key=>titles[key]??(real?key:undefined),
    seerrStatus:{MEDIA:{BLOCKED:6}},
    hiddenContent:{filterJellyseerrResults:list=>list.filter(entry=>!hidden.has(entry.id)),isHiddenByTmdbId:id=>hidden.has(id),
     getSettings:()=>({enabled:true,showHideButtons:true,showButtonJellyseerr:true})},
    escapeHtml:text=>String(text).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`),
    cdn:{url:(host,path)=>`https://cdn.test/${host}/${path}`,selfhst:path=>`https://cdn.test/selfhst/${path}`},
-   session:{getEpoch:()=>epoch,isCurrent:e=>e===epoch},
+   session:{getEpoch:()=>epoch,isCurrent:e=>e===epoch,onUserChange(){}},
    requestManager:{metrics:{enabled:true},startMeasurement:()=>{},endMeasurement:name=>ends.push({name,marker:!!h.document.querySelector(`.${MARKER}`),cards:counts.cards})},
    helpers:{getItemCached:async id=>{counts.item++;return item(id);},onBodyMutation:()=>({unsubscribe(){}})},
    jellyseerrAPI:{checkUserStatus:async()=>{counts.status++;return status;},resolveJellyseerrBaseUrl:()=>'https://seerr.test',
@@ -325,6 +325,15 @@ test('a viewshow while the rows wait, or after they are built, requests and buil
  await h.viewshow();assert.equal(h.counts.cards,40);assert.equal(h.counts.status,1);assert.deepEqual(h.network,{similar:1,recommended:1});
 });
 
+test('a viewshow while Seerr is still being asked joins that run: each list is requested once',async t=>{
+ const h=setup(t);h.frame();await h.flush();assert.deepEqual(h.asked,['movie similar 42','movie recommended 42']);
+ await h.viewshow({id:'movie-1'});assert.equal(h.asked.length,2,'not aborted and asked again');assert.equal(h.counts.status,1);
+ await h.respond();await h.render();assert.deepEqual(h.after(),['Recommended','Similar']);
+ // Leaving ends that run: the same item asks again when it is opened again.
+ const left=setup(t);left.frame();await left.flush();left.navigate('#/home');left.navigate('#!/details?id=movie-1');left.frame();await left.flush();
+ assert.equal(left.asked.length,4);
+});
+
 test('a user switch before the build drops the rows and releases the item for a later viewshow',async t=>{
  const h=setup(t);await h.start();h.bumpEpoch();
  await h.render();assert.equal(h.counts.cards,0);assert.deepEqual(h.after(),[]);
@@ -398,6 +407,65 @@ test('data landing after its view was hidden goes to the shown view: a failed en
  assert.deepEqual(h.after(second),['Similar']);assert.deepEqual(h.cards(second),[20]);
  assert.deepEqual(h.network,{similar:1,recommended:1});assert.deepEqual([h.counts.status,h.counts.item],[1,1]);
  assert.deepEqual(h.ends.map(end=>end.name),['similar-recommended']);
+});
+
+const refusal=status=>Object.assign(new Error('no answer'),status&&{status});
+/** A page Jellyfin has rendered; `no(kind)`: what Seerr says instead of that list, null for the list. */
+async function unanswered(t,no,options={}){
+ const h=setup(t,{data:kind=>{const error=no(kind);return error?Promise.reject(error):results(kind);},...options});
+ await h.render({paint:false});h.frame();await h.flush();
+ return h;
+}
+
+test('a row Seerr did not answer for is asked for again while the page is open; the row that is there stays as it is and where it is',async t=>{
+ // From the first answers on neither Jellyfin nor Seerr would say again what the page has: only the missing list is asked for.
+ let missing=true,gone=false;const away=Object.assign(new Error('away'),{status:503});
+ const h=await unanswered(t,kind=>(kind==='recommended'?missing:gone)?refusal(502):null,{item:()=>{if(gone)throw away;return MOVIE;}});
+ assert.deepEqual(h.after(),['Similar']);const there=h.inserted();
+ // (The same cards, also when a title in the row was hidden since: hiding took its card away by itself.)
+ const stays=()=>there.length===20&&there.every((card,i)=>h.inserted()[i]===card);
+ h.hidden.add(results('similar').results[3].id);gone=true;h.timer(5000);await h.flush();
+ assert.deepEqual([h.after(),stays()],[['Similar'],true]);
+ missing=false;h.timer(30000);await h.flush();
+ assert.deepEqual([h.after(),stays()],[['Similar','Recommended'],true]);
+ assert.deepEqual(h.asked,['movie similar 42',...Array(3).fill('movie recommended 42')]);
+ assert.ok(!h.delays().some(ms=>ms>=5000),'nothing more is asked');
+});
+
+test('nobody could say whether the account is one of Seerr\'s, or which title the page is about: that is asked again too',async t=>{
+ const status={active:false,userFound:false,reason:'unreachable'};let away=true;
+ const h=await unanswered(t,()=>null,{status,item:()=>{if(away)throw Object.assign(new Error('away'),{status:503});return MOVIE;},errors:['Error getting TMDB ID']});
+ const again=[],ask=h.JE.jellyseerrAPI.checkUserStatus;h.JE.jellyseerrAPI.checkUserStatus=options=>{again.push(options?.again);return ask();};
+ assert.deepEqual(h.asked,[]);
+ Object.assign(status,{active:true,userFound:true,reason:undefined});h.timer(5000);await h.flush();
+ assert.deepEqual([h.after(),again],[[],[true]]);
+ away=false;h.timer(30000);await h.flush();
+ assert.deepEqual(h.after(),['Recommended','Similar']);assert.ok(!h.delays().some(ms=>ms>=5000));
+});
+
+test('an account that Seerr does not know is not asked about again, and one that is no longer known loses its rows',async t=>{
+ const none=await unanswered(t,()=>null,{status:{active:true,userFound:false,reason:'unlinked'}});
+ assert.deepEqual([none.after(),none.asked,none.delays().filter(ms=>ms>=5000)],[[],[],[]]);
+ const status={active:true};const h=await unanswered(t,kind=>kind==='recommended'?refusal(502):null,{status});
+ assert.deepEqual(h.after(),['Similar']);
+ Object.assign(status,{userFound:false,reason:'unlinked'});h.timer(5000);await h.flush();
+ assert.deepEqual([h.after(),h.delays().filter(ms=>ms>=5000)],[[],[]]);
+});
+
+test('both rows come when Seerr is back; after the third time it is not asked again on this visit, and never for a page that was left',async t=>{
+ let away=true;const h=await unanswered(t,()=>away?refusal():null);
+ assert.deepEqual(h.after(),[]);
+ for(const ms of [5000,30000,120000]){assert.deepEqual(h.delays().filter(delay=>delay>=5000),[ms]);h.timer(ms);await h.flush();}
+ assert.deepEqual(h.delays().filter(delay=>delay>=5000),[]);assert.equal(h.asked.length,8);
+ const back=await unanswered(t,()=>away?refusal():null);away=false;back.timer(5000);await back.flush();
+ assert.deepEqual(back.after(),['Recommended','Similar']);
+ away=true;const left=await unanswered(t,()=>refusal());left.navigate('#!/home');
+ assert.deepEqual(left.delays().filter(delay=>delay>=5000),[]);
+});
+
+test('a list Seerr refuses is not asked for again',async t=>{
+ const h=await unanswered(t,()=>refusal(403));
+ assert.deepEqual(h.after(),[]);assert.deepEqual(h.delays().filter(delay=>delay>=5000),[]);
 });
 
 test('a frame that comes after the URL moved on starts nothing for the old item',async t=>{
@@ -724,8 +792,10 @@ test('an Episode or Season page shows its series\' rows, asking Seerr only by th
  assert.deepEqual(series.asked,SERIES_ROWS);assert.equal(series.counts.item,1);assert.deepEqual(series.after(),['Recommended','Similar']);
 });
 
-test('no series, no series TMDB ID or no access to the series: no rows, no marker, no request, no error',async t=>{
- const denied=()=>Promise.reject(Object.assign(new Error('Forbidden'),{status:403}));
+/** As Jellyfin's client refuses (jellyfin-apiclient 1.11.0, fetchWithFailover): with the answer itself, which has the status. */
+const denied=()=>Promise.reject(Object.assign(new Error('Forbidden'),{status:403}));
+
+test('no series, no series TMDB ID or no access to the series: no rows, no marker, no request, no error, and nothing is asked again',async t=>{
  const cases={
   'no SeriesId (an episode\'s ParentId is its season)':library({'movie-1':{...EPISODE,SeriesId:undefined},'season-1':SEASON,'series-1':SERIES}),
   'series without TMDB ID':library({'movie-1':EPISODE,'series-1':{...SERIES,ProviderIds:{Tvdb:'1'}}}),
@@ -736,14 +806,25 @@ test('no series, no series TMDB ID or no access to the series: no rows, no marke
  for(const [name,item] of Object.entries(cases)){
   const h=setup(t,{item});await h.start();await h.render();
   assert.deepEqual(h.asked,[],name);assert.equal(h.marker(),null,name);assert.deepEqual(h.after(),[],name);
+  assert.deepEqual(h.delays().filter(ms=>ms>=5000),[],name);
+ }
+});
+
+test('the series of an episode or a season did not come for a moment: it is asked for again, as a film is',async t=>{
+ for(const shown of [EPISODE,SEASON]){
+  let away=true;
+  const h=await unanswered(t,()=>null,{item:id=>{if(id!=='series-1')return shown;if(away)throw Object.assign(new Error('away'),{status:503});return SERIES;},errors:['Error getting TMDB ID']});
+  assert.deepEqual([h.after(),h.asked],[[],[]],shown.Type);
+  away=false;h.timer(5000);await h.flush();
+  assert.deepEqual([h.after(),h.asked],[['Recommended','Similar'],SERIES_ROWS],shown.Type);
  }
 });
 
 test('Request More stays on series pages: an episode does not look up the show for it',async t=>{
- const episode=setup(t,{config:{JellyseerrEnabled:true},item:library({'movie-1':EPISODE,'series-1':SERIES})});
+ const episode=setup(t,{config:{JellyseerrShowRequestMoreOnSeries:true},item:library({'movie-1':EPISODE,'series-1':SERIES})});
  await episode.start();await episode.render();
  assert.equal(episode.counts.tvDetails,0);assert.deepEqual(episode.after(),['Recommended','Similar']);
- const series=setup(t,{config:{JellyseerrEnabled:true},item:()=>SERIES});await series.start();
+ const series=setup(t,{config:{JellyseerrShowRequestMoreOnSeries:true},item:()=>SERIES});await series.start();
  assert.equal(series.counts.tvDetails,1,'the series page still checks for unrequested seasons');
 });
 
@@ -761,7 +842,7 @@ test('episode to episode to series: the rows are replaced in place, never double
 
 test('a user switch while the series loads shows no rows; the next user\'s lookup decides for them',async t=>{
  const series=deferred();let access=true;
- const h=setup(t,{item:id=>id==='series-1'?(access?series.promise:Promise.reject(new Error('Forbidden'))):EPISODE});
+ const h=setup(t,{item:id=>id==='series-1'?(access?series.promise:denied()):EPISODE});
  h.frame();await h.flush();h.bumpEpoch();access=false;series.resolve(SERIES);await h.respond();await h.render();
  assert.deepEqual(h.after(),[],'not for the user who signed in meanwhile');assert.equal(h.counts.cards,0);
  // The new user cannot see the series: still nothing, and Seerr is not asked for them.

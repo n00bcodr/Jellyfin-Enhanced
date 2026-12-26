@@ -67,7 +67,7 @@ One map for both sides. The final step checks it in as `docs/feature-map.json`; 
 **Baselines (step 1)**, committed on `restructure/integration` under `artifacts/restructure-plan/baselines/` (review-r2 F10):
 ```bash
 dotnet test tests/backend/JE.Tests.csproj -c Release -p:JellyfinTarget=jf12 --logger "trx;LogFileName=je.trx" --results-directory /tmp/je-trx | grep -E '^(Passed|Failed|Total)' > baselines/dotnet-tests.txt
-trx_results /tmp/je-trx/je.trx | sed -n 's/^FAIL //p' | LC_ALL=C sort -u > baselines/dotnet-failures.txt   # trx_results: function in restructure-gates.sh
+python3 -c "import sys;sys.path.insert(0,'tests/runner');import dotnet_shards as d;[print(n) for o,n in d.trx_results('/tmp/je-trx/je.trx')[2] if o=='FAIL']" | LC_ALL=C sort -u > baselines/dotnet-failures.txt
 npm test 2>&1 | grep -E '^ℹ (tests|pass) ' > baselines/npm-tests.txt   # node's spec reporter prints `ℹ tests N`, not `# tests`
 node tests/frontend/run.mjs --test-reporter=./scripts/restructure-gates-reporter.mjs --test-reporter-destination=/tmp/je-npm.txt
 sed -n 's/^FAIL //p' /tmp/je-npm.txt | LC_ALL=C sort -u > baselines/npm-failures.txt

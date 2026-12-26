@@ -3,7 +3,7 @@ import type { Dependencies } from "./types";
 import { runtime } from './runtime';
 import downloadsCss from './downloads.css';
 export function install(deps: Dependencies) {
-  const {JE, P, host, getApi} = deps;
+  const {JE, P} = deps;
   const life = runtime(deps);
   if(life.installed.has('styles'))return;
   life.installed.add('styles');
@@ -17,13 +17,12 @@ export function install(deps: Dependencies) {
 
   /**
    * Inject CSS styles
+   * @param opened - False while JE starts and nobody has opened the page: the theme is not read then. Reading it makes
+   *   the browser style the whole page there and then.
    */
-  function injectStyles() {
-    if (document.getElementById("je-downloads-styles")) return;
-    JE.core.ui.injectCss("je-downloads-styles", CSS_STYLES);
-
-    // Inject dynamic theme colors
-    injectThemeColors();
+  function injectStyles(opened = true) {
+    if (!document.getElementById("je-downloads-styles")) JE.core.ui.injectCss("je-downloads-styles", CSS_STYLES);
+    if (opened && !document.getElementById("je-downloads-theme-colors")) injectThemeColors();
   }
 
   /**

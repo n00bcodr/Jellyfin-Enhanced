@@ -2,14 +2,18 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Jellyfin.Data;
 using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
+using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
 {
@@ -46,9 +50,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
     public sealed class SpoilerExistingTitlesApplier
     {
         private readonly ILibraryManager _libraryManager;
-        private readonly IUserManager _userManager;
+        private readonly IDbContextFactory<JellyfinDbContext> _databases;
         private readonly UserConfigurationManager _configManager;
         private readonly Logger _logger;
+        private readonly SpoilerUserResolver _spoilerResolver;
+        private readonly SpoilerNextUnwatchedService _progress;
 
         // One real run at a time (the scheduled task, however it was started).
         // Dry runs don't take it: they never write.
@@ -106,14 +112,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
 
         public SpoilerExistingTitlesApplier(
             ILibraryManager libraryManager,
-            IUserManager userManager,
+            IDbContextFactory<JellyfinDbContext> databases,
             UserConfigurationManager configManager,
-            Logger logger)
+            Logger logger,
+            SpoilerUserResolver spoilerResolver,
+            SpoilerNextUnwatchedService progress)
         {
             _libraryManager = libraryManager;
-            _userManager = userManager;
+            _databases = databases;
             _configManager = configManager;
             _logger = logger;
+            _spoilerResolver = spoilerResolver;
+            _progress = progress;
         }
 
         /// <summary>The last real (non-dry) run since server start, or null.</summary>
@@ -223,24 +233,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 }
 
                 var candidates = CollectCandidates(cfg, out var users);
-                foreach (var c in candidates)
+                var visible = new SpoilerAutoEnableArmer.VisibleCandidates(_libraryManager, candidates);
+                // A film counts once, however many versions it has.
+                foreach (var title in candidates.DistinctBy(c => c.TitleId))
                 {
-                    if (c.IsSeries) summary.SeriesInScope++; else summary.MoviesInScope++;
+                    if (title.IsSeries) summary.SeriesInScope++; else summary.MoviesInScope++;
                 }
                 summary.Users = users.Count;
                 progress?.Report(10);
 
-                // Episode totals are user-independent: counted on demand, only
-                // for visible series a user has played an episode of, and
-                // shared across users for the rest of the run.
-                var episodeTotals = new Dictionary<Guid, int>();
+                // How many episodes each series has is the same for every user:
+                // counted once, when a user has played an episode.
+                var episodeTotals = new Lazy<IReadOnlyDictionary<Guid, int>>(() => _progress.Reader.CountEpisodes(playedBy: null));
 
                 var now = DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
                 for (var i = 0; i < users.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
                     var user = users[i];
-                    var userSummary = ApplyForUser(user, candidates, episodeTotals, options, dryRun, now);
+                    var userSummary = ApplyForUser(user, visible.To(user), episodeTotals, options, dryRun, now);
                     summary.PerUser.Add(userSummary);
                     summary.SeriesArmed += userSummary.Series;
                     summary.MoviesArmed += userSummary.Movies;
@@ -297,7 +308,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
         private List<SpoilerAutoEnableArmer.Candidate> CollectCandidates(PluginConfiguration cfg, out List<User> users)
         {
             var allowedLibraries = SpoilerAutoEnableFilter.GetAllowedLibraryIds(cfg);
-            users = SpoilerAutoEnableArmer.GetTargetUsers(_userManager, out var anyRestrictedUser);
+            users = SpoilerAutoEnableArmer.GetTargetUsers(_databases, out var anyRestrictedUser);
             var candidates = new List<SpoilerAutoEnableArmer.Candidate>();
 
             var types = new List<BaseItemKind>(2);
@@ -314,10 +325,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 IsVirtualItem = false,
                 Recursive = true,
                 GroupByPresentationUniqueKey = false,
+                // A film's other versions too: one can be all of the film that a user sees.
+                IncludeOwnedItems = true,
+                // Name, kind and place are all a candidate needs: stored columns, not the text Jellyfin keeps the rest in.
+                DtoOptions = new DtoOptions(false) { EnableImages = false, EnableUserData = false },
+                SkipDeserialization = true,
             });
             foreach (var item in items)
             {
-                var candidate = SpoilerAutoEnableArmer.TryBuildCandidate(_libraryManager, item, cfg, allowedLibraries, needLibraryIds);
+                var candidate = SpoilerAutoEnableArmer.TryBuildCandidate(_libraryManager, item, cfg, allowedLibraries, needLibraryIds, _spoilerResolver);
                 if (candidate != null) candidates.Add(candidate);
             }
             return candidates;
@@ -325,8 +341,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
 
         private UserSummary ApplyForUser(
             User user,
-            List<SpoilerAutoEnableArmer.Candidate> candidates,
-            Dictionary<Guid, int> episodeTotals,
+            IReadOnlyList<SpoilerAutoEnableArmer.Candidate> visible,
+            Lazy<IReadOnlyDictionary<Guid, int>> episodeTotals,
             Options options,
             bool dryRun,
             string now)
@@ -339,7 +355,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 IsDisabled = user.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsDisabled),
             };
 
-            var visible = SpoilerAutoEnableArmer.VisibleTo(_libraryManager, user, candidates);
             result.VisibleTitles = visible.Count;
             if (visible.Count == 0) return result;
 
@@ -376,117 +391,35 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             return result;
         }
 
-        // Watched / started state for the titles this user can see, from a
-        // handful of per-user queries (not one UserData read per title).
+        // Watched / started state for the titles this user can see, from at
+        // most three reads per user (not one per title).
         private Func<SpoilerAutoEnableArmer.Candidate, SpoilerAutoEnableArmer.SkipReason> BuildSkipRule(
             User user,
-            List<SpoilerAutoEnableArmer.Candidate> visible,
-            Dictionary<Guid, int> episodeTotals,
+            IReadOnlyList<SpoilerAutoEnableArmer.Candidate> visible,
+            Lazy<IReadOnlyDictionary<Guid, int>> episodeTotals,
             bool skipStarted)
         {
-            var anySeries = false;
-            var anyMovies = false;
-            foreach (var c in visible)
-            {
-                if (c.IsSeries) anySeries = true; else anyMovies = true;
-            }
-
-            HashSet<Guid>? playedMovies = null, resumableMovies = null;
-            if (anyMovies)
-            {
-                playedMovies = QueryIds(user, BaseItemKind.Movie, isPlayed: true, isResumable: null);
-                if (skipStarted) resumableMovies = QueryIds(user, BaseItemKind.Movie, isPlayed: null, isResumable: true);
-            }
-
-            Dictionary<Guid, int>? playedEpisodes = null, resumableEpisodes = null;
-            if (anySeries)
-            {
-                playedEpisodes = CountEpisodesBySeries(user, isPlayed: true, isResumable: null);
-                if (skipStarted) resumableEpisodes = CountEpisodesBySeries(user, isPlayed: null, isResumable: true);
-
-                // "Fully watched" needs the series' episode total, but only
-                // for series this user has played something of. Resolve them
-                // here, outside the per-user file lock the rule runs under.
-                foreach (var c in visible)
-                {
-                    if (c.IsSeries && playedEpisodes.ContainsKey(c.Id) && !episodeTotals.ContainsKey(c.Id))
-                    {
-                        episodeTotals[c.Id] = CountEpisodes(c.Id);
-                    }
-                }
-            }
+            var playedMovies = visible.Any(c => !c.IsSeries) ? _progress.Reader.ReadPlayedFilms(user) : new HashSet<Guid>();
+            var playedEpisodes = visible.Any(c => c.IsSeries) ? _progress.Reader.CountEpisodes(user) : new Dictionary<Guid, int>();
+            var inProgress = skipStarted ? _progress.Reader.ReadInProgress(user) : new HashSet<Guid>();
+            // Read here, outside the per-user file lock the rule runs under.
+            var totals = playedEpisodes.Count > 0 ? episodeTotals.Value : playedEpisodes;
 
             return c =>
             {
                 if (c.IsSeries)
                 {
-                    var played = playedEpisodes != null && playedEpisodes.TryGetValue(c.Id, out var p) ? p : 0;
-                    var total = played > 0 && episodeTotals.TryGetValue(c.Id, out var t) ? t : 0;
-                    if (total > 0 && played >= total) return SpoilerAutoEnableArmer.SkipReason.Watched;
-                    if (skipStarted && (played > 0 || (resumableEpisodes != null && resumableEpisodes.ContainsKey(c.Id))))
-                    {
-                        return SpoilerAutoEnableArmer.SkipReason.Started;
-                    }
-                    return SpoilerAutoEnableArmer.SkipReason.None;
+                    var played = playedEpisodes.GetValueOrDefault(c.Id);
+                    if (played > 0 && totals.TryGetValue(c.Id, out var total) && played >= total) return SpoilerAutoEnableArmer.SkipReason.Watched;
+                    return skipStarted && (played > 0 || inProgress.Contains(c.Id)) ? SpoilerAutoEnableArmer.SkipReason.Started : SpoilerAutoEnableArmer.SkipReason.None;
                 }
 
-                if (playedMovies != null && playedMovies.Contains(c.Id)) return SpoilerAutoEnableArmer.SkipReason.Watched;
-                if (skipStarted && resumableMovies != null && resumableMovies.Contains(c.Id)) return SpoilerAutoEnableArmer.SkipReason.Started;
+                // Watching any version is watching the film.
+                bool In(IReadOnlySet<Guid> movies) => movies.Contains(c.Id) || (c.Versions.Count > 0 && c.Versions.Any(movies.Contains));
+                if (In(playedMovies)) return SpoilerAutoEnableArmer.SkipReason.Watched;
+                if (skipStarted && In(inProgress)) return SpoilerAutoEnableArmer.SkipReason.Started;
                 return SpoilerAutoEnableArmer.SkipReason.None;
             };
-        }
-
-        private HashSet<Guid> QueryIds(User user, BaseItemKind kind, bool? isPlayed, bool? isResumable)
-        {
-            // Ids only; no need to materialise the items.
-            return new HashSet<Guid>(_libraryManager.GetItemIds(new InternalItemsQuery(user)
-            {
-                IncludeItemTypes = new[] { kind },
-                IsVirtualItem = false,
-                IsPlayed = isPlayed,
-                IsResumable = isResumable,
-                Recursive = true,
-                GroupByPresentationUniqueKey = false,
-            }));
-        }
-
-        // Non-virtual (i.e. actually present) episodes of one series, as a
-        // COUNT query rather than loading the items.
-        private int CountEpisodes(Guid seriesId)
-        {
-            return _libraryManager.GetItemsResult(new InternalItemsQuery
-            {
-                AncestorIds = new[] { seriesId },
-                IncludeItemTypes = new[] { BaseItemKind.Episode },
-                IsVirtualItem = false,
-                Recursive = true,
-                GroupByPresentationUniqueKey = false,
-                Limit = 0,
-                EnableTotalRecordCount = true,
-            }).TotalRecordCount;
-        }
-
-        // The user's played / in-progress non-virtual episodes, counted per
-        // series id.
-        private Dictionary<Guid, int> CountEpisodesBySeries(User user, bool? isPlayed, bool? isResumable)
-        {
-            var query = new InternalItemsQuery(user)
-            {
-                IncludeItemTypes = new[] { BaseItemKind.Episode },
-                IsVirtualItem = false,
-                IsPlayed = isPlayed,
-                IsResumable = isResumable,
-                Recursive = true,
-                GroupByPresentationUniqueKey = false,
-            };
-
-            var counts = new Dictionary<Guid, int>();
-            foreach (var item in _libraryManager.GetItemList(query))
-            {
-                if (item is not Episode episode || episode.SeriesId == Guid.Empty) continue;
-                counts[episode.SeriesId] = counts.TryGetValue(episode.SeriesId, out var n) ? n + 1 : 1;
-            }
-            return counts;
         }
     }
 }

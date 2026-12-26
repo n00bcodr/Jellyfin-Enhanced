@@ -594,13 +594,16 @@ public class ApiMediaTagsPortableTests
         int? Canonical(IReadOnlyList<string> descriptions)
             => MediaTagsPortable.TryNormalizeOfferedPresets(List(descriptions), out var text, out _) ? Bytes(text) : null;
 
-        // The fewest presets whose canonical text reaches the cap with escaped descriptions, still sent under it.
-        var count = Enumerable.Range(1, MediaTagsPortable.MaxOfferedPresets).First(n =>
-            Bytes(List(Enumerable.Repeat(new string('<', MediaTagsPortable.MaxDescriptionLength), n).ToList())) <= cap
-            && Canonical(Enumerable.Repeat(string.Empty, n).ToList()) + (n * MediaTagsPortable.MaxDescriptionLength * 6) >= cap);
+        // The fewest presets whose canonical text reaches the cap with escaped descriptions, still sent under it. Computed:
+        // after the first, each preset adds the same text and a comma, and its id may be longer than "p0".
+        var one = Canonical([string.Empty])!.Value;
+        int Size(int n) => one + ((n - 1) * (one - 1)) + Enumerable.Range(0, n).Sum(i => $"{i}".Length - 1);
+        var count = Enumerable.Range(1, MediaTagsPortable.MaxOfferedPresets).First(n => Size(n) + (n * MediaTagsPortable.MaxDescriptionLength * 6) >= cap);
+        Assert.True(Bytes(List(Enumerable.Repeat(new string('<', MediaTagsPortable.MaxDescriptionLength), count).ToList())) <= cap);
         var plain = Enumerable.Repeat(string.Empty, count).ToList();
         // Fill descriptions with "<" (six stored bytes each), then letters (one byte), to exactly the cap.
         var missing = cap - Canonical(plain)!.Value;
+        Assert.Equal(cap - Size(count), missing);
         Assert.True(missing >= 0, $"{count} presets are over the cap without descriptions");
         var descriptions = new List<string>();
         foreach (var _ in plain)

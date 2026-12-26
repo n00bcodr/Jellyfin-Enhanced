@@ -1,5 +1,5 @@
 import type { MediaTagsContext } from '../../host';
-import { finite, isRecord, own, record, type JsonRecord } from '../../pipeline/dto';
+import { finite, isRecord, own, record, tmdbIdOf, type JsonRecord } from '../../pipeline/dto';
 import type { TagCtx, TagSpec } from '../../pipeline/contract';
 import type { ScopeId } from '../../pipeline/scopes';
 
@@ -183,6 +183,8 @@ export function createRatingTags(ctx: MediaTagsContext) {
             return { tmdb: String(entry), critic: null };
         }
         if (isRecord(entry)) {
+            // Kept while the user-review chip was off, or by an older version: its series was not looked up.
+            if (showsUserReviews() && entry.reviewed !== true && (entry.sgType === 'Season' || entry.sgType === 'Episode')) return null;
             return {
                 ...entry,
                 tmdb: entry.tmdb ?? null,
@@ -219,6 +221,43 @@ export function createRatingTags(ctx: MediaTagsContext) {
         for (const fact of facts) container.appendChild(JE.ratingSources.chip(fact));
 
         ctx.commitOverlay(el, container);
+    }
+
+    const showsUserReviews = (): boolean => !!JE.pluginConfig?.ShowUserReviews && !!JE.pluginConfig?.ShowUserRatingOnPosters;
+
+    /**
+     * The item a cached entry was made from, as far as the user-review chip identifies it. A season or episode
+     * whose series' TMDB id is not known gets no chip: its own id names something else on TMDB.
+     */
+    function reviewedItem(cached: JsonRecord): JsonRecord {
+        const episode = cached.sgType === 'Episode';
+        return {
+            Type: cached.sgType,
+            ProviderIds: cached.tmdbId ? { Tmdb: cached.tmdbId } : {},
+            SeriesProviderIds: cached.seriesTmdbId ? { Tmdb: cached.seriesTmdbId } : {},
+            IndexNumber: episode ? cached.episodeNumber : cached.seasonNumber,
+            ParentIndexNumber: episode ? cached.parentSeasonNumber : null
+        };
+    }
+
+    /** Tag host → whether Spoiler Guard withheld the rating when its card was drawn from a server entry. */
+    const drawnWithheld: WeakMap<HTMLElement, boolean> = new WeakMap();
+    /** Whether Spoiler Guard withholds the rating of an entry's card (entries of episodes lack Played: theirs are stripped by the server). */
+    const withheld = (entry: JsonRecord, itemId: string): boolean => (entry.Type === 'Series' || entry.Type === 'Season')
+        && shouldSuppressRatingTag({ Type: entry.Type, Id: itemId, SeriesId: entry.SeriesId });
+
+    /** Put the average of an entry's reviews on its card, now or when it is known. */
+    function addReviewChip(el: HTMLElement, entry: JsonRecord): void {
+        if (typeof JE.appendUserRatingToContainer !== 'function' || !(entry.TmdbId || entry.SeriesTmdbId)) return;
+        // A synthetic item, so resolveTmdbKey can derive the key for Movie/Series (TmdbId) and Season/Episode
+        // (SeriesTmdbId + numbers): an episode's SeasonNumber is its ParentIndexNumber, its EpisodeNumber its IndexNumber.
+        JE.appendUserRatingToContainer(el, {
+            Type: entry.Type,
+            ProviderIds: entry.TmdbId ? { Tmdb: entry.TmdbId } : {},
+            SeriesProviderIds: entry.SeriesTmdbId ? { Tmdb: entry.SeriesTmdbId } : {},
+            IndexNumber: entry.Type === 'Episode' ? entry.EpisodeNumber : entry.SeasonNumber,
+            ParentIndexNumber: entry.SeasonNumber,
+        }, null);
     }
 
     /** Factory spec — everything rating-specific lives here. */
@@ -276,9 +315,9 @@ export function createRatingTags(ctx: MediaTagsContext) {
                 .rating-tomato-icon.rotten { background-image: url(assets/img/rotten.svg); }
                 .rating-text { line-height: 1; }
                 .je-rating-source-logo { display: inline-flex; width: calc(14px * var(--je-tag-scale, 1)); height: calc(14px * var(--je-tag-scale, 1)); flex-shrink: 0; }
-                .je-rating-source-logo :is(svg, img) { width: 100%; height: 100%; display: block; object-fit: contain; }
+                .je-rating-source-logo svg, .je-rating-source-logo img { width: 100%; height: 100%; display: block; object-fit: contain; }
                 .rating-tag--source { color: #fff; }
-                .rating-tag[data-je-rating-compact] > :first-child { display: none; }
+                .rating-tag[data-je-rating-compact] > :first-child:where(span) { display: none; }
                 .rating-tag[data-je-rating-compact]::before { content: ''; width: calc(2px * var(--je-tag-scale, 1)); height: calc(2px * var(--je-tag-scale, 1)); border-radius: 50%; background: var(--je-rating-source-color); }
 
 
@@ -306,7 +345,8 @@ export function createRatingTags(ctx: MediaTagsContext) {
         },
         pipeline: {
             needsFirstEpisode: false,
-            needsParentSeries: false,
+            // Its rating where the item has none, and its TMDB id for the user-review chip.
+            needsParentSeries: item => (!item.CommunityRating && !item.CriticRating) || showsUserReviews(),
             render(ctx: TagCtx, el, item, extras) {
                 if (ctx.shouldIgnore(el)) return;
                 if (ctx.isTagged(el)) return;
@@ -359,16 +399,14 @@ export function createRatingTags(ctx: MediaTagsContext) {
                 const rating = { tmdb, critic, ratings: item.Ratings ?? extras.ratingParentSeries?.Ratings };
                 // Store tmdbId in cache entry so renderFromCache can call appendUserRatingToContainer
                 const providers = record(item.ProviderIds);
-                const seriesProviders = record(extras?.parentSeries?.ProviderIds);
                 const tmdbId = providers.Tmdb || providers.tmdb || null;
-                const seriesTmdbId = seriesProviders.Tmdb || seriesProviders.tmdb || null;
-                const tmdbMediaType = item.Type === 'Series' ? 'tv' : 'movie';
+                const seriesTmdbId = tmdbIdOf(extras?.parentSeries);
                 // Named-source scores still on their way are asked for again in a minute; otherwise this answer
                 // lasts until the server's refresh time (never longer than the Local Storage lifetime).
                 const serverRefreshAt = finite(item.RatingsRefreshAt);
                 const refreshAt = item.RatingsPending === true ? Date.now() + PENDING_RETRY_MS
                     : serverRefreshAt !== null ? Math.max(serverRefreshAt, Date.now() + PENDING_RETRY_MS) : null;
-                setCachedEntry(ctx, itemId, { ...rating, ...(refreshAt !== null ? { refreshAt } : {}), tmdbId, seriesTmdbId, tmdbMediaType,
+                setCachedEntry(ctx, itemId, { ...rating, ...(refreshAt !== null ? { refreshAt } : {}), tmdbId, seriesTmdbId, reviewed: showsUserReviews(),
                     seasonNumber: item.IndexNumber ?? null,
                     episodeNumber: item.Type === 'Episode' ? item.IndexNumber : null,
                     parentSeasonNumber: item.Type === 'Episode' ? item.ParentIndexNumber : null,
@@ -404,37 +442,13 @@ export function createRatingTags(ctx: MediaTagsContext) {
                     ctx.markTagged(el);
                     // Still loading Spoiler Guard state: add nothing, the post-load rescan decides.
                     if (isSuppressionPending()) return true;
-                    if (typeof JE.appendUserRatingToContainer === 'function' && (cached.tmdbId || cached.seriesTmdbId)) {
-                        JE.appendUserRatingToContainer(el, {
-                            Type: cached.sgType,
-                            ProviderIds: cached.tmdbId ? { Tmdb: cached.tmdbId } : {},
-                            SeriesProviderIds: cached.seriesTmdbId ? { Tmdb: cached.seriesTmdbId } : {}
-                        });
-                    }
+                    JE.appendUserRatingToContainer?.(el, reviewedItem(cached));
                     return true;
                 }
                 if (cached.tmdb || cached.critic !== null || cached.ratings) {
                     applyRatingTag(ctx, el, cached);
                 }
-                if (typeof JE.appendUserRatingToContainer === 'function' && (cached.tmdbId || cached.seriesTmdbId)) {
-                    const syntheticItem: Record<string, unknown> = {
-                        Type: cached.tmdbMediaType === 'tv' ? 'Series' : 'Movie',
-                        ProviderIds: cached.tmdbId ? { Tmdb: cached.tmdbId } : {},
-                        SeriesProviderIds: cached.seriesTmdbId ? { Tmdb: cached.seriesTmdbId } : {},
-                        IndexNumber: cached.seasonNumber,
-                        ParentIndexNumber: cached.parentSeasonNumber,
-                    };
-                    // Refine Type for Season/Episode based on available data
-                    if (cached.seriesTmdbId && cached.episodeNumber != null) {
-                        syntheticItem.Type = 'Episode';
-                        syntheticItem.IndexNumber = cached.episodeNumber;
-                        syntheticItem.ParentIndexNumber = cached.parentSeasonNumber;
-                    } else if (cached.seriesTmdbId && cached.seasonNumber != null) {
-                        syntheticItem.Type = 'Season';
-                        syntheticItem.IndexNumber = cached.seasonNumber;
-                    }
-                    JE.appendUserRatingToContainer(el, syntheticItem);
-                }
+                JE.appendUserRatingToContainer?.(el, reviewedItem(cached));
                 return true; // An authoritative empty rating is a valid fallback hit.
             },
             renderFromServerCache(ctx: TagCtx, el, entry, itemId) {
@@ -449,12 +463,8 @@ export function createRatingTags(ctx: MediaTagsContext) {
                 // (A cache entry carries no Id of its own; the pipeline passes it.)
                 // Suppression hides the community/critic rating only: the
                 // user-review chip still goes on, as in the batch render path.
-                const suppressed = (entry.Type === 'Series' || entry.Type === 'Season')
-                    && shouldSuppressRatingTag({
-                        Type: entry.Type,
-                        Id: itemId,
-                        SeriesId: entry.SeriesId
-                    });
+                const suppressed = withheld(entry, itemId);
+                drawnWithheld.set(el, suppressed);
                 if (suppressed) {
                     ctx.markTagged(el);
                     // Still loading Spoiler Guard state: add nothing, not even
@@ -472,22 +482,15 @@ export function createRatingTags(ctx: MediaTagsContext) {
                         applyRatingTag(ctx, el, { tmdb, critic, ratings: entry.Ratings });
                     }
                 }
-                if (typeof JE.appendUserRatingToContainer === 'function') {
-                    // Build a synthetic item so resolveTmdbKey can derive the correct key
-                    // for Movie/Series (TmdbId) and Season/Episode (SeriesTmdbId + numbers)
-                    const syntheticItem = {
-                        Type: entry.Type,
-                        ProviderIds: entry.TmdbId ? { Tmdb: entry.TmdbId } : {},
-                        SeriesProviderIds: entry.SeriesTmdbId ? { Tmdb: entry.SeriesTmdbId } : {},
-                        IndexNumber: entry.SeasonNumber,
-                        ParentIndexNumber: entry.SeasonNumber,
-                        // For Episode, SeasonNumber is ParentIndexNumber and EpisodeNumber is IndexNumber
-                        ...(entry.Type === 'Episode' ? { ParentIndexNumber: entry.SeasonNumber, IndexNumber: entry.EpisodeNumber } : {})
-                    };
-                    if (entry.TmdbId || entry.SeriesTmdbId) {
-                        JE.appendUserRatingToContainer(el, syntheticItem, null);
-                    }
-                }
+                addReviewChip(el, entry);
+            },
+            returned(ctx: TagCtx, el, entry, itemId) {
+                if (isExcludedByScope(el, entry.Type)) return;
+                // Spoiler Guard withholds the rating now, or no longer: it can learn that after the card was drawn.
+                if (withheld(entry, itemId) !== drawnWithheld.get(el)) {
+                    ctx.removeExistingOverlay(el);
+                    this.renderFromServerCache?.(ctx, el, entry, itemId);
+                } else if (!(withheld(entry, itemId) && isSuppressionPending())) addReviewChip(el, entry);
             },
         },
     };
@@ -497,6 +500,8 @@ export function createRatingTags(ctx: MediaTagsContext) {
 
         const ctx = JE.core.tagRenderer.register('rating', spec);
         ctx.injectCss();
+        // The chips this renderer appends for user reviews: it checks its own conditions and starts once.
+        JE.initializeUserReviewTags?.();
 
         console.log(`${logPrefix} Initialized successfully.`);
     };

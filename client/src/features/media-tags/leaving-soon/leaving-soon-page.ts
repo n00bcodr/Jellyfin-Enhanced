@@ -1,7 +1,24 @@
 import { apiClient, type TagRuntimeBridge } from '../host';
 import { isRecord } from '../pipeline/dto';
+import { drawnCards, growList } from '../../shared/grow-list';
+import { headStart } from '../../shared/head-start';
+import { isAway, notUpdatedLine, outlasts } from '../../shared/last-shown';
+import { pageHeader, refreshButton } from '../../shared/page-chrome';
 import CSS from './leaving-soon-page.css';
 import { loadOverview, paintOverview, type OverviewPainter, type ReclaimerrOverview } from './leaving-soon-overview';
+import { drawRows } from '../../shared/keyed-rows';
+import { pressedChanges, type PressedChange } from '../../shared/pressed-changes';
+import { secondPresses } from '../second-press';
+import { cardFor, keepingFocus, wayBack, type DrawnCard } from './leaving-soon-cards';
+import { createKeptList, lockButton } from './leaving-soon-kept';
+import { isIdle } from '../../shared/idle-control';
+import { withDecided, withMoved, type Decided, type Moved } from './leaving-soon-changes';
+import { unreadPage } from './leaving-soon-unread';
+import { listOf, requesterNote, type LeavingItem, type LeavingList, type LeavingRequest } from './leaving-soon-list';
+import { paintPopups } from './leaving-soon-popups';
+import { answerFirst } from '../../../core/answer-first';
+import { shortDate } from '../../shared/date-locale';
+import { tmdbImage } from '../../../core/tmdb-image';
 
 // The Leaving soon page (upstream da0ea773, extras/leavingsoon-page.js): everything the removal tool (Maintainerr or
 // Reclaimerr, whichever is on) will remove, with the days left, for every user (only items they can see: the server's
@@ -10,84 +27,20 @@ import { loadOverview, paintOverview, type OverviewPainter, type ReclaimerrOverv
 // Reclaimerr that can schedule: after its grace period, now, or on a chosen day; upstream 1de354c0) or deny; anyone else
 // sees their own requests and their state. Cards use the Requests page's layout (upstream 40738412: poster
 // left, details right, the leave date and what leaving frees; a request says what it would delete and how an approved
-// one ended). JE.leavingSoonPage = { injectStyles, renderForCustomTab,
-// stopPolling, chip, daysLeft } so any host container (the native Home tab, a Custom Tabs panel, the Plugin Pages
-// page) mounts the same rendering; leaving-soon-custom-tab.ts finds the containers.
+// one ended). JE.leavingSoonPage = { injectStyles, prepare, renderForCustomTab, stopPolling, chip, daysLeft } so any host
+// container (the native Home tab, a Custom Tabs panel, the Plugin Pages page) mounts the same rendering; leaving-soon-custom-tab.ts finds them.
 //
-// The output js/tags/tag-item-menu.js carries this module after the item menu (the bundle's load order is pinned, so
-// it has no script of its own; upstream loads it after tags/maintainerr-item-menu.js too).
-
-/** One item of leaving-soon/list. */
-export interface LeavingItem {
-    id: string;
-    name: string;
-    detail?: string | null;
-    type: string;
-    year?: number | null;
-    deleteAt?: number | null;
-    versionOnly?: boolean;
-    /** Bytes leaving frees (the movie's file, the series' or season's episode files, or the one version leaving); absent when unknown. */
-    size?: number | null;
-    /** A season or episode listed beside its series or season: already in that one's size, so a total leaves it out. */
-    within?: boolean;
-}
-
-/** One deletion request of leaving-soon/list. */
-export interface LeavingRequest {
-    id: number;
-    title: string;
-    year?: number | null;
-    mediaType: string;
-    status: string;
-    createdAt?: string | null;
-    requestedBy?: string | null;
-    note?: string | null;
-    jellyfinUser?: string | null;
-    jellyfinUserId?: string | null;
-    itemId?: string | null;
-    posterPath?: string | null;
-    /** What it would delete: movie, series, season, episode or movie_version. */
-    scope?: string | null;
-    seasonNumber?: number | null;
-    episodeNumber?: number | null;
-    versionResolution?: string | null;
-    versionSize?: number | null;
-    adminNotes?: string | null;
-    /** Why an approved deletion failed. */
-    executionError?: string | null;
-    /** Approved, and held back because it is being watched. */
-    deferred?: boolean;
-    /** When an approved request is deleted (Reclaimerr's UTC time, sometimes without the zone). */
-    scheduledAt?: string | null;
-    /** The state of that schedule; failed and blocked show as a failed deletion. */
-    scheduleState?: string | null;
-}
-
-/** The answer of leaving-soon/list. */
-export interface LeavingList {
-    provider: string;
-    admin: boolean;
-    canRequest?: boolean;
-    actions: boolean;
-    items: LeavingItem[];
-    requests: LeavingRequest[];
-    mine: LeavingRequest[];
-    /** The requests could not be read in time: say so instead of showing none. */
-    requestsUnavailable: boolean;
-    /** Why they could not be read, in Reclaimerr's words (administrators only; upstream da3d9ee9); null otherwise. */
-    requestsError: string | null;
-    /** The delay Reclaimerr gives an approval that names no day, in days; null when unknown. */
-    graceDays: number | null;
-    /** Which Reclaimerr the requests came from (administrators only); every review sends it back. */
-    source: string | null;
-}
+// Shipped as js/extras/leavingsoon-page.js in the group leavingsoon-page, which runs after the tags group: Keep and
+// Change date are the item menu's actions (js/tags/tag-item-menu.js).
 
 export interface LeavingChip { text: string; level: string }
 
 export interface LeavingSoonPage {
     injectStyles(): void;
-    /** Mount into any host element (a Custom Tabs panel, the native Home tab, the Plugin Pages page). */
-    renderForCustomTab(host: HTMLElement): void;
+    /** The user is about to open the page: starts reading the list. */
+    prepare(): void;
+    /** Mount into any host element (a Custom Tabs panel, the native Home tab, the Plugin Pages page). `again`: the host still holds what an earlier visit drew. */
+    renderForCustomTab(host: HTMLElement, again?: boolean): void;
     stopPolling(): void;
     chip(deleteAt: number | null | undefined): LeavingChip;
     daysLeft(deleteAt: number | null | undefined): number | null;
@@ -98,71 +51,40 @@ const POLL_MS = 5 * 60 * 1000;
 const DAY_MS = 86400000;
 
 type Filter = 'all' | 'movies' | 'shows';
+/** Why the list is asked for: the page was opened or Refresh pressed, something was done to a title or a request, or nobody asked. */
+type Why = 'press' | 'action' | 'poll';
 
-/** The list as the page reads it: unknown fields dropped, a wrong shape is an empty answer of that part. */
-function listOf(value: unknown): LeavingList {
-    const data = isRecord(value) ? value : {};
-    const items = Array.isArray(data.items) ? data.items.filter(isRecord) as unknown as LeavingItem[] : [];
-    const rows = (v: unknown): LeavingRequest[] => Array.isArray(v) ? v.filter(isRecord) as unknown as LeavingRequest[] : [];
-    return {
-        provider: data.provider === 'reclaimerr' ? 'reclaimerr' : 'maintainerr',
-        admin: data.admin === true,
-        canRequest: data.canRequest === true,
-        actions: data.actions === true,
-        items,
-        requests: rows(data.requests),
-        mine: rows(data.mine),
-        requestsUnavailable: data.requestsUnavailable === true,
-        requestsError: typeof data.requestsError === 'string' && data.requestsError ? data.requestsError : null,
-        graceDays: typeof data.graceDays === 'number' && Number.isInteger(data.graceDays) ? data.graceDays : null,
-        source: typeof data.source === 'string' && data.source ? data.source : null,
-    };
+interface Section { readonly all: HTMLElement; readonly title: HTMLElement; readonly grid: HTMLElement }
+
+/** The page on screen. It is built once; its parts are filled anew when what they show has changed. */
+interface View {
+    readonly host: HTMLElement;
+    readonly top: HTMLElement;
+    /** Says over the list that it could not be read again. */
+    readonly failed: ReturnType<typeof notUpdatedLine>;
+    readonly count: Element | null;
+    readonly pills: HTMLElement;
+    readonly leaving: HTMLElement;
+    /** The cards in `leaving`, null when it says that nothing is. */
+    grid: HTMLElement | null;
+    readonly notice: HTMLElement;
+    readonly requests: HTMLElement;
+    /** What stands in `requests`, null while there are none. */
+    asking: Section | null;
+    readonly overview: HTMLElement;
+    readonly cards: { readonly leaving: Map<string, DrawnCard>; readonly requests: Map<string, DrawnCard> };
+    /** What each part shows. */
+    readonly says: { leaving: string; requests: string; overview: string };
+    /** The list what is leaving is drawn from, and the one the requests are. */
+    list: LeavingList;
+    asked: LeavingList;
 }
-
-/** A day as the Requests page writes older dates: "23 Nov 2026". */
-const shortDate = (date: Date): string => date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
 /** Reclaimerr writes its times in UTC, sometimes without the zone: read those as UTC. */
 const utcDate = (value: string): Date => new Date(/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
 const pad2 = (n: number): string => String(n).padStart(2, '0');
 /** A Date as the local "YYYY-MM-DDTHH:mm" a datetime-local input takes. */
 const localInput = (d: Date): string => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-
-/** A CSS colour's channels (r, g, b and alpha when given), or null. */
-const parseColour = (value: string | null | undefined): number[] | null => {
-    const m = String(value || '').match(/[\d.]+/g);
-    return m && m.length >= 3 ? m.map(Number) : null;
-};
-const brightness = (c: readonly number[]): number => 0.299 * (c[0] ?? 0) + 0.587 * (c[1] ?? 0) + 0.114 * (c[2] ?? 0);
-
-/** The first fully opaque background the control sits on (its ancestors, then the page's own backdrop), or null. */
-function opaqueSurface(el: HTMLElement): number[] | null {
-    const candidates: Element[] = [];
-    for (let n = el.parentElement; n; n = n.parentElement) candidates.push(n);
-    for (const sel of ['.backgroundContainer', '.skinBody']) { const n = document.querySelector(sel); if (n) candidates.push(n); }
-    for (const n of candidates) {
-        const c = parseColour(getComputedStyle(n).backgroundColor);
-        if (c && (c.length === 3 || (c[3] ?? 0) >= 0.95)) return c;
-    }
-    return null;
-}
-
-/**
- * A native menu draws its own popup, which ignores a translucent background: the theme's light text on a default light popup
- * made the options vanish. Take what the theme gives the page (its text colour, and the opaque surface the control sits on) so
- * the popup matches it on any theme; only when those are missing or too close to read does a plain dark or light pair stand
- * in. The date picker's native popup is given the same light or dark scheme (upstream 1de354c0).
- */
-function paintPopups(select: HTMLSelectElement, dateInput: HTMLInputElement | null): void {
-    const text = parseColour(getComputedStyle(select).color);
-    const light = !!text && brightness(text) > 140;
-    const surface = opaqueSurface(select);
-    const readable = !!text && !!surface && Math.abs(brightness(text) - brightness(surface)) > 90;
-    const bg = readable && surface ? `rgb(${surface[0]}, ${surface[1]}, ${surface[2]})` : (light ? '#2b2b2b' : '#ffffff');
-    const fg = readable && text ? `rgb(${text[0]}, ${text[1]}, ${text[2]})` : (light ? '#f2f2f2' : '#1a1a1a');
-    for (const el of [select, dateInput]) if (el) el.style.colorScheme = light ? 'dark' : 'light';
-    for (const option of select.options) { option.style.backgroundColor = bg; option.style.color = fg; }
-}
 
 /** Bytes as the cards show them: "4.1 GB", else "350 MB"; empty when unknown. */
 function formatSize(bytes: number | null | undefined): string {
@@ -179,18 +101,7 @@ function formatSize(bytes: number | null | undefined): string {
 function tmdbPoster(path: string | null | undefined): string | null {
     if (!path) return null;
     if (path.startsWith('https://image.tmdb.org/')) return path;
-    return path.startsWith('/') ? `https://image.tmdb.org/t/p/w185${path}` : null;
-}
-
-/**
- * An administrator's note as the requester reads it: without the "(Approved by NAME in Jellyfin)" the server adds to every review
- * sent from Jellyfin (Reclaimerr records the API token as the reviewer). Upstream 40738412 hid every note that ends " in Jellyfin",
- * which dropped the note too; upstream da3d9ee9 drops only that part, as here.
- */
-function requesterNote(note: string | null | undefined): string {
-    const text = (note ?? '').trim();
-    if (/^(?:Approved|Denied) by .+ in Jellyfin$/.test(text)) return '';
-    return text.replace(/ \((?:Approved|Denied) by [^()]+ in Jellyfin\)$/, '');
+    return tmdbImage('w185', path) || null;
 }
 
 /** Jellyfin's item page for an item (jellyfin-web's router, else the hash). */
@@ -209,23 +120,31 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let mounted: HTMLElement | null = null;
     let filter: Filter = 'all';
-    /** Until when the refresh icon spins (the list is redrawn, so the new button carries the animation). */
-    let spinUntil = 0;
-    let loadTicket = 0;
-    /** Approve forms open on the drawn page: a poll does not redraw over a half-filled note or date (upstream c930a60b). */
-    const openForms = new Set<HTMLElement>();
-    /** The host the list was last drawn into (a failed reload keeps that list). */
-    let drawnHost: HTMLElement | null = null;
+    let loadTicket = 0, overviewTicket = 0, revision = 0;
+    let view: View | null = null;
+    /** When the server said what `view` shows. */
+    let saidAt = 0;
+    /** The list of the last visit, which stands here until the server has said it again. */
+    const last = createKeptList(() => JE.live), { before } = last;
+    /** Reclaimerr's holds and recent removals for administrators, as last read; null for everyone else (upstream c917329b). */
+    let overview: ReclaimerrOverview | null = null;
+    /**
+     * The requests whose Approve form is open, and what brings its words up to date: a list that comes meanwhile leaves the
+     * half-filled note and date alone (upstream c930a60b).
+     */
+    const openForms = new Map<number, () => void>();
+    /** Stops the grid of what is leaving from drawing more cards. */
+    let stopGrowing = (): void => {};
     /** Which Reclaimerr the drawn requests came from (the list's `source`); every review sends it back (upstream da3d9ee9). */
     let requestSource: string | null = null;
-    /** Reclaimerr's holds and recent removals for administrators (the last answer), drawn under the lists; null for everyone else (upstream c917329b). */
-    let overview: ReclaimerrOverview | null = null;
-    /** Where the last draw put those sections (kept, so filling them in after the list looks nothing up). */
-    let overviewSlot: HTMLElement | null = null;
+    const moved = pressedChanges<Moved>(), decided = pressedChanges<Decided>(), presses = secondPresses();
+    /** How many of the page's own changes are on their way: the list is read again when they are through. */
+    let sending = 0;
 
     const t = (key: string, params?: Readonly<Record<string, unknown>>): string => {
         try { return JE.t(key, params); } catch { return key; }
     };
+    const unread = unreadPage(t, host => { renderForCustomTab(host); });
     const esc = (value: unknown): string => JE.escapeHtml(String(value ?? ''));
 
     /** Local calendar days from now to a delete time (a DST day is not 24 hours); null when undated. */
@@ -264,11 +183,19 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
         try { document.documentElement.style.setProperty('--je-ls-accent', JE.themer?.getThemeVariables?.()?.primaryAccent || '#00a4dc'); } catch { /* default accent */ }
     }
 
-    /** The server's list for the signed-in user. */
-    async function load(): Promise<LeavingList> {
-        const client = apiClient();
-        return listOf(await client.ajax({ type: 'GET', url: client.getUrl('JellyfinEnhanced/leaving-soon/list'), dataType: 'json' }));
+    /** The server's list for the signed-in user, and what to forget once it is there: the changes the server had when it was asked. */
+    async function load(opening = false) {
+        const client = apiClient(), itemsKnown = moved.asking(), requestsKnown = decided.asking(), keep = last.keeper();
+        // A page that opens does not wait for Reclaimerr: it gets the requests as they were last, or none yet, and asks again.
+        const list = listOf(await client.ajax({ type: 'GET', url: client.getUrl('JellyfinEnhanced/leaving-soon/list', opening ? { last: true } : undefined), dataType: 'json' }));
+        keep(list);
+        return { list, itemsKnown, requestsKnown };
     }
+
+    const ahead = headStart(() => {
+        const lease = JE.session?.createLease?.(), at = revision;
+        return () => at === revision && (!lease || lease.isCurrent());
+    }, () => load(before.leaving || !view?.host.isConnected));
 
     /** The server's reason from a refused request ({error}), or its status. */
     async function reasonOf(err: unknown): Promise<string> {
@@ -280,22 +207,79 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
         return typeof failure.status === 'number' ? String(failure.status) : '';
     }
 
+    /** Something was done to a title or a request: the list says what came of it, when somebody still looks at it. */
+    function readAgain(): void {
+        last.forget();
+        if (pollTimer !== null) void refresh('action');
+    }
+
+    /** Keep and Change date: the list shows it in the press. The item menu's action (`send`) says how it went. */
+    function move(change: Moved, send: () => Promise<unknown> | undefined): void {
+        let made: PressedChange | null = null;
+        answerFirst(JE).press({
+            key: `removal:${change.id}`,
+            show() {
+                made = moved.add(change);
+                drawLeaving();
+                presses.moved();
+                return () => { made?.drop(); drawLeaving(); };
+            },
+            async send() {
+                sending++;
+                try { if (!await send()) throw new Error('refused'); } finally { sending--; }
+            },
+            done() { made?.agreed(); readAgain(); },
+            failed() { readAgain(); return null; },
+        });
+    }
+
     /**
-     * Approve or deny a request; the optional note goes to Reclaimerr (and the requester), `timing` ({when, date, graceDays}) says
-     * when an approval is deleted, and the list's source goes along so the server refuses a card read from another Reclaimerr.
+     * Approve or deny a request: its card says so in the press, and has its buttons (and the filled form) back when it did not
+     * happen. The optional note goes to Reclaimerr (and the requester), `timing` ({when, date, graceDays}) says when an approval
+     * is deleted, and the list's source goes along so the server refuses a card read from another Reclaimerr.
      */
-    async function review(id: number, approve: boolean, button: HTMLButtonElement, note?: string, timing?: Readonly<Record<string, string | number>> | null): Promise<void> {
-        button.disabled = true;
-        try {
-            const client = apiClient();
-            const source = requestSource;
-            await client.ajax({ type: 'POST', url: client.getUrl(`JellyfinEnhanced/reclaimerr/requests/${id}/${approve ? 'approve' : 'deny'}`), data: JSON.stringify({ ...(note ? { note } : {}), ...(timing ?? {}), ...(source ? { source } : {}) }), contentType: 'application/json', dataType: 'json' });
-            JE.toast?.(esc(t(approve ? 'leavingsoon_approved' : 'leavingsoon_denied')));
-            void refresh();
-        } catch (err: unknown) {
-            JE.toast?.(esc(t('maintainerr_failed', { error: await reasonOf(err) })), 6000);
-            button.disabled = false;
-        }
+    function review(request: LeavingRequest, approve: boolean, note?: string, timing?: Readonly<Record<string, string | number>> | null): void {
+        const { id } = request, source = requestSource;
+        let made: PressedChange | null = null;
+        answerFirst(JE).press({
+            key: `removal-request:${id}`,
+            show() {
+                const before = view?.cards.requests.get(String(id)), form = openForms.get(id);
+                openForms.delete(id);
+                const day = typeof timing?.date === 'string' ? { scheduledAt: timing.date } : {};
+                made = decided.add({ row: { ...request, status: approve ? 'approved' : 'denied', ...day }, place: view ? requestRows(view).findIndex(row => row.id === id) : 0 });
+                drawRequests();
+                presses.moved();
+                return () => {
+                    made?.drop();
+                    // The same number at another Reclaimerr is another request.
+                    if (view && before && source === requestSource) {
+                        view.cards.requests.set(String(id), before);
+                        last.waits('requests', ...before.card.querySelectorAll<HTMLButtonElement>('.je-ls-reqactions .je-ls-icon-btn'));
+                        if (form) openForms.set(id, form);
+                    }
+                    drawRequests();
+                };
+            },
+            async send() {
+                const client = apiClient();
+                try {
+                    await client.ajax({ type: 'POST', url: client.getUrl(`JellyfinEnhanced/reclaimerr/requests/${id}/${approve ? 'approve' : 'deny'}`), data: JSON.stringify({ ...(note ? { note } : {}), ...(timing ?? {}), ...(source ? { source } : {}) }), contentType: 'application/json', dataType: 'json' });
+                } catch (err: unknown) {
+                    throw new Error(await reasonOf(err));
+                }
+            },
+            done() {
+                made?.agreed();
+                JE.toast?.(esc(t(approve ? 'leavingsoon_approved' : 'leavingsoon_denied')));
+                readAgain();
+            },
+            failed(error) {
+                // The list may be another Reclaimerr's by now, or it may have happened after all: the list says so.
+                readAgain();
+                return t('maintainerr_failed', { error: error instanceof Error ? error.message : '' });
+            },
+        });
     }
 
     function iconButton(kind: string, icon: string, label: string): HTMLButtonElement {
@@ -323,8 +307,9 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
         const poster = apiClient().getUrl(`Items/${encodeURIComponent(String(item.id))}/Images/Primary`, { maxHeight: 360, quality: 90 });
         const date = typeof item.deleteAt === 'number' && Number.isFinite(item.deleteAt) ? shortDate(new Date(item.deleteAt)) : '';
         const when = [date ? t('leavingsoon_leaves_on', { date }) : '', formatSize(item.size)].filter(Boolean).join(' · ');
-        el.innerHTML = `<div class="je-ls-poster" role="link" tabindex="0"><span class="je-ls-fallback material-icons" aria-hidden="true">${item.type === 'Movie' ? 'movie' : 'tv'}</span>`
-            + `<img alt="" loading="lazy" src="${esc(poster)}"/></div>`
+        // `focusable`: a TV remote stops there. Once per card: the title leads to the same page.
+        el.innerHTML = `<div class="je-ls-poster focusable" role="link" tabindex="0" aria-label="${esc(item.name)}"><span class="je-ls-fallback material-icons" aria-hidden="true">${item.type === 'Movie' ? 'movie' : 'tv'}</span>`
+            + `<img referrerpolicy="no-referrer" alt="" loading="lazy" src="${esc(poster)}"/></div>`
             + `<div class="je-ls-info"><div class="je-ls-head"><div class="je-ls-name" role="link" tabindex="0" title="${esc(item.name)}">${esc(item.name)}</div>`
             + (item.year ? `<span class="je-ls-year">(${esc(item.year)})</span>` : '') + '</div>'
             + (item.detail ? `<div class="je-ls-sub">${esc(item.detail)}</div>` : '')
@@ -341,10 +326,14 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
             const reclaimerr = data.provider === 'reclaimerr';
             const keep = iconButton('keep', 'shield', t('maintainerr_keep'));
             keep.addEventListener('click', () => {
-                void (JE.removalMenu ?? JE.maintainerrMenu)?.act?.('unmark', { itemId: item.id }, 'maintainerr_kept', reclaimerr ? null : { path: 'mark', body: { itemId: item.id }, doneKey: 'maintainerr_marked' });
+                if (isIdle(keep)) return;
+                move({ id: item.id, kept: true }, () => (JE.removalMenu ?? JE.maintainerrMenu)?.act?.('unmark', { itemId: item.id }, 'maintainerr_kept', reclaimerr ? null : { path: 'mark', body: { itemId: item.id }, doneKey: 'maintainerr_marked' }));
             });
             const when = iconButton('date', 'event', t(reclaimerr ? 'reclaimerr_change_date' : 'maintainerr_postpone'));
-            when.addEventListener('click', () => (JE.removalMenu ?? JE.maintainerrMenu)?.postpone?.(item.id, { Marked: true, DeleteAt: item.deleteAt ?? null }, when));
+            // (The list can be read again while the window is open, and the card drawn anew.)
+            when.addEventListener('click', () => { if (!isIdle(when)) (JE.removalMenu ?? JE.maintainerrMenu)?.postpone?.(item.id, { Marked: true, DeleteAt: item.movesFrom ?? item.deleteAt ?? null }, view && wayBack(view.leaving, when, focusTop), 'postpone', undefined, null,
+                (deleteAt, send) => { move({ id: item.id, kept: false, deleteAt }, send); }); });
+            last.waits('leaving', keep, when);
             actions.append(keep, when);
         }
         return el;
@@ -356,11 +345,11 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
         return tmdbPoster(r.posterPath);
     }
 
-    /** What exactly a request would delete when that is less than the whole title: a season, an episode or one movie version. */
+    /** What exactly a request is about when that is less than the whole title: a season, an episode or one file of a film (its only one too, so nothing is said of the others). */
     function scopeLabel(r: Pick<LeavingRequest, 'scope' | 'seasonNumber' | 'episodeNumber' | 'versionResolution' | 'versionSize'>): string {
         if (r.scope === 'season' && r.seasonNumber != null) return t('leavingsoon_scope_season', { season: r.seasonNumber });
         if (r.scope === 'episode' && r.episodeNumber != null && r.seasonNumber != null) return t('leavingsoon_scope_episode', { season: r.seasonNumber, episode: r.episodeNumber });
-        if (r.scope === 'movie_version') return [t('leavingsoon_scope_version'), r.versionResolution, formatSize(r.versionSize)].filter(Boolean).join(' · ');
+        if (r.scope === 'movie_version') return [r.versionResolution, formatSize(r.versionSize)].filter(Boolean).join(' · ');
         return '';
     }
 
@@ -378,7 +367,7 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
      * pending one. Approving deletes from the library (after Reclaimerr's grace period, now, or on a chosen day), so it asks
      * first, names the scope, offers when, and takes an optional note.
      */
-    function requestCard(r: LeavingRequest, admin: boolean, graceDays: number | null = null): HTMLElement {
+    function requestCard(r: LeavingRequest, admin: boolean): HTMLElement {
         const el = document.createElement('div');
         el.className = 'je-ls-card je-ls-reqcard';
         const when = r.createdAt ? relativeDate(r.createdAt) : '';
@@ -391,9 +380,9 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
         // A cancelled (Keep) or finished schedule keeps its old day in Reclaimerr's answer: it no longer says when the title leaves (upstream da3d9ee9).
         const live = r.scheduleState !== 'canceled' && r.scheduleState !== 'completed';
         const leaves = r.scheduledAt && r.status === 'approved' && live ? utcDate(r.scheduledAt) : null;
-        const avatar = r.jellyfinUserId ? `<img alt="" src="${esc(apiClient().getUrl(`Users/${encodeURIComponent(r.jellyfinUserId)}/Images/Primary`, { maxHeight: 48, quality: 90 }))}"/>` : '';
-        el.innerHTML = `<div class="je-ls-poster${r.itemId ? '' : ' plain'}"${linked}><span class="je-ls-fallback material-icons" aria-hidden="true">${r.mediaType === 'movie' ? 'movie' : 'tv'}</span>`
-            + (poster ? `<img alt="" loading="lazy" src="${esc(poster)}"/>` : '') + '</div>'
+        const avatar = r.jellyfinUserId ? `<img alt="" src="${esc(apiClient().getUrl('UserImage', { userId: r.jellyfinUserId }))}"/>` : '';
+        el.innerHTML = `<div class="je-ls-poster${r.itemId ? ' focusable' : ' plain'}"${linked && `${linked} aria-label="${esc(r.title)}"`}><span class="je-ls-fallback material-icons" aria-hidden="true">${r.mediaType === 'movie' ? 'movie' : 'tv'}</span>`
+            + (poster ? `<img referrerpolicy="no-referrer" alt="" loading="lazy" src="${esc(poster)}"/>` : '') + '</div>'
             + `<div class="je-ls-info"><div class="je-ls-head"><div class="je-ls-name${r.itemId ? '' : ' plain'}"${linked} title="${esc(r.title)}">${esc(r.title)}</div>`
             + (r.year ? `<span class="je-ls-year">(${esc(r.year)})</span>` : '') + '</div>'
             + `<div class="je-ls-badges"><span class="je-ls-chip ${esc(state.level)}">${esc(state.text)}</span>${scope ? `<span class="je-ls-scope">${esc(scope)}</span>` : ''}</div>`
@@ -412,19 +401,22 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
         if (actions) {
             const box = actions;
             const showChoice = (): void => {
-                openForms.delete(box);
+                const inside = box.contains(document.activeElement);
+                openForms.delete(r.id);
                 box.textContent = '';
                 const ok = iconButton('approve', 'check', t('leavingsoon_approve'));
                 const no = iconButton('deny', 'close', t('leavingsoon_deny'));
-                ok.addEventListener('click', showConfirm);
-                no.addEventListener('click', () => { void review(r.id, false, no); });
+                ok.addEventListener('click', () => { if (!isIdle(ok)) showConfirm(); });
+                no.addEventListener('click', () => { if (!isIdle(no)) review(r, false); });
                 box.append(ok, no);
+                if (inside) ok.focus({ preventScroll: true });
+                last.waits('requests', ok, no);
             };
             // Approving removes it from the library (after Reclaimerr's grace period, now, or on a day): one more click, with the
-            // words (naming the scope when it is less than the title), the choice of when, and an optional note for the requester.
-            const deleteText = scope ? t('leavingsoon_confirm_delete_scope', { scope }) : t('leavingsoon_confirm_delete');
+            // words (naming a season or an episode; which file of a film, the card says, and nobody promises that another one stays), the choice of when, and an optional note.
+            const deleteText = scope && r.scope !== 'movie_version' ? t('leavingsoon_confirm_delete_scope', { scope }) : t('leavingsoon_confirm_delete');
             const showConfirm = (): void => {
-                openForms.add(box);
+                const inside = box.contains(document.activeElement);
                 box.textContent = '';
                 const warn = document.createElement('div');
                 warn.className = 'je-ls-warn';
@@ -448,17 +440,8 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
                 const when = document.createElement('select');
                 when.className = 'je-ls-note-input';
                 when.setAttribute('aria-label', t('reclaimerr_schedule_title'));
-                const options = [
-                    ['default', graceDays !== null && graceDays > 0 ? t('leavingsoon_when_default_days', { days: graceDays }) : t('leavingsoon_when_default')],
-                    ['now', t('leavingsoon_delete_now')],
-                    ['date', t('leavingsoon_when_date')],
-                ] as const;
-                for (const [value, label] of options) {
-                    const option = document.createElement('option');
-                    option.value = value;
-                    option.textContent = label;
-                    when.appendChild(option);
-                }
+                const byDefault = new Option('', 'default');
+                when.append(byDefault, new Option(t('leavingsoon_delete_now'), 'now'), new Option(t('leavingsoon_when_date'), 'date'));
                 const day = document.createElement('input');
                 day.type = 'datetime-local';
                 day.className = 'je-ls-note-input';
@@ -466,11 +449,15 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
                 day.min = localInput(new Date(Date.now() + 60000));
                 day.value = localInput(new Date(Date.now() + 7 * DAY_MS));
                 day.setAttribute('aria-label', t('leavingsoon_when_date'));
+                /** Reclaimerr's grace period as the form says it now. It can come after the form was opened. */
+                let graceDays: number | null = null;
                 const sync = (): void => {
+                    graceDays = view?.asked.graceDays ?? graceDays;
+                    byDefault.textContent = graceDays !== null && graceDays > 0 ? t('leavingsoon_when_default_days', { days: graceDays }) : t('leavingsoon_when_default');
                     day.hidden = when.value !== 'date';
                     const picked = new Date(day.value);
                     const valid = when.value !== 'date' || (day.value !== '' && !Number.isNaN(picked.getTime()) && picked.getTime() > Date.now());
-                    yes.disabled = !valid;
+                    lockButton(yes, !valid || before.requests);
                     warn.textContent = when.value === 'now' ? deleteText
                         : when.value === 'date' ? (valid ? t('leavingsoon_confirm_on', { date: shortDate(picked) }) : '')
                         : graceDays === 0 ? deleteText
@@ -481,15 +468,18 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
                 day.addEventListener('input', sync);
                 sync();
                 yes.addEventListener('click', () => {
+                    if (isIdle(yes)) return;
                     // The grace period this confirm promised goes along: the server refuses when Reclaimerr's setting changed since.
                     const timing = when.value === 'date' ? { when: 'date', date: new Date(day.value).toISOString() }
                         : when.value === 'default' && graceDays !== null ? { when: 'default', graceDays } : { when: when.value };
-                    void review(r.id, true, yes, note.value.trim(), timing);
+                    review(r, true, note.value.trim(), timing);
                 });
                 cancel.addEventListener('click', showChoice);
                 row.append(yes, cancel);
                 box.append(warn, when, day, note, row);
                 paintPopups(when, day);
+                openForms.set(r.id, sync);
+                if (inside) when.focus({ preventScroll: true });
             };
             showChoice();
         }
@@ -499,15 +489,15 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
     /** What the On hold and Recently removed sections borrow from the page. */
     const painter: OverviewPainter = { t, esc, scopeLabel, relativeDate, formatSize, linkTo };
 
-    function section(icon: string, title: string, rows: readonly LeavingRequest[], admin: boolean, data?: LeavingList): HTMLElement {
-        const sec = document.createElement('div');
-        sec.className = 'je-ls-section';
-        sec.innerHTML = `<h3><span class="material-icons" aria-hidden="true">${esc(icon)}</span>${esc(title)}</h3>`;
-        const grid = document.createElement('div');
+    /** A heading with its icon, over an empty grid of request cards. */
+    function section(icon: string): Section {
+        const all = document.createElement('div'), title = document.createElement('span'), grid = document.createElement('div');
+        all.className = 'je-ls-section';
+        all.innerHTML = `<h3><span class="material-icons" aria-hidden="true">${esc(icon)}</span></h3>`;
+        all.firstElementChild?.append(title);
         grid.className = 'je-ls-grid';
-        for (const r of rows) grid.appendChild(requestCard(r, admin, data?.graceDays ?? null));
-        sec.appendChild(grid);
-        return sec;
+        all.append(grid);
+        return { all, title, grid };
     }
 
     /** A button whose text is a translated label. */
@@ -519,138 +509,239 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
         return b;
     }
 
-    /** The heading row: title and count, the movie/show filter, and Refresh. Built from elements, so nothing is looked up. */
-    function topBar(host: HTMLElement, data: LeavingList): HTMLElement {
-        const items = data.items;
-        const top = document.createElement('div');
-        top.className = 'je-ls-top';
-        const title = document.createElement('h2');
-        title.className = 'je-ls-title';
-        title.innerHTML = '<span class="material-icons" aria-hidden="true">auto_delete</span>';
-        const heading = document.createElement('span');
-        heading.className = 'je-ls-heading';
-        heading.textContent = t('leavingsoon_title');
-        const count = document.createElement('span');
-        count.className = 'je-ls-count';
-        // Everything listed, whatever the filter shows, like the count beside it.
-        const total = formatSize(items.reduce((sum, item) => sum + (item.within ? 0 : item.size || 0), 0));
-        count.textContent = [`${items.length} ${t(items.length === 1 ? 'leavingsoon_item' : 'leavingsoon_items')}`,
-            total ? t('leavingsoon_to_free', { size: total }) : ''].filter(Boolean).join(' · ');
-        heading.appendChild(count);
-        title.appendChild(heading);
-        const spacer = document.createElement('span');
-        spacer.className = 'je-ls-spacer';
+    /** The title row: what is listed, the movie/show filter, and Refresh. */
+    function topBar(): Pick<View, 'top' | 'count' | 'pills'> {
         const pills = document.createElement('div');
         pills.className = 'je-ls-pills';
-        if (items.length) {
-            for (const [key, label] of [['all', 'leavingsoon_all'], ['movies', 'leavingsoon_movies'], ['shows', 'leavingsoon_shows']] as const) {
-                const b = textButton(`je-ls-pill${filter === key ? ' active' : ''}`, t(label));
-                b.addEventListener('click', () => { filter = key; draw(host, data); });
-                pills.appendChild(b);
-            }
-        }
-        const refreshButton = document.createElement('button');
-        refreshButton.type = 'button';
-        refreshButton.className = `je-ls-refresh${Date.now() < spinUntil ? ' spin' : ''}`;
-        refreshButton.dataset.refresh = '';
-        refreshButton.title = t('leavingsoon_refresh');
-        refreshButton.setAttribute('aria-label', t('leavingsoon_refresh'));
-        refreshButton.innerHTML = '<i class="material-icons" aria-hidden="true">refresh</i>';
-        refreshButton.addEventListener('click', () => { spinUntil = Date.now() + 600; void refresh(); });
-        top.append(title, spacer, pills, refreshButton);
-        return top;
+        const top = pageHeader({ title: t('leavingsoon_title'), icon: 'auto_delete', count: '' }, pills, refreshButton(t('leavingsoon_refresh'), () => refresh('press')));
+        return { top, count: top.querySelector('.je-page-count'), pills };
     }
 
-    function draw(host: HTMLElement, data: LeavingList): void {
-        openForms.clear();
-        host.textContent = '';
-        requestSource = data.source;
+    function filterPills(): HTMLElement[] {
+        return ([['all', 'leavingsoon_all'], ['movies', 'leavingsoon_movies'], ['shows', 'leavingsoon_shows']] as const).map(([key, label]) => {
+            const b = textButton('je-ls-pill', t(label));
+            b.dataset.filter = key;
+            b.addEventListener('click', () => { filter = key; drawLeaving(true); });
+            return b;
+        });
+    }
+
+    function build(host: HTMLElement, list: LeavingList): View {
         const root = document.createElement('div');
         root.className = 'je-ls';
-        const items = data.items;
+        presses.guard(root);
+        const { top, count, pills } = topBar();
+        const part = (): HTMLElement => document.createElement('div'), failed = notUpdatedLine();
+        const leaving = part(), notice = part(), requests = part(), holds = part();
+        holds.className = 'je-ls-overview';
+        root.append(top, failed.line, leaving, notice, requests, holds);
+        host.replaceChildren(root);
+        paintOverview(holds, overview, painter);
+        return {
+            host, top, failed, count, pills, leaving, grid: null, notice, requests, asking: null, overview: holds, list, asked: list,
+            cards: { leaving: new Map(), requests: new Map() }, says: { leaving: '', requests: '', overview: overviewSays() },
+        };
+    }
+
+    /** Where the focus goes when what had it is gone and nothing in its place can have it. */
+    const focusTop = (): void => { view?.top.querySelector<HTMLElement>('.je-ls-pill.active, .je-page-refresh')?.focus({ preventScroll: true }); };
+
+    /** What is leaving, with the changes made here. `chosen`: another filter was pressed, so the list starts anew. */
+    function drawLeaving(chosen = false): void {
+        if (!view) return;
+        const { list, count, pills, leaving, says, cards } = view;
+        const items = withMoved(list.items, moved.list());
+        // Everything listed, whatever the filter shows, like the count beside it.
+        const total = formatSize(items.reduce((sum, item) => sum + (item.within ? 0 : item.size || 0), 0));
+        count?.replaceChildren([`${items.length} ${t(items.length === 1 ? 'leavingsoon_item' : 'leavingsoon_items')}`,
+            total ? t('leavingsoon_to_free', { size: total }) : ''].filter(Boolean).join(' · '));
+        if (!items.length) keepingFocus(pills, () => { pills.replaceChildren(); }, focusTop); else if (!pills.firstChild) pills.append(...filterPills());
+        for (const pill of pills.children) {
+            const on = (pill as HTMLElement).dataset.filter === filter;
+            pill.classList.toggle('active', on);
+            pill.setAttribute('aria-pressed', String(on));
+        }
         const shown = items.filter((i) => filter === 'all' || (filter === 'movies' ? i.type === 'Movie' : i.type !== 'Movie'));
-        root.appendChild(topBar(host, data));
+        // The days left are drawn with the cards, so tomorrow they say something else.
+        const about = JSON.stringify([new Date().toDateString(), list.provider, list.actions, !items.length]), now = about + JSON.stringify(shown);
+        if (now === says.leaving) return;
+        says.leaving = now;
+        // Drawn again under the user's eyes: as many cards as were there.
+        const { grid } = view, atLeast = chosen ? 0 : drawnCards(grid);
+        // (One just kept may come back.)
+        const listed = new Set(list.items.map(item => item.id));
+        for (const id of cards.leaving.keys()) if (!listed.has(id)) cards.leaving.delete(id);
+        stopGrowing();
+        stopGrowing = () => {};
         if (!shown.length) {
             const empty = document.createElement('div');
             empty.className = 'je-ls-empty';
             empty.textContent = t(items.length ? 'leavingsoon_none_here' : 'leavingsoon_none');
-            root.appendChild(empty);
-        } else {
-            const grid = document.createElement('div');
-            grid.className = 'je-ls-grid';
-            for (const item of shown) grid.appendChild(card(item, data));
-            root.appendChild(grid);
+            keepingFocus(leaving, () => { leaving.replaceChildren(empty); }, focusTop);
+            view.grid = null;
+            return;
         }
-        if (data.requestsUnavailable) {
-            const notice = document.createElement('div');
-            notice.className = 'je-ls-notice';
-            // Administrators get Reclaimerr's reason instead of the refresh advice (a scope the token lacks is not fixed by
-            // refreshing); the server sends it to them only.
-            notice.textContent = data.admin && data.requestsError ? t('leavingsoon_requests_unavailable_reason', { reason: data.requestsError }) : t('leavingsoon_requests_unavailable');
-            root.appendChild(notice);
-        }
-        if (data.admin && data.requests.length) root.appendChild(section('inbox', t('leavingsoon_requests_title', { count: data.requests.length }), data.requests, true, data));
-        if (!data.admin && data.mine.length) root.appendChild(section('outbox', t('leavingsoon_my_requests'), data.mine, false));
-        // Reclaimerr's holds and recent removals (administrators): filled in after the list, so a slow answer never delays it.
-        if (!(data.admin && data.provider === 'reclaimerr')) overview = null;
-        const overviewHost = document.createElement('div');
-        overviewHost.className = 'je-ls-overview';
-        paintOverview(overviewHost, overview, painter);
-        root.appendChild(overviewHost);
-        overviewSlot = overviewHost;
-        host.appendChild(root);
-        drawnHost = host;
+        keepingFocus(leaving, () => {
+            const target = grid ?? document.createElement('div');
+            if (!grid) { target.className = 'je-ls-grid'; leaving.replaceChildren(target); }
+            if (view) view.grid = target;
+            // Only the cards near the screen; the rest follow as the user scrolls (it measures, so the list is on the page by now).
+            stopGrowing = growList(target, shown, item => cardFor(cards.leaving, item.id, about + JSON.stringify(item), () => card(item, list)), { atLeast });
+        }, focusTop);
     }
 
-    /** `polled`: a timer-driven refresh, which must not redraw over an Approve form someone opened meanwhile. */
-    async function refresh(polled = false): Promise<void> {
+    /** The requests this person sees: every waiting one with the decisions made here, or their own. */
+    const requestRows = ({ asked }: View): readonly LeavingRequest[] => asked.admin ? withDecided(asked.requests, decided.list()) : asked.mine;
+
+    function drawRequests(): void {
+        if (!view) return;
+        const { asked, notice, requests, says, cards } = view, { admin } = asked;
+        if (asked.source !== requestSource) {
+            // Another Reclaimerr: its request 7 is not the one a form is open for.
+            requestSource = asked.source;
+            cards.requests.clear();
+            openForms.clear();
+            decided.clear();
+            says.requests = '';
+        }
+        for (const upToDate of openForms.values()) upToDate();
+        const rows = requestRows(view);
+        // How long ago somebody asked is drawn with the card, so later it says something else.
+        const about = (row: LeavingRequest): string => JSON.stringify([admin, row.createdAt ? relativeDate(row.createdAt) : '', row]);
+        const now = JSON.stringify([asked.requestsUnavailable, asked.requestsError, rows.map(about)]);
+        if (now === says.requests) return;
+        says.requests = now;
+        notice.className = asked.requestsUnavailable ? 'je-ls-notice' : '';
+        // Administrators get Reclaimerr's reason instead of the refresh advice (a scope the token lacks is not fixed by
+        // refreshing); the server sends it to them only.
+        notice.textContent = !asked.requestsUnavailable ? '' : admin && asked.requestsError ? t('leavingsoon_requests_unavailable_reason', { reason: asked.requestsError }) : t('leavingsoon_requests_unavailable');
+        const listed = new Set(rows.map(row => String(row.id)));
+        for (const id of cards.requests.keys()) if (!listed.has(id)) { cards.requests.delete(id); openForms.delete(Number(id)); }
+        if (!rows.length) { keepingFocus(requests, () => { requests.replaceChildren(); }, focusTop); view.asking = null; return; }
+        const { all, title, grid } = view.asking ??= section(admin ? 'inbox' : 'outbox');
+        if (!requests.firstChild) requests.append(all);
+        title.textContent = admin ? t('leavingsoon_requests_title', { count: rows.length - decided.list().length }) : t('leavingsoon_my_requests');
+        keepingFocus(requests, () => {
+            drawRows(grid, rows.map(row => ({ key: String(row.id), make: () => cardFor(cards.requests, String(row.id), about(row),
+                () => requestCard(row, admin), row.status === 'pending' && openForms.has(row.id)) })));
+        }, focusTop);
+    }
+
+    /** What the holds and removals say: with how long ago each removal was. */
+    const overviewSays = (): string => JSON.stringify([overview, overview?.removed.map(({ at }) => at ? relativeDate(at) : '')]);
+
+    /** Reclaimerr's holds and recent removals: filled in after the list, so a slow answer never delays it. */
+    async function readOverview(fresh: boolean): Promise<void> {
+        const ticket = ++overviewTicket, shownIn = view, lease = JE.session?.createLease?.();
+        const { list } = shownIn ?? {};
+        const answer = list?.admin && list.provider === 'reclaimerr' ? await loadOverview(fresh, LOG) : null;
+        if (ticket !== overviewTicket || !shownIn || view !== shownIn || (lease && !lease.isCurrent())) return;
+        // A failed answer clears the sections instead of leaving an old one that looks current.
+        overview = answer;
+        const now = overviewSays();
+        if (now === shownIn.says.overview) return;
+        shownIn.says.overview = now;
+        keepingFocus(shownIn.overview, () => { paintOverview(shownIn.overview, answer, painter); }, focusTop);
+    }
+
+    /** Nothing of the drawn page is used again. */
+    function dropView(): void {
+        stopGrowing();
+        stopGrowing = () => {};
+        view = null;
+        overview = null;
+        openForms.clear();
+        last.isNow('leaving', 'requests');
+        // (What is still on its way is shown over the next list, too.)
+        decided.asking()();
+    }
+
+    /** `read`: how the list is read. `holds`: whether Reclaimerr's holds are asked for too. */
+    async function refresh(why: Why, read = load, holds = true): Promise<void> {
         if (!mounted) return;
         const ticket = ++loadTicket;
         const lease = JE.session?.createLease?.();
         try {
-            const data = await load();
+            const { list, itemsKnown, requestsKnown } = await read();
             // A newer load, another mount, or another user signed in meanwhile: this answer is not theirs to draw.
             if (ticket !== loadTicket || !mounted || (lease && !lease.isCurrent())) return;
-            // A poll that finished while an Approve form is open leaves the list for the next one (upstream c930a60b).
-            if (polled && openForms.size) return;
-            draw(mounted, data);
-            if (data.admin && data.provider === 'reclaimerr') {
-                // A manual refresh or an action taken here asks Reclaimerr afresh; the timer-driven one may reuse a few seconds' answer.
-                const answer = await loadOverview(!polled, LOG);
-                if (ticket !== loadTicket || !mounted || (lease && !lease.isCurrent())) return;
-                // A failed answer clears the sections instead of leaving an old one that looks current.
-                overview = answer;
-                if (overviewSlot) paintOverview(overviewSlot, overview, painter);
+            const drawn = view?.host === mounted;
+            if (!view || !drawn) view = build(mounted, list);
+            view.list = list;
+            view.failed.say(null);
+            saidAt = Date.now();
+            last.isNow('leaving');
+            itemsKnown();
+            drawLeaving();
+            unread.keepFocus(focusTop);
+            const { asked } = view;
+            const none = !(list.admin ? list.requests : list.mine).length;
+            // An older answer says nothing new about requests that are there already, and one nobody asked for waits until the
+            // Approve form someone opened meanwhile is closed (upstream c930a60b), unless what is there is older itself.
+            if (!(drawn && (before.requests ? list.older && none : list.older || (why === 'poll' && openForms.size && !asked.older)))) {
+                // Not read is not "none": what is there stays, with its forms, and the notice says so.
+                const unread = drawn && list.requestsUnavailable && list.source === asked.source && list.admin === asked.admin && none;
+                view.asked = unread ? { ...asked, requestsUnavailable: true, requestsError: list.requestsError } : list;
+                if (!unread) { last.isNow('requests'); requestsKnown(({ row }) => why !== 'press' && !list.requests.some(request => request.id === row.id)); }
+                drawRequests();
             }
+            const now = list.older ? refresh('poll', load, false) : null;
+            // A manual refresh or an action taken here asks Reclaimerr afresh; the timer-driven one may reuse a few seconds' answer.
+            if (holds) await readOverview(why !== 'poll');
+            await now;
         } catch (err: unknown) {
             console.warn(LOG, 'could not load the list:', err);
-            // Unknown is not "nothing": a failed first load says so; a failed reload keeps the last list.
-            if (ticket === loadTicket && mounted && drawnHost !== mounted) mounted.textContent = t('leavingsoon_unavailable');
+            if (ticket !== loadTicket || !mounted) return;
+            // What was refused is not shown again either, as the page opens the next time.
+            if (!isAway(err)) last.forget();
+            // Unknown is not "nothing": a failed first load says so; a failed reload says it over the last list.
+            if (view?.host !== mounted || !outlasts(JE.live?.kept, err, saidAt)) { dropView(); unread.draw(mounted, err); return; }
+            view.failed.say(t('leavingsoon_unavailable')); // The requests are the ones of last time, too: as if the answer had said that they cannot be read.
+            if (view.asked.older && !before.requests) { view.asked = { ...view.asked, requestsUnavailable: true }; drawRequests(); }
         }
     }
 
-    const onChanged = (): void => { void refresh(); };
+    /** Draws the list of the last visit, before anything has been asked. */
+    function drawLast(host: HTMLElement): boolean {
+        const kept = last.take();
+        if (!kept) return false;
+        overview = null;
+        saidAt = kept.at;
+        view = build(host, kept.list);
+        drawLeaving();
+        drawRequests();
+        return true;
+    }
+
+    const onChanged = (): void => { if (!sending) void refresh('action'); };
 
     function stopPolling(): void {
         if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null; }
         window.removeEventListener('je-leaving-soon-changed', onChanged);
     }
 
-    function renderForCustomTab(host: HTMLElement): void {
+    function renderForCustomTab(host: HTMLElement, again = false): void {
         stopPolling();
+        const kept = again && view?.host === host;
         // One poller, one host: the host it leaves (a Plugin Pages page under a Custom Tabs panel) is emptied.
         if (mounted && mounted !== host) mounted.replaceChildren();
         mounted = host;
-        drawnHost = null;
         injectStyles();
-        host.textContent = t('leavingsoon_loading');
-        void refresh();
+        if (!kept) {
+            dropView();
+            if (!drawLast(host)) {
+                const blocks = JE.core.ui?.skeletonGrid?.(12, { label: t('leavingsoon_loading') }) ?? document.createElement('div');
+                blocks.className = 'je-ls';
+                host.replaceChildren(blocks);
+            }
+        }
+        void refresh(kept ? 'poll' : 'press', ahead.take);
         // A data poll: what is leaving changes on the server's schedule. Leaving the page stops it (the custom tab, the
         // Plugin Pages page and the navigation hook below call stopPolling).
         pollTimer = setInterval(() => {
-            // Redrawing wipes a half-filled Approve form (note, date), and nobody is looking at a hidden tab.
-            if (!mounted || document.visibilityState === 'hidden' || openForms.size) return;
-            void refresh(true);
+            // Nobody is looking at a hidden tab, and an open Approve form waits only for requests that are not the last reading.
+            if (!mounted || document.visibilityState === 'hidden' || (openForms.size && !view?.asked.older)) return;
+            void refresh('poll');
         }, POLL_MS);
         // An action taken here or from the item menu (keep, change date) changes the list.
         window.addEventListener('je-leaving-soon-changed', onChanged);
@@ -659,9 +750,39 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
     // A host that left the document (its view was rebuilt or closed) stops the poller at the next navigation.
     JE.core.navigation?.onNavigate?.(() => { if (mounted && !mounted.isConnected) { stopPolling(); mounted = null; } });
 
-    const page: LeavingSoonPage = { injectStyles, renderForCustomTab, stopPolling, chip, daysLeft };
+    const page: LeavingSoonPage = { injectStyles, prepare: ahead.start, renderForCustomTab, stopPolling, chip, daysLeft };
     JE.leavingSoonPage = page;
-    // Another user signed in: the page they open next loads their own list.
-    JE.session?.onUserChange?.('leaving-soon-page', () => { loadTicket++; });
+    // Another source, another removal tool, other people's rights: the server says so once it has read it.
+    JE.live?.feature({
+        name: 'leaving-soon-page', answers: true, config: ['LeavingSoonCollections', 'LeavingSoonMaintainerr*', 'Reclaimerr*'],
+        apply: ({ user }) => {
+            if (user) return;
+            revision++;
+            if (!mounted?.isConnected) { loadTicket++; overviewTicket++; dropView(); return; }
+            overviewTicket++;
+            if (view) {
+                view.asked = { ...view.asked, older: true };
+                const inCards = (cards: Map<string, DrawnCard>, selector: string): HTMLButtonElement[] =>
+                    [...cards.values()].flatMap(({ card }) => [...card.querySelectorAll<HTMLButtonElement>(selector)]);
+                last.notNow(inCards(view.cards.leaving, '.je-ls-actions button'), inCards(view.cards.requests, '.je-ls-reqactions .je-ls-icon-btn'));
+                for (const upToDate of openForms.values()) upToDate();
+            }
+            void refresh('poll');
+        },
+    });
+    // Another user signed in: nothing of the former one's page stays (an administrator's shows everyone's requests, the
+    // approve and deny controls and Reclaimerr's holds). Whoever mounts the page next loads their own list.
+    JE.session?.onUserChange?.('leaving-soon-page', () => {
+        loadTicket++;
+        stopPolling();
+        mounted?.replaceChildren();
+        mounted = null;
+        dropView();
+        moved.clear();
+        decided.clear();
+        requestSource = null;
+        overview = null;
+        filter = 'all';
+    });
     return page;
 }

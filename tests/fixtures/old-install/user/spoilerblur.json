@@ -1,0 +1,45 @@
+{
+  "Series": {
+    "0000000000000000000000000abc0002": {
+      "SeriesId": "0000000000000000000000000abc0002",
+      "SeriesName": "Old Series",
+      "EnabledAt": "2025-05-01T10:00:00.0000000Z"
+    }
+  },
+  "Movies": {
+    "0000000000000000000000000abc0001": {
+      "MovieId": "0000000000000000000000000abc0001",
+      "MovieName": "Old Film",
+      "EnabledAt": "2025-05-02T10:00:00.0000000Z"
+    }
+  },
+  "Collections": {
+    "0000000000000000000000000abc0006": {
+      "CollectionId": "0000000000000000000000000abc0006",
+      "CollectionName": "Old Collection",
+      "EnabledAt": "2025-05-03T10:00:00.0000000Z"
+    }
+  },
+  "PendingTmdb": {
+    "tv:900007": {
+      "MediaType": "tv",
+      "TmdbId": "900007",
+      "DisplayName": "Series To Come",
+      "RequestedAt": "2025-05-04T10:00:00.0000000Z"
+    }
+  },
+  "Prefs": {
+    "HideSeriesDescriptions": null,
+    "HideEpisodeDescriptions": true,
+    "HideTags": false,
+    "HideChapterNames": null,
+    "HideTaglines": null,
+    "HideRatings": true,
+    "HideAirDate": null,
+    "ReplaceEpisodeTitles": false,
+    "HideCast": null,
+    "HideReviews": null,
+    "UseAdvancedCategories": true,
+    "SkipDisableConfirm": true
+  }
+}

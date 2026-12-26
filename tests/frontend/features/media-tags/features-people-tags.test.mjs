@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHarness,deferred} from '../../helpers/harness.mjs';
+import {liveFixture} from '../../helpers/live.mjs';
 
 // People tags (tags/peopletags.js) with a details visit's people/info prefetch: the requests a card
 // pass would make, started before the cast cards are on the page, which the card pass takes over.
@@ -17,10 +18,10 @@ const itemOf=(cast,guests=[],extra=[])=>({Type:'Movie',People:[...guests.map(n=>
 const range=(from,to)=>Array.from({length:to-from+1},(_,i)=>from+i);
 const abortError=()=>Object.assign(new Error('Request aborted'),{name:'AbortError'});
 
-function setup(t,{id='movie',server,premiere}={}){
+function setup(t,{id='movie',server,premiere,live}={}){
  const calls=[],userHandlers=[],tracked=new Set(),timers=[];let epoch=1,subscriber=null,pendingQuiet=null,armed=0,clock=0,nextTimer=1;
  const h=createHarness({html:PAGE(id),url:`http://jellyfin.test/web/index.html#/details?id=${id}`,
-  JE:{currentSettings:{peopleTagsEnabled:true},pluginConfig:{},cdn:{flagPng:code=>`/flags/${code}.png`},
+  JE:{live,currentSettings:{peopleTagsEnabled:true},pluginConfig:{},cdn:{flagPng:code=>`/flags/${code}.png`},
    helpers:{
     // The 100 ms trailing debounce: armed by every call, run by quiet().
     debounce:fn=>()=>{armed++;pendingQuiet=fn;},
@@ -198,6 +199,7 @@ test('an item change or a user switch leaves no late caching or painting',async 
 test('the fast path only paints the view the visit started on',async t=>{
  const h=setup(t);h.mount(range(1,3));await h.quiet();assert.equal(h.tagged(),3);const a=h.view();
  const tags=[...a.querySelectorAll('.je-people-age-container')];
+ for(const icon of ['.je-people-age-icon','.je-people-place-icon']){const words=[...a.querySelectorAll(icon)];assert.ok(words.length,icon);assert.ok(words.every(el=>el.getAttribute('translate')==='no'),`${icon}: a word its font draws as an icon, not one to translate`);}
  // B's view exists (hidden, its cards built) and B's prefetch registered, while A's view is still the visible one.
  h.document.body.insertAdjacentHTML('beforeend',PAGE('b'));const b=h.pages[1];b.classList.add('hide');h.mount(range(1,3),[],b);
  h.window.location.hash='#/details?id=b';h.prefetch(itemOf(range(1,3)),'b',b);
@@ -256,4 +258,21 @@ test('at most the visit\'s item and the item a pass owns keep a prefetch',async 
  const h=setup(t,{server:()=>new Promise(()=>{})});h.mount([1]);await h.quiet();
  h.prefetch(itemOf([1,2]),'a');h.prefetch(itemOf([3]),'b');h.prefetch(itemOf([4]),'c');
  assert.deepEqual(h.calls.slice(1).map(({options})=>options.signal.aborted),[true,true,false]);
+});
+
+test('switched off and on again elsewhere, or other words: the cast of the open item follows',async t=>{
+ const {live,change}=liveFixture(),h=await oldFlow(t,range(1,6),[7],{live}),asked=h.calls.length;
+ assert.equal(h.tagged(),7);
+ const set=async(on,more={})=>{h.JE.currentSettings.peopleTagsEnabled=on;change({settings:['peopleTagsEnabled'],...more});await h.settle();await h.quiet();await h.settle();};
+ await set(false);
+ assert.equal(h.tagged(),0);assert.equal(h.document.querySelector('.je-deceased-poster'),null);
+ h.mount([8]);await h.quiet();
+ assert.equal(h.tagged(),0,'nor does a card that comes later get any');
+ await set(true);
+ assert.equal(h.tagged(),8);
+ const texts=()=>[...h.document.querySelectorAll('.je-people-age-container')].map(el=>el.textContent).join();
+ const before=texts();h.JE.t=key=>`${key}!`;
+ await set(true,{settings:[],words:true});
+ assert.equal(h.tagged(),8);assert.equal(h.document.querySelectorAll('.je-people-age-container').length,[...h.document.querySelectorAll('.personCard')].filter(card=>card.querySelector('.je-people-age-container')).length,'no card has them twice');
+ assert.equal(h.calls.length,asked+1,'only the new card\'s person was asked for');
 });

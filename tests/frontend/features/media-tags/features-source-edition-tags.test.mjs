@@ -3,34 +3,28 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createHarness } from '../../helpers/harness.mjs';
+import { qualityTags } from '../../helpers/quality-tags.mjs';
 
 const names = JSON.parse(readFileSync(new URL('../../../fixtures/source-edition-names.json', import.meta.url)));
 const en = JSON.parse(readFileSync(new URL('../../../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json', import.meta.url)));
 
-/** Register the real quality factory; optionally exercise its real layout presentation. */
+const HTML = '<div class="card" data-id="a"><div class="cardBox"><div class="cardScalable"><div class="je-tag-host"></div></div><div class="cardText">Film</div></div></div>';
+const translate = key => en[key] || key;
+/** The renderer alone, and the renderer with the layout that presents its chips. */
+const renderer = qualityTags({ html: HTML, t: translate, layout: false }), withLayout = qualityTags({ html: HTML, t: translate });
 function setup(t, settings = {}, layout = false) {
-  const renderers = new Map();
-  const h = createHarness({ html: '<div class="card" data-id="a"><div class="cardBox"><div class="cardScalable"><div class="je-tag-host"></div></div><div class="cardText">Film</div></div></div>',
-    JE: { currentSettings: { qualityTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none', tagLabelDensity: 'full', ...settings },
-      t: key => en[key] || key, pluginConfig: { TagCacheServerMode: false },
-      session: { getUserId: () => 'a', getServerId: () => 's', onUserChange() {} },
-      _cacheManager: { register() {}, markDirty() {} },
-      tagPipeline: { registerRenderer: (name, renderer) => renderers.set(name, renderer), clearProcessed() {}, scheduleScan() {} } } });
-  t.after(() => h.close());
-  h.load('core/ui-kit.js'); h.load('core/tag-renderer-base.js');
-  if (layout) h.load('core/tag-layout.js');
-  h.load('tags/qualitytags.js'); h.JE.initializeQualityTags();
-  const host = h.document.querySelector('.je-tag-host');
-  return { ...h, host, renderer: renderers.get('quality'),
-    labels: () => Array.from(h.document.querySelectorAll('.quality-overlay-label')).map(el => el.textContent) };
+  const h = (layout ? withLayout : renderer)(t, { settings, plugin: { TagCacheServerMode: false } });
+  return { ...h, host: h.card };
 }
 
-for (const row of names) test(`server naming projection: ${row.path}`, t => {
+// Reading the paths is the server's work: SourceEditionTagsTests.NamingTable runs every row of the same fixture there. The
+// page is only handed the source and the edition, so each pair is drawn once, under the name of its first path.
+const pairs = Map.groupBy(names, row => JSON.stringify([row.source, row.edition]));
+for (const [{ path, source, edition }, ...rest] of pairs.values()) test(`server naming projection: ${path}`, t => {
   const h = setup(t, { showLowQualitySourceTag: true });
-  const entry = { Source: row.source, Edition: row.edition, StreamData: { Streams: [], Sources: [] } };
+  const entry = { Source: source, Edition: edition, StreamData: { Streams: [], Sources: [] } };
   h.renderer.renderFromServerCache(h.host, entry, 'a');
-  assert.deepEqual(h.labels(), [row.source, row.edition].filter(Boolean));
+  assert.deepEqual(h.labels(), [source, edition].filter(Boolean), `source ${source}, edition ${edition}, as in ${rest.length} more rows of the fixture`);
 });
 
 test('batch and bulk-cache naming fields produce identical chips without file paths', t => {

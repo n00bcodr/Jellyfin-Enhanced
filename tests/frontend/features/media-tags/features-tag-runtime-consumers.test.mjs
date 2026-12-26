@@ -22,7 +22,7 @@ function runtime(t, overrides = {}) {
       helpers: { onBodyMutation() {}, onNavigate() {}, addCSS() {} },
       core: {
         ui: { injectCss() {}, removeCss() {} }, dom: { onBodyMutation() {}, createObserver() {} }, api: { plugin: async () => ({}) },
-        navigation: { onNavigate() {} }, lifecycle: { register: () => ({ teardown() {}, track: value => value, untrack() {} }) },
+        navigation: { onNavigate() {} }, lifecycle: { register: () => ({ addListener() {}, teardown() {}, track: value => value, untrack() {} }) },
       },
       ...overrides,
     },
@@ -42,10 +42,10 @@ test('the shared facades keep their complete public surface', t => {
   assert.deepEqual(keys(JE.core.tagRenderer), ['applyCornerStacking', 'chipBaseCss', 'ensureStyles', 'isIgnoredContext', 'register', 'registerStyles', 'reinitialize', 'releaseStyles', 'resolvePosition', 'scheduleCornerStacking']);
   assert.deepEqual(keys(JE.core.tagScopes), ['SCOPED_GROUPS', 'SCOPE_IDS', 'TYPE_SCOPES', 'allows', 'excludes', 'follow', 'scopeDefault', 'scopeOwn', 'setOwn']);
   assert.deepEqual(keys(JE.core.tagSettingsMatrix), ['controls', 'except', 'groups', 'offers', 'surfaces']);
-  assert.deepEqual(keys(JE.tagCacheStore), ['ENTRY_SCHEMA', 'applyDelta', 'available', 'beginFullWrite', 'clearOtherScopes', 'clearScope', 'commitFullWrite', 'getDirectPlay', 'getMany', 'getMeta', 'getPosterColours', 'putDirectPlay', 'putManyIfOwner', 'putPosterColours', 'reconcileAccess']);
-  assert.deepEqual(keys(JE.tagPipeline), ['clearProcessed', 'getFirstEpisode', 'getParentSeries', 'getRenderer', 'getReviewRatings', 'getReviewRatingsRequestedAt', 'initialize', 'invalidateServerCache', 'itemFactsExpiry', 'itemLookFacts', 'lookupItemFacts', 'lookupServerEntries', 'onReviewRatingsChanged', 'peekItemFacts', 'peekReviewRatings', 'peekSeasonFacts', 'peekServerEntry', 'registerRenderer', 'rememberItemFacts', 'scheduleScan', 'serverEntries', 'stopWaitingForServerCache', 'tagStripRevision', 'waitForServerCache']);
+  assert.deepEqual(keys(JE.tagCacheStore), ['available', 'clearOtherScopes', 'getDirectPlay', 'getPosterColours', 'putDirectPlay', 'putPosterColours']);
+  assert.deepEqual(keys(JE.tagPipeline), ['askAnew', 'clearProcessed', 'getFirstEpisode', 'getParentSeries', 'getRenderer', 'getReviewRatings', 'getReviewRatingsRequestedAt', 'initialize', 'invalidateServerCache', 'itemFactsExpiry', 'itemLookFacts', 'lookupItemFacts', 'onReviewRatingsChanged', 'peekItemFacts', 'peekReviewRatings', 'peekSeasonFacts', 'peekServerEntry', 'redraw', 'registerRenderer', 'rememberItemFacts', 'scanIfDue', 'scheduleScan', 'serverEntries', 'stopWaitingForServerCache', 'tagStripRevision', 'waitForServerCache']);
   assert.deepEqual(keys(JE.tagDirectPlay), ['INPUTS', 'bitrate', 'classify', 'describe', 'peek', 'profile', 'profileHash', 'reset', 'setProfile', 'stats', 'track', 'untrack', 'webProfile']);
-  assert.deepEqual(keys(JE.tagItemEditor), ['TYPES', 'anyTagsOn', 'close', 'isOpen', 'isOpening', 'open', 'stepCap']);
+  assert.deepEqual(keys(JE.tagItemEditor), ['close', 'isOpen', 'isOpening', 'open', 'stepCap']);
   assert.deepEqual(keys(JE.tagItemMenu), ['DATA_ID', 'inject']);
   assert.deepEqual(keys(JE.tagStyles), ['PRESETS', 'SCOPE_ATTR', 'buildCss', 'deactivate']);
   assert.deepEqual(keys(JE.genreTags), ['iconFor', 'labelFor']);

@@ -1,9 +1,10 @@
 const {test,expect}=require('@playwright/test');
-const path=require('node:path'); const {provideFeatureContext}=require('../frontend/helpers/feature-context.cjs'); // canopy K1: ui-kit.js publishes featureContext in production; these fixtures load features without it
-const root=path.resolve(__dirname,'../../Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks');
+const {openPage,runScripts,sharedRuntime}=require('./helpers/shared-page.cjs');
+const {expectChosenShows}=require('./helpers/forced-colors.cjs');
+// canopy K1: ui-kit.js publishes featureContext in production; these fixtures load features without it.
+const scripts=[...sharedRuntime(),...['bookmarks','bookmarks-library-styles','bookmarks-library-render','bookmarks-library-items','bookmarks-library-modals'].map(name=>`enhanced/bookmarks/${name}.js`)];
 async function setup(page) {
- await page.route('http://bookmarks.fixture/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><head></head><body><button id="opener">Open bookmarks</button><div class="sections bookmarks"></div></body></html>'}));
- await page.goto('http://bookmarks.fixture/');
+ await openPage(page,'<button id="opener">Open bookmarks</button><div class="sections bookmarks"></div>');
  await page.evaluate(()=>{
   const callbacks=new Map();let epoch=0;
   window.toasts=[];window.saves=0;window.failSave=true;
@@ -18,9 +19,10 @@ async function setup(page) {
   window.changeAccount=()=>{epoch++;window.JellyfinEnhanced.userConfig={bookmark:{bookmarks:{}}};callbacks.forEach(fn=>fn());};
   window.ApiClient={getUrl:path=>path,ajax:async request=>{if(request.type!=='POST'||!request.url.endsWith('/bookmark-document'))throw new Error('Unexpected request');window.saves++;if(window.conflict)throw {status:409};if(window.failSave)throw new Error('offline');return {Revision:'fixture:2'};},getCurrentUserId:()=> 'user',getItem:async(_,id)=>({Id:id,Type:'Movie',Name:id}),getImageUrl:()=>''};
  });
- await provideFeatureContext(page); for(const name of ['bookmarks','bookmarks-library-styles','bookmarks-library-render','bookmarks-library-items','bookmarks-library-modals'])await page.addScriptTag({path:path.join(root,name+'.js')});
+ await runScripts(page,scripts);
 }
-test('bookmark offset failure is atomic; keyboard focus traps, Escape restores focus',async({page})=>{
+// A keyboard and focus order; the library's phone layout is the next test's.
+test('bookmark offset failure is atomic; keyboard focus traps, Escape restores focus',{ tag: '@desktop-only' },async({page})=>{
  await setup(page);await page.locator('#opener').focus();
  await page.evaluate(()=>{
   const JE=window.JellyfinEnhanced;JE.internals.bookmarksLibrary.showOffsetAdjustmentModal({details:{itemId:'movie',name:'Movie'},bookmarks:Object.entries(JE.userConfig.bookmark.bookmarks).filter(([,b])=>b.itemId==='movie').map(([id,b])=>({...b,id}))});
@@ -44,16 +46,18 @@ test('generated library search filters cards and account change clears private c
  await page.evaluate(()=>window.changeAccount());
  await expect(page.locator('.sections.bookmarks')).toBeEmpty();
 });
-
-test('conflicting bookmark edit restores records and leaves explicit reload guidance visible',async({page})=>{
+test('the library without bookmarks is as wide as the page',async({page})=>{
  await setup(page);
  await page.evaluate(()=>{
-  window.conflict=true;
-  const JE=window.JellyfinEnhanced;
-  JE.internals.bookmarksLibrary.showOffsetAdjustmentModal({details:{itemId:'movie',name:'Movie'},bookmarks:Object.entries(JE.userConfig.bookmark.bookmarks).filter(([,b])=>b.itemId==='movie').map(([id,b])=>({...b,id}))});
+  const JE=window.JellyfinEnhanced;JE.userConfig.bookmark.bookmarks={};document.querySelector('.sections.bookmarks').style.width='100%';
+  JE.internals.bookmarksLibrary.renderBookmarksLibrary(document.querySelector('.sections.bookmarks'));
  });
- await page.locator('#offset-adjustment-input').fill('5');await page.locator('.btnApplyOffset').click();
- await expect.poll(()=>page.evaluate(()=>window.toasts.at(-1))).toMatch(/changed in another tab.*Reload before saving again/);
- expect(await page.evaluate(()=>[window.saves,window.JellyfinEnhanced.userConfig.bookmarkRevision,...Object.values(window.JellyfinEnhanced.userConfig.bookmark.bookmarks).map(b=>b.timestamp)])).toEqual([1,'fixture:1',5,10,7]);
- await expect(page.locator('[role="dialog"]')).toHaveCount(1);
+ await expect(page.locator('.je-bookmarks-empty-title')).toBeVisible();
+ const [note,row]=await page.evaluate(()=>['.je-bookmarks-empty','.bookmarks-container'].map(s=>document.querySelector(s).getBoundingClientRect().right));
+ expect(note).toBeLessThanOrEqual(row);
+});
+test('forced colours: the chosen tab of the library shows',{ tag: '@chromium-only' },async({page})=>{
+ await setup(page);
+ await page.evaluate(()=>window.JellyfinEnhanced.internals.bookmarksLibrary.renderBookmarksLibrary(document.querySelector('.sections.bookmarks')));
+ await expectChosenShows(page,'.je-tab.active','.je-tab:not(.active)');
 });

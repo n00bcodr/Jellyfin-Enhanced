@@ -1,3 +1,4 @@
+import { matchesKey } from './cache';
 import { abortable } from './cancellation';
 import { abortError, type ConcurrencyOptions } from './types';
 interface Entry {
@@ -38,6 +39,6 @@ export function createDedup(controller: () => AbortController, promote: (options
         return abortable(current.promise, signal).finally(leave);
     }
     return { run,
-        forget(pattern = '') { for (const key of entries.keys()) if (key.includes(pattern)) entries.delete(key); }
+        forget(pattern = '') { for (const key of entries.keys()) if (matchesKey(key, pattern)) entries.delete(key); }
     };
 }

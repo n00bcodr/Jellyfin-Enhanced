@@ -11,12 +11,12 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../Jellyfin.Plugin.JellyfinEnhanced');
 const skip = new Set(['locales', 'fonts']);
 
-/** @returns {string[]} Every .js file below dir, skipping locale and font folders. */
+/** @returns {string[]} Every .js file below dir, and every page (its scripts are inline), skipping locale and font folders. */
 function scripts(dir) {
     return readdirSync(dir).flatMap((name) => {
         const full = join(dir, name);
         if (statSync(full).isDirectory()) return skip.has(name) ? [] : scripts(full);
-        return name.endsWith('.js') ? [full] : [];
+        return /\.(js|html)$/.test(name) ? [full] : [];
     });
 }
 
@@ -34,7 +34,7 @@ test('no client script uses a RegExp lookbehind', () => {
 });
 
 test('the rewritten pattern keeps its old results', () => {
-    // Upstream also checks its admin page's JE_HELD pattern; this tree's page has no autosave and no such pattern.
+    // Upstream also checks its admin page's JE_HELD pattern here: admin/config/admin-config-setting-policy.test.mjs.
     const oldAd = /(?<![A-Za-z0-9])AD(?![A-Za-z0-9])/, newAd = /(?:^|[^A-Za-z0-9])AD(?![A-Za-z0-9])/;
     for (const t of ['AD', 'English AD', 'English (AD)', 'ADD', 'bAD', 'x.AD.y', 'ad', '']) {
         assert.equal(newAd.test(t), oldAd.test(t), t);

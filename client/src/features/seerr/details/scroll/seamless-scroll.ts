@@ -52,7 +52,13 @@ export interface ScrollState {
     _sentinel?: HTMLElement | null;
     _removeRetryRow?: (() => void) | null;
 }
-export interface ScrollOptions { horizontal?: boolean; trackSelector?: string; scrollerSelector?: string }
+export interface ScrollOptions {
+    horizontal?: boolean;
+    trackSelector?: string;
+    scrollerSelector?: string;
+    /** The retries are used up: the retry row shows next. */
+    onGiveUp?: () => void;
+}
 export type LoadResult = { pages?: number; rendered?: number } | void | boolean | null;
 export type KeyOf<T> = (item: T) => unknown;
 
@@ -350,6 +356,7 @@ export function createScrollEngine(JE: SeerrDetailsBridge) {
                 if (retryCount >= CONFIG.retry.maxAttempts) {
                     console.warn(`${logPrefix} Max retry attempts reached, showing retry UI`);
                     paused = true;
+                    options.onGiveUp?.();
                     showRetryRow();
                     return false;
                 }

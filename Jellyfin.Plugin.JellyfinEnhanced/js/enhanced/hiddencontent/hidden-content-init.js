@@ -1,10 +1,23 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/tab-container.ts
+  var KEEP_MS = 30 * 6e4;
+
+  // client/src/host/context.ts
+  function sharedModule(id) {
+    const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
+    if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
+    return namespace;
+  }
+  function sharedExport(namespace, name) {
+    return namespace[name];
+  }
+
   // client/src/features/hidden-content/host.ts
   var browser = window;
   if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
-  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard, Emby: browser.Emby };
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
   function registry(JE, name) {
     const internals = JE.internals ?? (JE.internals = {});
     if (name === "features") return internals.features ?? (internals.features = {});
@@ -51,6 +64,20 @@
     return true;
   }
 
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
+
+  // client/generated-shared/stub/client/src/features/hidden-content/model.ts
+  var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
+  var export9 = /* @__PURE__ */ sharedExport(shared, "isNamedByGuard");
+
   // client/src/features/hidden-content/hidden-content-init.ts
   (function(JE) {
     if (!installOnce(JE, "hidden-content-init")) return;
@@ -66,6 +93,7 @@
       isHiddenOnSurface,
       hideItem,
       unhideItem,
+      unhideTitle,
       confirmAndHide,
       getSettings,
       updateSettings,
@@ -76,12 +104,15 @@
       filterRequestItems,
       filterNativeCards,
       showUndoToast,
+      clearConfirmationSuppression,
       showManagementPanel,
       createItemCard,
       unhideAll,
       addLibraryHideButtons,
       removeLibraryHideButtons,
       refresh,
+      takeStored,
+      refreshNativeCardVisibility,
       markScopedHidden,
       flushPendingSave,
       fetchHiddenContentUsers,
@@ -89,18 +120,11 @@
       adminUnhideForUser,
       adminHideForUser
     } = internal;
-    const INIT_FILTER_DELAY_MS = 150;
-    let observerInstalled = false;
-    JE.initializeHiddenContent = function() {
+    function start() {
       resetFromUserConfig();
       injectCSS();
-      if (!observerInstalled) {
-        setupNativeObserver();
-        observerInstalled = true;
-      }
-      if (getHiddenCount() > 0) {
-        setTimeout(filterAllNativeCards, INIT_FILTER_DELAY_MS);
-      }
+      setupNativeObserver();
+      if (getHiddenCount() > 0) filterAllNativeCards();
       JE.hiddenContent = {
         isLoadOk: internal.isLoadOk,
         isHidden,
@@ -108,6 +132,7 @@
         isHiddenOnSurface,
         hideItem,
         unhideItem,
+        unhideTitle,
         confirmAndHide,
         getSettings,
         updateSettings,
@@ -118,6 +143,7 @@
         filterRequestItems,
         filterNativeCards,
         showUndoToast,
+        clearConfirmationSuppression,
         showManagementPanel,
         createItemCard,
         unhideAll,
@@ -133,7 +159,51 @@
         adminHideForUser
       };
       console.log(`🪼 Jellyfin Enhanced: Hidden Content initialized (${getHiddenCount()} items hidden)`);
-    };
+    }
+    JE.initializeHiddenContent = liveFeature(JE, {
+      name: "hidden-content",
+      config: ["HiddenContentEnabled"],
+      documents: ["hiddenContent"],
+      first: true,
+      enabled: () => JE.pluginConfig?.HiddenContentEnabled !== false,
+      start(undo) {
+        start();
+        undo(() => {
+          Reflect.deleteProperty(JE, "hiddenContent");
+          removeLibraryHideButtons();
+          refreshNativeCardVisibility();
+        });
+        const guardChanged = () => {
+          if (getAllHiddenItems().some(export9)) void refresh();
+        };
+        window.addEventListener("je:spoiler-state-changed", guardChanged);
+        undo(() => {
+          window.removeEventListener("je:spoiler-state-changed", guardChanged);
+        });
+        if (JE.initialized) {
+          refreshNativeCardVisibility();
+          internal.addLibraryHideButtons();
+        }
+        return (change) => {
+          if (change.user || !change.stored.hiddenContent) return;
+          const buttons = JSON.stringify(getSettings());
+          takeStored(change.stored.hiddenContent);
+          if (JSON.stringify(getSettings()) === buttons) return;
+          removeLibraryHideButtons();
+          internal.addLibraryHideButtons();
+        };
+      }
+    });
+    JE.live?.feature({
+      name: "hidden-content-buttons-words",
+      words: true,
+      apply() {
+        if (JE.hiddenContent) {
+          removeLibraryHideButtons();
+          internal.addLibraryHideButtons();
+        }
+      }
+    });
   })(host.JellyfinEnhanced);
 })();
 })();

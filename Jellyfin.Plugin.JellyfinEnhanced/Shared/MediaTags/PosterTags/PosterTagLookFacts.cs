@@ -44,7 +44,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
                 Season season => season.SeriesId,
                 _ => Guid.Empty,
             };
-            var series = seriesId == Guid.Empty ? null : libraryManager.GetItemById(seriesId);
+            var series = libraryManager.FindItem(seriesId);
             var genres = item.Genres is { Length: > 0 } own ? own : series?.Genres ?? Array.Empty<string>();
             var rating = string.IsNullOrWhiteSpace(item.OfficialRating) ? series?.OfficialRating : item.OfficialRating;
             return new(item.GetBaseItemKind().ToString(), ItemLibraryResolver.Resolve(libraryManager, item, series), genres, rating);

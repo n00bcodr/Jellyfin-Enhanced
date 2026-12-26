@@ -1,9 +1,6 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
+const { test, expect, loadScripts } = require('./helpers/tag-page.cjs');
 for (const edge of ['tight', 'flush']) for (const [scale, gap, size, spacing] of [['smaller', 'tight', .85, .75], ['largest', 'roomy', 1.3, 1.5]]) {
   test(`Corners ${edge} with ${scale}/${gap}: nine anchors and indicator/progress clearance`, async ({ page }) => {
-    test.setTimeout(45000);
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.setContent(`<style>
       .card { width:180px } .cardBox { container-type:inline-size }
@@ -18,7 +15,7 @@ for (const edge of ['tight', 'flush']) for (const [scale, gap, size, spacing] of
         tagEdgeSpacing: edge, tagScale: scale, tagGap: gap, tagLayout: 'corners' }, pluginConfig: {}, t: k => k,
         tagPipeline: { registerRenderer(name, renderer) { this[name] = renderer; }, clearProcessed() {}, scheduleScan() {} } };
     }, { edge, scale, gap });
-    for (const f of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/qualitytags.js']) await page.addScriptTag({ path: path.join(root, f) });
+    await loadScripts(page, ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/qualitytags.js']);
     const rows = await page.evaluate(async () => {
       const JE = JellyfinEnhanced, L = JE.core.tagLayout;
       // The layout rules' own arithmetic, to a twentieth of a pixel. (In Chromium the whole-pixel pass then moves a
@@ -31,7 +28,6 @@ for (const edge of ['tight', 'flush']) for (const [scale, gap, size, spacing] of
       for (const slot of ['tl', 'tc', 'tr', 'ml', 'c', 'mr', 'bl', 'bc', 'br']) {
         JE.currentSettings.tagLayouts = { corners: { groups: [{ group: 'quality', slot }] } };
         await JE.reinitializeTagLayout();
-        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         L.flushFit();
         const el = host.querySelector(`[data-je-slot="${slot}"]`), chip = el.querySelector('.quality-overlay-label');
         const c = chip.getBoundingClientRect(), h = host.getBoundingClientRect(), st = getComputedStyle(el);

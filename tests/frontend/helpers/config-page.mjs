@@ -1,11 +1,11 @@
 // Boots the real admin configuration page over a fake server holding one plugin configuration (upstream ab096caf's
 // helper). Here the page is the generated configPage.html with its typed scripts and the served jeAdmin.js, as
 // tests/frontend/helpers/admin-config-page.mjs boots it.
-import assert from 'node:assert/strict';
-
-import { bootGenerated, clone, pageHtml, settle } from './admin-config-page.mjs';
+import { bootGenerated, clone, pageHtml, settle, sharePage } from './admin-config-page.mjs';
+import { until } from './runtime/clock.mjs';
 
 export { clone };
+export const change = (window, el, value) => { el.value = value; el.dispatchEvent(new window.Event('change', { bubbles: true })); };
 
 /** The page's markup and its scripts: in the rewrite both are in the generated configPage.html. */
 export const pageSource = () => pageHtml();
@@ -35,28 +35,72 @@ const answer = (lists, value) => {
     return Promise.resolve(Array.isArray(value) ? [] : {});
 };
 
-/** The page loaded over `stored`. `save()` presses Save and returns the configuration the page sent. */
-export async function bootConfigPage(t, stored, { lists = 'ok', respond } = {}) {
-    const h = bootGenerated({
-        saved: stored,
-        ajax: (request) => (request.type === 'GET' || !request.type ? respond?.(request.url) ?? answer(lists, get(request.url)) : undefined),
-        getJSON: (url) => respond?.(url) ?? answer(lists, get(url)),
-        getUsers: () => answer(lists, [{ Id: serverLists.userId, Name: 'Pat' }]),
-        globals: { jeCdnUrl: (subpath) => `http://jf.test/JellyfinEnhanced/cdn/${subpath}` },
-    });
+/**
+ * Wait until the page has nothing left to save: it is not saving, and would let the administrator leave. What waits for
+ * Apply and what was refused stay as they are.
+ */
+export async function atRest(window) {
+    const { document } = window;
+    const pending = () => {
+        if (document.getElementById('jeUndoBtn')?.disabled) return true;
+        if (!document.getElementById('jeHeld')?.hidden || document.querySelector('.je-changes-warn:not(#jeHeld)')) return false;
+        const leaving = new window.Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(leaving);
+        return leaving.defaultPrevented;
+    };
+    await until(() => !pending(), 'the page never finished saving', { within: 20_000 });
+    await settle(window);
+}
+
+const serverAnswers = ({ lists = 'ok', respond } = {}) => ({
+    ajax: (request) => (request.type === 'GET' || !request.type ? respond?.(request.url) ?? answer(lists, get(request.url)) : undefined),
+    getJSON: (url) => respond?.(url) ?? answer(lists, get(url)),
+    getUsers: () => answer(lists, [{ Id: serverLists.userId, Name: 'Pat' }]),
+});
+const globals = { jeCdnUrl: (subpath) => `http://jf.test/JellyfinEnhanced/cdn/${subpath}` };
+/** The administrator agrees to everything, or with `confirms: 'shown'` is asked; alerts are dropped, or with `alerts: 'shown'` drawn by the page. */
+const dialogs = ({ alerts, confirms } = {}) => (window) => {
+    if (confirms !== 'shown') window.JEAdmin.confirm = async () => true;
+    if (alerts !== 'shown') window.JEAdmin.alert = async () => {};
+};
+
+/**
+ * A new page loaded over `stored`. `save()` saves what was changed, applying what waits for Apply, and returns what the
+ * server then holds. `options.globals` are further browser globals, such as JellyfinEnhanced; `options.prepare(window)` runs before the page is read. `patches` has each POST admin/settings; `puts` one copy of the server's configuration per write.
+ */
+export async function bootConfigPage(t, stored, options) {
+    const h = bootGenerated({ saved: stored, ...serverAnswers(options), globals: { ...globals, ...options?.globals }, prepare: options?.prepare });
     t.after(() => h.close());
     await h.ready();
-    h.window.JEAdmin.confirm = async () => true;
-    // Alerts stay: the page draws them in the document, where the refused-save tests read them.
+    dialogs(options)(h.window);
     h.show();
     await settle(h.window, 60);
-    const puts = h.calls.puts;
-    const save = async () => {
-        const before = puts.length;
-        h.document.getElementById('JellyfinEnhancedForm').dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
-        await settle(h.window, 120);
-        assert.ok(puts.length > before, 'Save sent the configuration');
-        return puts.at(-1);
+    return over(h);
+}
+
+/**
+ * bootConfigPage on a page this file's tests hand on (see sharePage): for tests that do not ask what the page does with
+ * the lists it reads when it starts, which are 'ok' here. Call it once in a file, outside the tests.
+ */
+export function shareConfigPage() {
+    const shown = sharePage({ ...serverAnswers(), globals });
+    return async (t, stored, options) => over(await shown(t, { saved: stored, ...serverAnswers(options), prepare: dialogs(options), wait: 60 }));
+}
+
+function over({ window, document, server, identity, calls }) {
+    const submit = async () => {
+        document.getElementById('JellyfinEnhancedForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+        await settle(window);
+        await atRest(window);
     };
-    return { window: h.window, document: h.document, server: h.server, puts, save };
+    const save = async () => {
+        await submit();
+        if (!document.getElementById('jeHeld').hidden) {
+            document.getElementById('jeApplyBtn').click();
+            await settle(window);
+            await atRest(window);
+        }
+        return clone(server.config);
+    };
+    return { window, document, server, identity, puts: calls.puts, patches: calls.patches, submit, save, settle: () => settle(window) };
 }

@@ -529,11 +529,12 @@ function shiftMappings(mappings, shifts, prependedLines) {
 }
 
 /**
- * Turns one esbuild bundle into inline script text with a composed data: source map.
- * The map is relative to the script text, because Jellyfin runs these scripts by copying
+ * Turns one esbuild bundle into inline script text and its source map, which is written to a file of its own (mapPath):
+ * nothing that is served names it, so a page carries only its code. The map is relative to the script text, because Jellyfin runs these scripts by copying
  * that text into a new element. Starting on a new line keeps columns identical if a
  * document parser ever reports positions offset by the template.
  * @param {{ts: object, code: string, map: string, file: string}} input
+ * @returns {{text: string, map: string}}
  */
 export function inlineScript({ ts, code, map, file }) {
   const { code: safe, edits } = sanitizeForInline(ts, code, file);
@@ -549,10 +550,11 @@ export function inlineScript({ ts, code, map, file }) {
     names: raw.names,
     mappings: shiftMappings(raw.mappings, columnShifts(code, edits), 1),
   };
-  // base64 has no < $ { or - sequences, so the embedded TypeScript cannot reach the parser.
-  const payload = Buffer.from(JSON.stringify(composed), 'utf8').toString('base64');
-  return `\n${safe}//# sourceMappingURL=data:application/json;charset=utf-8;base64,${payload}\n`;
+  return { text: `\n${safe}`, map: `${JSON.stringify(composed)}\n` };
 }
+
+/** Where the source map of a page's script is kept: beside the client's sources, not in the plugin. */
+export const mapPath = (output, name) => `client/html-maps/${output}.${name}.js.map`;
 
 /** Proves the finished page holds exactly the generated scripts, parsed both ways. */
 function validateOutput(JSDOM, page, html, texts) {

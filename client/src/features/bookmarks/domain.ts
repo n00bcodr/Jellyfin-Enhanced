@@ -1,4 +1,4 @@
-import type { Bookmark, BookmarkMap } from './types';
+import type { Bookmark, BookmarkMap, Group, MediaTab } from './types';
 /** Ignore malformed records for presentation; retain their bytes in the saved document. */
 export function displayBookmarks(input: BookmarkMap | undefined): BookmarkMap {
  return Object.fromEntries(Object.entries(input ?? {}).filter((entry): entry is [string, Bookmark] => {
@@ -20,4 +20,21 @@ export function parseTimestampInput(value: unknown): number | null {
  const parts = text.split(':').map(Number);
  const result = parts.reduce((sum, part) => sum * 60 + part, 0);
  return Number.isFinite(result) ? result : null;
+}
+/** The kind of title a stored media type is of; older records name it in several ways. */
+export function normalizeMediaType(mediaType: string | undefined): MediaTab {
+ const type = (mediaType || '').toLowerCase();
+ if (type === 'series' || type === 'episode' || type === 'tvshow' || type === 'tv') return 'tv';
+ if (type === 'movie' || type === 'film') return 'movie';
+ return 'other';
+}
+/** The bookmarks by the item they are of, each item's in the order of their times. */
+export function groupByItem(bookmarks: BookmarkMap): Record<string, Group> {
+ const groups: Record<string, Group> = Object.create(null);
+ for (const [id, bookmark] of Object.entries(bookmarks)) {
+  const key = bookmark.itemId || bookmark.tmdbId || bookmark.tvdbId || 'unknown';
+  (groups[key] ??= { details: bookmark, bookmarks: [], type: normalizeMediaType(bookmark.mediaType) }).bookmarks.push({ ...bookmark, id });
+ }
+ for (const group of Object.values(groups)) group.bookmarks.sort((a, b) => a.timestamp - b.timestamp);
+ return groups;
 }

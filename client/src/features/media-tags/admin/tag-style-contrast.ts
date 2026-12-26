@@ -68,3 +68,44 @@ export function contrastLevel(ratio: number): { level: 'aa' | 'large' | 'low'; l
     if (ratio >= 3) return { level: 'large', label: fmt('AA large only') };
     return { level: 'low', label: fmt('Low contrast') };
 }
+
+type Triple = [number, number, number];
+/** What an artwork's dominant colour becomes on a tag (features/media-tags/layout, the Poster preset). */
+type Normalise = (dominant: Triple) => { readonly text: readonly number[]; readonly background: readonly number[] };
+
+/** Every pair of colours a poster can give: the same for every tag, so it is worked out once. */
+const bands = new WeakMap<Normalise, ReadonlyArray<{ readonly text: string; readonly background: string }>>();
+
+function bandOf(normalise: Normalise): ReadonlyArray<{ readonly text: string; readonly background: string }> {
+    const known = bands.get(normalise);
+    if (known) return known;
+    const css = (v: readonly number[]) => 'rgb(' + v.join(', ') + ')';
+    const band = new Map<string, { text: string; background: string }>();
+    // Dominant colours around the hue circle, dark to light.
+    for (let hue = 0; hue < 360; hue += 10) {
+        for (const [s, l] of [[1, 0.15], [1, 0.3], [1, 0.5], [0.6, 0.7], [1, 0.85]] as const) {
+            const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((hue / 60) % 2) - 1)), m = l - c / 2;
+            const [r, g, b] = hue < 60 ? [c, x, 0] : hue < 120 ? [x, c, 0] : hue < 180 ? [0, c, x] : hue < 240 ? [0, x, c] : hue < 300 ? [x, 0, c] : [c, 0, x];
+            const { text, background } = normalise([Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)]);
+            band.set(text.join() + '/' + background.join(), { text: css(text), background: css(background) });
+        }
+    }
+    const all = [...band.values()];
+    bands.set(normalise, all);
+    return all;
+}
+
+let last: { normalise: Normalise; text: string | undefined; background: string | undefined; worst: number } | null = null;
+
+/** The lowest contrast a tag can have on any poster, when only its text or only its background is set and the artwork gives the other. */
+export function worstOverPosters(normalise: Normalise, text: string | undefined, background: string | undefined): number {
+    // The tags of a group mostly share the colour that is set, and are asked about one after the other.
+    if (last?.normalise === normalise && last.text === text && last.background === background) return last.worst;
+    let worst = 21;
+    for (const band of bandOf(normalise)) {
+        const ratio = contrastRatio(text || band.text, background || band.background);
+        if (ratio !== null) worst = Math.min(worst, ratio);
+    }
+    last = { normalise, text, background, worst };
+    return worst;
+}

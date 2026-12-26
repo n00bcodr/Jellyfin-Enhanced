@@ -107,7 +107,7 @@ export interface TagPreviewData {
     chipTexts(card: HTMLElement, first: string | null): string[];
 }
 
-export function installUiPanelTagPreview(JE: Deps): void {
+function installUiPanelTagPreview(JE: Deps): void {
     const internal = registry(JE);
 
     /**
@@ -274,7 +274,7 @@ export function installUiPanelTagPreview(JE: Deps): void {
                     if (label) chip.dataset.jeGenre = label;
                     const glyph = document.createElement('span');
                     glyph.className = 'je-msym-outlined';
-                    glyph.textContent = icon;
+                    glyph.setAttribute('aria-hidden', 'true'); glyph.setAttribute('translate', 'no'); glyph.textContent = icon;
                     chip.appendChild(glyph);
                     const text = document.createElement('span');
                     text.className = 'genre-text';
@@ -404,9 +404,9 @@ export function installUiPanelTagPreview(JE: Deps): void {
     function chipTexts(card: HTMLElement, first: string | null): string[] {
         const lead: string[] = [];
         const rest: string[] = [];
-        const chips = card.querySelectorAll('.je-tag-slot:not([data-je-slot="hover"]) :is(.quality-overlay-label, .rating-tag, .age-rating-tag, .language-flag, .language-chip, .genre-tag, .status-tag, .awards-tag, .je-logo-chip, .custom-tag, .je-tag-pill-fact, .je-tag-more)');
+        const chips = card.querySelectorAll('.quality-overlay-label, .rating-tag, .age-rating-tag, .language-flag, .language-chip, .genre-tag, .status-tag, .awards-tag, .je-logo-chip, .custom-tag, .je-tag-pill-fact, .je-tag-more');
         for (const el of Array.from(chips)) {
-            if (!(el instanceof HTMLElement)) continue;
+            if (!(el instanceof HTMLElement) || !el.closest('.je-tag-slot:not([data-je-slot="hover"])')) continue;
             if (el.parentElement?.classList.contains('language-subtitle')) continue;
             let text: string;
             if (el.classList.contains('language-flag')) text = String(el.dataset.lang || '').toUpperCase();
@@ -584,18 +584,13 @@ export function installUiPanelTagPreview(JE: Deps): void {
         grid.append(...figures);
         const foot = document.createElement('div');
         foot.className = 'je-mtp-foot';
-        const note = document.createElement('p');
-        note.className = 'je-mtp-note';
-        note.hidden = true;
-        note.textContent = JE.t('panel_media_tags_preview_hover_hidden');
+        const note = Object.assign(document.createElement('p'), { className: 'je-mtp-note', hidden: true, textContent: JE.t('panel_media_tags_preview_hover_hidden') });
         root.append(head, grid, foot, note);
         root.setAttribute('aria-labelledby', title.id);
         mount.replaceChildren(root);
 
-        let disposed = false;
-        let suspended = false;
+        let disposed = false, suspended = false, queued = false;
         const styleOwner = {};
-        let queued = false;
         let followKey = 'movie';
         const cardOf = (figure: HTMLElement) => {
             const card = queryElement(figure, '.je-mtp-card');
@@ -610,13 +605,10 @@ export function installUiPanelTagPreview(JE: Deps): void {
         const withSource = (fn: () => void) => {
             if (!options.source) { fn(); return; }
             const saved = [JE.currentSettings, JE.pluginConfig] as const;
-            const { settings, plugin } = options.source();
-            JE.currentSettings = settings;
-            JE.pluginConfig = plugin;
+            ({ settings: JE.currentSettings, plugin: JE.pluginConfig } = options.source());
             L.invalidateSettings();
             try { fn(); } finally {
-                JE.currentSettings = saved[0];
-                JE.pluginConfig = saved[1];
+                [JE.currentSettings, JE.pluginConfig] = saved;
                 L.invalidateSettings();
             }
         };
@@ -625,6 +617,10 @@ export function installUiPanelTagPreview(JE: Deps): void {
             touch: options.touch,
         });
         const drawn = new Map<string, Drawn>();
+        // On a phone the cards are folded away behind the strip, which follows one of them: only that one is drawn until they show.
+        let unfolding: ResizeObserver | null = null;
+        const folded = () => !!unfolding && getComputedStyle(mount).display === 'none';
+        if (options.strip && typeof ResizeObserver === 'function') unfolding = new ResizeObserver(() => { if (drawn.size < SAMPLES.length && !folded()) refresh(); });
 
         /** The look line ("Corners · Full labels") for a layout and density. */
         const outcome = (layoutId: string, density: string) => JE.t('tag_looks_outcome', {
@@ -641,16 +637,17 @@ export function installUiPanelTagPreview(JE: Deps): void {
             JE.core.tagRenderer?.ensureStyles?.(JE.currentSettings, styleOwner);
             L.invalidateSettings();
             root.dataset.jeHideOnHover = String(!!JE.currentSettings?.tagsHideOnHover);
-            SAMPLES.forEach((sample, i) => {
-                const figure = figures[i];
-                if (!figure) return;
-                const card = cardOf(figure);
-                const target = queryElement(card, '.je-mtp-scalable');
-                if (!target) return;
-                const { id, type, entry } = sampleFacts(sample);
-                card.dataset.id = id;
-                card.dataset.type = type;
-                const host = L.ensureHost(target);
+            drawn.clear();
+            const alone = folded() ? followKey : null;
+            const cards = SAMPLES.flatMap((sample, i) => {
+                const figure = figures[i], target = figure && queryElement(figure, '.je-mtp-scalable');
+                if (!figure || !target || (alone && sample.key !== alone)) return [];
+                const { id, type, entry } = sampleFacts(sample), card = cardOf(figure);
+                Object.assign(card.dataset, { id, type });
+                return [{ sample, figure, card, target, id, type, entry, host: L.ensureHost(target) }];
+            });
+            // Each card is laid out once, with all of its groups.
+            L.placeTogether(() => cards.forEach(({ sample, card, target, id, entry }) => {
                 L.setCardContext(target, entry, id);
                 for (const group of GROUP_IDS) {
                     // The sample's own type decides "Where to show", as it does on a real card.
@@ -658,7 +655,8 @@ export function installUiPanelTagPreview(JE: Deps): void {
                     if (wrap) L.commitGroup(target, group, wrap);
                     else L.removeGroup(target, group);
                 }
-                L.refreshPresentation(target);
+            }));
+            cards.forEach(({ sample, figure, card, target, host, type }) => {
                 const conf = L.resolveLayout(host);
                 const source = L.lookSource(host);
                 const look = outcome(conf.layout, conf.density);
@@ -753,25 +751,26 @@ export function installUiPanelTagPreview(JE: Deps): void {
             }
         };
 
-        /** Redraw after the current event's handlers ran (a burst of changes draws once). */
+        /** Redraw once the control shows its new state. One tap asks up to four times (click, setting applied, change handler, the cards that follow it): it draws once. */
         const refresh = () => {
             if (queued || disposed || suspended) return;
             queued = true;
-            Promise.resolve().then(() => {
-                queued = false;
-                draw();
-            });
+            const redraw = async () => { try { await internal.drawWaitingTags?.(); } finally { queued = false; draw(); } };
+            if (typeof JE.core.dom?.afterNextPaint === 'function') JE.core.dom.afterNextPaint(() => { void redraw(); });
+            else queueMicrotask(() => { void redraw(); });
         };
 
         // Cards re-present on every layout reinitialisation (a rule saved, a
         // lock removed, a reset): redraw the labels and the strip with them.
         document.addEventListener('je:tag-layout-changed', refresh);
         draw();
+        unfolding?.observe(mount);
 
         /** Tear the preview down: drop the cards' controllers and ignore queued redraws. */
         const dispose = () => {
             if (disposed) return;
             disposed = true;
+            unfolding?.disconnect();
             interaction.dispose();
             JE.core.tagRenderer?.releaseStyles?.(styleOwner);
             document.removeEventListener('je:tag-layout-changed', refresh);
@@ -807,7 +806,8 @@ export function installUiPanelTagPreview(JE: Deps): void {
             follow(key: string) {
                 if (!SAMPLES.some((s) => s.key === key) || key === followKey) return;
                 followKey = key;
-                drawStrip();
+                if (drawn.has(key)) drawStrip();
+                else refresh();
             },
             dispose,
         };

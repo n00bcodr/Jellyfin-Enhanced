@@ -26,13 +26,13 @@ Preserved behavior includes per-kind detail toggles, pending promotion/removal,
 collection inheritance in Seerr, multi-item removal, all thirteen preference
 rows and their administrative gates, confirmation/native fallback, fifteen-minute
 snooze with corrupt/expired value cleanup, image/srcset/background refresh,
-watched refresh, cache invalidation, translations, and optional full reload.
+watched refresh, cache invalidation, and translations.
 The existing preference document and server storage formats are unchanged.
 The prior user-only snooze expiry migrates once to a server/user key without
 extending its deadline.
 
 Cancellation now prevents stale confirmations, settings loads/saves, mutations,
-Seerr notifications/reopening, watched requests, and reload timers from affecting
+Seerr notifications/reopening, and watched requests from affecting
 a later identity or disposed view. Failed state loads and malformed consumed
 response fields fail closed. Movie collection-scope queries wait for state and
 reject unavailable policy. Saved preferences adopt the server's returned values.

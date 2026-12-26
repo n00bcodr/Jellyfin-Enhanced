@@ -93,9 +93,9 @@ public class WatchlistSyncPlannerTests
 [Collection("Plugin singleton")]
 public class WatchlistRemovalSyncTaskTests
 {
-    private sealed record Run(int Deletes, string? DeletedPath, string? ApiUser, WatchlistSyncState State, UserItemData Data, UserItemData[] AllData);
+    private sealed record Run(int Deletes, string? DeletedPath, string? ApiUser, WatchlistSyncState State, UserItemData Data, UserItemData[] AllData, string? Failed);
 
-    private static async Task<Run> Execute(string[] previousSynced, bool jellyfinLiked, string[] seerrList, string mode = "jellyfin", bool seerrFails = false, int versions = 1)
+    private static async Task<Run> Execute(string[] previousSynced, bool jellyfinLiked, string[] seerrList, string mode = "jellyfin", bool seerrFails = false, int versions = 1, string? seerrPage = null, string? proxySays = null)
     {
         using var f = new ApiPluginFixture();
         var user = new User("alice", "default", "default") { Id = Guid.NewGuid() };
@@ -112,7 +112,7 @@ public class WatchlistRemovalSyncTaskTests
         var movies = Enumerable.Range(0, versions)
             .Select(_ => (BaseItem)new Movie { Id = Guid.NewGuid(), Name = "Matrix", ProviderIds = new() { ["Tmdb"] = "603" } }).ToArray();
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(movies);
+        library.Holds(movies);
         var users = new Mock<IUserManager>();
         var parameter = System.Linq.Expressions.Expression.Parameter(typeof(IUserManager), "u");
         var method = typeof(IUserManager).GetMethod("GetUsers", Type.EmptyTypes);
@@ -129,6 +129,7 @@ public class WatchlistRemovalSyncTaskTests
             var d = allData[i];
             dataManager.Setup(m => m.GetUserData(user, movies[i])).Returns(d);
         }
+        dataManager.AnswersBatches();
 
         var deletes = 0;
         string? deletedPath = null, apiUser = null;
@@ -143,25 +144,40 @@ public class WatchlistRemovalSyncTaskTests
                 // Seerr 3.x rejects this call (400) without mediaType.
                 if (request.RequestUri.Query != "?mediaType=movie") return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest));
                 apiUser = request.Headers.GetValues("X-Api-User").Single();
+                if (proxySays != null) return Task.FromResult(IntegrationTransport.Response(proxySays, 200, proxySays[0] == '<' ? "text/html" : "application/json"));
                 return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NoContent));
             }
+            if (seerrPage != null) return Task.FromResult(IntegrationTransport.Response(seerrPage));
             if (seerrFails) return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError));
             var results = seerrList.Select(k => new { mediaType = k.Split(':')[0], tmdbId = int.Parse(k.Split(':')[1]) });
             return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new { results })));
         });
 
-        await new WatchlistRemovalSyncTask(library.Object, users.Object, dataManager.Object, transport, f.Core.Manager, f.Core.Logger).ExecuteAsync(null!, default);
-        return new Run(deletes, deletedPath, apiUser, f.Core.Manager.GetWatchlistSyncState(user.Id), data, allData);
+        var task = new WatchlistRemovalSyncTask(library.Object, users.Object, dataManager.Object, new UserTable(user).Likes([user], movies.Select(movie => movie.Id)), transport, f.Core.Manager, f.Core.Logger);
+        var failed = await Record.ExceptionAsync(() => task.ExecuteAsync(null!, default));
+        return new Run(deletes, deletedPath, apiUser, f.Core.Manager.GetWatchlistSyncState(user.Id), data, allData, failed?.Message);
     }
 
     [Fact]
     public async Task ItemRemovedFromJellyfinIsRemovedFromSeerr()
     {
         var run = await Execute(["movie:603"], jellyfinLiked: false, seerrList: ["movie:603"]);
+        Assert.Null(run.Failed);
         Assert.Equal(1, run.Deletes);
         Assert.Equal("/api/v1/watchlist/603", run.DeletedPath);
         Assert.Equal("27", run.ApiUser);
         Assert.Empty(run.State.Synced);
+    }
+
+    // A proxy in front of Seerr answers with its own page or message: nothing was removed, so the next run tries again.
+    [Theory]
+    [InlineData("<html>Sign in</html>")]
+    [InlineData("{\"message\":\"Login required\"}")]
+    public async Task AProxysAnswerIsNotARemovalFromSeerr(string proxySays)
+    {
+        var run = await Execute(["movie:603"], jellyfinLiked: false, seerrList: ["movie:603"], proxySays: proxySays);
+        Assert.Equal(1, run.Deletes);
+        Assert.Equal(["movie:603"], run.State.Synced);
     }
 
     [Fact]
@@ -205,6 +221,18 @@ public class WatchlistRemovalSyncTaskTests
     public async Task UnreadableSeerrWatchlistRemovesNothingAndKeepsTheState()
     {
         var run = await Execute(["movie:603"], jellyfinLiked: false, seerrList: [], seerrFails: true);
+        Assert.Contains("1 user(s) could not be synced", run.Failed); // failed in Scheduled Tasks
+        Assert.Equal(0, run.Deletes);
+        Assert.Equal(["movie:603"], run.State.Synced);
+    }
+
+    // The row that cannot be read may be the very title: it is not missing from the list, the list is unreadable.
+    [Fact]
+    public async Task AWatchlistRowThatCannotBeReadRemovesNothingAndKeepsTheState()
+    {
+        var run = await Execute(["movie:603"], jellyfinLiked: true, seerrList: [], mode: "both", seerrPage: "{\"results\":[{\"mediaType\":\"movie\",\"title\":\"Matrix\"}]}");
+        Assert.Contains("1 user(s) could not be synced", run.Failed);
+        Assert.True(run.Data.Likes);
         Assert.Equal(0, run.Deletes);
         Assert.Equal(["movie:603"], run.State.Synced);
     }
@@ -245,5 +273,28 @@ public class SeerrWatchlistReaderTests
             Task.FromResult(IntegrationTransport.Response("{\"message\":\"Unknown query parameter 'take'\"}", 400)));
         Assert.Null(await SeerrWatchlistReader.ReadKeysAsync(
             transport.CreateClient(""), "http://seerr.test", "5", "key"));
+    }
+
+    [Theory]
+    [InlineData("{\"mediaType\":\"movie\"}")]
+    [InlineData("{\"mediaType\":\"movie\",\"tmdbId\":null}")]
+    [InlineData("{\"mediaType\":\"movie\",\"tmdbId\":0}")]
+    [InlineData("{\"mediaType\":\"movie\",\"tmdbId\":\"tt0133093\"}")]
+    [InlineData("{\"mediaType\":\"movie\",\"tmdbId\":6.5}")]
+    [InlineData("{\"tmdbId\":603}")]
+    [InlineData("{\"mediaType\":\"\",\"tmdbId\":603}")]
+    [InlineData("{\"mediaType\":\"person\",\"tmdbId\":603}")]
+    [InlineData("null")]
+    public async Task ARowThatNamesNoTitleMakesTheWholeListUnreadable(string row)
+        => Assert.Null(await ReadRows("{\"mediaType\":\"tv\",\"tmdbId\":5}," + row));
+
+    [Fact]
+    public async Task ATmdbIdSentAsTextIsRead()
+        => Assert.Equal(["movie:603"], (await ReadRows("{\"mediaType\":\"movie\",\"tmdbId\":\"603\"}"))!);
+
+    private static async Task<HashSet<string>?> ReadRows(string rows)
+    {
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("{\"totalPages\":1,\"results\":[" + rows + "]}")));
+        return await SeerrWatchlistReader.ReadKeysAsync(transport.CreateClient(""), "http://seerr.test", "5", "key");
     }
 }

@@ -49,4 +49,18 @@ public class IntegrationDiscoverFiltersTests
             ("firstAirDateGte", "2000-01-01&api_key=x"), ("voteAverageGte", "8;drop"), ("language", "english"), ("genre", "16 OR 1=1"),
             ("watchRegion", "usa"), ("certification", "<script>"), ("primaryReleaseDateGte", "2000-01-01"))));
     }
+
+    // Ratings are written as each country writes them: TMDB lists "M/12" for Portugal and "U/A 13+" for India.
+    [Theory]
+    [InlineData("U/A 13+", true)]
+    [InlineData("M/12|M/16", true)]
+    [InlineData("Från 7 år", true)]
+    [InlineData("Genel İzleyici (Kitlesi)", true)]
+    [InlineData("น 13+", true)]
+    [InlineData("a|", false)]
+    [InlineData("a\nb", false)]
+    [InlineData("a\n", false)]
+    [InlineData("a:b", false)]
+    public void ARatingIsKeptAsItsCountryWritesIt(string rating, bool kept)
+        => Assert.Equal(kept ? $"&certification={Uri.EscapeDataString(rating)}" : string.Empty, DiscoverFilters.ToTmdbTvQuery(Query(("certification", rating))));
 }

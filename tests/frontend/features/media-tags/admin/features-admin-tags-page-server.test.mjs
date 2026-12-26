@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHarness, deferred, plain, jsRoot } from '../../../helpers/harness.mjs';
-import { LIBRARY, OTHER_LIBRARY, BASE, catalog, same, serverPatch, boot, setup, TWO_PAGES, signedIn } from '../../../helpers/admin-tags-page.mjs';
+import { LIBRARY, OTHER_LIBRARY, BASE, catalog, same, serverPatch, boot as ownBoot, sharedAdminPage, TWO_PAGES, signedIn } from '../../../helpers/admin-tags-page.mjs';
+
+const { boot, setup } = sharedAdminPage();
 
 test('a save sends only the changed fields, each with the value read before the edit', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['layout-display'] });
   // Another admin (or the main configuration page) changed two fields meanwhile.
   h.server.DevMode = true;
   h.server.GenreTagsEnabled = true;
@@ -28,7 +30,7 @@ test('another administrator\'s save between this page\'s read and its write is k
   const server = structuredClone(BASE);
   const gate = deferred();
   let first = true;
-  const h = boot(t, {
+  const h = boot(t, { sections: ['layout-display'],
     server,
     // Hold this page's request until a second administrator saved another field.
     patch: async (body) => { if (first) { first = false; await gate.promise; } return serverPatch(server, body); },
@@ -47,7 +49,7 @@ test('another administrator\'s save between this page\'s read and its write is k
 });
 
 test('both administrators editing the same field: Changed elsewhere, nothing overwritten, Keep mine or Take theirs', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['badges-windows', 'layout-display'] });
   h.server.StatusTagsJustAddedDays = 9;   // saved by someone else after this page loaded 7
   h.change(h.$('#statusTagsJustAddedDays'), '8');
   h.change(h.$('#tagsHideOnHover'), true);
@@ -85,7 +87,7 @@ test('both administrators editing the same field: Changed elsewhere, nothing ove
 });
 
 test('a failed save says so, keeps the change and retries', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['layout-display'] });
   h.expectConsoleError(/could not save the Media Tags settings/);
   let fail = true;
   // A second page over a server that fails once.
@@ -111,7 +113,7 @@ test('a failed save survives navigating to another Media Tags view: still pendin
   let fail = true;
   const writes = [];
   const asked = [];
-  const h = boot(t, {
+  const h = boot(t, { sections: ['layout-display'],
     server,
     url: 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=layout',
     patch: (body) => { if (fail) throw new Error('offline'); writes.push(body); return serverPatch(server, body); },
@@ -156,7 +158,7 @@ test('a failed save survives navigating to another Media Tags view: still pendin
 
 test('a torn-down page saves nothing: a reused root has one set of listeners, and Back/Forward saves a change once', async t => {
   const server = structuredClone(BASE);
-  const h = boot(t, { server, url: 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=layout' });
+  const h = boot(t, { sections: ['layout-display'], server, url: 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=layout' });
   h.document.body.innerHTML = TWO_PAGES;
   const [first, second] = h.document.querySelectorAll('.page');
   // A view torn down while its controls are still in the document: an event saves nothing.
@@ -187,7 +189,7 @@ test('a cache summary that answers after the page was torn down starts no pollin
   const answer = deferred();
   let summaries = 0;
   const server = structuredClone(BASE);
-  const h = boot(t, {
+  const h = boot(t, { sections: ['overview', 'server-cache'], asOpened: true,
     server,
     apiClient: {
       ajax: async (request) => {
@@ -215,7 +217,7 @@ test('the cache rebuild poll redraws only the cache card: a focused Layout or Ru
   const polls = [];
   let rebuilding = true;
   const rules = [{ Enabled: true, When: [{ Field: 'type', Value: 'Episode' }], Layout: 'bands', Density: 'full' }, { Enabled: true, When: [{ Field: 'type', Value: 'Movie' }], Layout: 'minimal', Density: 'full' }];
-  const h = boot(t, { server: { ...BASE, TagLookRules: rules }, routes: { '/tag-cache/summary': () => ({ enabled: true, entries: 123, lastModified: 0, rebuilding }) } });
+  const h = boot(t, { sections: ['overview', 'layout-groups', 'rules', 'server-cache'], server: { ...BASE, TagLookRules: rules }, routes: { '/tag-cache/summary': () => ({ enabled: true, entries: 123, lastModified: 0, rebuilding }) } });
   const realSetTimeout = h.window.setTimeout;
   h.window.setTimeout = (fn, ms, ...rest) => (ms === 3000 ? (polls.push(fn), 777) : realSetTimeout(fn, ms, ...rest));
   const root = h.document.getElementById('jeTaRoot');
@@ -252,11 +254,44 @@ test('the cache rebuild poll redraws only the cache card: a focused Layout or Ru
   assert.equal(polls.length, 0);
 });
 
+test('Overview: an idle server cache says Idle and why, and still offers Rebuild; a live one says On with its count', async t => {
+  let summary = { enabled: true, idle: true, entries: 0, lastModified: 0, rebuilding: false };
+  const h = boot(t, { server: BASE, routes: { '/tag-cache/summary': () => summary } });
+  const root = h.document.getElementById('jeTaRoot');
+  const asked = [];
+  const ctx = h.A.createPage(root, structuredClone(BASE), { confirm: (text) => { asked.push(text); return false; } });
+  h.cleanup.push(() => ctx.dispose());
+  for (let i = 0; i < 5; i++) await h.settle();
+  const state = root.querySelector('[data-ov="cache-state"]');
+  assert.equal(state.textContent, 'Idle');
+  assert.equal(state.dataset.state, 'off');
+  assert.match(root.querySelector('[data-ov="cache"]').textContent, /^Idle: nothing uses the cache \(no poster tag type/);
+  assert.equal(root.querySelector('[data-ov="rebuild"]').disabled, false, 'a rebuild also brings an idle cache back');
+  // Asked to rebuild while idle, it does not promise an existing cache that keeps serving.
+  await h.A.rebuildCache(ctx);
+  assert.match(asked[0], /The cache is idle, so nothing is loaded: until the rebuild is done, browsers fetch tag data page by page\./);
+  assert.doesNotMatch(asked[0], /existing cache/);
+
+  // Live again (a tag type was turned on): the usual count.
+  summary = { enabled: true, idle: false, entries: 4845, lastModified: 0, rebuilding: false };
+  await h.A.cacheSummary(ctx);
+  assert.equal(state.textContent, 'On');
+  assert.equal(state.dataset.state, 'on');
+  assert.match(root.querySelector('[data-ov="cache"]').textContent, /4,845/);
+  await h.A.rebuildCache(ctx);
+  assert.match(asked[1], /Tags keep serving from the existing cache until the rebuild is done\./);
+
+  // A rebuild started while idle shows as a rebuild, not as idle.
+  summary = { enabled: true, idle: false, entries: 0, lastModified: 0, rebuilding: true };
+  await h.A.cacheSummary(ctx);
+  assert.equal(state.textContent, 'Rebuilding');
+});
+
 test('the page shown again while a save is on its way keeps the value being saved, and a later edit saves after it', async t => {
   const server = structuredClone(BASE);
   const gate = deferred();
   let held = true;
-  const h = boot(t, {
+  const h = boot(t, { sections: ['layout-display'],
     server,
     patch: async (body) => { if (held) { held = false; await gate.promise; } return serverPatch(server, body); },
   });
@@ -284,10 +319,41 @@ test('the page shown again while a save is on its way keeps the value being save
   assert.equal(ctx.pending(), false);
 });
 
+test('the page shown again: a change saved while its settings are read again is not replaced by that older answer', async t => {
+  const server = structuredClone(BASE);
+  let read = null;
+  const h = boot(t, { sections: ['layout-display', 'rules'],
+    server,
+    // Jellyfin reads the configuration when the request arrives; a slow answer is older than a save made meanwhile.
+    apiClient: { getPluginConfiguration: async () => { const answer = structuredClone(server); if (read) { read.started = true; await read.gate.promise; } return answer; } },
+  });
+  h.document.body.innerHTML = TWO_PAGES;
+  const page = h.document.querySelector('.page');
+  const ctx = await h.A.activate(page);
+  read = { started: false, gate: deferred() };
+  const again = h.A.activate(page);
+  await h.settle();
+  assert.equal(read.started, true, 'the settings are being read again');
+  h.change(page.querySelector('#tagsHideOnHover'), true);
+  const rule = { Id: 'first', Enabled: true, When: [{ Field: 'type', Value: 'movie' }], Layout: 'bands', Density: 'full' };
+  ctx.set('TagLookRules', [rule]);
+  assert.equal(await ctx.flush(), true);
+  assert.equal(server.TagsHideOnHover, true, 'saved before the answer arrives');
+  read.gate.resolve();
+  assert.equal(await again, ctx);
+  assert.equal(ctx.config.TagsHideOnHover, true);
+  assert.equal(page.querySelector('#tagsHideOnHover').checked, true, 'the switch still shows what the server holds');
+  assert.equal(page.querySelectorAll('.je-ta-rule[data-index]').length, 1, 'and the new rule is still listed');
+  // The next rule is added to the first, not in its place, and nothing claims another administrator changed the rules.
+  ctx.set('TagLookRules', [...ctx.config.TagLookRules, { ...rule, Id: 'second' }]);
+  assert.equal(await ctx.flush(), true);
+  assert.deepEqual(server.TagLookRules.map((r) => r.Id), ['first', 'second']);
+});
+
 test('the settings failing to load show an error with Retry, not an endless loading line', async t => {
   const server = structuredClone(BASE);
   let fail = true;
-  const h = boot(t, { server, apiClient: { getPluginConfiguration: async () => { if (fail) throw new Error('offline'); return structuredClone(server); } } });
+  const h = boot(t, { sections: ['layout-display'], server, apiClient: { getPluginConfiguration: async () => { if (fail) throw new Error('offline'); return structuredClone(server); } } });
   h.expectConsoleError(/could not load the Media Tags settings/);
   h.document.body.innerHTML = '<div class="page" data-role="page" id="JellyfinEnhancedPage"><div id="media-tags" class="jellyfin-tab-content je-mt-tab active"><div class="je-tag-admin"><p class="je-ta-wait" role="status">Loading Media Tags settings…</p></div></div></div>';
   const page = h.document.querySelector('.page');
@@ -307,7 +373,7 @@ test('the settings failing to load show an error with Retry, not an endless load
 
 
 test('Server: cache off keeps the browser cache on, excluded libraries and the clear signal are saved', async t => {
-  const h = setup(t, { config: { TagCacheExcludeLibraries: true, TagCacheExcludedLibraryIds: OTHER_LIBRARY } });
+  const h = setup(t, { sections: ['server'], config: { TagCacheExcludeLibraries: true, TagCacheExcludedLibraryIds: OTHER_LIBRARY } });
   await h.settle(); await h.settle();
   const boxes = h.$$('[data-libs] input');
   assert.deepEqual(boxes.map((b) => [b.dataset.libraryId, b.checked]), [[LIBRARY, false], [OTHER_LIBRARY, true]]);
@@ -358,7 +424,7 @@ for (const action of ['#jeTaApplyAll', '#rebuildTagCacheBtn']) {
   test(`a session switch while ${action} flushes pending fields prevents its POST`, async t => {
     let user = 'admin-a';
     const held = deferred();
-    const h = setup(t, { apiClient: { getCurrentUserId: () => user }, patch: () => held.promise });
+    const h = setup(t, { sections: ['overview', 'server-cache', 'layout-display'], apiClient: { getCurrentUserId: () => user }, patch: () => held.promise });
     h.ctx.set('TagsHideOnHover', true);
     h.$(action).click();
     await h.settle();
@@ -379,7 +445,7 @@ test('signing out drops the pending edits and the view; the next administrator s
   const server = structuredClone(BASE);
   let fail = true;
   const { who, apiClient } = signedIn();
-  const h = boot(t, { server, session: true, apiClient, patch: (body) => { if (fail) throw new Error('offline'); return serverPatch(server, body); } });
+  const h = ownBoot(t, { sections: ['layout-display'], server, session: true, apiClient, patch: (body) => { if (fail) throw new Error('offline'); return serverPatch(server, body); } });
   h.expectConsoleError(/could not save the Media Tags settings/);
   h.document.body.innerHTML = TWO_PAGES;
   const [first, second] = h.document.querySelectorAll('.page');
@@ -418,7 +484,7 @@ test('answers for the signed-out session are ignored: a save on its way, and set
   const load = deferred();
   let holdLoad = false;
   const { apiClient } = signedIn();
-  const h = boot(t, {
+  const h = ownBoot(t, { sections: ['layout-display'],
     server, session: true,
     apiClient: { ...apiClient, getPluginConfiguration: async () => { if (holdLoad) { holdLoad = false; await load.promise; } return structuredClone(server); } },
     patch: async () => { await held.promise; throw new Error('offline'); },
@@ -454,7 +520,7 @@ test('another server (or a missed sign-out) is noticed before saving or showing 
   let fail = true;
   const { who, apiClient } = signedIn();
   // No core/session.js: the page compares the ApiClient identity itself.
-  const h = boot(t, { server, apiClient, patch: (body) => { if (fail) throw new Error('offline'); return serverPatch(server, body); } });
+  const h = boot(t, { sections: ['layout-display'], server, apiClient, patch: (body) => { if (fail) throw new Error('offline'); return serverPatch(server, body); } });
   h.expectConsoleError(/could not save the Media Tags settings/);
   h.document.body.innerHTML = TWO_PAGES;
   const [first, second] = h.document.querySelectorAll('.page');
@@ -486,7 +552,7 @@ for (const session of [false, true]) {
     const { who, apiClient } = signedIn();
     const loads = [];
     let held = null;
-    const h = boot(t, {
+    const h = (session ? ownBoot : boot)(t, { sections: ['layout-display'],
       server: servers['server-a'], session,
       apiClient: {
         ...apiClient,
@@ -540,7 +606,7 @@ test('the preview\'s Tag Styles from the previous server are not drawn after a s
   const server = structuredClone({ ...BASE, TagStylesEnabled: true });
   const { who, apiClient } = signedIn();
   const styles = deferred();
-  const h = boot(t, {
+  const h = ownBoot(t, { sections: ['colours'],
     server, apiClient,
     routes: { '/JellyfinEnhanced/tag-styles': async () => { await styles.promise; return { quality: { '4K': { color: 'rgba(40, 50, 60, 1)' } } }; } },
   });
@@ -562,7 +628,7 @@ test('a leave prompt answered after the administrator changed takes no one back 
   const server = structuredClone(BASE);
   const { apiClient } = signedIn();
   const prompts = [];
-  const h = boot(t, {
+  const h = ownBoot(t, { sections: ['layout-display'],
     server, session: true, apiClient,
     patch: () => { throw new Error('offline'); },
     // The dashboard's confirm dialog, answered when the test says.
@@ -599,7 +665,7 @@ test('a destructive action confirmed after the administrator changed does not ru
   const server = structuredClone(BASE);
   const { apiClient } = signedIn();
   const prompts = [];
-  const h = boot(t, {
+  const h = ownBoot(t, { sections: ['overview', 'server-cache'],
     server, session: true, apiClient,
     globals: { Dashboard: { confirm: (text, title, answer) => { prompts.push(answer); } } },
   });
@@ -643,7 +709,7 @@ test('Rules: the item titles arriving keep keyboard focus on a look\'s Remove an
     await t.test(act, async (st) => {
       const held = deferred();
       const requests = [];
-      const h = setup(st, {
+      const h = setup(st, { sections: ['rules'],
         config: { TagLookItemOverrides: looks },
         apiClient: {
           getJSON: async (url) => {
@@ -674,7 +740,7 @@ test('Rules: the item titles arriving keep keyboard focus on a look\'s Remove an
 test('Server: a redraw of the offered presets keeps keyboard focus on a preset\'s Share or Remove', async t => {
   const list = [{ v: 1, kind: 'je-media-tags-preset', id: 'family-ab12cd', name: 'Family', description: '', settings: { TagScale: 'larger' } },
     { v: 1, kind: 'je-media-tags-preset', id: 'night-ef34gh', name: 'Night', description: '', settings: { TagGap: 'tight' } }];
-  const h = setup(t, { config: { TagOfferedPresets: JSON.stringify(list) }, url: 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=server' });
+  const h = setup(t, { sections: ['server'], config: { TagOfferedPresets: JSON.stringify(list) }, url: 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=server' });
   for (let i = 0; i < 5; i++) await h.settle();
   for (const action of ['share', 'remove']) {
     const button = h.$(`[data-offer-id="night-ef34gh"] [data-offer-action="${action}"]`);
@@ -686,7 +752,7 @@ test('Server: a redraw of the offered presets keeps keyboard focus on a preset\'
 });
 
 test('Overview: a redraw of the group buttons keeps keyboard focus on the same group', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['overview', 'groups'] });
   for (let i = 0; i < 5; i++) await h.settle();
   const button = h.$('.je-ta-ov-group[data-group="rating"]');
   button.focus();
@@ -703,7 +769,7 @@ const libraryBoxes = (root) => [...root.querySelectorAll('[data-libs] input')].m
 
 test('Server: a replacement view never shows or writes the previous view\'s library list; ticking one keeps a newly excluded library', async t => {
   const old = [{ ItemId: LIBRARY, Name: 'Movies' }];
-  const h = setup(t, { config: { TagCacheExcludeLibraries: true }, apiClient: { getJSON: async () => old } });
+  const h = setup(t, { sections: ['server-cache'], config: { TagCacheExcludeLibraries: true }, apiClient: { getJSON: async () => old } });
   await settleMany(h);
   h.ctx.openTab('server');
   assert.deepEqual(libraryBoxes(h.root), [{ id: LIBRARY, checked: false }]);
@@ -728,7 +794,7 @@ test('Server: a replacement view never shows or writes the previous view\'s libr
 });
 
 test('Server: ticking or unticking a library changes only that id; ids the list does not show are kept', async t => {
-  const h = setup(t, { config: { TagCacheExcludeLibraries: true, TagCacheExcludedLibraryIds: `${THIRD_LIBRARY},${OTHER_LIBRARY}` } });
+  const h = setup(t, { sections: ['server-cache'], config: { TagCacheExcludeLibraries: true, TagCacheExcludedLibraryIds: `${THIRD_LIBRARY},${OTHER_LIBRARY}` } });
   await settleMany(h);
   h.ctx.openTab('server');
   h.change(h.root.querySelector(`[data-library-id="${LIBRARY}"]`), true);
@@ -744,7 +810,7 @@ test('Server: after a same-tab server switch the new view shows only its own lib
   const server = structuredClone({ ...BASE, TagCacheExcludeLibraries: true, TagCacheExcludedLibraryIds: OTHER_LIBRARY });
   const { who, apiClient } = signedIn('admin-a', 'server-1');
   let answer = async () => [{ ItemId: '11111111111111111111111111111111', Name: 'Server 1 Movies' }];
-  const h = boot(t, { server, session: true, apiClient: { ...apiClient, getJSON: (url) => (url.includes('VirtualFolders') ? answer() : Promise.resolve([])) } });
+  const h = ownBoot(t, { sections: ['server-cache'], server, session: true, apiClient: { ...apiClient, getJSON: (url) => (url.includes('VirtualFolders') ? answer() : Promise.resolve([])) } });
   h.document.body.innerHTML = TWO_PAGES;
   const [first, second] = h.document.querySelectorAll('.page');
   const a = await h.A.activate(first);
@@ -777,7 +843,7 @@ function window_signOut(h, who, serverName) {
 }
 
 test('Server: a library list redrawn while a box has focus updates it in place, so it keeps focus', async t => {
-  const h = setup(t, { config: { TagCacheExcludeLibraries: true } });
+  const h = setup(t, { sections: ['server-cache'], config: { TagCacheExcludeLibraries: true } });
   await settleMany(h);
   h.ctx.openTab('server');
   const box = h.root.querySelector(`[data-library-id="${OTHER_LIBRARY}"]`);
@@ -791,7 +857,7 @@ test('Server: a library list redrawn while a box has focus updates it in place, 
 
 test('Overview: a new view shows its own cache summary, never the previous view\'s counts', async t => {
   let summary = async () => ({ enabled: true, entries: 1234, lastModified: 0, rebuilding: false });
-  const h = setup(t, { routes: { '/tag-cache/summary': () => summary() } });
+  const h = setup(t, { sections: ['overview', 'server-cache'], routes: { '/tag-cache/summary': () => summary() } });
   await settleMany(h);
   h.ctx.openTab('overview');
   await settleMany(h);
@@ -813,7 +879,7 @@ test('Overview: a new view shows its own cache summary, never the previous view\
 
 test('Rules: a late library list keeps the condition being entered and its focus; a replacement view never offers an earlier view\'s list', async t => {
   const libraries = [{ ItemId: LIBRARY, Name: 'Movies' }, { ItemId: OTHER_LIBRARY, Name: 'Shows' }];
-  const h = setup(t, { apiClient: { getJSON: async () => libraries } });
+  const h = setup(t, { sections: ['rules'], apiClient: { getJSON: async () => libraries } });
   await settleMany(h);
   h.ctx.openTab('rules');
   assert.equal(h.$('[data-rule="value"]').tagName, 'SELECT', 'the first view has its list');
@@ -851,7 +917,7 @@ test('Rules: a late library list keeps the condition being entered and its focus
 
 test('Rules: on the first view a library id typed before the list arrives is kept, with focus', async t => {
   const gate = deferred();
-  const h = setup(t, { apiClient: { getJSON: () => gate.promise } });
+  const h = setup(t, { sections: ['rules'], apiClient: { getJSON: () => gate.promise } });
   await settleMany(h);
   h.ctx.openTab('rules');
   const control = h.$('[data-rule="value"]');
@@ -869,7 +935,7 @@ for (const why of ['failed', 'conflict']) {
   test(`Rebuild while a change is not saved (${why}) says why and rebuilds nothing; once saved it rebuilds`, async t => {
     let fail = why === 'failed';
     const server = structuredClone({ ...BASE, LeavingSoonCollections: 'Original' });
-    const h = setup(t, {
+    const h = setup(t, { sections: ['overview', 'server-cache', 'badges-leaving'],
       config: { LeavingSoonCollections: 'Original' },
       url: 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=server',
       patch: (body) => { if (fail) throw new Error('offline'); return serverPatch(server, body); },
@@ -900,7 +966,7 @@ for (const why of ['failed', 'conflict']) {
 test('the save indicator keeps keyboard focus when Retry is used: on the indicator while it saves, on Retry when it fails again', async t => {
   let fail = true;
   const server = structuredClone(BASE);
-  const h = setup(t, { patch: (body) => { if (fail) throw new Error('offline'); return serverPatch(server, body); } });
+  const h = setup(t, { sections: ['layout-display'], patch: (body) => { if (fail) throw new Error('offline'); return serverPatch(server, body); } });
   h.expectConsoleError(/could not save the Media Tags settings/);
   await settleMany(h, 4);
   const chip = h.$('#jeTaSaved');
@@ -927,7 +993,7 @@ test('the save indicator keeps keyboard focus when Retry is used: on the indicat
 
 for (const choice of ['keep', 'theirs']) {
   test(`the save indicator keeps keyboard focus after ${choice === 'keep' ? 'Keep mine' : 'Take theirs'}`, async t => {
-    const h = setup(t, { config: { AwardsTagsImdbList: 'ls000001' } });
+    const h = setup(t, { sections: ['group-awards'], config: { AwardsTagsImdbList: 'ls000001' } });
     await settleMany(h, 4);
     h.ctx.set('AwardsTagsImdbList', 'ls000002');
     h.server.AwardsTagsImdbList = 'ls000003';
@@ -949,7 +1015,7 @@ test('the TMDB and MDBList card links keep keyboard focus when their section is 
   for (const [tab, selector] of [['badges', '[data-section="badges-tmdb"] a.je-ta-link'], ['groups', '[data-mdblist] a.je-ta-link']]) {
     await t.test(tab, async (st) => {
       const gate = deferred();
-      const h = setup(st, { apiClient: { getJSON: () => gate.promise } });
+      const h = setup(st, { sections: ['badges-tmdb', 'group-rating', 'server-cache'], apiClient: { getJSON: () => gate.promise } });
       await settleMany(h, 4);
       h.ctx.openTab(tab);
       const link = h.$(selector);
@@ -965,7 +1031,7 @@ test('the TMDB and MDBList card links keep keyboard focus when their section is 
     });
   }
   // The cards still say what they said.
-  const h = setup(t, { config: { MdblistRatingsEnabled: true, TMDB_API_KEY: '' } });
+  const h = setup(t, { sections: ['badges-tmdb', 'group-rating', 'server-cache'], config: { MdblistRatingsEnabled: true, TMDB_API_KEY: '' } });
   await settleMany(h, 4);
   assert.match(h.$('[data-mdblist]').textContent, /On, no API key/);
   assert.match(h.$('[data-section="badges-tmdb"]').textContent, /Not set/);
@@ -981,7 +1047,7 @@ test('Custom rules: a half-filled rule stays in the table while the editor auto-
   const asStored = (rules) => rules.map(({ Icon, ...rule }) => (Icon ? { ...rule, Icon } : rule));
   let h;
   const patch = async (body) => serverPatch(h.server, { ...body, Changes: Array.isArray(body.Changes.CustomTagRules) ? { ...body.Changes, CustomTagRules: asStored(body.Changes.CustomTagRules) } : body.Changes });
-  h = setup(t, { config: { CustomTagsEnabled: true, CustomTagRules: [{ Match: 'tag', Value: 'Kids', Label: 'Kids' }] }, patch });
+  h = setup(t, { sections: ['group-custom'], config: { CustomTagsEnabled: true, CustomTagRules: [{ Match: 'tag', Value: 'Kids', Label: 'Kids' }] }, patch });
   await settleMany(h, 4);
   h.ctx.openTab('groups');
   const rows = () => h.$$('#customTagRuleRows .je-ct-row').map((row) => [row.querySelector('.je-ct-value input').value, row.querySelector('.je-ct-label input').value]);
@@ -1005,7 +1071,7 @@ test('Custom rules: a half-filled rule stays in the table while the editor auto-
 
 test('Custom rules: rules changed elsewhere redraw the table with keyboard focus (and caret) on the same control of the same row', async t => {
   const rules = [{ Match: 'tag', Value: '4K Remaster', Label: 'Remaster', Icon: null }, { Match: 'collection', Value: 'Marvel', Label: 'MCU', Icon: null }];
-  const h = setup(t, { config: { CustomTagsEnabled: true, CustomTagRules: rules } });
+  const h = setup(t, { sections: ['group-custom'], config: { CustomTagsEnabled: true, CustomTagRules: rules } });
   await settleMany(h, 4);
   h.ctx.openTab('groups');
   const label = () => h.$('#customTagRuleRows .je-ct-row[data-index="1"] .je-ct-label input');

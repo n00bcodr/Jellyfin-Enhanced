@@ -62,7 +62,8 @@ All network values enter as `unknown`. Results are accepted by guards that check
 every consumed field and return the same object (identity is preserved for
 caches and in-place updates); malformed results are dropped, a malformed page is
 a read failure (`throwOnError` callers see `SeerrDecodeError`), and malformed
-status/quota/settings/servers/candidates/rules are rejected individually.
+status/quota/settings/servers/candidates/rules are rejected individually. An issue list
+that is missing or has nothing readable in it is a failure too, never "no issues".
 Details documents stay opaque to the facade and are decoded by the parts that
 read them.
 
@@ -77,7 +78,9 @@ dialog, 404 user not found, 403 permission codes, the server's message). A
 failure with an unknown outcome after sending (lost response, timeout, unreadable
 2xx, or an unqualified proxy 5xx) is reported as "status unknown, check Seerr before requesting again" and
 the control is restored for an explicit retry; nothing is retried
-automatically. A bounded in-memory journal (`internals.jellyseerrUi.outcomes`,
+automatically. What was read before (the title, search, discovery, people, recommendations, quota) is dropped as after
+an acknowledged request, without announcing one. `cache-keys.ts` builds the cache keys and names the ones a request makes
+stale. A bounded in-memory journal (`internals.jellyseerrUi.outcomes`,
 50 entries) records acknowledged / rejected / uncertain / not-sent outcomes for
 diagnostics; it is not replayed.
 

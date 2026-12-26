@@ -158,6 +158,13 @@ test('OSD running times parse as jellyfin-web shows them', t => {
   assert.equal(parseRunningTime('1:02:03'), 3723);
   assert.equal(parseRunningTime('-21:48'), -1308);
   assert.equal(parseRunningTime(' 0:07 '), 7);
+  // In the digits of the language: Persian, Arabic, Bengali, Hindi and Marathi, Burmese.
+  for (const language of ['fa', 'ar-EG', 'bn-BD', 'mr-IN', 'my']) {
+    const said = (text) => text.replace(/\d/g, (digit) => Number(digit).toLocaleString(language));
+    assert.notEqual(said('1:02:03'), '1:02:03', language);
+    assert.equal(parseRunningTime(said('1:02:03')), 3723, language);
+    assert.equal(parseRunningTime(said('-49:58')), -2998, language);
+  }
   for (const bad of ['', 'abc', '12', '1:2:3:4', null, undefined, '1:xx']) assert.equal(parseRunningTime(bad), null, String(bad));
 });
 
@@ -208,6 +215,22 @@ test('without a <video>, Jump to Last Position returns to where a seek left from
   h.JE.jumpToLastPosition();
   assert.match(h.toasts.at(-1), /No previous position saved/, 'the jump itself is not remembered as a seek');
 });
+
+for (const [player, container] of [['mpv', 'videoPlayerContainer'], ['Jellyfin\'s YouTube player', 'youtubePlayerContainer']]) {
+  test(`without a <video> (${player}), one of another page (a trailer on the hidden Home) is not taken for the player`, async t => {
+    const h = setup(t, { clock: true });
+    h.document.querySelector('.videoPlayerContainer').className = container;
+    h.document.body.insertAdjacentHTML('afterbegin', '<div id="indexPage" class="page hide"><video></video></div>');
+    const trailer = h.document.querySelector('video');
+    h.load('enhanced/events.js');
+    h.JE.watchOsdPosition();
+    h.show(300); await flush();
+    h.advance(1000); h.dragTo(900); await flush();
+    h.JE.jumpToLastPosition(); await flush();
+    assert.deepEqual(h.seeks.map(Math.round), [75, 25]);
+    assert.equal(trailer.currentTime, 0);
+  });
+}
 
 test('without a <video>, backward seeks count, small steps and pauses do not', async t => {
   const h = setup(t);
@@ -605,6 +628,16 @@ test('without a <video>, speed leaves a track menu that opens meanwhile alone', 
   await flush(40);
   assert.equal(foreignClicks, 0, 'no audio track was chosen');
   assert.deepEqual(h.chosen, [['playbackrate', '1.25']]);
+});
+
+test('without a <video>, a track menu that opens before the settings menu does is left alone, and speed still changes', async t => {
+  const h = setup(t);
+  h.show(10);
+  h.document.addEventListener('click', () => h.document.body.insertAdjacentHTML('beforeend', '<div class="dialogContainer" id="theirs"><div class="actionSheet"><h1 class="actionSheetTitle">Audio</h1><div class="actionSheetContent"><button data-id="2">English</button></div></div></div>'), { capture: true, once: true });
+  h.JE.adjustPlaybackSpeed('increase');
+  await flush(40);
+  assert.deepEqual(h.chosen, [['playbackrate', '1.25']]);
+  assert.deepEqual([...h.document.querySelectorAll('.dialogContainer')].map(menu => [menu.id, h.window.getComputedStyle(menu).opacity !== '0']), [['theirs', true]]);
 });
 
 test('without a <video> or a settings menu, speed and aspect say they are not available', async t => {

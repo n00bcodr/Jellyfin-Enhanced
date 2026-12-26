@@ -1,8 +1,10 @@
 import type { AdminConfig, JsonValue } from '../domain/config';
 
 export type Attributes = Readonly<Record<string, string | number | boolean>>;
-/** A field's visibility condition: a toggle (or any non-empty field), or one exact value. */
-export type ShowIf = string | { id: string; equals?: string | number | boolean };
+/** A condition on one control: it is on (or not empty), or it has one exact value. */
+export interface ControlCondition { id: string; equals?: string | number | boolean }
+/** A field's visibility condition: one control's, or any of these toggles being on. */
+export type ShowIf = string | ControlCondition | { anyOf: readonly string[] };
 /** A control's value in the page, before toConfig. */
 export type UiValue = string | number | boolean;
 
@@ -62,6 +64,12 @@ export type DefineSections = (sections: SectionMap) => void;
 const NON_FIELD: readonly string[] = ['note', 'html', 'button', 'custom', 'group'];
 export function isField(item: SectionItem): item is FieldSpec {
     return !NON_FIELD.includes(item.type);
+}
+
+/** The conditions of which one has to hold. */
+export function conditionsOf(showIf: ShowIf): readonly ControlCondition[] {
+    if (typeof showIf === 'string') return [{ id: showIf }];
+    return 'anyOf' in showIf ? showIf.anyOf.map(id => ({ id })) : [showIf];
 }
 
 /** The same item with no field conversion: what a linked copy holds. */

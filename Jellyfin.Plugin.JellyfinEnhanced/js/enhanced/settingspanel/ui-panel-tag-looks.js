@@ -23,6 +23,39 @@
     return JE.internals.enhancedUi = JE.internals.enhancedUi || {};
   }
 
+  // client/src/features/media-tags/settings/look-names.ts
+  var field = (value, key) => value !== null && typeof value === "object" ? Reflect.get(value, key) : void 0;
+  var itemsOf = (response) => {
+    const items = field(response, "Items");
+    return Array.isArray(items) ? items : [];
+  };
+  async function libraryNames(getJson, userId, normalizeId, failed) {
+    const names = /* @__PURE__ */ new Map();
+    try {
+      for (const view of itemsOf(await getJson("UserViews", { userId }))) {
+        const id = normalizeId(String(field(view, "Id") || ""));
+        if (id) names.set(id, String(field(view, "Name") || id));
+      }
+    } catch (err) {
+      console.warn("🪼 Jellyfin Enhanced: could not load libraries for tag look rules", err);
+      failed?.();
+    }
+    return names;
+  }
+  async function genreNames(getJson, userId, failed) {
+    const names = /* @__PURE__ */ new Set();
+    try {
+      for (const genre of itemsOf(await getJson("Genres", { userId, SortBy: "SortName", SortOrder: "Ascending", Recursive: true, EnableImages: false, EnableTotalRecordCount: false }))) {
+        const name = field(genre, "Name");
+        if (name) names.add(String(name));
+      }
+    } catch (err) {
+      console.warn("🪼 Jellyfin Enhanced: could not load genres for tag look rules", err);
+      failed?.();
+    }
+    return [...names];
+  }
+
   // client/src/features/shared/dom.ts
   function querySelect(root, selector) {
     const found = root.querySelector(selector);
@@ -39,11 +72,6 @@
   var LAYOUTS = ["corners", "bands", "caption", "summary", "minimal"];
   var TITLE_BATCH = 50;
   var CONFIRM_MS = 4e3;
-  var field = (value, key) => value !== null && typeof value === "object" ? Reflect.get(value, key) : void 0;
-  var itemsOf = (response) => {
-    const items = field(response, "Items");
-    return Array.isArray(items) ? items : [];
-  };
   function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -137,9 +165,10 @@
         .je-tag-looks-move { width: 36px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; }
         .je-tag-looks-move .material-icons { font-size: 16px; }
         .je-tag-looks-pill[aria-pressed="true"] { background: rgba(76,175,80,0.35); border-color: rgba(76,175,80,0.8); }
+        @media (forced-colors: active) { .je-tag-looks-pill[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; } }
         .je-tag-looks-danger { color: #ff8a80 !important; }
         .je-tag-looks-locks { margin-top: 14px; }
-        .je-tag-looks-locks-toggle { display: none; }
+        .je-tag-looks-locks-toggle, .je-tag-looks-error:empty { display: none; }
         .je-tag-looks [hidden] { display: none !important; }
         .je-tag-looks-locks-head .je-tag-looks-unlock-all { margin-left: auto; }
         .je-tag-looks-locked-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow: auto; }
@@ -175,7 +204,6 @@
         .je-tag-looks-outcome-row { display: flex; flex-wrap: wrap; gap: 8px; }
         .je-tag-looks-outcome-row label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; flex: 1 1 120px; min-width: 0; }
         .je-tag-looks-error { color: #ff8a80; font-size: 13px; }
-        .je-tag-looks-error:empty { display: none; }
         .je-tag-looks-buttons { position: static; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 -12px -12px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid rgba(255,255,255,0.1); border-radius: 0 0 8px 8px; background: rgb(22, 30, 34); }
         .je-tag-looks-form.je-form-visible .je-tag-looks-buttons { position: sticky; }
         .je-tag-looks-buttons .je-tag-looks-save { background: #0077a3; border-color: #0077a3; min-height: 36px; padding: 0 14px; font-size: 13px; }
@@ -224,35 +252,12 @@
       const client = apiClient();
       return client.ajax({ type: "GET", url: client.getUrl(path, query), dataType: "json" });
     }
-    async function loadLibraries(state) {
-      if (state.libraries) return;
-      const map = /* @__PURE__ */ new Map();
-      try {
-        const resp = await getJson("UserViews", { userId: userId() });
-        for (const view of itemsOf(resp)) {
-          const id = tagLook().normalizeId(String(field(view, "Id") || ""));
-          if (id) map.set(id, String(field(view, "Name") || id));
-        }
-      } catch (err) {
-        console.warn("🪼 Jellyfin Enhanced: could not load libraries for tag look rules", err);
-      }
-      state.libraries = map;
-    }
-    async function loadGenres(state) {
-      if (state.genres) return;
-      try {
-        const resp = await getJson("Genres", { userId: userId(), SortBy: "SortName", SortOrder: "Ascending", Recursive: true, EnableImages: false, EnableTotalRecordCount: false });
-        const names = /* @__PURE__ */ new Set();
-        for (const g of itemsOf(resp)) {
-          const name = field(g, "Name");
-          if (name) names.add(String(name));
-        }
-        state.genres = Array.from(names);
-      } catch (err) {
-        console.warn("🪼 Jellyfin Enhanced: could not load genres for tag look rules", err);
-        state.genres = [];
-      }
-    }
+    const loadLibraries = async (state) => {
+      state.libraries ?? (state.libraries = await libraryNames(getJson, userId(), (id) => tagLook().normalizeId(id) ?? "", state.failed));
+    };
+    const loadGenres = async (state) => {
+      state.genres ?? (state.genres = await genreNames(getJson, userId(), state.failed));
+    };
     function knownRatings() {
       const seen = /* @__PURE__ */ new Set();
       try {
@@ -277,7 +282,7 @@
         try {
           const resp = await owner.client.ajax({
             type: "GET",
-            url: owner.client.getUrl(`Users/${owner.user}/Items`, { Ids: batch.join(","), EnableImages: false, EnableUserData: false }),
+            url: owner.client.getUrl("Items", { userId: owner.user, Ids: batch.join(","), EnableImages: false, EnableUserData: false }),
             dataType: "json"
           });
           if (!owner.current()) return;
@@ -288,6 +293,7 @@
         } catch (err) {
           if (!owner.current()) return;
           console.warn("🪼 Jellyfin Enhanced: could not load locked item titles", err);
+          state.failed?.();
         }
         for (const id of batch) if (!state.titles.has(id)) state.titles.set(id, { name: "", type: "" });
       }
@@ -341,7 +347,6 @@
           unlockAll.dataset.confirm = "1";
           unlockAll.textContent = JE.t("tag_looks_unlock_all_confirm");
           setTimeout(() => {
-            if (!unlockAll.isConnected) return;
             delete unlockAll.dataset.confirm;
             unlockAll.textContent = JE.t("tag_looks_unlock_all");
           }, CONFIRM_MS);
@@ -393,16 +398,15 @@
             if (live.isConnected) live.textContent = message;
           }, 30);
         },
-        // Changes show at once; a failed save puts the previous rules or
-        // locks back (core/tag-look.js), says so and redraws the lists.
+        // Changes show at once; a failed save puts the previous rules or locks back (core/tag-look.js), says so and
+        // redraws the lists. Whoever has left is told nothing: their change counts as not saved here, although it was.
         settle: (saving, doneKey) => {
+          const epoch = JE.session?.getEpoch();
           saving.then((saved) => {
-            if (saved) {
-              if (doneKey) JE.toast?.(JE.t(doneKey));
-              return;
-            }
-            JE.toast?.(JE.t("tag_looks_save_failed_toast"));
-            if (mount.isConnected) renderAll();
+            if (epoch !== JE.session?.getEpoch()) return;
+            if (!saved) JE.toast?.(JE.t("tag_looks_save_failed_toast"), void 0, { failed: true });
+            else if (doneKey) JE.toast?.(JE.t(doneKey));
+            if (!saved) renderAll();
           });
         }
       };
@@ -769,10 +773,13 @@
       const look = JE.core?.tagLook;
       if (!mount || !look || !JE.core?.tagLayout) return;
       JE.core.ui?.injectCss?.("je-tag-looks-panel", PANEL_CSS);
-      const state = { libraries: null, genres: null, titles: /* @__PURE__ */ new Map(), lockedOpen: false, shown: false, editing: "" };
+      const state = { libraries: null, genres: null, titles: /* @__PURE__ */ new Map(), lockedOpen: false, shown: false, editing: "", failed: ctx?.incomplete };
       const owner = titleOwner(state);
       let closed = false;
       titleOwners.set(state, { ...owner, current: () => !closed && mount.isConnected && owner.current() });
+      ctx?.onShowAgain?.(() => {
+        if (state.shown && [...look.normalizeLocks(JE.currentSettings.tagLayoutLocks).keys()].some((id) => !state.titles.has(id))) renderLocks(view, state, touch, renderLists);
+      });
       const touch = () => {
         try {
           ctx?.resetAutoCloseTimer?.();
@@ -790,7 +797,7 @@
         if (L) view.otherwiseOutcome.textContent = `→ ${outcomeText(L.normalizeSettings())}`;
       };
       const renderLists = () => {
-        if (!mount.isConnected) return;
+        if (closed) return;
         const rules = look.read().rules;
         renderRules(view, state, rules, touch, saveRules, openForm);
         renderLocks(view, state, touch, renderLists);
@@ -854,20 +861,20 @@
       scroller?.addEventListener("scroll", scheduleActions, { passive: true });
       window.addEventListener("resize", scheduleActions);
       Promise.all([loadLibraries(state), loadGenres(state)]).then(() => {
-        if (!mount.isConnected) return;
+        if (closed) return;
         renderLists();
         if (!view.side.contains(document.activeElement)) openForm(false);
       });
       active = {
         /** The tab is on screen: load the locked items' titles. */
         show() {
-          if (state.shown || !mount.isConnected) return;
+          if (state.shown || closed) return;
           state.shown = true;
           renderLists();
         }
       };
       const refreshDefault = () => {
-        if (!mount.isConnected) return;
+        if (closed) return;
         renderOtherwise();
         renderLocks(view, state, touch, renderLists);
       };

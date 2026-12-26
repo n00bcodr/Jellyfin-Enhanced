@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Net.Http;
@@ -7,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 {
@@ -42,14 +42,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>Largest page Reclaimerr's lists give.</summary>
         internal const int PageSize = 200;
 
-        private static readonly ConcurrentDictionary<string, (DateTimeOffset At, Version? Found, string? Reported)> Versions = new(StringComparer.Ordinal);
+        private static readonly BoundedMap<string, (DateTimeOffset At, Version? Found, string? Reported)> Versions = new(16, comparer: StringComparer.Ordinal);
 
         /// <summary>
         /// A whole version text: an optional <c>v</c>, major.minor.patch with an optional pre-release tag (<c>-dev.1</c>, <c>-dev1</c>,
         /// <c>dev1</c>, <c>.dev1</c>, <c>-rc.2</c>) and build tag (<c>+abc</c>), or major.minor with an optional <c>-</c> tag. Nothing may follow.
         /// </summary>
-        private static readonly System.Text.RegularExpressions.Regex VersionPattern = new(@"^\s*[vV]?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9})(?:-[0-9A-Za-z][0-9A-Za-z.-]*|\.?[A-Za-z][0-9A-Za-z.-]*)?|(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?)(?:\+[0-9A-Za-z.-]+)?\s*$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-        private static readonly ConcurrentDictionary<string, (DateTimeOffset At, HashSet<string> Scopes)> Scopes = new(StringComparer.Ordinal);
+        private static readonly System.Text.RegularExpressions.Regex VersionPattern = new(@"^\s*[vV]?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9})(?:-[0-9A-Za-z][0-9A-Za-z.-]*|\.?[A-Za-z][0-9A-Za-z.-]*)?|(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?)(?:\+[0-9A-Za-z.-]+)?\s*\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        private static readonly BoundedMap<string, (DateTimeOffset At, HashSet<string> Scopes)> Scopes = new(16, comparer: StringComparer.Ordinal);
         private static readonly TimeSpan ScopesTtl = TimeSpan.FromMinutes(5);
         private static readonly TimeSpan SupportedTtl = TimeSpan.FromMinutes(10);
         private static readonly TimeSpan UnsupportedTtl = TimeSpan.FromMinutes(1);
@@ -59,9 +59,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         /// <summary>The configured address without a trailing slash.</summary>
         internal static string BaseUrl(PluginConfiguration config) => (config.ReclaimerrUrl ?? string.Empty).Trim().TrimEnd('/');
-
-        /// <summary>Whether users can file removal requests: as themselves, through Reclaimerr's trusted-proxy sign-in.</summary>
-        internal static bool RequestsAsUser(PluginConfiguration? config) => Shared.MediaTags.LeavingSoonSources.ReclaimerrRequestsAsUser(config);
 
         /// <summary>
         /// The release a version text names, or null when the whole text is not a version. A development build counts as the release it leads up to,
@@ -174,19 +171,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         /// <summary>
         /// Every entry of a paged token-API list (<c>{items, total_pages}</c>), <see cref="PageSize"/> at a time, at most
-        /// <paramref name="maxPages"/> pages, and whether that was all of it. An answer that is not such a list throws.
+        /// <paramref name="maxPages"/> pages, and whether that was all of it. An answer that is not such a list throws; the entries before
+        /// it are then in <paramref name="into"/>, for whoever can use a part.
         /// </summary>
-        internal static async Task<(List<JsonElement> Items, bool Complete)> ListPagesAsync(IHttpClientFactory http, PluginConfiguration config, string path, int maxPages, TimeSpan timeout, Action<Uri, Uri?>? onRedirect, CancellationToken token)
+        internal static async Task<(List<JsonElement> Items, bool Complete)> ListPagesAsync(IHttpClientFactory http, PluginConfiguration config, string path, int maxPages, TimeSpan timeout, Action<Uri, Uri?>? onRedirect, CancellationToken token, List<JsonElement>? into = null)
         {
-            var all = new List<JsonElement>();
+            var all = into ?? new List<JsonElement>();
             var join = path.Contains('?', StringComparison.Ordinal) ? '&' : '?';
             for (var page = 1; page <= maxPages; page++)
             {
                 using var doc = await TokenAsync(http, config, HttpMethod.Get, path + join + "per_page=" + PageSize.ToString(CultureInfo.InvariantCulture) + "&page=" + page.ToString(CultureInfo.InvariantCulture), null, timeout, onRedirect, token).ConfigureAwait(false);
                 var root = doc.RootElement;
-                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) throw new FormatException("Not a Reclaimerr list.");
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) throw new NotToolAnswerException(config);
                 foreach (var item in items.EnumerateArray()) all.Add(item.Clone());
-                var pages = root.TryGetProperty("total_pages", out var total) && total.TryGetInt32(out var count) ? count : page;
+                var pages = RemovalToolJson.Int(root, "total_pages") ?? page;
                 if (items.GetArrayLength() == 0 || page >= pages) return (all, true);
             }
 

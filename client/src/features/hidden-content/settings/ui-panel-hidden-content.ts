@@ -27,7 +27,7 @@ const HIDDEN_SURFACE_TOGGLES: ReadonlyArray<readonly [string, HiddenContentSetti
     ['hiddenFilterContinueWatching', 'filterContinueWatching']
 ];
 
-export function installUiPanelHiddenContent(JE: Deps): void {
+function installUiPanelHiddenContent(JE: Deps): void {
     const internal = registry(JE);
 
     /**
@@ -81,9 +81,7 @@ export function installUiPanelHiddenContent(JE: Deps): void {
         });
         onToggle('hiddenShowHideButtons', 'showHideButtons', (checked) => {
             if (checked) {
-                if (hidden.getSettings().showButtonLibrary) {
-                    hidden.addLibraryHideButtons();
-                }
+                hidden.addLibraryHideButtons();
             } else {
                 hidden.removeLibraryHideButtons();
             }
@@ -95,7 +93,7 @@ export function installUiPanelHiddenContent(JE: Deps): void {
             });
         }
         onToggle('hiddenShowConfirmation', 'showHideConfirmation', () => {
-            localStorage.removeItem('je_hide_confirm_suppressed_until');
+            hidden.clearConfirmationSuppression();
             resetAutoCloseTimer();
         });
         onToggle('hiddenExperimentalCollections', 'experimentalHideCollections', (checked) => {

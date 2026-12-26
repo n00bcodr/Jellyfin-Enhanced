@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Assets;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Text;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution;
 using Xunit;
@@ -47,6 +48,34 @@ public class PluralFormsTests
             Assert.NotEqual(StatusRules.Text(key, english, 1), StatusRules.Text(key, german, 1));
             Assert.NotEqual(StatusRules.Text(key, english, 2), StatusRules.Text(key, german, 2));
         }
+    }
+
+    // The client's rule, tested for every language of jellyfin-web in tests/frontend/core/core-translations.test.mjs.
+    [Theory]
+    [InlineData("zh-TW", "zh-HK")]
+    [InlineData("zh-Hant-TW", "zh-HK")]
+    [InlineData("zh-HK", "zh-HK")]
+    [InlineData("zh-CN", "zh-CN")]
+    [InlineData("zh-SG", "zh-CN")]
+    [InlineData("nn", "no")]
+    [InlineData("nb", "no")]
+    [InlineData("nb-NO", "no")]
+    [InlineData("fr-CA", "fr")]
+    [InlineData("pt-BR", "pt-BR")]
+    [InlineData("ja", "en")]
+    public void WordsInAPosterAreFromTheFileThePageHas(string culture, string file)
+    {
+        using var stream = PackedResources.Open(typeof(StatusRules).Assembly, $"Jellyfin.Plugin.JellyfinEnhanced.js.locales.{file}.json")!;
+        var strings = JsonSerializer.Deserialize<Dictionary<string, string>>(stream)!;
+        Assert.Equal(strings["calendar_tomorrow"], StatusRules.Text("calendar_tomorrow", StatusRules.Culture(culture)));
+    }
+
+    [Fact]
+    public void OnlyAVariantWhoseWordsChangedHasAnotherToken()
+    {
+        foreach (var same in new[] { "en", "de", "de-DE", "zh-CN", "zh-HK", "no", "ja" }) Assert.Equal(same, LocaleFiles.Token(same));
+        Assert.Equal("zh-TW zh-HK", LocaleFiles.Token("zh-TW"));
+        Assert.Equal("nb no", LocaleFiles.Token("nb"));
     }
 
     [Theory]

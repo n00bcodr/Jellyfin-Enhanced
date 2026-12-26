@@ -5,7 +5,9 @@ using System.Linq;
 using System.Threading;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Model.Entities;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
@@ -15,21 +17,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
     // event for the BoxSet when only a member's file changes or a member is deleted. So each
     // collection records the members its languages were built from (saved with the snapshot),
     // and a member whose languages change, or which is removed, queues the collections built
-    // from it. TagCacheService.cs keeps only the call sites.
+    // from it. The other parts of the class keep only the call sites.
     public partial class TagCacheService
     {
-        // Keys of Movie and Series entries whose language facts or added date changed (false), or
-        // which were removed (true), since the collections linking to them were last queued (see
+        // Keys of members whose language facts or added date changed (false), or which were
+        // removed (true), since the collections linking to them were last queued (see
         // QueueCollectionsOfChangedMembers). A BoxSet's languages are its members', and so is its
         // "Just Added" date (GetCollectionLanguages), and Jellyfin raises no event for the BoxSet
         // when only a member's file or date changes.
         private readonly ConcurrentDictionary<string, bool> _collectionMemberChanges = new(StringComparer.Ordinal);
 
-        // The Movie and Series members each collection's languages were last built from
-        // (GetCollectionLanguages), by collection key, saved with the snapshot. Matching a
-        // member change against it needs no collection lookup, and still finds a member
-        // Jellyfin has already unlinked: Jellyfin 12 deletes a removed item's link rows, so
-        // a collection reloaded afterwards no longer names it.
+        // The folder of each movie and series stored for the first time, until the collections above it were queued
+        // (QueueCollectionsHoldingNewTitles). Every other title was in the library when its collections were built.
+        private readonly ConcurrentDictionary<Guid, Guid> _newTitles = new();
+
+        // The members each collection was last built from (GetCollectionLanguages): the movies and
+        // series its languages come from, and every member whose added date can be its own. By
+        // collection key, saved with the snapshot. Matching a member change against it needs no
+        // collection lookup, and still finds a member Jellyfin has already unlinked: Jellyfin 12
+        // deletes a removed item's link rows, so a collection reloaded afterwards no longer names it.
         private readonly ConcurrentDictionary<string, Guid[]> _collectionMembers = new(StringComparer.Ordinal);
         // 1 when _collectionMembers changed since the last save: a flush whose collections
         // rebuilt to the same languages still has to save what they are built from.
@@ -44,7 +50,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         // Values are replaced, never changed in place, so readers outside the lock see a whole array.
         private readonly ConcurrentDictionary<Guid, string[]> _memberCollections = new();
         private readonly object _collectionIndexLock = new();
-        // Collections not built since a snapshot without CollectionMembers was loaded. Until
+        // Collections not built since a snapshot without DatedCollectionMembers was loaded. Until
         // they are, the snapshot is saved without the index, so a restart repeats the repair.
         private readonly ConcurrentDictionary<string, byte> _collectionsAwaitingBuild = new(StringComparer.Ordinal);
         // While a full build runs its collection pass, the series entries it has just built.
@@ -72,6 +78,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         private void ForgetCollectionsMissingFrom(ConcurrentDictionary<string, TagCacheEntry> newCache)
         {
+            _newTitles.Clear(); // the collections of the build were built after them
             foreach (var collectionKey in _collectionMembers.Keys)
             {
                 if (!newCache.TryGetValue(collectionKey, out var kept) || kept.Type != nameof(BaseItemKind.BoxSet)) ForgetCollection(collectionKey);
@@ -82,6 +89,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 if ((!newCache.TryGetValue(collectionKey, out var kept) || kept.Type != nameof(BaseItemKind.BoxSet))
                     && _collectionsAwaitingBuild.TryRemove(collectionKey, out _) && _collectionsAwaitingBuild.IsEmpty)
                 {
+                    _collectionMembersUnsaved = true;
                     Interlocked.Exchange(ref _collectionMembersDirty, 1);
                 }
             }
@@ -128,10 +136,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             return TryRemoveEntry(id.ToString("N").ToLowerInvariant(), out _);
         }
 
+        /// <summary>
+        /// An entry was stored: when it changed what a collection takes from its members, the collections must
+        /// follow. A movie or series gives its languages and its added date; any other member (a home video, an
+        /// episode) only its added date, so only one that some collection was built from counts.
+        /// </summary>
+        private void NoteStoredEntry(string key, TagCacheEntry? previous, TagCacheEntry entry)
+        {
+            var dateChanged = previous == null || previous.DateCreated != entry.DateCreated;
+            if (IsCollectionMemberType(entry.Type) ? dateChanged || !SameLanguageFacts(previous!, entry) : dateChanged && IsCollectionMember(key))
+                _collectionMemberChanges.TryAdd(key, false);
+        }
+
         /// <summary>An entry left the cache: a member's collections must follow, and a collection leaves the index.</summary>
         private void NoteRemovedEntry(string key, TagCacheEntry? removed)
         {
-            if (IsCollectionMemberType(removed?.Type)) _collectionMemberChanges[key] = true;
+            if (IsCollectionMemberType(removed?.Type) || IsCollectionMember(key)) _collectionMemberChanges[key] = true;
             else if (removed?.Type == nameof(BaseItemKind.BoxSet))
             {
                 ForgetCollection(key);
@@ -142,7 +162,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>
         /// Restore the member index from a loaded snapshot and queue the collections whose
         /// members changed before the last shutdown. A snapshot without the index was written
-        /// before collections followed their members (or before that one-time repair finished):
+        /// before collections followed every member (or before that one-time repair finished):
         /// every collection is rebuilt once, which repairs any left stale and records what it is
         /// built from.
         /// </summary>
@@ -174,6 +194,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 }
             }
 
+            // A collection saved before its entry named the members its languages come from is built once more.
+            foreach (var (key, entry) in _cache)
+            {
+                if (entry.Type == nameof(BaseItemKind.BoxSet) && entry.QualityEpisodeIds == null && Guid.TryParse(key, out var id)) EnqueueUpdate(id);
+            }
+
+            _collectionMembersUnsaved = false; // as it was read
             // Members recorded before the last shutdown whose collections were not rebuilt.
             foreach (var (key, removed) in savedChanges ?? new Dictionary<string, bool>())
             {
@@ -228,6 +255,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private void QueueCollectionsOfChangedMembers()
         {
             foreach (var collectionId in TakeCollectionsOfChangedMembers() ?? new List<Guid>()) EnqueueUpdate(collectionId);
+        }
+
+        /// <summary>
+        /// Queue the collections kept as a folder that a new title was put into: its languages and Custom tags follow from
+        /// them, and Jellyfin need not save a collection for a title that arrives in its folder. Once the collection is
+        /// built with it, the title is one of its members and queues nothing more. One whose folders cannot be read is
+        /// looked at again with the next changes or the next reconcile.
+        /// </summary>
+        private void QueueCollectionsHoldingNewTitles()
+        {
+            foreach (var id in _newTitles.Keys)
+            {
+                if (!_newTitles.TryRemove(id, out var folder) || !_cache.ContainsKey(id.ToString("N"))) continue;
+                try
+                {
+                    var next = folder;
+                    for (var hops = 0; hops < 8 && next != Guid.Empty; hops++)
+                    {
+                        var above = _libraryManager.GetItemById<BaseItem>(next);
+                        next = above?.ParentId ?? Guid.Empty;
+                        if (above is BoxSet { LinkedChildren.Length: 0 } collection
+                            && !(_memberCollections.TryGetValue(id, out var built) && built.Contains(collection.Id.ToString("N")))) EnqueueUpdate(collection.Id);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning($"[TagCache] Failed to look for the collection {id} is in: {ex.Message}");
+                    _newTitles.TryAdd(id, folder);
+                }
+            }
         }
 
         /// <summary>
@@ -289,7 +346,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// of a link whose item is gone), which may be a removed member when
         /// <paramref name="anyRemoved"/> is set.
         /// </summary>
-        private static bool LinksAny(Folder folder, HashSet<Guid> members, bool anyRemoved)
+        private bool LinksAny(Folder folder, HashSet<Guid> members, bool anyRemoved)
         {
             var unresolved = false;
             foreach (var link in folder.LinkedChildren ?? Array.Empty<LinkedChild>())
@@ -306,10 +363,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             }
 
             if (!unresolved) return false;
-            return anyRemoved || folder.GetLinkedChildren().Any(child => child != null && members.Contains(child.Id));
+            return anyRemoved || _libraryManager.MemberIds(folder).Any(members.Contains);
         }
 
-        /// <summary>Whether a cached collection's languages were built from <paramref name="id"/>.</summary>
+        /// <summary>Whether a cached collection was built from the item with this cache key.</summary>
+        private bool IsCollectionMember(string key) => Guid.TryParse(key, out var id) && IsCollectionMember(id);
+
+        /// <summary>Whether a cached collection's languages or added date were built from <paramref name="id"/>.</summary>
         private bool IsCollectionMember(Guid id) =>
             _memberCollections.TryGetValue(id, out var collections) && collections.Length > 0;
 
@@ -335,6 +395,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 }
 
                 _collectionMembers[collectionKey] = members;
+                _collectionMembersUnsaved = true;
                 return true;
             }
         }
@@ -356,6 +417,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 if (_collectionMembers.TryRemove(collectionKey, out var members))
                 {
                     foreach (var member in members) UnlinkMember(member, collectionKey);
+                    _collectionMembersUnsaved = true;
                 }
 
                 _collectionEntrylessLanguages.TryRemove(collectionKey, out _);
@@ -379,7 +441,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         /// <summary>
         /// Union of audio languages, and of subtitle languages, across a BoxSet's
-        /// linked movie and series members.
+        /// movie and series members, linked or in its folder.
         /// LinkedChildren is a manual join (not a parent pointer), so this is
         /// resolved live rather than tracked per member. Membership edits re-enqueue
         /// the BoxSet itself (see TagCacheMonitor); a member whose languages change or
@@ -387,65 +449,65 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// QueueCollectionsOfChangedMembers and <see cref="_collectionMembers"/>, which
         /// this records). <c>NewestMember</c> is the most recently added member of any kind the
         /// cache holds, outside the excluded libraries (its DateCreated in Unix ms and its key), or
-        /// null. A movie or series whose added date changes queues the collection the same way.
+        /// null. A member whose added date changes queues the collection the same way.
+        /// <c>From</c> is the members the languages come from, in the entry's id format.
+        /// Throws when a member cannot be read, before anything is recorded.
         /// </summary>
-        private (string[] Audio, string[] Subtitles, string[] SdhSubtitles, (long Added, string Id)? NewestMember) GetCollectionLanguages(BaseItem collection, bool record = true)
+        private (string[] Audio, string[] Subtitles, string[] SdhSubtitles, (long Added, string Id)? NewestMember, string[] From) GetCollectionLanguages(BaseItem collection, bool record, EpisodeScanMemo? pass)
         {
-            try
+            if (collection is not Folder folder) return (Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), null, Array.Empty<string>());
+
+            var languages = new HashSet<string>();
+            var subtitles = new HashSet<string>();
+            var sdh = new HashSet<string>();
+            var members = new HashSet<Guid>();
+            var entryless = new Dictionary<Guid, string>();
+            var from = new List<string>();
+            (long Added, string Id)? newest = null;
+            var linked = _libraryManager.ReadInPages(_libraryManager.MemberIds(folder)).ToList();
+            // A folder-based box set holds its members as real children, not links.
+            var all = linked.Concat(folder.Children?.ToArray() ?? Array.Empty<BaseItem>()).DistinctBy(member => member.Id).ToList();
+            foreach (var member in all)
             {
-                if (collection is not Folder folder) return (Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), null);
-
-                var languages = new HashSet<string>();
-                var subtitles = new HashSet<string>();
-                var sdh = new HashSet<string>();
-                var members = new List<Guid>();
-                var entryless = new Dictionary<Guid, string>();
-                (long Added, string Id)? newest = null;
-                var linked = folder.GetLinkedChildren();
-                // A folder-based box set holds its members as real children, not links.
-                foreach (var member in linked.Concat(FolderChildren(folder)))
+                if (!IsDatedCollectionMember(member) || IsInExcludedLibrary(member)) continue;
+                members.Add(member.Id);
+                if (ToUnixMilliseconds(member.DateCreated) is { } added && (newest == null || added > newest.Value.Added))
                 {
-                    if (IsDatedCollectionMember(member) && !IsInExcludedLibrary(member)
-                        && ToUnixMilliseconds(member.DateCreated) is { } added && (newest == null || added > newest.Value.Added))
-                    {
-                        newest = (added, member.Id.ToString("N").ToLowerInvariant());
-                    }
+                    newest = (added, member.Id.ToString("N").ToLowerInvariant());
                 }
-
-                foreach (var member in linked)
-                {
-                    if (member.GetBaseItemKind() is not (BaseItemKind.Movie or BaseItemKind.Series)) continue;
-                    members.Add(member.Id);
-                    var (memberAudio, memberSubtitles, memberSdh, hasEntry) = MemberLanguages(member);
-                    languages.UnionWith(memberAudio);
-                    subtitles.UnionWith(memberSubtitles);
-                    sdh.UnionWith(memberSdh);
-                    if (!hasEntry) entryless[member.Id] = LanguageFingerprint(memberAudio, memberSubtitles, memberSdh);
-                }
-
-                // Only a build whose entry the cache stores records what it read: an on-demand
-                // build (a native poster) racing a load or a rebuild must not stand for it.
-                if (!record) return (languages.ToArray(), subtitles.ToArray(), sdh.ToArray(), newest);
-                var collectionKey = collection.Id.ToString("N").ToLowerInvariant();
-                _collectionEntrylessLanguages[collectionKey] = entryless;
-                if (SetCollectionMembers(collectionKey, members.ToArray()))
-                {
-                    Interlocked.Exchange(ref _collectionMembersDirty, 1);
-                }
-
-                if (_collectionsAwaitingBuild.TryRemove(collectionKey, out _) && _collectionsAwaitingBuild.IsEmpty)
-                {
-                    // The last collection of the one-time repair: the index can be saved now.
-                    Interlocked.Exchange(ref _collectionMembersDirty, 1);
-                }
-
-                return (languages.ToArray(), subtitles.ToArray(), sdh.ToArray(), newest);
             }
-            catch (Exception ex)
+
+            foreach (var member in all)
             {
-                _logger.Warning($"[TagCache] Failed to get collection languages for {collection.Id}: {ex.Message}");
-                return (Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), null);
+                if (member.GetBaseItemKind() is not (BaseItemKind.Movie or BaseItemKind.Series)) continue;
+                members.Add(member.Id);
+                from.Add(member.Id.ToString("N"));
+                var (memberAudio, memberSubtitles, memberSdh, hasEntry) = MemberLanguages(member, pass);
+                if (pass?.LanguagesUnread.ContainsKey(member.Id) == true) pass.LanguagesUnread[collection.Id] = 0;
+                languages.UnionWith(memberAudio);
+                subtitles.UnionWith(memberSubtitles);
+                sdh.UnionWith(memberSdh);
+                if (!hasEntry) entryless[member.Id] = LanguageFingerprint(memberAudio, memberSubtitles, memberSdh);
             }
+
+            // Only a build whose entry the cache stores records what it read: an on-demand
+            // build (a native poster) racing a load or a rebuild must not stand for it.
+            if (!record) return (languages.ToArray(), subtitles.ToArray(), sdh.ToArray(), newest, from.Distinct(StringComparer.Ordinal).ToArray());
+            var collectionKey = collection.Id.ToString("N").ToLowerInvariant();
+            _collectionEntrylessLanguages[collectionKey] = entryless;
+            if (SetCollectionMembers(collectionKey, members.ToArray()))
+            {
+                Interlocked.Exchange(ref _collectionMembersDirty, 1);
+            }
+
+            if (_collectionsAwaitingBuild.TryRemove(collectionKey, out _) && _collectionsAwaitingBuild.IsEmpty)
+            {
+                // The last collection of the one-time repair: the index can be saved now.
+                _collectionMembersUnsaved = true;
+                Interlocked.Exchange(ref _collectionMembersDirty, 1);
+            }
+
+            return (languages.ToArray(), subtitles.ToArray(), sdh.ToArray(), newest, from.Distinct(StringComparer.Ordinal).ToArray());
         }
 
         /// <summary>
@@ -454,11 +516,97 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// newest member (LatestEpisodeAdded / LatestEpisodeId), never its own DateCreated: Jellyfin's automatic
         /// TMDB collections can be created again by a library scan.
         /// </summary>
-        private void SetCollectionFacts(TagCacheEntry entry, BaseItem collection, bool record)
+        private void SetCollectionFacts(TagCacheEntry entry, BaseItem collection, bool record, EpisodeScanMemo? pass)
         {
-            (entry.AudioLanguages, entry.SubtitleLanguages, entry.SdhSubtitleLanguages, var newestMember) = GetCollectionLanguages(collection, record);
+            (entry.AudioLanguages, entry.SubtitleLanguages, entry.SdhSubtitleLanguages, var newestMember, entry.QualityEpisodeIds) = GetCollectionLanguages(collection, record, pass);
             entry.LatestEpisodeAdded = newestMember?.Added;
             entry.LatestEpisodeId = newestMember?.Id;
+        }
+
+        /// <summary>
+        /// A collection's languages as one user may see them: from the members in <paramref name="access"/> only, each
+        /// as that user sees it (a series without its hidden episodes). The shared entry when that changes nothing. A
+        /// visible member without an entry of its own (the server's cache is off, or its library is left out of it) is
+        /// read for <paramref name="reader"/>; without one, for a whole list, it adds nothing.
+        /// </summary>
+        private TagCacheEntry FilterCollectionLanguages(TagCacheEntry entry, string[] members, ItemAccess access, IReadOnlyDictionary<string, TagCacheEntry> cache, JUser? reader)
+        {
+            var visible = Array.FindAll(members, access.Contains);
+            var changed = visible.Length < members.Length;
+            var seen = new List<SeenLanguages>(visible.Length);
+            var unread = new List<string>();
+            foreach (var id in visible)
+            {
+                if (!cache.TryGetValue(id, out var member))
+                {
+                    unread.Add(id);
+                    continue;
+                }
+
+                var filteredMember = FilterQuality(member, access, cache);
+                changed |= !ReferenceEquals(filteredMember, member);
+                seen.Add(new(filteredMember.AudioLanguages, filteredMember.SubtitleLanguages, filteredMember.SdhSubtitleLanguages));
+            }
+
+            if (reader != null && unread.Count > 0) changed |= ReadMembers(unread, reader, changed, seen);
+            if (!changed) return entry;
+            string[] Union(Func<SeenLanguages, IEnumerable<string>?> languages) => seen.SelectMany(member => languages(member) ?? Array.Empty<string>()).Distinct(StringComparer.Ordinal).ToArray();
+            var filtered = entry.Clone();
+            filtered.AudioLanguages = Union(member => member.Audio);
+            filtered.SubtitleLanguages = Union(member => member.Subtitles);
+            filtered.SdhSubtitleLanguages = Union(member => member.Sdh);
+            filtered.QualityEpisodeIds = visible;
+            return filtered;
+        }
+
+        /// <summary>What one member adds to a collection's languages for one user.</summary>
+        private readonly record struct SeenLanguages(IEnumerable<string>? Audio, IEnumerable<string>? Subtitles, IEnumerable<string>? Sdh);
+
+        /// <summary>
+        /// Reads members without a cache entry as <paramref name="reader"/> sees them into <paramref name="seen"/>, and says
+        /// whether the collection then differs from its shared entry. Films alone do not make it differ, so they are read
+        /// only when something else did; of a series only its episodes tell whether one is hidden. One that cannot be read
+        /// adds nothing.
+        /// </summary>
+        private bool ReadMembers(List<string> ids, JUser reader, bool changed, List<SeenLanguages> seen)
+        {
+            var films = new List<BaseItem>();
+            foreach (var id in ids)
+            {
+                try
+                {
+                    if (_libraryManager.GetItemById(Guid.ParseExact(id, "N")) is not { } member) continue;
+                    if (member.GetBaseItemKind() != BaseItemKind.Series)
+                    {
+                        films.Add(member);
+                        continue;
+                    }
+
+                    changed = true;
+                    if (TryScanForUser(member, reader) is { } facts) seen.Add(new(facts.Languages, facts.Subtitles, facts.SdhSubtitles));
+                }
+                catch (Exception ex)
+                {
+                    changed = true;
+                    _logger.Warning($"[TagCache] Failed to read collection member {id} for a user: {ex.Message}");
+                }
+            }
+
+            if (!changed) return false;
+            foreach (var film in films)
+            {
+                try
+                {
+                    var (audio, subtitles, sdh, _) = MemberLanguages(film, null);
+                    seen.Add(new(audio, subtitles, sdh));
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning($"[TagCache] Failed to read collection member {film.Id} for a user: {ex.Message}");
+                }
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -470,20 +618,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         internal static bool IsDatedCollectionMember(BaseItem member) =>
             member.GetBaseItemKind() is var kind && kind != BaseItemKind.BoxSet && TaggableTypes.Contains(kind);
 
-        /// <summary>A folder's real (not linked) children, or none when they cannot be read.</summary>
-        private IEnumerable<BaseItem> FolderChildren(Folder folder)
-        {
-            try
-            {
-                return folder.Children?.ToArray() ?? Array.Empty<BaseItem>();
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning($"[TagCache] Failed to read the children of collection {folder.Id}: {ex.Message}");
-                return Array.Empty<BaseItem>();
-            }
-        }
-
         /// <summary>
         /// The audio, subtitle and SDH languages one Movie or Series member adds to a
         /// collection: a movie's own streams; a series' cache entry (from the full build in
@@ -491,12 +625,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// (a series in an excluded library, or not built yet). <c>HasEntry</c> is false
         /// when the member has no cache entry of its own.
         /// </summary>
-        private (IEnumerable<string> Audio, IEnumerable<string> Subtitles, IEnumerable<string> Sdh, bool HasEntry) MemberLanguages(BaseItem member)
+        private (IEnumerable<string> Audio, IEnumerable<string> Subtitles, IEnumerable<string> Sdh, bool HasEntry) MemberLanguages(BaseItem member, EpisodeScanMemo? pass)
         {
             var key = member.Id.ToString("N").ToLowerInvariant();
             if (member.GetBaseItemKind() == BaseItemKind.Movie)
             {
-                var (streams, _, audio, _, subtitles) = ExtractMediaData(member);
+                var (streams, _, audio, _, subtitles) = ExtractMediaData(member, pass);
                 return (audio, subtitles, SubtitleAccessibility.Languages(streams), (_buildingCache ?? _cache).ContainsKey(key));
             }
 
@@ -513,11 +647,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 ParentId = member.Id,
                 IncludeItemTypes = new[] { BaseItemKind.Episode },
                 IsVirtualItem = false,
-                Recursive = true
+                Recursive = true,
+                DtoOptions = HydrationOptions,
             });
             foreach (var episode in episodes)
             {
-                var (episodeStreams, _, episodeLanguages, _, episodeSubtitles) = ExtractMediaData(episode);
+                var (episodeStreams, _, episodeLanguages, _, episodeSubtitles) = ExtractMediaData(episode, pass);
+                if (pass?.LanguagesUnread.ContainsKey(episode.Id) == true) pass.LanguagesUnread[member.Id] = 0;
                 sdhSet.UnionWith(SubtitleAccessibility.Languages(episodeStreams));
                 audioSet.UnionWith(episodeLanguages ?? Array.Empty<string>());
                 subtitleSet.UnionWith(episodeSubtitles);
@@ -540,9 +676,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         private void RecordEntrylessMember(BaseItem item)
         {
+            if (item.GetBaseItemKind() is not (BaseItemKind.Movie or BaseItemKind.Series)) return; // gives no languages; its date counts once it has an entry
             if (!_memberCollections.TryGetValue(item.Id, out var collections) || collections.Length == 0) return;
-            var (audio, subtitles, sdh, _) = MemberLanguages(item);
-            var fingerprint = LanguageFingerprint(audio, subtitles, sdh);
+            string? fingerprint = null; // unknown: differs from every fingerprint, so the collections read it themselves
+            try
+            {
+                var (audio, subtitles, sdh, _) = MemberLanguages(item, null);
+                fingerprint = LanguageFingerprint(audio, subtitles, sdh);
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"[TagCache] Failed to read collection member {item.Id}: {ex.Message}");
+            }
+
             foreach (var collectionKey in collections)
             {
                 if (!_collectionEntrylessLanguages.TryGetValue(collectionKey, out var builtWith)

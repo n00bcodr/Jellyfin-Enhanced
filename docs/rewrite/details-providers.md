@@ -1,6 +1,6 @@
 # Details-page providers TypeScript replacement
 
-The thirteen production scripts of the `details-providers` group now compile from
+The production scripts of the `details-providers` group now compile from
 `client/entries/details-providers.json`. Output paths, the loader order in
 `js/component-scripts.json`, the public `JE` facades and the translation keys are
 unchanged; the builder bundles each entry with its imports into the existing
@@ -8,7 +8,7 @@ classic-script IIFE.
 
 | Production script | TypeScript entry |
 | --- | --- |
-| `js/enhanced/features-random-button.js` | `random-button.ts` |
+| `js/enhanced/features-random-button.js` | `every-page-entry.ts` (`random-button.ts` and the later `item-ahead.ts`; see the feature's README) |
 | `js/enhanced/itemdetails/features-details-media-info.js` | `media-info.ts` |
 | `js/enhanced/itemdetails/features-release-dates.js` | `release-dates.ts` |
 | `js/enhanced/itemdetails/features-details-page.js` | `details-page.ts` |
@@ -49,6 +49,13 @@ Pure logic is separate and browser-global free where useful: `media-info-domain.
 markup, response projections), `provider-domain.ts` (TMDB target resolution, awards,
 MDBList links/badges, DoesTheDogDie views), `arr-domain.ts` (URL mappings, status,
 link/dropdown models, tag filtering), `rating-domain.ts`, `random-domain.ts`.
+`review-form.ts` is the form a review is written in; `review-dialogs.ts` Jellyfin's own
+question and message boxes. A review that is written, changed or deleted shows in the
+press through `core/answer-first.ts` and changes its own card, the number and the
+average only; what was not saved is in the form again. TMDB and AniList join the section
+each when it answers.
+`elsewhere-form.ts` is the form with somebody's choices for Elsewhere, `elsewhere-search.ts`
+what the magnifying glass on its panel shows: both draw from what the page has.
 `page.ts` holds the details-page visit lease and `links.ts` the sanitized external
 link fallback and tag-route navigation.
 
@@ -63,11 +70,19 @@ Arr tag links reset their per-account state on `session.onUserChange`. Release-c
 current session and spoiler-policy revision. A null or malformed details lookup
 stops until a later lifecycle trigger instead of immediately retrying itself.
 
-Elsewhere forms require a fresh validated settings read before exposing Save.
-Incoming settings invalidate the form and rebuild existing provider panels; stale
-callbacks cannot adopt old preferences. Elsewhere and DoesTheDogDie retain a draft
-and show retry feedback after a rejected POST, committing local preferences only
-after acknowledgement. Unknown Elsewhere fields survive edits.
+The Elsewhere form opens in the press with the settings known here (without any, once they
+are read) and asks for the stored ones behind it: they go into the fields nobody touched,
+and only over them is anything saved. A page that could not read somebody's settings has
+stand-ins, so a save without a successful read sends nothing. Incoming settings invalidate
+the form and rebuild existing provider panels where they differ; stale callbacks cannot
+adopt old preferences. Elsewhere and DoesTheDogDie show a choice in the press
+(`core/answer-first.ts`) and commit local preferences only after acknowledgement; after a
+rejected POST the old ones are back, a sentence says so, and the form starts with the
+refused choice. Unknown Elsewhere fields survive edits.
+
+A show's Elsewhere panel names what the show as a whole is on when its seasons take longer
+than a frame, and is drawn again only when they differ. A season's own page never names the
+show's services in place of its own while it waits.
 
 Already-rendered reviews and their average-rating chip belong to their originating
 page and account. Reused views re-evaluate spoiler policy. Review actions recheck
@@ -81,7 +96,7 @@ Random button scopes (current playlist/collection, pinned source, unwatched, lib
 fallback toasts, dice animation and re-enable); watch progress percentage/time/
 remaining toggle persisted to `settings.json`; file size per media source; audio
 languages through `/tag-data` with native fallback, flags and tag links; release
-chips with prefetch take-over, limiter abort and spoiler-guard invalidation; hide
+chips with spoiler-guard invalidation; hide
 button with episode/show choice; Spoiler Guard button gate; people-tag prefetch;
 Elsewhere default/multi-region lookups, provider allow/ignore filters, custom
 branding, per-season providers and season-page fallback; TMDB, AniList and user
@@ -118,7 +133,7 @@ remediation, controls and limits.
 ```
 node --test tests/frontend/features/details-providers/features-details-providers-rewrite.test.mjs \
   tests/frontend/features/details-providers/features-random.test.mjs tests/frontend/features/details-providers/features-media-info.test.mjs \
-  tests/frontend/features/details-providers/features-release-dates.test.mjs tests/frontend/features/details-providers/features-details-prefetch.test.mjs \
+  tests/frontend/features/details-providers/features-release-dates.test.mjs tests/frontend/features/details-providers/features-details-drawn.test.mjs \
   tests/frontend/pages/pages-reviews.test.mjs tests/frontend/pages/pages-awards.test.mjs \
   tests/frontend/core/core-letterboxd.test.mjs tests/frontend/core/core-shared-boundaries.test.mjs \
   tests/frontend/features/spoiler-guard/features-seerr-spoiler-guard.test.mjs tests/frontend/bootstrap/bootstrap-manifest.test.mjs

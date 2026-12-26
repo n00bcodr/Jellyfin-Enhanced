@@ -1,9 +1,13 @@
+import type { Live } from '../../core/live';
+import type { PageLoader } from '../shared/standalone-page';
+import type { ObserveTabContainers } from '../shared/tab-container';
 import type {
-    DiscoveryAddressFacade, DiscoveryBaseFacade, DiscoveryBusyFacade, DiscoveryConfigKey, DiscoveryFilterFacade, DiscoveryFiltersFacade,
+    DiscoveryAddressFacade, DiscoveryBaseFacade, DiscoveryBusyFacade, DiscoveryConfigKey, DiscoveryEntryFacade, DiscoveryFilterFacade, DiscoveryFiltersFacade,
     DiscoveryMenuFacade, DiscoveryRolesFacade, DiscoverySectionFacade, FeedKind, LoadMore, ScrollHint,
     ScrollOptions, ScrollState, SeerrResult
 } from './discovery/types';
 import type { RecommendationsFacade, RecommendationsStage } from './recommendations/types';
+import type { CardBatches } from './details/scroll/card-batches';
 import { featureContext, type FeatureContext } from '../../host/context';
 
 type DiscoverySwitches = { readonly [K in DiscoveryConfigKey]?: boolean };
@@ -36,18 +40,20 @@ export interface DiscoveryRequestManager {
     cacheStamp?(): number;
     fetchWithRetry(url: string, options: RequestInit): Promise<Response>;
     deduplicatedFetch(key: string, fetcher: () => Promise<unknown>, signal?: AbortSignal): Promise<unknown>;
-    withConcurrencyLimit<T>(work: () => Promise<T>): Promise<T>;
+    withConcurrencyLimit<T>(work: () => Promise<T>, options?: { readonly priority?: 'low'; readonly outside?: string | undefined }): Promise<T>;
     metrics?: { readonly enabled: boolean };
     startMeasurement?(name: string): void;
     endMeasurement?(name: string): void;
 }
 export interface DiscoveryApi {
-    checkUserStatus?(): Promise<unknown>;
+    checkUserStatus?(options?: { again?: boolean }): Promise<unknown>;
     /** The user's Seerr streaming region once read (core contract `SeerrApiFacade.streamingRegion`). */
     streamingRegion?: string | null;
     getStreamingRegion?(): Promise<string | null>;
-    fetchCollectionDetails?(collectionId: number): Promise<unknown>;
-    fetchGenreSlider?(mediaType: FeedKind): Promise<unknown>;
+    fetchCollectionDetails?(collectionId: number, options?: { throwOnError?: boolean }): Promise<unknown>;
+    /** For an answer that may be from before a request (core/movie-requests.ts). */
+    answerFromNow?(): <T>(answer: T) => T;
+    fetchGenreSlider?(mediaType: FeedKind, onFresh?: (slider: unknown) => void): Promise<unknown>;
 }
 export interface DiscoveryCardUi {
     createJellyseerrCard?(item: SeerrResult, active: boolean, userFound: boolean): HTMLElement | null;
@@ -58,6 +64,12 @@ export interface DiscoveryScrollEngine {
     setupInfiniteScroll(state: ScrollState, sectionSelector: string, loadMore: LoadMore, hasMore: () => boolean,
         isLoading: () => boolean, options?: ScrollOptions): void;
     cleanupInfiniteScroll(state: ScrollState): void;
+    readonly appendInSlices?: CardBatches['appendInSlices'];
+    readonly cardsInView?: CardBatches['cardsInView'];
+}
+/** What the discovery group uses of the component loader (`JE.loader`). */
+export interface DiscoveryLoader extends PageLoader {
+    ensure(ids: readonly string[], options?: { readonly pace?: 'background' }): Promise<void>;
 }
 export interface BodySubscription { unsubscribe(): void }
 export interface DiscoveryHelpers {
@@ -68,7 +80,7 @@ export interface DiscoveryHelpers {
     getHeaderElement?(): Element | null;
     getHeaderBottom?(): number;
     isActiveTabContainer?(element: HTMLElement): boolean;
-    observeTabContainers?(id: string, selector: string, callback: () => void): { teardown(): void };
+    observeTabContainers?: ObserveTabContainers<{ teardown(): void }>;
 }
 export interface DiscoveryLifecycle {
     onTeardown(callback: () => void): unknown;
@@ -83,11 +95,13 @@ export interface DiscoveryCore {
         /** Changes the address without it being a navigation for the plugin (the filters a page keeps in its address). */
         setAddressQuietly?(state: unknown, url: string, push?: boolean): void;
     };
-    ui?: { createSkeletonRows(titles: Array<string | null>): HTMLElement; isTvLayout?(): boolean };
+    ui?: { createSkeletonRows(titles: Array<string | null>): HTMLElement; isTvLayout?(): boolean; rememberFocus?(): () => void };
 }
 export interface SeerrDiscoveryHost {
+    live?: Live;
     pluginConfig?: DiscoveryConfig;
     t?(key: string, params?: Record<string, string | number>): string;
+    toast?(message: string, duration?: number, options?: { failed?: boolean }): void;
     session?: DiscoverySession;
     requestManager?: DiscoveryRequestManager;
     jellyseerrAPI?: DiscoveryApi;
@@ -96,6 +110,7 @@ export interface SeerrDiscoveryHost {
     seamlessScroll?: DiscoveryScrollEngine;
     helpers?: DiscoveryHelpers;
     core?: DiscoveryCore;
+    loader?: DiscoveryLoader;
     cdn?: { selfhst(file: string): string };
     nativeTabs?: { register(id: string, title: string, mount: (panel: HTMLElement) => void, icon: string): void };
     discoveryFilter?: DiscoveryFilterFacade;
@@ -106,7 +121,9 @@ export interface SeerrDiscoveryHost {
     discoveryRoles?: DiscoveryRolesFacade;
     discoverySection?: DiscoverySectionFacade;
     discoveryFilters?: DiscoveryFiltersFacade;
+    /** Published by discovery-entry.js, in the seerr group; the rest load with the sections. */
     discoveryAddress?: DiscoveryAddressFacade;
+    discoveryEntry?: DiscoveryEntryFacade;
     discoveryBase?: DiscoveryBaseFacade;
     recommendationsPage?: RecommendationsFacade;
     internals?: { recommendationsPage?: RecommendationsStage };
@@ -155,6 +172,14 @@ export function discoveryContext(JE: SeerrDiscoveryHost): SeerrDiscoveryContext 
 export function filterOf(JE: SeerrDiscoveryHost): DiscoveryFilterFacade {
     if (!JE.discoveryFilter) throw new Error('Discovery filter utilities are not loaded');
     return JE.discoveryFilter;
+}
+export function sectionOf(JE: SeerrDiscoveryHost): DiscoverySectionFacade {
+    if (!JE.discoverySection) throw new Error('Discovery section parts are not loaded');
+    return JE.discoverySection;
+}
+export function entryOf(JE: SeerrDiscoveryHost): DiscoveryEntryFacade {
+    if (!JE.discoveryEntry) throw new Error('Discovery entry is not loaded');
+    return JE.discoveryEntry;
 }
 export function baseOf(JE: SeerrDiscoveryHost): DiscoveryBaseFacade {
     if (!JE.discoveryBase) throw new Error('Discovery base is not loaded');

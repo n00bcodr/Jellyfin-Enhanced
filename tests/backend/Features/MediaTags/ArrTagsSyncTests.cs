@@ -61,7 +61,7 @@ public class ArrTagsSyncTests
 
         public Library()
         {
-            Manager.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new BaseItem[] { Matched, Unmatched, Show });
+            Manager.Holds(new BaseItem[] { Matched, Unmatched, Show });
             Manager.Setup(l => l.UpdateItemAsync(It.IsAny<BaseItem>(), It.IsAny<BaseItem>(), ItemUpdateType.MetadataEdit, It.IsAny<CancellationToken>()))
                 .Callback(() => Interlocked.Increment(ref Writes)).Returns(Task.CompletedTask);
         }

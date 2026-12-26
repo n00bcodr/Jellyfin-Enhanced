@@ -7,6 +7,9 @@
 // normally, with no geometry dependency.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { rules, selectors } from '../helpers/css-rules.mjs';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { createHarness, deferred, englishT, jsonResponse, plain } from '../helpers/harness.mjs';
 
@@ -16,7 +19,7 @@ import { createHarness, deferred, englishT, jsonResponse, plain } from '../helpe
 const DISCOVERY = ['jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-base.js'];
 const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js',
   'core/api-client.js', 'enhanced/helpers.js', 'jellyseerr/seerr-status.js', 'jellyseerr/request-manager.js',
-  'jellyseerr/seamless-scroll.js', ...DISCOVERY];
+  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', ...DISCOVERY];
 const ORIGIN = 'http://jellyfin.test';
 const API = '/JellyfinEnhanced';
 const LIST_PAGE = '<div class="page libraryPage" id="list"><div class="verticalSection"><div class="itemsContainer"><div class="card" data-id="host"></div></div></div></div>';
@@ -159,6 +162,47 @@ test('a list page\'s section begins inside the list\'s own wrapper, after its pa
   assert.equal(jump.hidden, true);
   assert.equal(jump.textContent, 'Go to More in Comedy');
   assert.ok(h.document.getElementById('jellyseerr-discovery-styles'));
+});
+
+// With a :has() on what holds the cards, every card or tag added styled the page again: each `div` of it, some 4,800.
+test('a card added to a section styles nothing outside it: no rule reaches down from a page by what the page has', () => {
+  const folder = resolve(import.meta.dirname, '../../../client/src/features/seerr');
+  const withHas = readdirSync(folder, { recursive: true }).filter(file => file.endsWith('.css'))
+    .flatMap(file => rules(readFileSync(resolve(folder, file), 'utf8'))).flatMap(([, list]) => selectors(list)).filter(selector => selector.includes(':has('));
+  assert.ok(withHas.length > 5);
+  for (const selector of withHas) {
+    // Each step of the selector, with what is inside its parentheses taken out.
+    let depth = 0;
+    const steps = [...selector].filter(c => { if (c === '(') depth++; const keep = !depth; if (c === ')') depth--; return keep; }).join('').split(/\s*[>+~\s]\s*/);
+    const last = steps.slice(0, -1).findLastIndex(step => step.includes(':has'));
+    if (last < 0) continue;
+    assert.match(steps.slice(0, last + 1).join(' '), /^html:has$|\.(jellyseerr|je)-/, `reaches down from a page: ${selector}`);
+    assert.match(steps.at(-1), /[.#[]/, `reaches every element of a kind: ${selector}`);
+  }
+});
+
+test('the A-Z rail of the list leaves while it would run beside the section, and is back without it', async t => {
+  const h = loadGenre(t, { html: NATIVE_LIST.replace('<div class="padded-left', '<div class="alphaPicker alphaPicker-fixed"></div><div class="padded-left') });
+  h.load('jellyseerr/discovery/genre-discovery.js');
+  await until(() => cardsOf(h).length === 4, 'first page');
+  const rail = h.document.querySelector('.alphaPicker-fixed');
+  rail.getBoundingClientRect = () => ({ top: 80, bottom: 600, left: 0, right: 20, width: 20, height: 520 });
+  h.window.dispatchEvent(new h.window.Event('scroll'));
+  await until(() => rail.dataset.jellyseerrRail === 'away', 'the rail leaves');
+  h.section('genre').remove();
+  await until(() => !('jellyseerrRail' in rail.dataset), 'the rail is back');
+});
+
+test('the genre lists asked for at start-up are the ones the page being opened waits for', async t => {
+  const lists = deferred();
+  const h = loadGenre(t, { routes: [[COMEDY[0], () => lists.promise.then(() => COMEDY[1])], [COMEDY_MOVIES[0], () => lists.promise.then(() => COMEDY_MOVIES[1])]] });
+  void h.JE.discoveryEntry.fetchTmdbGenreList('tv', {}); void h.JE.discoveryEntry.fetchTmdbGenreList('movie', {});
+  h.load('jellyseerr/discovery/genre-discovery.js');
+  await until(() => h.calls.some(call => call.path.endsWith('/genre/g1')), 'the page asks');
+  await new Promise(done => setTimeout(done, 20));
+  lists.resolve();
+  await until(() => cardsOf(h).length === 4, 'first page');
+  assert.equal(h.calls.filter(call => call.path.includes('/tmdb/genres/')).length, 2, 'each list once');
 });
 
 test('a person\'s section begins in the page\'s primary column, after the page\'s own lists', async t => {
@@ -446,8 +490,13 @@ test('a person\'s lookup that fails says Seerr did not answer, with Jellyfin\'s 
 test('filter and sort primitives keep their published contract', t => {
   const h = createHarness({ JE: { t: englishT } });
   t.after(() => h.close());
-  for (const file of DISCOVERY.slice(0, -1)) h.load(file);
+  for (const file of ['jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', ...DISCOVERY.slice(0, -1)]) h.load(file);
   const f = h.JE.discoveryFilter;
+  // The helpers Seerr search and start-up share with the sections are the seerr group's, under their old names too.
+  assert.equal(f.appendInSlices, h.JE.seamlessScroll.appendInSlices);
+  assert.equal(f.cardsInView, h.JE.seamlessScroll.cardsInView);
+  assert.equal(f.fetchWithManagedRequest, h.JE.discoveryEntry.fetchWithManagedRequest);
+  assert.equal(f.fetchTmdbGenreList, h.JE.discoveryEntry.fetchTmdbGenreList);
   assert.deepEqual(plain(f.SORT_OPTIONS).map(option => [option.value, option.labelKey]), [
     ['', 'discovery_sort_popular'], ['vote_average.desc', 'discovery_sort_top_rated'], ['vote_count.desc', 'discovery_sort_most_votes'],
     ['release_date.desc', 'discovery_sort_newest'], ['release_date.asc', 'discovery_sort_oldest']]);
@@ -476,6 +525,8 @@ test('a grouped menu says what is set in each group, opens one group at a time a
   const h = createHarness({ JE: { t: englishT } });
   t.after(() => h.close());
   // (Here the menu is bundled into discovery-filter-utils.js, which publishes JE.discoveryMenu.)
+  h.load('jellyseerr/seamless-scroll.js');
+  h.load('jellyseerr/discovery/discovery-entry.js');
   h.load('jellyseerr/discovery/discovery-filter-utils.js');
   const anchor = h.document.createElement('button');
   h.document.body.appendChild(anchor);
@@ -556,6 +607,10 @@ test('the scroll engine\'s retry row says Seerr did not answer, with Jellyfin\'s
   const button = row.querySelector('button');
   assert.equal(button.textContent, 'Try again');
   assert.ok(button.matches('.raised.emby-button.jellyseerr-section-message-action'));
+  // Its rules load with the scroll engine: Seerr search shows this row on pages without the discovery sections.
+  const rules = h.document.getElementById('jellyseerr-section-message-styles')?.textContent ?? '';
+  for (const selector of ['.jellyseerr-section-message {', '.jellyseerr-section-message-action {', '.jellyseerr-section-message-inline {']) assert.ok(rules.includes(selector), selector);
+  assert.equal(h.document.getElementById('jellyseerr-discovery-styles'), null);
   failing = false;
   button.click();
   await nextTurn();

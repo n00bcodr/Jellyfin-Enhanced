@@ -1,6 +1,8 @@
+using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Mvc;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
 using static Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr.SeerrCaches;
@@ -10,7 +12,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
     public partial class JeSeerrController
     {
         [HttpGet("jellyseerr/user")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public Task<IActionResult> GetJellyseerrUsers([FromQuery] int take = 1000)
         {
             // Admin-only: this proxies Seerr's full user list, which includes
@@ -48,7 +50,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 }
                 if (requestBody.TryGetProperty("mediaId", out var midEl) && midEl.ValueKind == JsonValueKind.Number)
                 {
-                    if (midEl.GetInt32() != tmdbId)
+                    if (!midEl.TryGetInt32(out var bodyMediaId) || bodyMediaId != tmdbId)
                     {
                         return BadRequest(new { error = true, code = "media_id_mismatch", message = "Body mediaId must match the {tmdbId} in the URL." });
                     }
@@ -58,7 +60,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             {
                 // requestBody not a JSON object — let downstream Seerr return its own validation error.
             }
-            return await ProxyJellyseerrRequest($"/api/v1/request", HttpMethod.Post, requestBody.ToString());
+            var result = await ProxyJellyseerrRequest($"/api/v1/request", HttpMethod.Post, requestBody.ToString());
+            Shared.Seerr.SeerrCaches.ForgetRequests();
+            GuardRequestedTitle(result, requestBody);
+            return result;
         }
 
         [HttpGet("jellyseerr/watchlist")]
@@ -80,6 +85,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         // watchlist is filled later by WatchlistMonitor, when the title reaches the library.
         [HttpPost("jellyseerr/watchlist")]
         [Authorize]
+        [RequestSizeLimit(BodyLimits.Event)]
         public Task<IActionResult> AddJellyseerrWatchlist([FromBody] JsonElement requestBody)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
@@ -106,7 +112,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         }
 
         [HttpPost("jellyseerr/sync-watchlist")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> SyncJellyseerrWatchlist()
         {
             if (!IsAdminUser())
@@ -159,7 +165,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         }
 
         [HttpPost("jellyseerr/import-users")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> ImportJellyseerrUsers()
         {
             if (!IsAdminUser())
@@ -167,6 +173,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 return Forbid();
             }
 
+            var started = false;
             try
             {
                 var config = JellyfinEnhanced.Instance?.Configuration;
@@ -180,23 +187,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     return BadRequest(new { error = "Jellyseerr URL or API key not configured" });
                 }
 
-                // Claim the throttle slot atomically to prevent concurrent imports
+                // Claim the throttle slot atomically to prevent concurrent imports. With several addresses one can take longer than the pause.
                 lock (_importThrottleLock)
                 {
-                    if ((DateTime.UtcNow - _lastManualImport).TotalSeconds < 30)
+                    if (_manualImportRunning || (DateTime.UtcNow - _lastManualImport).TotalSeconds < 30)
                     {
                         return StatusCode(429, new { error = "Import was run recently. Please wait before retrying." });
                     }
 
                     _lastManualImport = DateTime.UtcNow;
+                    _manualImportRunning = started = true;
                 }
 
                 _logger.Info("[Manual User Import] Starting manual Jellyseerr user import...");
 
-                var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.Lines);
                 var blockedIds = Shared.Seerr.JellyseerrUserImportHelper.GetBlockedUserIds(config.JellyseerrImportBlockedUsers);
-                var userIds = _userManager.GetUsers()
-                    .Select(u => u.Id.ToString().Replace("-", ""))
+                var userIds = _userManager.GetUsersIds()
+                    .Select(id => id.ToString("N"))
                     .Where(id => !blockedIds.Contains(id))
                     .ToList();
                 _logger.Info($"[Manual User Import] Importing {userIds.Count} Jellyfin users...");
@@ -208,15 +216,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 // was actually imported. Previously a 0-imported "success" (all
                 // email-collisioned) would wipe every healthy cache entry,
                 // forcing a stampede on next request.
-                if (importResult.Reached && importResult.Imported > 0)
+                // An import without an answer may have created users too.
+                if (importResult.Unanswered || importResult.Imported > 0)
                 {
                     ClearUserCaches();
                 }
 
                 // Reset the throttle slot when nothing was imported AND we got
                 // any kind of error, so the admin can fix Seerr-side issues
-                // and retry without waiting 30s.
-                if (importResult.Imported == 0 && importResult.Errors.Count > 0)
+                // and retry without waiting 30s. An import that may still be running keeps it.
+                if (!importResult.Unanswered && importResult.Imported == 0 && importResult.Errors.Count > 0)
                 {
                     lock (_importThrottleLock)
                     {
@@ -224,7 +233,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     }
                 }
 
-                if (importResult.Reached)
+                if (importResult.Unanswered)
+                {
+                    // Seerr can have been silent for as long as the pause lasts, so it begins again.
+                    lock (_importThrottleLock)
+                    {
+                        _lastManualImport = DateTime.UtcNow;
+                    }
+
+                    return StatusCode(502, new
+                    {
+                        error = "Seerr gave no clear answer. The import may still be running; check the users in Seerr before trying again. "
+                            + "If they do not appear, check the Seerr address, its certificate and any login page in front of it.",
+                        errors = importResult.Errors,
+                    });
+                }
+
+                if (importResult.Completed)
                 {
                     _logger.Info($"[Manual User Import] Completed. {importResult.Imported} new user(s) imported out of {userIds.Count} sent. Errors: {importResult.Errors.Count}");
                     return Ok(new
@@ -239,7 +264,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 {
                     return StatusCode(502, new
                     {
-                        error = "Import failed on all configured Jellyseerr URLs.",
+                        error = "Import failed at every Seerr address. Check the Seerr configuration and the permissions of the API key.",
                         errors = importResult.Errors,
                     });
                 }
@@ -253,6 +278,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             {
                 _logger.Error($"[Manual User Import] Invalid Jellyseerr response: {ex.Message}");
                 return StatusCode(502, new { error = "Invalid response from Jellyseerr. Check server logs for details." });
+            }
+            finally
+            {
+                if (started)
+                {
+                    lock (_importThrottleLock)
+                    {
+                        _manualImportRunning = false;
+                    }
+                }
             }
         }
 
@@ -271,46 +306,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 return StatusCode(503, new { error = true, code = "disabled", message = "Seerr integration not configured." });
             }
 
-            var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.Lines);
             var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
 
             foreach (var url in urls)
             {
-                var trimmedUrl = url.Trim();
                 try
                 {
-                    var requestUri = $"{trimmedUrl.TrimEnd('/')}/api/v1/settings/main";
-                    _logger.Info($"Fetching Seerr partial requests setting from: {requestUri}");
-
-                    using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                        HttpMethod.Get, requestUri, config.JellyseerrApiKey);
-                    using var response = await httpClient.SendAsync(request);
-                    var (responseContent, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
-
-                    if (error == null && responseContent != null)
-                    {
-                        using var settings = JsonDocument.Parse(responseContent);
-                        var partialRequestsEnabled = false;
-                        if (settings.RootElement.TryGetProperty("partialRequestsEnabled", out var prop))
-                        {
-                            partialRequestsEnabled = prop.GetBoolean();
-                        }
-
-                        var enableSpecialEpisodes = false;
-                        if (settings.RootElement.TryGetProperty("enableSpecialEpisodes", out var specialProp))
-                        {
-                            enableSpecialEpisodes = specialProp.GetBoolean();
-                        }
-
-                        _logger.Info($"Seerr settings — partialRequests: {partialRequestsEnabled}, specialEpisodes: {enableSpecialEpisodes}");
-                        return Ok(new { partialRequestsEnabled, enableSpecialEpisodes });
-                    }
-
-                    _logger.Warning($"Failed to fetch Seerr settings from {trimmedUrl}: code={error!.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
+                    var settings = await Shared.Seerr.SeerrMainSettings.ReadAsync(httpClient, url, config, HttpContext.RequestAborted);
+                    return Ok(new { partialRequestsEnabled = settings.PartialRequests, enableSpecialEpisodes = settings.SpecialEpisodes });
+                }
+                catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+                {
+                    return StatusCode(499);
                 }
                 catch (Exception ex)
                 {
-                    _logger.Error($"Failed to connect to Seerr URL: {trimmedUrl}. Error: {ex.Message}");
+                    _logger.Warning($"Failed to fetch Seerr settings from {url}: {ex.Message}");
                 }
             }
 
@@ -349,12 +361,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 return Forbid();
             }
 
-            var seerrUser = await _seerrUserLookup.GetJellyseerrUser(callerId);
+            var (seerrUser, _) = await _seerrUserLookup.FindJellyseerrUser(callerId, config);
             var aborted = HttpContext.RequestAborted;
             try
             {
                 var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
-                var (region, source) = await Shared.Seerr.SeerrStreamingRegion.ReadAsync(config, httpClient, seerrUser?.Id, _logger, aborted).ConfigureAwait(false);
+                var (region, source) = await Shared.Seerr.SeerrStreamingRegion.ReadAsync(config, httpClient, seerrUser?.Id, last: false, _logger, aborted).ConfigureAwait(false);
                 return Ok(new { region, source });
             }
             catch (OperationCanceledException) when (aborted.IsCancellationRequested)
@@ -364,7 +376,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         }
 
         [HttpGet("tmdb/validate")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> ValidateTmdb([FromQuery] string? apiKey)
         {
             // Admin-only: validates an arbitrary API key against TMDB. Any
@@ -389,11 +401,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 return BadRequest(new { ok = false, message = "API key is missing" });
             }
 
-            var httpClient = _httpClientFactory.CreateClient();
+            using var httpClient = Shared.Arr.PublicServiceHttp.CreateClient(_httpClientFactory, TimeSpan.FromSeconds(10), 1024 * 1024);
             try
             {
-                var requestUri = $"https://api.themoviedb.org/3/configuration?api_key={Uri.EscapeDataString(apiKey)}";
-                var response = await httpClient.GetAsync(requestUri);
+                var requestUri = $"https://api.themoviedb.org/3/configuration?api_key={Uri.EscapeDataString(apiKey.Trim())}";
+                using var response = await httpClient.GetAsync(requestUri, HttpContext.RequestAborted);
+
+                // A page (a proxy's sign-in, a provider's notice) is not TMDB's answer, whatever its status says.
+                if ((!Shared.Seerr.SeerrHttpHelper.IsJsonContentType(response) && (int)response.StatusCode < 500) || (int)response.StatusCode is >= 300 and < 400)
+                {
+                    _logger.Warning($"TMDB API key validation: the answer (HTTP {(int)response.StatusCode}) is not TMDB's");
+                    return StatusCode(502, new { ok = false, code = "NotTmdb", message = "Something between this server and TMDB answered in its place." });
+                }
 
                 if (response.IsSuccessStatusCode)
                 {
@@ -405,7 +424,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     return Unauthorized(new { ok = false, message = "Invalid API Key." });
                 }
 
-                return StatusCode((int)response.StatusCode, new { ok = false, message = "Failed to connect to TMDB." });
+                return StatusCode((int)response.StatusCode, new { ok = false, code = "TmdbError", message = "Failed to connect to TMDB." });
             }
             catch (Exception ex)
             {

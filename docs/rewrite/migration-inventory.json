@@ -9,8 +9,8 @@
     "outsideOrderedManifest": 27
   },
   "currentCounts": {
-    "javascriptFiles": 211,
-    "typedOutputs": 211,
+    "javascriptFiles": 230,
+    "typedOutputs": 230,
     "legacyJavascript": 0,
     "inlineRuntimeScripts": 0,
     "typedHtmlScripts": 11
@@ -97,6 +97,14 @@
       "manifest": "client/entries/calendar.json"
     },
     {
+      "path": "js/arr/calendar/calendar-page-entry.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/calendar/calendar-page-entry.ts",
+      "manifest": "client/entries/calendar.json"
+    },
+    {
       "path": "js/arr/calendar/calendar-page-init.js",
       "orderedComponent": true,
       "existedAtBaseline": true,
@@ -129,6 +137,46 @@
       "manifest": "client/entries/calendar.json"
     },
     {
+      "path": "js/arr/progress/arrival.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/arr-progress/arrival-entry.ts",
+      "manifest": "client/entries/downloads.json"
+    },
+    {
+      "path": "js/arr/progress/progress-cards.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/arr-progress/cards-entry.ts",
+      "manifest": "client/entries/downloads.json"
+    },
+    {
+      "path": "js/arr/progress/progress-core.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/arr-progress/core-entry.ts",
+      "manifest": "client/entries/downloads.json"
+    },
+    {
+      "path": "js/arr/progress/progress-details.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/arr-progress/details-entry.ts",
+      "manifest": "client/entries/downloads.json"
+    },
+    {
+      "path": "js/arr/progress/progress-styles.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/arr-progress/styles-entry.ts",
+      "manifest": "client/entries/downloads.json"
+    },
+    {
       "path": "js/arr/requests/requests-custom-tab.js",
       "orderedComponent": true,
       "existedAtBaseline": true,
@@ -150,6 +198,14 @@
       "existedAtBaseline": true,
       "status": "typed-output",
       "source": "client/src/features/downloads/data-entry.ts",
+      "manifest": "client/entries/downloads.json"
+    },
+    {
+      "path": "js/arr/requests/requests-page-entry.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/downloads/page-entry.ts",
       "manifest": "client/entries/downloads.json"
     },
     {
@@ -190,6 +246,46 @@
       "existedAtBaseline": true,
       "status": "typed-output",
       "source": "client/src/features/downloads/styles-entry.ts",
+      "manifest": "client/entries/downloads.json"
+    },
+    {
+      "path": "js/arr/requests/requests-tab-badge.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/downloads/tab-badge-entry.ts",
+      "manifest": "client/entries/downloads.json"
+    },
+    {
+      "path": "js/arr/search/arr-search-core.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/arr-search/core/core-entry.ts",
+      "manifest": "client/entries/downloads.json"
+    },
+    {
+      "path": "js/arr/search/arr-search-interactive.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/arr-search/interactive/interactive-entry.ts",
+      "manifest": "client/entries/downloads.json"
+    },
+    {
+      "path": "js/arr/search/arr-search-manage.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/arr-search/manage/manage-entry.ts",
+      "manifest": "client/entries/downloads.json"
+    },
+    {
+      "path": "js/arr/search/arr-search-menu.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/arr-search/menu/menu-entry.ts",
       "manifest": "client/entries/downloads.json"
     },
     {
@@ -465,6 +561,14 @@
       "manifest": "client/entries/admin-tags.json"
     },
     {
+      "path": "js/enhanced/bookmarks/bookmarks-library-entry.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/bookmarks/library-entry.ts",
+      "manifest": "client/entries/bookmarks.json"
+    },
+    {
       "path": "js/enhanced/bookmarks/bookmarks-library-init.js",
       "orderedComponent": true,
       "existedAtBaseline": true,
@@ -597,7 +701,7 @@
       "orderedComponent": true,
       "existedAtBaseline": true,
       "status": "typed-output",
-      "source": "client/src/features/details-providers/random-button.ts",
+      "source": "client/src/features/details-providers/every-page-entry.ts",
       "manifest": "client/entries/details-providers.json"
     },
     {
@@ -678,6 +782,14 @@
       "existedAtBaseline": true,
       "status": "typed-output",
       "source": "client/src/features/hidden-content/hidden-content-page-cards.ts",
+      "manifest": "client/entries/hidden-content.json"
+    },
+    {
+      "path": "js/enhanced/hiddencontent/hidden-content-page-entry.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/hidden-content/hidden-content-page-entry.ts",
       "manifest": "client/entries/hidden-content.json"
     },
     {
@@ -1129,6 +1241,22 @@
       "manifest": "client/entries/details-providers.json"
     },
     {
+      "path": "js/extras/leavingsoon-custom-tab.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/media-tags/leaving-soon/leaving-soon-custom-tab-entry.ts",
+      "manifest": "client/entries/tag-runtime.json"
+    },
+    {
+      "path": "js/extras/leavingsoon-page.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/media-tags/leaving-soon/leaving-soon-page-entry.ts",
+      "manifest": "client/entries/tag-runtime.json"
+    },
+    {
       "path": "js/extras/login-image.js",
       "orderedComponent": false,
       "existedAtBaseline": true,
@@ -1182,6 +1310,14 @@
       "existedAtBaseline": true,
       "status": "typed-output",
       "source": "client/src/features/seerr/discovery/discovery-base.ts",
+      "manifest": "client/entries/discovery-recommendations.json"
+    },
+    {
+      "path": "js/jellyseerr/discovery/discovery-entry.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/seerr/discovery/discovery-entry.ts",
       "manifest": "client/entries/discovery-recommendations.json"
     },
     {
@@ -1263,6 +1399,14 @@
       "status": "typed-output",
       "source": "client/src/features/seerr/core/modal-entry.ts",
       "manifest": "client/entries/seerr-core.json"
+    },
+    {
+      "path": "js/jellyseerr/moreinfo/more-info-entry.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/seerr/details/moreinfo/more-info-entry.ts",
+      "manifest": "client/entries/seerr-details.json"
     },
     {
       "path": "js/jellyseerr/moreinfo/more-info-modal-actions-tv.js",
@@ -1358,6 +1502,14 @@
       "existedAtBaseline": true,
       "status": "typed-output",
       "source": "client/src/features/seerr/recommendations/recommendations-data.ts",
+      "manifest": "client/entries/discovery-recommendations.json"
+    },
+    {
+      "path": "js/jellyseerr/recommendations/recommendations-entry.js",
+      "orderedComponent": true,
+      "existedAtBaseline": false,
+      "status": "typed-output",
+      "source": "client/src/features/seerr/recommendations/recommendations-entry.ts",
       "manifest": "client/entries/discovery-recommendations.json"
     },
     {
@@ -1731,7 +1883,7 @@
       "source": "client/src/admin/config/startup-entry.ts",
       "template": "client/html/admin-config/configPage.html",
       "manifest": "client/html-entries/admin-config.json",
-      "sha256": "b7012f932966e972d5e6f1252c50de55e8d16ce566d26f2fe93cc87b4ad08f47"
+      "sha256": "5a1fa27daa64582045f5aabc11b06e01991f8129dcb799c7728008c9eea11dd2"
     },
     {
       "path": "Configuration/configPage.html",
@@ -1741,7 +1893,7 @@
       "source": "client/src/admin/config/page-entry.ts",
       "template": "client/html/admin-config/configPage.html",
       "manifest": "client/html-entries/admin-config.json",
-      "sha256": "32fc322d8d1c77e3068b849a8feb040ac34be08d6a8cad163f21d42bf4397db0"
+      "sha256": "29aa3b64d650cb10af690194c45a0b270d56a773be3c11cbf21389c980588697"
     },
     {
       "path": "Configuration/mediaTagsPage.html",
@@ -1751,7 +1903,7 @@
       "source": "client/src/admin/config/media-tags-redirect-entry.ts",
       "template": "client/html/admin-config/mediaTagsPage.html",
       "manifest": "client/html-entries/admin-config.json",
-      "sha256": "37b5f5b3710cf1dedb5eb1a14fceb7a52b9bb5233819f74699b815fe82e3d7f5"
+      "sha256": "4770f8f8cd1756ee0ac237e20d600d28a4bc48b1ed35e5c1f90ca778c5f514a9"
     },
     {
       "path": "PluginPages/ActivityPage.html",
@@ -1761,7 +1913,7 @@
       "source": "client/src/pages/activity-page.ts",
       "template": "client/html/bootstrap-pages/ActivityPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "e807ce95d06bd0e9e320f4db8c73bc01405519f1de8c52e6326ba9ba764f139c"
+      "sha256": "dbd4b3cfd21137a0046fa7674351b79b8c27076722049aca68e90a7b7c0cf92f"
     },
     {
       "path": "PluginPages/BookmarksPage.html",
@@ -1771,7 +1923,7 @@
       "source": "client/src/pages/bookmarks-page.ts",
       "template": "client/html/bootstrap-pages/BookmarksPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "0d7976822bd60a79797fd4975049a59ff2e10abc03a58010b5abd4fc99ff2f2e"
+      "sha256": "991042beb1c800e91e6a12dc94ff5b93661431371f36eec7880b6cc7ce9f36fb"
     },
     {
       "path": "PluginPages/CalendarPage.html",
@@ -1781,7 +1933,7 @@
       "source": "client/src/pages/calendar-page.ts",
       "template": "client/html/bootstrap-pages/CalendarPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "a4bf7872525c2c8f3297be87155554dd8d2bf9a16139b84b7eeb422ad547fd01"
+      "sha256": "d41de6ff6949e1d47775676bb58236304cb5d3ea85b1cc3c57caca25938b11d5"
     },
     {
       "path": "PluginPages/CatchUpPage.html",
@@ -1791,7 +1943,7 @@
       "source": "client/src/pages/catchup-page.ts",
       "template": "client/html/bootstrap-pages/CatchUpPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "be79e83c3c421be396843d6a9da267437aeeb2a5e7326ad723a69dc1476ca53e"
+      "sha256": "c84478a1177b0bbabf1678e4315da18c37a673d81ac529f3aff6893f40e42386"
     },
     {
       "path": "PluginPages/DownloadsPage.html",
@@ -1801,7 +1953,7 @@
       "source": "client/src/pages/downloads-page.ts",
       "template": "client/html/bootstrap-pages/DownloadsPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "df64e37c1520040554fd658d20901c24d5553e31ecc9ec1fe9965e06b1b2f8b6"
+      "sha256": "a168129ed83d43b172334ffb10d971f95e16f48732996137b1da2c95288e4eda"
     },
     {
       "path": "PluginPages/HiddenContentPage.html",
@@ -1811,7 +1963,7 @@
       "source": "client/src/pages/hidden-content-page.ts",
       "template": "client/html/bootstrap-pages/HiddenContentPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "b9ca0b9cca3d7c2d4b56d2a32a35f8159d28423a454a19b521c39d8ecf8ced51"
+      "sha256": "c8dd9137e1e79c0726c22b2ea5227342bd39757d30670fa7e87cbd2488f91b84"
     },
     {
       "path": "PluginPages/LeavingSoonPage.html",
@@ -1821,7 +1973,7 @@
       "source": "client/src/pages/leaving-soon-page.ts",
       "template": "client/html/bootstrap-pages/LeavingSoonPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "6569d8bde6f7a57517321769bec8ba61982c3e5fee5b9e96dee431b68e38d24f"
+      "sha256": "3ed8670be68c22770d69fb1713daa88349406ae8fcd196deb458d9153c145f83"
     },
     {
       "path": "PluginPages/RecommendationsPage.html",
@@ -1831,7 +1983,7 @@
       "source": "client/src/pages/recommendations-page.ts",
       "template": "client/html/bootstrap-pages/RecommendationsPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "21d7aaf4b3e37e342eb6edabb5d4475b5c5d8fa4f35367d966f7b92df4cdc267"
+      "sha256": "f0ecf8a527faea5ff379519f5255fbee08bae04a9cc3b928954df6cbc98c8454"
     }
   ]
 }

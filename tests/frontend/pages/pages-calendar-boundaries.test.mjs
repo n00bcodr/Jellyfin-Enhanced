@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHarness,deferred,plain} from '../helpers/harness.mjs';
 import {installJellyfinRouter} from '../helpers/jellyfin-router.mjs';
+import {advance,settle,until} from '../helpers/runtime/clock.mjs';
 const entries=['styles','data','render-events','render-views','actions','init'];
 function setup(t, api=async()=>({events:[]})) {
  let epoch=0,server='one';const resets=new Map(),lives=new Map();
@@ -27,9 +28,68 @@ test('server-scoped preferences migrate once and filters reload after identity s
  h.change('one');h.P.loadSettings();assert.equal(h.P.state.settings.showUnmonitored,true);assert.deepEqual([...h.P.state.activeFilters],['Episode']);
 });
 test('overlapping refresh rejects old events and old completion rendering',async t=>{
- const slow=deferred();let count=0;const h=setup(t,()=>++count===1?slow.promise:Promise.resolve({events:[event('new')]}));
+ const slow=deferred();let count=0;const h=setup(t,()=>++count===1?slow.promise:Promise.resolve({events:[event('new')]}));h.P.state.currentDate=new Date(2026,2,8,12);
  const old=h.P.loadAllData();await h.P.loadAllData();slow.resolve({events:[event('old')]});await old;
  assert.equal(h.P.state.events[0].id,'new');assert.equal(h.P.state.isLoading,false);assert.match(h.document.body.textContent,/new/);assert.equal(h.document.querySelector('[data-event-id=old]'),null);
+});
+test('after a change of the spoiler guard no month read before it is shown, not even one still on its way',async t=>{
+ const late=deferred(),answers=[{events:[event('who-did-it')]},late.promise];const h=setup(t,async()=>answers.shift()??{events:[event('guarded')]});
+ h.JE.initializeCalendarPage();const range=[new Date(2026,2,1),new Date(2026,2,31,23,59,59,999)],guard=()=>h.window.dispatchEvent(new h.window.CustomEvent('je:spoiler-state-changed'));
+ await h.P.fetchCalendarEvents(...range,'missing');assert.equal(h.P.showRange(...range),true);
+ guard();assert.equal(h.P.showRange(...range),false);
+ const reading=h.P.fetchCalendarEvents(...range,'missing');guard();late.resolve({events:[event('later')]});await reading;
+ assert.deepEqual(Array.from(h.P.state.events,({id})=>id),['guarded'],'asked for again, not left empty');
+});
+/** The calendar at its address, with the titles that Sonarr knows in `known`; `asked` counts the months read. */
+function opened(t,known,settling=false) {
+ const seen={known,settling,asked:0,errors:[]};
+ const h=setup(t,async path=>{if(!path.includes('/arr/calendar'))return {results:[]};seen.asked++;return {events:seen.known.map(id=>event(id)),settling:seen.settling,errors:seen.errors};});
+ h.P.state.currentDate=new Date(2026,2,8,12);h.JE.initializeCalendarPage();
+ return {...h,seen,open(){h.window.location.hash='#/calendar';h.JE.calendarPage.showPage();},async shows(title){await settle();await until(()=>h.document.getElementById('je-calendar-container')?.textContent.includes(title),`the calendar never showed ${title}`);}, // (settle: waiting jumps to the next timer, which is the next look)
+  added:(write='add')=>h.document.dispatchEvent(new h.window.CustomEvent('je-arr-touched',{detail:{itemId:'a',write}}))};
+}
+test('a title added elsewhere is asked for the next time the calendar opens, and at once while it is open',async t=>{
+ const h=opened(t,['Known']);h.open();await h.shows('Known');await settle();const first=h.seen.asked;
+ h.JE.calendarPage.hidePage();h.open();await settle();assert.equal(h.seen.asked,first,'nothing happened: the months are known');h.JE.calendarPage.hidePage();
+ h.seen.known=['Known','Added'];h.added();await settle();assert.equal(h.seen.asked,first,'nobody looks at it');
+ h.open();await h.shows('Added');
+ h.seen.known=['Known','Added','Later'];h.added();await h.shows('Later');await settle();
+ const asked=h.seen.asked;h.added('auto');h.added('grab');await settle();assert.equal(h.seen.asked,asked,'a search or a download changes no date');
+});
+test('an addition that ends while the calendar is still being read is asked for anew, not answered by the read before it',async t=>{
+ // As core/api does it: a read of an address that is still being read joins it, unless it asks not to.
+ const running=new Map(),before=deferred();let known=['Known'],asked=0;
+ const h=setup(t,(path,options)=>{if(!path.includes('/arr/calendar'))return Promise.resolve({results:[]});
+  if(!options?.skipCache&&running.has(path))return running.get(path);
+  const events=known.map(id=>event(id)),answer=asked++===0?before.promise.then(()=>({events})):Promise.resolve({events});running.set(path,answer);return answer;});
+ h.P.state.currentDate=new Date(2026,2,8,12);h.JE.initializeCalendarPage();h.window.location.hash='#/calendar';h.JE.calendarPage.showPage();await settle();
+ known=['Known','Added'];h.document.dispatchEvent(new h.window.CustomEvent('je-arr-touched',{detail:{itemId:'a',write:'add'}}));before.resolve();
+ await until(()=>h.document.getElementById('je-calendar-container')?.textContent.includes('Added'),'the calendar never showed what was added');
+});
+test('whoever stays on the calendar right after two additions sees each as soon as Sonarr has read it in',async t=>{
+ const h=opened(t,['Known'],true);h.open();await h.shows('Known');await settle();
+ h.seen.known=['Known','Added'];await advance(5_000);await h.shows('Added');
+ h.seen.known=['Known','Added','Second'];await advance(10_000);await h.shows('Second');
+});
+test('a series that Sonarr takes long to read in still comes by itself, and the looking has an end',async t=>{
+ const h=opened(t,['Known'],true);h.open();await h.shows('Known');await settle();const first=h.seen.asked;
+ await advance(5_000);const look=h.seen.asked-first;assert.ok(look>0);await advance(25_000);assert.equal(h.seen.asked-first,2*look,'two looks in half a minute');
+ h.seen.known=['Known','Added'];await advance(10_000);await h.shows('Added');
+ const other=opened(t,['Known'],true);other.open();await other.shows('Known');await settle();
+ await advance(40_000);other.seen.settling=false;await advance(60_000);const asked=other.seen.asked;await advance(300_000);assert.equal(other.seen.asked,asked,'the server expects nothing any more');
+ const stuck=opened(t,['Known'],true);stuck.open();await stuck.shows('Known');await advance(200_000);const looked=stuck.seen.asked;await advance(600_000);assert.equal(stuck.seen.asked,looked,'a server that never stops expecting is not asked for ever');
+});
+test('a look for what was added takes nothing off the calendar when Sonarr fails in it, also in the last one',async t=>{
+ const h=opened(t,['Film','Series'],true);h.open();await h.shows('Series');await settle();const first=h.seen.asked;
+ Object.assign(h.seen,{known:['Film'],settling:false,errors:[{instanceName:'Sonarr',reason:'timeout'}]});await advance(5_000);await settle();
+ assert.ok(h.seen.asked>first,'it looked');await h.shows('Series');
+ Object.assign(h.seen,{known:['Film','Series','Added'],errors:[]});await advance(10_000);await h.shows('Added');
+});
+test('in Plugin Pages, a calendar that was left is not looked at again',async t=>{
+ const h=opened(t,['Known'],true),page=h.document.createElement('div');page.innerHTML='<div id="je-calendar-container"></div>';h.document.body.append(page);
+ h.JE.calendarPage.renderPage();void h.JE.calendarPage.refresh();await h.shows('Known');await settle();
+ const first=h.seen.asked;await advance(5_000);assert.ok(h.seen.asked>first,'somebody is looking at it');
+ page.classList.add('hide');const left=h.seen.asked;await advance(200_000);assert.equal(h.seen.asked,left);
 });
 test('malformed responses show an error instead of a successful empty calendar',async t=>{
  const h=setup(t,async()=>({events:[{...event('bad'),hasFile:'true'}]}));await h.P.loadAllData();assert.equal(h.P.state.events.length,0);assert.match(h.document.querySelector('[role=alert]').textContent,/calendar_load_failed/);assert.equal(h.document.querySelector('.je-calendar-empty'),null);
@@ -78,13 +138,13 @@ test('custom target disappearance invalidates pending data and teardown removes 
  slow.resolve({events:[event('stale')]});await new Promise(r=>setImmediate(r));assert.equal(h.P.state.events.length,0);
  h.lives.get('arr-calendar-page').teardown();h.window.history.replaceState(null,'','#/calendar');h.window.dispatchEvent(new h.window.HashChangeEvent('hashchange'));assert.equal(h.P.state.pageVisible,false);
 });
-test('custom/native tab watcher remounts replaced nodes, invalidates inactive views and disposes resources',async t=>{
+test('custom/native tab watcher moves the page into a replaced tab, invalidates inactive views and disposes resources',async t=>{
  const h=setup(t);h.JE.pluginConfig.CalendarUseNativeTab=true;let reconcile,stops=0,registered=0;
  h.JE.nativeTabs={register:(id,title,mount)=>{registered++;const panel=h.document.createElement('div');h.document.body.appendChild(panel);mount(panel);}};
  h.JE.helpers.observeTabContainers=(id,selector,callback)=>{reconcile=callback;return{teardown:()=>stops++};};
  h.load('arr/calendar/calendar-custom-tab.js');await new Promise(r=>setImmediate(r));assert.equal(registered,1);assert.ok(h.P.state._customTabContainer?.isConnected);
  const first=h.P.state._customTabContainer;first.parentElement.remove();reconcile();assert.equal(h.P.state._customTabContainer,null);
- const replacement=h.document.createElement('div');replacement.className='jellyfinenhanced calendar';h.document.body.appendChild(replacement);reconcile();await new Promise(r=>setImmediate(r));assert.notEqual(h.P.state._customTabContainer,first);
+ const replacement=h.document.createElement('div');replacement.className='jellyfinenhanced calendar';h.document.body.appendChild(replacement);reconcile();await new Promise(r=>setImmediate(r));assert.equal(h.P.state._customTabContainer,first,'what it had drawn');assert.equal(first.parentElement,replacement);
  h.window.history.replaceState(null,'','#/details?id=x');reconcile();assert.equal(h.P.state._customTabContainer,null);
  h.lives.get('arr-calendar-custom-owner').teardown();assert.equal(stops,1);
 });
@@ -101,14 +161,14 @@ test('interrupted preference migration preserves legacy data for retry',t=>{
 });
 test('in-app navigation to the calendar keeps it over the router\'s Page not found page by hash or router, and leaving still hides it',async t=>{
  const h=setup(t);const router=installJellyfinRouter(h);h.JE.calendarPage.initialize();
- await router.go('#/calendar');assert.deepEqual(router.seen(),{visible:['je-calendar-page'],title:'Calendar'});
+ await router.go('#/calendar');assert.deepEqual(router.seen(),{visible:['je-calendar-page'],title:'calendar_title'});
  await router.go('#/home');assert.deepEqual(router.seen(),{visible:['indexPage'],title:'Home'});
- await router.push('#/calendar');assert.deepEqual(router.seen(),{visible:['je-calendar-page'],title:'Calendar'});
+ await router.push('#/calendar');assert.deepEqual(router.seen(),{visible:['je-calendar-page'],title:'calendar_title'});
  await router.push('#/home');assert.deepEqual(router.seen(),{visible:['indexPage'],title:'Home'});
 });
 test('weekday names and dates follow the language chosen in Jellyfin Enhanced, and the controls are translated',async t=>{
  // The browser runs in English; the user picked German in Jellyfin Enhanced.
- const h=setup(t,async()=>({events:[event('one','2026-03-10')]}));h.JE.core.mediaLanguage={uiLocale:()=>'de'};
+ const h=setup(t,async()=>({events:[event('one','2026-03-10')]}));h.JE.core.mediaLanguage={uiLocale:()=>'de',dateLocale:()=>'de'};h.P.state.currentDate=new Date(2026,2,10);
  const de=(date,options)=>new Intl.DateTimeFormat('de',options).format(date);
  await h.P.loadAllData();
  Object.assign(h.P.state,{viewMode:'month',currentDate:new Date(2026,2,10)});h.P.state.settings.firstDayOfWeek='Monday';h.P.renderPage();
@@ -120,4 +180,90 @@ test('weekday names and dates follow the language chosen in Jellyfin Enhanced, a
  assert.match(h.document.body.textContent,new RegExp(de(new Date(2026,2,10),{month:'short',day:'numeric'}).replace('.','\\.')));
  h.P.state.error='calendar_load_failed';h.P.state.events=[];h.P.renderPage();
  assert.equal(h.document.querySelector('[role=alert] button').textContent,'calendar_retry');
+});
+// The caller's requests decide what the Requests filter and "Force Only Requested Items" show.
+function requested(t){
+ const all=[event('First'),event('Second')].map((e,i)=>({...e,tmdbId:i+1}));const own=[1];const reads=[];let answer=async()=>({requests:own.map(tmdbId=>({type:'tv',tmdbId})),totalPages:1});
+ const h=setup(t,async path=>{if(!path.startsWith('/arr/requests'))return {events:all};reads.push(path);return answer();});
+ Object.assign(h.JE.pluginConfig,{JellyseerrEnabled:true,CalendarForceOnlyRequested:true});h.P.state.pageVisible=true;
+ h.P.state.currentDate=new Date(2026,2,8,12);
+ let now=1e12;h.window.Date.now=()=>now;
+ return {...h,own,reads,wait:seconds=>{now+=seconds*1000;},answers:next=>{answer=next;},shown:()=>['First','Second'].filter(title=>h.document.body.textContent.includes(title))};
+}
+const turn=()=>new Promise(resolve=>setImmediate(resolve));
+test('a title requested elsewhere appears when the calendar loads again; the old set stays until then',async t=>{
+ const h=requested(t);await h.P.loadAllData();assert.deepEqual(h.shown(),['First']);
+ h.wait(60);h.own.push(2);const list=deferred();h.answers(()=>list.promise);
+ await h.P.loadAllData();
+ assert.equal(h.reads.length,2);assert.deepEqual(h.shown(),['First'],'the page does not wait for the list');
+ list.resolve({requests:[{type:'tv',tmdbId:1},{type:'tv',tmdbId:2}],totalPages:1});await turn();
+ assert.deepEqual(h.shown(),['First','Second']);
+});
+test('going through the months quickly reads the requests once',async t=>{
+ const h=requested(t);await h.P.loadAllData();
+ for(let i=0;i<5;i++){h.wait(1);await h.P.loadAllData();}
+ assert.equal(h.reads.length,1);
+});
+test('requests that cannot be read again keep what was known and say so, and are asked for on the next load',async t=>{
+ const h=requested(t),said=()=>h.document.querySelectorAll('.je-not-updated:not([hidden])').length;await h.P.loadAllData();assert.equal(said(),0);
+ h.wait(60);h.answers(async()=>{throw Error('offline');});await h.P.loadAllData();await turn();
+ assert.deepEqual(h.shown(),['First']);assert.equal(h.document.querySelector('[role=alert]'),null);assert.equal(said(),1);assert.match(h.document.querySelector('.je-not-updated').textContent,/requests_requests_load_failed/);
+ h.own.push(2);h.answers(async()=>({requests:h.own.map(tmdbId=>({type:'tv',tmdbId})),totalPages:1}));await h.P.loadAllData();await turn();
+ assert.deepEqual(h.shown(),['First','Second']);assert.equal(said(),0);
+ h.wait(60);h.answers(async()=>{throw Object.assign(Error('not linked'),{status:404});});await h.P.loadAllData();await turn();
+ assert.deepEqual(h.shown(),[],'whoever has no account at Seerr any more has no requests');assert.ok(h.document.querySelector('[role=alert]'));
+});
+test('turning the Requests filter on reads the requests again',async t=>{
+ const h=requested(t);h.JE.pluginConfig.CalendarForceOnlyRequested=false;
+ await h.P.loadAllData();h.P.toggleFilter('Requests');await turn();assert.deepEqual(h.shown(),['First']);
+ h.P.toggleFilter('Requests');h.wait(60);h.own.push(2);h.P.toggleFilter('Requests');await turn();
+ assert.equal(h.reads.length,2);assert.deepEqual(h.shown(),['First','Second']);
+});
+test('"Show Requested Only (Default)" only chooses the filter for someone who has not chosen',async t=>{
+ const h=requested(t);Object.assign(h.JE.pluginConfig,{CalendarForceOnlyRequested:false,CalendarShowOnlyRequested:true});
+ await h.P.loadAllData();assert.deepEqual([...h.P.state.activeFilters],['Requests']);
+ h.P.toggleFilter('Requests');await h.P.shiftPeriod('next');await turn();await h.P.shiftPeriod('previous');await turn();
+ assert.deepEqual([...h.P.state.activeFilters],[],'next and previous keep it off');assert.deepEqual(h.shown(),['First','Second']);
+ h.P.state.filtersRestored=false;h.P.loadSettings();
+ assert.deepEqual([...h.P.state.activeFilters],[],'so does a page reload');
+ h.change('two');h.P.loadSettings();assert.deepEqual([...h.P.state.activeFilters],['Requests'],'another account starts with the default');
+});
+test('every filter of the calendar is a button that says whether it is on, and keeps the focus when the page is drawn anew',async t=>{
+ const h=setup(t,async()=>({events:[event('one')]}));h.JE.pluginConfig.ShokoConfigured=true;h.JE.pluginConfig.JellyseerrEnabled=true;h.JE.calendarPage=h.P;h.P.state.currentDate=new Date(2026,2,8,12);h.P.state.settings.highlightFavorites=h.P.state.settings.highlightWatchedSeries=true;
+ await h.P.loadAllData();h.P.setViewMode('month');await turn();
+ const legend=()=>[...h.document.querySelectorAll('.je-calendar-legend-item')],filter=name=>legend().find(el=>el.textContent.includes(name));
+ assert.ok(legend().length>=8);assert.deepEqual(legend().filter(el=>el.tagName!=='BUTTON'),[]);
+ assert.equal(filter('calendar_episode').getAttribute('aria-pressed'),'false');
+ filter('calendar_episode').focus();h.P.toggleFilter('Episode');
+ assert.equal(filter('calendar_episode').getAttribute('aria-pressed'),'true');assert.equal(h.document.activeElement,filter('calendar_episode'));
+ h.document.querySelector('.je-calendar-mode-btn[data-mode=cards]').focus();h.P.setDisplayMode('cards');
+ const cards=h.document.querySelector('.je-calendar-mode-btn[data-mode=cards]');assert.equal(h.document.activeElement,cards);assert.equal(cards.getAttribute('aria-pressed'),'true');
+ for(const button of h.document.querySelectorAll('button'))assert.ok(button.getAttribute('aria-label')||[...button.querySelectorAll('[aria-hidden=true]')].reduce((text,icon)=>text.replace(icon.textContent,''),button.textContent).trim(),button.outerHTML);
+});
+test('unfolding and folding the episodes of a day leaves the focus on its arrow',async t=>{
+ const h=setup(t,async()=>({events:[1,2,3].map(n=>({...event('e'+n),title:'Show',episodeNumber:n}))}));h.P.state.currentDate=new Date(2026,2,8,12);await h.P.loadAllData();
+ for(const view of ['month','agenda']){
+  h.P.setViewMode(view);await turn();
+  const arrow=()=>h.document.querySelector('.je-calendar-group-toggle');
+  for(const [open,shown] of [['true',3],['false',1]]){
+   // The arrow stands in the first episode of a folded group and in the last one of an unfolded group.
+   arrow().focus();h.P.handleEventClick({target:arrow(),preventDefault(){},stopPropagation(){},stopImmediatePropagation(){}});
+   assert.equal(arrow().getAttribute('aria-expanded'),open);assert.equal(h.document.querySelectorAll('[data-row][data-event-id]').length,shown);
+   assert.equal(h.document.activeElement,arrow(),`${view}, ${open==='true'?'unfolded':'folded'}`);
+  }
+ }
+});
+test('the page follows the arrow of a day\'s episodes when it was pressed with a key, and stays where it is under a finger',async t=>{
+ const h=setup(t,async()=>({events:[1,2,3].map(n=>({...event('e'+n),title:'Show',episodeNumber:n}))})),followed=[];h.P.state.currentDate=new Date(2026,2,8,12);await h.P.loadAllData();h.P.setViewMode('agenda');await turn();
+ h.window.HTMLElement.prototype.scrollIntoView=function(where){followed.push([this,where.block]);};h.document.addEventListener('click',h.P.handleEventClick,true);
+ const press=detail=>{const arrow=h.document.querySelector('.je-calendar-group-toggle');arrow.focus();arrow.dispatchEvent(new h.window.MouseEvent('click',{bubbles:true,cancelable:true,detail}));return h.document.querySelector('.je-calendar-group-toggle');};
+ press(1);assert.equal(h.document.querySelectorAll('[data-row][data-event-id]').length,3);assert.deepEqual(followed,[]);
+ press(1);const arrow=press(0);assert.equal(followed.length,1);assert.equal(followed[0][0],arrow);assert.equal(followed[0][1],'nearest');
+});
+test('a calendar entry opens with Enter on its title, in every view',async t=>{
+ const h=setup(t,async()=>({events:[event('one')]}));h.P.state.currentDate=new Date(2026,2,8,12);await h.P.loadAllData();
+ for(const [view,look] of [['month','list'],['month','cards'],['week','list'],['agenda','list']]){
+  h.P.state.settings.displayMode=look;h.P.setViewMode(view);await turn();h.P.renderPage();
+  const title=h.document.querySelector('[data-event-id=one] [role=link]');assert.ok(title,`${view} ${look}`);assert.equal(title.tabIndex,0);assert.equal(title.textContent,'one');assert.match(title.getAttribute('onkeydown'),/Enter.*this\.click\(\)/);
+ }
 });

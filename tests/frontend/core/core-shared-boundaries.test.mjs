@@ -7,7 +7,7 @@ function core(h){for(const name of ['navigation','session','lifecycle','dom-obse
 
 test('Requests rerender retains a valid pending avatar fetch',async t=>{
  const response=deferred();let fetched=0,created=0;
- const P={state:{requestsFilter:'all',requests:[{}],downloads:[],history:[],isLoading:false},renderRequestCard:()=>'<img class="je-request-avatar" data-avatar-src="/JellyfinEnhanced/proxy/avatar?path=one">',hydrateExternalLinks(){}};
+ const P={state:{requestsFilter:'all',requests:[{}],downloads:[],history:[],isLoading:false},buildDownloadsSection:()=>'',renderRequestCard:()=>'<img class="je-request-avatar" data-avatar-src="/JellyfinEnhanced/proxy/avatar?path=one">',hydrateExternalLinks(){}};
  const h=createHarness({html:'<main id="je-downloads-container"></main>',JE:{pluginConfig:{JellyseerrEnabled:true,ShowDownloadsInRequests:false},internals:{requestsPage:P}},fetch:()=>{fetched++;return response.promise;}});t.after(()=>h.close());
  load(h,'enhanced/helpers');Object.assign(P,{clearAvatarObjectUrlCache:h.JE.helpers.clearAvatarObjectUrlCache,hydrateAvatarImages:h.JE.helpers.hydrateAvatarImages});
  h.window.URL.createObjectURL=()=>`blob:avatar-${++created}`;h.window.URL.revokeObjectURL=()=>{};

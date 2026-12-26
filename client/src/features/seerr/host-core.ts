@@ -1,5 +1,9 @@
+import type { Asked, AskPage } from './core/ask';
+import type { CardBatches } from './details/scroll/card-batches';
 import type { SeerrApiFacade, SeerrModalFacade, SeerrStatusFacade, SeerrUiFacade, SeerrUiInternals } from './core/contract';
+import type { Live } from '../../core/live';
 import { featureContext, type FeatureContext } from '../../host/context';
+import { captureOrigin } from './origin';
 
 /**
  * The narrow legacy-global boundary of the Seerr core group. Each member is
@@ -50,11 +54,13 @@ export interface SeerrFetchOptions {
     method?: string;
     body?: unknown;
     priority?: 'low' | 'normal';
+    givesWay?: boolean;
 }
 export interface SeerrRequestManager {
     clearCacheMatching?(pattern: string): void;
     getCached?(key: string): unknown;
-    setCache?(key: string, value: unknown): void;
+    setCache?(key: string, value: unknown, requestedAt?: number): void;
+    cacheStamp?(): number;
     getAbortSignal?(key: string): AbortSignal;
     abortRequest?(key: string): void;
 }
@@ -74,8 +80,8 @@ export interface SeerrCoreUi {
 export interface SeerrHiddenContent {
     filterJellyseerrResults?<T>(items: T[], surface: string): T[];
     getSettings?(): { enabled?: boolean; showHideButtons?: boolean; showButtonJellyseerr?: boolean } | null | undefined;
-    isHiddenByTmdbId?(id: number): boolean;
-    unhideItem?(key: string): unknown;
+    isHiddenByTmdbId?(id: number, mediaType?: string): boolean;
+    unhideTitle?(title: { itemId?: string | null | undefined; tmdbId?: number | undefined; mediaType?: string | undefined }): unknown;
     confirmAndHide?(item: { itemId: string; name: string; type: string; tmdbId: number; posterPath: string }, onHidden: () => void): unknown;
 }
 export interface ScrollHint {
@@ -97,32 +103,43 @@ export interface SeerrSeamlessScroll {
     cleanupInfiniteScroll(state: ScrollState): void;
     createDeduplicator?(): Deduplicator;
     cardsNeeded?(container: Element | null, hint: ScrollHint | undefined, fallback?: number): number;
+    readonly appendInSlices?: CardBatches['appendInSlices'];
+    readonly cardsInView?: CardBatches['cardsInView'];
 }
-export interface SeerrDiscoveryFilter {
-    appendInSlices?<T>(container: HTMLElement, items: readonly T[], createCard: (item: T) => HTMLElement | null,
-        options?: { syncCount?: number; isCurrent?: () => boolean }): Promise<number>;
-    cardsInView?(container: HTMLElement, options?: { horizontal?: boolean }): number;
+/** `JE.discoveryEntry`, as Seerr's start-up uses it. */
+export interface SeerrDiscoveryEntry {
     fetchTmdbGenreList?(mediaType: string, options: object): Promise<unknown> | undefined;
+}
+/** `JE.discoveryFilter`, as the Seerr API reads through it: see its ManagedFetchOptions. */
+export interface SeerrDiscoveryFilter {
+    fetchWithManagedRequest?(path: string, cachePrefix: string,
+        options: { onFresh(answer: unknown): void; check(answer: unknown): void; kept?: boolean }): Promise<unknown>;
 }
 export interface SeerrHelpers {
     trackUsage?(key: string): void;
-    onBodyMutation?(name: string, callback: () => void): unknown;
+    isAdmin?(): boolean;
+    onBodyMutation?(name: string, callback: () => void, options?: { outsideCards?: boolean }): unknown;
     onNavigate?(callback: () => void): unknown;
 }
-export interface SeerrMoreInfo { open(tmdbId: number, mediaType: string): unknown }
+export interface SeerrMoreInfo { open(tmdbId: number, mediaType: string, known?: unknown): unknown }
 export interface SeerrSearchController { fetchAndRenderResults(query: string, options?: { skipCache?: boolean }): unknown }
 
 export interface SeerrCoreBridge {
     pluginConfig?: SeerrPluginConfig;
     t: Translate;
+    /** The file the texts come from; 'en' for American English too. */
+    translationsLang?: string;
+    /** Keys the language in use has no text for yet, filled in from English. */
+    translationsFromEnglish?: ReadonlySet<string> | null;
     /** Installed by the core UI kit; the group falls back to its own escaper when absent. */
-    escapeHtml?: (value: unknown) => string;
-    toast?(message: string, duration?: number): void;
+    toast?(message: string, duration?: number, options?: { failed?: boolean }): void;
     session?: SeerrSession;
+    live?: Live | undefined;
     core?: { api?: SeerrCoreApi; ui?: SeerrCoreUi };
     cdn?: { url?(host: string, path: string): string; selfhst?(path: string): string };
     helpers?: SeerrHelpers;
     seamlessScroll?: SeerrSeamlessScroll;
+    discoveryEntry?: SeerrDiscoveryEntry;
     discoveryFilter?: SeerrDiscoveryFilter;
     jellyseerrMoreInfo?: SeerrMoreInfo;
     jellyseerr?: SeerrSearchController;
@@ -163,7 +180,7 @@ export interface SeerrCoreHost {
 }
 
 /** The core group's own `JE.internals` slot (frontend.md §2.3). Its `JE.<name>` facades stay on the typed bridge. */
-export type SeerrCoreOwn = { jellyseerrUi?: SeerrUiInternals };
+export type SeerrCoreOwn = { jellyseerrUi?: SeerrUiInternals; seerrAsked?: Asked[] };
 /** Other features' facades the core group reads (published by their owners; optional, they may load later). */
 export interface SeerrCorePeers { hiddenContent: SeerrHiddenContent }
 export type SeerrCoreContext = FeatureContext<SeerrCoreOwn, SeerrCorePeers, SeerrCoreBridge>;
@@ -173,13 +190,17 @@ export function seerrCoreContext(JE: SeerrCoreBridge): SeerrCoreContext {
     let ctx = coreContexts.get(JE);
     if (!ctx) {
         ctx = featureContext<SeerrCoreOwn, SeerrCorePeers, SeerrCoreBridge>('seerr', JE, {
-            internalSlots: ['jellyseerrUi'],
+            internalSlots: ['jellyseerrUi', 'seerrAsked'],
             internalsObject: () => JE.internals ||= {},
         });
         coreContexts.set(JE, ctx);
     }
     return ctx;
 }
+
+/** What a request that answers at once needs of the page. */
+export const askPage = (host: SeerrCoreHost): AskPage =>
+    ({ JE: host.JE, own: seerrCoreContext(host.JE).own, lease: () => captureOrigin(host) });
 
 /** The only access to the legacy global: no assertion, the bridge is structurally optional. */
 export function seerrCoreHost(): SeerrCoreHost {

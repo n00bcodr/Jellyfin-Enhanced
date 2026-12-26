@@ -47,8 +47,12 @@
     const id = value.tmdbId;
     return { name: value.name, tmdbId: typeof id === "string" ? id : typeof id === "number" ? String(id) : null };
   }
+  function isStatusUnknown(status) {
+    return isRecord(status) && !status.active && status.reason === "unreachable";
+  }
   function isUserActive(status) {
-    return isRecord(status) && !!status.active;
+    if (isStatusUnknown(status)) throw new Error("Seerr did not say whether this is one of its accounts");
+    return isRecord(status) && !!status.active && status.userFound !== false;
   }
   function buildGenreMap(tv, movies) {
     const map = /* @__PURE__ */ new Map();
@@ -73,18 +77,35 @@
     return result.tv || result.movie ? result : null;
   }
 
+  // client/src/features/shared/seerr-failure.ts
+  function property(value, key) {
+    if (typeof value !== "object" || value === null) return void 0;
+    const found = Reflect.get(value, key);
+    return found;
+  }
+  function errorStatus(error) {
+    const status = property(error, "status");
+    return typeof status === "number" ? status : null;
+  }
+
+  // client/src/features/shared/last-shown.ts
+  function isAway(error) {
+    const status = errorStatus(error);
+    return status === null || status === 408 || status === 429 || status >= 500;
+  }
+
   // client/src/features/seerr/discovery/lookups.ts
   function managedFetch(JE, prefix) {
     return (path, options) => filterOf(JE).fetchWithManagedRequest(path, prefix, options);
   }
-  async function tolerant(signal, fetch) {
+  async function lookUp(signal, fetch) {
     try {
       throwIfAborted(signal);
       const value = await fetch();
       throwIfAborted(signal);
       return value;
     } catch (error) {
-      if (isAbortError(error)) throw error;
+      if (isAbortError(error) || isAway(error)) throw error;
       return null;
     }
   }
@@ -96,36 +117,45 @@
     const fetchManaged = managedFetch(JE, "genre");
     const genreInfoCache = filter.createSessionCache("genre-info", isNamedTmdbInfo);
     let genreMap = null;
+    async function findIds(name, lists) {
+      const [genres, unanswered] = await lists;
+      const ids = resolveGenreIds(genres, name);
+      if (!ids && unanswered) throw unanswered;
+      return ids;
+    }
     async function fetchTmdbGenres(signal) {
       const identity = identityKey(JE);
-      if (genreMap?.identity === identity) return genreMap.map;
-      const list = (kind) => filter.fetchTmdbGenreList(kind, { signal }).catch(() => null);
+      if (genreMap?.identity === identity) return [genreMap.map, null];
+      let unanswered = null;
+      const list = (kind) => lookUp(signal, () => filter.fetchTmdbGenreList(kind, { signal })).catch((error) => {
+        unanswered = error;
+        return null;
+      });
       const [tv, movies] = await Promise.all([list("tv"), list("movie")]);
       throwIfAborted(signal);
       const map = buildGenreMap(tv ?? [], movies ?? []);
       if (tv?.length && movies?.length && identityKey(JE) === identity) genreMap = { identity, map };
-      return map;
+      return [map, unanswered];
     }
     function getGenreInfo(genreId, signal) {
       const cache = genreInfoCache.scope();
       const cached = cache.get(genreId);
       if (cached) return Promise.resolve(cached);
-      return tolerant(signal, async () => {
+      return lookUp(signal, async () => {
         const info = decodeNamedInfo(await fetchManaged(`/JellyfinEnhanced/genre/${genreId}`, { signal }));
         if (info && !signal.aborted) cache.set(genreId, info);
         return info;
       });
     }
     async function resolveFeeds({ id: genreId, signal }) {
-      const [genreInfo, status, genres] = await Promise.all([
-        getGenreInfo(genreId, signal),
-        JE.jellyseerrAPI?.checkUserStatus?.(),
-        fetchTmdbGenres(signal)
-      ]);
+      const lists = fetchTmdbGenres(signal);
+      lists.catch(() => {
+      });
+      const [genreInfo, status] = await Promise.all([getGenreInfo(genreId, signal), JE.jellyseerrAPI?.checkUserStatus?.()]);
       if (signal.aborted) return null;
-      if (!isUserActive(status) || !genreInfo?.name) return null;
-      const ids = resolveGenreIds(genres, genreInfo.name);
-      if (!ids) return null;
+      if (!genreInfo?.name || !isUserActive(status)) return null;
+      const ids = await findIds(genreInfo.name, lists);
+      if (signal.aborted || !ids) return null;
       return {
         tvId: ids.tv,
         movieId: ids.movie,

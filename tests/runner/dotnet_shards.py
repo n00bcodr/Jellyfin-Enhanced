@@ -13,8 +13,12 @@ So every test runs once, under the same isolation as in one process; only proces
 
     dotnet_shards.py plan  [--shards N] [--durations FILE.trx]   -> JSON {name: filter} on stdout
     dotnet_shards.py merge <results dir> <shard names...>        -> `<total> <passed>` then `PASS|FAIL|SKIP <test>`
-                                                                     lines (as trx_results), and <dir>/merged/
+                                                                     lines, and <dir>/merged/
                                                                      coverage.cobertura.xml with the merged rates
+    dotnet_shards.py record <TRX file>...                        rewrites singleton-durations.json, which the plan
+                                                                     balances the shards by: from the T-*.trx files a
+                                                                     gate leaves in $JE_GATE_KEEP, or from
+                                                                     `fast.py --trx FILE`
 
 The singleton classes come from the test sources: a `[Collection("Plugin singleton")]` attribute directly before a
 top-level class declaration. The plan refuses (exit 2) anything it cannot place: the attribute anywhere else, a class
@@ -75,20 +79,28 @@ def scan():
 DURATIONS = TESTS / 'singleton-durations.json'
 
 
-def class_durations(trx):
-    """Seconds per class: from an earlier TRX (sum of its tests' durations), else the committed singleton-durations.json."""
+def class_durations(trxs):
+    """Seconds per class in these TRX files of one run: the sum of its tests' durations."""
     out = {}
-    if not trx:
-        return json.loads(DURATIONS.read_text()) if DURATIONS.is_file() else {}
-    if not Path(trx).is_file():
-        return out
-    root = ET.parse(trx).getroot()
-    defs = {d.get('id'): d.find(f'{NS}TestMethod').get('className') for d in root.iter(f'{NS}UnitTest')}
-    for r in root.iter(f'{NS}UnitTestResult'):
-        h, m, s = r.get('duration', '0:0:0').split(':')
-        c = defs.get(r.get('testId'))
-        out[c] = out.get(c, 0.0) + int(h) * 3600 + int(m) * 60 + float(s)
+    for trx in trxs:
+        root = ET.parse(trx).getroot()
+        defs = {d.get('id'): d.find(f'{NS}TestMethod').get('className') for d in root.iter(f'{NS}UnitTest')}
+        for r in root.iter(f'{NS}UnitTestResult'):
+            h, m, s = r.get('duration', '0:0:0').split(':')
+            c = defs.get(r.get('testId'))
+            out[c] = out.get(c, 0.0) + int(h) * 3600 + int(m) * 60 + float(s)
     return out
+
+
+def record(trxs):
+    singles, _, _ = scan()
+    took = class_durations(trxs)
+    missing = [c for c in singles if c not in took]
+    if missing:   # one shard's TRX, or a filtered run: writing it would forget the other classes
+        print('\n'.join([f'{DURATIONS.name} not written: no result for {len(missing)} of {len(singles)} singleton classes:', *missing]), file=sys.stderr)
+        return 1
+    DURATIONS.write_text(json.dumps({c: round(took[c], 2) for c in singles}, indent=1, sort_keys=True) + '\n')
+    return 0
 
 
 def plan(shards, durations):
@@ -99,7 +111,11 @@ def plan(shards, durations):
     if not singles:
         print(json.dumps({'parallel': ''}))
         return 0
-    took = class_durations(durations)
+    took = class_durations([durations]) if durations else json.loads(DURATIONS.read_text())
+    unknown, stale = [c for c in singles if c not in took], [] if durations else [c for c in took if c not in singles]
+    if unknown or stale:
+        print(f'dotnet_shards: {len(unknown)} of {len(singles)} singleton classes have no recorded duration (they count as average) '
+              f'and {len(stale)} recorded ones are gone; refresh with `dotnet_shards.py record`', file=sys.stderr)
     default = (sum(took.values()) / len(took)) if took else 1.0
     # Longest first onto the least-loaded shard (LPT); ties by name, so the plan is the same on every machine.
     loads = [[0.0, i, []] for i in range(max(1, shards))]
@@ -250,7 +266,7 @@ def main():
     m.add_argument('results')
     m.add_argument('shards', nargs='+')
     r = sub.add_parser('record', help='write singleton-durations.json from a TRX (seconds per singleton class)')
-    r.add_argument('trx')
+    r.add_argument('trx', nargs='+', help='every TRX of one whole run')
     c = sub.add_parser('self-check')
     c.add_argument('run')
     sub.add_parser('scan')
@@ -260,10 +276,7 @@ def main():
     if a.cmd == 'merge':
         return merge(a.results, a.shards)
     if a.cmd == 'record':
-        singles, _, _ = scan()
-        took = class_durations(a.trx)
-        DURATIONS.write_text(json.dumps({c: round(took[c], 2) for c in singles if c in took}, indent=1, sort_keys=True) + '\n')
-        return 0
+        return record(a.trx)
     if a.cmd == 'self-check':
         return self_check(a.run)
     singles, classes, problems = scan()

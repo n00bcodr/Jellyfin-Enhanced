@@ -17,8 +17,9 @@
 
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
-  var export4 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
-  var export10 = /* @__PURE__ */ sharedExport(shared2, "record");
+  var export52 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export11 = /* @__PURE__ */ sharedExport(shared2, "record");
+  var export15 = /* @__PURE__ */ sharedExport(shared2, "tmdbIdOf");
 
   // client/src/features/media-tags/types/ratings/userreviewtags.ts
   function createUserReviewTags(JE) {
@@ -66,14 +67,14 @@
           signal: controller.signal,
           priority: "low"
         });
-        const ratings = export10(export10(data).ratings);
+        const ratings = export11(export11(data).ratings);
         for (const [cacheKey, entry] of batch) {
-          const hit = export10(Object.prototype.hasOwnProperty.call(ratings, cacheKey) ? ratings[cacheKey] : null);
+          const hit = export11(Object.prototype.hasOwnProperty.call(ratings, cacheKey) ? ratings[cacheKey] : null);
           const avg = typeof hit.average === "number" && Number.isFinite(hit.average) ? hit.average : null;
           settle(cacheKey, entry, avg, true);
         }
       } catch (e) {
-        const aborted = export4(e) && e.name === "AbortError";
+        const aborted = export52(e) && e.name === "AbortError";
         if (!aborted) {
           console.warn(`${logPrefix} rating batch failed; retrying these ratings after ${FAILURE_BACKOFF_MS / 1e3}s.`, e);
           if (isCurrent()) {
@@ -174,28 +175,34 @@
       }
       return pending;
     }
+    function chipText(rating) {
+      if (rating === null) return "—";
+      const raw = rating * 2;
+      const number = Number.isInteger(raw) ? `${raw}` : `${raw.toFixed(1)}`;
+      return JE.core?.mediaLanguage?.formatNumberText?.(number) ?? number;
+    }
     function appendUserRatingChip(container, rating) {
       container.querySelector(".je-userreview-tag")?.remove();
       const showDash = JE.pluginConfig?.ShowUserRatingDash !== false;
       if (rating === null && !showDash) return;
-      const raw = rating !== null ? rating * 2 : null;
-      const localNumber = JE.core?.mediaLanguage?.formatNumberText;
-      const number = raw === null ? "" : Number.isInteger(raw) ? `${raw}` : `${raw.toFixed(1)}`;
-      const displayText = raw === null ? "—" : localNumber ? localNumber(number) : number;
       const tag = document.createElement("div");
       tag.className = "rating-tag rating-tag-userreview je-userreview-tag";
       const icon = document.createElement("span");
       icon.className = "je-userreview-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.setAttribute("translate", "no");
       icon.textContent = "person_heart";
       const text = document.createElement("span");
       text.className = "rating-text";
-      text.textContent = displayText;
+      text.textContent = chipText(rating);
       tag.appendChild(icon);
       tag.appendChild(text);
       container.appendChild(tag);
     }
     function applyChipToGroup(layout, target, rating) {
       const existing = layout.getGroup(target, "rating");
+      const chip = existing?.querySelector(".je-userreview-tag");
+      if (chip && chip.querySelector(".rating-text")?.textContent === chipText(rating)) return;
       if (rating === null && JE.pluginConfig?.ShowUserRatingDash === false) {
         const stale = existing?.querySelector(".je-userreview-tag");
         if (!existing || !stale) return;
@@ -212,7 +219,7 @@
       appendUserRatingChip(master, rating);
       layout.commitGroup(target, "rating", master);
     }
-    function applyChip(containerOrEl, rating, restack) {
+    function applyChip(containerOrEl, rating) {
       if (!containerOrEl.isConnected) return;
       const layout = JE.core?.tagLayout;
       if (layout && !containerOrEl.classList.contains("rating-overlay-container")) {
@@ -226,9 +233,7 @@
         const host = staleContainer?.parentElement || null;
         stale.remove();
         if (staleContainer && staleContainer.childElementCount === 0) staleContainer.remove();
-        if (restack && host && typeof JE.core?.tagRenderer?.scheduleCornerStacking === "function") {
-          JE.core.tagRenderer.scheduleCornerStacking(host);
-        }
+        JE.core?.tagRenderer?.scheduleCornerStacking?.(host);
         return;
       }
       let container = containerOrEl;
@@ -243,12 +248,7 @@
         }
       }
       appendUserRatingChip(container, rating);
-      if (restack) {
-        const host = container.parentElement;
-        if (host && typeof JE.core?.tagRenderer?.scheduleCornerStacking === "function") {
-          JE.core.tagRenderer.scheduleCornerStacking(host);
-        }
-      }
+      JE.core?.tagRenderer?.scheduleCornerStacking?.(container.parentElement);
     }
     const _renderGeneration = /* @__PURE__ */ new WeakMap();
     const _reviewKeyOwner = /* @__PURE__ */ new WeakMap();
@@ -262,7 +262,7 @@
     }
     function resolveTmdbKey(item, extras) {
       const type = item.Type || "";
-      const providers = export10(item.ProviderIds);
+      const providers = export11(item.ProviderIds);
       if (type === "Movie") {
         const id = providers.Tmdb || providers.tmdb;
         return id ? { tmdbKey: String(id), mediaType: "movie" } : null;
@@ -272,10 +272,7 @@
         return id ? { tmdbKey: String(id), mediaType: "tv" } : null;
       }
       if (type === "Season" || type === "Episode") {
-        const series = export10(extras?.parentSeries?.ProviderIds);
-        const own = export10(item.SeriesProviderIds);
-        const seriesTmdbId = series.Tmdb || series.tmdb || own.Tmdb || own.tmdb;
-        if (typeof seriesTmdbId !== "string" && typeof seriesTmdbId !== "number") return null;
+        const seriesTmdbId = export15(extras?.parentSeries) ?? export15({ ProviderIds: item.SeriesProviderIds });
         if (!seriesTmdbId) return null;
         if (type === "Season") {
           if (item.IndexNumber == null) return null;
@@ -311,6 +308,9 @@
                 letter-spacing: normal;
                 text-transform: none;
                 display: inline-block;
+                /* The glyph's own width, also before the font is there. */
+                width: 1em;
+                overflow: hidden;
                 white-space: nowrap;
                 word-wrap: normal;
                 direction: ltr;
@@ -320,6 +320,9 @@
                 color: #e91e8c !important;
                 vertical-align: middle;
             }
+            /* The font is there (layout/fonts-refit.ts): nothing to clip. */
+            html[data-je-glyphs~="rounded"] .je-tag-host .je-userreview-icon,
+            html[data-je-glyphs~="rounded"] .je-tag-caption .je-userreview-icon { overflow: visible; }
         `;
       JE.core.ui.injectCss("je-userreview-tags-css", JE.core.tagLayout?.preserveLegacySizing?.(css) || css);
       if (!_listening && typeof JE.tagPipeline?.onReviewRatingsChanged === "function") {
@@ -348,17 +351,27 @@
         }
         if (typeof JE.isRatingTagExcludedByScope === "function" && JE.isRatingTagExcludedByScope(host, null)) continue;
         const sep = key.indexOf(":");
-        const rating = peekUserRating(key.slice(sep + 1), key.slice(0, sep));
-        if (rating === void 0) continue;
-        applyChip(host, rating, true);
+        const [mediaType, tmdbKey] = [key.slice(0, sep), key.slice(sep + 1)];
+        const rating = peekUserRating(tmdbKey, mediaType);
+        if (rating !== void 0) applyChip(host, rating);
+        else if (!changed) lookUpChip(host, tmdbKey, mediaType, true);
       }
+    }
+    function lookUpChip(el, tmdbKey, mediaType, drawn = false) {
+      const reviewKey = `${mediaType}:${tmdbKey}`;
+      const generation = _renderGeneration.get(el);
+      fetchUserRating(tmdbKey, mediaType).then((rating) => {
+        if (rating === void 0 || drawn && _failedUntil.has(reviewKey)) return;
+        if (_renderGeneration.get(el) !== generation || el.dataset.jeReviewKey !== reviewKey || !reviewKeyBelongs(el)) return;
+        const current = peekUserRating(tmdbKey, mediaType);
+        applyChip(el, current !== void 0 ? current : rating);
+      });
     }
     JE.appendUserRatingToContainer = function(containerOrEl, item, extras) {
       if (!JE.pluginConfig?.ShowUserReviews) return;
       if (!JE.pluginConfig?.ShowUserRatingOnPosters) return;
       if (!JE.currentSettings?.ratingTagsEnabled) return;
-      const generation = (_renderGeneration.get(containerOrEl) || 0) + 1;
-      _renderGeneration.set(containerOrEl, generation);
+      _renderGeneration.set(containerOrEl, (_renderGeneration.get(containerOrEl) || 0) + 1);
       const resolved = resolveTmdbKey(item, extras);
       if (!resolved) {
         delete containerOrEl.dataset.jeReviewKey;
@@ -370,15 +383,10 @@
       _reviewKeyOwner.set(containerOrEl, cardIdentity(containerOrEl));
       const known = peekUserRating(tmdbKey, mediaType);
       if (known !== void 0) {
-        applyChip(containerOrEl, known, false);
+        applyChip(containerOrEl, known);
         return;
       }
-      fetchUserRating(tmdbKey, mediaType).then((rating) => {
-        if (rating === void 0) return;
-        if (_renderGeneration.get(containerOrEl) !== generation || containerOrEl.dataset.jeReviewKey !== reviewKey || !reviewKeyBelongs(containerOrEl)) return;
-        const current = peekUserRating(tmdbKey, mediaType);
-        applyChip(containerOrEl, current !== void 0 ? current : rating, true);
-      });
+      lookUpChip(containerOrEl, tmdbKey, mediaType);
     };
     JE.invalidateUserReviewTagCache = function(tmdbKey, mediaType) {
       const now = performance.now();

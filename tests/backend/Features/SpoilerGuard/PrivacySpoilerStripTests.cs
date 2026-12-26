@@ -21,7 +21,9 @@ public class PrivacySpoilerStripTests
         var user = new User("test", "default", "default") { Id = Guid.NewGuid() };
         var episode = new Episode { Id = Guid.NewGuid(), SeriesId = Guid.NewGuid() };
         userData.Setup(x => x.GetUserData(user, episode)).Returns(new UserItemData { Key = "test", Played = watched });
-        var stripper = new SpoilerTagDataStripper(library.Object, userData.Object, null!);
+        using var core = new CoreFixture();
+        using var resolver = new SpoilerUserResolver(core.Manager, library.Object, core.Logger, null!);
+        var stripper = SeriesProgressFake.Stripper(library.Object, userData.Object, resolver);
         var state = new UserSpoilerBlur(); state.Series[episode.SeriesId.ToString("N")] = new();
         var policy = SpoilerTagDataStripper.CreatePolicy(new PluginConfiguration { SpoilerBlurEnabled = true, SpoilerStripTags = true, SpoilerStripRatings = true }, state)!;
         var source = Entry(episode.SeriesId);
@@ -38,6 +40,61 @@ public class PrivacySpoilerStripTests
         Assert.False(otherStripped);
     }
 
+    // Season 1 and a started season show their tags. Those are read from one of its episodes, whose name is in them.
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void AShownSeasonsEntryNamesTheEpisodeItWasReadFromOnlyOnceThatIsWatched(bool watched, bool titlesHidden)
+    {
+        var user = new User("test", "default", "default") { Id = Guid.NewGuid() };
+        var (season, episode) = (new Season { Id = Guid.NewGuid(), SeriesId = Guid.NewGuid(), IndexNumber = 1 }, Guid.NewGuid());
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemById(season.Id)).Returns(season);
+        library.Setup(l => l.GetItemById<MediaBrowser.Controller.Entities.BaseItem>(season.Id)).Returns(season);
+        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([season]);
+        library.Setup(l => l.GetItemIds(It.Is<InternalItemsQuery>(q => q.IsPlayed == true))).Returns((InternalItemsQuery q) => q.ItemIds.Where(id => watched && id == episode).ToArray());
+        using var core = new CoreFixture();
+        using var resolver = new SpoilerUserResolver(core.Manager, library.Object, core.Logger, null!);
+        var stripper = SeriesProgressFake.Stripper(library.Object, Mock.Of<IUserDataManager>(), resolver);
+        var state = new UserSpoilerBlur(); state.Series[season.SeriesId.ToString("N")] = new();
+        var policy = SpoilerTagDataStripper.CreatePolicy(new PluginConfiguration { SpoilerBlurEnabled = true, SpoilerStripTags = true, SpoilerStripRatings = true,
+            SpoilerReplaceTitle = titlesHidden, SpoilerStripOverview = titlesHidden }, state)!;
+        var source = Entry(season.SeriesId); source.Type = "Season"; source.StreamData!.Sources![0].Id = episode.ToString("N");
+        var items = new Dictionary<string, TagCacheEntry> { [season.Id.ToString("N")] = source };
+        stripper.StripTagCache(policy, user, items);
+        var sent = items.Values.Single();
+        Assert.Equal(source.Genres, sent.Genres);
+        Assert.Equal(source.StreamData.Streams![0].Codec, sent.StreamData!.Streams![0].Codec);
+        var names = System.Text.Json.JsonSerializer.Serialize(sent.StreamData);
+        Assert.Equal(watched || !titlesHidden, names.Contains("killer", StringComparison.Ordinal));
+        Assert.Equal("The killer", source.StreamData.ItemName);
+    }
+
+    // The tag cache reads a new file as soon as Jellyfin has it, which can be before Jellyfin knows its series.
+    [Fact]
+    public void AnEntryWithoutItsSeriesIsGuardedThroughTheFolderItsItemLiesIn()
+    {
+        var (guarded, other) = (Guid.NewGuid(), Guid.NewGuid());
+        var library = new Mock<ILibraryManager>();
+        foreach (var id in new[] { guarded, other }) library.Setup(l => l.GetItemById(id)).Returns(new Series { Id = id });
+        var state = new UserSpoilerBlur(); state.Series[guarded.ToString("N")] = new();
+        using var core = new CoreFixture();
+        using var resolver = new SpoilerUserResolver(core.Manager, library.Object, core.Logger, null!);
+        var stripper = SeriesProgressFake.Stripper(library.Object, Mock.Of<IUserDataManager>(), resolver);
+        foreach (var (type, make) in new (string, Func<MediaBrowser.Controller.Entities.BaseItem>)[] { ("Episode", () => new Episode()), ("Season", () => new Season()) })
+        {
+            foreach (var (series, kind) in new[] { (guarded, type), (other, null) })
+            {
+                var item = make(); (item.Id, item.ParentId) = (Guid.NewGuid(), series);
+                library.Setup(l => l.GetItemById(item.Id)).Returns(item);
+                Assert.Equal(kind, stripper.GetGuardedKind(state, item.Id.ToString("N"), new TagCacheEntry { Type = type }));
+            }
+        }
+
+        Assert.Null(stripper.GetGuardedKind(state, Guid.NewGuid().ToString("N"), new TagCacheEntry { Type = "Episode" }));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -48,7 +105,7 @@ public class PrivacySpoilerStripTests
         var state = new UserSpoilerBlur(); state.Series[series.Id.ToString("N")] = new();
         var policy = SpoilerTagDataStripper.CreatePolicy(new PluginConfiguration { SpoilerBlurEnabled = true, SpoilerStripTags = false,
             SpoilerStripRatings = false, SpoilerReplaceTitle = true, SpoilerStripOverview = false }, state)!;
-        var stripper = new SpoilerTagDataStripper(Mock.Of<ILibraryManager>(), Mock.Of<IUserDataManager>(), null!);
+        var stripper = SeriesProgressFake.Stripper(Mock.Of<ILibraryManager>(), Mock.Of<IUserDataManager>(), null!);
         var source = Entry(series.Id); source.Type = "Series"; source.Source = "WEB"; source.Edition = "Custom episode reveal";
         source.QualitySummary = new TagQualitySummary
         {
@@ -105,7 +162,7 @@ public class PrivacySpoilerStripTests
         var state = new UserSpoilerBlur(); state.Series[series.Id.ToString("N")] = new();
         var policy = SpoilerTagDataStripper.CreatePolicy(new PluginConfiguration { SpoilerBlurEnabled = true, SpoilerStripTags = false,
             SpoilerStripRatings = false, SpoilerReplaceTitle = true, SpoilerStripOverview = false }, state)!;
-        var stripper = new SpoilerTagDataStripper(Mock.Of<ILibraryManager>(), Mock.Of<IUserDataManager>(), null!);
+        var stripper = SeriesProgressFake.Stripper(Mock.Of<ILibraryManager>(), Mock.Of<IUserDataManager>(), null!);
         var source = Entry(series.Id); source.Type = "Series";
         source.StreamData = new TagStreamData
         {
@@ -140,7 +197,7 @@ public class PrivacySpoilerStripTests
         var episode = new Episode { Id = Guid.NewGuid(), SeriesId = Guid.NewGuid() };
         userData.Setup(x => x.GetUserData(user, episode)).Throws(new IOException("fixture failure"));
         var resolver = new SpoilerUserResolver(fixture.Manager, library.Object, fixture.Logger, null!);
-        var stripper = new SpoilerTagDataStripper(library.Object, userData.Object, resolver);
+        var stripper = SeriesProgressFake.Stripper(library.Object, userData.Object, resolver);
         var state = new UserSpoilerBlur(); state.Series[episode.SeriesId.ToString("N")] = new();
         var policy = SpoilerTagDataStripper.CreatePolicy(new PluginConfiguration { SpoilerBlurEnabled = true, SpoilerStripTags = true }, state)!;
         var source = Entry(episode.SeriesId);
@@ -157,11 +214,15 @@ public class PrivacySpoilerStripTests
         library.Setup(x => x.GetItemById<BaseItem>(season.Id)).Returns(season);
         var state = new UserSpoilerBlur(); state.Series[season.SeriesId.ToString("N")] = new();
         var policy = SpoilerTagDataStripper.CreatePolicy(new PluginConfiguration { SpoilerBlurEnabled = true, SpoilerStripTags = true, SpoilerStripRatings = true }, state)!;
-        var stripper = new SpoilerTagDataStripper(library.Object, Mock.Of<IUserDataManager>(), null!);
+        using var resolver = new SpoilerUserResolver(null!, library.Object, null!, null!);
+        var stripper = SeriesProgressFake.Stripper(library.Object, Mock.Of<IUserDataManager>(), resolver);
         var source = Entry(season.SeriesId); source.Type = "Season";
         var user = new User("test", "default", "default");
         var result = stripper.StripEntry(policy, user, season, source, out var stripped);
-        Assert.True(stripped); Assert.Equal(source.Genres, result.Genres); Assert.Same(source.StreamData, result.StreamData); Assert.Same(source.Logos, result.Logos);
+        Assert.True(stripped); Assert.Equal(source.Genres, result.Genres); Assert.Same(source.Logos, result.Logos);
+        // The facts the tags are drawn from stay; the names of the unwatched episode they were read from do not.
+        Assert.Equal(source.StreamData!.Streams!.Select(s => (s.Codec, s.Height)), result.StreamData!.Streams!.Select(s => (s.Codec, s.Height)));
+        Assert.Equal((null, null, null, null), (result.StreamData.ItemName, result.StreamData.ItemPath, result.StreamData.Sources![0].Name, result.StreamData.Sources[0].Path));
         Assert.Null(result.CommunityRating); Assert.Null(result.CriticRating); Assert.Null(result.Ratings); Assert.Equal(8f, source.CommunityRating);
         Assert.Equal(SpoilerTagDataStub.None, stripper.GetTagDataStub(policy, user, season));
     }
@@ -179,7 +240,9 @@ public class PrivacySpoilerStripTests
         if (optOut) state.Prefs = new SpoilerBlurUserPrefs { HideTags = false };
         var policy = SpoilerTagDataStripper.CreatePolicy(new PluginConfiguration { SpoilerBlurEnabled = true, SpoilerStripTags = stripTags, SpoilerStripRatings = true }, state)!;
         var source = Entry(episode.SeriesId);
-        var result = new SpoilerTagDataStripper(Mock.Of<ILibraryManager>(), userData.Object, null!).StripEntry(policy, user, episode, source, out var stripped);
+        using var core = new CoreFixture();
+        using var resolver = new SpoilerUserResolver(core.Manager, Mock.Of<ILibraryManager>(), core.Logger, null!);
+        var result = SeriesProgressFake.Stripper(Mock.Of<ILibraryManager>(), userData.Object, resolver).StripEntry(policy, user, episode, source, out var stripped);
         Assert.True(stripped);
         if (stripTags && !optOut) Assert.Null(result.Logos); else Assert.Same(source.Logos, result.Logos);
         Assert.Null(result.CommunityRating);

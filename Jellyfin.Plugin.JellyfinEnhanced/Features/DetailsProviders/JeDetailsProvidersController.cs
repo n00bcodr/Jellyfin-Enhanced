@@ -4,6 +4,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
@@ -30,9 +31,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         private readonly MdblistService _mdblistService;
         private readonly DoesTheDogDieService _doesTheDogDieService;
         private readonly ItemStatsService _itemStats;
+        private readonly Shared.Tmdb.TmdbResponseCache _tmdbResponseCache;
+        private readonly Shared.Parental.SeerrParentalFilter _parentalFilter;
+        private readonly Shared.SpoilerGuard.SpoilerUserResolver _spoilerUserResolver;
+        private readonly Shared.SpoilerGuard.SpoilerTagDataStripper _spoilerTagDataStripper;
         private readonly UserDisplayResolver _userDisplayResolver;
         private readonly ArrInstanceClient _arrInstanceClient;
         private readonly LibraryItemLookup _libraryItemLookup;
+
+        /// <summary>The clock the address check's time limit runs on (tests have their own).</summary>
+        internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
         public JeDetailsProvidersController(
             IHttpClientFactory httpClientFactory,
@@ -47,7 +55,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             MdblistService mdblistService,
             DoesTheDogDieService doesTheDogDieService,
             Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor spoilerSeerrRedactor,
-            ItemStatsService itemStats)
+            ItemStatsService itemStats,
+            Shared.Tmdb.TmdbResponseCache tmdbResponseCache,
+            Shared.Parental.SeerrParentalFilter parentalFilter,
+            Shared.SpoilerGuard.SpoilerUserResolver spoilerUserResolver,
+            Shared.SpoilerGuard.SpoilerTagDataStripper spoilerTagDataStripper)
             : base(userManager, logger, userConfigurationManager)
         {
             _httpClientFactory = httpClientFactory;
@@ -60,14 +72,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             _doesTheDogDieService = doesTheDogDieService;
             _spoilerSeerrRedactor = spoilerSeerrRedactor;
             _itemStats = itemStats;
-            _userDisplayResolver = new UserDisplayResolver(userManager);
+            _tmdbResponseCache = tmdbResponseCache;
+            _parentalFilter = parentalFilter;
+            _spoilerUserResolver = spoilerUserResolver;
+            _spoilerTagDataStripper = spoilerTagDataStripper;
+            _userDisplayResolver = new UserDisplayResolver(_requestUsers);
             _arrInstanceClient = new ArrInstanceClient(httpClientFactory, logger);
             _libraryItemLookup = new LibraryItemLookup(libraryManager, logger);
         }
 
         /// <summary>
         /// Browser-cache policy for the awards and MDBList ratings responses: the
-        /// same body for every user (no per-user gating beyond [Authorize]), backed
+        /// same body for every user a parental limit does not keep it from, backed
         /// by server caches that keep it for days, so a revisit or reload within
         /// half an hour reuses the browser's copy instead of asking again. Private
         /// and varied on the auth headers like the TMDB passthrough, so no shared
@@ -81,6 +97,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             Response.Headers["Cache-Control"] = "private, max-age=1800";
             Response.Headers["Vary"] = "Authorization, X-Emby-Token, X-Jellyfin-User-Id";
         }
+
+        /// <summary>The title an item page is being answered for. Its caller has just opened it, so it needs no other check.</summary>
+        private (string MediaType, string TmdbId)? _openTitle;
+
+        /// <summary>Whether a parental limit keeps everything about this title from the caller.</summary>
+        private async Task<bool> IsClosedToCallerAsync(string mediaType, string tmdbId, Guid? callerId, CancellationToken cancellationToken)
+            => _openTitle != (mediaType, tmdbId)
+                && await _parentalFilter.IsAboutBlockedAsync(mediaType, tmdbId, KnownUser(callerId), _libraryItemLookup, _requestUsers.Get, cancellationToken).ConfigureAwait(false);
+
+        // An API key has the empty id: no user, so no limit, and Jellyfin throws when asked for its record.
+        private static string? KnownUser(Guid? callerId) => callerId is { } id && id != Guid.Empty ? id.ToString() : null;
 
         /// <summary>Top AniList reviews for an anime, by AniList id.</summary>
         [HttpGet("anilist/reviews")]
@@ -98,13 +125,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 return BadRequest("anilistId must be a positive integer.");
             }
 
+            // AniList has no age rating to check, so somebody with a limit gets the reviews of what they can open.
+            var callerId = UserHelper.GetCurrentUserId(User);
+            if (_parentalFilter.TryGetRestrictedPolicy(KnownUser(callerId), out _, _requestUsers.Get)
+                && (_requestUsers.Get(callerId.GetValueOrDefault()) is not { } caller || _libraryItemLookup.FindLibraryItemByAnilist(caller, anilistId) == null))
+            {
+                return ParentalBlockedResult();
+            }
+
             try
             {
                 var result = await _anilistReviewsService.GetReviewsAsync(anilistId, cancellationToken).ConfigureAwait(false);
                 SetExternalDataCacheHeaders();
                 return Ok(result);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.Error($"Failed to fetch AniList reviews. Error: {ex.Message}");
                 return StatusCode(502, "Failed to fetch AniList reviews.");
@@ -132,7 +167,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             {
                 return Ok(new { languages = await _reviewTranslationService.GetTargetLanguagesAsync(baseUrl, cancellationToken).ConfigureAwait(false) });
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.Error($"Failed to read translation languages. Error: {ex.Message}");
                 return StatusCode(502, "Failed to reach the translation service.");
@@ -155,7 +190,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 return BadRequest($"text must be between 1 and {Services.ReviewTranslationService.MaxTextLength} characters.");
             }
 
-            if (string.IsNullOrWhiteSpace(request.Target) || !System.Text.RegularExpressions.Regex.IsMatch(request.Target, "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$"))
+            if (string.IsNullOrWhiteSpace(request.Target) || !System.Text.RegularExpressions.Regex.IsMatch(request.Target, "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?\\z"))
             {
                 return BadRequest("target must be a language code.");
             }
@@ -208,7 +243,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                     retryAfterSeconds = rateLimited ? retryAfterSeconds : null,
                 });
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.Error($"Failed to translate a review. Error: {ex.Message}");
                 return StatusCode(502, "Failed to translate the review.");
@@ -237,11 +272,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 return BadRequest("mediaType must be 'movie', 'tv', or 'person'.");
             }
 
-            // At most 10 digits: each id becomes a key in awards.json.
-            if (string.IsNullOrWhiteSpace(tmdbId) || tmdbId.Length > 10 || !tmdbId.All(char.IsDigit))
+            // Each id becomes a key in awards.json.
+            if (!Shared.Tmdb.TmdbId.IsUsable(tmdbId))
             {
                 return BadRequest("tmdbId must be a positive integer.");
             }
+
+            if (await IsClosedToCallerAsync(mediaType, tmdbId, UserHelper.GetCurrentUserId(User), cancellationToken).ConfigureAwait(false)) return ParentalBlockedResult();
 
             try
             {
@@ -284,16 +321,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 return BadRequest("mediaType must be 'movie' or 'tv'.");
             }
 
-            // At most 10 digits: each id becomes a key in mdblist-ratings.json.
-            if (string.IsNullOrWhiteSpace(tmdbId) || tmdbId.Length > 10 || !tmdbId.All(char.IsDigit))
+            // Each id becomes a key in mdblist-ratings.json.
+            if (!Shared.Tmdb.TmdbId.IsUsable(tmdbId))
             {
                 return BadRequest("tmdbId must be a positive integer.");
             }
 
+            var userId = UserHelper.GetCurrentUserId(User);
+            if (await IsClosedToCallerAsync(mediaType, tmdbId, userId, cancellationToken).ConfigureAwait(false)) return ParentalBlockedResult();
+
             // Unconfirmed so neither the browser nor the client cache keeps this answer,
             // which only holds while the title is guarded.
-            var userId = UserHelper.GetCurrentUserId(User);
-            if (_spoilerSeerrRedactor.HidesRatings(mediaType, tmdbId, userId?.ToString(), HttpContext))
+            if (_spoilerSeerrRedactor.HidesRatings(mediaType, tmdbId, userId?.ToString(), HttpContext, _requestUsers))
             {
                 return Ok(new { Found = false, Confirmed = false });
             }
@@ -338,16 +377,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         {
             if (!DoesTheDogDieActive(out _)) return StatusCode(503, "DoesTheDogDie is not enabled.");
             if (mediaType != "movie" && mediaType != "tv") return BadRequest("mediaType must be 'movie' or 'tv'.");
-            // At most 10 digits: each id becomes a key in ddd-cache.json.
-            if (string.IsNullOrWhiteSpace(tmdbId) || tmdbId.Length > 10 || !tmdbId.All(char.IsDigit)) return BadRequest("tmdbId must be a positive integer.");
+            // Each id becomes a key in ddd-cache.json.
+            if (!Shared.Tmdb.TmdbId.IsUsable(tmdbId)) return BadRequest("tmdbId must be a positive integer.");
 
+            var callerId = UserHelper.GetCurrentUserId(User);
+            if (await IsClosedToCallerAsync(mediaType, tmdbId, callerId, cancellationToken).ConfigureAwait(false)) return ParentalBlockedResult();
+
+            // Lookups are counted per account, because the administrator's allowance pays for them.
+            var user = callerId?.ToString("N") ?? string.Empty;
             try
             {
-                var result = await _doesTheDogDieService.GetWarningsAsync(mediaType, tmdbId, cancellationToken).ConfigureAwait(false);
+                var result = await _doesTheDogDieService.GetWarningsAsync(mediaType, tmdbId, user, cancellationToken).ConfigureAwait(false);
                 if (result.Confirmed) SetExternalDataCacheHeaders();
                 return Ok(result);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return StatusCode(499);
             }
@@ -360,7 +404,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
 
         /// <summary>Monthly request budget for the config page's Service Status card. refresh=true spends one request to measure it.</summary>
         [HttpGet("ddd/usage")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> GetDoesTheDogDieUsage([FromQuery] bool refresh, CancellationToken cancellationToken)
         {
             if (!IsAdminUser()) return Forbid();
@@ -376,7 +420,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                     : _doesTheDogDieService.GetUsage();
                 return Ok(usage);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return StatusCode(499);
             }
@@ -394,14 +438,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         {
             if (!DoesTheDogDieActive(out _)) return StatusCode(503, "DoesTheDogDie is not enabled.");
 
+            var user = UserHelper.GetCurrentUserId(User)?.ToString("N") ?? string.Empty;
             try
             {
-                var catalog = await _doesTheDogDieService.GetCatalogAsync(cancellationToken).ConfigureAwait(false);
+                var catalog = await _doesTheDogDieService.GetCatalogAsync(user, cancellationToken).ConfigureAwait(false);
                 if (catalog == null) return StatusCode(502, "DoesTheDogDie topics are unavailable.");
                 SetExternalDataCacheHeaders();
                 return Ok(catalog);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return StatusCode(499);
             }
@@ -420,7 +465,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             var authorizationResult = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
             if (authorizationResult != null) return authorizationResult;
 
-            return Ok(_userConfigurationManager.GetUserConfiguration<DddSettings>(authorizedUserId, "ddd-triggers.json"));
+            // The client saves the whole list, so one that cannot be read is an error, never an empty one.
+            try
+            {
+                return Ok(_userConfigurationManager.GetUserConfigurationStrict<DddSettings>(authorizedUserId, "ddd-triggers.json"));
+            }
+            catch (Exception)
+            {
+                // The strict read has logged why.
+                return StatusCode(500, new { success = false, message = "DoesTheDogDie triggers could not be read. Please retry." });
+            }
         }
 
         [HttpPost("user-settings/{userId}/ddd-triggers.json")]
@@ -431,12 +485,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             var authorizationResult = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
             if (authorizationResult != null) return authorizationResult;
 
+            if (userConfiguration == null) return BadRequest(new { success = false, message = "Invalid DoesTheDogDie settings." });
+
             try
             {
-                _userConfigurationManager.SaveUserConfiguration(authorizedUserId, "ddd-triggers.json", userConfiguration);
+                lock (_userConfigurationManager.GetUserFileLock(authorizedUserId, "ddd-triggers.json"))
+                {
+                    // Read first: a damaged file is moved aside instead of being written over.
+                    try
+                    {
+                        _userConfigurationManager.GetUserConfigurationStrict<DddSettings>(authorizedUserId, "ddd-triggers.json");
+                    }
+                    catch (Exception ex) when (ex is InvalidDataException || ex is Newtonsoft.Json.JsonException)
+                    {
+                        return StatusCode(503, new { success = false, message = "The stored DoesTheDogDie triggers are damaged; they were backed up. Please retry." });
+                    }
+
+                    _userConfigurationManager.SaveUserConfiguration(authorizedUserId, "ddd-triggers.json", userConfiguration);
+                }
+
                 return Ok(new { success = true, file = "ddd-triggers.json" });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
                 _logger.Error($"Failed to save user DoesTheDogDie settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save user DoesTheDogDie settings." });
@@ -453,12 +523,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         /// </summary>
         /// <param name="apiKey">Optional: test an arbitrary (e.g. not-yet-saved)
         /// key instead of the saved config's, matching ValidateTmdb's pattern
-        /// so the config page's "Check Status" button works before saving.</param>
+        /// so the config page's "Check Status" button works before saving. The
+        /// page sends it in the X-Arr-ApiKey header.</param>
         [HttpGet("mdblist-ratings/account-status")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> GetMdblistAccountStatus([FromQuery] string? apiKey, CancellationToken cancellationToken)
         {
             if (!IsAdminUser()) return Forbid();
+
+            // Like ValidateTmdb: a header keeps the key out of the request line that Jellyfin and any proxy log.
+            if (string.IsNullOrWhiteSpace(apiKey))
+            {
+                apiKey = Request.Headers["X-Arr-ApiKey"].ToString();
+            }
 
             var effectiveKey = !string.IsNullOrWhiteSpace(apiKey)
                 ? apiKey
@@ -525,7 +602,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 _logger.Info($"Saved user elsewhere settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to elsewhere.json");
                 return Ok(new { success = true, file = "elsewhere.json" });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
                 _logger.Error($"Failed to save user elsewhere settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save user elsewhere settings." });
@@ -549,7 +626,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 return authorizationResult;
             }
 
-            var item = _libraryManager.GetItemById<BaseItem>(itemId, user);
+            var item = _libraryManager.FindItem(itemId, user);
             if (item is null)
             {
                 return NotFound();
@@ -570,7 +647,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 return authorizationResult;
             }
 
-            var item = _libraryManager.GetItemById<BaseItem>(itemId, user);
+            var item = _libraryManager.FindItem(itemId, user);
             if (item is null)
             {
                 return NotFound();
@@ -591,7 +668,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 return authorizationResult;
             }
 
-            var item = _libraryManager.GetItemById<BaseItem>(itemId, user);
+            var item = _libraryManager.FindItem(itemId, user);
             if (item is null)
             {
                 return NotFound();

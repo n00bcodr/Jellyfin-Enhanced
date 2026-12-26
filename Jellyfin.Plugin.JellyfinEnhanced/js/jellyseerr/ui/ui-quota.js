@@ -18,74 +18,18 @@
     return namespace[name];
   }
 
-  // client/src/features/seerr/host-core.ts
-  var coreContexts = /* @__PURE__ */ new WeakMap();
-  function seerrCoreContext(JE) {
-    let ctx = coreContexts.get(JE);
-    if (!ctx) {
-      ctx = featureContext("seerr", JE, {
-        internalSlots: ["jellyseerrUi"],
-        internalsObject: () => JE.internals || (JE.internals = {})
-      });
-      coreContexts.set(JE, ctx);
-    }
-    return ctx;
-  }
-  function seerrCoreHost() {
-    const host = window;
-    const JE = host.JellyfinEnhanced;
-    if (!JE) throw new Error("Jellyfin Enhanced must be initialized before the Seerr core group");
-    return { JE, window: host, document, apiClient: () => host.ApiClient, liveBridge: () => host.JellyfinEnhanced };
-  }
-
-  // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
-  var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export18 = /* @__PURE__ */ sharedExport(shared, "isNumber");
-  var export19 = /* @__PURE__ */ sharedExport(shared, "isRecord");
-  var export22 = /* @__PURE__ */ sharedExport(shared, "isString");
-  var export23 = /* @__PURE__ */ sharedExport(shared, "isUserQuota");
-
-  // client/generated-shared/stub/client/src/features/seerr/core/display.ts
-  var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/display");
-  var export3 = /* @__PURE__ */ sharedExport(shared2, "formatNextReset");
-  var export4 = /* @__PURE__ */ sharedExport(shared2, "formatQuotaLine");
-
-  // client/src/features/seerr/core/runtime.ts
-  var LOG_UI = "🪼 Jellyfin Enhanced: Seerr UI:";
-  function groupInternals(JE) {
-    const own = seerrCoreContext(JE).own;
-    return own.jellyseerrUi || (own.jellyseerrUi = { state: { jellyseerrHoverPopover: null, jellyseerrHoverLock: false, active4KPopup: null } });
-  }
-  function firstInstall(JE, name) {
-    const internals = groupInternals(JE);
-    const installed = internals.installed || (internals.installed = /* @__PURE__ */ new Set());
-    if (installed.has(name)) return false;
-    installed.add(name);
-    return true;
-  }
-  var ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" };
-  function escapeWith(JE) {
-    return (value) => {
-      const escape = JE.escapeHtml;
-      if (typeof escape === "function") return escape(value);
-      return String(value ?? "").replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
-    };
-  }
-  function translated(JE, key, fallback, params) {
-    const text2 = params ? JE.t(key, params) : JE.t(key);
-    return text2 && text2 !== key ? text2 : fallback;
-  }
+  // client/src/features/seerr/origin.ts
   function text(read) {
     try {
       const value = read();
-      return export22(value) && value ? value : null;
+      return typeof value === "string" && value ? value : null;
     } catch {
       return null;
     }
   }
   function captureOrigin(host) {
     const session = host.JE.session;
-    const epoch = session ? session.getEpoch() : null;
+    const epoch = session?.getEpoch?.() ?? null;
     const user = () => text(() => host.apiClient()?.getCurrentUserId?.());
     const server = () => text(() => {
       const client = host.apiClient();
@@ -101,31 +45,85 @@
     const startServer = server();
     return {
       epoch,
-      current: () => host.apiClient() === startClient && root() === startRoot && token() === startToken && (!session || epoch === null || session.isCurrent(epoch)) && user() === startUser && server() === startServer
+      current: () => host.apiClient() === startClient && root() === startRoot && token() === startToken && (epoch === null || session?.isCurrent?.(epoch) !== false) && user() === startUser && server() === startServer
     };
   }
-  function thrownProperty(error, key) {
-    if (typeof error !== "object" || error === null) return void 0;
-    const value = Reflect.get(error, key);
-    return value;
+
+  // client/src/features/seerr/host-core.ts
+  var coreContexts = /* @__PURE__ */ new WeakMap();
+  function seerrCoreContext(JE) {
+    let ctx = coreContexts.get(JE);
+    if (!ctx) {
+      ctx = featureContext("seerr", JE, {
+        internalSlots: ["jellyseerrUi", "seerrAsked"],
+        internalsObject: () => JE.internals || (JE.internals = {})
+      });
+      coreContexts.set(JE, ctx);
+    }
+    return ctx;
   }
+  function seerrCoreHost() {
+    const host = window;
+    const JE = host.JellyfinEnhanced;
+    if (!JE) throw new Error("Jellyfin Enhanced must be initialized before the Seerr core group");
+    return { JE, window: host, document, apiClient: () => host.ApiClient, liveBridge: () => host.JellyfinEnhanced };
+  }
+
+  // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
+  var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
+  var export23 = /* @__PURE__ */ sharedExport(shared, "isUserQuota");
+
+  // client/generated-shared/stub/client/src/features/seerr/core/display.ts
+  var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/display");
+  var export3 = /* @__PURE__ */ sharedExport(shared2, "formatNextReset");
+  var export4 = /* @__PURE__ */ sharedExport(shared2, "formatQuotaLine");
+
+  // client/src/features/shared/seerr-failure.ts
+  function property(value, key) {
+    if (typeof value !== "object" || value === null) return void 0;
+    const found = Reflect.get(value, key);
+    return found;
+  }
+  var text2 = (value) => typeof value === "string" && value ? value : null;
   function errorStatus(error) {
-    const status = thrownProperty(error, "status");
-    return export18(status) ? status : null;
+    const status = property(error, "status");
+    return typeof status === "number" ? status : null;
   }
   function errorBody(error) {
-    const body = thrownProperty(error, "responseJSON");
-    if (!export19(body)) return { message: null, code: null, requestOutcome: null };
+    const body = property(error, "responseJSON");
+    const outcome = property(body, "requestOutcome");
     return {
-      message: export22(body.message) && body.message ? body.message : null,
-      code: export22(body.code) && body.code ? body.code : null,
-      requestOutcome: body.requestOutcome === "unknown" || body.requestOutcome === "rejected" || body.requestOutcome === "not_sent" ? body.requestOutcome : null
+      message: text2(property(body, "message")),
+      code: text2(property(body, "code")),
+      requestOutcome: outcome === "unknown" || outcome === "rejected" || outcome === "not_sent" ? outcome : null
     };
   }
+  function mayHaveGoneThrough(error) {
+    const { requestOutcome } = errorBody(error);
+    if (requestOutcome !== null) return requestOutcome === "unknown";
+    const status = errorStatus(error);
+    return status === null || status >= 500;
+  }
+
+  // client/src/features/seerr/core/runtime.ts
+  var LOG_UI = "🪼 Jellyfin Enhanced: Seerr UI:";
+  function groupInternals(JE) {
+    const own = seerrCoreContext(JE).own;
+    return own.jellyseerrUi || (own.jellyseerrUi = { state: { jellyseerrHoverPopover: null, jellyseerrHoverLock: false, active4KPopup: null } });
+  }
+  function firstInstall(JE, name) {
+    const internals = groupInternals(JE);
+    const installed = internals.installed || (internals.installed = /* @__PURE__ */ new Set());
+    if (installed.has(name)) return false;
+    installed.add(name);
+    return true;
+  }
   var RequestNotSentError = class extends Error {
-    constructor(reason, detail) {
+    /** `unread`: what had to be known first could not be read; `status`: the answer to that. */
+    constructor(reason, detail, status = null) {
       super(detail);
       this.reason = reason;
+      this.status = status;
       this.name = "SeerrRequestNotSent";
     }
   };
@@ -133,16 +131,17 @@
     if (error instanceof RequestNotSentError || error instanceof Error && error.name === "SeerrRequestNotSent") return "not-sent";
     const status = errorStatus(error);
     const { message, requestOutcome } = errorBody(error);
-    if (requestOutcome === "unknown") return "uncertain";
     if (requestOutcome === "not_sent") return "not-sent";
-    if (status === null || status >= 500 && requestOutcome !== "rejected") return "uncertain";
+    if (mayHaveGoneThrough(error)) return "uncertain";
     if (status === 403 && quotaEnabled && /quota\s+exceeded/i.test(message || "")) return "quota";
     if (status === 404) return "user-not-found";
     if (status === 403) return "permission";
     return "rejected";
   }
-  function uncertainMessage(JE) {
-    return translated(JE, "jellyseerr_request_outcome_unknown", "Request status unknown. Check Seerr before requesting again.");
+
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
   }
 
   // client/src/features/seerr/core/ui/quota.ts
@@ -151,7 +150,6 @@
     if (!firstInstall(JE, "ui-quota")) return;
     const ui = JE.jellyseerrUI || (JE.jellyseerrUI = {});
     const internals = groupInternals(JE);
-    const escapeHtml = escapeWith(JE);
     const t = JE.t;
     const quotaEnabled = () => JE.pluginConfig?.JellyseerrShowQuotaInfo !== false;
     function isQuotaError(error) {
@@ -170,15 +168,45 @@
       if (line.restricted) chip.classList.add("jellyseerr-quota-chip-restricted");
       else if (remaining > 0 && remaining <= 2) chip.classList.add("jellyseerr-quota-chip-warning");
       chip.textContent = line.text;
-      const sub = (text2) => {
+      const sub = (text3) => {
         const element = document2.createElement("div");
         element.className = "jellyseerr-quota-chip-sub";
-        element.textContent = text2;
+        element.textContent = text3;
         chip.appendChild(element);
       };
       if (line.restricted) sub(t("jellyseerr_quota_restricted_hint"));
       if (line.resetText) sub(line.resetText);
       return chip;
+    }
+    let last = null;
+    JE.session?.onUserChange?.("seerr-quota-line", () => {
+      last = null;
+    });
+    async function showQuotaLine(mount, mediaType, wanted, className) {
+      const api = JE.jellyseerrAPI;
+      if (!api) return;
+      const origin = captureOrigin(host);
+      const line = (quota) => {
+        const chip = quotaEnabled() ? buildQuotaChip(quota, mediaType) : null;
+        if (className) chip?.classList.add(className);
+        return chip;
+      };
+      const place = line(last);
+      if (place) {
+        place.style.visibility = "hidden";
+        mount.insertBefore(place, mount.firstChild);
+      }
+      try {
+        const quota = await api.fetchUserQuota();
+        if (!origin.current()) return;
+        last = quota;
+        if (!mount.isConnected || !wanted()) return;
+        const chip = line(quota);
+        if (place?.isConnected) place.replaceWith(...chip ? [chip] : []);
+        else if (chip) mount.insertBefore(chip, mount.firstChild);
+      } catch (error) {
+        console.warn(`${LOG_UI} Quota chip render failed:`, error);
+      }
     }
     async function showQuotaErrorDialog(error, mediaType) {
       const origin = captureOrigin(host);
@@ -208,34 +236,18 @@
         }
       }
       if (!origin.current()) return;
-      JE.toast?.(escapeHtml(`${title}: ${lines.join(" — ")}`), 8e3);
-    }
-    async function handleRequestError(error, mediaType, requestBtn, resetLabel) {
-      const origin = captureOrigin(host);
-      const kind = classifyFailure(error, quotaEnabled());
-      if (isQuotaError(error)) {
-        await showQuotaErrorDialog(error, mediaType);
-      } else if (kind === "uncertain") {
-        JE.toast?.(escapeHtml(uncertainMessage(JE)), 6e3);
-      } else {
-        const upstream = errorBody(error).message;
-        JE.toast?.(upstream ? escapeHtml(upstream) : t("jellyseerr_modal_toast_request_fail"), 4e3);
-      }
-      if (!origin.current()) return;
-      if (requestBtn) {
-        requestBtn.disabled = false;
-        requestBtn.textContent = resetLabel;
-      }
+      JE.toast?.(escapeHtml(`${title}: ${lines.join(" — ")}`), 8e3, { failed: true });
     }
     ui.isQuotaError = isQuotaError;
     ui.showQuotaErrorDialog = showQuotaErrorDialog;
+    ui.showQuotaLine = showQuotaLine;
     ui.buildQuotaChip = buildQuotaChip;
     internals.isQuotaError = isQuotaError;
     internals.formatNextReset = nextReset;
     internals.formatQuotaLine = quotaLine;
     internals.buildQuotaChip = buildQuotaChip;
+    internals.showQuotaLine = showQuotaLine;
     internals.showQuotaErrorDialog = showQuotaErrorDialog;
-    internals.handleRequestError = handleRequestError;
   }
 
   // client/src/features/seerr/core/ui/quota-entry.ts

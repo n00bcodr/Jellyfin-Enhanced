@@ -15,8 +15,16 @@
   var shared = /* @__PURE__ */ sharedModule("features/media-tags/host");
   var export5 = /* @__PURE__ */ sharedExport(shared, "tagRuntimeHost");
 
+  // client/src/features/media-tags/layout/chips.ts
+  var BOX_CHIPS = [".quality-overlay-label", ".rating-tag", ".age-rating-tag", ".status-tag", ".awards-tag", ".je-logo-chip", ".custom-tag", ".language-chip"];
+  var FLUSH_BOXES = [...BOX_CHIPS, ".genre-tag"];
+  var CHIP_CLASSES = [...FLUSH_BOXES, ".language-flag", ".awards-link", ".language-link", ".je-tag-more"];
+  var CHIPS = CHIP_CLASSES.map((name) => `:where(${name})`);
+
   // client/src/features/media-tags/layout/tag-layout-styles.ts
   function createLayoutStyles(JE) {
+    const each = (before, classes, after = "") => classes.map((name) => `${before}${name}${after}`).join(", ");
+    const GROUP = ":where([data-je-group])";
     const ACTIVE_CARD = ":is(:is(.card, .listItem):is(:hover, :focus-within), .je-tag-reveal)";
     const HIDE_ACTIVE = "body.je-tags-hide-on-hover .card:hover";
     const PREVIEW_HIDE = ':is(.je-mtp, .je-tie-side)[data-je-hide-on-hover="true"] .je-tag-reveal';
@@ -28,9 +36,12 @@
     const LEGACY_INDICATOR_OFFSET = "clamp(20px, 3vw, 30px)";
     const INDICATOR_OFFSET = "calc(clamp(20px, 3vw, 30px) * var(--je-tag-scale, 1))";
     const CORNER = `${SLOT}:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"])`;
-    const LEGACY_MOBILE_GROUPS = ':is([data-je-group="rating"], [data-je-group="ageRating"], [data-je-group="status"])';
+    const LEGACY_MOBILE_GROUPS = `:is([data-je-group="rating"], [data-je-group="ageRating"], [data-je-group="status"])${GROUP}`;
     const LEGACY_EDGE = (slot) => `.je-tag-host[data-je-legacy] > .je-tag-slot[data-je-slot="${slot}"] > ${LEGACY_MOBILE_GROUPS}`;
     const EDGE = '.je-tag-host[data-je-layout="corners"][data-je-edge] > .je-tag-slot';
+    const FLUSH_TOP = `border-top-color: transparent !important; --je-flush-clip-top: 0px;
+                --je-flush-ring-top: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
+                border-top-left-radius: 0; border-top-right-radius: 0;`;
     const FLUSH = '.je-tag-host[data-je-layout="corners"][data-je-edge="flush"] > .je-tag-slot';
     const FLOW = ".je-tag-host[data-je-flow]:not([data-je-live])";
     const FLOW_SLOT = `${FLOW} > .je-tag-slot`;
@@ -38,18 +49,23 @@
     const FLOW_ROWS = 12;
     const SNAP_X = "var(--je-snap-x, 0px)";
     const SNAP_Y = "var(--je-snap-y, 0px)";
-    const BOX_CHIP = ":is(.quality-overlay-label, .rating-tag, .age-rating-tag, .status-tag, .awards-tag, .je-logo-chip, .custom-tag, .language-chip)";
-    const FLUSH_BOX = `:is(${BOX_CHIP}, .genre-tag)`;
     const CHIP_LINK = ":is(.awards-link, .language-link)";
+    const LINKED_CHIPS = [".awards-tag", ".language-chip"];
+    const FIT_TEXTS = [".je-tag-fit-text", ".custom-tag-text", ".rating-text"];
+    const SIZED_CHIPS = [".rating-tag", ".quality-overlay-label", ".age-rating-tag", ".status-tag"];
     const STACK = `:is(${SLOT}[data-je-slot="poster"], ${SLOT}[data-je-slot="corner"], .je-tag-host[data-je-layout="minimal"] > .je-tag-slot[data-je-slot="top"])`;
-    const FLUSH_CHIP = `:is([data-je-group] > ${FLUSH_BOX}, [data-je-group] > ${CHIP_LINK} > ${BOX_CHIP}, .je-tag-more)`;
+    const flushChips = (before, after = "") => [
+      each(`${before} [data-je-group][data-je-group] > `, FLUSH_BOXES, after),
+      each(`${before} [data-je-group] > ${CHIP_LINK} > `, LINKED_CHIPS, after),
+      `${before} .je-tag-more.je-tag-more.je-tag-more${after}`
+    ].join(", ");
     function buildFlushStyles(scope = "") {
       const F = scope ? `${scope} ${FLUSH}` : FLUSH;
       return `
             /* Flush removes the visible edge seam while preserving the chip's
                border-box metrics. Clip only the touching sides of its shadow;
                the inward sides keep the group's original border and shadow. */
-            ${F} ${FLUSH_CHIP} {
+            ${flushChips(F)} {
                 --je-flush-clip-top: -12px; --je-flush-clip-right: -12px;
                 --je-flush-clip-bottom: -12px; --je-flush-clip-left: -12px;
                 clip-path: inset(var(--je-flush-clip-top) var(--je-flush-clip-right) var(--je-flush-clip-bottom) var(--je-flush-clip-left));
@@ -59,29 +75,29 @@
                 --je-flush-clip-top: -100vw; --je-flush-clip-right: -100vw;
                 --je-flush-clip-bottom: -100vw; --je-flush-clip-left: -100vw;
             }
-            ${F}:is([data-je-slot="tl"], [data-je-slot="bl"], [data-je-slot="ml"]) ${FLUSH_CHIP} {
+            ${flushChips(`${F}:is([data-je-slot="tl"], [data-je-slot="bl"], [data-je-slot="ml"])`)} {
                 border-left-color: transparent !important; --je-flush-clip-left: 0px;
                 --je-flush-ring-left: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
                 border-top-left-radius: 0; border-bottom-left-radius: 0;
             }
-            ${F}:is([data-je-slot="tr"], [data-je-slot="br"], [data-je-slot="mr"]) ${FLUSH_CHIP} {
+            ${flushChips(`${F}:is([data-je-slot="tr"], [data-je-slot="br"], [data-je-slot="mr"])`)} {
                 border-right-color: transparent !important; --je-flush-clip-right: 0px;
                 --je-flush-ring-right: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
                 border-top-right-radius: 0; border-bottom-right-radius: 0;
             }
-            ${F}:is([data-je-slot="tl"], [data-je-slot="tr"]):not(.cardScalable:has(.countIndicator, .playedIndicator) > .je-tag-host[data-je-indicator-gap] > [data-je-slot="tr"], .cardIndicators ~ .je-tag-host[data-je-indicator-gap] > [data-je-slot="tr"]) > [data-je-group]:first-child > ${FLUSH_BOX}:first-child,
-            ${F}:is([data-je-slot="tl"], [data-je-slot="tr"]):not(.cardScalable:has(.countIndicator, .playedIndicator) > .je-tag-host[data-je-indicator-gap] > [data-je-slot="tr"], .cardIndicators ~ .je-tag-host[data-je-indicator-gap] > [data-je-slot="tr"]) > [data-je-group]:first-child > ${CHIP_LINK}:first-child > ${BOX_CHIP},
-            ${F}[data-je-slot="tc"] ${FLUSH_CHIP}[data-je-flush-top],
-            ${F}[data-je-slot="tc"] ${CHIP_LINK}[data-je-flush-top] > ${BOX_CHIP},
-            ${F}:is([data-je-slot="tl"], [data-je-slot="tr"]) > .je-tag-more:only-child {
-                border-top-color: transparent !important; --je-flush-clip-top: 0px;
-                --je-flush-ring-top: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
-                border-top-left-radius: 0; border-top-right-radius: 0;
+            ${flushChips(`${F}[data-je-slot="tc"]`, "[data-je-flush-top]")},
+            ${each(`${F}[data-je-slot="tc"] ${CHIP_LINK}[data-je-flush-top] > `, LINKED_CHIPS)},
+            ${F}:is([data-je-slot="tl"], [data-je-slot="tr"]) > .je-tag-more:only-child { ${FLUSH_TOP} }
+            ${each(`${F}:is([data-je-slot="tl"], [data-je-slot="tr"]):not(.cardScalable:has(.countIndicator, .playedIndicator) > .je-tag-host[data-je-indicator-gap] > [data-je-slot="tr"], .cardIndicators ~ .je-tag-host[data-je-indicator-gap] > [data-je-slot="tr"]) > [data-je-group]:first-child > `, FLUSH_BOXES, ":first-child")},
+            ${each(`${F}:is([data-je-slot="tl"], [data-je-slot="tr"]):not(.cardScalable:has(.countIndicator, .playedIndicator) > .je-tag-host[data-je-indicator-gap] > [data-je-slot="tr"], .cardIndicators ~ .je-tag-host[data-je-indicator-gap] > [data-je-slot="tr"]) > [data-je-group]:first-child > ${CHIP_LINK}:first-child > `, LINKED_CHIPS)} { ${FLUSH_TOP} }
+            ${NO_HAS} {
+                ${each(`${F}:is([data-je-slot="tl"], [data-je-slot="tr"]):not(${ANY_CARD}[data-je-indicator-gap] > [data-je-slot="tr"], .cardIndicators ~ .je-tag-host[data-je-indicator-gap] > [data-je-slot="tr"]) > [data-je-group]:first-child > `, FLUSH_BOXES, ":first-child")},
+                ${each(`${F}:is([data-je-slot="tl"], [data-je-slot="tr"]):not(${ANY_CARD}[data-je-indicator-gap] > [data-je-slot="tr"], .cardIndicators ~ .je-tag-host[data-je-indicator-gap] > [data-je-slot="tr"]) > [data-je-group]:first-child > ${CHIP_LINK}:first-child > `, LINKED_CHIPS)} { ${FLUSH_TOP} }
             }
-            ${F}:is([data-je-slot="bl"], [data-je-slot="br"]) > [data-je-group]:first-child > ${FLUSH_BOX}:last-child,
-            ${F}:is([data-je-slot="bl"], [data-je-slot="br"]) > [data-je-group]:first-child > ${CHIP_LINK}:last-child > ${BOX_CHIP},
-            ${F}[data-je-slot="bc"] ${FLUSH_CHIP}[data-je-flush-bottom],
-            ${F}[data-je-slot="bc"] ${CHIP_LINK}[data-je-flush-bottom] > ${BOX_CHIP},
+            ${each(`${F}:is([data-je-slot="bl"], [data-je-slot="br"]) > [data-je-group]:first-child > `, FLUSH_BOXES, ":last-child")},
+            ${each(`${F}:is([data-je-slot="bl"], [data-je-slot="br"]) > [data-je-group]:first-child > ${CHIP_LINK}:last-child > `, LINKED_CHIPS)},
+            ${flushChips(`${F}[data-je-slot="bc"]`, "[data-je-flush-bottom]")},
+            ${each(`${F}[data-je-slot="bc"] ${CHIP_LINK}[data-je-flush-bottom] > `, LINKED_CHIPS)},
             ${F}:is([data-je-slot="bl"], [data-je-slot="br"]) > .je-tag-more:only-child {
                 border-bottom-color: transparent !important; --je-flush-clip-bottom: 0px;
                 --je-flush-ring-bottom: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
@@ -90,8 +106,8 @@
             /* Ringed chips keep their inner -1px outline off an edge. At an
                edge, paint the same inner ring with independent border sides;
                the chip's background, box metrics and outer shadow stay intact. */
-            ${F} :is(.rating-tag, .awards-tag, .language-chip) { position: relative; }
-            ${F} :is(.rating-tag, .awards-tag, .language-chip)::after {
+            ${each(`${F} `, [".rating-tag", ".awards-tag", ".language-chip"])} { position: relative; }
+            ${each(`${F} `, [".rating-tag", ".awards-tag", ".language-chip"], "::after")} {
                 content: var(--je-flush-ring-content, none);
                 position: absolute; inset: 0; box-sizing: border-box;
                 border-radius: inherit; pointer-events: none;
@@ -101,7 +117,7 @@
         `;
     }
     function buildFlowStyles() {
-      const rows = Array.from({ length: FLOW_ROWS }, (_, i) => `${FLOW_RISING} > :nth-child(${i + 1}) { grid-row: ${FLOW_ROWS - i}; }`).join("\n            ");
+      const rows = Array.from({ length: FLOW_ROWS }, (_, i) => `${FLOW_RISING} > :nth-child(${i + 1})${GROUP} { grid-row: ${FLOW_ROWS - i}; }`).join("\n            ");
       return `
             ${FLOW} {
                 display: grid;
@@ -138,12 +154,12 @@
             }
             ${FLOW_SLOT}[data-je-slot="bl"] { justify-items: start; }
             ${FLOW_SLOT}[data-je-slot="br"] { justify-items: end; }
-            ${FLOW_RISING} > * { margin-top: calc(calc(4px * var(--je-tag-scale, 1) * var(--je-tag-gap, 1)) + ${SNAP_Y}); }
+            ${FLOW_RISING} > ${GROUP} { margin-top: calc(calc(4px * var(--je-tag-scale, 1) * var(--je-tag-gap, 1)) + ${SNAP_Y}); }
             ${rows}
             /* 90% (85% on phones) of the image, as the corner rules above work out to. */
-            ${FLOW_RISING} > :is(.quality-overlay-container, .language-overlay-container, .genre-overlay-container) { max-height: 90cqh; }
+            ${FLOW_RISING} > :is(.quality-overlay-container, .language-overlay-container, .genre-overlay-container)${GROUP} { max-height: 90cqh; }
             @media (max-width: 480px) {
-                ${FLOW_RISING} > :is(.quality-overlay-container, .genre-overlay-container) { max-height: 85cqh; }
+                ${FLOW_RISING} > :is(.quality-overlay-container, .genre-overlay-container)${GROUP} { max-height: 85cqh; }
             }
 
             /* bands: the top band from the top edge, the bottom band from the bottom */
@@ -160,7 +176,7 @@
             /* The first style pass of a card going live: a name that was not rendered fades in from here. */
             .je-tag-host.je-tag-host[data-je-live="in"] .genre-tag > .genre-text { opacity: 0; }
             /* The same clip (it also trims the chips' shadows at the group's edge) without a scroll container. */
-            ${FLOW} :is(.quality-overlay-container, .language-overlay-container) { overflow: clip; }
+            ${FLOW} :is(.quality-overlay-container, .language-overlay-container)${GROUP} { overflow: clip; }
         `;
     }
     function buildStyles() {
@@ -168,7 +184,7 @@
             /* Positions are physical, as on native posters: "Top left" is top left on a right-to-left page too.
                The host lays out left to right; each chip's text keeps its own direction (first strong letter). */
             .je-tag-host { direction: ltr; }
-            ${SLOT} [data-je-group] > * { unicode-bidi: plaintext; }
+            ${each(`${SLOT} [data-je-group] > `, CHIP_CLASSES)} { unicode-bidi: plaintext; }
             ${SLOT} {
                 position: absolute;
                 display: flex;
@@ -201,14 +217,14 @@
                In a slot that 100% is the slot: a corner slot, inset 6px, is the old
                limit (narrow cards clip chips exactly where they always did), and a
                slot sized to its chips must never be 12px narrower than they are. */
-            ${SLOT} > :is(.quality-overlay-container, .rating-overlay-container, .age-rating-overlay-container, .status-overlay-container, .logo-overlay-container) {
+            ${SLOT} > :is(.quality-overlay-container, .rating-overlay-container, .age-rating-overlay-container, .status-overlay-container, .logo-overlay-container)${GROUP} {
                 max-width: 100%;
             }
-            ${CORNER} > :is(.quality-overlay-container, .language-overlay-container, .genre-overlay-container) {
+            ${CORNER} > :is(.quality-overlay-container, .language-overlay-container, .genre-overlay-container)${GROUP} {
                 max-height: calc(90% + 10.8px);
             }
             @media (max-width: 480px) {
-                ${CORNER} > :is(.quality-overlay-container, .genre-overlay-container) { max-height: calc(85% + 10.2px); }
+                ${CORNER} > :is(.quality-overlay-container, .genre-overlay-container)${GROUP} { max-height: calc(85% + 10.2px); }
             }
             /* Centre anchors only: leave the original four corner rules untouched.
                Measured reserves keep rows between corner stacks and columns
@@ -240,7 +256,7 @@
             ${host("corners")}[data-je-slot="mr"] > [data-je-group] { align-items: flex-end; }
             ${host("corners")}:is([data-je-slot="ml"], [data-je-slot="mr"]) > [data-je-group] { display: contents; }
             /* Measure intrinsic chip widths before constraining the first label. */
-            ${host("corners")}:is([data-je-slot="tc"], [data-je-slot="bc"], [data-je-slot="ml"], [data-je-slot="mr"], [data-je-slot="c"]) > [data-je-group] > * { max-width: none; box-sizing: border-box; flex-shrink: 0; }
+            ${each(`${host("corners")}:is([data-je-slot="tc"], [data-je-slot="bc"], [data-je-slot="ml"], [data-je-slot="mr"], [data-je-slot="c"]) > [data-je-group] > `, CHIPS)} { max-width: none; box-sizing: border-box; flex-shrink: 0; }
 
             ${host("corners")}:is([data-je-slot="ml"], [data-je-slot="mr"]) .genre-text {
                 box-sizing: border-box;
@@ -253,7 +269,7 @@
             }
             /* Truncate only the shrinking label, retaining flex height and
                icon alignment as measured before the constraint was applied. */
-            ${host("corners")} [data-je-fit-width] :is(.je-tag-fit-text, .custom-tag-text, .rating-text),
+            ${each(`${host("corners")} [data-je-fit-width] `, FIT_TEXTS)},
             ${host("corners")} [data-je-fit-width].awards-tag > span:last-child {
                 display: block; min-width: 0;
                 overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -264,7 +280,7 @@
             ${host("corners")} > [data-je-group] > ${CHIP_LINK}[data-je-fit-width] {
                 display: inline-flex; overflow: visible;
             }
-            ${host("corners")} ${CHIP_LINK}[data-je-fit-width] > ${BOX_CHIP} {
+            ${each(`${host("corners")} ${CHIP_LINK}[data-je-fit-width] > `, LINKED_CHIPS)} {
                 max-width: var(--je-chip-fit-width); min-width: 0; box-sizing: border-box;
             }
             ${host("corners")} ${CHIP_LINK}[data-je-fit-width] > .awards-tag > span:last-child,
@@ -274,12 +290,12 @@
             /* A stack chip wider than the card keeps its whole box at the slot's
                inset and ellipsizes its label the same way. */
             ${STACK} > [data-je-group] > [data-je-fit-width],
-            ${STACK} ${CHIP_LINK}[data-je-fit-width] > ${BOX_CHIP} {
+            ${each(`${STACK} ${CHIP_LINK}[data-je-fit-width] > `, LINKED_CHIPS)} {
                 max-width: var(--je-chip-fit-width); min-width: 0; box-sizing: border-box;
             }
             ${STACK} > [data-je-group] > [data-je-fit-width] { overflow: visible; }
             ${STACK} > [data-je-group] > ${CHIP_LINK}[data-je-fit-width] { display: inline-flex; }
-            ${STACK} [data-je-fit-width] :is(.je-tag-fit-text, .custom-tag-text, .rating-text),
+            ${each(`${STACK} [data-je-fit-width] `, FIT_TEXTS)},
             ${STACK} [data-je-fit-width].awards-tag > span:last-child,
             ${STACK} ${CHIP_LINK}[data-je-fit-width] > .awards-tag > span:last-child {
                 display: block; min-width: 0;
@@ -354,11 +370,11 @@
                 border-radius: var(--je-card-radius, 0px);
             }
             ${EDGE}:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"]) { inset: var(--je-edge); }
-            ${EDGE}:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"]) > :is(.quality-overlay-container, .language-overlay-container, .genre-overlay-container) {
+            ${EDGE}:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"]) > :is(.quality-overlay-container, .language-overlay-container, .genre-overlay-container)${GROUP} {
                 max-height: calc(90% + 1.8 * var(--je-edge));
             }
             @media (max-width: 480px) {
-                ${EDGE}:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"]) > :is(.quality-overlay-container, .genre-overlay-container) { max-height: calc(85% + 1.7 * var(--je-edge)); }
+                ${EDGE}:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"]) > :is(.quality-overlay-container, .genre-overlay-container)${GROUP} { max-height: calc(85% + 1.7 * var(--je-edge)); }
             }
             ${EDGE}:is([data-je-slot="tc"], [data-je-slot="bc"], [data-je-slot="c"]) {
                 width: max(0px, calc(100% - 2 * var(--je-anchor-reserve, var(--je-edge))));
@@ -385,7 +401,7 @@
             ${buildFlushStyles()}
             ${FLUSH}[data-je-slot="tc"] { top: var(--je-anchor-top, 0px); align-items: flex-start; overflow: visible; }
             /* A flush status chip rides above the count and watched badges. */
-            .je-tag-host[data-je-layout="corners"][data-je-edge="flush"]:has(> [data-je-slot="tc"] .status-tag) { z-index: 3; }
+            .je-tag-host[data-je-layout="corners"][data-je-edge="flush"][data-je-status-top] { z-index: 3; }
             ${FLUSH}[data-je-slot="bc"] { bottom: var(--je-anchor-bottom, 0px); align-items: flex-end; overflow: visible; }
 
             /* Genre names float toward the inside of the card. */
@@ -418,7 +434,7 @@
                 min-width: 0;
                 max-width: 100%;
             }
-            ${host("bands")}[data-je-slot="top"] > [data-je-group] > * {
+            ${each(`${host("bands")}[data-je-slot="top"] > [data-je-group] > `, CHIPS)} {
                 box-sizing: border-box;
                 min-width: 0;
                 max-width: 100%;
@@ -601,10 +617,10 @@
                 opacity: 1;
                 visibility: visible;
             }
-            /* Placed clear of the chips when the card is revealed (core/tag-layout.js fitReveal), or left out
-               when no band across the card is free (it stays the card link's description). */
+            /* Placed clear of the chips when the card is revealed (fitReveal), never seen before that; left out
+               when no band across the card is free. */
+            :is(.card, .listItem) .je-tag-host > .je-tag-more-tip:not([data-je-tip-fit]) { opacity: 0; visibility: hidden; }
             .je-tag-host > .je-tag-more-tip[data-je-tip-fit="hidden"] { display: none; }
-
             /* summary: one fact pill; full chips on hover / focus */
             ${SLOT}[data-je-slot="pill"] {
                 left: 0; right: 0; bottom: 8px;
@@ -634,7 +650,7 @@
                 html:not(.layout-mobile) .je-tag-pill { font-size: calc(clamp(9px, 6.6cqw, 12.5px) * var(--je-tag-scale, 1)); padding: calc(clamp(2px, 1.6cqw, 3px) * var(--je-tag-scale, 1)) calc(clamp(6px, 5cqw, 10px) * var(--je-tag-scale, 1)); }
             }
             .je-tag-pill-fact { display: inline; }
-            .je-tag-pill-glyph { color: #ffc107; margin-right: 0.2em; }
+            .je-tag-pill-glyph { font-family: sans-serif; color: #ffc107; margin-right: 0.2em; }
             .je-tag-pill-sep { opacity: 0.55; padding: 0 0.35em; }
             .je-tag-pill-flag { display: inline; width: 1.45em; height: auto; border-radius: 2px; vertical-align: -0.2em; }
             .je-tag-host [data-je-overflow], .je-tag-caption [data-je-overflow] { display: none !important; }
@@ -659,9 +675,9 @@
             /* Cards, and list rows (a season's episodes) whose image holds the tags. */
             ${ACTIVE_CARD} .je-tag-host > .je-tag-slot[data-je-slot="hover"] { opacity: 1; }
             /* The summaries give way to the reveal, unless it had no room for a row. */
-            ${ACTIVE_CARD} .je-tag-host:not(:has(> .je-tag-slot[data-je-slot="hover"][data-je-overflow])) > .je-tag-slot:is([data-je-slot="pill"], [data-je-slot="dots"], [data-je-slot="corner"]) { opacity: 0; }
+            ${ACTIVE_CARD} .je-tag-host:not([data-je-reveal-full]) > .je-tag-slot:is([data-je-slot="pill"], [data-je-slot="dots"], [data-je-slot="corner"]) { opacity: 0; }
             /* Hidden linked summaries must not intercept the revealed chips, regardless of their groups. */
-            ${ACTIVE_CARD} .je-tag-host:not(:has(> .je-tag-slot[data-je-slot="hover"][data-je-overflow])) > .je-tag-slot[data-je-slot="pill"] .je-tag-pill[href] { pointer-events: none; }
+            ${ACTIVE_CARD} .je-tag-host:not([data-je-reveal-full]) > .je-tag-slot[data-je-slot="pill"] .je-tag-pill[href] { pointer-events: none; }
             html .je-tag-host > .je-tag-slot[data-je-slot="hover"] .genre-tag {
                 width: auto; min-width: 0; height: auto;
                 padding: calc(2px * var(--je-tag-scale, 1)) calc(7px * var(--je-tag-scale, 1)) calc(2px * var(--je-tag-scale, 1)) calc(4px * var(--je-tag-scale, 1));
@@ -712,7 +728,7 @@
                 align-items: flex-end;
             }
             ${SLOT}[data-je-slot="corner"] > [data-je-group] { align-items: flex-end; gap: calc(2px * var(--je-tag-scale, 1) * var(--je-tag-gap, 1)); }
-            html .je-tag-host > .je-tag-slot[data-je-slot="corner"] :is(.rating-tag, .quality-overlay-label, .age-rating-tag, .status-tag) {
+            ${each('html .je-tag-host > .je-tag-slot[data-je-slot="corner"] ', SIZED_CHIPS)} {
                 font-size: calc(11px * var(--je-tag-scale, 1));
                 padding: calc(2px * var(--je-tag-scale, 1)) calc(5px * var(--je-tag-scale, 1));
                 gap: calc(3px * var(--je-tag-scale, 1));

@@ -94,6 +94,28 @@ public class LanguageTagDisplayTests
     public void ABibliographicCodeFindsItsFlagWhateverLanguageItsNameIsIn(string code, string name, string flag)
         => Assert.Equal(flag, LanguageFlagRules.ResolveFlag(code, name));
 
+    [Theory]
+    [InlineData("Wolof", "wol", "wo", "sn")]
+    [InlineData("Bambara", "bam", "bm", "ml")]
+    [InlineData("Xhosa", "xho", "xh", "za")]
+    [InlineData("Somali", "som", "so", "so")]
+    [InlineData("Kinyarwanda", "kin", "rw", "rw")]
+    [InlineData("Malagasy", "mlg", "mg", "mg")]
+    [InlineData("Lingala", "lin", "ln", "cd")]
+    [InlineData("Shona", "sna", "sn", "zw")]
+    [InlineData("Akan", "aka", "ak", "gh")]
+    [InlineData("Twi", "twi", "tw", "gh")]
+    public void AfricanLanguagesShowTheirFlagByNameAndByBothCodes(string name, string alpha3, string alpha2, string flag)
+    {
+        // The same rows as the test of that name in core-media-language.test.mjs.
+        string? OnAPoster(string code) => Resolve(new TagCacheEntry { Type = "Movie", AudioLanguages = [code] })!.Groups.Single().Tags.Cast<LanguageTag>().Single().FlagCode;
+        Assert.Equal([flag, flag, flag], [LanguageFlagRules.ResolveFlag(string.Empty, name), OnAPoster(alpha3), OnAPoster(alpha2)]);
+
+        // A flag without its picture would leave the poster without any chip for the language.
+        using var assets = PosterTagAssets.Load();
+        Assert.True(assets.HasFlag(flag));
+    }
+
     [Fact]
     public void FlagsStyleKeepsLanguagesWithoutAFlagAsCodeChips()
     {

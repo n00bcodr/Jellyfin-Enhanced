@@ -1,8 +1,12 @@
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
+import { installOnce, enqueueWrite, withTimeout } from './host';
 import { lease } from './host';
-import { isHomeSurface, errorMessage, type HomeSurface, type RemoveTarget, type SurfaceConfig } from './home-model';
-import { record } from './model';
+import { readSaved } from '../shared/saved-answer';
+import { isHomeSurface, errorMessage, REMOVED_FROM, removalKey, type HomeSurface, type SurfaceConfig } from './home-model';
+import { decodeItem, normalizeId, record } from './model';
+import { answerFirst } from '../../core/answer-first';
+import { fitMenu, noteMenu } from '../shared/item-menu';
 import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHost } from './host';
+import { hideCard, putStyle } from './hide-card';
 /**
  * @file Remove from Continue Watching / Next Up: surface detection, the server
  * POST + optimistic hide, and the per-item action-sheet Remove button.
@@ -15,19 +19,14 @@ import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHos
     const featureCtx = hiddenContentContext(JE);
 
     /**
-     * Shows notifications using Jellyfin's built-in notification system.
+     * Shows a message in Jellyfin's own box. A screen reader is told by JE: that box has nothing for it.
      * @param {string} message The message to display.
      * @param {string} [type='info'] The type of notification ('info', 'error', 'success').
      */
     const showNotification = (message: string, type = 'info') => {
         try {
-            if (host.Dashboard?.alert) {
-                host.Dashboard.alert(message);
-            } else if (host.Emby?.Notifications) {
-                host.Emby.Notifications.show({ title: message, type: type, timeout: 3000 });
-            } else {
-                console.log(`🪼 Jellyfin Enhanced: Notification (${type}): ${message}`);
-            }
+            JE.toast?.(JE.escapeHtml(message), 3000, { failed: type === 'error', unseen: true });
+            host.Dashboard?.alert(message);
         } catch (e) {
             console.error("🪼 Jellyfin Enhanced: Failed to show notification", e);
         }
@@ -67,14 +66,6 @@ import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHos
         // textContent (never innerHTML) for the label — matches native escapeHtml and is injection-safe.
         button.querySelector<HTMLElement>('.actionSheetItemText')!.textContent = opts.text;
         return button;
-    }
-
-    /** Swaps a native action-sheet item's Material icon (class-based, like Jellyfin's own items). */
-    function setActionSheetItemIcon(button: HTMLElement, iconName: string) {
-        const span = button.querySelector('.actionsheetMenuItemIcon');
-        if (span) {
-            span.className = `actionsheetMenuItemIcon listItemIcon listItemIcon-transparent material-icons ${iconName}`;
-        }
     }
 
     /**
@@ -118,7 +109,8 @@ import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHos
     // How long a captured menu context stays valid. The action-sheet observer fires within
     // ~150ms of a menu opening; this bounds how stale a context can be before we ignore it.
     const REMOVE_CONTEXT_TTL_MS = 5000;
-    if(!document.getElementById('je-home-hidden-style')){const style=document.createElement('style');style.id='je-home-hidden-style';style.textContent='.je-hidden{display:none!important}';document.head.appendChild(style);}
+    // (The rows of hidden cards: hide-card.ts.)
+    putStyle('je-home-hidden-style','.je-hidden{display:none!important}');
 
     // Section-level surface verdict, cached per section element so a full-page card scan does
     // not re-query the same row's title/link once per card. Keyed weakly, so a re-rendered
@@ -289,6 +281,10 @@ import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHos
         return null;
     }
 
+    /** The card an element is in or stands for, and whether somebody has begun to watch what it shows. */
+    const cardOf = (el: Element): Element => el.closest('.card') ?? el;
+    const isBegun = (el: Element): boolean => [cardOf(el), el].some(each => each.getAttribute('data-positionticks'));
+
     /**
      * Determines the home surface a card is being *displayed on*, or null when it is not in a
      * Continue Watching / Next Up row at all.
@@ -303,10 +299,7 @@ import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHos
      */
     JE.detectCardRowSurface = function(el: Element) {
         if (!el) return null;
-        const card = (typeof el.closest === 'function' ? el.closest('.card') : null) || el;
-        const section = typeof card.closest === 'function'
-            ? card.closest('.section, .verticalSection, .homeSection')
-            : null;
+        const section = cardOf(el).closest('.section, .verticalSection, .homeSection');
         if (!section) return null;
 
         // Only the row-level verdict is cached — the per-card test below always runs, so a
@@ -320,10 +313,7 @@ import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHos
         }
         if (!kind) return null;
         if (kind !== 'both') return kind;
-
-        const ticks = (card.getAttribute && card.getAttribute('data-positionticks'))
-            || (el.getAttribute && el.getAttribute('data-positionticks'));
-        return ticks ? 'continuewatching' : 'nextup';
+        return isBegun(el) ? 'continuewatching' : 'nextup';
     };
 
     /**
@@ -339,104 +329,134 @@ import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHos
      */
     JE.detectCardSurface = function(el: Element | null) {
         if (!el) return null;
-        const row = JE.detectCardRowSurface(el);
-        if (row) return row;
-
-        const card = (typeof el.closest === 'function' ? el.closest('.card') : null) || el;
-        const ticks = (card.getAttribute && card.getAttribute('data-positionticks'))
-            || (el.getAttribute && el.getAttribute('data-positionticks'));
-        return ticks ? 'continuewatching' : null;
+        return JE.detectCardRowSurface(el) ?? (isBegun(el) ? 'continuewatching' : null);
     };
 
     /**
-     * Optimistically hides the just-removed card. Prefers hiding the exact card the user
-     * acted on (so the same item shown in another row is never blanked); if that element is
-     * gone, falls back to cards whose detected surface matches the one removed from.
+     * Takes the just-removed card off the page. Prefers the exact card the user acted on (so the same item shown in
+     * another row is never blanked); if that element is gone, the cards whose detected surface matches the one removed from.
      * @param {string} itemId Jellyfin item ID.
      * @param {string} surface 'continuewatching' | 'nextup'.
      * @param {Element} [card] The specific card element the action was triggered from.
+     * @returns What brings it back.
      */
-    function optimisticHideRemovedCard(itemId: string, surface: string, card?: HTMLElement | null) {
-        try {
-            if (card && card.isConnected) {
-                card.classList.add('je-hidden');
-                card.setAttribute('data-je-hidden-direct','1');
-                return;
-            }
-            // Fallback (card re-rendered/detached): hide matching cards on the same surface only.
-            document.querySelectorAll<HTMLElement>(`.card[data-id="${CSS.escape(itemId)}"]`).forEach(c => {
-                if (JE.detectCardSurface(c) === surface) {
-                    c.classList.add('je-hidden');
-                    c.setAttribute('data-je-hidden-direct','1');
-                }
-            });
-        } catch (e) {
-            console.warn('🪼 Jellyfin Enhanced: optimistic DOM-hide failed', e);
+    function hideRemovedCard(itemId: string, surface: string, card?: HTMLElement | null): () => void {
+        const cards = card?.isConnected ? [card] : [...document.querySelectorAll<HTMLElement>('.card[data-id]')]
+            .filter(each => normalizeId(each.dataset.id) === normalizeId(itemId) && JE.detectCardSurface(each) === surface);
+        for (const each of cards) {
+            hideCard(each);
+            each.setAttribute('data-je-hidden-direct','1');
+            each.setAttribute(REMOVED_FROM, surface);
         }
+        return () => {
+            for (const each of cards) {
+                each.classList.remove('je-hidden');
+                each.removeAttribute('data-je-hidden-direct');
+                each.removeAttribute(REMOVED_FROM);
+            }
+            // The row may have been drawn anew meanwhile, and something else may hide the title. (With the list switched off
+            // a look at the cards shows them all, also the others taken off.)
+            if (JE.hiddenContent?.getSettings?.().enabled !== false) featureCtx.own.hiddenContent?.refreshNativeCardVisibility?.();
+        };
     }
 
+    /** Not sent: the item was hidden or unhidden another way meanwhile. That is what the page shows then. */
+    const NOT_SENT = new Error('Removal no longer wanted');
+
     /**
-     * Non-destructive removal from a home surface (Continue Watching / Next Up):
-     * server POST + scoped optimistic DOM hide. Playback position is always preserved.
-     * @param {string} itemId Jellyfin item ID.
-     * @param {string} surface 'continuewatching' | 'nextup'.
-     * @param {Element} [card] The specific card element the action was triggered from.
-     * @returns {Promise<boolean>}
+     * Tells the server, after what is not saved yet, so that a later save cannot write over the new entry. Resolves with
+     * whether the item was unhidden or hidden another way meanwhile: then the list decides again.
      */
-    async function removeFromHomeSurface(itemId: string, surface: string, card?: HTMLElement | null) {
-        const token=lease(JE); const view=lease(JE,true);
-        const config = isHomeSurface(surface) ? REMOVE_SURFACES[surface] : undefined;
-        const userId = token.api.getCurrentUserId();
-        if (!userId || !itemId || !config) {
-            showNotification(JE.t('remove_continue_watching_error'), "error");
-            return false;
-        }
-
-        const intent=featureCtx.own.hiddenContent?.captureItemIntent?.(itemId);
-
-        // Flush pending HC save BEFORE the POST so a later debounce can't clobber the just-written entry.
-        // If the flush fails the debounce is rescheduled inside flushPendingSave; abort the write so we
-        // don't proceed on top of stale server state.
-        try {
-            await JE.hiddenContent?.flushPendingSave?.();
-        } catch (e) {
-            showNotification(JE.t('remove_continue_watching_error_api', { error: errorMessage(e, JE.t('unknown_error')) }), "error");
-            return false;
-        }
-
-        if(!token.current() || intent?.current()===false)return false;
-        return enqueueWrite(JE,async(api)=>{
-        if(intent?.current()===false)return false;
-        try {
-            const response=await api.ajax({
+    async function sendRemoval(itemId: string, surface: string, path: string): Promise<boolean> {
+        const token=lease(JE), intent=featureCtx.own.hiddenContent?.captureItemIntent?.(itemId);
+        await JE.hiddenContent?.flushPendingSave?.();
+        if(!token.current())throw NOT_SENT;
+        const tell=async(api: Parameters<Parameters<typeof enqueueWrite>[1]>[0])=>{
+            if(intent?.current()===false)throw NOT_SENT;
+            const answer=await withTimeout(readSaved(await withTimeout(api.ajax({
                 type: 'POST',
-                url: api.getUrl(`/JellyfinEnhanced/${config.path}/hide/${itemId}`),
+                url: api.getUrl(`/JellyfinEnhanced/${path}/hide/${itemId}`),
                 data: '{}',
                 contentType: 'application/json',
-                dataType: 'json',
                 headers: { 'Content-Type': 'application/json' }
-            });
-
-            if(record(response).success!==true) throw new Error('Invalid scoped hide response');
-            if(!token.current())return true; // Sent write succeeded for its original account.
+            }))));
+            const response=record(answer.body);
+            if(response.success!==true) throw new Error('Invalid scoped hide response');
+            if(!token.current())return false; // Sent write succeeded for its original account.
             const newerLocalIntent=intent?.current()===false;
-            if(view.current() && !newerLocalIntent) optimisticHideRemovedCard(itemId, surface, card);
-
             // Local-cache mirror only — server already wrote the canonical entry; a refetch would risk a clobber.
             try {
                 // A newer local intent keeps this session's list as it is; the entry is still recorded as stored.
-                JE.hiddenContent?.markScopedHidden?.(itemId, surface, newerLocalIntent);
+                // Its entry names the item: without it the list would show "Unknown" until it is read again.
+                const { entry }=response;
+                JE.hiddenContent?.markScopedHidden?.(itemId, surface, newerLocalIntent, entry==null?undefined:decodeItem(entry));
+                const written=JE.hiddenContent && featureCtx.own.hiddenContent?.storedList?.();
+                if(written)JE.live?.saved({ document:'hiddenContent', written, stamp:answer.stamp, onlyHides:true });
             } catch (e) {
                 console.warn('🪼 Jellyfin Enhanced: markScopedHidden mirror failed', e);
             }
-            return true;
-        } catch (error) {
-            const message = errorMessage(error, JE.t('unknown_error'));
-            if(token.current())showNotification(JE.t('remove_continue_watching_error_api', { error: message }), "error");
-            return false;
-        }
-        }).catch(()=>false);
+            return newerLocalIntent;
+        };
+        // A refusal does not reach what waits behind this in the queue: the next removal is asked for all the same.
+        const write=enqueueWrite(JE,async(api): Promise<{ changed: boolean } | { error: unknown }>=>{
+            try { return { changed: await tell(api) }; } catch (error) { return { error }; }
+        });
+        const outcome=await (JE.live?.wrote(write) ?? write);
+        if('error' in outcome)throw outcome.error;
+        const { changed }=outcome;
+        // A user's first removal turns filtering on when it was off by default: only the stored list says so.
+        if(token.current() && JE.hiddenContent?.getSettings?.().enabled===false) void JE.hiddenContent.refresh();
+        return changed;
     }
+
+    /** The removals under way: whoever asks for one again waits for it. */
+    const removals = new Map<string, Promise<boolean>>();
+
+    /**
+     * Non-destructive removal from a home surface (Continue Watching / Next Up): the card goes in the press, the server
+     * is told behind it, and the card comes back when it refuses. Playback position is always preserved.
+     * @param {string} itemId Jellyfin item ID.
+     * @param {string} surface 'continuewatching' | 'nextup'.
+     * @param {Element} [card] The specific card element the action was triggered from.
+     * @returns {Promise<boolean>} Whether the server has it.
+     */
+    function removeFromHomeSurface(itemId: string, surface: string, card?: HTMLElement | null, told = { failure: false }): Promise<boolean> {
+        const config = isHomeSurface(surface) ? REMOVE_SURFACES[surface] : undefined;
+        if (!lease(JE).api.getCurrentUserId() || !itemId || !config) {
+            showNotification(JE.t('remove_continue_watching_error'), "error");
+            return Promise.resolve(false);
+        }
+        const key = removalKey(surface, itemId), running = removals.get(key);
+        if (running) return running;
+        const removal = new Promise<boolean>(resolve => {
+            answerFirst(JE).press({
+                key,
+                state: true,
+                show: () => hideRemovedCard(itemId, surface, card),
+                send() {
+                    const sent = sendRemoval(itemId, surface, config.path);
+                    sent.then(() => { resolve(true); }, () => { resolve(false); });
+                    return sent;
+                },
+                done(changed) { if (changed) featureCtx.own.hiddenContent?.refreshNativeCardVisibility?.(); },
+                failed(error) {
+                    if (error === NOT_SENT || told.failure) return null;
+                    told.failure = true;
+                    return JE.t('remove_continue_watching_error_api', { error: errorMessage(error, JE.t('unknown_error')) });
+                }
+            });
+        });
+        removals.set(key, removal);
+        const ended = () => { if (removals.get(key) === removal) removals.delete(key); };
+        void removal.then(ended);
+        return removal;
+    }
+
+    /** The newest match on the screen, else the newest: Jellyfin leaves sheets that were closed in the page. */
+    const newestShown = (selector: string): HTMLElement | null => {
+        const all = [...document.querySelectorAll<HTMLElement>(selector)].reverse();
+        return all.find(each => each.offsetParent !== null) ?? all[0] ?? null;
+    };
 
     // Closes any open action sheet via dialog.close() / Escape; never synthetic mouse events (they reopen the sheet).
     function closeOpenActionSheet() {
@@ -451,48 +471,17 @@ import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHos
             if (dispatched) return true;
 
             // Escape-keydown fallback targets the sheet directly — dispatching on `document` is
-            // intercepted by JE's global shortcuts. Jellyfin leaves dismissed sheets in the DOM,
-            // so target the VISIBLE one (newest), not the first (possibly stale/hidden) match.
-            const sheets = [...document.querySelectorAll<HTMLElement>('.actionSheet, .actionsheet, .dialogContainer .dialog, .dialog.opened')];
-            const sheet = sheets.reverse().find(s => s.offsetParent !== null) || sheets[0];
-            if (sheet) {
-                sheet.dispatchEvent(new KeyboardEvent('keydown', {
-                    key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
-                    bubbles: true, cancelable: true
-                }));
-            }
+            // intercepted by JE's global shortcuts.
+            newestShown('.actionSheet, .actionsheet, .dialogContainer .dialog, .dialog.opened')?.dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
+                bubbles: true, cancelable: true
+            }));
             return true;
         } catch (err) {
             console.warn('🪼 Jellyfin Enhanced: action sheet close failed', err);
             return false;
         }
     }
-
-    /** Hides Continue Watching / Next Up rows whose visible-card count is zero so the title doesn't linger. */
-    function hideEmptyHomeSections() {
-        try {
-            const sections = document.querySelectorAll<HTMLElement>('.verticalSection, .section, .homeSection');
-            for (const section of sections) {
-                const titleEl = section.querySelector('.sectionTitle, h2, .headerText, .sectionTitle-sectionTitle');
-                const title = (titleEl?.textContent || '').toLowerCase().trim();
-                const isCW = title.startsWith('continue watching');
-                const isNextUp = title.startsWith('next up');
-                if (!isCW && !isNextUp) continue;
-
-                const cards = section.querySelectorAll<HTMLElement>('.card[data-positionticks], .card[data-id]');
-                let visibleCount = 0;
-                for (const card of cards) {
-                    if (card.classList.contains('je-hidden')) continue;
-                    if (card.style.display === 'none') continue;
-                    visibleCount++;
-                }
-                if (visibleCount === 0) {section.classList.add('je-home-empty');section.style.display='none';} else if(section.classList.contains('je-home-empty')) {section.classList.remove('je-home-empty');section.style.display='';}
-            }
-        } catch (err) {
-            console.warn('🪼 Jellyfin Enhanced: hideEmptyHomeSections failed', err);
-        }
-    }
-    JE.hideEmptyHomeSections = hideEmptyHomeSections;
 
     /**
      * Creates the surface-specific "Remove from …" button for the per-item action sheet,
@@ -521,27 +510,14 @@ import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHos
             const success = await removeFromHomeSurface(itemId, surface, card);
             if (success && buttonToken.current()) {
                 showNotification(JE.t(config.successKey), "success");
-                hideEmptyHomeSections();
             }
         });
 
         return button;
     }
 
-    /**
-     * Returns the scroller of the action sheet that is actually on screen. Jellyfin leaves
-     * dismissed action-sheet DOM behind, so the first `.actionSheetScroller` in the document
-     * can be a stale/hidden one — pick the newest visible scroller instead.
-     * @returns {HTMLElement|null}
-     */
-    function getActiveActionSheetScroller() {
-        const scrollers = document.querySelectorAll<HTMLElement>('.actionSheetScroller');
-        for (let i = scrollers.length - 1; i >= 0; i--) {
-            const scroller=scrollers[i];
-            if (scroller && scroller.offsetParent !== null) return scroller;
-        }
-        return scrollers[scrollers.length - 1] ?? null;
-    }
+    /** The scroller of the action sheet that is actually on screen. */
+    const getActiveActionSheetScroller = () => newestShown('.actionSheetScroller');
 
     /**
      * Adds the Remove button to the per-item action sheet for the item whose menu was just
@@ -561,6 +537,7 @@ import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHos
         const scroller = getActiveActionSheetScroller();
         if (!scroller) return;
 
+        noteMenu(scroller);
         const existing = scroller.querySelector<HTMLElement>('[data-id="remove-continue-watching"]');
         // Only a media-item action sheet exposes play/resume; anything else isn't an item menu.
         const insertionPoint = scroller.querySelector('[data-id="playallfromhere"]')
@@ -590,23 +567,22 @@ import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHos
         const removeButton = createRemoveButton(scroller, ctx.itemId, wantSurface, ctx.card);
         insertionPoint.after(removeButton);
         fitRemoveItemToMenu(removeButton, scroller);
+        fitMenu(scroller);
         // Consume the context: one menu-open yields one button; later observer fires (or an
         // unrelated sheet opened within the TTL) must not re-inject from this same context.
         JE.state.removeContext = null;
     };
 
-    JE.session?.onUserChange('hidden-content-home',()=>{homeSectionPrefs=null;homeSectionPrefsUserId=null;homeSectionPrefsInFlight=false;configuredSectionsCache=new WeakMap();sectionSurfaceCache=new WeakMap();if(JE.state)JE.state.removeContext=null;document.querySelectorAll('.je-home-empty').forEach(el=>{el.classList.remove('je-home-empty');if(el instanceof HTMLElement)el.style.display='';});document.querySelectorAll('[data-id="remove-continue-watching"],[data-id="je-multiselect-remove"]').forEach(el=>el.remove());});
+    JE.session?.onUserChange('hidden-content-home',()=>{homeSectionPrefs=null;homeSectionPrefsUserId=null;homeSectionPrefsInFlight=false;configuredSectionsCache=new WeakMap();sectionSurfaceCache=new WeakMap();if(JE.state)JE.state.removeContext=null;document.querySelectorAll('[data-id="remove-continue-watching"],[data-id="je-multiselect-remove"]').forEach(el=>el.remove());});
     // Shared with the multi-select Remove menu (features-remove-multiselect.js).
     internal.showNotification = showNotification;
     internal.REMOVE_SURFACES = REMOVE_SURFACES;
     internal.buildNativeActionSheetItem = buildNativeActionSheetItem;
     // And for Media Tags' item-menu row (tags/tag-item-menu.js), through hidden-content's facade (step C4).
     JE.homeRemoval = homeRemovalFacade(JE);
-    internal.setActionSheetItemIcon = setActionSheetItemIcon;
     internal.fitRemoveItemToMenu = fitRemoveItemToMenu;
     internal.removeFromHomeSurface = removeFromHomeSurface;
     internal.closeOpenActionSheet = closeOpenActionSheet;
-    internal.hideEmptyHomeSections = hideEmptyHomeSections;
     internal.getActiveActionSheetScroller = getActiveActionSheetScroller;
 
 })(host.JellyfinEnhanced);
