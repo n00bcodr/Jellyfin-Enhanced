@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Pause",
     "tv_clip_other": "E anderä Trailer wähle",
     "requests_pending_badge_label": "{count} offeni Aafrage",
-    "requests_pending_badge_label_one": "{count} offeni Aafrag"
+    "requests_pending_badge_label_one": "{count} offeni Aafrag",
+    "panel_settings_ui_request_updates": "Aafrag-Updates zeige",
+    "panel_settings_ui_request_updates_desc": "Zeig, wie vili vo dine Aafroge gnehmigt, abglehnt oder verfüegbar worde sind, uf em Reiter Aafroge, bis du en öffnisch.",
+    "requests_updates_badge_label": "{count} Aafrag-Updates",
+    "requests_updates_badge_label_one": "{count} Aafrag-Update"
 }

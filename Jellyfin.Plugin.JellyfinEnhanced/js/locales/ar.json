@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "إيقاف مؤقت",
     "tv_clip_other": "اختر مقطعًا دعائيًا آخر",
     "requests_pending_badge_label": "{count} طلبات قيد الانتظار",
-    "requests_pending_badge_label_one": "{count} طلب قيد الانتظار"
+    "requests_pending_badge_label_one": "{count} طلب قيد الانتظار",
+    "panel_settings_ui_request_updates": "عرض تحديثات الطلبات",
+    "panel_settings_ui_request_updates_desc": "عرض عدد طلباتك التي تمت الموافقة عليها أو رفضها أو أصبحت متاحة في تبويب الطلبات، إلى أن تفتحه.",
+    "requests_updates_badge_label": "{count} تحديثات للطلبات",
+    "requests_updates_badge_label_one": "{count} تحديث للطلب"
 }

@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Pausa",
     "tv_clip_other": "Selecione outro trailer",
     "requests_pending_badge_label": "{count} pedidos pendentes",
-    "requests_pending_badge_label_one": "{count} pedido pendente"
+    "requests_pending_badge_label_one": "{count} pedido pendente",
+    "panel_settings_ui_request_updates": "Mostrar atualizações de pedidos",
+    "panel_settings_ui_request_updates_desc": "Mostra quantos dos seus pedidos foram aprovados, recusados ou ficaram disponíveis no separador Pedidos, até o abrir.",
+    "requests_updates_badge_label": "{count} atualizações de pedidos",
+    "requests_updates_badge_label_one": "{count} atualização de pedido"
 }

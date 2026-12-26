@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Pausa",
     "tv_clip_other": "Seleziona un altro trailer",
     "requests_pending_badge_label": "{count} richieste in sospeso",
-    "requests_pending_badge_label_one": "{count} richiesta in sospeso"
+    "requests_pending_badge_label_one": "{count} richiesta in sospeso",
+    "panel_settings_ui_request_updates": "Mostra aggiornamenti richieste",
+    "panel_settings_ui_request_updates_desc": "Mostra quante delle tue richieste sono state approvate, rifiutate o sono diventate disponibili nella scheda Richieste, finché non la apri.",
+    "requests_updates_badge_label": "{count} aggiornamenti richieste",
+    "requests_updates_badge_label_one": "{count} aggiornamento richiesta"
 }

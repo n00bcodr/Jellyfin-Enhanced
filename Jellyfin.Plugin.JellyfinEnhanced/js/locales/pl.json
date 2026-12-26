@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Pauza",
     "tv_clip_other": "Wybierz inny zwiastun",
     "requests_pending_badge_label": "{count} oczekujących próśb",
-    "requests_pending_badge_label_one": "{count} oczekująca prośba"
+    "requests_pending_badge_label_one": "{count} oczekująca prośba",
+    "panel_settings_ui_request_updates": "Pokaż aktualizacje żądań",
+    "panel_settings_ui_request_updates_desc": "Pokazuje, ile twoich żądań zostało zatwierdzonych, odrzuconych lub stało się dostępnych na karcie Żądania, dopóki jej nie otworzysz.",
+    "requests_updates_badge_label": "{count} aktualizacji żądań",
+    "requests_updates_badge_label_one": "{count} aktualizacja żądania"
 }

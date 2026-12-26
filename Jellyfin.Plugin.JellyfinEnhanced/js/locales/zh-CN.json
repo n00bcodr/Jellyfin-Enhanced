@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "暂停",
     "tv_clip_other": "选择其他预告片",
     "requests_pending_badge_label": "{count} 个待处理请求",
-    "requests_pending_badge_label_one": "{count} 个待处理请求"
+    "requests_pending_badge_label_one": "{count} 个待处理请求",
+    "panel_settings_ui_request_updates": "显示请求更新",
+    "panel_settings_ui_request_updates_desc": "在您打开“请求”标签页之前，显示您的请求中有多少已获批准、被拒绝或已可用。",
+    "requests_updates_badge_label": "{count} 项请求更新",
+    "requests_updates_badge_label_one": "{count} 项请求更新"
 }

@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Pause",
     "tv_clip_other": "Sélectionner une autre bande-annonce",
     "requests_pending_badge_label": "{count} demandes en attente",
-    "requests_pending_badge_label_one": "{count} demande en attente"
+    "requests_pending_badge_label_one": "{count} demande en attente",
+    "panel_settings_ui_request_updates": "Afficher les mises à jour des demandes",
+    "panel_settings_ui_request_updates_desc": "Affiche le nombre de vos demandes approuvées, refusées ou devenues disponibles dans l'onglet Demandes, jusqu'à ce que vous l'ouvriez.",
+    "requests_updates_badge_label": "{count} mises à jour de demandes",
+    "requests_updates_badge_label_one": "{count} mise à jour de demande"
 }

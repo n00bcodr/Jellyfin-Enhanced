@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Pause",
     "tv_clip_other": "Select another trailer",
     "requests_pending_badge_label": "{count} pending requests",
-    "requests_pending_badge_label_one": "{count} pending request"
+    "requests_pending_badge_label_one": "{count} pending request",
+    "panel_settings_ui_request_updates": "Show Request Updates",
+    "panel_settings_ui_request_updates_desc": "Show how many of your requests were approved, declined or became available on the Requests tab, until you open it.",
+    "requests_updates_badge_label": "{count} request updates",
+    "requests_updates_badge_label_one": "{count} request update"
 }

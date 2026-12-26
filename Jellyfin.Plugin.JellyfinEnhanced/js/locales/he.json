@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "השהה",
     "tv_clip_other": "בחר טריילר אחר",
     "requests_pending_badge_label": "{count} בקשות ממתינות",
-    "requests_pending_badge_label_one": "בקשה ממתינה {count}"
+    "requests_pending_badge_label_one": "בקשה ממתינה {count}",
+    "panel_settings_ui_request_updates": "הצג עדכוני בקשות",
+    "panel_settings_ui_request_updates_desc": "הצג כמה מבקשותיך אושרו, נדחו או הפכו לזמינות בלשונית הבקשות, עד שתפתח אותה.",
+    "requests_updates_badge_label": "{count} עדכוני בקשות",
+    "requests_updates_badge_label_one": "{count} עדכון בקשה"
 }

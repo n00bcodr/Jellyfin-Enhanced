@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Duraklat",
     "tv_clip_other": "Başka bir fragman seçin",
     "requests_pending_badge_label": "{count} bekleyen istek",
-    "requests_pending_badge_label_one": "{count} bekleyen istek"
+    "requests_pending_badge_label_one": "{count} bekleyen istek",
+    "panel_settings_ui_request_updates": "İstek Güncellemelerini Göster",
+    "panel_settings_ui_request_updates_desc": "İsteklerinizden kaçının onaylandığını, reddedildiğini veya kullanıma hazır hale geldiğini İstekler sekmesini açana kadar gösterir.",
+    "requests_updates_badge_label": "{count} istek güncellemesi",
+    "requests_updates_badge_label_one": "{count} istek güncellemesi"
 }

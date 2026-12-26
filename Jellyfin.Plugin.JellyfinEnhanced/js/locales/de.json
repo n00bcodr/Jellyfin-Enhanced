@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Pause",
     "tv_clip_other": "Anderen Trailer auswählen",
     "requests_pending_badge_label": "{count} ausstehende Anfragen",
-    "requests_pending_badge_label_one": "{count} ausstehende Anfrage"
+    "requests_pending_badge_label_one": "{count} ausstehende Anfrage",
+    "panel_settings_ui_request_updates": "Anfrage-Updates anzeigen",
+    "panel_settings_ui_request_updates_desc": "Zeigt an, wie viele deiner Anfragen genehmigt, abgelehnt oder verfügbar wurden, im Tab Anfragen, bis du ihn öffnest.",
+    "requests_updates_badge_label": "{count} Anfrage-Updates",
+    "requests_updates_badge_label_one": "{count} Anfrage-Update"
 }

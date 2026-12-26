@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "暫停",
     "tv_clip_other": "選擇另一則預告片",
     "requests_pending_badge_label": "{count} 個待處理請求",
-    "requests_pending_badge_label_one": "{count} 個待處理請求"
+    "requests_pending_badge_label_one": "{count} 個待處理請求",
+    "panel_settings_ui_request_updates": "顯示請求更新",
+    "panel_settings_ui_request_updates_desc": "在您開啟「請求」分頁前，顯示您的請求有多少已獲批准、被拒絕或已可供使用。",
+    "requests_updates_badge_label": "{count} 項請求更新",
+    "requests_updates_badge_label_one": "{count} 項請求更新"
 }

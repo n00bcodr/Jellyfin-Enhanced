@@ -1816,5 +1816,9 @@
     "tv_clip_auto_next": "Automatikus továbblépés",
     "tv_clip_other": "Válassz másik előzetest",
     "requests_pending_badge_label": "{count} függőben lévő kérés",
-    "requests_pending_badge_label_one": "{count} függőben lévő kérés"
+    "requests_pending_badge_label_one": "{count} függőben lévő kérés",
+    "panel_settings_ui_request_updates": "Kérésfrissítések megjelenítése",
+    "panel_settings_ui_request_updates_desc": "Megjeleníti, hány kérése lett jóváhagyva, elutasítva vagy elérhetővé a Kérések fülön, amíg meg nem nyitja.",
+    "requests_updates_badge_label": "{count} kérésfrissítés",
+    "requests_updates_badge_label_one": "{count} kérésfrissítés"
 }
