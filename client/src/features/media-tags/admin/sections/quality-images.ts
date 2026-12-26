@@ -7,12 +7,16 @@
  * administrator only); nothing here is a configuration field. Replacing or
  * removing an image can be undone from the bar at the bottom. The tags are
  * grouped by the category the server gives them (resolution, dynamic range,
- * video codec ...), each group collapsible; until the administrator asks for
- * all of them, only the common tags and those with an image show. The filter
- * always searches every tag. Upstream ships it as sections/quality-images.js;
+ * video codec ...), each group closed until it is opened or a search finds
+ * something in it; until the administrator asks for all of them, only the
+ * common tags and those with an image show. The filter always searches every tag. An empty slot shows the tag's chip
+ * as the editor above has it: its colours, its text, and dimmed when it is hidden for everyone. Upstream ships it as sections/quality-images.js;
  * here colours.ts installs it, so it loads with the Colours tab's own module.
  */
+import { createTagHidden, type TagHidden } from '../../pipeline/tag-hidden';
+import { createTagText, type TagText } from '../../pipeline/tag-text';
 import { apiClient } from '../host';
+import type { Colours } from '../tag-styles-model';
 import type { AdminTagsApi, PageContext } from '../types';
 import { installSection } from './install';
 
@@ -51,7 +55,7 @@ interface Slot {
 /** What a slot holds after a change: the stored image, or nothing. */
 type Stored = Pick<Slot, 'Version' | 'Width' | 'Height'>;
 
-/** Each page view's state: the labels the server listed (null until it answers), a filter, Show all and folded groups. */
+/** Each page view's state: the labels the server listed (null until it answers), a filter, Show all and opened groups. */
 interface State {
     labels: Slot[] | null;
     failed: boolean;
@@ -59,7 +63,13 @@ interface State {
     maxFileBytes: number | null;
     busy: Set<string>;
     showAll: boolean;
-    closed: Set<string>;
+    opened: Set<string>;
+    /** The groups that were open before every tag was asked for. */
+    openedBefore: Set<string>;
+    /** Where the focus was when the list was drawn anew (no slug: on the group's line); it goes back there once it can. */
+    focus: { group: string; slug: string; remove: boolean } | null;
+    hidden: TagHidden;
+    texts: TagText;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -88,7 +98,10 @@ const states = new WeakMap<PageContext, State>();
 
 function stateOf(ctx: PageContext): State {
     let state = states.get(ctx);
-    if (!state) states.set(ctx, state = { labels: null, failed: false, filter: '', maxFileBytes: null, busy: new Set(), showAll: false, closed: new Set() });
+    if (!state) states.set(ctx, state = {
+        labels: null, failed: false, filter: '', maxFileBytes: null, busy: new Set(), showAll: false, opened: new Set(), openedBefore: new Set(), focus: null,
+        hidden: createTagHidden(() => ctx.config), texts: createTagText(() => ctx.config),
+    });
     return state;
 }
 
@@ -98,7 +111,8 @@ const authHeaders = (): Record<string, string> => ({ Authorization: `MediaBrowse
 /** The address of a stored image, the same one the posters load. */
 const imageUrl = (entry: Pick<Slot, 'Slug' | 'Version'>): string => apiClient().getUrl(`JellyfinEnhanced/quality-tag-image/${entry.Slug}`, { v: entry.Version || '' });
 
-export function installQualityImages(): void {
+/** @param coloursOf The colours a quality tag's chip has now, as the editor above this card shows them. */
+export function installQualityImages(coloursOf: (label: string) => Colours): void {
     installSection((A: AdminTagsApi, JE) => {
         /** The error text of a refused request. */
         async function errorOf(response: Response): Promise<string> {
@@ -184,10 +198,12 @@ export function installQualityImages(): void {
                 ctx.snack(A.fmt('The file is larger than {size} KB.', { size: Math.round(max / 1024) }));
                 return;
             }
+            const replaces = !!entry.Version;
             const before = await snapshot(entry);
             if (!ctx.isCurrent()) return;
             const ok = await change(ctx, entry.Slug, () => upload(entry.Slug, file));
-            if (ok) ctx.snack(A.fmt(before ? '{name} image replaced' : '{name} now shows an image', { name: entry.Label }), () => restore(ctx, entry.Slug, before));
+            // (An old image that could not be read cannot be put back: Undo would take the slot's image away.)
+            if (ok) ctx.snack(A.fmt(replaces ? '{name} image replaced' : '{name} now shows an image', { name: entry.Label }), replaces && !before ? null : () => restore(ctx, entry.Slug, before));
         }
 
         /** Remove a slot's image, with Undo. */
@@ -196,6 +212,26 @@ export function installQualityImages(): void {
             if (!ctx.isCurrent()) return;
             const ok = await change(ctx, entry.Slug, () => remove(entry.Slug));
             if (ok) ctx.snack(A.fmt('{name} shows its text again', { name: entry.Label }), before ? () => restore(ctx, entry.Slug, before) : null);
+        }
+
+        /** The tag as the editor above has it: its colours, the words an administrator gave it, dimmed when it is hidden. */
+        function paintChip(ctx: PageContext, chip: HTMLElement, label: string): void {
+            const { background = '', text = '', border = '' } = coloursOf(label);
+            Object.assign(chip.style, { background, color: text, borderColor: border });
+            const { hidden: tagHidden, texts } = stateOf(ctx);
+            chip.textContent = texts.of('quality', label) ?? label;
+            const hidden = tagHidden.hides('quality', label);
+            chip.classList.toggle('je-qti-text--hidden', hidden);
+            chip.title = hidden ? A.fmt('Hidden for everyone') : '';
+        }
+
+        /** A tag's colours, words or visibility changed: the slots without an image follow, and nothing else is drawn. */
+        function repaint(ctx: PageContext): void {
+            const labels = new Map(stateOf(ctx).labels?.map((entry) => [entry.Slug, entry.Label]));
+            for (const chip of ctx.root.querySelectorAll<HTMLElement>('[data-section="quality-images"] .je-qti-text')) {
+                const label = labels.get(chip.closest<HTMLElement>('.je-qti-slot')?.dataset.slug ?? '');
+                if (label) paintChip(ctx, chip, label);
+            }
         }
 
         /** One slot: the preview, the tag's name, its size and the Upload / Replace / Remove buttons. */
@@ -218,7 +254,7 @@ export function installQualityImages(): void {
             } else {
                 const chip = doc.createElement('span');
                 chip.className = 'je-qti-text';
-                chip.textContent = entry.Label;
+                paintChip(ctx, chip, entry.Label);
                 preview.appendChild(chip);
             }
 
@@ -312,6 +348,12 @@ export function installQualityImages(): void {
                     : A.fmt('Show all {total} tags ({hidden} more)', { total, hidden: total - shown.length });
                 more.setAttribute('aria-expanded', String(state.showAll));
             }
+            const pressed = doc.activeElement;
+            const slot = pressed?.closest<HTMLElement>('.je-qti-slot');
+            const within = pressed?.closest<HTMLElement>('.je-qti-group')?.dataset.qtiGroup;
+            if (within) state.focus = { group: within, slug: slot?.dataset.slug ?? '', remove: !!slot && pressed !== slot.querySelector('button') };
+            // The administrator has gone on to something else.
+            else if (pressed && pressed !== doc.body) state.focus = null;
             body.replaceChildren(...groupsOf(shown).map((group) => {
                 const all = labels.filter((l) => groupOf(l) === group.key);
                 const withImage = all.filter((l) => l.Version).length;
@@ -319,11 +361,11 @@ export function installQualityImages(): void {
                 details.className = 'je-qti-group';
                 details.dataset.qtiGroup = group.key;
                 // A search opens every group it found something in.
-                details.open = !!filter || !state.closed.has(group.key);
+                details.open = !!filter || state.opened.has(group.key);
                 details.addEventListener('toggle', () => {
-                    if (filter) return;
-                    if (details.open) state.closed.delete(group.key);
-                    else state.closed.add(group.key);
+                    if (filter || !details.isConnected) return;
+                    if (details.open) state.opened.add(group.key);
+                    else state.opened.delete(group.key);
                 });
                 const summary = doc.createElement('summary');
                 summary.className = 'je-qti-group-toggle';
@@ -346,6 +388,15 @@ export function installQualityImages(): void {
                 details.append(summary, grid);
                 return details;
             }));
+            if (!state.focus) return;
+            const { group, slug, remove: dropped } = state.focus;
+            const buttons = body.querySelectorAll<HTMLButtonElement>(`.je-qti-slot[data-slug="${slug}"] button`);
+            const button = (dropped && buttons[1]) || buttons[0];
+            if (button?.disabled) return;
+            // A rare tag leaves the short list with its image, and an unknown group with its last tag.
+            const place = button ?? body.querySelector<HTMLElement>(`[data-qti-group="${group}"] summary`) ?? more;
+            place?.focus({ preventScroll: true });
+            state.focus = null;
         }
 
         A.registerSection({
@@ -373,8 +424,12 @@ export function installQualityImages(): void {
                 }
                 body.querySelector('[data-qti-all]')?.addEventListener('click', () => {
                     state.showAll = !state.showAll;
+                    // All of them are to be seen, so every group opens; afterwards the groups are as they were.
+                    if (state.showAll) state.openedBefore = state.opened;
+                    state.opened = state.showAll ? new Set(GROUP_KEYS) : state.openedBefore;
                     draw(ctx);
                 });
+                ctx.root.addEventListener('je-tag-colours', () => { if (ctx.isCurrent()) repaint(ctx); }, { signal: ctx.signal });
                 draw(ctx);
                 apiClient().ajax({ type: 'GET', url: apiClient().getUrl(API), dataType: 'json' }).then((list) => {
                     if (!ctx.isCurrent()) return;
@@ -390,6 +445,7 @@ export function installQualityImages(): void {
                     draw(ctx);
                 });
             },
+            refresh: repaint,
         });
     });
 }

@@ -1,7 +1,14 @@
-import { lease, invalidate, preferenceKey, own } from './lifetime';
-import { releaseDate, dateKey, calendarResponse, userDataResponse, requestsResponse, savedFilters, record } from './domain';
+import { escapeHtml } from '../../core/ui/escape-html';
+import { keptPages } from '../../core/kept-pages';
+import { lease, invalidate, preferenceKey } from './lifetime';
+import { releaseDate, calendarResponse, requestsResponse, savedFilters, record } from './domain';
 import { calendarHost } from './host';
 import type { CalendarEvent, CalendarState, InstanceError } from './types';
+import { createMonths, lastMoment, monthsOf, type CalendarMonth, type HowToRead } from './calendar-months';
+import { isUncheckedTitles, uncheckedTitlesText } from '../shared/unchecked-titles';
+import { isUntoldFailure } from '../shared/untold-failures';
+import { isAway, outlasts } from '../shared/last-shown';
+import { errorStatus } from '../shared/seerr-failure';
 // /js/arr/calendar/calendar-page-data.js
 // Calendar Page — state, settings and data access (split from calendar-page.js).
 // The former raw fetch() calls with hand-built auth headers are routed through
@@ -12,6 +19,7 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
   const { JE, ctx, P } = calendarHost();
 
   if (P.state) return; // Exactly one data owner across repeated entry evaluation.
+  keptPages(JE.live);
 
   // calendar-page-render-views.js loads after this module — resolve renderPage at
   // call time. Forwards arguments: renderPage(targetContainer) is used by
@@ -83,14 +91,17 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
     }
   }
 
-  function restoreFilters() {
+  /** Restores this user's saved filters. Whether they saved any: having none active is a choice too. */
+  function restoreFilters(): boolean {
     try {
       const saved = savedFilters(JSON.parse(window.localStorage?.getItem(filtersKey()) || "null"));
-      if (!saved) return;
+      if (!saved) return false;
       state.activeFilters = new Set(Array.isArray(saved.filters) ? saved.filters : []);
       state.filterMatchMode = saved.mode === "all" ? "all" : "any";
       state.filterInvert = !!saved.invert;
+      return true;
     } catch (error) {
+      return false;
     }
   }
 
@@ -148,14 +159,17 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
     invalidate(ctx);
     state.activeFilters.clear(); state.expandedGroups.clear(); state.filtersRestored = false;
     state.filterMatchMode = 'any'; state.filterInvert = false; state.error = null; state.requestError = null;
+    state.notUpdated = null;
     state._customTabContainer?.replaceChildren();
     document.getElementById('je-calendar-container')?.replaceChildren();
     _toastedCalendarErrors.clear();
+    months.clear();
     state.events = [];
-    state.userDataMap.clear();
+    state.userDataMap = new Map();
     state.requestedItems.clear();
     state.requestedLoaded = false;
     state.requestedLoading = false;
+    state.requestsNotUpdated = false;
   });
 
 
@@ -190,12 +204,8 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
 
     if (!state.filtersRestored) {
       state.filtersRestored = true;
-      restoreFilters();
-    }
-
-    // If show only requested is enabled, set Requests as active by default
-    if (!state.settings.forceOnlyRequested && state.settings.showOnlyRequested && state.activeFilters.size === 0) {
-      state.activeFilters.add("Requests");
+      // "Show Requested Only (Default)" is where someone without filters of their own starts.
+      if (!restoreFilters() && state.settings.showOnlyRequested) state.activeFilters.add("Requests");
     }
 
     // Force-only mode handles request filtering globally, so the Requests chip/filter
@@ -220,29 +230,63 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
   }
 
   /**
-   * Fetch calendar events from backend
+   * Reads one month: its events and, for the highlighting, what the user did with them. `afresh`: from Sonarr and Radarr themselves, not what
+   * they told the server up to a minute ago. `opening`: what they told it last will do.
    */
-  async function fetchCalendarEvents(startDate: Date, endDate: Date) {
+  async function readMonth(month: Date, { afresh, background, opening }: HowToRead): Promise<CalendarMonth> {
+    const end = lastMoment(month);
+    const query = new URLSearchParams({ start: month.toISOString(), end: end.toISOString(), ...(afresh ? { anew: "true" } : {}), ...(opening ? { last: "true" } : {}),
+      ...(state.settings.highlightFavorites || state.settings.highlightWatchedSeries ? { states: "true" } : {}) });
+    // (`skipCache`: months joins equal reads itself, and one that began before a title was added must not answer for this one.)
+    const data = calendarResponse(await JE.core.api.plugin(`/arr/calendar?${query.toString()}`, { skipCache: true, ...(background && { priority: "low" }) }));
+    const events = onOwnDays(data.events, month, end);
+    const shown = new Set(events.map(({ id }) => id));
+    const userData = new Map(data.userData.flatMap(({ id, isFavorite, isWatched }) => (shown.has(id) ? [[id, { isFavorite, isWatched }] as const] : [])));
+    return { events, errors: data.errors, older: data.older, settling: data.settling, userData };
+  }
+  const months = createMonths(readMonth, () => keptPages(JE.live), () => JE.live?.kept);
+
+  /** Shows what is known about a range of days. False while a month of it is still to be read. */
+  function showRange(start: Date, end: Date): boolean {
+    if (months.missing(start, end).length) return false;
+    const data = months.between(start, end);
+    state.events = data.events;
+    state.userDataMap = data.userData;
+    state.notUpdated = null;
+    state.error = !data.errors.length ? null : data.errors.every(isUncheckedTitles) ? uncheckedTitlesText(JE.t)
+      : JE.t(data.errors.some(isUntoldFailure) ? "calendar_unavailable" : "calendar_sources_failed");
+    // Surface per-instance errors from the backend envelope so a misconfigured or
+    // unreachable arr instance doesn't silently leave the calendar looking fine.
+    surfaceCalendarErrors(data.errors);
+    return true;
+  }
+
+  /**
+   * Reads the months of a range and shows them: `missing` only those not known, `stale` those due to be read again
+   * (`look`: the same, to see whether more has come), otherwise all of them. `again`: the second try, after what was read had to be dropped.
+   * @returns Whether they say something new; null when they could not be read or are no longer this page's or user's.
+   */
+  async function fetchCalendarEvents(start: Date, end: Date, only?: "missing" | "stale" | "look", again = false): Promise<boolean | null> {
     // The backend filters events by the signed-in user's library access — a
     // response (or failure) resolving after a user switch must not replace the
     // new user's events or toast the previous user's instance errors.
     const current = lease(ctx, "events");
     try {
-      const query = new URLSearchParams({
-        start: startDate.toISOString(),
-        end: endDate.toISOString(),
-      });
-      const data = calendarResponse(await JE.core.api.plugin(`/arr/calendar?${query.toString()}`));
+      const look = only === "look", wanted = only ? months[look ? "stale" : only](start, end) : monthsOf(start, end);
+      const changed = await Promise.all(wanted.map((month) => months.load(month, { afresh: !only, look })));
       if (!current()) return null;
-      state.events = onOwnDays(data.events, startDate, endDate);
-      state.error = data.errors.length ? JE.t("calendar_sources_failed") : null;
-      // Surface per-instance errors from the backend envelope so a misconfigured or
-      // unreachable arr instance doesn't silently leave the calendar looking fine.
-      surfaceCalendarErrors(data.errors);
-      return data;
+      // Dropped while they were read, by a change of the Spoiler Guard: what is on screen may name what it hides now.
+      if (!showRange(start, end) && !again) return await fetchCalendarEvents(start, end, "missing", true);
+      return again || changed.some(Boolean);
     } catch (error) {
       (error instanceof TypeError ? console.warn : console.error)(`${logPrefix} Failed to fetch calendar events:`, error);
-      if (current()) { state.events = []; state.error = JE.t("calendar_load_failed"); }
+      if (!current()) return null;
+      // (A look for more that nobody answered is no news: the next one follows, or the next read says so.)
+      if (only === "look" && isAway(error)) return false;
+      // What is on screen stays, under the notice; a range that was never read says so instead of looking empty.
+      if (!isAway(error)) months.refused();
+      if (months.stays(start, end) && showRange(start, end)) state.notUpdated = JE.t("calendar_load_failed");
+      else { state.events = []; state.error = JE.t(errorStatus(error) === 401 ? "error_signed_out" : "calendar_load_failed"); }
       return null;
     }
   }
@@ -251,16 +295,6 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
   // calendar refresh. Self-heals: when an error stops appearing the memo entry is dropped
   // so a future reoccurrence re-toasts.
   const _toastedCalendarErrors = new Set();
-  // Alias the shared HTML-escape helper to keep toast concatenations short. JE.toast uses
-  // innerHTML so admin-set instance names + upstream error reasons must be escaped.
-  // The inline fallback is a real escaper so XSS is blocked even if helpers.js
-  // hasn't loaded yet (e.g. a load-order race on first init).
-  const esc = (s: unknown) => {
-    if (JE?.helpers?.escHtml) return JE.helpers.escHtml(s);
-    return String(s == null ? "" : s)
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-  };
   function surfaceCalendarErrors(errors: InstanceError[] | undefined) {
     if (!Array.isArray(errors) || errors.length === 0) {
       // All previously-failing instances have recovered — drop the memo so future errors re-toast.
@@ -269,16 +303,16 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
     }
     const seenThisTick = new Set();
     errors.forEach(function(err) {
-      const key = (err.source || "") + "|" + (err.instanceName || "") + "|" + (err.reason || "");
+      const key = [err.source, err.instanceName, err.reason].join("|");
       seenThisTick.add(key);
       if (_toastedCalendarErrors.has(key)) return;
       _toastedCalendarErrors.add(key);
       if (typeof JE?.toast === "function") {
-        JE.toast(JE.t("calendar_instance_failed", {
-          source: esc(err.source || "Arr"), name: esc(err.instanceName || "unknown"), reason: esc(err.reason),
-        }));
+        JE.toast(isUncheckedTitles(err) ? escapeHtml(uncheckedTitlesText(JE.t)) : isUntoldFailure(err) ? escapeHtml(JE.t("calendar_unavailable")) : JE.t("calendar_instance_failed", {
+          source: escapeHtml(err.source || "Arr"), name: escapeHtml(err.instanceName || JE.t("requests_unknown")), reason: escapeHtml(err.reason),
+        }), undefined, { failed: true });
       }
-      console.warn(`${logPrefix} ${err.source || "Arr"} instance "${err.instanceName}" error: ${err.reason}`);
+      console.warn(err.code ? `${logPrefix} ${err.reason}` : `${logPrefix} ${err.source || "Arr"} instance "${err.instanceName}" error: ${err.reason}`);
     });
     // Drop memo entries for errors that didn't reappear — lets future occurrences re-toast.
     Array.from(_toastedCalendarErrors).forEach(function(k) {
@@ -286,59 +320,13 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
     });
   }
 
-  /**
-   * Fetch user data (favorite/watched status) for calendar events
-   * Uses POST endpoint to only check specific calendar events, not entire library
-   */
-  async function fetchUserData() {
-    // Favorites/watched state is per-user — drop a response that resolves
-    // after a user switch instead of refilling the freshly reset map.
-    const current = lease(ctx, "userData");
-    if (!state.settings.highlightFavorites && !state.settings.highlightWatchedSeries) {
-      state.userDataMap = new Map();
-      return;
-    }
-
-    if (!state.events?.length) {
-      state.userDataMap = new Map();
-      return;
-    }
-
-    try {
-      // Send only the events we need to check
-      const eventsToCheck = state.events.map((evt) => ({
-        id: evt.id,
-        type: evt.type,
-        title: evt.title,
-        itemId: evt.itemId,
-        itemEpisodeId: evt.itemEpisodeId,
-        tvdbId: evt.tvdbId,
-        imdbId: evt.imdbId,
-        tmdbId: evt.tmdbId,
-        seasonNumber: evt.seasonNumber,
-        episodeNumber: evt.episodeNumber,
-      }));
-
-      const data = userDataResponse(await JE.core.api.plugin("/arr/calendar/user-data", {
-        method: "POST",
-        body: { events: eventsToCheck },
-      }));
-      if (!current()) return;
-
-      // Build Map for O(1) lookup by event ID
-      state.userDataMap = new Map();
-      data.forEach((result) => {
-        state.userDataMap.set(result.id, {
-          isFavorite: result.isFavorite,
-          isWatched: result.isWatched,
-        });
-      });
-    } catch (error) {
-      // Silently handle error - highlighting is optional. Stale failures
-      // (from before a user switch) must not clear the new user's map.
-      if (current()) state.userDataMap = new Map();
-    }
-  }
+  /** How long the caller's requests count as fresh: going through the months does not read them each time. */
+  const REQUESTS_FRESH_MS = 10_000;
+  let requestsReadAt = 0;
+  /** When the server said which titles these are. */
+  let requestsSaidAt = 0;
+  /** The name of the requested titles among what the browser keeps. */
+  const REQUESTED = "calendar requested";
 
   async function fetchUserRequests() {
     if (!JE.pluginConfig?.JellyseerrEnabled) {
@@ -351,8 +339,8 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
     state.requestedLoading = true;
     // Same per-user guard: the finally below must not install the previous
     // user's requested-set (or mark it loaded) after a switch.
-    const current = lease(ctx, "requests");
-    let succeeded = false;
+    const current = lease(ctx, "requests", true), keep = keptPages(JE.live)?.asks(REQUESTED);
+    let succeeded = false, noAccount = false, stay = false;
     const requested = new Set<string>();
     const pageSize = 200;
     let page = 1;
@@ -365,6 +353,8 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
           take: String(pageSize),
           skip: String(skip),
           userOnly: "true",
+          // Only the type and TMDB id of each request are read below.
+          fields: "keys",
         });
 
         const data = requestsResponse(await JE.core.api.plugin(`/arr/requests?${query.toString()}`));
@@ -381,14 +371,32 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
       }
       succeeded = true;
     } catch (error) {
-      console.warn(`${logPrefix} Failed to fetch user requests:`, error);
+      noAccount = errorStatus(error) === 404; // the user has none at Seerr: the one reason for this answer
+      if (!noAccount) console.warn(`${logPrefix} Failed to fetch user requests:`, error);
+      stay = outlasts(JE.live?.kept, error, requestsSaidAt);
+      if (!isAway(error) && current()) keptPages(JE.live)?.forget(REQUESTED);
     } finally {
       if (current()) {
-        state.requestedItems = succeeded ? requested : new Set();
-        state.requestedLoaded = succeeded;
-        state.requestError = succeeded ? null : "Requests could not be loaded. Please retry.";
+        const refreshed = state.requestedLoaded, known = state.requestedItems, before = state.requestsNotUpdated;
+        state.requestsNotUpdated = false;
         state.requestedLoading = false;
-        if (state.pageVisible || state._customTabContainer) {
+        if (succeeded) {
+          requestsReadAt = requestsSaidAt = Date.now();
+          keep?.([...requested]);
+          state.requestedItems = requested;
+          state.requestedLoaded = true;
+          state.requestError = null;
+        } else if (refreshed && stay) {
+          state.requestsNotUpdated = true;
+        } else {
+          state.requestedItems = new Set();
+          state.requestedLoaded = false;
+          state.requestError = JE.t(noAccount ? "jellyseerr_icon_no_user_tooltip" : "requests_requests_load_failed");
+          state.requestsNoAccount = noAccount;
+        }
+        // A refresh that brought nothing new leaves the page alone.
+        const unchanged = refreshed && state.requestedLoaded && before === state.requestsNotUpdated && known.size === state.requestedItems.size && [...state.requestedItems].every((key) => known.has(key));
+        if (!unchanged && (state.pageVisible || state._customTabContainer)) {
           renderPage();
         }
       }
@@ -397,9 +405,39 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
     }
   }
 
+  /** What the user had requested at the last visit counts until it has been read again. */
+  function takeRequestedOfBefore() {
+    const last = state.requestedLoaded ? undefined : keptPages(JE.live)?.last(REQUESTED);
+    if (!last || !Array.isArray(last.value)) return;
+    state.requestedItems = new Set(last.value.map(String));
+    state.requestedLoaded = true;
+    requestsSaidAt = last.at;
+  }
+
+  /** The read under way, so the page can wait for the one `prepare` began. */
+  let requestsRun: Promise<void> | null = null;
   async function ensureRequestData() {
-    if (state.requestedLoading || state.requestedLoaded) return;
-    await fetchUserRequests();
+    if (state.requestedLoaded) return;
+    if (!state.requestedLoading) requestsRun = fetchUserRequests();
+    await requestsRun;
+  }
+
+  /**
+   * Has the caller's requests at hand: waits for them the first time, and later reads them again behind the page,
+   * which shows the known ones until then.
+   */
+  async function refreshRequestData() {
+    takeRequestedOfBefore();
+    if (!state.requestedLoaded) return ensureRequestData();
+    if (state.requestedLoading || Date.now() - requestsReadAt < REQUESTS_FRESH_MS) return;
+    void fetchUserRequests();
+  }
+
+  /** What was read may be wrong now. `shown`: it stays on screen until the calendar has read it again (openRange). */
+  function outdate(shown: boolean) {
+    requestsReadAt = 0;
+    if (shown) months.outdate();
+    else months.clear();
   }
 
   /**
@@ -562,8 +600,11 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
   P.setStoredShowUnmonitored = setStoredShowUnmonitored;
   P.loadSettings = loadSettings;
   P.fetchCalendarEvents = fetchCalendarEvents;
-  P.fetchUserData = fetchUserData;
+  P.showRange = showRange;
+  P.months = months;
   P.ensureRequestData = ensureRequestData;
+  P.refreshRequestData = refreshRequestData;
+  P.outdate = outdate;
   P.filterEvents = filterEvents;
   P.groupEventsByDate = groupEventsByDate;
   P.searchFromProviders = searchFromProviders;

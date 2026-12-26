@@ -29,7 +29,7 @@ function setup(t) {
   h.load('tags/tag-pipeline.js');
   h.JE.tagPipeline.registerRenderer('probe', { isEnabled: () => true, render: (host, item) => events.push(['render', item.Id]) });
   return Object.assign(h, { events, response, scan() { while (idle.length) idle.shift()({ timeRemaining: () => 50 }); },
-    fetch() { for (const [id, timer] of [...timers]) if (timer.ms === 150) { timers.delete(id); timer.fn(); } } });
+    fetch() { for (const [id, timer] of [...timers]) if (timer.ms === 50) { timers.delete(id); timer.fn(); } } });
 }
 
 test('the batch path hands the item data (library id included) to the layout controller before the renderers run', async t => {
@@ -55,7 +55,7 @@ const episodeCard = (id = EPISODE, type = 'Episode') => `<div class="card" data-
  * for every item (the localStorage fallback path; cached: false = a miss,
  * rendered from the batch) and a mocked /tag-data.
  */
-function setupReal(t, { html = episodeCard(), settings = {}, storage = {}, cached = true, tagData = id => ({ Id: id, Type: 'Episode', SeriesId: SERIES }) } = {}) {
+function setupReal(t, { html = episodeCard(), settings = {}, plugin = {}, storage = {}, cached = true, tagData = id => ({ Id: id, Type: 'Episode', SeriesId: SERIES }) } = {}) {
   user = 'a';
   const idle = [], timers = new Map(), requests = [], userChange = [];
   let seq = 0;
@@ -72,7 +72,7 @@ function setupReal(t, { html = episodeCard(), settings = {}, storage = {}, cache
       },
     },
     JE: {
-      pluginConfig: { TagCacheServerMode: false },
+      pluginConfig: { TagCacheServerMode: false, ...plugin },
       currentSettings: { tagLayoutSettingsVersion: 1, tagLayout: 'corners', ...settings },
       session: { onUserChange: (name, fn) => userChange.push(fn), getUserId: () => user, getServerId: () => 's' },
       core: { tagRenderer: { applyCornerStacking() {}, scheduleCornerStacking() {} } },
@@ -87,14 +87,15 @@ function setupReal(t, { html = episodeCard(), settings = {}, storage = {}, cache
   h.JE.tagPipeline.registerRenderer('quality', {
     isEnabled: () => true,
     renderFromCache: target => { if (!cached) return false; layout.commitGroup(target, 'quality', chip()); return true; },
-    render: target => { layout.commitGroup(target, 'quality', chip()); },
+    // As the real renderers: a card the cache already gave its chip is left alone.
+    render: target => { if (!layout.hasGroup(target, 'quality')) layout.commitGroup(target, 'quality', chip()); },
   });
   const hostOf = id => h.document.querySelector(`[data-id="${id}"] .je-tag-host`);
   return Object.assign(h, {
     layout, requests, hostOf,
     timeout() { for (const [id, timer] of [...timers]) if (timer.ms === 8000) { timers.delete(id); timer.fn(); } },
     scan() { while (idle.length) idle.shift()({ timeRemaining: () => 50 }); },
-    fetch() { for (const [id, timer] of [...timers]) if (timer.ms === 150) { timers.delete(id); timer.fn(); } },
+    fetch() { for (const [id, timer] of [...timers]) if (timer.ms === 50) { timers.delete(id); timer.fn(); } },
     /** Answer every pending /tag-data request and let the batch finish (idle yields included). */
     async answer() {
       for (let i = 0; i < 6; i++) {
@@ -339,4 +340,18 @@ for (const keepFresh of [false, true]) test(`admin clear immediately removes sta
   assert.equal(stored[EPISODE], undefined, 'stale ids and genres are erased before any later cache save');
   assert.equal(JSON.stringify(stored).includes('private'), false);
   assert.deepEqual(Object.keys(stored), keepFresh ? [OTHER] : []);
+});
+
+for (const [name, options] of [
+  ['item look an administrator set', { plugin: { TagLookItemOverrides: [{ ItemId: SERIES, Layout: 'bands', Density: 'compact', LockedAt: 1 }] } }],
+  ['lock', { settings: { tagLayoutLocks: seriesLock } }],
+]) test(`an episode drawn before its data arrived takes its series' ${name} when it does`, async t => {
+  const h = setupReal(t, options);
+  h.scan(); h.fetch();
+  assert.equal(h.shown(EPISODE), false);
+  h.timeout();
+  assert.ok(h.shown(EPISODE), 'after the wait it shows the default look');
+  assert.notEqual(h.hostOf(EPISODE).dataset.jeLayout, 'bands');
+  await h.answer();
+  assert.equal(h.hostOf(EPISODE).dataset.jeLayout, 'bands');
 });

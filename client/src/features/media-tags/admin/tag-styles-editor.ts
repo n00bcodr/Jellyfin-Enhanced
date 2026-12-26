@@ -15,11 +15,12 @@
 import type { JsonValue } from '../../../contracts/generated';
 import { adminBridge, apiClient, cdnUrl } from './host';
 import { allAs, activeElement, find, findAs } from './dom';
-import { escapeText, fmt } from './format';
+import { fmt } from './format';
 import { createHiddenTags } from './tag-hidden-editor';
-import { contrastLevel, contrastRatio, compositeOver, luminance, rgbaOf, type Rgba } from './tag-style-contrast';
+import { contrastLevel, contrastRatio, compositeOver, luminance, rgbaOf, worstOverPosters, type Rgba } from './tag-style-contrast';
 import { decodeCatalog, emptyState, ownOf, type Catalog, type ColourField, type Colours, type Label, type StyleState } from './tag-styles-model';
-import { ALL, CONTAINERS, el, GENRE_SAMPLES, GROUPS, LOGO_SAMPLES, NOTES, POSTER_NOTE, PRESET_TITLES, RATING_IDS, RATING_SAMPLES, STATUS_SAMPLES } from './tag-styles-parts';
+import { ALL, el, GROUPS, LOGO_SAMPLES, NOTES, POSTER_NOTE, PRESET_TITLES, RATING_IDS, RATING_SAMPLES, STATUS_SAMPLES } from './tag-styles-parts';
+import { createStylePreview } from './tag-styles-preview';
 import type { CreateTagStylesEditor, TagStylesEditor } from './types';
 
 const T = fmt;
@@ -204,6 +205,22 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
     /** The override bag the editing target writes to. */
     const targetEntry = (): Colours => (target === ALL ? groupColours(current) : labelColours(labelKey(current, target))) || {};
 
+    /** Whether a dragged colour waits for the next frame. */
+    let dragged = false;
+    /** Paint what a drag has reached, once in each frame, however many steps the picker sends for it. */
+    function showLive(): void {
+        if (dragged) return;
+        dragged = true;
+        requestAnimationFrame(() => {
+            if (!dragged) return; // The pick is done, and all of it is drawn.
+            dragged = false;
+            if (!root.isConnected) return;
+            repaint();
+            renderContrast();
+            preview.restyle(current);
+        });
+    }
+
     /** Sets (or with null clears) one field of the editing target, then redraws. */
     function setField(field: ColourField, css: string | null, live = false): void {
         const bag = target === ALL ? state.groups : state.labels;
@@ -211,9 +228,11 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
         const o: Colours = Object.assign({}, ownOf(bag, key) || {});
         if (css) o[field] = norm(css); else delete o[field];
         if (Object.keys(o).length) bag[key] = o; else delete bag[key];
-        // While a colour picker is dragged its rows stay as they are (rebuilding them
-        // would replace the picker's input); they are redrawn when the pick is done.
-        if (live) { renderTargets(); renderContrast(); } else renderGroup();
+        // While a colour picker is dragged its rows stay as they are (rebuilding them would replace the picker's input),
+        // and what shows the colour is painted, not built again; renderGroup draws it all when the pick is done.
+        if (live) { showLive(); return; }
+        dragged = false;
+        renderGroup();
         renderPreview();
     }
 
@@ -419,7 +438,7 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
         // A phone shows the groups as one select (the tabs wrap into rows there).
         const select = findAs(root, '#tagStyleGroupSelect', HTMLSelectElement);
         if (select) {
-            select.innerHTML = GROUPS.map((g) => '<option value="' + g.key + '"' + (g.key === current ? ' selected' : '') + '>' + g.title + escapeText(hidden.optionSuffix(g.key)) + '</option>').join('');
+            select.replaceChildren(...GROUPS.map((g) => new Option(g.title + hidden.optionSuffix(g.key), g.key, g.key === current, g.key === current)));
             select.onchange = () => find(tabs, '.je-ts-tab[data-group="' + select.value + '"]')?.click();
             const label = need('#tagStyleGroupSelectLabel');
             if (label) label.textContent = T('Tag group');
@@ -458,6 +477,19 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
         else return;
         e.preventDefault();
         next?.click();
+    }
+
+    /** The sample and the open tag list's chips in the edited colours. (Closed, the list is drawn when it opens.) */
+    function repaint(): void {
+        const sample = need('#tagStyleSample .je-ts-chip');
+        if (sample && sampled) paint(sample, current, effective(current, sampled.key));
+        if (!targetsOpen) return;
+        const labels = new Map(labelsOf(current).map((label) => [label.key, label]));
+        for (const cell of allAs(root, '#tagStyleTargets .je-ts-target', HTMLElement)) {
+            const label = labels.get(cell.dataset.label ?? '');
+            const chipOf = find(cell, '.je-ts-chip');
+            if (label && chipOf && (target === ALL || label.key === target)) paint(chipOf, current, effective(current, label.key));
+        }
     }
 
     function renderTargets(): void {
@@ -666,25 +698,20 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
         if (!text && !background) return cat?.poster.worstContrast || 4.5;
         const normalise = JE.tagPosterColours?.normalise;
         if (typeof normalise !== 'function') return 1;
-        let worst = 21;
-        // Dominant colours around the hue circle, dark to light: every band colour a poster can give.
-        for (let hue = 0; hue < 360; hue += 10) {
-            for (const [s, l] of [[1, 0.15], [1, 0.3], [1, 0.5], [0.6, 0.7], [1, 0.85]] as const) {
-                const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((hue / 60) % 2) - 1)), m = l - c / 2;
-                const [r, g, b] = hue < 60 ? [c, x, 0] : hue < 120 ? [x, c, 0] : hue < 180 ? [0, c, x] : hue < 240 ? [0, x, c] : hue < 300 ? [x, 0, c] : [c, 0, x];
-                const band = normalise([Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)]);
-                const css = (v: readonly number[]) => 'rgb(' + v.join(', ') + ')';
-                const ratio = contrastRatio(text || css(band.text), background || css(band.background));
-                if (ratio !== null) worst = Math.min(worst, ratio);
-            }
-        }
-        return worst;
+        return worstOverPosters(normalise, text, background);
     }
 
     function renderContrast(): void {
-        const box = need('#tagStyleContrast');
-        if (!box) return;
-        box.textContent = '';
+        const shown = need('#tagStyleContrast');
+        if (!shown) return;
+        const box = el('div');
+        addContrast(box);
+        // Read again for every step of a dragged colour: the page changes only when the words do.
+        if (box.innerHTML !== shown.innerHTML) shown.replaceChildren(...box.childNodes);
+    }
+
+    /** The contrast of the editing target, in words. */
+    function addContrast(box: HTMLElement): void {
         if (current === 'language' && target === 'flag') return;
         // One label: its own contrast. Whole group: the label that reads worst. Under Poster, a
         // label whose text or background comes from the artwork counts with its worst case over
@@ -727,11 +754,14 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
         }
     }
 
+    /** The label the sample beside the colour rows shows. */
+    let sampled: Label | null = null;
     /** The tag being edited, drawn in its current colours next to its controls (Whole group: the tag that is hard to read, else the first). */
     function renderSample(): void {
         const box = need('#tagStyleSample');
         if (!box) return;
         box.textContent = '';
+        sampled = null;
         const labels = labelsOf(current);
         let label = target === ALL ? undefined : labels.find((l) => l.key === target);
         let weak = false;
@@ -751,6 +781,7 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
             label = weak && lowest ? lowest.l : (typical && shown.find((l) => l.name === typical)) || shown[0] || labels[0];
         }
         if (!label) return;
+        sampled = label;
         const picked = target !== ALL && labels.some((l) => l.key === target);
         box.classList.toggle('je-ts-sample-hidden', target !== ALL && hidden.shownHidden(current, label.key));
         box.appendChild(chip(current, label, effective(current, label.key)));
@@ -785,30 +816,6 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
         renderRows();
         renderContrast();
         renderSample();
-    }
-
-    /** The editor's effective colours in the web model's shape (GET tag-styles), for the shared stylesheet generator. */
-    function webModel(): Record<string, unknown> {
-        const web = (c: Colours) => ({ background: c.background, border: c.border, color: c.text });
-        const map = (g: string) => {
-            const out: Record<string, unknown> = {};
-            labelsOf(g).forEach((l) => { out[l.key] = web(effective(g, l.key)); });
-            return out;
-        };
-        return {
-            quality: map('quality'),
-            age: labelsOf('ageRating').map((l) => Object.assign(
-                { ratings: (cat?.age.find((a) => a.id === l.key)?.ratings || []).slice() },
-                web(effective('ageRating', l.key)))),
-            rating: map('rating'),
-            genre: map('genre'),
-            status: map('status'),
-            awards: map('awards'),
-            custom: Object.assign({ '*': web(effective('custom', ALL)) }, map('custom')),
-            language: web(effective('language', 'code')),
-            languageLabels: Object.fromEntries(labelsOf('language').map(({ key }) => [key, ['flag', 'code', 'subtitles', 'countBadge'].includes(key) ? web(effective('language', key)) : web(labelColours(labelKey('language', key)) || {})])),
-            logos: map('logos'),
-        };
     }
 
     /**
@@ -872,68 +879,14 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
         return inline ? paint(n, g, effective(g, label.key)) : n;
     }
 
-    /** Draws a synthetic card with chips in the default corners, each group in its production container. */
-    function card(cls: string, title: string, corners: Record<string, ReadonlyArray<readonly [string, string]>>, inline: boolean): HTMLElement {
-        const n = el('div', 'je-ts-card ' + cls);
-        const art = el('div', 'je-ts-art');
-        Object.keys(corners).forEach((corner) => {
-            const stack = el('div', 'je-ts-corner je-ts-corner-' + corner);
-            let box: HTMLElement | null = null;
-            (ownOf(corners, corner) || []).forEach(([g, l]) => {
-                const label = labelsOf(g).find((x) => x.key === l || x.name === l);
-                // Hidden tags never show on posters, the preview's included.
-                if (!label || hidden.previewHides(g, label)) return;
-                if (!box || box.dataset.group !== g) {
-                    box = el('div', (ownOf(CONTAINERS, g) || 'undefined') + ' je-ts-corner-group');
-                    box.dataset.group = g;
-                    stack.appendChild(box);
-                }
-                box.appendChild(productionChip(g, label, inline));
-            });
-            art.appendChild(stack);
-        });
-        n.appendChild(art);
-        n.appendChild(el('div', 'je-ts-card-title', title));
-        return n;
-    }
-
-    /**
-     * Redraws the preview: production-shaped chips styled by the web's own stylesheet
-     * generator (tag-styles.js), limited to the preview so unsaved colours never reach the
-     * rest of the page. A broken production selector breaks the preview too.
-     */
-    function renderPreview(): void {
-        const box = need('#tagStylePreview');
-        if (!box) return;
-        box.textContent = '';
-        const build = JE.tagStyles?.buildCss;
-        const generate = typeof build === 'function' ? build : null;
-        box.dataset.styles = generate ? 'generated' : 'inline';
-        if (generate) {
-            const sheet = el('style');
-            sheet.id = 'tagStylePreviewCss';
-            sheet.textContent = generate(webModel(), '#tagStylePreview');
-            box.appendChild(sheet);
-        }
-        type Pick2 = readonly [string, string];
-        const custom: Pick2[] = labelsOf('custom').slice(0, 2).map((l): Pick2 => ['custom', l.key]);
-        const genres = (list: readonly string[]): Pick2[] => hidden.previewGenres(list).map((l): Pick2 => ['genre', l]);
-        const movieQuality: Pick2[] = [['quality', '4K'], ['quality', 'Dolby Vision'], ['quality', 'ATMOS']];
-        const movieStatus: Pick2[] = [['status', 'trending']];
-        const episodeStatus: Pick2[] = [['status', 'newEpisode']];
-        box.appendChild(card('je-ts-card-movie', T('Movie'), {
-            tl: movieQuality.concat(custom),
-            tr: movieStatus.concat(genres(GENRE_SAMPLES.movie)),
-            bl: [['language', 'flag']],
-            br: [['rating', 'critic'], ['rating', 'community'], ['ageRating', 'PG-13']],
-        }, !generate));
-        box.appendChild(card('je-ts-card-episode', T('Episode'), {
-            tl: [['quality', '1080p'], ['quality', 'HEVC']],
-            tr: episodeStatus.concat(genres(GENRE_SAMPLES.episode)),
-            bl: [['language', 'flag']],
-            br: [['rating', 'userReview'], ['ageRating', 'R']],
-        }, !generate));
-    }
+    const preview = createStylePreview({
+        box: () => need('#tagStylePreview'),
+        buildCss: () => JE.tagStyles?.buildCss,
+        ages: () => cat?.age || [],
+        ownColours: (g, l) => labelColours(labelKey(g, l)),
+        labelsOf, effective, hidden, productionChip,
+    });
+    function renderPreview(): void { preview.draw(); }
 
     function render(): void {
         if (!cat) return;
@@ -1043,7 +996,7 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
                 if (!decoded) throw new TypeError('The Tag Styles catalog is not an object');
                 cat = decoded;
                 if (legacy) { const l = legacy; legacy = null; migrateLoaded(l.json, l.doc); }
-                render();
+                render(); root.dispatchEvent(new CustomEvent('je-tag-colours'));
             }).catch(() => {
                 if (!isCurrent()) return;
                 const presets = need('#tagStylePresets');
@@ -1093,7 +1046,7 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
         load, serialize, snapshot,
         settings: () => ({ preset: state.preset }),
         refreshHidden() { if (cat) hidden.refreshViews(); },
-        setColoursOffNote: hidden.setColoursOffNote,
+        coloursOf: effective, setColoursOffNote: hidden.setColoursOffNote,
         openGroup: hidden.openGroup,
         refreshLabels() { if (current === 'custom' && target !== ALL && !labelsOf('custom').some((l) => l.key === target)) target = ALL; render(); },
     };

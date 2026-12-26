@@ -1,11 +1,19 @@
 import type { PageModules } from './modules';
+import { parseHttpUrl } from '../../../core/http-url';
 import { asObject, text } from '../domain/config';
-import { asControl, asHtml, asInput, needControl, needHtml } from './dom';
+import { requestFailureWithBody } from '../domain/http';
+import { createPathMappingsField, pathMappingWarnings, pathMappingsIn, pathMappingsToSave } from './arr-path-mappings';
+import { asControl, asHtml, asInput, createEl, needControl, needHtml, showText } from './dom';
 import type { AdminConfig, JsonObject } from '../domain/config';
-import type { ArrType, ArrInstance, ElementAttributes } from './types';
+import type { ArrType, ArrInstance } from './types';
+
+const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type ArrDeps = Pick<PageModules, 'context' | 'arrTests' | 'gatedHelp' | 'serviceStatus'>;
+export type ArrDeps = Pick<PageModules, 'context' | 'arrTests' | 'autosave' | 'connections' | 'gatedHelp' | 'serviceStatus'>;
+
+/** An instance with its address or API key missing: applying the list would store something that cannot work. */
+export interface IncompleteInstance { setting: string; reason: string }
 
 export function createArr(m: ArrDeps) {
     const { ApiClient, Dashboard } = m.context;
@@ -18,23 +26,6 @@ export function createArr(m: ArrDeps) {
             url: string;
             jellyfinInternalInput: HTMLInputElement | null;
             jellyfinExternalInput: HTMLInputElement | null;
-        }
-
-        function createEl<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: ElementAttributes, children?: readonly (Node | null | undefined)[]): HTMLElementTagNameMap[K] {
-            var el = document.createElement(tag);
-            if (attrs) {
-                Object.entries(attrs).forEach(function([k, raw]) {
-                    if (raw === undefined) return;
-                    const value = String(raw);
-                    if (k === 'textContent') el.textContent = value;
-                    else if (k === 'className') el.className = value;
-                    else el.setAttribute(k, value);
-                });
-            }
-            if (children) {
-                children.forEach(function(c) { if (c) el.appendChild(c); });
-            }
-            return el;
         }
 
         function createInstanceCard(type: ArrType, instance: ArrInstance, startOpen?: boolean) : HTMLElement {
@@ -69,7 +60,7 @@ export function createArr(m: ArrDeps) {
             var summaryDisabledSpan = createEl('span', {
                 className: 'arr-instance-summary-disabled',
                 textContent: '(disabled)',
-                style: 'color: #e5a00d; font-size: 0.85em; margin-right: 0.5em; display: ' + (initiallyEnabled ? 'none' : 'inline')
+                style: 'color: var(--je-warn-text); font-size: 0.85em; margin-right: 0.5em; display: ' + (initiallyEnabled ? 'none' : 'inline')
             });
             var summaryNameSpan = createEl('span', { className: 'arr-instance-summary-name', textContent: instance.Name || defaultName });
             var summaryUrlSpan = createEl('span', { className: 'arr-instance-summary-url', textContent: instance.Url || '' });
@@ -110,7 +101,7 @@ export function createArr(m: ArrDeps) {
             var mappingsDesc = createEl('div', { className: 'fieldDescription', textContent: 'Map Jellyfin access URLs to this instance\'s URL. Format: jellyfin_url|arr_url (one per line). Useful for reverse-proxy setups.' });
             var mappingsContainer = createEl('div', { className: 'inputContainer', style: 'margin-top: 0.5em;' }, [mappingsLabel, mappingsTextarea, mappingsDesc]);
 
-            var body = createEl('div', { className: 'arr-instance-card-body' }, [header, urlContainer, apiContainer, mappingsContainer]);
+            var body = createEl('div', { className: 'arr-instance-card-body' }, [header, urlContainer, apiContainer, mappingsContainer, createPathMappingsField(type, instance.PathMappings)]);
 
             // The card is a <details> element
             var card = document.createElement('details');
@@ -131,16 +122,25 @@ export function createArr(m: ArrDeps) {
                 summaryUrlSpan.textContent = urlInput.value.trim();
             });
 
+            // What the last test said was about the address and key it ran with (the checklist keeps it by address).
+            apiInput.addEventListener('change', function() {
+                statusIcon.textContent = '';
+                m.connections.invalidatePersistedTest(type + ':' + m.connections._jeNormalizeArrUrl(urlInput.value));
+            });
+            urlInput.addEventListener('change', function() { statusIcon.textContent = ''; });
+
             // Toggle visual dim state + summary "(disabled)" chip when the Enabled checkbox
-            // changes. The backend is the authority — this is UI feedback only until Save.
+            // changes. The backend is the authority — this is UI feedback only until Apply.
             // Also re-renders the Overview Service Status card so a disabled instance
             // instantly shows as "Disabled" instead of a stale red/green badge.
             //
             // setBodyDisabled marks every form control inside the card body read-only when
             // the toggle is off so edits can't silently persist — collectInstancesFromDom
-            // reads input values directly and respects the Enabled flag on save.
+            // reads input values directly and respects the Enabled flag when saving.
             function setBodyDisabled(disabled: boolean): void {
                 body.querySelectorAll<HTMLElement>('input, textarea, button, select').forEach(function(el) {
+                    // An instance that is switched off can still be removed.
+                    if (el === removeBtn) return;
                     if (disabled) {
                         el.setAttribute('disabled', '');
                     } else {
@@ -163,7 +163,7 @@ export function createArr(m: ArrDeps) {
             removeBtn.addEventListener('click', function(e) {
                 e.preventDefault();
                 var instName = nameInput.value.trim() || defaultName;
-                Dashboard.confirm('Remove "' + instName + '" from the instance list? The change takes effect when you click Save. If you leave the page without saving, the instance is kept.\n\nTip: If you just want to stop using it temporarily, uncheck Enabled instead; that preserves the URL and API key.', 'Remove Instance', function(confirmed) {
+                Dashboard.confirm('Remove "' + instName + '" from the instance list? The change takes effect when you click Apply.\n\nTip: If you just want to stop using it temporarily, uncheck Enabled instead; that preserves the URL and API key.', 'Remove Instance', function(confirmed) {
                     if (confirmed) {
                         card.remove();
                         m.gatedHelp.updateAllDependencies();
@@ -188,9 +188,10 @@ export function createArr(m: ArrDeps) {
                 if (!Array.isArray(parsed)) throw new Error(type + 'Instances JSON is not an array');
                 _arrParseOK[type] = true;
                 return parsed;
-            } catch (e) {
+            } catch {
                 _arrParseOK[type] = false;
-                console.error('[JE Config] Failed to parse ' + type + 'Instances — refusing to overwrite on save:', e, raw);
+                // Neither the text nor the parser's message, which quotes it: they hold the API keys.
+                console.error('[JE Config] Failed to parse ' + type + 'Instances (' + raw.length + ' characters) — refusing to overwrite on save.');
                 insertCorruptBanner(container, type);
                 return [];
             }
@@ -204,7 +205,7 @@ export function createArr(m: ArrDeps) {
             banner.style.cssText = 'padding: 0.8em 1em; margin-bottom: 1em; border: 1px solid #dc3545; background: rgba(220,53,69,0.15); border-radius: 4px;';
 
             var heading = document.createElement('strong');
-            heading.textContent = '⚠ Stored ' + label + ' instance configuration is corrupted.';
+            showText(heading, '⚠ Stored ' + label + ' instance configuration is corrupted.');
             var detail = document.createElement('div');
             detail.style.marginTop = '0.3em';
             detail.textContent = 'The saved JSON could not be parsed. Saving this page will NOT overwrite the stored value or the legacy ' +
@@ -220,13 +221,14 @@ export function createArr(m: ArrDeps) {
             resetBtn.textContent = 'Reset ' + label + ' instances (clears stored value)';
             resetBtn.addEventListener('click', function() {
                 Dashboard.confirm(
-                    'Reset the corrupt ' + label + ' instance configuration? The stored JSON is unreadable so any instances it contained cannot be recovered. You will need to add them again. The reset takes effect when you click Save.',
+                    'Reset the corrupt ' + label + ' instance configuration? The stored JSON is unreadable so any instances it contained cannot be recovered. You will need to add them again. The reset takes effect when you click Apply.',
                     'Reset Instances',
                     function(confirmed) {
                         if (!confirmed) return;
                         _arrParseOK[type] = true;
                         banner.remove();
-                        // On next Save, the empty array will be written and legacy fields cleared normally.
+                        // No control changed, so nothing else would notice. Apply writes the empty list and clears the legacy fields.
+                        m.autosave.schedule();
                     }
                 );
             });
@@ -235,41 +237,26 @@ export function createArr(m: ArrDeps) {
             container.appendChild(banner);
         }
 
-        function loadArrInstances(config: AdminConfig) : void {
-            var sonarrList = needHtml(document.querySelector('#sonarrInstancesList'));
-            var radarrList = needHtml(document.querySelector('#radarrInstancesList'));
-            sonarrList.textContent = '';
-            radarrList.textContent = '';
-            _arrParseOK = { sonarr: true, radarr: true };
-
-            var sonarrInstances = tryParseInstanceList(text(config.SonarrInstances), 'sonarr', sonarrList);
-            var radarrInstances = tryParseInstanceList(text(config.RadarrInstances), 'radarr', radarrList);
+        /** Draw the instances of one service as they are stored. A card that was open stays open. */
+        function loadArrInstances(config: AdminConfig, type: ArrType) : void {
+            const name = type === 'sonarr' ? 'Sonarr' : 'Radarr';
+            const list = needHtml(document.querySelector(`#${type}InstancesList`));
+            const urlOf = (card: Element): string => asControl(card.querySelector('.arr-instance-url'))?.value.trim() ?? '';
+            const open = new Set([...list.querySelectorAll('.arr-instance-card[open]')].map(urlOf));
+            list.textContent = '';
+            const instances = tryParseInstanceList(text(config[`${name}Instances`]), type, list);
 
             // Migration: only when parse succeeded AND no instances but legacy fields are populated.
             // Skip migration when parse failed — the legacy fields may be stale or already migrated.
-            if (_arrParseOK.sonarr && sonarrInstances.length === 0 && config.SonarrUrl && config.SonarrApiKey) {
-                sonarrInstances.push({
-                    Name: 'Sonarr',
-                    Url: text(config.SonarrUrl),
-                    ApiKey: text(config.SonarrApiKey),
-                    UrlMappings: text(config.SonarrUrlMappings)
+            if (_arrParseOK[type] && instances.length === 0 && config[`${name}Url`] && config[`${name}ApiKey`]) {
+                instances.push({
+                    Name: name,
+                    Url: text(config[`${name}Url`]),
+                    ApiKey: text(config[`${name}ApiKey`]),
+                    UrlMappings: text(config[`${name}UrlMappings`])
                 });
             }
-            if (_arrParseOK.radarr && radarrInstances.length === 0 && config.RadarrUrl && config.RadarrApiKey) {
-                radarrInstances.push({
-                    Name: 'Radarr',
-                    Url: text(config.RadarrUrl),
-                    ApiKey: text(config.RadarrApiKey),
-                    UrlMappings: text(config.RadarrUrlMappings)
-                });
-            }
-
-            sonarrInstances.forEach(function(inst) {
-                sonarrList.appendChild(createInstanceCard('sonarr', inst));
-            });
-            radarrInstances.forEach(function(inst) {
-                radarrList.appendChild(createInstanceCard('radarr', inst));
-            });
+            for (const instance of instances) list.appendChild(createInstanceCard(type, instance, open.has((instance.Url || '').trim())));
         }
 
         // Requests Page requirements line — hides once at least one of Sonarr/Radarr
@@ -327,43 +314,51 @@ export function createArr(m: ArrDeps) {
             line.style.display = '';
         }
 
-        function collectInstancesFromDom(selector: string, defaultName: string): { instances: ArrInstance[]; incomplete: string[] } {
+        /** The instances to save, and what the administrator has to be told about them; `stored` is their list as it is stored. */
+        function collectInstancesFromDom(selector: string, defaultName: string, stored: string): { instances: ArrInstance[]; warnings: string[]; missing: string[] } {
             var out: ArrInstance[] = [];
-            var incomplete: string[] = [];
+            var missing: string[] = [];
+            var warnings: string[] = [];
             document.querySelectorAll<HTMLElement>(selector).forEach(function(card) {
                 const url = needControl(card.querySelector('.arr-instance-url')).value.trim();
                 const apiKey = needControl(card.querySelector('.arr-instance-apikey')).value.trim();
-                if (url && apiKey) {
+                const typedName = needControl(card.querySelector('.arr-instance-name')).value.trim();
+                const name = typedName || defaultName;
+                // A card with one of them missing is in the list, so the change shows; Apply then refuses it. Only a
+                // new card nobody filled in is no instance.
+                if (url || apiKey || typedName) {
+                    if (!url || !apiKey) missing.push(defaultName + ' instance "' + name + '" has no ' + (url ? 'API key' : apiKey ? 'URL' : 'URL and no API key'));
+                    // Nothing answers there, so everybody would be without this instance. One stored by an older version holds nothing back.
+                    else if (!parseHttpUrl(url) && !stored.includes(JSON.stringify(url))) missing.push(defaultName + ' instance "' + name + '" has a URL that does not start with http:// or https://');
                     var enabledCb = asInput(card.querySelector('.arr-instance-enabled'));
+                    // Saved as written; a line the server would ignore is named to the administrator.
+                    warnings.push(...pathMappingWarnings(defaultName, name, pathMappingsIn(card)));
                     out.push({
-                        Name: needControl(card.querySelector('.arr-instance-name')).value.trim() || defaultName,
+                        Name: name,
                         Url: url,
                         ApiKey: apiKey,
                         UrlMappings: needControl(card.querySelector('.arr-instance-urlmappings')).value || '',
+                        ...pathMappingsToSave(card),
                         // Default to true when the checkbox is missing (shouldn't happen, but
                         // guards against DOM surgery from another script).
                         Enabled: enabledCb ? enabledCb.checked : true
                     });
-                } else if (url && !apiKey) {
-                    // Card has a URL but no API key — it would be silently dropped. Collect the
-                    // name so we can warn the admin before the save commits.
-                    incomplete.push(needControl(card.querySelector('.arr-instance-name')).value.trim() || defaultName);
                 }
             });
-            return { instances: out, incomplete: incomplete };
+            return { instances: out, warnings: warnings, missing: missing };
         }
 
-        function saveArrInstances(config: AdminConfig) : string[] {
+        function saveArrInstances(config: AdminConfig) : { warnings: string[]; incomplete: IncompleteInstance[] } {
             // Only overwrite stored state when the load parse succeeded. Otherwise leave the stored
             // JSON AND legacy fields untouched so the admin can recover the original value.
-            var incompleteWarnings: string[] = [];
+            var warnings: string[] = [];
+            var incomplete: IncompleteInstance[] = [];
 
             if (_arrParseOK.sonarr) {
-                var sonarrResult = collectInstancesFromDom('#sonarrInstancesList .arr-instance-card', 'Sonarr');
+                var sonarrResult = collectInstancesFromDom('#sonarrInstancesList .arr-instance-card', 'Sonarr', text(config.SonarrInstances));
                 var sonarrInstances = sonarrResult.instances;
-                sonarrResult.incomplete.forEach(function(name: string) {
-                    incompleteWarnings.push('Sonarr instance "' + name + '" has a URL but no API key, so it was not saved.');
-                });
+                warnings.push(...sonarrResult.warnings);
+                incomplete.push(...sonarrResult.missing.map(reason => ({ setting: 'SonarrInstances', reason })));
                 config.SonarrInstances = JSON.stringify(sonarrInstances);
                 if (sonarrInstances.length > 0) {
                     const first = sonarrInstances[0];
@@ -378,11 +373,10 @@ export function createArr(m: ArrDeps) {
             }
 
             if (_arrParseOK.radarr) {
-                var radarrResult = collectInstancesFromDom('#radarrInstancesList .arr-instance-card', 'Radarr');
+                var radarrResult = collectInstancesFromDom('#radarrInstancesList .arr-instance-card', 'Radarr', text(config.RadarrInstances));
                 var radarrInstances = radarrResult.instances;
-                radarrResult.incomplete.forEach(function(name: string) {
-                    incompleteWarnings.push('Radarr instance "' + name + '" has a URL but no API key, so it was not saved.');
-                });
+                warnings.push(...radarrResult.warnings);
+                incomplete.push(...radarrResult.missing.map(reason => ({ setting: 'RadarrInstances', reason })));
                 config.RadarrInstances = JSON.stringify(radarrInstances);
                 if (radarrInstances.length > 0) {
                     const first = radarrInstances[0];
@@ -396,7 +390,7 @@ export function createArr(m: ArrDeps) {
                 }
             }
 
-            return incompleteWarnings;
+            return { warnings, incomplete };
         }
 
         /** Reconstructs a Sonarr/Radarr instance's own URL from Seerr's settings shape. */
@@ -405,6 +399,12 @@ export function createArr(m: ArrDeps) {
             var base = text(inst.baseUrl).trim();
             if (base && base.charAt(0) !== '/') base = '/' + base;
             return scheme + inst.hostname + ':' + inst.port + base;
+        }
+
+        /** The API key of an instance as Seerr gives it; empty when it only says that there is one ("[REDACTED]", "********"). */
+        function readableKey(value: unknown) : string {
+            var key = text(value).trim();
+            return /^(?:\W*|\W*(?:redacted|hidden|masked|secret)\W*)$/i.test(key) ? '' : key;
         }
 
         /**
@@ -510,8 +510,8 @@ export function createArr(m: ArrDeps) {
                             var instanceName = inst.name || label;
                             var autoFilledSomething = (jellyfinInternalUrl ? 1 : 0) + (inst.externalUrl && jellyfinExternalUrl ? 1 : 0) > 0;
                             var mappingNote = autoFilledSomething
-                                ? 'Auto-filled from Jellyfin\'s network config. Confirm before saving!'
-                                : 'Could not auto-detect. Please confirm both URLs before saving.';
+                                ? 'Auto-filled from Jellyfin\'s network config. Confirm before applying!'
+                                : 'Could not auto-detect. Please confirm both URLs before applying.';
 
                             textChildren.push(createEl('table', { className: 'je-arr-seerr-mapping-table' }, [
                                 createEl('thead', {}, [createEl('tr', {}, [
@@ -545,6 +545,7 @@ export function createArr(m: ArrDeps) {
 
                     importSelectedBtn.addEventListener('click', function() {
                         var imported = 0;
+                        var withoutKey: string[] = [];
                         rows.forEach(function(row) {
                             if (row.checkbox.disabled || !row.checkbox.checked) return;
                             // One line per side the admin confirmed/edited: internal
@@ -557,10 +558,13 @@ export function createArr(m: ArrDeps) {
                             var jellyfinExternalUrl = row.jellyfinExternalInput ? row.jellyfinExternalInput.value.trim() : '';
                             if (row.inst.externalUrl && jellyfinExternalUrl) mappingLines.push(jellyfinExternalUrl + '|' + row.inst.externalUrl);
                             var urlMappings = mappingLines.join('\n');
+                            var name = text(row.inst.name) || label;
+                            var apiKey = readableKey(row.inst.apiKey);
+                            if (!apiKey) withoutKey.push(name);
                             list.appendChild(createInstanceCard(type, {
-                                Name: text(row.inst.name) || label,
+                                Name: name,
                                 Url: row.url,
-                                ApiKey: text(row.inst.apiKey),
+                                ApiKey: apiKey,
                                 UrlMappings: urlMappings
                             }, false));
                             imported++;
@@ -570,23 +574,19 @@ export function createArr(m: ArrDeps) {
                         m.gatedHelp.updateAllDependencies();
                         if (imported > 0) {
                             try {
-                                Dashboard.alert({ title: 'Imported', message: imported + ' instance(s) imported from Seerr. Review the URL/API key below, then click Save.' });
+                                var keys = withoutKey.length ? ' Seerr does not give out the API key of ' + withoutKey.join(', ') + ': enter it below.' : '';
+                                Dashboard.alert({ title: 'Imported', message: imported + ' instance(s) imported from Seerr.' + keys + ' Review the URL/API key below, then click Apply.' });
                             } catch (e) { /* Dashboard.alert unavailable, non-fatal */ }
                         }
                     });
-                }).catch(function(err) {
-                    // Same responseText-parsing convention as connectionErrorMessage()
-                    // above -- ApiClient.ajax errors expose responseText, not responseJSON.
-                    var message = 'Could not fetch instances from Seerr.';
-                    try {
-                        var txt = err && (err.responseText || (err.response && err.response.text)) || '';
-                        if (typeof txt === 'string' && txt.trim().charAt(0) === '{') {
-                            var body = JSON.parse(txt);
-                            if (body && body.error) message = body.error;
-                        }
-                    } catch (parseErr) { /* not JSON, use default message */ }
+                }).catch(async function(err: unknown) {
+                    // A typed answer has its words in `message` (its `error` is true), a plain one in `error`.
+                    var body = (await requestFailureWithBody(err)).body;
+                    // Closed meanwhile.
+                    if (picker.style.display === 'none') return;
+                    var message = [body?.error, body?.message].find(isText) ?? 'Could not fetch instances from Seerr.';
                     picker.innerHTML = '';
-                    picker.appendChild(createEl('div', { className: 'fieldDescription', style: 'color:#ff6b6b;', textContent: message }));
+                    picker.appendChild(createEl('div', { className: 'fieldDescription', style: 'color: var(--je-bad-text);', textContent: message }));
                     console.warn('[JE] Seerr ' + type + ' settings import failed:', err);
                 });
             });

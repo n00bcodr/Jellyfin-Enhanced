@@ -71,8 +71,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
 
         /// <summary>
         /// True only when the exception proves the connection was never established, so no
-        /// request byte left this host: a DNS failure or a refused/unroutable TCP connect.
-        /// Everything else after dispatch (timeouts, resets, a response that ended early,
+        /// request byte left this host: a DNS failure, an address the guard refuses, a refused/unroutable
+        /// TCP connect, or one that ran out of time (SeerrHttpHelper.ConnectAsync, or the OS connect timeout).
+        /// Everything else after dispatch (timeouts once connected, resets, a response that ended early,
         /// TLS failures, cancellation) is treated as possibly applied.
         /// </summary>
         /// <param name="exception">The exception thrown by <see cref="HttpClient.SendAsync(HttpRequestMessage, System.Threading.CancellationToken)"/>.</param>
@@ -88,6 +89,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
 
             for (Exception? inner = http.InnerException; inner != null; inner = inner.InnerException)
             {
+                if (inner is Arr.RefusedAddressException) return true;
                 if (inner is SocketException socket)
                 {
                     return socket.SocketErrorCode is SocketError.ConnectionRefused
@@ -96,14 +98,31 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                         or SocketError.NoData
                         or SocketError.HostUnreachable
                         or SocketError.NetworkUnreachable
-                        or SocketError.AddressNotAvailable;
+                        or SocketError.AddressNotAvailable
+                        or SocketError.TimedOut;
                 }
             }
 
             return false;
         }
 
-        /// <summary>Whether a 2xx body Seerr sent for a write is a complete JSON document.</summary>
+        /// <summary>
+        /// Whether a 2xx answer says that Seerr made a write: it answers with what it made or changed, which has a number, or with 202
+        /// when there was nothing left to do (what that means for the write is up to the caller). A proxy's own message ("Login required") comes as JSON and with status 200 too.
+        /// </summary>
+        /// <param name="body">The (possibly truncated) body text.</param>
+        /// <param name="status">The HTTP status.</param>
+        /// <returns>False when nobody can tell whether the write was made.</returns>
+        internal static bool ConfirmsWrite(string body, int status)
+        {
+            if (!IsUsableWriteResponse(body)) return false;
+            if (status == 202) return true;
+            using var made = JsonDocument.Parse(body);
+            return made.RootElement.ValueKind == JsonValueKind.Object
+                && made.RootElement.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number;
+        }
+
+        /// <summary>Whether a 2xx body Seerr sent is a complete JSON document.</summary>
         /// <param name="body">The (possibly truncated) body text.</param>
         /// <returns>False for empty, truncated or malformed JSON.</returns>
         public static bool IsUsableWriteResponse(string body)
@@ -123,10 +142,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
 
     /// <summary>
     /// The structured failure body of the Seerr proxy (<c>ProxyJellyseerrRequest</c>). Property names
-    /// are pinned lowercase and absent optional fields are omitted, so reads keep their existing wire
-    /// shape and only failed writes add <see cref="RequestOutcome"/>.
+    /// are pinned lowercase and absent optional fields are omitted: only failed writes add
+    /// <see cref="RequestOutcome"/>, and only a read that was repeated adds <see cref="Repeated"/>.
     /// </summary>
-    public sealed class SeerrProxyErrorResponse
+    public sealed record SeerrProxyErrorResponse
     {
         /// <summary>Always <c>true</c> where the existing envelope carried it; omitted on the permission envelopes that never did.</summary>
         [JsonPropertyName("error")]
@@ -161,6 +180,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         [JsonConverter(typeof(JsonStringEnumConverter<SeerrRequestOutcome>))]
         public SeerrRequestOutcome? RequestOutcome { get; init; }
+
+        /// <summary><c>true</c> on a read the proxy has sent several times before it gave up (a JSON 5xx): the page need not repeat it.</summary>
+        [JsonPropertyName("repeated")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? Repeated { get; init; }
 
         /// <summary>A JE-generated failure envelope (no upstream status).</summary>
         /// <param name="code">The failure code.</param>

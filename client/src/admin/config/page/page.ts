@@ -1,12 +1,13 @@
 import type { PageContext } from './context';
 import type { PageModules } from './modules';
 import { createTheme } from './theme';
+import { createPinnedBars } from './pinned-bars';
 import { createTabs } from './tabs';
 import { createMediaTagsTab } from './media-tags-tab';
 import { createLinks } from './links';
 import { createDescriptions } from './descriptions';
 import { createSearch } from './search';
-import { createDirty } from './dirty';
+import { createFormWatch } from './form-watch';
 import { createShortcuts } from './shortcuts';
 import { createProbes } from './probes';
 import { createPlugins } from './plugins';
@@ -17,7 +18,15 @@ import { createDisplayCards } from './display-cards';
 import { createRegions } from './regions';
 import { createSpoiler } from './spoiler';
 import { createLoad } from './load';
-import { createSave } from './save';
+import { createFormValues } from './form-values';
+import { createSettingLabels } from './setting-labels';
+import { createChangesView } from './changes-view';
+import { createCustomTabsSync } from './custom-tabs-sync';
+import { createMaintenanceSwitch } from './maintenance-switch';
+import { createApplyToUsers } from './apply-to-users';
+import { createAutosave } from './autosave';
+import { createLeaving } from './leaving';
+import { createLiveSettings } from './live-settings';
 import { createMaintenance } from './maintenance';
 import { createBranding } from './branding';
 import { createLocales } from './locales';
@@ -33,20 +42,41 @@ import { createArrTests } from './arr-tests';
 import { createMappings } from './mappings';
 import { createActions } from './actions';
 import { createBlockedUsers } from './blocked-users';
+import { createTrustedUsers } from './trusted-users';
 import { createAudit } from './audit';
 import { createTiming } from './timing';
-import { createBanners } from './banners';
+import { shortenDescriptions } from './short-descriptions';
+import { addSectionNav } from './section-nav';
 import { createMisc } from './misc';
 
-/** Build every feature module, then run their start-up work in the page's original order. */
-export function startPage(context: PageContext): void {
-    let theme: PageModules['theme'];
+/** The modules that decide how the page looks before its settings are there. */
+export type PageFrame = Pick<PageModules, 'theme' | 'pinnedBars' | 'descriptions'>;
+
+/** Before anything of the page is shown: the theme is read now, while that lays out nothing. */
+export function createFrame(context: PageContext): PageFrame {
+    const theme = createTheme({ context });
+    theme.follow();
+    return { theme, pinnedBars: createPinnedBars({ context }), descriptions: createDescriptions() };
+}
+
+/** What the page's first picture needs besides the cards of the tab it opens with: only those are drawn by now. */
+export function startFrame({ theme, pinnedBars, descriptions }: PageFrame, tab: Element | null): void {
+    theme.wire();
+    pinnedBars.wire();
+    descriptions.wire();
+    if (tab) {
+        shortenDescriptions(tab);
+        addSectionNav(tab, pinnedBars);
+    }
+}
+
+/** Once every card is drawn: build every feature module, then run their start-up work in the page's original order. */
+export function startPage(context: PageContext, { theme, pinnedBars, descriptions }: PageFrame): void {
     let tabs: PageModules['tabs'];
     let mediaTagsTab: PageModules['mediaTagsTab'];
     let links: PageModules['links'];
-    let descriptions: PageModules['descriptions'];
     let search: PageModules['search'];
-    let dirty: PageModules['dirty'];
+    let formWatch: PageModules['formWatch'];
     let shortcuts: PageModules['shortcuts'];
     let probes: PageModules['probes'];
     let plugins: PageModules['plugins'];
@@ -57,7 +87,15 @@ export function startPage(context: PageContext): void {
     let regions: PageModules['regions'];
     let spoiler: PageModules['spoiler'];
     let load: PageModules['load'];
-    let save: PageModules['save'];
+    let formValues: PageModules['formValues'];
+    let settingLabels: PageModules['settingLabels'];
+    let changesView: PageModules['changesView'];
+    let customTabsSync: PageModules['customTabsSync'];
+    let maintenanceSwitch: PageModules['maintenanceSwitch'];
+    let applyToUsers: PageModules['applyToUsers'];
+    let autosave: PageModules['autosave'];
+    let leaving: PageModules['leaving'];
+    let liveSettings: PageModules['liveSettings'];
     let maintenance: PageModules['maintenance'];
     let branding: PageModules['branding'];
     let locales: PageModules['locales'];
@@ -73,20 +111,21 @@ export function startPage(context: PageContext): void {
     let mappings: PageModules['mappings'];
     let actions: PageModules['actions'];
     let blockedUsers: PageModules['blockedUsers'];
+    let trustedUsers: PageModules['trustedUsers'];
     let audit: PageModules['audit'];
     let timing: PageModules['timing'];
-    let banners: PageModules['banners'];
     let misc: PageModules['misc'];
 
     const modules: PageModules = {
         context,
-        get theme() { return theme; },
+        theme,
+        pinnedBars,
         get tabs() { return tabs; },
         get mediaTagsTab() { return mediaTagsTab; },
         get links() { return links; },
-        get descriptions() { return descriptions; },
+        descriptions,
         get search() { return search; },
-        get dirty() { return dirty; },
+        get formWatch() { return formWatch; },
         get shortcuts() { return shortcuts; },
         get probes() { return probes; },
         get plugins() { return plugins; },
@@ -97,7 +136,15 @@ export function startPage(context: PageContext): void {
         get regions() { return regions; },
         get spoiler() { return spoiler; },
         get load() { return load; },
-        get save() { return save; },
+        get formValues() { return formValues; },
+        get settingLabels() { return settingLabels; },
+        get changesView() { return changesView; },
+        get customTabsSync() { return customTabsSync; },
+        get maintenanceSwitch() { return maintenanceSwitch; },
+        get applyToUsers() { return applyToUsers; },
+        get autosave() { return autosave; },
+        get leaving() { return leaving; },
+        get liveSettings() { return liveSettings; },
         get maintenance() { return maintenance; },
         get branding() { return branding; },
         get locales() { return locales; },
@@ -113,30 +160,36 @@ export function startPage(context: PageContext): void {
         get mappings() { return mappings; },
         get actions() { return actions; },
         get blockedUsers() { return blockedUsers; },
+        get trustedUsers() { return trustedUsers; },
         get audit() { return audit; },
         get timing() { return timing; },
-        get banners() { return banners; },
         get misc() { return misc; },
     };
 
-    theme = createTheme(modules);
     tabs = createTabs(modules);
     mediaTagsTab = createMediaTagsTab(modules);
     links = createLinks(modules);
-    descriptions = createDescriptions(modules);
     search = createSearch(modules);
-    dirty = createDirty(modules);
-    shortcuts = createShortcuts(modules);
+    formWatch = createFormWatch(modules);
+    shortcuts = createShortcuts();
     probes = createProbes(modules);
     plugins = createPlugins(modules);
     customTabs = createCustomTabs(modules);
     autoMovie = createAutoMovie(modules);
     arr = createArr(modules);
     displayCards = createDisplayCards(modules);
-    regions = createRegions(modules);
+    regions = createRegions();
     spoiler = createSpoiler(modules);
     load = createLoad(modules);
-    save = createSave(modules);
+    formValues = createFormValues(modules);
+    settingLabels = createSettingLabels(modules);
+    changesView = createChangesView(modules);
+    customTabsSync = createCustomTabsSync(modules);
+    maintenanceSwitch = createMaintenanceSwitch(modules);
+    applyToUsers = createApplyToUsers(modules);
+    autosave = createAutosave(modules);
+    leaving = createLeaving(modules);
+    liveSettings = createLiveSettings(modules);
     maintenance = createMaintenance(modules);
     branding = createBranding(modules);
     locales = createLocales(modules);
@@ -152,46 +205,37 @@ export function startPage(context: PageContext): void {
     mappings = createMappings(modules);
     actions = createActions(modules);
     blockedUsers = createBlockedUsers(modules);
+    trustedUsers = createTrustedUsers(modules);
     audit = createAudit(modules);
     timing = createTiming(modules);
-    banners = createBanners(modules);
     misc = createMisc(modules);
 
-    theme.wire();
+    theme.showImages();
     tabs.wire();
     mediaTagsTab.wire();
     links.wire();
-    descriptions.wire();
     search.wire();
-    dirty.wire();
-    shortcuts.wire();
-    probes.wire();
-    plugins.wire();
-    customTabs.wire();
-    autoMovie.wire();
+    formWatch.wire();
     arr.wire();
     displayCards.wire();
-    regions.wire();
     spoiler.wire();
     load.wire();
-    save.wire();
+    changesView.wire();
+    applyToUsers.wire();
+    autosave.wire();
+    leaving.wire();
+    liveSettings.wire();
     branding.wire();
     maintenance.wire();
     locales.wire();
     bindings.wire();
-    dependencies.wire();
-    connections.wire();
-    whatsNew.wire();
-    overviewCards.wire();
     gatedHelp.wire();
     serviceStatus.wire();
     depWiring.wire();
-    arrTests.wire();
     mappings.wire();
     actions.wire();
     blockedUsers.wire();
     audit.wire();
     timing.wire();
-    banners.wire();
     misc.wire();
 }

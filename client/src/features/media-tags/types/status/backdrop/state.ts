@@ -38,7 +38,7 @@ export const HOLD_MAX_MS = 30000;
  * finished loading, not while it does. (A tag drawn again on a card already watched does not restart the wait: that is
  * one card's work, not a page arriving.)
  */
-export const QUIET_MS = 3000;
+const QUIET_MS = 3000;
 /** What ends a passing state of a card (measureAgainLater). */
 export const AGAIN_EVENTS = ['transitionend', 'transitioncancel', 'animationend', 'pointerleave', 'focusout'];
 /** The colour the canvas probe draws and must read back (isSupported). */

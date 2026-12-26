@@ -23,19 +23,43 @@
   var shared3 = /* @__PURE__ */ sharedModule("features/player/lifetime");
   var export02 = /* @__PURE__ */ sharedExport(shared3, "createPlayerLifetime");
 
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE2, feature) {
+    let started = false;
+    return JE2.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
+
+  // client/src/features/shared/osd-playback.ts
+  function activeOsdPage() {
+    return Array.from(document.querySelectorAll("#videoOsdPage")).find((page) => !page.classList.contains("hide")) || null;
+  }
+  function osdElement(selector) {
+    const page = activeOsdPage();
+    if (page) return page.querySelector(selector);
+    return document.getElementById("videoOsdPage") ? null : document.querySelector(selector);
+  }
+  var osdItemId = () => osdElement(".videoOsdBottom .btnUserRating[data-id]")?.dataset.id || null;
+
   // client/src/features/player/osd-rating.ts
   var { JE, ApiClient } = export0();
   var lifetime = export02(JE, "osd-rating");
   var logPrefix = "🪼 Jellyfin Enhanced: OSD Rating:";
   var CONTAINER_ID = "je-osd-rating-container";
+  var STYLE_ID = "je-osd-rating-style";
   var ratingCache = /* @__PURE__ */ new Map();
   var pendingRatings = /* @__PURE__ */ new Map();
+  var retryAt = /* @__PURE__ */ new Map();
+  var RETRY_AFTER_MS = 3e4;
   JE.session?.onUserChange("osd-rating", () => {
     ratingCache.clear();
     pendingRatings.clear();
+    retryAt.clear();
   });
   var scheduledUpdate = null;
-  var osdObserver = null;
   function isEnabled() {
     return JE.pluginConfig?.ShowRatingInPlayer !== false;
   }
@@ -50,15 +74,11 @@
     span.className = `je-tomato ${isRotten ? "rotten" : "fresh"}`;
     return span;
   }
-  function getCurrentItemId() {
-    const favBtn = document.querySelector(".videoOsdBottom .btnUserRating[data-id]");
-    return favBtn?.dataset?.id || null;
-  }
   async function fetchItemRatings(userId, itemId) {
     try {
       const result = await ApiClient.ajax({
         type: "GET",
-        url: ApiClient.getUrl(`/Users/${userId}/Items`, { Ids: itemId, Fields: "CommunityRating,CriticRating,Type" }),
+        url: ApiClient.getUrl("/Items", { userId, Ids: itemId, Fields: "CommunityRating,CriticRating,Type" }),
         dataType: "json"
       });
       const item = export1(result)[0];
@@ -68,12 +88,13 @@
         try {
           const seriesResult = await ApiClient.ajax({
             type: "GET",
-            url: ApiClient.getUrl(`/Users/${userId}/Items`, { Ids: item.SeriesId, Fields: "CommunityRating,CriticRating,Type" }),
+            url: ApiClient.getUrl("/Items", { userId, Ids: item.SeriesId, Fields: "CommunityRating,CriticRating,Type" }),
             dataType: "json"
           });
           sourceItem = export1(seriesResult)[0] || item;
         } catch (e) {
           console.warn(`${logPrefix} Failed to fetch series rating for ${item.Type}`, e);
+          return null;
         }
       }
       const tmdb = sourceItem.CommunityRating != null ? Number(sourceItem.CommunityRating).toFixed(1) : null;
@@ -81,13 +102,13 @@
       return { tmdb, critic };
     } catch (e) {
       console.warn(`${logPrefix} Failed to fetch rating for ${itemId}`, e);
-      return { tmdb: null, critic: null };
+      return null;
     }
   }
   function ensureStyles() {
-    if (document.getElementById("je-osd-rating-style")) return;
+    if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement("style");
-    style.id = "je-osd-rating-style";
+    style.id = STYLE_ID;
     style.textContent = `
       #${CONTAINER_ID} { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; vertical-align: middle; }
       #${CONTAINER_ID} .je-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; font-weight: 600; line-height: 1; }
@@ -102,7 +123,7 @@
     document.head.appendChild(style);
   }
   function injectRating(osdRoot, rating, itemId) {
-    if (!osdRoot || !rating.tmdb && rating.critic === null) return;
+    if (!osdRoot || !isEnabled() || !rating.tmdb && rating.critic === null) return;
     ensureStyles();
     const osdTimeContainer = osdRoot.querySelector(".osdTimeText");
     if (!osdTimeContainer) return;
@@ -145,12 +166,14 @@
     if (!JE.isVideoPage()) {
       return;
     }
-    const osdRoot = document.querySelector(".videoOsdBottom");
+    const osdRoot = osdElement(".videoOsdBottom");
     if (!osdRoot) return;
+    follow(osdRoot.querySelector(".btnUserRating"));
     const userId = ApiClient.getCurrentUserId?.();
-    const itemId = getCurrentItemId();
-    if (!userId || !itemId) return;
+    const itemId = osdItemId();
     const existing = osdRoot.querySelector(`#${CONTAINER_ID}`);
+    if (!itemId) existing?.remove();
+    if (!userId || !itemId) return;
     if (existing && existing.dataset.itemId === itemId) return;
     if (existing) existing.remove();
     if (ratingCache.has(itemId)) {
@@ -158,23 +181,42 @@
       if (cached && (cached.tmdb || cached.critic !== null)) injectRating(osdRoot, cached, itemId);
       return;
     }
+    if ((retryAt.get(itemId) ?? 0) > performance.now()) return;
     if (pendingRatings.has(itemId)) {
       const rating = await pendingRatings.get(itemId);
-      if (lease.current() && getCurrentItemId() === itemId && osdRoot.isConnected && rating && (rating.tmdb || rating.critic !== null)) injectRating(osdRoot, rating, itemId);
+      if (lease.current() && osdItemId() === itemId && osdRoot.isConnected && rating && (rating.tmdb || rating.critic !== null)) injectRating(osdRoot, rating, itemId);
       return;
     }
     const promise = (async () => {
       const rating = await fetchItemRatings(userId, itemId);
-      if (lease.current()) ratingCache.set(itemId, rating);
+      if (lease.current()) {
+        if (rating) ratingCache.set(itemId, rating);
+        else {
+          retryAt.set(itemId, performance.now() + RETRY_AFTER_MS);
+          lifetime.timeout(scheduleUpdate, RETRY_AFTER_MS);
+        }
+      }
       return rating;
     })();
     pendingRatings.set(itemId, promise);
     try {
       const rating = await promise;
-      if (lease.current() && getCurrentItemId() === itemId && osdRoot.isConnected && rating && (rating.tmdb || rating.critic !== null)) injectRating(osdRoot, rating, itemId);
+      if (lease.current() && osdItemId() === itemId && osdRoot.isConnected && rating && (rating.tmdb || rating.critic !== null)) injectRating(osdRoot, rating, itemId);
     } finally {
       if (pendingRatings.get(itemId) === promise) pendingRatings.delete(itemId);
     }
+  }
+  var followed = null;
+  function follow(button) {
+    if (followed?.button === (button ?? void 0)) return;
+    followed?.observer.disconnect();
+    followed = null;
+    if (!button) return;
+    const observer = new MutationObserver(() => {
+      void updateOsdRating();
+    });
+    observer.observe(button, { attributes: true, attributeFilter: ["data-id"] });
+    followed = { button, observer };
   }
   function scheduleUpdate() {
     if (scheduledUpdate) return;
@@ -184,28 +226,41 @@
     }, 200);
   }
   function observeOsd() {
-    if (osdObserver) return;
-    osdObserver = JE.helpers.onBodyMutation("osd-rating", () => {
-      if (JE.isVideoPage()) scheduleUpdate();
-    });
+    return JE.helpers.onBodyMutation("osd-rating", () => {
+      if (!JE.isVideoPage()) return;
+      void updateOsdRating();
+      scheduleUpdate();
+    }, { priority: 1, outsideCards: true });
   }
-  JE.initializeOsdRating = function() {
-    if (!isEnabled()) {
-      console.log(`${logPrefix} Feature is disabled in settings.`);
-      return;
+  function removeRatings() {
+    document.querySelectorAll(`#${CONTAINER_ID}`).forEach((el) => el.remove());
+  }
+  JE.initializeOsdRating = liveFeature(JE, {
+    name: "osd-rating",
+    config: ["ShowRatingInPlayer"],
+    enabled: isEnabled,
+    start(undo) {
+      const observer = observeOsd();
+      undo(() => {
+        observer.unsubscribe();
+      });
+      undo(() => {
+        document.getElementById(STYLE_ID)?.remove();
+      });
+      undo(() => {
+        follow(null);
+      });
+      undo(removeRatings);
+      if (JE.isVideoPage()) void updateOsdRating();
     }
-    try {
-      observeOsd();
-      console.log(`${logPrefix} Initialized successfully.`);
-    } catch (e) {
-      console.warn(`${logPrefix} Init failed`, e);
-    }
-  };
+  });
   lifetime.onReset(() => {
     ratingCache.clear();
     pendingRatings.clear();
+    retryAt.clear();
     scheduledUpdate = null;
-    document.getElementById(CONTAINER_ID)?.remove();
+    follow(null);
+    removeRatings();
   });
 })();
 })();

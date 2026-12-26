@@ -1,13 +1,63 @@
 import { own } from './ownership';
 import { spoilerHost } from './host';
+import type { Prefs } from './host';
+import { answerFirst } from '../../core/answer-first';
+import { escapeHtml } from '../../core/ui/escape-html';
+import { pressOnce } from '../../core/ui/held-key';
 const { JE, internal } = spoilerHost();
-const owner = own(JE, 'settings-tab', true);
+// Not let go of at a page change: the panel closes then, and may be shown again as it is. It lets go when it is dropped.
+const owner = own(JE, 'settings-tab', false);
     const logPrefix = '🪼 Jellyfin Enhanced [SpoilerGuard]:';
+
+    /** Changed here and not saved yet: the boxes show it, the guard follows once the server has it. */
+    let wanted: Prefs = {};
+    JE.session?.onUserChange('spoilerguard-wanted-prefs', () => { wanted = {}; });
+    const saves = own(JE, 'settings-saves', false);
+
+    function paint(box: HTMLInputElement) {
+        const key = box.dataset.pref;
+        if (!key) return;
+        const value = { ...internal.getUserPrefs(), ...wanted }[key];
+        box.checked = key === 'SkipDisableConfirm' ? !!value : value !== false;
+    }
+
+    /** Every box answers at once and stays free; of several quick changes the last says it all. A closed panel saves too. */
+    function save(box: HTMLInputElement) {
+        const key = box.dataset.pref;
+        if (!key) return;
+        const value = key === 'SkipDisableConfirm' ? box.checked : (box.checked ? null : false);
+        const token = saves.lease(), answers = answerFirst(JE);
+        answers.press({
+            key: 'spoiler-prefs',
+            state: JSON.stringify(Object.entries({ ...internal.getUserPrefs(), ...wanted, [key]: value }).sort()),
+            show() {
+                const had = key in wanted, before = wanted[key];
+                wanted[key] = value;
+                return () => {
+                    if (had) wanted[key] = before; else delete wanted[key];
+                    // Nothing is on its way any more: what the server has counts, also for what an earlier press saved.
+                    if (answers.unconfirmed('spoiler-prefs') === undefined) wanted = {};
+                    // The panel can have been opened anew.
+                    document.querySelectorAll<HTMLInputElement>(`input[id^="sbPref"][data-pref="${key}"]`).forEach(paint);
+                };
+            },
+            async send() {
+                if (!internal.isStateLoaded()) await internal.whenLoaded();
+                token.check();
+                if (!internal.isLoadOk()) throw new Error('Initial Spoiler Guard load failed; refusing to overwrite preferences.');
+                await internal.setUserPrefs({ ...internal.getUserPrefs(), ...wanted });
+            },
+            done() { if (answers.unconfirmed('spoiler-prefs') === undefined) wanted = {}; },
+            failed(error) {
+                console.error(`${logPrefix} preference save failed:`, error);
+                return JE.t('spoiler_blur_error_toast');
+            }
+        });
+    }
 
     internal.buildSettingsHtml = function(ctx) {
         if (JE.pluginConfig?.SpoilerBlurEnabled !== true) return '';
-        const prefs = internal.getUserPrefs();
-        const escape = typeof JE.escapeHtml === 'function' ? JE.escapeHtml : (value: string) => String(value);
+        const prefs = { ...internal.getUserPrefs(), ...wanted };
         const adminOn = {
             seriesOverview: JE.pluginConfig.SpoilerStripSeriesOverview !== false,
             overview: JE.pluginConfig.SpoilerStripOverview !== false,
@@ -38,15 +88,15 @@ const owner = own(JE, 'settings-tab', true);
             <div style="margin-bottom:8px;padding:12px;background:${ctx.presetBoxBackground};border-radius:6px;border-left:3px solid rgba(255,255,255,0.15);">
                 <label style="display:flex;align-items:center;gap:12px;cursor:pointer;">
                     <input type="checkbox" id="${id}" ${checked(prefs[pref])} data-pref="${pref}" style="width:16px;height:16px;accent-color:${ctx.toggleAccentColor};cursor:pointer;">
-                    <div><div style="font-weight:500;font-size:13px;">${escape(JE.t(label))}</div><div style="font-size:11px;color:rgba(255,255,255,0.5);margin-top:1px;">${escape(JE.t(description))}</div></div>
+                    <div><div style="font-weight:500;font-size:13px;">${escapeHtml(JE.t(label))}</div><div style="font-size:11px;color:rgba(255,255,255,0.5);margin-top:1px;">${escapeHtml(JE.t(description))}</div></div>
                 </label>
             </div>` : '';
 
         return `
             <section class="je-pane" data-pane="spoiler-guard">
-                <h3 class="je-pane-title">${JE.icon(JE.IconName.BLUR_ON)} ${escape(JE.t('panel_settings_spoiler_guard'))}</h3>
+                <h3 class="je-pane-title">${JE.icon(JE.IconName.BLUR_ON)} ${escapeHtml(JE.t('panel_settings_spoiler_guard'))}</h3>
                 <div style="padding:0 16px 16px 16px;">
-                    <div style="font-weight:500;font-size:13px;color:rgba(255,255,255,0.7);margin-bottom:8px;padding-left:4px;">${escape(JE.t('panel_settings_spoiler_guard_overrides_section'))}</div>
+                    <div style="font-weight:500;font-size:13px;color:rgba(255,255,255,0.7);margin-bottom:8px;padding-left:4px;">${escapeHtml(JE.t('panel_settings_spoiler_guard_overrides_section'))}</div>
                     ${row('sbPrefHideSeriesOverview', 'HideSeriesDescriptions', 'panel_settings_spoiler_guard_override_series_overview', 'panel_settings_spoiler_guard_override_series_overview_desc', adminOn.seriesOverview)}
                     ${row('sbPrefHideOverview', 'HideEpisodeDescriptions', 'panel_settings_spoiler_guard_override_overview', 'panel_settings_spoiler_guard_override_overview_desc', adminOn.overview)}
                     ${row('sbPrefReplaceTitle', 'ReplaceEpisodeTitles', 'panel_settings_spoiler_guard_override_titles', 'panel_settings_spoiler_guard_override_titles_desc', adminOn.replaceTitle)}
@@ -63,7 +113,7 @@ const owner = own(JE, 'settings-tab', true);
                     <div style="margin-top:12px;padding:12px;background:${ctx.presetBoxBackground};border-radius:6px;border-left:3px solid ${ctx.toggleAccentColor};">
                         <label style="display:flex;align-items:center;gap:12px;cursor:pointer;">
                             <input type="checkbox" id="sbPrefSkipDisableConfirm" ${prefs.SkipDisableConfirm ? 'checked' : ''} data-pref="SkipDisableConfirm" style="width:16px;height:16px;accent-color:${ctx.toggleAccentColor};cursor:pointer;">
-                            <div><div style="font-weight:500;font-size:13px;">${escape(JE.t('panel_settings_spoiler_guard_skip_confirm'))}</div><div style="font-size:11px;color:rgba(255,255,255,0.5);margin-top:1px;">${escape(JE.t('panel_settings_spoiler_guard_skip_confirm_desc'))}</div></div>
+                            <div><div style="font-weight:500;font-size:13px;">${escapeHtml(JE.t('panel_settings_spoiler_guard_skip_confirm'))}</div><div style="font-size:11px;color:rgba(255,255,255,0.5);margin-top:1px;">${escapeHtml(JE.t('panel_settings_spoiler_guard_skip_confirm_desc'))}</div></div>
                         </label>
                     </div>
                 </div>
@@ -75,55 +125,51 @@ const owner = own(JE, 'settings-tab', true);
         if (JE.pluginConfig?.SpoilerBlurEnabled !== true) return;
         const token = owner.lease();
         const current = () => token.current() && ctx.help.isConnected;
-        ctx.onClose?.(() => { if (token.current()) owner.reset(); });
         const boxes = Array.from(ctx.help.querySelectorAll<HTMLInputElement>('input[type="checkbox"][id^="sbPref"][data-pref]'));
         if (boxes.length === 0) return;
         const setDisabled = (disabled: boolean) => boxes.forEach(box => { box.disabled = disabled; });
-
-        async function save(changed: HTMLInputElement, previousChecked: boolean) {
-            setDisabled(true);
-            try {
-                await internal.whenLoaded();
-                if (!current()) return;
-                if (!internal.isLoadOk()) throw new Error('Initial Spoiler Guard load failed; refusing to overwrite preferences.');
-                const prefs = internal.getUserPrefs();
-                const key = changed.dataset.pref;
-                if (!key) throw new Error('Missing preference key');
-                prefs[key] = key === 'SkipDisableConfirm' ? !!changed.checked : (changed.checked ? null : false);
-                await internal.setUserPrefs(prefs);
-                if (!current()) return;
-            } catch (e) {
-                if (!current()) return;
-                console.error(`${logPrefix} preference save failed:`, e);
-                changed.checked = previousChecked;
-                JE.toast?.(JE.t('spoiler_blur_error_toast'));
-            } finally {
-                if (current()) setDisabled(!internal.isLoadOk());
-            }
-        }
+        let stopWaiting: (() => void) | null = null;
+        const unwatch = () => { stopWaiting?.(); stopWaiting = null; };
+        const watch = () => {
+            if (stopWaiting) return;
+            stopWaiting = owner.listen(window, 'je:spoiler-state-changed', () => {
+                if (!current() || JE.pluginConfig?.SpoilerBlurEnabled !== true) { unwatch(); return; }
+                if (!internal.isLoadOk()) return;
+                unwatch();
+                boxes.forEach(paint);
+                setDisabled(false);
+            });
+        };
+        let syncs = 0;
+        const sync = () => {
+            const run = ++syncs;
+            unwatch();
+            void (async function() {
+                try {
+                    await internal.whenLoaded();
+                    if (!current() || run !== syncs) return;
+                    if (!internal.isLoadOk()) { setDisabled(true); watch(); return; }
+                    boxes.forEach(paint);
+                    setDisabled(false);
+                } catch (e) {
+                    if (!current() || run !== syncs) return;
+                    console.warn(`${logPrefix} preference sync failed:`, e);
+                    setDisabled(true);
+                    watch();
+                }
+            })();
+        };
+        ctx.onClose?.(() => { if (token.current()) { stopWaiting = null; owner.reset(); } });
+        ctx.onHide?.(() => { if (token.current()) { syncs++; unwatch(); } });
+        ctx.onShowAgain?.(() => { if (token.current()) sync(); });
 
         boxes.forEach(function(box) {
             owner.listen(box, 'change', function() {
-                void save(box, !box.checked);
+                pressOnce();
+                save(box);
                 ctx.resetAutoCloseTimer();
             });
         });
 
-        void (async function() {
-            try {
-                await internal.whenLoaded();
-                if (!current()) return;
-                if (!internal.isLoadOk()) { setDisabled(true); return; }
-                const prefs = internal.getUserPrefs();
-                boxes.forEach(function(box) {
-                    const key = box.dataset.pref;
-                    if (!key) return;
-                    box.checked = key === 'SkipDisableConfirm' ? !!prefs[key] : prefs[key] !== false;
-                });
-            } catch (e) {
-                if (!current()) return;
-                console.warn(`${logPrefix} preference sync failed:`, e);
-                setDisabled(true);
-            }
-        })();
+        sync();
     };

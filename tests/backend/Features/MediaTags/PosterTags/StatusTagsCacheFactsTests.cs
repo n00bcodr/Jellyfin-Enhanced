@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Controller.Entities;
@@ -75,12 +76,55 @@ public class StatusTagsCacheFactsTests
         {
             var filtered = cache.GetCacheForUser(user, out _, out _, out var revision)[e5.Id.ToString("N")];
             Assert.Null(filtered.EpisodeIndex);
-            var native = cache.FilterStatusForUser(entry, user);
+            var native = cache.FilterForUser(entry, Guid.Empty, user, includeStatus: true);
             Assert.Null(native.EpisodeIndex);
             Assert.NotNull(entry.EpisodeIndex); // native filtering cannot mutate the shared cache
             Assert.Null(entry.QualityEpisodeIds); // status visibility cannot depend on quality contributors
             Assert.NotEqual("all", revision);
         }
+    }
+
+    // Some files' names give an episode the end number 0. Jellyfin keeps it, and it ends nothing.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnEndNumberOfZeroLeavesTheFinaleWhereItIs(bool changedLater)
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.TagCacheServerMode = true;
+        var series = new Series { Id = Guid.NewGuid() };
+        var season = new Season { Id = Guid.NewGuid(), SeriesId = series.Id, IndexNumber = 1 };
+        Episode Make(int number) => new() { Id = Guid.NewGuid(), SeriesId = series.Id, SeasonId = season.Id, ParentId = season.Id, ParentIndexNumber = 1, IndexNumber = number, DateCreated = DateTime.UtcNow.AddDays(-1) };
+        var before = Make(5);
+        var finale = Make(6);
+        if (!changedLater) finale.IndexNumberEnd = 0;
+        var all = new BaseItem[] { series, season, before, finale };
+        IEnumerable<BaseItem> Select(InternalItemsQuery q)
+        {
+            IEnumerable<BaseItem> selected = all;
+            if (q.ItemIds?.Length > 0) selected = selected.Where(i => q.ItemIds.Contains(i.Id));
+            else if (q.IncludeItemTypes?.Length > 0) selected = selected.Where(i => q.IncludeItemTypes.Contains(i.GetBaseItemKind()));
+            if (q.ParentId != Guid.Empty) selected = selected.Where(i => i is Episode e && (q.ParentId == series.Id || e.SeasonId == q.ParentId));
+            return selected.Skip(q.StartIndex ?? 0).Take(q.Limit ?? int.MaxValue);
+        }
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(q).Select(i => i.Id).ToArray());
+        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(q).ToArray());
+        library.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>())).Returns((Guid id) => all.SingleOrDefault(i => i.Id == id));
+        library.Setup(l => l.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => all.SingleOrDefault(i => i.Id == id));
+        using var cache = new TagCacheService(library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
+        cache.BuildFullCache(null, CancellationToken.None);
+        if (changedLater)
+        {
+            finale.IndexNumberEnd = 0;
+            cache.EnqueueUpdate(finale.Id);
+            cache.EnqueueUpdate(season.Id);
+            typeof(TagCacheService).GetMethod("FlushPending", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(cache, null);
+        }
+
+        Assert.True(cache.TryGetEntry(before.Id, out var beforeEntry));
+        Assert.True(cache.TryGetEntry(finale.Id, out var finaleEntry));
+        Assert.Equal((false, true), (beforeEntry.EpisodeIndex!.IsLast, finaleEntry.EpisodeIndex!.IsLast));
     }
 
     [Theory]
@@ -120,10 +164,14 @@ public class StatusTagsCacheFactsTests
         episodes[^1].IndexNumber = 301;
         cache.EnqueueUpdate(episodes[^1].Id);
         cache.EnqueueUpdate(season.Id);
-        var timer = System.Diagnostics.Stopwatch.StartNew();
+        // Work, not time: looking the 300 siblings up, or listing their ids, again for each of them shows here on any machine.
+        var reads = library.Invocations.Count;
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
         typeof(TagCacheService).GetMethod("FlushPending", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(cache, null);
-        timer.Stop();
-        Assert.True(timer.Elapsed < TimeSpan.FromMilliseconds(500), $"300 sibling refresh took {timer.Elapsed.TotalMilliseconds:F0} ms");
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        reads = library.Invocations.Count - reads;
+        Assert.True(reads <= 30, $"300 sibling refresh asked the library {reads} times");
+        Assert.True(allocated < 6_500_000, $"300 sibling refresh allocated {allocated} bytes");
         foreach (var episode in episodes)
         {
             Assert.True(cache.TryGetEntry(episode.Id, out var entry));
@@ -352,8 +400,8 @@ public class StatusTagsCacheFactsTests
         Assert.Null(bobEntry.LatestEpisodeAdded);
         Assert.Null(bobEntry.LatestEpisodeId);
         Assert.True(cache.TryGetEntry(box, out var shared));
-        Assert.Null(cache.FilterStatusForUser(shared, bob).LatestEpisodeAdded); // native posters filter the same way
-        Assert.Equal(500, cache.FilterStatusForUser(shared, alice).LatestEpisodeAdded);
+        Assert.Null(cache.FilterForUser(shared, Guid.Empty, bob, includeStatus: true).LatestEpisodeAdded); // native posters filter the same way
+        Assert.Equal(500, cache.FilterForUser(shared, Guid.Empty, alice, includeStatus: true).LatestEpisodeAdded);
         Assert.Equal(500, shared.LatestEpisodeAdded); // the shared entry is untouched
     }
 
@@ -598,5 +646,313 @@ public class StatusTagsCacheFactsTests
         var facts = StatusTagsEpisodeLookup.Load(library.Object, season, EpisodesOf(season), now);
         Assert.Equal(150, facts.Facts.AddedSpan?.Count);
         Assert.Equal(Facts(FullWalk(season, episodes, now)), Facts(facts));
+    }
+
+    /// <summary>A show for the snapshot tests and a library fake that hides <see cref="Hidden"/> from <see cref="Viewer"/> only.</summary>
+    private sealed record SnapshotShow(Mock<ILibraryManager> Library, Series Series, Season[] Seasons, Episode[] Episodes, HashSet<Guid> Hidden, User Viewer, User Admin);
+
+    /// <summary>
+    /// A series whose first season has <paramref name="firstSeason"/> episodes and whose second has three,
+    /// plus one second-season episode without a number: a sibling of the others, but with no index and so
+    /// no contributor list of its own.
+    /// </summary>
+    private static SnapshotShow TwoSeasonShow(int firstSeason)
+    {
+        var series = new Series { Id = Guid.NewGuid(), Name = "Show" };
+        var seasons = new[] { 1, 2 }.Select(n => new Season { Id = Guid.NewGuid(), ParentId = series.Id, SeriesId = series.Id, IndexNumber = n, Name = $"Season {n}" }).ToArray();
+        var episodes = new List<Episode>();
+        foreach (var season in seasons)
+        {
+            for (var n = 1; n <= (season.IndexNumber == 1 ? firstSeason : 3); n++)
+            {
+                episodes.Add(new Episode
+                {
+                    Id = Guid.NewGuid(), Name = $"S{season.IndexNumber}E{n}", SeriesId = series.Id, SeasonId = season.Id, ParentId = season.Id,
+                    ParentIndexNumber = season.IndexNumber, IndexNumber = n,
+                    PremiereDate = new DateTime(2020 + season.IndexNumber!.Value, 1, 1).AddDays(n), DateCreated = new DateTime(2025, 1, 1).AddDays(n),
+                });
+            }
+        }
+        episodes.Add(new Episode { Id = Guid.NewGuid(), Name = "S2 extra", SeriesId = series.Id, SeasonId = seasons[1].Id, ParentId = seasons[1].Id, ParentIndexNumber = 2, DateCreated = new DateTime(2025, 2, 1) });
+        var viewer = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        var admin = new User("admin", "default", "default") { Id = Guid.NewGuid() };
+        var hidden = new HashSet<Guid>();
+        var all = new BaseItem[] { series }.Concat(seasons).Concat(episodes).ToArray();
+        IEnumerable<BaseItem> Select(InternalItemsQuery q)
+        {
+            IEnumerable<BaseItem> selected = all;
+            if (q.User?.Id == viewer.Id) selected = selected.Where(i => !hidden.Contains(i.Id));
+            if (q.ItemIds?.Length > 0) selected = selected.Where(i => q.ItemIds.Contains(i.Id));
+            else if (q.IncludeItemTypes?.Length > 0) selected = selected.Where(i => q.IncludeItemTypes.Contains(i.GetBaseItemKind()));
+            if (q.ParentId != Guid.Empty) selected = selected.OfType<Episode>().Where(e => q.ParentId == series.Id || e.SeasonId == q.ParentId);
+            return selected.Skip(q.StartIndex ?? 0).Take(q.Limit ?? int.MaxValue);
+        }
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(q).Select(i => i.Id).ToArray());
+        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(q).ToArray());
+        library.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>())).Returns((Guid id) => all.SingleOrDefault(i => i.Id == id));
+        library.Setup(l => l.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => all.SingleOrDefault(i => i.Id == id));
+        return new SnapshotShow(library, series, seasons, episodes.ToArray(), hidden, viewer, admin);
+    }
+
+    private static TagCacheService NewCache(ApiPluginFixture f, SnapshotShow show) =>
+        new(show.Library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
+
+    private static string SnapshotPath(ApiPluginFixture f) => Path.Combine(f.Core.ConfigRoot, "tag-cache.json");
+
+    /// <summary>
+    /// Every entry's contributor list comes back from the snapshot exactly as it was saved (content, order, a
+    /// missing list), one shared instance per season as in memory, and every user's projection of the reloaded
+    /// cache (the tag-cache payload, its filter revision and the native posters' Status filter) is the one they
+    /// got before the save. With <paramref name="inlineSnapshot"/> the reload reads the layout older builds
+    /// wrote (each list inside its entries, at the entry schema), as an upgrade does.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ContributorListsAndWhatEachUserSeesSurviveTheSnapshot(bool inlineSnapshot)
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.TagCacheServerMode = true;
+        var show = TwoSeasonShow(40);
+        var firstSeason = show.Episodes.Where(e => e.SeasonId == show.Seasons[0].Id).ToArray();
+        show.Hidden.Add(firstSeason[17].Id);
+        using var cache = NewCache(f, show);
+        cache.BuildFullCache(null, CancellationToken.None);
+        var keys = new BaseItem[] { show.Series }.Concat(show.Seasons).Concat(show.Episodes).Select(i => i.Id.ToString("N")).ToArray();
+        var saved = keys.ToDictionary(key => key, key => cache.TryGetEntry(Guid.Parse(key), out var entry) ? entry.StatusEpisodeIds : throw new KeyNotFoundException(key));
+        // What the build produced: per-season lists, and none for an episode without a number.
+        Assert.Null(saved[show.Episodes[^1].Id.ToString("N")]);
+        Assert.Equal(firstSeason.Select(e => e.Id.ToString("N")).Order(StringComparer.Ordinal), saved[firstSeason[0].Id.ToString("N")]);
+        Assert.Null(cache.GetCacheForUser(show.Viewer, out _, out _)[firstSeason[0].Id.ToString("N")].EpisodeIndex); // a sibling is hidden from the viewer
+        Assert.NotNull(cache.GetCacheForUser(show.Admin, out _, out _)[firstSeason[0].Id.ToString("N")].EpisodeIndex);
+
+        if (inlineSnapshot)
+        {
+            // The layout every earlier build wrote and reads: the lists inside the entries.
+            var node = JsonNode.Parse(File.ReadAllText(SnapshotPath(f)))!.AsObject();
+            node["SchemaVersion"] = TagCacheService.CurrentCacheSchemaVersion;
+            if (node["StatusLists"] is JsonArray lists && node["StatusListRefs"] is JsonObject refs)
+            {
+                foreach (var (key, index) in refs)
+                {
+                    if (index!.GetValue<int>() >= 0) node["Items"]![key]!["StatusEpisodeIds"] = lists[index.GetValue<int>()]!.DeepClone();
+                }
+                node.Remove("StatusLists");
+                node.Remove("StatusListRefs");
+            }
+            File.WriteAllText(SnapshotPath(f), node.ToJsonString());
+        }
+
+        using var reloaded = NewCache(f, show);
+        reloaded.LoadFromDisk();
+        Assert.Equal(cache.Count, reloaded.Count);
+        foreach (var key in keys)
+        {
+            Assert.True(reloaded.TryGetEntry(Guid.Parse(key), out var entry));
+            Assert.Equal(saved[key], entry.StatusEpisodeIds);
+            Assert.True(cache.TryGetEntry(Guid.Parse(key), out var original));
+            Assert.Equal(TagCacheService.ProjectsAccess(original), TagCacheService.ProjectsAccess(entry));
+        }
+        Assert.True(reloaded.TryGetEntry(firstSeason[0].Id, out var first));
+        Assert.True(reloaded.TryGetEntry(show.Seasons[0].Id, out var seasonEntry));
+        foreach (var episode in firstSeason)
+        {
+            Assert.True(reloaded.TryGetEntry(episode.Id, out var sibling));
+            Assert.Same(first.StatusEpisodeIds, sibling.StatusEpisodeIds);
+        }
+        // The season's own list has the same episodes: one instance for both.
+        Assert.Same(first.StatusEpisodeIds, seasonEntry.StatusEpisodeIds);
+
+        // The original cache is still in memory: each user's payload from it against the reloaded one.
+        foreach (var user in new[] { show.Viewer, show.Admin })
+        {
+            var expected = cache.GetCacheForUser(user, out _, out _, out var expectedRevision);
+            var actual = reloaded.GetCacheForUser(user, out _, out _, out var revision);
+            Assert.Equal(expectedRevision, revision);
+            Assert.Equal(expected.Keys.Order(StringComparer.Ordinal), actual.Keys.Order(StringComparer.Ordinal));
+            foreach (var (key, entry) in expected) Assert.Equal(JsonSerializer.Serialize(entry), JsonSerializer.Serialize(actual[key]));
+        }
+        Assert.Null(reloaded.FilterForUser(first, Guid.Empty, show.Viewer, includeStatus: true).EpisodeIndex); // native posters filter the same way
+        Assert.NotNull(reloaded.FilterForUser(first, Guid.Empty, show.Admin, includeStatus: true).EpisodeIndex);
+    }
+
+    /// <summary>
+    /// An episode without a number has no place in its season, so no contributors either. Its own rebuild said so
+    /// and its season's rebuild gave it the season's list, so every library scan changed it twice and saved the cache.
+    /// </summary>
+    [Fact]
+    public void RebuildingAnUnnumberedEpisodeWithItsSeasonChangesNothing()
+    {
+        // The batch order follows a hash, so repeat with fresh ids.
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            using var f = new ApiPluginFixture();
+            f.Plugin.Configuration.TagCacheServerMode = true;
+            var show = TwoSeasonShow(2);
+            var unnumbered = show.Episodes[^1];
+            using var cache = NewCache(f, show);
+            cache.BuildFullCache(null, CancellationToken.None);
+            Assert.True(cache.TryGetEntry(unnumbered.Id, out var built));
+            Assert.Null(built.StatusEpisodeIds);
+            var modified = cache.LastModified;
+            for (var scan = 0; scan < 2; scan++)
+            {
+                cache.EnqueueUpdate(unnumbered.Id);
+                cache.EnqueueUpdate(show.Seasons[1].Id);
+                typeof(TagCacheService).GetMethod("FlushPending", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(cache, null);
+                Assert.True(cache.TryGetEntry(unnumbered.Id, out var entry));
+                Assert.Same(built, entry);
+            }
+
+            Assert.Equal(modified, cache.LastModified);
+        }
+    }
+
+    /// <summary>
+    /// An empty contributor list and a missing one mean different things to the per-user projection
+    /// (<see cref="TagCacheService.ProjectsAccess"/>), and order is kept as stored: a snapshot written from a
+    /// loaded cache gives each entry back exactly what it held, and equal lists share one instance.
+    /// </summary>
+    [Fact]
+    public void EmptyMissingAndUnsortedListsKeepTheirMeaningThroughASave()
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.TagCacheServerMode = true;
+        var show = TwoSeasonShow(1);
+        var (empty, none, season, episode, series) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var (x, y) = (Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(f.Core.ConfigRoot);
+        File.WriteAllText(SnapshotPath(f), JsonSerializer.Serialize(new
+        {
+            SchemaVersion = TagCacheService.CurrentCacheSchemaVersion, Version = 7, LastModified = 200, LastReconciledUtcTicks = new DateTime(2026, 1, 1).Ticks,
+            Items = new Dictionary<string, TagCacheEntry>
+            {
+                [empty.ToString("N")] = new() { Type = "Episode", EpisodeIndex = new() { Season = 1, Episode = 1 }, StatusEpisodeIds = [], LastUpdated = 100 },
+                [none.ToString("N")] = new() { Type = "Episode", LastUpdated = 100 },
+                [season.ToString("N")] = new() { Type = "Season", LatestEpisodeAired = 5, StatusEpisodeIds = [x, y], LastUpdated = 100 },
+                [episode.ToString("N")] = new() { Type = "Episode", EpisodeIndex = new() { Season = 1, Episode = 2 }, StatusEpisodeIds = [x, y], LastUpdated = 100 },
+                [series.ToString("N")] = new() { Type = "Series", LatestEpisodeAired = 5, StatusEpisodeIds = [y, x], LastUpdated = 100 },
+            },
+        }));
+        using (var loaded = NewCache(f, show))
+        {
+            loaded.LoadFromDisk();
+            Assert.Equal(5, loaded.Count);
+            loaded.SaveToDisk();
+        }
+
+        using var cache = NewCache(f, show);
+        cache.LoadFromDisk();
+        Assert.Equal(5, cache.Count);
+        Assert.True(cache.TryGetEntry(empty, out var emptyEntry));
+        Assert.NotNull(emptyEntry.StatusEpisodeIds);
+        Assert.Empty(emptyEntry.StatusEpisodeIds);
+        Assert.True(TagCacheService.ProjectsAccess(emptyEntry));
+        Assert.True(cache.TryGetEntry(none, out var noneEntry));
+        Assert.Null(noneEntry.StatusEpisodeIds);
+        Assert.False(TagCacheService.ProjectsAccess(noneEntry));
+        Assert.True(cache.TryGetEntry(season, out var seasonEntry));
+        Assert.True(cache.TryGetEntry(episode, out var episodeEntry));
+        Assert.True(cache.TryGetEntry(series, out var seriesEntry));
+        Assert.Equal(new[] { x, y }, seasonEntry.StatusEpisodeIds);
+        Assert.Same(seasonEntry.StatusEpisodeIds, episodeEntry.StatusEpisodeIds);
+        Assert.Equal(new[] { y, x }, seriesEntry.StatusEpisodeIds);
+    }
+
+    /// <summary>
+    /// The snapshot holds each distinct contributor list once, not once per episode of its season, under a
+    /// SchemaVersion that a build from before this layout (which compares it with its entry schema) discards
+    /// rather than loading entries without their lists.
+    /// </summary>
+    [Fact]
+    public void TheSnapshotWritesEachContributorListOnce()
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.TagCacheServerMode = true;
+        var show = TwoSeasonShow(40);
+        using var cache = NewCache(f, show);
+        cache.BuildFullCache(null, CancellationToken.None);
+        var text = File.ReadAllText(SnapshotPath(f));
+        using var snapshot = JsonDocument.Parse(text);
+        var root = snapshot.RootElement;
+        Assert.Equal(TagCacheService.SnapshotSchemaVersion, root.GetProperty("SchemaVersion").GetInt32());
+        Assert.NotEqual(TagCacheService.CurrentCacheSchemaVersion, root.GetProperty("SchemaVersion").GetInt32());
+        foreach (var item in root.GetProperty("Items").EnumerateObject()) Assert.False(item.Value.TryGetProperty("StatusEpisodeIds", out _), item.Name);
+
+        var inMemory = new Dictionary<string, string[]>();
+        foreach (var item in new BaseItem[] { show.Series }.Concat(show.Seasons).Concat(show.Episodes))
+        {
+            Assert.True(cache.TryGetEntry(item.Id, out var entry));
+            if (entry.StatusEpisodeIds != null) inMemory[item.Id.ToString("N")] = entry.StatusEpisodeIds;
+        }
+        var lists = root.GetProperty("StatusLists").EnumerateArray().Select(list => list.EnumerateArray().Select(id => id.GetString()!).ToArray()).ToArray();
+        var refs = root.GetProperty("StatusListRefs").EnumerateObject().ToDictionary(r => r.Name, r => r.Value.GetInt32());
+        Assert.Equal(inMemory.Values.Select(list => string.Join(",", list)).Distinct().Count(), lists.Length);
+        Assert.Equal(lists.Length, lists.Select(list => string.Join(",", list)).Distinct().Count());
+        // Every entry has a ref, so a ref missing from the file can't pass for an entry without a list.
+        Assert.Equal(root.GetProperty("Items").EnumerateObject().Select(item => item.Name).Order(StringComparer.Ordinal), refs.Keys.Order(StringComparer.Ordinal));
+        foreach (var (key, index) in refs)
+        {
+            if (inMemory.TryGetValue(key, out var list)) Assert.Equal(list, lists[index]);
+            else Assert.Equal(-1, index);
+        }
+        Assert.Equal(-1, refs[show.Episodes[^1].Id.ToString("N")]); // the episode without a number
+
+        // A first-season episode's id: its key, its ref, the season's list, the series' list and the two
+        // containers' quality contributors. Inline, each of its 40 siblings repeated it.
+        var id = show.Episodes[0].Id.ToString("N");
+        Assert.InRange(System.Text.RegularExpressions.Regex.Count(text, id), 1, 8);
+    }
+
+    /// <summary>
+    /// A snapshot of this layout whose entries can't all be given their lists is discarded (the startup task
+    /// then builds a new cache) instead of loading entries that would skip the per-user Status filter, and one
+    /// written under an entry schema too old to be shown is discarded like any older snapshot. Either way a viewer who can't
+    /// see one episode of a season gets no Status facts for its siblings.
+    /// </summary>
+    [Theory]
+    [InlineData("intact")]
+    [InlineData("no-lists")]
+    [InlineData("no-refs")]
+    [InlineData("null-list")]
+    [InlineData("index-past-end")]
+    [InlineData("index-below-none")]
+    [InlineData("ref-without-entry")]
+    [InlineData("missing-ref")]
+    [InlineData("missing-ref-of-entry-without-list")]
+    [InlineData("older-entry-schema")]
+    public void ASnapshotThatCannotRestoreItsListsIsDiscarded(string damage)
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.TagCacheServerMode = true;
+        var show = TwoSeasonShow(3);
+        var (visible, hidden) = (show.Episodes[0], show.Episodes[1]); // first season
+        show.Hidden.Add(hidden.Id);
+        using (var cache = NewCache(f, show)) cache.BuildFullCache(null, CancellationToken.None);
+        var node = JsonNode.Parse(File.ReadAllText(SnapshotPath(f)))!.AsObject();
+        var refs = node["StatusListRefs"]!.AsObject();
+        var target = visible.Id.ToString("N");
+        Assert.True(refs[target]!.GetValue<int>() >= 0);
+        switch (damage)
+        {
+            case "no-lists": node.Remove("StatusLists"); break;
+            case "no-refs": node.Remove("StatusListRefs"); break;
+            case "null-list": node["StatusLists"]![refs[target]!.GetValue<int>()] = null; break;
+            case "index-past-end": refs[target] = node["StatusLists"]!.AsArray().Count; break;
+            case "index-below-none": refs[target] = -2; break;
+            case "ref-without-entry": refs[Guid.NewGuid().ToString("N")] = 0; break;
+            case "missing-ref": refs.Remove(target); break;
+            case "missing-ref-of-entry-without-list": refs.Remove(show.Episodes[^1].Id.ToString("N")); break;
+            case "older-entry-schema": node["SchemaVersion"] = TagCacheService.SnapshotSchemaVersion - TagCacheService.CurrentCacheSchemaVersion + TagCacheService.OldestServableSchemaVersion - 1; break;
+        }
+        File.WriteAllText(SnapshotPath(f), node.ToJsonString());
+
+        using var reloaded = NewCache(f, show);
+        reloaded.LoadFromDisk();
+        Assert.Equal(damage == "intact" ? show.Episodes.Length + 3 : 0, reloaded.Count);
+        var seen = reloaded.GetCacheForUser(show.Viewer, out _, out _);
+        Assert.False(seen.TryGetValue(target, out var entry) && entry.EpisodeIndex != null, damage);
+        if (damage == "intact") Assert.NotNull(reloaded.GetCacheForUser(show.Admin, out _, out _)[target].EpisodeIndex);
     }
 }

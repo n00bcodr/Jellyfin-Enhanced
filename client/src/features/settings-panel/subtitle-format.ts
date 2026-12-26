@@ -1,10 +1,10 @@
 /** Bitmap/graphical subtitle codecs that never pass through the styled text node. */
-export const NON_TEXT_CODECS: ReadonlySet<string> = new Set(['ass', 'ssa', 'pgssub', 'pgs', 'dvdsub', 'dvbsub', 'vobsub']);
+const NON_TEXT_CODECS: ReadonlySet<string> = new Set(['ass', 'ssa', 'pgssub', 'pgs', 'dvdsub', 'dvbsub', 'vobsub']);
 
 const field = (value: unknown, key: string): unknown => value !== null && typeof value === 'object' ? Reflect.get(value, key) : undefined;
 
 /**
- * Whether the user's live playback session shows a bitmap subtitle track
+ * Whether what this device plays shows a bitmap subtitle track
  * (Jellyfin /Sessions response, untrusted). Anything malformed counts as no.
  */
 export function activeSubtitleIsBitmap(sessions: unknown): boolean {

@@ -4,6 +4,7 @@ using Jellyfin.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 {
@@ -21,6 +22,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             // and even that is revalidated (so re-gated) on every use.
             Response.Headers["Cache-Control"] = "no-store";
 
+            // For every caller and before anything else: Kestrel hands the path over decoded, so
+            // "%2e%2e" or "%3F" would otherwise leave /3/ or carry a query of its own.
+            if (!Shared.Tmdb.TmdbApiPath.IsPlain(apiPath))
+            {
+                return BadRequest("Invalid TMDB path.");
+            }
+
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || string.IsNullOrEmpty(config.TMDB_API_KEY))
             {
@@ -28,41 +36,39 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
 
             var tmdbCallerId = UserHelper.GetCurrentUserId(User)?.ToString();
-            var queryString = HttpContext.Request.QueryString;
-            if (_parentalFilter.TryGetRestrictedPolicy(tmdbCallerId, out _))
+            // Rebuilt from the DECODED names and values, so a percent-encoded name is checked as what it means.
+            // The key is the server's own: a caller's is dropped.
+            var parameters = HttpContext.Request.Query
+                .Where(kv => !string.Equals(kv.Key, "api_key", StringComparison.OrdinalIgnoreCase))
+                .SelectMany(kv => kv.Value, (kv, value) => $"{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(value ?? string.Empty)}")
+                .ToList();
+            var queryString = parameters.Count > 0 ? "?" + string.Join("&", parameters) : string.Empty;
+            if (_parentalFilter.TryGetRestrictedPolicy(tmdbCallerId, out _, _requestUsers.Get))
             {
-                // Kestrel decodes %3F in the path, so a query (even a double-encoded
-                // append_to_response) can arrive inside apiPath. Restricted users get
-                // plain path characters only.
-                if (apiPath.IndexOfAny(new[] { '?', '%', '&', '#', ';', '=', '\\' }) >= 0)
-                {
-                    return ParentalBlockedResult();
-                }
-
-                // The route captures only the path; the query matters too. Work on the
-                // DECODED keys so percent-encoding (append%5Fto%5Fresponse) can't slip
-                // a title list past the classifier, and forward only a small set of
-                // harmless parameters, rebuilt from the decoded values.
+                // The route captures only the path; the query matters too: append_to_response
+                // would add whole title lists. Only a small set of harmless parameters passes.
                 var allowedKeys = new[] { "language", "page", "region", "include_adult", "query" };
-                var decodedQuery = string.Join("&", HttpContext.Request.Query
-                    .Where(kv => allowedKeys.Contains(kv.Key, StringComparer.OrdinalIgnoreCase))
-                    .Select(kv => $"{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(kv.Value.ToString())}"));
                 if (HttpContext.Request.Query.Keys.Any(k => !allowedKeys.Contains(k, StringComparer.OrdinalIgnoreCase)))
                 {
                     return ParentalBlockedResult();
                 }
-                switch (Shared.Parental.SeerrParentalFilter.ClassifyTmdbPassthrough(apiPath + (decodedQuery.Length > 0 ? "?" + decodedQuery : string.Empty), out var gatedType, out var gatedId))
+                switch (Shared.Parental.SeerrParentalFilter.ClassifyTmdbPassthrough(apiPath, out var gatedType, out var gatedId))
                 {
                     case Shared.Parental.SeerrParentalFilter.TmdbAccess.Deny:
                         return ParentalBlockedResult();
                     case Shared.Parental.SeerrParentalFilter.TmdbAccess.GateTitle:
-                        if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, tmdbCallerId))
+                        if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, tmdbCallerId, default, _requestUsers.Get))
+                        {
+                            return ParentalBlockedResult();
+                        }
+                        break;
+                    case Shared.Parental.SeerrParentalFilter.TmdbAccess.GateAbout:
+                        if (await _parentalFilter.IsAboutBlockedAsync(gatedType, gatedId.ToString(System.Globalization.CultureInfo.InvariantCulture), tmdbCallerId, _libraryItemLookup, _requestUsers.Get, HttpContext.RequestAborted))
                         {
                             return ParentalBlockedResult();
                         }
                         break;
                 }
-                queryString = decodedQuery.Length > 0 ? new QueryString("?" + decodedQuery) : QueryString.Empty;
             }
 
             try
@@ -73,13 +79,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 // bundle: a cold title lookup (or one of its release dates /
                 // watch providers / reviews) fetches the whole set in one
                 // TMDB call, which the details page's sibling requests join.
-                var response = await _tmdbResponseCache.GetAsync(apiPath, queryString.ToString(), config.TMDB_API_KEY, HttpContext.RequestAborted, bundle: true);
+                var response = await _tmdbResponseCache.GetAsync(apiPath, queryString, config.TMDB_API_KEY, HttpContext.RequestAborted, bundle: true);
 
                 if (response.IsSuccess)
                 {
                     // Before the 304 below: the ETag describes the unredacted body, so a
                     // browser's copy from before the title was guarded must not be reused.
-                    if (_spoilerSeerrRedactor.TryRedactTmdb(response.Content, apiPath, tmdbCallerId, HttpContext, out var redactedBody))
+                    if (_spoilerSeerrRedactor.TryRedactTmdb(response.Content, apiPath, tmdbCallerId, HttpContext, out var redactedBody, _requestUsers))
                     {
                         Response.Headers["Cache-Control"] = "no-store";
                         return Content(redactedBody, "application/json");
@@ -108,9 +114,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 // expected under normal use, not a failure worth logging.
                 return StatusCode(499);
             }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+            {
+                // Refused, unknown host, a broken answer, or HttpClient's timeout: TMDB's failure, not this server's.
+                var reason = ex is OperationCanceledException ? "timed out" : ex.Message;
+                if (OutageLog.IsNews("TMDB", reason)) _logger.Warning($"No answer from TMDB for '{apiPath}': {reason}");
+                return StatusCode(502, "Failed to connect to TMDB.");
+            }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to proxy TMDB request for '{apiPath}{queryString}'. Error: {ex}");
+                _logger.Error($"Failed to proxy TMDB request for '{apiPath}'. Error: {ex}");
                 return StatusCode(500, "Failed to connect to TMDB.");
             }
         }
@@ -154,8 +167,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 
             var apiKey = config.TMDB_API_KEY;
             var callerId = UserHelper.GetCurrentUserId(User)?.ToString();
-            var restricted = _parentalFilter.TryGetRestrictedPolicy(callerId, out _);
+            var restricted = _parentalFilter.TryGetRestrictedPolicy(callerId, out _, _requestUsers.Get);
             var aborted = HttpContext.RequestAborted;
+            if (useSeerr)
+            {
+                LoadGuardsBeforeParallelReads(callerId);
+            }
+
             var results = new ConcurrentDictionary<string, List<Shared.Tmdb.WatchProvidersBatch.Provider>?>(StringComparer.Ordinal);
             using var slots = new SemaphoreSlim(6);
             var failures = 0;
@@ -175,7 +193,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                             case Shared.Parental.SeerrParentalFilter.TmdbAccess.Deny:
                                 return;
                             case Shared.Parental.SeerrParentalFilter.TmdbAccess.GateTitle:
-                                if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, callerId, aborted).ConfigureAwait(false))
+                                if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, callerId, aborted, _requestUsers.Get).ConfigureAwait(false))
+                                {
+                                    return;
+                                }
+                                break;
+                            case Shared.Parental.SeerrParentalFilter.TmdbAccess.GateAbout:
+                                // The library is asked only about a title the limit closes: a page of cards has a hundred of them.
+                                if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, callerId, aborted, _requestUsers.Get).ConfigureAwait(false)
+                                    && await _parentalFilter.IsAboutBlockedAsync(gatedType, gatedId.ToString(System.Globalization.CultureInfo.InvariantCulture), callerId, _libraryItemLookup, _requestUsers.Get, aborted).ConfigureAwait(false))
                                 {
                                     return;
                                 }
@@ -198,7 +224,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     var response = await _tmdbResponseCache.GetAsync(item.ApiPath, string.Empty, apiKey, aborted).ConfigureAwait(false);
                     if (response.IsSuccess)
                     {
-                        results[item.Key] = Shared.Tmdb.WatchProvidersBatch.ExtractFlatrate(response.Content, regionCode);
+                        results[item.Key] = Shared.Tmdb.WatchProvidersBatch.FlatrateOf(response, regionCode);
                     }
                 }
                 catch (OperationCanceledException) when (aborted.IsCancellationRequested)
@@ -248,11 +274,5 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             return Content(body, "application/json");
         }
-    }
-    public class TmdbPersonData
-    {
-        public DateTime? BirthDate { get; set; }
-        public DateTime? DeathDate { get; set; }
-        public string? BirthPlace { get; set; }
     }
 }

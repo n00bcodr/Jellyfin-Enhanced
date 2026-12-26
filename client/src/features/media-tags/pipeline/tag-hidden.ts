@@ -9,7 +9,7 @@ import { either, type JsonRecord } from './dto';
 // before each group's limit; languages and logos are dropped by their
 // renderers, before their own grouping and limit. Mirrors TagHiddenRules /
 // TagHiddenSet (server), which native posters use.
-export const HIDDEN_GROUPS: readonly string[] = ['quality', 'ageRating', 'rating', 'genre', 'status', 'language', 'awards', 'logos', 'custom'];
+const HIDDEN_GROUPS: readonly string[] = ['quality', 'ageRating', 'rating', 'genre', 'status', 'language', 'awards', 'logos', 'custom'];
 // Renderer names that differ from their group id.
 const GROUP_ALIASES: Readonly<Record<string, string>> = { agerating: 'ageRating' };
 const groupId = (group: string): string => (Object.prototype.hasOwnProperty.call(GROUP_ALIASES, group) ? GROUP_ALIASES[group] : undefined) ?? group;

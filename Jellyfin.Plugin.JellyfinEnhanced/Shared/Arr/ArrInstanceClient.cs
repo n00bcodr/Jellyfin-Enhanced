@@ -6,6 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
@@ -29,17 +31,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
         // Once-per-value dedup so corrupted instance config logs at Error on first hit and stops
         // spamming on subsequent reads. Keyed by the raw stored JSON so a corrupt→fix→corrupt
         // cycle gets a fresh log entry.
-        private static readonly HashSet<string> _loggedCorruptArrConfig = new();
-        private static readonly object _loggedCorruptArrConfigLock = new();
+        private static readonly BoundedMap<string, bool> _loggedCorruptArrConfig = new(64, comparer: StringComparer.Ordinal);
 
         public void WarnIfArrInstancesCorrupt(PluginConfiguration config)
         {
             if (config.IsSonarrInstancesCorrupt())
             {
                 var key = "sonarr:" + (config.SonarrInstances ?? "");
-                bool firstSeen;
-                lock (_loggedCorruptArrConfigLock) firstSeen = _loggedCorruptArrConfig.Add(key);
-                if (firstSeen)
+                if (_loggedCorruptArrConfig.TryAdd(key, true))
                     _logger.Error("SonarrInstances config is corrupt JSON — instance list is effectively empty. "
                         + "Endpoints will return no Sonarr data until the admin opens the config page and resets it. "
                         + DescribeCorruptValue(config.SonarrInstances));
@@ -47,12 +46,34 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             if (config.IsRadarrInstancesCorrupt())
             {
                 var key = "radarr:" + (config.RadarrInstances ?? "");
-                bool firstSeen;
-                lock (_loggedCorruptArrConfigLock) firstSeen = _loggedCorruptArrConfig.Add(key);
-                if (firstSeen)
+                if (_loggedCorruptArrConfig.TryAdd(key, true))
                     _logger.Error("RadarrInstances config is corrupt JSON — instance list is effectively empty. "
                         + "Endpoints will return no Radarr data until the admin opens the config page and resets it. "
                         + DescribeCorruptValue(config.RadarrInstances));
+            }
+        }
+
+        /// <summary>
+        /// Why a whole service has nothing to read: its stored instance list is damaged (also logged, once), or every
+        /// instance in it is switched off. These start the <c>errors</c> of a route that reads all instances, so a
+        /// configuration problem never looks like an empty answer.
+        /// </summary>
+        /// <param name="config">The plugin configuration.</param>
+        /// <returns>The entries, in the shape of a failed instance's; empty when both services can be read.</returns>
+        public List<object> ReportUnusableServices(PluginConfiguration config)
+        {
+            WarnIfArrInstancesCorrupt(config);
+            var errors = new List<object>();
+            Report("Sonarr", config.IsSonarrInstancesCorrupt(), config.GetEnabledSonarrInstances().Count, config.GetSonarrInstances().Count);
+            Report("Radarr", config.IsRadarrInstancesCorrupt(), config.GetEnabledRadarrInstances().Count, config.GetRadarrInstances().Count);
+            return errors;
+
+            void Report(string service, bool corrupt, int enabled, int stored)
+            {
+                if (corrupt)
+                    errors.Add(new { instanceName = service, source = service, reason = "config corrupt — see server logs" });
+                else if (enabled == 0 && stored > 0)
+                    errors.Add(new { instanceName = service, source = service, reason = $"all {service} instances are disabled" });
             }
         }
 
@@ -72,6 +93,42 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             }
         }
 
+        /// <summary>Whether an error of <see cref="FetchAndMapAsync"/> describes the instance rather than what was asked of it.</summary>
+        /// <param name="error">The error.</param>
+        internal static bool IsInstanceWide(string error)
+            => error is "timeout" or "network error"
+                || error == ArrUrlGuard.Rejected
+                || error == ConfiguredAddressHttp.RedirectedElsewhere
+                || error.StartsWith("authentication failed", StringComparison.Ordinal);
+
+        /// <summary>
+        /// Writes a failed read, unless the log has it: an open page asks every few seconds, so an outage is said when it
+        /// starts, once an hour while it lasts, and when it is over (<see cref="Answered"/>).
+        /// </summary>
+        /// <param name="instance">The instance that was asked.</param>
+        /// <param name="contextLabel">What was asked for.</param>
+        /// <param name="error">Why it failed, as the caller is told.</param>
+        /// <param name="line">The line for the log.</param>
+        internal void LogFailure(ArrInstance instance, string contextLabel, string error, string line)
+        {
+            // A proxy says with these that there is no answer from the instance behind it.
+            var service = IsInstanceWide(error) || error is "HTTP 502" or "HTTP 503" or "HTTP 504" ? Outage(instance) : Outage(instance, contextLabel);
+            if (OutageLog.IsNews(service, error, OutageLog.Reminder)) _logger.Error(line);
+        }
+
+        private void Answered(ArrInstance instance, string contextLabel)
+        {
+            if (OutageLog.IsOver(Outage(instance))) _logger.Info($"{instance.Name} answers again");
+            if (OutageLog.IsOver(Outage(instance, contextLabel))) _logger.Info($"{WithoutId(contextLabel)} from {instance.Name} can be read again");
+        }
+
+        private static string Outage(ArrInstance instance) => "Arr " + instance.Url;
+
+        private static string Outage(ArrInstance instance, string contextLabel) => $"Arr {instance.Url} {WithoutId(contextLabel)}";
+
+        // "Sonarr series (TVDB 123)": every title would be an outage of its own.
+        private static string WithoutId(string contextLabel) => contextLabel.Split(" (")[0];
+
         public async Task<(T Result, string? Error)> FetchAndMapAsync<T>(
             ArrInstance instance,
             string endpointPath,
@@ -83,26 +140,32 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             string authHeaderName = "X-Api-Key",
             bool quietNotFound = false)
         {
-            if (!await ArrUrlGuard.IsAllowedUrlAsync(instance.Url, _logger, ct).ConfigureAwait(false))
-                return (emptyResult, "URL rejected by SSRF guard");
+            (T Result, string? Error) Failed(string error, string line)
+            {
+                LogFailure(instance, contextLabel, error, line);
+                return (emptyResult, error);
+            }
+
+            if (!await ArrUrlGuard.IsAllowedUrlAsync(instance.Url, ct).ConfigureAwait(false))
+                return Failed(ArrUrlGuard.Rejected, $"IsAllowedUrl rejected outbound URL of {instance.Name}: {instance.Url}");
 
             try
             {
                 var url = instance.Url.TrimEnd('/');
                 // Arr (Sonarr/Radarr) instances are commonly fronted by reverse proxies that
-                // 301/302 between http↔https or trailing-slash variants. Use the default
-                // factory client so redirects are followed — the Seerr-specific named client
-                // (SeerrHttpHelper.NamedClient, AllowAutoRedirect=false) is only appropriate
-                // for Seerr where a 302 to a login URL is a security signal, not a normal
-                // canonicalization.
-                // DefaultRequestHeaders mutations remain thread-unsafe for pooled instances,
-                // so the API key continues to be set per-request via HttpRequestMessage below.
-                var client = _httpClientFactory.CreateClient();
-                client.Timeout = timeout;
-
-                var request = new HttpRequestMessage(HttpMethod.Get, $"{url}{endpointPath}");
-                request.Headers.TryAddWithoutValidation(authHeaderName, instance.ApiKey);
-                var response = await client.SendAsync(request, ct);
+                // 301/302 from http to https or to a base path: those redirects are followed,
+                // but one to another host (a login page) never gets the API key.
+                using var response = await ConfiguredAddressHttp.SendAsync(
+                    _httpClientFactory,
+                    $"{url}{endpointPath}",
+                    target =>
+                    {
+                        var request = new HttpRequestMessage(HttpMethod.Get, target);
+                        request.Headers.TryAddWithoutValidation(authHeaderName, instance.ApiKey);
+                        return request;
+                    },
+                    timeout,
+                    ct).ConfigureAwait(false);
 
                 if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized
                     || response.StatusCode == System.Net.HttpStatusCode.Forbidden)
@@ -110,50 +173,65 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
                     // Before the FetchAndMapAsync consolidation this path only surfaced via the
                     // response envelope, so a bad API key would leave no server-side trail. Log
                     // at Error to keep diagnosability on par with the exception branches below.
-                    _logger.Error($"Authentication failed for {contextLabel} from {instance.Name}: HTTP {(int)response.StatusCode}");
-                    return (emptyResult, $"authentication failed ({(int)response.StatusCode})");
+                    return Failed($"authentication failed ({(int)response.StatusCode})", $"Authentication failed for {contextLabel} from {instance.Name}: HTTP {(int)response.StatusCode}");
                 }
 
                 if (!response.IsSuccessStatusCode)
                 {
                     // quietNotFound: the caller probes for a newer route and falls back on 404.
-                    if (!quietNotFound || response.StatusCode != System.Net.HttpStatusCode.NotFound)
-                        _logger.Error($"Upstream error fetching {contextLabel} from {instance.Name}: HTTP {(int)response.StatusCode}");
-                    return (emptyResult, $"HTTP {(int)response.StatusCode}");
+                    var error = $"HTTP {(int)response.StatusCode}";
+                    if (quietNotFound && response.StatusCode == System.Net.HttpStatusCode.NotFound) return (emptyResult, error);
+                    return Failed(error, $"Upstream error fetching {contextLabel} from {instance.Name}: {error}");
                 }
 
                 var json = await response.Content.ReadAsStringAsync(ct);
                 var data = Newtonsoft.Json.JsonConvert.DeserializeObject<dynamic>(json);
-                return (mapper(data), null);
+                var result = mapper(data);
+                Answered(instance, contextLabel);
+                return (result, null);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (RedirectedElsewhereException ex)
+            {
+                return Failed(ConfiguredAddressHttp.RedirectedElsewhere, $"Could not fetch {contextLabel} from {instance.Name}: {ex.Message}");
+            }
             catch (HttpRequestException ex)
             {
-                _logger.Error($"Network error fetching {contextLabel} from {instance.Name}: {ex.Message}");
-                return (emptyResult, "network error");
+                return Failed(ex.InnerException is RefusedAddressException ? ArrUrlGuard.Rejected : "network error", $"Network error fetching {contextLabel} from {instance.Name}: {ex.Message}");
             }
             catch (TaskCanceledException ex)
             {
-                _logger.Error($"Timeout fetching {contextLabel} from {instance.Name}: {ex.Message}");
-                return (emptyResult, "timeout");
+                return Failed("timeout", $"Timeout fetching {contextLabel} from {instance.Name}: {ex.Message}");
             }
             catch (Newtonsoft.Json.JsonException ex)
             {
-                _logger.Error($"Invalid JSON from {contextLabel} {instance.Name}: {ex.Message}");
-                return (emptyResult, "invalid response");
+                return Failed("invalid response", $"Invalid JSON from {contextLabel} {instance.Name}: {ex.Message}");
             }
             catch (Exception ex)
             {
-                _logger.Error($"Unexpected error fetching {contextLabel} from {instance.Name}: {ex.Message}");
-                return (emptyResult, "internal error");
+                return Failed("internal error", $"Unexpected error fetching {contextLabel} from {instance.Name}: {ex.Message}");
             }
         }
 
+        /// <summary>
+        /// The list in an answer, for a mapper of <see cref="FetchAndMapAsync"/>. A 200 without one (an empty body, null, a
+        /// proxy's own JSON) is an invalid response, not an instance that has nothing.
+        /// </summary>
+        /// <param name="data">The parsed answer.</param>
+        /// <param name="property">The property that holds the list; null when the answer itself is the list.</param>
+        /// <returns>The list, for a loop over dynamic entries.</returns>
+        internal static dynamic ListIn(dynamic? data, string? property = null)
+        {
+            var list = property == null ? data as Newtonsoft.Json.Linq.JToken : (data as Newtonsoft.Json.Linq.JObject)?[property];
+            return list as Newtonsoft.Json.Linq.JArray ?? throw new Newtonsoft.Json.JsonSerializationException("the answer has no list");
+        }
+
+        // An empty list means the instance does not have the title; no list at all is no answer.
         private static dynamic? SingleItemOrNull(dynamic? data)
         {
             if (data is Newtonsoft.Json.Linq.JArray arr)
                 return arr.Count > 0 ? arr[0] : null;
-            return data;
+            return data as Newtonsoft.Json.Linq.JObject ?? throw new Newtonsoft.Json.JsonSerializationException("the answer has no list");
         }
 
         public async Task<ArrFetchOutcome> FetchSeriesInfoFromInstance(ArrInstance instance, int tvdbId, CancellationToken ct)

@@ -23,6 +23,8 @@ import catchupCss from './catchup.css';
     let t: {primaryAccent?: string; panelBg?: string; secondaryBg?: string; textColor?: string} = {};
     try { t = JE?.themer?.getThemeVariables?.() || {}; } catch (_) { /* fall back to CSS defaults */ }
     const root = document.documentElement.style;
+    // Without a theme JE knows, its text colour is a guess; Jellyfin's own (which the sheet falls back to) is dark in light themes.
+    if (JE?.themer?.activeTheme?.key === 'default') { t = { ...t, textColor: '' }; root.removeProperty('--je-catchup-text'); }
     [['accent', t.primaryAccent], ['panel', t.panelBg], ['secondary', t.secondaryBg], ['text', t.textColor]]
       .forEach(([k, v]) => { if (v && !/gradient/i.test(v)) root.setProperty(`--je-catchup-${k}`, v); });
     if (document.getElementById('je-catchup-styles')) return;

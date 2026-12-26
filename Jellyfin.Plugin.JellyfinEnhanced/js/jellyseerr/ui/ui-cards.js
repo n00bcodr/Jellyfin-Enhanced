@@ -18,13 +18,44 @@
     return namespace[name];
   }
 
+  // client/src/features/seerr/origin.ts
+  function text(read) {
+    try {
+      const value = read();
+      return typeof value === "string" && value ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  function captureOrigin(host) {
+    const session = host.JE.session;
+    const epoch = session?.getEpoch?.() ?? null;
+    const user = () => text(() => host.apiClient()?.getCurrentUserId?.());
+    const server = () => text(() => {
+      const client = host.apiClient();
+      const id = client?.serverId;
+      return typeof id === "function" ? Reflect.apply(id, client, []) : id;
+    });
+    const startClient = host.apiClient();
+    const root = () => text(() => host.apiClient()?.getUrl("/"));
+    const token = () => text(() => host.apiClient()?.accessToken?.());
+    const startRoot = root();
+    const startToken = token();
+    const startUser = user();
+    const startServer = server();
+    return {
+      epoch,
+      current: () => host.apiClient() === startClient && root() === startRoot && token() === startToken && (epoch === null || session?.isCurrent?.(epoch) !== false) && user() === startUser && server() === startServer
+    };
+  }
+
   // client/src/features/seerr/host-core.ts
   var coreContexts = /* @__PURE__ */ new WeakMap();
   function seerrCoreContext(JE) {
     let ctx = coreContexts.get(JE);
     if (!ctx) {
       ctx = featureContext("seerr", JE, {
-        internalSlots: ["jellyseerrUi"],
+        internalSlots: ["jellyseerrUi", "seerrAsked"],
         internalsObject: () => JE.internals || (JE.internals = {})
       });
       coreContexts.set(JE, ctx);
@@ -40,13 +71,18 @@
 
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export16 = /* @__PURE__ */ sharedExport(shared, "isMediaItem");
-  var export20 = /* @__PURE__ */ sharedExport(shared, "isSafeTmdbImagePath");
-  var export22 = /* @__PURE__ */ sharedExport(shared, "isString");
+  var export18 = /* @__PURE__ */ sharedExport(shared, "isMediaItem");
 
   // client/generated-shared/stub/client/src/features/seerr/core/display.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/display");
   var export0 = /* @__PURE__ */ sharedExport(shared2, "analyzeSeasonStatuses");
+
+  // client/src/features/seerr/core/library-item.ts
+  function openableItemId(info, is4k = false) {
+    const id = is4k ? info?.jellyfinMediaId4k : info?.jellyfinMediaId;
+    const hidden = is4k ? info?.jellyfinMediaId4kHidden : info?.jellyfinMediaIdHidden;
+    return typeof id === "string" && id !== "" && hidden !== true ? id : null;
+  }
 
   // client/generated-shared/stub/client/src/features/seerr/core/status.ts
   var shared3 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
@@ -66,43 +102,6 @@
     installed.add(name);
     return true;
   }
-  var ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" };
-  function escapeWith(JE) {
-    return (value) => {
-      const escape = JE.escapeHtml;
-      if (typeof escape === "function") return escape(value);
-      return String(value ?? "").replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
-    };
-  }
-  function text(read) {
-    try {
-      const value = read();
-      return export22(value) && value ? value : null;
-    } catch {
-      return null;
-    }
-  }
-  function captureOrigin(host) {
-    const session = host.JE.session;
-    const epoch = session ? session.getEpoch() : null;
-    const user = () => text(() => host.apiClient()?.getCurrentUserId?.());
-    const server = () => text(() => {
-      const client = host.apiClient();
-      const id = client?.serverId;
-      return typeof id === "function" ? Reflect.apply(id, client, []) : id;
-    });
-    const startClient = host.apiClient();
-    const root = () => text(() => host.apiClient()?.getUrl("/"));
-    const token = () => text(() => host.apiClient()?.accessToken?.());
-    const startRoot = root();
-    const startToken = token();
-    const startUser = user();
-    const startServer = server();
-    return {
-      epoch,
-      current: () => host.apiClient() === startClient && root() === startRoot && token() === startToken && (!session || epoch === null || session.isCurrent(epoch)) && user() === startUser && server() === startServer
-    };
-  }
   function bindViewOrigin(host, element) {
     const internals = groupInternals(host.JE);
     const owners = internals.viewOrigins || (internals.viewOrigins = /* @__PURE__ */ new WeakMap());
@@ -116,19 +115,103 @@
     return true;
   }
 
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
+
+  // client/src/features/seerr/core/ui/cards-live.ts
+  var surfaceOf = (card) => card.closest(".jellyseerr-section") ? "search" : card.closest(".jellyseerr-details-section") ? "recommendations" : "discovery";
+  function followCardSettings({ JE, window: window2 }, cards) {
+    liveFeature(JE, {
+      // (`answers`: Seerr's own address, which the links have, is not a setting pages are told.)
+      name: "seerr-cards",
+      answers: true,
+      words: true,
+      config: [
+        "JellyseerrEnabled",
+        "JellyseerrUseMoreInfoModal",
+        "JellyseerrAvailablePosterLinksToJellyfin",
+        "JellyseerrEnable4K*",
+        "JellyseerrUrlMappings",
+        "ShowElsewhereOnJellyseerr",
+        "ElsewhereUseSeerrRegion",
+        "DEFAULT_REGION",
+        "DEFAULT_PROVIDERS",
+        "IGNORE_PROVIDERS",
+        "HiddenContentEnabled"
+      ],
+      enabled: () => !!JE.pluginConfig?.JellyseerrEnabled,
+      start(undo) {
+        const changed = () => {
+          const hiddenContent = seerrCoreContext(JE).peer("hiddenContent");
+          cards.hiddenContentChanged((card, item) => hiddenContent?.filterJellyseerrResults?.([item], surfaceOf(card)).length !== 0);
+        };
+        window2.addEventListener("je-hidden-content-changed", changed);
+        undo(() => {
+          window2.removeEventListener("je-hidden-content-changed", changed);
+        });
+        return ({ config, words }) => {
+          cards.redraw({ icons: [...config].some((name) => /PROVIDERS|REGION|Elsewhere/.test(name)), words });
+        };
+      }
+    })();
+  }
+
   // client/generated-shared/stub/client/src/features/seerr/core/ui/icon-markup.ts
   var shared4 = /* @__PURE__ */ sharedModule("features/seerr/core/ui/icon-markup");
   var export02 = /* @__PURE__ */ sharedExport(shared4, "ICONS");
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
 
   // client/src/core/ui/tv-back.ts
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 10009 || code === 461;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+  }
+
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/features/shared/unseen-tap.ts
+  function isUnseenTap(event, button) {
+    return event.detail > 0 && window.matchMedia?.("(hover: none)").matches === true && Number(getComputedStyle(button).opacity) < 0.5;
+  }
+
+  // client/src/core/tmdb-image.ts
+  var isSafeTmdbImagePath = (path) => typeof path === "string" && /^\/[\w.-]+\.(?:jpe?g|png|webp|avif|svg)$/i.test(path);
+  function tmdbImage(size, path) {
+    const file = isSafeTmdbImagePath(path) ? path : "";
+    return file && `https://image.tmdb.org/t/p/${size}${file}`;
   }
 
   // client/src/features/seerr/core/ui/cards.ts
-  var linkableBase = (base) => /^https?:\/\//i.test(base) || base.startsWith("/") ? base : "";
   function part(parent, index) {
     const element = parent?.children[index];
     if (!(element instanceof HTMLElement)) throw new Error("Seerr card template is missing a part");
@@ -140,7 +223,6 @@
     const ui = JE.jellyseerrUI || (JE.jellyseerrUI = {});
     const internals = groupInternals(JE);
     const seerr = seerrCoreContext(JE);
-    const escapeHtml = escapeWith(JE);
     const isTvLayout = () => JE.core?.ui?.isTvLayout?.() === true;
     const POSTER_DATA_KEY = "jePoster";
     let posterObserver = null;
@@ -299,13 +381,13 @@
     }
     function getLibraryAvailability(item, seasonAnalysis) {
       const info = item.mediaInfo;
-      const jellyfinMediaId = info?.jellyfinMediaId || info?.jellyfinMediaId4k || null;
+      const jellyfinMediaId = openableItemId(info) ?? openableItemId(info, true);
       let effective;
       if (item.mediaType === "tv" && info?.seasons?.length) {
         const analysis = seasonAnalysis || export0(info.seasons, JE.t);
         effective = analysis.overallStatus;
       } else {
-        effective = export4(info?.status, jellyfinMediaId);
+        effective = export4(info?.status, info?.jellyfinMediaId || info?.jellyfinMediaId4k);
       }
       const isAvailable = !!jellyfinMediaId && (effective === export1.AVAILABLE || effective === export1.PARTIALLY_AVAILABLE);
       return { isAvailable, jellyfinMediaId };
@@ -317,7 +399,7 @@
     function getCardTemplate(seerrIconUrl) {
       if (cardTemplate && cardTemplateIconUrl === seerrIconUrl) return cardTemplate;
       const template = document2.createElement("template");
-      template.innerHTML = `<div class="card overflowPortraitCard card-hoverable card-withuserdata jellyseerr-card"><div class="cardBox cardBox-bottompadded"><div class="cardScalable"><div class="cardPadder cardPadder-overflowPortrait"></div><div class="cardImageContainer coveredImage cardContent jellyseerr-poster-image focusable" style="cursor: pointer;" tabindex="0"><div class="jellyseerr-status-badge"></div><div class="jellyseerr-elsewhere-icons"></div><div class="cardIndicators"></div></div><div class="cardOverlayContainer" style="pointer-events: none;"></div></div><div class="cardText cardTextCentered cardText-first"><a is="emby-linkbutton" class="jellyseerr-more-info-link"><bdi></bdi></a></div><div class="cardText cardTextCentered cardText-secondary jellyseerr-meta"><img class="jellyseerr-icon-on-card" alt="Seerr"><bdi></bdi><div class="jellyseerr-rating">${(internals.icons ?? export02).star}<span></span></div></div></div></div>`;
+      template.innerHTML = `<div class="card overflowPortraitCard card-hoverable card-withuserdata jellyseerr-card"><div class="cardBox cardBox-bottompadded"><div class="cardScalable"><div class="cardPadder cardPadder-overflowPortrait"></div><div class="cardImageContainer coveredImage cardContent jellyseerr-poster-image focusable" role="button" style="cursor: pointer;" tabindex="0"><div class="jellyseerr-status-badge"></div><div class="jellyseerr-elsewhere-icons"></div><div class="cardIndicators"></div></div><div class="cardOverlayContainer" style="pointer-events: none;"></div></div><div class="cardText cardTextCentered cardText-first"><a is="emby-linkbutton" class="jellyseerr-more-info-link"><bdi></bdi></a></div><div class="cardText cardTextCentered cardText-secondary jellyseerr-meta"><img class="jellyseerr-icon-on-card" alt="Seerr"><bdi></bdi><div class="jellyseerr-rating">${(internals.icons ?? export02).star}<span></span></div></div></div></div>`;
       const root = template.content.firstElementChild;
       if (!(root instanceof HTMLElement)) throw new Error("Seerr card template did not parse");
       root.querySelector(".jellyseerr-icon-on-card")?.setAttribute("src", seerrIconUrl);
@@ -388,6 +470,8 @@
           info.status,
           info.jellyfinMediaId,
           info.jellyfinMediaId4k,
+          info.jellyfinMediaIdHidden,
+          info.jellyfinMediaId4kHidden,
           Array.isArray(info.seasons) ? info.seasons.map((s) => [s?.seasonNumber, s?.status]) : !!info.seasons,
           info.downloadStatus?.length,
           info.downloadStatus4k?.length
@@ -413,8 +497,8 @@
         ctx.mediaBadgeLabel("movie"),
         ctx.mediaBadgeLabel("tv"),
         ctx.mediaBadgeLabel("collection"),
-        items.map((item) => export16(item) ? cardItemInputs(item) : null),
-        ctx.showHideButtons ? items.map((item) => export16(item) ? seerr.peer("hiddenContent")?.isHiddenByTmdbId?.(item.id) ?? false : null) : null
+        items.map((item) => export18(item) ? cardItemInputs(item) : null),
+        ctx.showHideButtons ? items.map((item) => export18(item) ? seerr.peer("hiddenContent")?.isHiddenByTmdbId?.(item.id, item.mediaType) ?? false : null) : null
       ]);
     }
     function setHideButtonState(hideBtn, hidden, ctx) {
@@ -427,26 +511,56 @@
       icon.textContent = hidden ? "visibility_off" : "visibility";
       hideBtn.appendChild(icon);
     }
+    function waysToSeerr(item, isAvailable, inJellyfin, ctx) {
+      const { useMoreInfoModal } = ctx;
+      const jellyseerrUrl = ctx.seerrBase ? `${ctx.seerrBase}/${encodeURIComponent(item.mediaType)}/${item.id}` : null;
+      const isTitle = item.mediaType !== "collection";
+      return {
+        useMoreInfoModal,
+        jellyseerrUrl,
+        // Admin opt-in: an available item's poster goes straight to Jellyfin, like its title link.
+        linksAvailableToJellyfin: isAvailable && isTitle && ctx.availablePostersLinkToJellyfin,
+        posterOpensModal: useMoreInfoModal && ctx.moreInfoLoaded,
+        // Without the modal, an item outside the library links its overview text to Seerr.
+        navigatesExternally: !useMoreInfoModal && !inJellyfin && !!jellyseerrUrl && isTitle
+      };
+    }
+    function linkTitle({ titleLink, item, jellyfinHref, useMoreInfoModal, jellyseerrUrl, ctx }) {
+      const external = !jellyfinHref && !useMoreInfoModal && !!jellyseerrUrl;
+      titleLink.setAttribute("href", jellyfinHref ?? (external && jellyseerrUrl || "#"));
+      for (const [name, value] of [["target", "_blank"], ["rel", "noopener noreferrer"]]) {
+        if (external) titleLink.setAttribute(name, value);
+        else titleLink.removeAttribute(name);
+      }
+      titleLink.setAttribute("title", external ? ctx.viewOnJellyseerrLabel() : String((item.title || item.name) ?? ""));
+    }
+    function showHideButton(card, { item, ctx }) {
+      const cardBox = part(card, 0), shown = cardBox.querySelector(".je-hide-btn");
+      if (!ctx.showHideButtons || item.mediaType === "collection") {
+        shown?.remove();
+        return;
+      }
+      const hideBtn = shown ?? document2.createElement("button");
+      setHideButtonState(hideBtn, seerr.peer("hiddenContent")?.isHiddenByTmdbId?.(item.id, item.mediaType) ?? false, ctx);
+      if (shown) return;
+      cardBox.style.position = "relative";
+      cardBox.appendChild(hideBtn);
+    }
     function createJellyseerrCard(value, isJellyseerrActive, jellyseerrUserFound) {
-      if (!export16(value)) {
+      if (!export18(value)) {
         console.debug(`${LOG_UI} Skipped a malformed Seerr result`, value);
         return null;
       }
       const item = value;
       const ctx = getBatchContext();
       const isCollection = item.mediaType === "collection";
-      const year = item.releaseDate?.substring(0, 4) || item.firstAirDate?.substring(0, 4) || (isCollection ? "" : "N/A");
-      const posterUrl = export20(item.posterPath) ? `https://image.tmdb.org/t/p/w400${item.posterPath}` : ctx.posterNotFoundUrl;
-      const rating = item.voteAverage ? item.voteAverage.toFixed(1) : isCollection ? "" : "N/A";
+      const year = item.releaseDate?.substring(0, 4) || item.firstAirDate?.substring(0, 4) || (isCollection ? "" : JE.t("common_not_available"));
+      const posterUrl = tmdbImage("w400", item.posterPath) || ctx.posterNotFoundUrl;
+      const rating = item.voteAverage ? item.voteAverage.toFixed(1) : isCollection ? "" : JE.t("common_not_available");
       const title = String((item.title || item.name) ?? "");
-      const base = linkableBase(ctx.seerrBase);
-      const jellyseerrUrl = base ? `${base}/${encodeURIComponent(item.mediaType)}/${item.id}` : null;
-      const useMoreInfoModal = ctx.useMoreInfoModal;
       const seasons = item.mediaType === "tv" ? item.mediaInfo?.seasons : null;
       const seasonAnalysis = seasons ? export0(seasons, JE.t) : null;
       const { isAvailable, jellyfinMediaId } = getLibraryAvailability(item, seasonAnalysis);
-      const jellyfinHref = isAvailable ? `#!/details?id=${jellyfinMediaId}` : null;
-      const linksAvailableToJellyfin = isAvailable && item.mediaType !== "collection" && ctx.availablePostersLinkToJellyfin;
       const card = document2.importNode(getCardTemplate(ctx.seerrIconUrl), true);
       bindViewOrigin(host, card);
       if (isAvailable) card.classList.add("jellyseerr-card-in-library");
@@ -455,18 +569,28 @@
       const imageContainer = part(cardScalable, 1);
       const titleLink = part(part(cardBox, 1), 0);
       const meta = part(cardBox, 2);
-      if (jellyfinHref) {
-        titleLink.setAttribute("href", jellyfinHref);
-      } else if (useMoreInfoModal || !jellyseerrUrl) {
-        titleLink.setAttribute("href", "#");
-      } else {
-        titleLink.setAttribute("href", jellyseerrUrl);
-        titleLink.setAttribute("target", "_blank");
-        titleLink.setAttribute("rel", "noopener noreferrer");
-      }
+      const state = {
+        item,
+        isJellyseerrActive,
+        jellyseerrUserFound,
+        ctx,
+        jellyfinMediaId,
+        jellyfinHref: isAvailable ? `#!/details?id=${jellyfinMediaId}` : null,
+        ...waysToSeerr(item, isAvailable, !!jellyfinMediaId, ctx),
+        cardScalable,
+        imageContainer,
+        titleLink,
+        overview: null,
+        overviewByKey: false,
+        button: null,
+        outsideClick: null,
+        tapNavigatedAt: 0
+      };
+      cardStates.set(card, state);
+      linkTitle(state);
       titleLink.setAttribute("data-tmdb-id", String(item.id));
       titleLink.setAttribute("data-media-type", item.mediaType);
-      titleLink.setAttribute("title", jellyfinHref || useMoreInfoModal || !jellyseerrUrl ? title : ctx.viewOnJellyseerrLabel());
+      imageContainer.setAttribute("aria-label", title);
       const titleText = titleLink.firstElementChild;
       if (titleText) titleText.textContent = title;
       titleLink.addEventListener("click", onTitleLinkCaptureClick, true);
@@ -481,37 +605,21 @@
       else yearElement.remove();
       observePoster(imageContainer, posterUrl);
       internals.setStatusBadge?.(card, item, seasonAnalysis);
+      internals.markDrawn?.(card, item);
       internals.addMediaTypeBadge?.(card, item, imageContainer, ctx.mediaBadgeLabel(item.mediaType));
       internals.addCollectionMembershipBadge?.(card, item, imageContainer);
       if (ctx.showProviderIcons && item.mediaType !== "collection") observeProviderIcons(imageContainer, part(imageContainer, 1), item.id, item.mediaType);
-      if (ctx.showHideButtons) {
-        const hideBtn = document2.createElement("button");
-        setHideButtonState(hideBtn, seerr.peer("hiddenContent")?.isHiddenByTmdbId?.(item.id) ?? false, ctx);
-        cardBox.style.position = "relative";
-        cardBox.appendChild(hideBtn);
-      }
-      cardStates.set(card, {
-        item,
-        isJellyseerrActive,
-        jellyseerrUserFound,
-        ctx,
-        useMoreInfoModal,
-        jellyseerrUrl,
-        jellyfinMediaId,
-        jellyfinHref,
-        linksAvailableToJellyfin,
-        posterOpensModal: useMoreInfoModal && ctx.moreInfoLoaded,
-        // Without the modal, an item outside the library links its overview text to Seerr.
-        navigatesExternally: !useMoreInfoModal && !jellyfinMediaId && !!jellyseerrUrl && item.mediaType !== "collection",
-        cardScalable,
-        imageContainer,
-        overview: null,
-        overviewByKey: false,
-        button: null,
-        outsideClick: null,
-        tapNavigatedAt: 0
-      });
+      showHideButton(card, state);
       return card;
+    }
+    function titleChanged(mediaType, tmdbId, change) {
+      eachCard((card, state) => {
+        var _a;
+        if (state.item.mediaType !== mediaType || String(state.item.id) !== tmdbId) return;
+        Object.assign((_a = state.item).mediaInfo ?? (_a.mediaInfo = {}), change);
+        internals.setStatusBadge?.(card, state.item);
+        reopen(card, state);
+      });
     }
     function goToJellyfinItem(state) {
       try {
@@ -524,8 +632,8 @@
       }
       if (state.jellyfinHref) window2.location.hash = state.jellyfinHref;
     }
-    const openMoreInfo = (tmdbId, mediaType) => {
-      if (tmdbId && mediaType) void JE.jellyseerrMoreInfo?.open(tmdbId, mediaType);
+    const openMoreInfo = ({ item }) => {
+      if (item.id && item.mediaType) void JE.jellyseerrMoreInfo?.open(item.id, item.mediaType, item);
     };
     function createOverview(state) {
       const item = state.item;
@@ -544,23 +652,23 @@
       const button = overview.querySelector(".jellyseerr-request-button");
       state.button = button instanceof HTMLButtonElement ? button : null;
       if (state.button) internals.configureRequestButton?.(state.button, item, state.isJellyseerrActive, state.jellyseerrUserFound);
+      internals.markDrawn?.(overview, item);
       return overview;
     }
     function removeOverview(state) {
-      const overview = state.overview;
-      if (overview?.parentNode) {
-        overview.parentNode.removeChild(overview);
-        state.overview = null;
-        state.button = null;
+      if (state.overview?.parentNode) {
+        state.overview.remove();
+        state.overview = state.button = null;
       }
       if (state.outsideClick) document2.removeEventListener("click", state.outsideClick);
+      state.outsideClick = null;
     }
     function closeOverviewOnOutsideClick(card, state) {
       const handler = state.outsideClick || (state.outsideClick = (event) => {
         if (!(event.target instanceof Node) || !card.contains(event.target)) removeOverview(state);
       });
       window2.setTimeout(() => {
-        if (state.overview) document2.addEventListener("click", handler);
+        if (state.outsideClick === handler) document2.addEventListener("click", handler);
       }, 0);
     }
     function cardEventTarget(container, event) {
@@ -590,13 +698,13 @@
       if (item.mediaType === "collection") {
         event.preventDefault();
         event.stopPropagation();
-        void ui.showCollectionRequestModal?.(item.id, item.name || item.title || "", item);
+        void ui.showCollectionRequestModal?.(item.id, item.name || item.title || "");
         return;
       }
       if (state.useMoreInfoModal && JE.jellyseerrMoreInfo) {
         event.preventDefault();
         event.stopPropagation();
-        openMoreInfo(parseInt(link.dataset.tmdbId || "", 10), link.dataset.mediaType || "");
+        openMoreInfo(state);
       }
     }
     function onHideButtonClick(event, hideBtn, card, state) {
@@ -604,8 +712,9 @@
       event.preventDefault();
       event.stopPropagation();
       if (hideBtn.classList.contains("je-already-hidden")) {
-        seerr.peer("hiddenContent")?.unhideItem?.(state.jellyfinMediaId || `tmdb-${item.id}`);
-        setHideButtonState(hideBtn, false, state.ctx);
+        const hiddenContent = seerr.peer("hiddenContent");
+        hiddenContent?.unhideTitle?.({ itemId: state.jellyfinMediaId, tmdbId: item.id, mediaType: item.mediaType });
+        setHideButtonState(hideBtn, hiddenContent?.isHiddenByTmdbId?.(item.id, item.mediaType) ?? false, state.ctx);
         return;
       }
       seerr.peer("hiddenContent")?.confirmAndHide?.({
@@ -625,8 +734,8 @@
       event.preventDefault();
       event.stopPropagation();
       if (state.linksAvailableToJellyfin) goToJellyfinItem(state);
-      else if (item.mediaType === "collection") void ui.showCollectionRequestModal?.(item.id, item.name || item.title || "", item);
-      else if (state.useMoreInfoModal && JE.jellyseerrMoreInfo) openMoreInfo(item.id, item.mediaType);
+      else if (item.mediaType === "collection") void ui.showCollectionRequestModal?.(item.id, item.name || item.title || "");
+      else if (state.useMoreInfoModal && JE.jellyseerrMoreInfo) openMoreInfo(state);
     }
     const TAP_CLICK_FOLLOW_MS = 1e3;
     function onPosterClick(event, card, state) {
@@ -652,7 +761,7 @@
       } else if (state.posterOpensModal) {
         event.preventDefault();
         event.stopPropagation();
-        openMoreInfo(state.item.id, state.item.mediaType);
+        openMoreInfo(state);
       }
     }
     function onCardClick(container, event) {
@@ -661,14 +770,15 @@
       const { card, state, target } = hit;
       const hideBtn = inCard(card, target, ".je-hide-btn");
       if (hideBtn instanceof HTMLButtonElement) {
-        onHideButtonClick(event, hideBtn, card, state);
+        if (isUnseenTap(event, hideBtn)) onPosterTap(event, state.imageContainer);
+        else onHideButtonClick(event, hideBtn, card, state);
         return;
       }
       if (inCard(card, target, ".jellyseerr-collection-badge")) {
         const collection = state.item.collection;
         event.preventDefault();
         event.stopPropagation();
-        if (collection?.id) void ui.showCollectionRequestModal?.(collection.id, collection.name || "", state.item);
+        if (collection?.id) void ui.showCollectionRequestModal?.(collection.id, collection.name || "");
         return;
       }
       if (inCard(card, target, ".jellyseerr-overview")) {
@@ -692,13 +802,14 @@
       if (!hit || inCard(hit.card, hit.target, ".jellyseerr-poster-image") !== hit.state.imageContainer) return;
       const state = hit.state;
       event.preventDefault();
+      pressOnce();
       if (state.linksAvailableToJellyfin) {
         goToJellyfinItem(state);
       } else if (state.ctx.tvLayout && state.posterOpensModal) {
         const item = state.item;
         if (state.jellyfinHref) goToJellyfinItem(state);
-        else if (item.mediaType === "collection") void ui.showCollectionRequestModal?.(item.id, item.name || item.title || "", item);
-        else openMoreInfo(item.id, item.mediaType);
+        else if (item.mediaType === "collection") void ui.showCollectionRequestModal?.(item.id, item.name || item.title || "");
+        else openMoreInfo(state);
       } else if (!state.overview) {
         const overview = createOverview(state);
         state.overviewByKey = true;
@@ -764,11 +875,64 @@
     for (const type of ["mouseover", "touchstart", "focusin", "keydown", "click"]) {
       document2.addEventListener(type, bindCardContainersFrom, { capture: true, passive: true });
     }
+    function eachCard(update) {
+      for (const card of document2.querySelectorAll(".jellyseerr-card")) {
+        const state = cardStates.get(card);
+        if (state) update(card, state);
+      }
+    }
+    function redrawIcons({ imageContainer, item, ctx }) {
+      const container = part(imageContainer, 1), job = iconJobs.get(imageContainer);
+      if (job) cancelIconJob(imageContainer, job);
+      container.replaceChildren();
+      internals.setHasIcons?.(container, false);
+      if (ctx.showProviderIcons && item.mediaType !== "collection") observeProviderIcons(imageContainer, container, item.id, item.mediaType);
+    }
+    function reopen(card, state) {
+      const { overview, overviewByKey, outsideClick } = state, held = overview?.contains(document2.activeElement);
+      if (overview) removeOverview(state);
+      if (!overview || state.linksAvailableToJellyfin) return;
+      const button = createOverview(state).querySelector(".jellyseerr-request-button");
+      state.overviewByKey = overviewByKey;
+      if (outsideClick) closeOverviewOnOutsideClick(card, state);
+      if (held) (button?.disabled ? state.imageContainer : button)?.focus();
+    }
+    function redraw(card, state, { icons, words }) {
+      Object.assign(state, waysToSeerr(state.item, !!state.jellyfinHref, !!state.jellyfinMediaId, state.ctx = getBatchContext()));
+      if (!card.dataset.libraryItem) linkTitle(state);
+      showHideButton(card, state);
+      if (icons) redrawIcons(state);
+      if (words) {
+        state.imageContainer.querySelectorAll(".jellyseerr-media-badge, .jellyseerr-collection-badge").forEach((badge) => badge.remove());
+        internals.setStatusBadge?.(card, state.item);
+        internals.addMediaTypeBadge?.(card, state.item, state.imageContainer, state.ctx.mediaBadgeLabel(state.item.mediaType));
+        internals.addCollectionMembershipBadge?.(card, state.item, state.imageContainer);
+      }
+      reopen(card, state);
+    }
+    followCardSettings(host, {
+      redraw(change) {
+        batchContext = null;
+        internals.hide4KPopup?.();
+        eachCard((card, state) => {
+          redraw(card, state, change);
+        });
+      },
+      hiddenContentChanged(shows) {
+        batchContext = null;
+        eachCard((card, state) => {
+          state.ctx = getBatchContext();
+          showHideButton(card, state);
+          card.style.display = shows(card, state.item) ? "" : "none";
+        });
+      }
+    });
     ui.releasePosters = releasePosters;
-    ui.isInLibrary = (item) => export16(item) && getLibraryAvailability(item).isAvailable;
+    ui.isInLibrary = (item) => export18(item) && getLibraryAvailability(item).isAvailable;
     ui.cardInputsKey = cardInputsKey;
     ui.createJellyseerrCard = createJellyseerrCard;
     internals.createJellyseerrCard = createJellyseerrCard;
+    internals.titleChanged = titleChanged;
   }
 
   // client/src/features/seerr/core/ui/cards-entry.ts

@@ -1,4 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JE browser regression fixture</title>
+<!-- Nothing of a test may reach another host. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:">
 <style>@font-face{font-family:Fixture;src:url(/tests/browser/fonts/LiberationSans-Regular.ttf)}@font-face{font-family:Fixture;src:url(/tests/browser/fonts/LiberationSans-Bold.ttf);font-weight:700}body{margin:0;background:#141414;color:white;font-family:Fixture,sans-serif}main{padding:24px}button,input,select{font:inherit}*{animation:none!important;transition:none!important}</style>
 </head><body><main><h1>JE regression fixture</h1><button id="open">Open request</button><div id="output" aria-live="polite"></div></main>
 <script>

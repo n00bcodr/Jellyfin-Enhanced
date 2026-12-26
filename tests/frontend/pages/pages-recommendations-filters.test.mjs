@@ -8,8 +8,8 @@ import { createHarness, englishT, jsonResponse, plain } from '../helpers/harness
 
 const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js',
   'core/api-client.js', 'enhanced/helpers.js', 'jellyseerr/seerr-status.js', 'jellyseerr/request-manager.js',
-  // (Here discovery-filter-utils.js bundles the sections' parts, discovery-address.js's included: see its header.)
-  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-filter-utils.js'];
+  // (Here discovery-filter-utils.js bundles the sections' parts, upstream's separate scripts: see its header.)
+  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-filter-utils.js'];
 const RECOMMENDATIONS = ['styles', 'catalog', 'data', 'render', 'page', 'category', 'init']
   .map(name => `jellyseerr/recommendations/recommendations-${name}.js`);
 const ORIGIN = 'http://jellyfin.test';

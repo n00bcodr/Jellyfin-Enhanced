@@ -43,7 +43,7 @@ always match the folder of its sources:
 | `core-api.json`, `core-runtime.json`, `core-ui.json` | `core/` |
 | `details-providers.json` | `features/details-providers/` |
 | `discovery-recommendations.json` | `features/seerr/discovery/`, `features/seerr/recommendations/` |
-| `downloads.json` | `features/downloads/` |
+| `downloads.json` | `features/downloads/`, `features/arr-progress/`, `features/arr-search/` |
 | `hidden-content.json` | `features/hidden-content/` |
 | `player.json` | `features/player/` |
 | `seerr-core.json`, `seerr-details.json` | `features/seerr/core/`, `features/seerr/details/` |
@@ -58,8 +58,12 @@ Moving a source edits only the right-hand side of its mapping. Never rename or
 remove an output key, and never edit `js/component-scripts.json` except to add a
 module listed in `scripts/component-outputs-approved.json`: an addition comes only
 from an upstream commit that adds a module, with the maintainer's approval, at
-upstream's place (gate FE G, `scripts/check-component-outputs.mjs`; AGENTS.md,
-"Shipped outputs").
+upstream's place. Gate FE G (`scripts/check-component-outputs.mjs`) compares both
+with the tag `restructure-base` plus that list, and fails on any removal, rename
+or reordering of an entry that was there and on any addition that is not listed.
+A listed entry names the upstream commit, the entry it follows, its manifest, and
+why the module is not folded into an existing output. Every other module that
+upstream adds is folded into one.
 
 Run `npm run client:build`, then commit source, manifests, generated `.js` and
 `.js.map` files, and `client/generated-manifest.json` together. The build never

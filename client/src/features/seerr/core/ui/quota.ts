@@ -2,8 +2,9 @@ import type { SeerrCoreHost } from '../../host-core';
 import type { SeerrUiFacade } from '../contract';
 import { isUserQuota } from '../decode';
 import { formatNextReset, formatQuotaLine } from '../display';
-import type { QuotaSide } from '../types';
-import { LOG_UI, captureOrigin, classifyFailure, errorBody, escapeWith, firstInstall, groupInternals, uncertainMessage } from '../runtime';
+import type { QuotaSide, UserQuota } from '../types';
+import { LOG_UI, captureOrigin, classifyFailure, errorBody, firstInstall, groupInternals } from '../runtime';
+import { escapeHtml } from '../../../../core/ui/escape-html';
 
 /**
  * Request-quota helpers. Seerr enforces a rolling per-user quota and answers
@@ -15,7 +16,6 @@ export function installQuota(host: SeerrCoreHost): void {
     if (!firstInstall(JE, 'ui-quota')) return;
     const ui: Partial<SeerrUiFacade> = JE.jellyseerrUI ||= {};
     const internals = groupInternals(JE);
-    const escapeHtml = escapeWith(JE);
     const t = JE.t;
     const quotaEnabled = () => JE.pluginConfig?.JellyseerrShowQuotaInfo !== false;
 
@@ -47,6 +47,40 @@ export function installQuota(host: SeerrCoreHost): void {
         if (line.restricted) sub(t('jellyseerr_quota_restricted_hint'));
         if (line.resetText) sub(line.resetText);
         return chip;
+    }
+
+    /** The quota as Seerr last gave it, for the place its line takes. */
+    let last: UserQuota | null = null;
+    JE.session?.onUserChange?.('seerr-quota-line', () => { last = null; });
+    /**
+     * Puts the line on top of `mount` once Seerr has said how much is left. Where it was seen before, its place is kept from the
+     * start, without the old number: nothing below it moves when the new one is there.
+     */
+    async function showQuotaLine(mount: HTMLElement, mediaType: string, wanted: () => boolean, className?: string): Promise<void> {
+        const api = JE.jellyseerrAPI;
+        if (!api) return;
+        const origin = captureOrigin(host);
+        const line = (quota: UserQuota | null) => {
+            const chip = quotaEnabled() ? buildQuotaChip(quota, mediaType) : null;
+            if (className) chip?.classList.add(className);
+            return chip;
+        };
+        const place = line(last);
+        if (place) {
+            place.style.visibility = 'hidden';
+            mount.insertBefore(place, mount.firstChild);
+        }
+        try {
+            const quota = await api.fetchUserQuota();
+            if (!origin.current()) return;
+            last = quota;
+            if (!mount.isConnected || !wanted()) return;
+            const chip = line(quota);
+            if (place?.isConnected) place.replaceWith(...(chip ? [chip] : []));
+            else if (chip) mount.insertBefore(chip, mount.firstChild);
+        } catch (error) {
+            console.warn(`${LOG_UI} Quota chip render failed:`, error);
+        }
     }
 
     /** A themed dialog with the quota numbers and reset hint, after a quota rejection. */
@@ -81,39 +115,17 @@ export function installQuota(host: SeerrCoreHost): void {
             }
         }
         if (!origin.current()) return;
-        JE.toast?.(escapeHtml(`${title}: ${lines.join(' — ')}`), 8000);
-    }
-
-    /**
-     * A modal's request failed: the quota dialog, the server's message, or — when
-     * the request may have been applied — a status-unknown notice. The request
-     * button is restored for an explicit retry; nothing is retried automatically.
-     */
-    async function handleRequestError(error: unknown, mediaType: string, requestBtn: HTMLButtonElement | null, resetLabel: string): Promise<void> {
-        const origin = captureOrigin(host);
-        const kind = classifyFailure(error, quotaEnabled());
-        if (isQuotaError(error)) {
-            await showQuotaErrorDialog(error, mediaType);
-        } else if (kind === 'uncertain') {
-            JE.toast?.(escapeHtml(uncertainMessage(JE)), 6000);
-        } else {
-            const upstream = errorBody(error).message;
-            JE.toast?.(upstream ? escapeHtml(upstream) : t('jellyseerr_modal_toast_request_fail'), 4000);
-        }
-        if (!origin.current()) return;
-        if (requestBtn) {
-            requestBtn.disabled = false;
-            requestBtn.textContent = resetLabel;
-        }
+        JE.toast?.(escapeHtml(`${title}: ${lines.join(' — ')}`), 8000, { failed: true });
     }
 
     ui.isQuotaError = isQuotaError;
     ui.showQuotaErrorDialog = showQuotaErrorDialog;
+    ui.showQuotaLine = showQuotaLine;
     ui.buildQuotaChip = buildQuotaChip;
     internals.isQuotaError = isQuotaError;
     internals.formatNextReset = nextReset;
     internals.formatQuotaLine = quotaLine;
     internals.buildQuotaChip = buildQuotaChip;
+    internals.showQuotaLine = showQuotaLine;
     internals.showQuotaErrorDialog = showQuotaErrorDialog;
-    internals.handleRequestError = handleRequestError;
 }

@@ -14,6 +14,139 @@
       "manifest": "client/entries/tag-runtime.json",
       "upstream": "abcaa16d21dc3a02b2f524b8b7565360c8d6878e",
       "why": "Upstream's status-tag backdrop painter is a component group of its own (tag-status-backdrop) that no page loads at boot: folded into statustags.js it would load with every tagged page. Approved by the maintainer for this commit on 2026-11-20."
+    },
+    {
+      "module": "arr/progress/progress-core.js",
+      "after": "arr/arr-tag-links.js",
+      "manifest": "client/entries/downloads.json",
+      "upstream": "05e8b3376ac6c4106b182405e19adf61cc95b703",
+      "why": "Upstream's arr-progress group (download ring and arrival pickup) loads at boot for administrators with the feature on only; this is the shared core its other four modules read, so it cannot be folded into a module everyone downloads."
+    },
+    {
+      "module": "arr/progress/progress-styles.js",
+      "after": "arr/progress/progress-core.js",
+      "manifest": "client/entries/downloads.json",
+      "upstream": "05e8b3376ac6c4106b182405e19adf61cc95b703",
+      "why": "The arr-progress group's stylesheet and start-up (JE.initializeArrProgress): an output of its own, as upstream ships it, so the group's load order and upstream's tests hold."
+    },
+    {
+      "module": "arr/progress/progress-cards.js",
+      "after": "arr/progress/progress-styles.js",
+      "manifest": "client/entries/downloads.json",
+      "upstream": "05e8b3376ac6c4106b182405e19adf61cc95b703",
+      "why": "The arr-progress group's library-card surface: only administrators with the ring on run it, so it stays out of the outputs everyone downloads."
+    },
+    {
+      "module": "arr/progress/arrival.js",
+      "after": "arr/progress/progress-cards.js",
+      "manifest": "client/entries/downloads.json",
+      "upstream": "05e8b3376ac6c4106b182405e19adf61cc95b703",
+      "why": "The arr-progress group's arrival pickup on an open details page: only administrators with the feature on run it, so it stays out of the outputs everyone downloads."
+    },
+    {
+      "module": "arr/progress/progress-details.js",
+      "after": "arr/progress/arrival.js",
+      "manifest": "client/entries/downloads.json",
+      "upstream": "05e8b3376ac6c4106b182405e19adf61cc95b703",
+      "why": "The arr-progress group's details-page surface: it drives the ring on the poster and hands arrival.js each read, and only administrators with the feature on run it."
+    },
+    {
+      "module": "arr/search/arr-search-core.js",
+      "after": "arr/progress/progress-details.js",
+      "manifest": "client/entries/downloads.json",
+      "upstream": "05e8b3376ac6c4106b182405e19adf61cc95b703",
+      "why": "Upstream's arr-search group: only administrators with Search on and an enabled Sonarr or Radarr instance load it, so it is an output of its own and not part of a script every page loads. New modules approved by the maintainer on 2026-12-21."
+    },
+    {
+      "module": "arr/search/arr-search-menu.js",
+      "after": "arr/search/arr-search-core.js",
+      "manifest": "client/entries/downloads.json",
+      "upstream": "05e8b3376ac6c4106b182405e19adf61cc95b703",
+      "why": "Upstream's arr-search group: the item menu's Sonarr and Radarr rows, loaded together with arr-search-core.js for those administrators only. New modules approved by the maintainer on 2026-12-21."
+    },
+    {
+      "module": "arr/search/arr-search-interactive.js",
+      "after": "arr/search/arr-search-menu.js",
+      "manifest": "client/entries/downloads.json",
+      "upstream": "05e8b3376ac6c4106b182405e19adf61cc95b703",
+      "why": "Upstream's arr-search-dialogs group: the Interactive Search dialog, loaded the first time a dialog is opened from the item menu and by no page. New modules approved by the maintainer on 2026-12-21."
+    },
+    {
+      "module": "arr/search/arr-search-manage.js",
+      "after": "arr/search/arr-search-interactive.js",
+      "manifest": "client/entries/downloads.json",
+      "upstream": "05e8b3376ac6c4106b182405e19adf61cc95b703",
+      "why": "Upstream's arr-search-dialogs group: the Manage dialog, loaded the first time a dialog is opened from the item menu and by no page. New modules approved by the maintainer on 2026-12-21."
+    },
+    {
+      "module": "enhanced/hiddencontent/hidden-content-page-entry.js",
+      "after": "// JE.hiddenContentPage / JE.initializeHiddenContentPage last.",
+      "manifest": "client/entries/hidden-content.json",
+      "upstream": "1764418fd7e2b111df19ab182841224e082c19c2",
+      "why": "The Hidden Content page's stand-in is a component group of its own (hidden-content-page-entry) that boots in place of the page until it is opened: folded into another output of the page it would load the page's modules at boot again. New modules of upstream 1764418f are approved by the maintainer."
+    },
+    {
+      "module": "enhanced/bookmarks/bookmarks-library-entry.js",
+      "after": "enhanced/bookmarks/bookmarks-library-styles.js",
+      "manifest": "client/entries/bookmarks.json",
+      "upstream": "1764418fd7e2b111df19ab182841224e082c19c2",
+      "why": "The Bookmarks library's stand-in is a component group of its own (bookmarks-library-entry) that boots in place of the page until it is opened: folded into another output of the page it would load the page's modules at boot again. New modules of upstream 1764418f are approved by the maintainer."
+    },
+    {
+      "module": "jellyseerr/recommendations/recommendations-entry.js",
+      "after": "jellyseerr/recommendations/recommendations-styles.js",
+      "manifest": "client/entries/discovery-recommendations.json",
+      "upstream": "1764418fd7e2b111df19ab182841224e082c19c2",
+      "why": "The Recommendations page's stand-in is a component group of its own (recommendations-entry) that boots in place of the page until it is opened: folded into another output of the page it would load the page's modules at boot again. New modules of upstream 1764418f are approved by the maintainer."
+    },
+    {
+      "module": "arr/requests/requests-page-entry.js",
+      "after": "arr/requests/requests-page-styles.js",
+      "manifest": "client/entries/downloads.json",
+      "upstream": "1764418fd7e2b111df19ab182841224e082c19c2",
+      "why": "The Requests page's stand-in is a component group of its own (requests-page-entry) that boots in place of the page until it is opened: folded into another output of the page it would load the page's modules at boot again. New modules of upstream 1764418f are approved by the maintainer."
+    },
+    {
+      "module": "arr/calendar/calendar-page-entry.js",
+      "after": "arr/calendar/calendar-page-styles.js",
+      "manifest": "client/entries/calendar.json",
+      "upstream": "1764418fd7e2b111df19ab182841224e082c19c2",
+      "why": "The Calendar page's stand-in is a component group of its own (calendar-page-entry) that boots in place of the page until it is opened: folded into another output of the page it would load the page's modules at boot again. New modules of upstream 1764418f are approved by the maintainer."
+    },
+    {
+      "module": "jellyseerr/moreinfo/more-info-entry.js",
+      "after": "jellyseerr/moreinfo/more-info-modal-seasons.js",
+      "manifest": "client/entries/seerr-details.json",
+      "upstream": "1764418fd7e2b111df19ab182841224e082c19c2",
+      "why": "The More Info modal is a component group of its own (seerr-more-info) that loads once a page has settled; what the seerr group keeps of it (JE.jellyseerrMoreInfo with an open() that loads the modal, and the season check) must run after more-info-modal-seasons.js and before that group, so no output of either can carry it. New modules of upstream 1764418f are approved by the maintainer."
+    },
+    {
+      "module": "jellyseerr/discovery/discovery-entry.js",
+      "after": "jellyseerr/seamless-scroll.js",
+      "manifest": "client/entries/discovery-recommendations.json",
+      "upstream": "1764418fd7e2b111df19ab182841224e082c19c2",
+      "why": "The discovery sections are a component group of their own (seerr-discovery) that loads only on the pages they draw on; what decides that, the address parsers and the record of earlier navigations stay in the seerr group in this module, after the scroll engine the sections use. New modules of upstream 1764418f are approved by the maintainer."
+    },
+    {
+      "module": "arr/requests/requests-tab-badge.js",
+      "after": "arr/requests/requests-custom-tab.js",
+      "manifest": "client/entries/downloads.json",
+      "upstream": "18d6f9597a87339109c4c40d4cdde8dae67b288f",
+      "why": "The pending count on the Requests tab is a component group of its own (requests-tab-badge) that loads at boot, and only while the administrator has it on: folded into an output of the Requests page it would load that page at boot. New modules upstream adds are approved by the maintainer."
+    },
+    {
+      "module": "extras/leavingsoon-page.js",
+      "after": "extras/activity-custom-tab.js",
+      "manifest": "client/entries/tag-runtime.json",
+      "upstream": "da0ea7732080ef1cb6ba4ddb765278ac5e60b089",
+      "why": "Upstream's Leaving Soon page is a component group of its own (leavingsoon-page) that loads when the page is opened: folded into the item menu's output it loaded with every tagged page. New modules upstream adds are approved by the maintainer."
+    },
+    {
+      "module": "extras/leavingsoon-custom-tab.js",
+      "after": "extras/leavingsoon-page.js",
+      "manifest": "client/entries/tag-runtime.json",
+      "upstream": "da0ea7732080ef1cb6ba4ddb765278ac5e60b089",
+      "why": "The Leaving Soon page's Home tab, in the same group: at this place in the order its tab follows Requests, Calendar and Activity when the whole bundle runs, which no output before it can do. New modules upstream adds are approved by the maintainer."
     }
   ]
 }

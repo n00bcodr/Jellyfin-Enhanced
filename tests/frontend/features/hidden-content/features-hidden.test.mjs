@@ -32,6 +32,19 @@ test('disabled filtering and search default preserve cards; image-editor cards a
  h.window.location.hash='!/home';h.api.filterNativeCards();h.flush();assert.equal(h.document.querySelectorAll('.je-hidden').length,1);
  h.api.getHiddenData().settings.enabled=false;h.api.refreshNativeCardVisibility();h.flush();assert.equal(h.document.querySelectorAll('.je-hidden').length,0);
 });
+test('"Edit images" of a hidden title keeps its pictures when the whole page is filtered again',t=>{
+ const h=setup(t,{items:{a:{itemId:'a'}},html:'<div class="card" data-id="a"></div><div class="formDialog"><div class="card" data-id="a" data-imagetype="Primary"></div><div class="card" data-id="a" data-imagetype="Backdrop"></div></div>'});
+ const hidden=()=>[...h.document.querySelectorAll('.card')].map(card=>card.classList.contains('je-hidden'));
+ h.api.filterAllNativeCards();assert.deepEqual(hidden(),[true,false,false]);
+ h.api.refreshNativeCardVisibility();h.flush();assert.deepEqual(hidden(),[true,false,false]);
+});
+test('the page of a hidden film keeps its scenes, which carry the id of the film',t=>{
+ const h=setup(t,{items:{a:{itemId:'a'}},html:'<div id="itemDetailPage"><div class="card" data-id="a"></div><div class="card itemAction chapterCard" data-id="a" data-type="Movie"></div></div>'});
+ h.window.location.hash='!/details?id=a';
+ const hidden=()=>[...h.document.querySelectorAll('.card')].map(card=>card.classList.contains('je-hidden'));
+ h.api.filterNativeCards();h.flush();assert.deepEqual(hidden(),[true,false]);
+ h.api.filterAllNativeCards();assert.deepEqual(hidden(),[true,false]);
+});
 test('hidden requests/calendar normalize IDs and respect surface settings',t=>{
  const h=setup(t,{items:{a:{itemId:'AA-BB',tmdbId:42,name:'Show (US)'},scoped:{itemId:'scoped',tmdbId:55,hideScope:'nextup'}}});
  assert.deepEqual(Array.from(h.api.filterRequestItems([{tmdbId:42},{jellyfinMediaId:'AA-BB'},{tmdbId:55}]),x=>x.tmdbId),[55]);
@@ -50,14 +63,21 @@ test('switching users clears previous hidden DOM marks and cached policy',t=>{
  assert.equal(h.api.filterRequestItems([{tmdbId:42}]).length,1);assert.equal(h.api.getHiddenCount(),0);assert.equal(h.api.isHiddenOnSurface('a','library'),false);
 });
 test('old-user hidden-content refresh cannot overwrite incoming preferences',async t=>{
- const pending=deferred();const h=setup(t,{ajax:()=>pending.promise});
- const refresh=h.api.refresh();h.switchUser();pending.resolve({items:{secret:{itemId:'secret'}},settings:{}});await refresh;
+ // The switch comes while the read is out: reads take their turn, so one that has not started yet would prove nothing.
+ const pending=deferred(),asked=deferred();const h=setup(t,{ajax:()=>{asked.resolve();return pending.promise;}});
+ const refresh=h.api.refresh();await asked.promise;h.switchUser();pending.resolve({items:{secret:{itemId:'secret'}},settings:{}});await refresh;
  assert.equal(h.api.hiddenIdSet.size,0);assert.equal(Object.keys(h.JE.userConfig.hiddenContent.items).length,0);
 });
 test('parent-series API IDs are normalized before cascading hidden policy',async t=>{
  const response=deferred();const h=setup(t,{items:{series:{itemId:'AA-BB'}},html:'<div class="card" data-id="CC-DD" data-type="Episode"></div>',ajax:()=>response.promise});
  h.api.filterNativeCards();response.resolve({Items:[{Id:'CC-DD',SeriesId:'AA-BB'}]});await response.promise;await new Promise(resolve=>setImmediate(resolve));h.flush();
  assert.equal(h.document.querySelector('.card').classList.contains('je-hidden'),true);
+});
+test('the series of the episodes on the page are asked for at Jellyfin\'s present address',async t=>{
+ const asked=[];const h=setup(t,{items:{series:{itemId:'AA-BB'}},html:'<div class="card" data-id="CC-DD" data-type="Episode"></div>',ajax:async request=>{asked.push(request.url);return {Items:[]};}});
+ h.window.ApiClient.getUrl=(path,query)=>`${path}?${new URLSearchParams(query)}`;
+ h.api.filterNativeCards();await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(asked,['/Items?userId=user-a&Ids=ccdd&Fields=SeriesId']);
 });
 test('parent-series response after disabling filtering cannot hide cards',async t=>{
  const response=deferred();const h=setup(t,{items:{series:{itemId:'series'}},html:'<div class="card" data-id="episode" data-type="Episode"></div>',ajax:()=>response.promise});

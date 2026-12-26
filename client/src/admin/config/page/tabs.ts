@@ -1,8 +1,9 @@
 import type { PageModules } from './modules';
-import { asHtml, closestTo, needHtml, plainLabel } from './dom';
+import { asHtml, closestTo } from './dom';
+import { addSectionNav, scrollToCard } from './section-nav';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type TabsDeps = Pick<PageModules, 'context' | 'mediaTagsTab'>;
+export type TabsDeps = Pick<PageModules, 'context' | 'mediaTagsTab' | 'pinnedBars'>;
 
 export function createTabs(m: TabsDeps) {
     const { form, JEAdmin, lifecycle, page } = m.context;
@@ -110,14 +111,14 @@ export function createTabs(m: TabsDeps) {
                                 if (!parent) return;
                                 var fb = document.createElement('div');
                                 fb.className = 'je-docs-fallback';
-                                fb.style.cssText = 'padding: 24px; text-align: center; color: #ccc; font-size: 0.95em;';
+                                fb.style.cssText = 'padding: 24px; text-align: center; font-size: 0.95em;';
                                 var msg = document.createElement('div');
                                 msg.textContent = "Couldn't load the embedded documentation. Open it in a new tab instead:";
                                 msg.style.marginBottom = '12px';
                                 var link = document.createElement('a');
                                 link.href = DOCS_URL;
                                 link.target = '_blank';
-                                link.rel = 'noopener';
+                                link.rel = 'noopener noreferrer';
                                 link.textContent = DOCS_URL;
                                 link.style.color = 'var(--primary-accent-color, #00a4dc)';
                                 fb.appendChild(msg);
@@ -132,16 +133,11 @@ export function createTabs(m: TabsDeps) {
                 }
             }
 
-            /** Scrolls a fieldset's top just below .je-sticky-header (sticky title/search/tab bar). */
-            function jeScrollFieldsetIntoView(fieldset: HTMLElement) : void {
-                const headerEl = asHtml(document.querySelector('.je-sticky-header'));
-                const offset = (headerEl ? headerEl.offsetHeight : 0) + 12;
-                const targetY = window.scrollY + fieldset.getBoundingClientRect().top - offset;
-                window.scrollTo({ top: Math.max(0, targetY), behavior: 'smooth' });
-            }
-
             /** Flash the rounded card wrapping a control, not the bare control itself. */
             function jeResolveFlashTarget(rawEl: HTMLElement | null) : HTMLElement | null {
+                // A card its tab only lists by name: flash the list.
+                const listed = rawEl?.closest<HTMLElement>('fieldset.jea-listed:not(.jea-focus)');
+                if (listed) return asHtml(listed.parentElement?.querySelector(':scope > .je-locked-list') ?? null) ?? listed;
                 return (rawEl && rawEl.tagName !== 'FIELDSET')
                     ? (rawEl.closest('.checkboxContainer, .inputContainer, .selectContainer') || rawEl)
                     : rawEl;
@@ -168,8 +164,8 @@ export function createTabs(m: TabsDeps) {
                         openAncestors(rawTarget);
                         const target = jeResolveFlashTarget(rawTarget);
                         if (target) {
-                            if (target.tagName === 'FIELDSET') {
-                                jeScrollFieldsetIntoView(target);
+                            if (target.tagName === 'FIELDSET' || target.classList.contains('je-locked-list')) {
+                                scrollToCard(target, m.pinnedBars);
                             } else {
                                 target.scrollIntoView({ behavior: 'smooth', block: 'center' });
                             }
@@ -190,6 +186,9 @@ export function createTabs(m: TabsDeps) {
 
     /** Runs this module's start-up work, in the page's original order. */
     function wire(): void {
+            // The page element outlives this mount of it (another copy of the page may be shown meanwhile).
+            lifecycle.onDispose(() => page.classList.remove('je-mt-active'));
+
             // Drag-to-scroll on the tab bar so mouse users can pan the tab strip
             // the same way touch users do on mobile (the overflow-x auto strip
             // has no visible scrollbar). Threshold at 5 px before we consider it
@@ -273,44 +272,7 @@ export function createTabs(m: TabsDeps) {
                 });
             });
 
-            // In-tab section quick-nav: a pill row built from each tab's own <legend> text, for tabs with many fieldsets.
-            (function buildSectionNavs() {
-                const MIN_SECTIONS = 4;
-                tabContents.forEach(tabContent => {
-                    const fieldsets = Array.from(tabContent.querySelectorAll<HTMLElement>(':scope > fieldset'))
-                        .filter(fs => asHtml(fs.querySelector(':scope > legend.sectionTitle')));
-                    if (fieldsets.length < MIN_SECTIONS) return;
-
-                    const nav = document.createElement('div');
-                    nav.className = 'je-section-nav';
-                    fieldsets.forEach((fieldset, i) => {
-                        const legend = needHtml(fieldset.querySelector(':scope > legend.sectionTitle'));
-                        const label = plainLabel(legend);
-                        if (!label) return;
-                        if (!fieldset.id) fieldset.id = tabContent.id + '-section-' + i;
-
-                        const chip = document.createElement('button');
-                        chip.type = 'button';
-                        chip.className = 'je-section-nav-chip';
-                        chip.textContent = label;
-                        chip.addEventListener('click', () => {
-                            jeScrollFieldsetIntoView(fieldset);
-                            fieldset.classList.add('je-jump-flash-nav');
-                            setTimeout(() => fieldset.classList.remove('je-jump-flash-nav'), 3000);
-                        });
-                        nav.appendChild(chip);
-                    });
-                    if (nav.children.length < 2) return;
-
-                    // Land after the tab's own intro banner when present, otherwise at the top.
-                    const intro = asHtml(tabContent.querySelector(':scope > .je-info-banner'));
-                    if (intro) {
-                        intro.insertAdjacentElement('afterend', nav);
-                    } else {
-                        tabContent.insertBefore(nav, tabContent.firstChild);
-                    }
-                });
-            })();
+            tabContents.forEach(tabContent => addSectionNav(tabContent, m.pinnedBars));
 
             // Cross-tab "jump to X" links inside banners, delegated so future ones need no extra wiring.
             form.addEventListener('click', (e) => {

@@ -23,13 +23,6 @@ export function selectById(id: string): HTMLSelectElement | null {
     return element instanceof HTMLSelectElement ? element : null;
 }
 
-/** A required input (legacy code dereferenced it unconditionally). */
-export function requireInput(id: string): HTMLInputElement {
-    const element = requireId(id);
-    if (!(element instanceof HTMLInputElement)) throw new TypeError(`Panel control #${id} is not an input`);
-    return element;
-}
-
 /** The event target as an Element (text nodes and windows are not). */
 export function targetElement(event: Event): Element | null {
     return event.target instanceof Element ? event.target : null;

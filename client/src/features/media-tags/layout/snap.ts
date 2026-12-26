@@ -353,8 +353,11 @@ export function createSnap(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         if (plans) applySnap(plans);
     }
 
+    /** A host leaves the card it waited on (moved-cards.ts): the next card it is in can have it wait again. */
+    function endSnapWait(host: HTMLElement): void { snapWaiting.delete(host); }
+
     return {
-        snapSupported, snapReady, scheduleSnap, unsnap, snapAgain, snapLater, measureSnap, applySnap, flushSnap, releaseScale,
+        endSnapWait, snapSupported, snapReady, scheduleSnap, unsnap, snapAgain, snapLater, measureSnap, applySnap, flushSnap, releaseScale,
         /** Counts of the whole-pixel pass and the time its reads took (performance checks). */
         snapStats: () => ({ ...s.snapCounters, scale: s.layoutScale, waiting: s.pendingSnap.size }),
     };

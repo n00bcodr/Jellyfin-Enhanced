@@ -5,6 +5,8 @@
  * checked against the session it was asked in, and pending saves flushed
  * before the page hides or the browser tab closes.
  */
+import { fetchPastKept } from '../../../core/past-kept';
+import { warnWhileUnsaved } from '../../../core/unsaved';
 import { dashboard } from './host';
 import { find } from './dom';
 import type { SaveStore } from './save-store';
@@ -22,6 +24,8 @@ export interface LifecycleDeps {
     pluginId: string;
     tx(text: unknown): string;
     sectionFiles: readonly string[];
+    /** Whether every one of them has run. */
+    haveRun(): boolean;
     getConfiguration(pluginId: string): Promise<unknown>;
     scriptUrl(file: string, query: string): string;
     leaveWithPending(): Promise<void>;
@@ -86,18 +90,21 @@ function detectTheme(root: HTMLElement): void {
     } catch { /* keep dark */ }
 }
 
-/**
- * Load a script once (resolves when it ran).
- * @param src
- */
+/** Load a script (resolves when it ran). Scripts asked for together download side by side and run in the order asked. */
 function loadScript(src: string): Promise<void> {
     return new Promise((resolve, reject) => {
         const el = document.createElement('script');
+        el.async = false;
         el.src = src;
         el.onload = () => resolve();
         el.onerror = () => reject(new Error(`could not load ${src}`));
         document.head.appendChild(el);
     });
+}
+
+/** Load scripts that build on each other. Fails with the first that did not load, once the others have run: a retry never meets them. */
+async function loadScripts(sources: readonly string[]): Promise<void> {
+    for (const script of await Promise.allSettled(sources.map(loadScript))) if (script.status === 'rejected') throw script.reason;
 }
 
 /** Creates the tab's lifecycle (one per document). */
@@ -141,10 +148,19 @@ export function createLifecycle(deps: LifecycleDeps) {
         followToolbar(root);
         // Another administrator (or server) since the last view: start from nothing.
         const mark = saves.sessionMark();
-        // Who is signed in cannot be read: no settings for no one (activate shows the load error, once).
-        if (!mark.owner) throw new Error('Who is signed in could not be read');
-        const again = (): Promise<PageContext | null> | null => (deps.signedIn() ? show(page) : null);
         const live = mount.active;
+        // Who is signed in cannot be read: no settings for no one (activate shows the load error, once). Edits
+        // not saved stay in the store, for the page Retry builds.
+        if (!mark.owner) {
+            if (live) {
+                mount.active = null;
+                live.ctx.dispose();
+                live.root.replaceChildren();
+                delete live.root.dataset.tab;
+            }
+            throw new Error('Who is signed in could not be read');
+        }
+        const again = (): Promise<PageContext | null> | null => (deps.signedIn() ? show(page) : null);
         if (live && live.page === page && root.contains(live.ctx.root.firstElementChild)) {
             let fresh: Config | null = null;
             try {
@@ -212,6 +228,29 @@ export function createLifecycle(deps: LifecycleDeps) {
     }
 
     /**
+     * Load the section modules, once per document: with them every section and setting is declared (AdminTagsCore.sections).
+     * @param version - Cache-busting version for the module URLs.
+     */
+    function loadSections(version?: string): Promise<void> {
+        if (!modulesLoaded) {
+            const files = (again?: string): string[] => {
+                const query = new URLSearchParams({ ...(version && { v: version }), ...(again && { again }) }).toString();
+                return deps.sectionFiles.map(file => deps.scriptUrl(file, query && `?${query}`));
+            };
+            const loading = loadScripts(files()).catch(() => undefined).then(async () => {
+                // One was refused, or something else came with success: a proxy's own page, which the browser may have kept (so past that
+                // copy, once, and by an address no store on the way knows), or what an updated server sends for old files.
+                if (!deps.haveRun()) await fetchPastKept(files()).then(() => loadScripts(files(String(Date.now()))));
+                if (!deps.haveRun()) throw new Error('not every section module arrived');
+            });
+            modulesLoaded = loading;
+            // A module that failed to load is tried again the next time they are asked for.
+            loading.catch(() => { if (modulesLoaded === loading) modulesLoaded = null; });
+        }
+        return modulesLoaded;
+    }
+
+    /**
      * Mount the Media Tags tab: load the section modules once, build the tab and
      * keep it live across Jellyfin's view lifecycle of the configuration page
      * that holds it. Called again, it reloads the configuration and opens the
@@ -220,14 +259,7 @@ export function createLifecycle(deps: LifecycleDeps) {
      * @param version - Cache-busting version for the module URLs.
      */
     async function mountTab(tab: HTMLElement, version?: string): Promise<PageContext | null> {
-        if (!modulesLoaded) {
-            const query = version ? `?v=${encodeURIComponent(version)}` : '';
-            const loading = deps.sectionFiles.reduce<Promise<void>>((chain, file) => chain.then(() => loadScript(deps.scriptUrl(file, query))), Promise.resolve());
-            modulesLoaded = loading;
-            // A module that failed to load is tried again the next time the tab opens.
-            loading.catch(() => { if (modulesLoaded === loading) modulesLoaded = null; });
-        }
-        await modulesLoaded;
+        await loadSections(version);
         const closestPage = tab.closest('[data-role="page"]');
         const page = closestPage instanceof HTMLElement ? closestPage : tab;
         if (!page.dataset.jeTaWired) {
@@ -245,15 +277,14 @@ export function createLifecycle(deps: LifecycleDeps) {
         if (!unloadWired) {
             unloadWired = true;
             // Leaving the dashboard (reload, closing the tab) with an edit not saved: the browser asks.
-            window.addEventListener('beforeunload', (e) => {
-                if (!saves.hasPending()) return;
+            warnWhileUnsaved(() => {
+                if (!saves.hasPending()) return false;
                 void saves.flush();
-                e.preventDefault();
-                e.returnValue = '';
+                return true;
             });
         }
         return activate(page);
     }
 
-    return { activate, mountTab };
+    return { activate, loadSections, mountTab };
 }

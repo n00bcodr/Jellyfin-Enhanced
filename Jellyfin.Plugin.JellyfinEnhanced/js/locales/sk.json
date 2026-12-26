@@ -179,6 +179,7 @@
     "jellyseerr_modal_requesting": "Žiadame…",
     "jellyseerr_modal_toast_request_success": "{{icon:tv}} Požiadané o {count} série z \"{title}\"",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} Nepodarilo sa požiadať o série",
+    "jellyseerr_not_requested": "O „{title}“ nebolo požiadané.",
     "jellyseerr_modal_title_movie": "Požiadať film",
     "jellyseerr_modal_requested_by": "Vyžiadal(a)",
     "jellyseerr_modal_overview": "Prehľad",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "Ďalší trailer",
     "tv_clip_auto_next": "Automaticky ďalší",
     "tv_clip_pause": "Pozastaviť",
-    "tv_clip_other": "Vyberte iný trailer"
+    "tv_clip_other": "Vyberte iný trailer",
+    "requests_pending_badge_label": "{count} čakajúcich žiadostí",
+    "requests_pending_badge_label_one": "{count} čakajúca žiadosť"
 }

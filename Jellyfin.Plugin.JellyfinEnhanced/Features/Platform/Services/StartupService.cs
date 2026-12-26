@@ -15,6 +15,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Tasks;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Hosting;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 {
@@ -33,13 +34,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private readonly ITaskManager _taskManager;
         private readonly AnalyticsReportingService _analyticsReportingService;
         private readonly HostCompatibilityService _hostCompatibility;
+        private readonly Configuration.UserConfigurationManager _userConfigurationManager;
 
         public string Name => "Jellyfin Enhanced Startup";
         public string Key => "JellyfinEnhancedStartup";
         public string Description => "Initializes Jellyfin Enhanced background services and performs necessary cleanups. The client script is injected at request time by the injection middleware.";
         public string Category => "Jellyfin Enhanced";
 
-        public StartupService(Logger logger, IApplicationPaths applicationPaths, AutoSeasonRequestMonitor autoSeasonRequestMonitor, AutoMovieRequestMonitor autoMovieRequestMonitor, WatchlistMonitor watchlistMonitor, TagCacheService tagCacheService, TagCacheMonitor tagCacheMonitor, SeerrScanTriggerService seerrScanTriggerService, ActivityFavoriteMonitor activityFavoriteMonitor, WhatsNewService whatsNewService, ITaskManager taskManager, AnalyticsReportingService analyticsReportingService, HostCompatibilityService hostCompatibility)
+        public StartupService(Logger logger, IApplicationPaths applicationPaths, AutoSeasonRequestMonitor autoSeasonRequestMonitor, AutoMovieRequestMonitor autoMovieRequestMonitor, WatchlistMonitor watchlistMonitor, TagCacheService tagCacheService, TagCacheMonitor tagCacheMonitor, SeerrScanTriggerService seerrScanTriggerService, ActivityFavoriteMonitor activityFavoriteMonitor, WhatsNewService whatsNewService, ITaskManager taskManager, AnalyticsReportingService analyticsReportingService, HostCompatibilityService hostCompatibility, Configuration.UserConfigurationManager userConfigurationManager)
         {
             _logger = logger;
             _applicationPaths = applicationPaths;
@@ -58,11 +60,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             _taskManager = taskManager;
             _analyticsReportingService = analyticsReportingService;
             _hostCompatibility = hostCompatibility;
+            _userConfigurationManager = userConfigurationManager;
         }
 
         public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
         {
-            await Task.Run(() =>
+            await OwnThread.Run(() =>
             {
                 _logger.Info("Jellyfin Enhanced Startup Task run successfully.");
                 var isStale = _hostCompatibility.IsStale;
@@ -103,6 +106,32 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 // Initialize on-demand Seerr recently-added scan trigger
                 _seerrScanTriggerService.Initialize();
 
+                // Track who can read the cache (any poster tag type on for the
+                // admin or a user, native poster tags, the audio language sync),
+                // with the switch on or off, so turning it on later knows too.
+                try
+                {
+                    _tagCacheService.InitializeDemand(_userConfigurationManager);
+                }
+                catch (System.Exception ex)
+                {
+                    _logger.Error($"[TagCache] Could not read who shows poster tags (the cache stays in service): {ex.Message}");
+                }
+
+                // Another thread again: it asks every file of every person, and one on a network folder that is gone
+                // may never answer.
+                _ = OwnThread.Run(() =>
+                {
+                    try
+                    {
+                        _userConfigurationManager.KeepFilesFromOtherAccounts();
+                    }
+                    catch (System.Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.Warning($"Could not look through the rights of the plugin's files: {ex.Message}");
+                    }
+                });
+
                 // Load tag cache from disk. New/changed items are picked up by the
                 // monitor via Jellyfin's library scan events (ItemAdded/ItemUpdated).
                 // A full rebuild runs daily at 3 AM or can be triggered manually.
@@ -125,16 +154,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 {
                     try
                     {
-                        _tagCacheService.LoadFromDisk();
-                        _tagCacheMonitor.Initialize();
-
-                        // No cache on disk: queue the dedicated BuildTagCacheTask
-                        // instead of building inline, so a slow build shows up
-                        // under its own "Refresh Tag Cache" task, not this one.
-                        if (_tagCacheService.Count == 0)
+                        // Nothing can read the cache: leave it idle (no load, no
+                        // build, no maintenance) until something can; the monitor
+                        // is subscribed anyway and ignores events while idle.
+                        if (_tagCacheService.TryEnterIdleAtStartup())
                         {
-                            _logger.Info("[TagCache] No cache on disk; queuing the tag cache build.");
-                            _taskManager.QueueScheduledTask<BuildTagCacheTask>();
+                            _tagCacheMonitor.Initialize();
+                        }
+                        else
+                        {
+                            // Before the load, so an item changed meanwhile is queued: the cache
+                            // applies nothing until a snapshot or a build is published.
+                            _tagCacheMonitor.Initialize();
+                            _tagCacheService.LoadFromDiskIfUnloaded(settingsJustRead: true);
+
+                            // No cache on disk: queue the dedicated BuildTagCacheTask
+                            // instead of building inline, so a slow build shows up
+                            // under its own "Refresh Tag Cache" task, not this one.
+                            // The same for one an earlier version wrote, shown until then.
+                            if (_tagCacheService.NeedsFullBuild)
+                            {
+                                _logger.Info(_tagCacheService.Count == 0 ? "[TagCache] No cache on disk; queuing the tag cache build." : "[TagCache] The cache on disk is from an earlier version; queuing the tag cache build.");
+                                _taskManager.QueueScheduledTask<BuildTagCacheTask>();
+                            }
                         }
                     }
                     catch (System.Exception ex)
@@ -143,12 +185,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     }
                 }
 
+                _tagCacheService.EndStartupLoad();
+
                 _logger.Info("Jellyfin Enhanced Startup Task completed successfully.");
             }, cancellationToken);
 
             // Fire-and-forget: sends now if a report is due, instead of waiting
-            // for AnalyticsReportTask's daily trigger. No-ops safely otherwise.
-            _ = _analyticsReportingService.ReportIfDueAsync(CancellationToken.None);
+            // for AnalyticsReportTask's daily trigger. No-ops safely otherwise. Not on
+            // this thread: a report counts what is in the files of every person first.
+            _ = Task.Run(() => _analyticsReportingService.ReportIfDueAsync(CancellationToken.None), CancellationToken.None);
         }
 
         // Request-time script injection.

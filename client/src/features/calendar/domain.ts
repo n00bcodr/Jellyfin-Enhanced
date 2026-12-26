@@ -26,7 +26,7 @@ export function dateKey(value: string): string {
  const date = releaseDate(value);
  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
 }
-export function calendarResponse(value: unknown): {events: CalendarEvent[]; errors: InstanceError[]} {
+export function calendarResponse(value: unknown): {events: CalendarEvent[]; errors: InstanceError[]; older: boolean; settling: boolean; userData: {id: string; isFavorite: boolean; isWatched: boolean}[]} {
  if (!record(value) || (!Array.isArray(value.events) && !Array.isArray(value.errors))) throw new TypeError('Invalid calendar response');
  if (value.events !== undefined && !Array.isArray(value.events)) throw new TypeError('Invalid calendar events');
  if (value.errors !== undefined && !Array.isArray(value.errors)) throw new TypeError('Invalid calendar errors');
@@ -48,13 +48,13 @@ export function calendarResponse(value: unknown): {events: CalendarEvent[]; erro
  }
  const errors = (Array.isArray(value.errors) ? value.errors : []).map((row: unknown) => {
   if (!record(row)) throw new TypeError('Invalid calendar instance error');
-  return {source: text(row,'source'),instanceName: text(row,'instanceName'),reason: text(row,'reason')};
+  return {source: text(row,'source'),instanceName: text(row,'instanceName'),reason: text(row,'reason'),code: text(row,'code')};
  });
- return {events,errors};
+ return {events,errors,older: value.older === true,settling: value.settling === true,userData: value.userData === undefined ? [] : userData(value.userData)};
 }
-export function userDataResponse(value: unknown) {
- if (!record(value) || !Array.isArray(value.results)) throw new TypeError('Invalid calendar user data');
- return value.results.map((row: unknown) => {
+function userData(value: unknown) {
+ if (!Array.isArray(value)) throw new TypeError('Invalid calendar user data');
+ return value.map((row: unknown) => {
   if (!record(row) || typeof row.id !== 'string') throw new TypeError('Invalid calendar user data item');
   return {id:row.id,isFavorite:boolean(row,'isFavorite') ?? false,isWatched:boolean(row,'isWatched') ?? false};
  });

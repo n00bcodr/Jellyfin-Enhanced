@@ -1,4 +1,10 @@
-import { captureIdentity, hostClient, isSameIdentity, type ChromeSession, type EventsContext, type IdentitySnapshot, type BodyMutationCallback, type Unsubscribe } from './host';
+import type { Live } from '../../core/live';
+import { captureIdentity, hostClient, isSameIdentity, type ChromeCore, type ChromeSession, type EventsContext, type IdentitySnapshot, type BodyMutationCallback, type Unsubscribe } from './host';
+import { isQuestionMark, latinCombo } from '../shared/latin-combo';
+import { addsControls, playerVideo } from '../shared/osd-playback';
+import { finishTypedWords } from './typed-word';
+import { createSearchKey, type SearchKeyBridge } from './search-key';
+import { isTyping } from './typing';
 
 /** Home surface context captured on a card's menu trigger for the next action sheet. */
 export interface RemoveContext { itemId: string; surface: unknown; card: Element; ts: number }
@@ -7,6 +13,8 @@ type PressHandler = (event: Event) => void;
 /** The JE facade members the core event wiring reads and publishes. */
 export interface EventsBridge {
     session?: ChromeSession;
+    live?: Live;
+    core?: Pick<ChromeCore, 'lifecycle'> & SearchKeyBridge['core'];
     internals?: { canonicalCombo?: (combo: unknown) => unknown };
     /** The same function, published as chrome's facade for the settings panel's shortcut editor (step C4). */
     canonicalCombo?: (combo: unknown) => unknown;
@@ -25,7 +33,7 @@ export interface EventsBridge {
     IconName?: { LINK?: unknown };
     isVideoPage(): boolean;
     showEnhancedPanel?(): void;
-    cycleAspect?(): void; togglePlaybackInfo?(): void;
+    cycleAspect?(): void; togglePlaybackInfo?(): void; toggleEpisodePreview?(): void;
     cycleSubtitleTrack?(): void; cycleAudioTrack?(): void; openTrackMenu?(selector: string, missingKey: string): void;
     resetPlaybackSpeed?(): void; adjustPlaybackSpeed?(direction: 'increase' | 'decrease'): void;
     skipIntroOutro?(): void; frameStep?(direction: 'back' | 'forward'): void;
@@ -33,7 +41,7 @@ export interface EventsBridge {
     toggleSubtitleSync?(): void; addSubtitleSyncButton?(): void; addPlayerButtons?(): void;
     jumpToLastPosition?(): void; jumpToPercentage?(percent: number): void;
     addOsdSettingsButton?(): void; initializeAutoSkipObserver?(): void; applySavedStylesWhenReady?(): void;
-    attachSeekTracker?(video: HTMLVideoElement): void; stopAutoSkip?(): void;
+    attachSeekTracker?(video: HTMLVideoElement): void; watchingTogether?(): boolean; stopAutoSkip?(): void;
     watchOsdPosition?(): void; stopWatchingOsdPosition?(): void;
     addRandomButton?(): void; addUserPreferencesLink?(): void;
     injectGlobalStyles?(): void; addPluginMenuButton?(): void; addUserMenuLink?(): void;
@@ -42,9 +50,8 @@ export interface EventsBridge {
     handleLongPressDown?: PressHandler; handleLongPressUp?: PressHandler; handleLongPressMove?: PressHandler;
     handleLongPressClick?: PressHandler; handleLongPressCancel?: PressHandler;
     helpers: {
-        createObserver(id: string, callback: () => void, target: Node, options: MutationObserverInit): unknown;
         throttle(callback: () => void, limit: number): () => void;
-        onBodyMutation(id: string, callback: BodyMutationCallback, options?: { priority?: number }): Unsubscribe | unknown;
+        onBodyMutation(id: string, callback: BodyMutationCallback, options?: { priority?: number; outsideCards?: boolean }): Unsubscribe | unknown;
     };
     keyListener?: (event: KeyboardEvent) => void;
     initializeEnhancedScript?: () => void;
@@ -70,23 +77,30 @@ export function canonicalCombo(combo: unknown): unknown {
     const key = /^[a-zA-Z]$/.test(rest) ? rest.toUpperCase() : rest;
     return MODIFIER_ORDER.filter(name => modifiers.has(name)).map(name => name + '+').join('') + key;
 }
-export function canonicalShortcuts(active: Record<string, unknown> | undefined): Record<string, unknown> {
+function canonicalShortcuts(active: Record<string, unknown> | undefined): Record<string, unknown> {
     const canonical: Record<string, unknown> = {};
     for (const [name, combo] of Object.entries(active || {})) canonical[name] = canonicalCombo(combo);
     return canonical;
 }
 
-const isTyping = (): boolean => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName ?? '');
+/**
+ * Windows that keep the focus to themselves: Jellyfin's in React (MUI; its menus and its drawer, too) and JE's own. Settings opened
+ * over one could not be typed in, lay behind it, or stayed when Escape closed it. Over the pause screen they work.
+ */
+const KEEPS_FOCUS = '.MuiModal-root, [aria-modal="true"]:not(#pause-screen-overlay)';
 const SHEET_SELECTOR = '.actionSheet, .actionSheetScroller, .dialogContainer';
 
 export function createEvents(ctx: EventsContext) {
     const JE = ctx.core;
+    const search = createSearchKey(JE, isTyping);
     let installed = false;
 
-    /** Always active: opens the panel unless it is open or the user is typing. */
+    /** Always active: opens the panel unless it is open, the user is typing or a window keeps the focus (by the focus: closed menus stay in the page). */
     function panelKeyListener(event: KeyboardEvent): void {
-        if (document.getElementById('jellyfin-enhanced-panel') || isTyping()) return;
-        if (event.key === '?') {
+        keepFocusOfBusyButton(event);
+        if (document.getElementById('jellyfin-enhanced-panel') || isTyping() || document.activeElement?.closest(KEEPS_FOCUS) || search.opening()) return;
+        // (One of the others may have been recorded for a shortcut before it opened the panel: that goes first.)
+        if (isQuestionMark(event.key) && (event.key === '?' || JE.pluginConfig?.DisableAllShortcuts || !Object.values(canonicalShortcuts(JE.state.activeShortcuts)).includes(JE.keyCombo(event)))) {
             event.preventDefault();
             event.stopPropagation();
             JE.showEnhancedPanel?.();
@@ -111,15 +125,8 @@ export function createEvents(ctx: EventsContext) {
             // Toggles jellyfin-web's own stats panel through its settings menu, kept invisible;
             // the plugin-rendered overlay is the fallback (player/playback-info.ts).
             ['ShowPlaybackInfo', () => JE.togglePlaybackInfo?.()],
-            ['SubtitleMenu', () => {
-                const open = [...document.querySelectorAll('.actionSheetContent .actionSheetTitle')].find(el => el.textContent === 'Subtitles');
-                if (open) {
-                    document.querySelector('.dialogBackdrop.dialogBackdropOpened')?.remove();
-                    document.querySelector('.dialogContainer')?.remove();
-                } else {
-                    JE.openTrackMenu?.('button.btnSubtitles', 'toast_no_subtitles_found');
-                }
-            }],
+            // A second press closes it.
+            ['SubtitleMenu', () => JE.openTrackMenu?.('button.btnSubtitles', 'toast_no_subtitles_found')],
             // Ships without a key (upstream #1129). An open menu (Escape closes it) is not stacked on.
             ['AudioMenu', () => { if (!document.querySelector('.actionSheet')) JE.openTrackMenu?.('button.btnAudio', 'toast_no_audio_tracks_found'); }],
             // Never on auto-repeat: each cycle is a real stream switch (transcode restarts).
@@ -128,21 +135,7 @@ export function createEvents(ctx: EventsContext) {
             ['ResetPlaybackSpeed', () => JE.resetPlaybackSpeed?.()],
             ['IncreasePlaybackSpeed', () => JE.adjustPlaybackSpeed?.('increase')],
             ['DecreasePlaybackSpeed', () => JE.adjustPlaybackSpeed?.('decrease')],
-            ['OpenEpisodePreview', () => {
-                const focus = document.getElementById('popupFocusContainer');
-                if (focus?.classList.contains('opened')) {
-                    // Current InPlayerEpisodePreview wraps everything in #previewPopup;
-                    // older versions add a separate backdrop and dialog container.
-                    const popup = document.getElementById('previewPopup');
-                    if (popup) popup.remove();
-                    else {
-                        document.getElementById('dialogBackdropContainer')?.remove();
-                        document.getElementById('dialogContainer')?.remove();
-                    }
-                } else {
-                    document.querySelector<HTMLElement>('button#popupPreviewButton.autoSize.paper-icon-button-light[is="paper-icon-button-light"]')?.click();
-                }
-            }],
+            ['OpenEpisodePreview', () => JE.toggleEpisodePreview?.()],
             ['SkipIntroOutro', () => JE.skipIntroOutro?.()],
             ['FrameStepBack', () => JE.frameStep?.('back')],
             ['FrameStepForward', () => JE.frameStep?.('forward')],
@@ -155,19 +148,24 @@ export function createEvents(ctx: EventsContext) {
 
     /** The main shortcut listener; JE.keyListener keeps this identity for add/remove callers. */
     function keyListener(event: KeyboardEvent): void {
-        if (isTyping()) return;
+        if (search.takes(event)) return;
+        if (JE.pluginConfig?.DisableAllShortcuts || isTyping()) return;
         // A JE dialog that handles its own keys (subtitle sync) is focused.
         if (event.target instanceof Element && event.target.closest('[data-je-own-keys]')) return;
         // A key recorder (admin shortcut grid) is capturing the next press.
         if (document.activeElement?.hasAttribute('data-je-key-recorder')) return;
         const key = event.key;
-        const combo = JE.keyCombo(event);
+        let combo = JE.keyCombo(event);
+        // Tab moves focus and Escape closes things everywhere; the editors used to save them as shortcuts.
+        if (key === 'Tab' || combo === 'Escape') return;
         const shortcuts = canonicalShortcuts(JE.state.activeShortcuts);
+        combo = latinCombo(combo, event, Object.values(shortcuts));
 
+        const onVideoPage = JE.isVideoPage();
+        let done = true;
         if (combo === shortcuts.OpenSearch) {
             event.preventDefault();
-            document.querySelector<HTMLElement>('button.headerSearchButton')?.click();
-            setTimeout(() => document.querySelector<HTMLElement>('input[type="search"]')?.focus(), 100);
+            search.open(event);
             JE.toast(JE.t('toast_search'));
         } else if (combo === shortcuts.GoToHome) {
             event.preventDefault();
@@ -180,21 +178,28 @@ export function createEvents(ctx: EventsContext) {
         } else if (combo === shortcuts.QuickConnect) {
             event.preventDefault();
             window.location.hash = '#/quickconnect';
-            JE.toast(`${JE.icon?.(JE.IconName?.LINK) ?? ''} Quick Connect`);
-        } else if (combo === shortcuts.PlayRandomItem && !JE.isVideoPage()) {
+            JE.toast(`${JE.icon?.(JE.IconName?.LINK) ?? ''} ${JE.t('shortcut_QuickConnect')}`);
+        } else if (combo === shortcuts.PlayRandomItem && !onVideoPage) {
             event.preventDefault();
-            document.getElementById('randomItemButton')?.click();
+            // One press, one title: a held key repeats faster than anybody can see one.
+            if (!event.repeat) document.getElementById('randomItemButton')?.click();
+        } else done = false;
+        if (done) {
+            // One press, one action: the player may use the same key, as it does the number keys.
+            if (onVideoPage) event.stopImmediatePropagation();
+            return;
         }
 
         // Not gated on a <video> element: Jellyfin Desktop and Jellyfin Media Player play through mpv and have
         // none. Each action uses the element when there is one and jellyfin-web's own OSD controls otherwise,
         // or says it isn't available with this player.
-        if (!JE.isVideoPage()) return;
+        if (!onVideoPage) return;
         const action = playerActions(event).find(([name]) => combo === shortcuts[name]);
         if (action) {
             event.preventDefault();
             event.stopImmediatePropagation();
             action[1]();
+            return;
         }
         // jellyfin-web seeks on the number keys itself; Jellyfin 12 goes by the physical key (event.code), so a
         // shifted or non-Latin digit row seeks too. Disabling the shortcut keeps the key from it (upstream #1131).
@@ -218,7 +223,7 @@ export function createEvents(ctx: EventsContext) {
                 JE.initializeAutoSkipObserver?.();
                 JE.applySavedStylesWhenReady?.();
                 // A player without a <video> (mpv in Jellyfin Desktop) is tracked through the OSD's position text.
-                const video = document.querySelector('video');
+                const video = playerVideo();
                 if (video) JE.attachSeekTracker?.(video);
                 JE.watchOsdPosition?.();
             } else {
@@ -226,11 +231,18 @@ export function createEvents(ctx: EventsContext) {
                 JE.stopWatchingOsdPosition?.();
             }
         };
-        JE.helpers.createObserver('dom-observer', JE.helpers.throttle(() => {
+        JE.helpers.onBodyMutation('player-controls', records => {
+            if (!JE.isVideoPage() || !addsControls(records)) return;
+            JE.addOsdSettingsButton?.();
+            JE.addSubtitleSyncButton?.();
+            JE.addPlayerButtons?.();
+        }, { priority: 2, outsideCards: true }); // before the bookmark button (1), which stands to their right
+        // The player, the header and the preferences page: nothing of it is in a card, and cards change all through a scroll.
+        JE.helpers.onBodyMutation('dom-observer', JE.helpers.throttle(() => {
             runPageSpecificFunctions();
             JE.addRandomButton?.();
             JE.addUserPreferencesLink?.();
-        }, 100), document.body, { childList: true, subtree: true });
+        }, 100), { outsideCards: true });
     }
 
     /**
@@ -258,10 +270,15 @@ export function createEvents(ctx: EventsContext) {
             return false;
         };
         JE.helpers.onBodyMutation('action-sheets', mutations => {
+            // Remove is off by default, and runInjection then does nothing: skip the scan, which walks every added
+            // subtree before paint. Read on each batch, so turning it on in the panel or switching user applies from
+            // the next one. Only a known off skips: while a user switch has cleared the settings to {}, settings that
+            // land before the frame still get the row (runInjection decides).
+            if (JE.currentSettings?.removeContinueWatchingEnabled === false) return;
             if (scheduled || !touchesActionSheet(mutations)) return;
             scheduled = true;
             requestAnimationFrame(runInjection);
-        }, { priority: 1 });
+        }, { priority: 1, outsideCards: true });
     }
 
     /** Capture which home surface a card belongs to, on the menu trigger: the only moment the card is known. */
@@ -274,7 +291,6 @@ export function createEvents(ctx: EventsContext) {
             if (!itemId) { JE.state.removeContext = null; return; }
             const surface = typeof JE.detectCardSurface === 'function' ? JE.detectCardSurface(card) : null;
             JE.state.removeContext = { itemId, surface, card, ts: Date.now() };
-            if (surface) console.log(`🪼 Jellyfin Enhanced: ${String(surface)} item detected for Remove action sheet:`, itemId);
         };
         // Clicks inside an open sheet/dialog are menu interactions, not card triggers.
         const insideOpenMenu = (target: Element): boolean => !!target.closest('.actionSheetContent, .actionSheet, .dialogContainer, dialog');
@@ -362,11 +378,12 @@ export function createEvents(ctx: EventsContext) {
             if (event.target === autoPipVideo) autoPipVideo = null;
         }, true);
         document.addEventListener('visibilitychange', () => {
-            const video = document.querySelector('video');
+            const video = playerVideo();
             if (!video) return;
             JE.attachSeekTracker?.(video);
             if (document.hidden) {
-                if (!video.paused && JE.currentSettings.autoPauseEnabled) {
+                // A SyncPlay group plays on without this player, which would then be behind it.
+                if (!video.paused && JE.currentSettings.autoPauseEnabled && !JE.watchingTogether?.()) {
                     pausedOwners.set(video, { identity: captureIdentity(JE.session, hostClient()), source: mediaSource(video) });
                     video.pause();
                     video.dataset.wasPlayingBeforeHidden = 'true';
@@ -378,16 +395,12 @@ export function createEvents(ctx: EventsContext) {
                         if (!document.hidden) exitAutoPip();
                     }).catch((error: unknown) => {
                         // Expected in Chromium without a gesture; the browser may open its own PiP.
-                        if (error instanceof Error && error.name === 'NotAllowedError') {
-                            console.debug('🪼 Jellyfin Enhanced: Auto PiP not allowed by the browser:', error.message);
-                        } else {
-                            console.error('🪼 Jellyfin Enhanced: Auto PiP Error:', error);
-                        }
+                        if (!(error instanceof Error && error.name === 'NotAllowedError')) console.error('🪼 Jellyfin Enhanced: Auto PiP Error:', error);
                     });
                 }
             } else {
                 const owner = pausedOwners.get(video);
-                if (video.paused && video.dataset.wasPlayingBeforeHidden === 'true' && JE.currentSettings.autoResumeEnabled
+                if (video.paused && JE.currentSettings.autoResumeEnabled
                     && owner && owner.source === mediaSource(video)
                     && isSameIdentity(owner.identity, captureIdentity(JE.session, hostClient()))) {
                     // Autoplay policy may refuse a resume without a gesture; that is not a page error.
@@ -397,6 +410,29 @@ export function createEvents(ctx: EventsContext) {
                 exitAutoPip();
             }
         });
+    }
+
+    /**
+     * A button that switches itself off while it works loses the focus in the browser, and a remote then starts again
+     * at the top of the page. Pressed by key it gets the focus back as soon as it can be used again, unless the focus
+     * has gone somewhere else meanwhile.
+     */
+    function keepFocusOfBusyButton(event: KeyboardEvent): void {
+        const button = document.activeElement;
+        if (event.key !== 'Enter' && event.key !== ' ' || !(button instanceof HTMLButtonElement)) return;
+        const giveBack = (): void => {
+            if (document.activeElement === document.body && button.isConnected) button.focus({ preventScroll: true });
+        };
+        // By then the key has pressed it; Space does so as it is let go.
+        setTimeout(() => {
+            if (!button.disabled) { giveBack(); return; }
+            const waiting = new MutationObserver(() => {
+                if (button.disabled) return;
+                waiting.disconnect();
+                giveBack();
+            });
+            waiting.observe(button, { attributes: true, attributeFilter: ['disabled'] });
+        }, 200);
     }
 
     /** Wire the core listeners and observers. Repeated calls rerun setup without duplicating listeners. */
@@ -411,10 +447,15 @@ export function createEvents(ctx: EventsContext) {
         observeActionSheets();
         if (installed) return;
         installed = true;
+        JE.live?.feature({ name: 'local-storage-reset', config: ['ClearLocalStorageTimestamp'], apply: clearLocalStorageIfRequested });
         addContextMenuListener();
+        // Before the shortcuts: it says which letters are none.
+        const words = new AbortController();
+        JE.core?.lifecycle?.register('typed-words').track(words);
+        finishTypedWords(words.signal);
         document.addEventListener('keydown', panelKeyListener);
         // Capture phase: a matching player shortcut runs before (and suppresses) the host's own key handlers.
-        if (!JE.pluginConfig.DisableAllShortcuts) document.addEventListener('keydown', keyListener, true);
+        document.addEventListener('keydown', keyListener, true);
         installLongPress();
         installVisibility();
     }

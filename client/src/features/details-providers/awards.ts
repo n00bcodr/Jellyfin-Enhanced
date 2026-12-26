@@ -1,20 +1,22 @@
 /** Awards banner (Wikidata via the plugin) on item details pages. */
+import { escapeHtml } from '../../core/ui/escape-html';
 import { bridge, currentUserId } from './host';
 import type { AwardsBridge } from './host';
-import { detailPageHook, detailsLease, hashItemId, lookupDetailsItem, removeFirst } from './page';
+import { detailsLease, hashItemId, lookupDetailsItem, removeFirst } from './page';
+import { lookupSeriesIds } from './series-ids';
+import { holdPlace, onDetailsDrawn, visibleDetailPage } from '../shared/details-drawn';
+import type { Undo } from '../../core/live';
+import { liveFeature } from '../shared/live-feature';
 import { pathSegment } from './links';
 import { awardBodyIcon, isUnconfirmed, normalizeAwardsData, resolveProviderTarget, sortAwards, sparklesSvg } from './provider-domain';
 import type { AwardsData } from './provider-domain';
 
 const JE = bridge<AwardsBridge>('Awards');
 
-JE.initializeAwardsScript = function initializeAwardsScript() {
-    if (!JE.pluginConfig?.ShowAwards) {
-        console.log('🪼 Jellyfin Enhanced: Awards feature disabled.');
-        return;
-    }
-    const logPrefix = '🪼 Jellyfin Enhanced: Awards:';
-    const escapeHtml = (value: string) => (typeof JE.escapeHtml === 'function' ? JE.escapeHtml(value) : String(value));
+const logPrefix = '🪼 Jellyfin Enhanced: Awards:';
+
+function startAwards(undo: Undo): () => void {
+    let stopped = false;
 
     function injectCss(): void {
         const styleId = 'je-awards-styles';
@@ -23,6 +25,7 @@ JE.initializeAwardsScript = function initializeAwardsScript() {
         style.id = styleId;
         style.textContent = AWARDS_CSS;
         document.head.appendChild(style);
+        undo(() => { style.remove(); });
     }
     function removeAwardsSection(page: ParentNode | null): void {
         try {
@@ -102,7 +105,7 @@ JE.initializeAwardsScript = function initializeAwardsScript() {
         if (awardsData.wins > 0) parts.push(JE.t('awards_wins_count', { count: awardsData.wins }));
         if (awardsData.nominations > 0) parts.push(JE.t('awards_nominations_count', { count: awardsData.nominations }));
         const summary = document.createElement('summary');
-        summary.className = 'je-awards-summary';
+        summary.className = 'je-awards-summary focusable';
         summary.innerHTML = `
                 <div class="je-awards-sparkles" aria-hidden="true">${sparklesSvg()}</div>
                 <div class="je-awards-label">
@@ -110,7 +113,7 @@ JE.initializeAwardsScript = function initializeAwardsScript() {
                     <span class="je-awards-wordmark">${escapeHtml(JE.t('awards_label'))}</span>
                 </div>
                 <div class="je-awards-divider"></div>
-                <div class="je-awards-stats">${parts.map(escapeHtml).join(' &nbsp;|&nbsp; ')}</div>
+                <div class="je-awards-stats">${parts.map(part => escapeHtml(part)).join(' &nbsp;|&nbsp; ')}</div>
                 <i class="material-icons expand-icon" aria-hidden="true">expand_more</i>
             `;
         section.appendChild(summary);
@@ -118,10 +121,8 @@ JE.initializeAwardsScript = function initializeAwardsScript() {
         return section;
     }
 
-    function insertBanner(contextPage: Element, awardsData: AwardsData | null): void {
+    function insertBanner(contextPage: Element, banner: HTMLElement): void {
         removeAwardsSection(contextPage);
-        if (!awardsData || !awardsData.found || (awardsData.wins === 0 && awardsData.nominations === 0)) return;
-        const banner = buildAwardsSection(awardsData);
         // Directly below Reviews, else the anchors reviews use; both insert after
         // a shared anchor, which self-orders whichever renders first.
         // #similarCollapsible ("More Like This") is the last-resort landmark,
@@ -142,38 +143,51 @@ JE.initializeAwardsScript = function initializeAwardsScript() {
         console.error(`${logPrefix} Could not find a suitable anchor to insert the awards banner. contextPage:`, contextPage);
     }
 
-    async function processPage(visiblePage: Element): Promise<void> {
-        if (!JE.pluginConfig?.ShowAwards) {
-            removeAwardsSection(visiblePage);
-            return;
-        }
+    async function processPage(visiblePage: Element, opening = false): Promise<void> {
         try {
             const itemId = hashItemId();
             const userId = currentUserId();
             if (!itemId || !userId) return;
             // Results apply only to the page and session they were fetched for.
-            const lease = detailsLease(JE.session, itemId, visiblePage);
+            const page = detailsLease(JE.session, itemId, visiblePage);
+            const lease = { current: () => !stopped && page.current() };
             const item = await lookupDetailsItem(JE.helpers, itemId, true, userId);
             // Person: the TMDB person id (person mode, a different id space).
-            const { target } = await resolveProviderTarget(item, true, seriesId => lookupDetailsItem(JE.helpers, seriesId, true, userId));
+            const { target } = await resolveProviderTarget(item, true, seriesId => lookupSeriesIds(JE.helpers, itemId, seriesId, userId));
             // A superseded visit stops before any provider request.
             if (!lease.current()) return;
             if (!target) {
                 if (lease.current()) removeAwardsSection(visiblePage);
                 return;
             }
+            const insert = (banner: HTMLElement) => insertBanner(visiblePage, banner);
+            const none = holdPlace(visiblePage, '.je-awards-section', () => buildAwardsSection({ found: true, wins: 1, nominations: 0, awards: [] }), insert, opening);
             const awardsData = await fetchAwards(target.tmdbId, target.mediaType);
-            if (lease.current()) insertBanner(visiblePage, awardsData);
+            if (!lease.current()) return;
+            if (awardsData?.found && (awardsData.wins || awardsData.nominations)) insert(buildAwardsSection(awardsData));
+            else none();
         } catch (error) {
             console.error(`${logPrefix} Error processing page:`, error);
         }
     }
 
     injectCss();
-    const unregister = JE.helpers.onViewPage(
-        detailPageHook(() => !!JE.pluginConfig?.ShowAwards, () => unregister?.(), page => { void processPage(page); }, true),
-        { pages: null, fetchItem: false, immediate: true });
-};
+    undo(onDetailsDrawn(JE.helpers, (page, opening) => { void processPage(page, opening); }));
+    undo(() => {
+        stopped = true;
+        document.querySelectorAll('.je-awards-section').forEach(section => { section.remove(); });
+    });
+    return () => {
+        const page = visibleDetailPage();
+        if (page) void processPage(page);
+    };
+}
+
+JE.initializeAwardsScript = liveFeature(JE, {
+    name: 'awards', config: ['ShowAwards'], answers: true, words: true,
+    enabled: () => !!JE.pluginConfig?.ShowAwards,
+    start: startAwards
+});
 
 const AWARDS_CSS = `
                 .je-awards-label .je-msym-rounded {
@@ -190,6 +204,7 @@ const AWARDS_CSS = `
                     -webkit-font-feature-settings: 'liga';
                     font-feature-settings: 'liga';
                 }
+                .layout-tv .je-awards-section:not([open]) > :not(summary) { display: none; } /* as .tmdb-reviews-section: a TV remote */
                 .je-awards-section {
                     /* Some themes (e.g. ElegantFin) style .detailSection as a
                        grid, which blows this <details> out to a huge width —

@@ -55,7 +55,7 @@ export function createLogoTags(JE: TagRuntimeBridge) {
     function shortName(name: string): string {
         const text = String(name || '').trim();
         if (text.length <= TEXT_MAX_LENGTH) return text;
-        const words = text.split(/[\s\-–—/&+]+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+        const words = text.split(/[\s\-\u2013\u2014/&+]+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
         if (words.length >= 2) {
             return words.slice(0, 4).map((w) => (w.match(/[\p{L}\p{N}]/u) || [''])[0].toUpperCase()).join('');
         }
@@ -270,7 +270,6 @@ export function createLogoTags(JE: TagRuntimeBridge) {
         },
         pipeline: {
             needsFirstEpisode: false,
-            needsParentSeries: false,
             render(ctx: TagCtx, el, item) {
                 if (ctx.shouldIgnore(el)) return;
                 if (ctx.isTagged(el)) return;

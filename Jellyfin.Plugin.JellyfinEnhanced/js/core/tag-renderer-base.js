@@ -33,6 +33,7 @@
     either: () => either,
     errorStatus: () => errorStatus,
     finite: () => finite,
+    hasOwn: () => hasOwn,
     idText: () => idText,
     isRecord: () => isRecord,
     memberRecord: () => memberRecord,
@@ -43,7 +44,8 @@
     record: () => record,
     records: () => records,
     stringList: () => stringList,
-    text: () => text
+    text: () => text,
+    tmdbIdOf: () => tmdbIdOf
   });
   var EMPTY = Object.freeze({});
   function isRecord(value) {
@@ -83,14 +85,21 @@
   function idText(value) {
     return typeof value === "string" && value || typeof value === "number" && Number.isFinite(value) ? String(value) : null;
   }
+  function tmdbIdOf(item) {
+    const providers = record(item?.ProviderIds);
+    return idText(providers.Tmdb) ?? idText(providers.tmdb) ?? idText(item?.TmdbId);
+  }
   function either(value, key) {
     return isRecord(value) ? value[key] ?? value[key.charAt(0).toUpperCase() + key.slice(1)] : void 0;
   }
   function errorStatus(error) {
     return isRecord(error) && typeof error.status === "number" ? error.status : 0;
   }
+  function hasOwn(value, key) {
+    return Object.prototype.hasOwnProperty.call(value, key);
+  }
   function own(table, key) {
-    return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : void 0;
+    return hasOwn(table, key) ? table[key] : void 0;
   }
 
   // client/src/features/media-tags/host.ts
@@ -119,7 +128,7 @@
   function settingsUi(JE2) {
     return JE2.internals?.enhancedUi;
   }
-  var settingsUiLoaded = (JE2) => JE2.loader?.ensure(["settings"]);
+  var settingsUiLoaded = (JE2) => JE2.loader?.ensure(["settings-media-tags"]);
   function hasApiClient() {
     const host = window;
     return host.ApiClient !== void 0 && host.ApiClient !== null;
@@ -183,6 +192,17 @@
         return { src, width, height };
       }
     };
+  }
+
+  // client/src/features/media-tags/pipeline/lookup-needs.ts
+  function neededSeriesId(item, needs) {
+    if (item.Type !== "Season" && item.Type !== "Episode") return null;
+    const seriesId = idText(item.SeriesId);
+    return seriesId && needs.some((renderer) => renderer.needsParentSeries?.(item)) ? seriesId : null;
+  }
+  function lacksLookup(renderer, item, extras) {
+    if (renderer.needsFirstEpisode && isRecord(item.FirstEpisode) && !extras?.firstEpisode) return true;
+    return !extras?.parentSeries && neededSeriesId(item, [renderer]) !== null;
   }
 
   // client/src/features/media-tags/pipeline/scopes.ts
@@ -320,18 +340,7 @@
     function resolvePosition(userKey, pluginKey, fallback) {
       const configured = JE2.currentSettings?.[userKey] || JE2.pluginConfig?.[pluginKey] || fallback;
       const pos = typeof configured === "string" ? configured : fallback;
-      const isTop = pos.includes("top");
-      const isLeft = pos.includes("left");
-      return {
-        pos,
-        isTop,
-        isLeft,
-        topVal: isTop ? "6px" : "auto",
-        bottomVal: isTop ? "auto" : "6px",
-        leftVal: isLeft ? "6px" : "auto",
-        rightVal: isLeft ? "auto" : "6px",
-        needsTopRightOffset: isTop && !isLeft
-      };
+      return { pos };
     }
     function toKebab(camel) {
       return camel.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
@@ -341,7 +350,7 @@
       const hosts = isHostList(hostOrHosts) ? hostOrHosts : [hostOrHosts];
       const stacks = [];
       for (const host of hosts) {
-        if (!host) continue;
+        if (!host || host.classList.contains("je-tag-slot")) continue;
         const groups = /* @__PURE__ */ new Map();
         for (const child of host.children) {
           if (!(child instanceof HTMLElement)) continue;
@@ -395,15 +404,7 @@
         applyCornerStacking(hosts);
       });
     }
-    const cardByEl = /* @__PURE__ */ new WeakMap();
-    function cardOf(el) {
-      let card = cardByEl.get(el);
-      if (card === void 0) {
-        card = el.closest(".card");
-        cardByEl.set(el, card);
-      }
-      return card;
-    }
+    const cardOf = (el) => el.closest(".card");
     function createTag(name, spec) {
       const logPrefix = spec.logPrefix;
       const containerClass = spec.containerClass;
@@ -415,9 +416,11 @@
         hot: null,
         localStorageEnabled: false,
         cacheTtl: 30 * 24 * 60 * 60 * 1e3,
-        ignoreSelectors: null,
+        ignoreSelectors: [],
         // ignoreSelectors joined into one selector list.
-        ignoreSelector: null,
+        ignoreSelector: "",
+        // The DisableTagsOnSearchPage both were made for.
+        ignoreSearch: null,
         saveRegistered: false,
         unloadRegistered: false
       };
@@ -491,24 +494,24 @@
           dirty();
         } else for (const id of updatedIds) discard(String(id));
       }
-      function buildIgnoreSelectors() {
-        const list = [...spec.ignoreSelectors || STANDARD_IGNORE_SELECTORS];
-        if (JE2.pluginConfig?.DisableTagsOnSearchPage === true) {
-          list.push(spec.searchPageIgnoreSelector || "#searchPage .cardImageContainer");
-        }
-        return list;
+      function readIgnoreSelectors() {
+        const search = JE2.pluginConfig?.DisableTagsOnSearchPage === true;
+        if (state.ignoreSearch === search) return;
+        state.ignoreSearch = search;
+        state.ignoreSelectors = [...spec.ignoreSelectors || STANDARD_IGNORE_SELECTORS];
+        if (search) state.ignoreSelectors.push(spec.searchPageIgnoreSelector || "#searchPage .cardImageContainer");
+        state.ignoreSelector = state.ignoreSelectors.join(", ");
       }
       function defaultShouldIgnore(el) {
-        const selectors = state.ignoreSelectors ?? (state.ignoreSelectors = buildIgnoreSelectors());
-        const selector = state.ignoreSelector ?? (state.ignoreSelector = selectors.join(", "));
+        readIgnoreSelectors();
         const target = el.closest(".cardImageContainer") || el.closest(".cardScalable")?.querySelector(".cardImageContainer") || el;
         try {
-          return target.closest(selector) !== null;
+          return target.closest(state.ignoreSelector) !== null;
         } catch {
-          return selectors.some((selector2) => {
+          return state.ignoreSelectors.some((selector) => {
             try {
-              if (target.matches(selector2)) return true;
-              return target.closest(selector2) !== null;
+              if (target.matches(selector)) return true;
+              return target.closest(selector) !== null;
             } catch {
               return false;
             }
@@ -665,17 +668,14 @@
         removeExistingOverlay(el) {
           layoutFor(name)?.removeGroup(el, name);
           const existing = el.querySelector(`.${containerClass}`);
-          if (existing) existing.remove();
+          if (!existing) return;
+          existing.remove();
+          if (!layoutFor(name)) scheduleCornerStacking(el);
         },
         /**
          * Hand the overlay to the layout controller (or, for a renderer it
          * does not manage, append it) if it has content, and mark the card
-         * tagged. Unmanaged overlays are NOT corner-stacked here: up to 4 renderers can each
-         * commit an overlay onto the same host, and re-measuring
-         * (getBoundingClientRect) after every single one forces a layout
-         * per renderer per card. The pipeline calls
-         * JE.core.tagRenderer.applyCornerStacking(host) once after all
-         * renderers have committed for a given card instead.
+         * tagged. An overlay it does not manage is corner-stacked in the next frame.
          * @returns true if the overlay was attached
          */
         commitOverlay(el, overlay) {
@@ -695,6 +695,7 @@
           }
           if (overlay.children.length === 0) return false;
           el.appendChild(overlay);
+          scheduleCornerStacking(el);
           markTagged(el);
           return true;
         }
@@ -715,8 +716,6 @@
       });
       function initialize() {
         loadCacheSettings();
-        state.ignoreSelectors = buildIgnoreSelectors();
-        state.ignoreSelector = null;
         cleanupOldCaches();
         if (spec.cache && state.localStorageEnabled) {
           if (JE2._cacheManager && !state.saveRegistered) {
@@ -734,10 +733,10 @@
           console.warn(`${logPrefix} Tag pipeline not available, tags will not render.`);
           return;
         }
-        const { renderFromCache: fromCache, renderFromServerCache: fromServer, cleanup } = p;
+        const { renderFromCache: fromCache, renderFromServerCache: fromServer, returned, cleanup } = p;
         const config = {
           render: (el, item, extras) => {
-            writeRevision = text(extras?.stripRevision);
+            writeRevision = lacksLookup(p, item, extras) ? null : text(extras?.stripRevision);
             try {
               return p.render(ctx, el, item, extras);
             } finally {
@@ -746,14 +745,21 @@
           },
           renderFromCache: fromCache ? (el, itemId) => fromCache.call(p, ctx, el, itemId) : void 0,
           renderFromServerCache: fromServer ? (el, entry, itemId) => fromServer.call(p, ctx, el, entry, itemId) : void 0,
+          returned: returned ? (el, entry, itemId) => returned.call(p, ctx, el, entry, itemId) : void 0,
           onServerCacheRefresh: (updatedIds, info) => {
             invalidateFallback(updatedIds);
             p.onServerCacheRefresh?.(ctx, updatedIds, info);
           },
+          undraw: (el, changed) => {
+            if (!changed && !shouldIgnore(el) && !JE2.core.tagScopes?.excludes(name, el)) return;
+            ctx.removeExistingOverlay(el);
+            const card = cardOf(el);
+            if (card) delete card.dataset[TAGGED_ATTR];
+          },
           cleanup: cleanup ? () => cleanup.call(p, ctx) : void 0,
           isEnabled: () => !!JE2.currentSettings?.[spec.settingKey],
           needsFirstEpisode: !!p.needsFirstEpisode,
-          needsParentSeries: !!p.needsParentSeries,
+          needsParentSeries: p.needsParentSeries,
           needsLatestEpisode: !!p.needsLatestEpisode,
           injectCss
         };
@@ -763,6 +769,12 @@
       function reinitialize2() {
         console.log(`${logPrefix} Re-initializing...`);
         spec.pipeline?.cleanup?.(ctx);
+        const pipeline = JE2.tagPipeline;
+        if (JE2.currentSettings?.[spec.settingKey] && typeof pipeline?.redraw === "function" && pipeline.getRenderer(name)) {
+          injectCss();
+          pipeline.redraw([name]);
+          return;
+        }
         const layout = layoutFor(name);
         if (layout) {
           layout.invalidateSettings();
@@ -772,9 +784,7 @@
         document.querySelectorAll(`[data-${toKebab(TAGGED_ATTR)}]`).forEach((el) => {
           delete el.dataset[TAGGED_ATTR];
         });
-        const renderer = JE2.tagPipeline?.getRenderer?.(name);
-        if (renderer?.injectCss) renderer.injectCss();
-        else injectCss();
+        injectCss();
         if (!JE2.currentSettings?.[spec.settingKey]) {
           console.log(`${logPrefix} Feature is disabled after reinit.`);
           return;

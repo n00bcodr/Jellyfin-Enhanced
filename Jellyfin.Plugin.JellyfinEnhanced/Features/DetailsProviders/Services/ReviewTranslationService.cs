@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 {
@@ -44,15 +45,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
 
         private readonly IHttpClientFactory _httpClientFactory;
-        private readonly Logger _logger;
         private readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, string Text)> _cache = new();
         private readonly Dictionary<string, (DateTime Start, int Requests, int Characters)> _clientUse = new();
         private (string Url, DateTime ExpiresUtc, IReadOnlyList<string> Codes)? _languages;
 
-        public ReviewTranslationService(IHttpClientFactory httpClientFactory, Logger logger)
+        public ReviewTranslationService(IHttpClientFactory httpClientFactory)
         {
             _httpClientFactory = httpClientFactory;
-            _logger = logger;
         }
 
         /// <summary>Language codes English can be translated into on the configured instance.</summary>
@@ -66,8 +65,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(RequestTimeout);
-            using var response = await _httpClientFactory.CreateClient()
-                .GetAsync(baseUrl + "/languages", timeout.Token).ConfigureAwait(false);
+            using var response = await ConfiguredAddressHttp.SendAsync(
+                _httpClientFactory, baseUrl + "/languages", url => new HttpRequestMessage(HttpMethod.Get, url), RequestTimeout, timeout.Token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             using var doc = await JsonDocument.ParseAsync(
                 await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false), cancellationToken: timeout.Token).ConfigureAwait(false);
@@ -122,7 +121,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         /// <summary>Translates English text into the target language, paragraph by paragraph.</summary>
         public async Task<string> TranslateAsync(string baseUrl, string apiKey, string text, string target, CancellationToken cancellationToken)
         {
-            var cacheKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(target + "\n" + text)));
+            var cacheKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(baseUrl + "\n" + target + "\n" + text)));
             if (_cache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
             {
                 return cached.Text;
@@ -152,11 +151,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(RequestTimeout);
-            using var request = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/translate")
-            {
-                Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
-            };
-            using var response = await _httpClientFactory.CreateClient().SendAsync(request, timeout.Token).ConfigureAwait(false);
+            // The body has the text and the key: a redirect to another host never gets them.
+            var json = JsonSerializer.Serialize(body);
+            using var response = await ConfiguredAddressHttp.SendAsync(
+                _httpClientFactory,
+                baseUrl + "/translate",
+                url => new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(json, Encoding.UTF8, "application/json") },
+                RequestTimeout,
+                timeout.Token).ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden)
             {
                 var headers = response.Headers.RetryAfter;

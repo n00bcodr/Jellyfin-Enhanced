@@ -1,3 +1,5 @@
+import { queryElements } from '../shared/dom';
+
 /**
  * Whether a settings document fetched when the panel opens may replace the
  * loaded one. Saves are compare-and-swap on the loaded revision, so content
@@ -22,3 +24,15 @@ export function isTextEntryType(tag: string, type: string, editable: boolean): b
 
 /** The nav slug for a pane title without a data-pane attribute. */
 export const paneSlug = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+/** The control in use, by what finds it in a panel built anew. */
+export interface FocusedControl { id: string; tab: string | undefined }
+export function focusedControl(panel: HTMLElement): FocusedControl | null {
+    const control = document.activeElement;
+    return control instanceof HTMLElement && control !== panel && panel.contains(control) ? { id: control.id, tab: control.dataset.tab } : null;
+}
+export function focusAgain(panel: HTMLElement, control: FocusedControl | null): void {
+    const { id, tab } = control ?? {};
+    const found = id ? document.getElementById(id) : tab ? queryElements(panel, '.je-panel-nav-items [data-tab]').find(item => item.dataset.tab === tab) : null;
+    if (found && panel.contains(found)) found.focus({ preventScroll: true });
+}

@@ -18,81 +18,18 @@
     return namespace[name];
   }
 
-  // client/src/features/seerr/host-core.ts
-  var coreContexts = /* @__PURE__ */ new WeakMap();
-  function seerrCoreContext(JE) {
-    let ctx = coreContexts.get(JE);
-    if (!ctx) {
-      ctx = featureContext("seerr", JE, {
-        internalSlots: ["jellyseerrUi"],
-        internalsObject: () => JE.internals || (JE.internals = {})
-      });
-      coreContexts.set(JE, ctx);
-    }
-    return ctx;
-  }
-  function seerrCoreHost() {
-    const host = window;
-    const JE = host.JellyfinEnhanced;
-    if (!JE) throw new Error("Jellyfin Enhanced must be initialized before the Seerr core group");
-    return { JE, window: host, document, apiClient: () => host.ApiClient, liveBridge: () => host.JellyfinEnhanced };
-  }
-
-  // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
-  var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export16 = /* @__PURE__ */ sharedExport(shared, "isMediaItem");
-  var export18 = /* @__PURE__ */ sharedExport(shared, "isNumber");
-  var export19 = /* @__PURE__ */ sharedExport(shared, "isRecord");
-  var export22 = /* @__PURE__ */ sharedExport(shared, "isString");
-
-  // client/generated-shared/stub/client/src/features/seerr/core/display.ts
-  var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/display");
-  var export0 = /* @__PURE__ */ sharedExport(shared2, "analyzeSeasonStatuses");
-  var export5 = /* @__PURE__ */ sharedExport(shared2, "hasDownloads");
-
-  // client/generated-shared/stub/client/src/features/seerr/core/status.ts
-  var shared3 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
-  var export02 = /* @__PURE__ */ sharedExport(shared3, "DISPLAY");
-  var export1 = /* @__PURE__ */ sharedExport(shared3, "MEDIA");
-  var export6 = /* @__PURE__ */ sharedExport(shared3, "getButtonConfig");
-  var export11 = /* @__PURE__ */ sharedExport(shared3, "resolve4kDisplayStatus");
-  var export12 = /* @__PURE__ */ sharedExport(shared3, "resolveDisplayStatus");
-
-  // client/src/features/seerr/core/runtime.ts
-  function groupInternals(JE) {
-    const own = seerrCoreContext(JE).own;
-    return own.jellyseerrUi || (own.jellyseerrUi = { state: { jellyseerrHoverPopover: null, jellyseerrHoverLock: false, active4KPopup: null } });
-  }
-  function firstInstall(JE, name) {
-    const internals = groupInternals(JE);
-    const installed = internals.installed || (internals.installed = /* @__PURE__ */ new Set());
-    if (installed.has(name)) return false;
-    installed.add(name);
-    return true;
-  }
-  var ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" };
-  function escapeWith(JE) {
-    return (value) => {
-      const escape = JE.escapeHtml;
-      if (typeof escape === "function") return escape(value);
-      return String(value ?? "").replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
-    };
-  }
-  function translated(JE, key, fallback, params) {
-    const text2 = params ? JE.t(key, params) : JE.t(key);
-    return text2 && text2 !== key ? text2 : fallback;
-  }
+  // client/src/features/seerr/origin.ts
   function text(read) {
     try {
       const value = read();
-      return export22(value) && value ? value : null;
+      return typeof value === "string" && value ? value : null;
     } catch {
       return null;
     }
   }
   function captureOrigin(host) {
     const session = host.JE.session;
-    const epoch = session ? session.getEpoch() : null;
+    const epoch = session?.getEpoch?.() ?? null;
     const user = () => text(() => host.apiClient()?.getCurrentUserId?.());
     const server = () => text(() => {
       const client = host.apiClient();
@@ -108,8 +45,224 @@
     const startServer = server();
     return {
       epoch,
-      current: () => host.apiClient() === startClient && root() === startRoot && token() === startToken && (!session || epoch === null || session.isCurrent(epoch)) && user() === startUser && server() === startServer
+      current: () => host.apiClient() === startClient && root() === startRoot && token() === startToken && (epoch === null || session?.isCurrent?.(epoch) !== false) && user() === startUser && server() === startServer
     };
+  }
+
+  // client/src/features/seerr/host-core.ts
+  var coreContexts = /* @__PURE__ */ new WeakMap();
+  function seerrCoreContext(JE) {
+    let ctx = coreContexts.get(JE);
+    if (!ctx) {
+      ctx = featureContext("seerr", JE, {
+        internalSlots: ["jellyseerrUi", "seerrAsked"],
+        internalsObject: () => JE.internals || (JE.internals = {})
+      });
+      coreContexts.set(JE, ctx);
+    }
+    return ctx;
+  }
+  var askPage = (host) => ({ JE: host.JE, own: seerrCoreContext(host.JE).own, lease: () => captureOrigin(host) });
+  function seerrCoreHost() {
+    const host = window;
+    const JE = host.JellyfinEnhanced;
+    if (!JE) throw new Error("Jellyfin Enhanced must be initialized before the Seerr core group");
+    return { JE, window: host, document, apiClient: () => host.ApiClient, liveBridge: () => host.JellyfinEnhanced };
+  }
+
+  // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
+  var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
+  var export18 = /* @__PURE__ */ sharedExport(shared, "isMediaItem");
+
+  // client/generated-shared/stub/client/src/features/seerr/core/display.ts
+  var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/display");
+  var export0 = /* @__PURE__ */ sharedExport(shared2, "analyzeSeasonStatuses");
+  var export5 = /* @__PURE__ */ sharedExport(shared2, "hasDownloads");
+
+  // client/generated-shared/stub/client/src/features/seerr/core/status.ts
+  var shared3 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
+  var export02 = /* @__PURE__ */ sharedExport(shared3, "DISPLAY");
+  var export1 = /* @__PURE__ */ sharedExport(shared3, "MEDIA");
+  var export2 = /* @__PURE__ */ sharedExport(shared3, "REQUEST");
+  var export6 = /* @__PURE__ */ sharedExport(shared3, "getButtonConfig");
+  var export10 = /* @__PURE__ */ sharedExport(shared3, "resolve4kDisplayStatus");
+  var export11 = /* @__PURE__ */ sharedExport(shared3, "resolveDisplayStatus");
+
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/core/answer-first.ts
+  var FAILURE_MS = 6e3;
+  function createAnswerFirst(say, report) {
+    const lines = /* @__PURE__ */ new Map();
+    let told = 0;
+    function attempt(step) {
+      try {
+        step();
+      } catch (error) {
+        report(error);
+      }
+    }
+    const givesState = ({ press }) => press.state !== void 0;
+    function both({ takeBack: later }, { takeBack: earlier }) {
+      return () => {
+        attempt(later);
+        attempt(earlier);
+      };
+    }
+    async function send(key, line) {
+      while (lines.get(key) === line) {
+        const [entry] = line;
+        if (!entry) {
+          lines.delete(key);
+          return;
+        }
+        const { press } = entry;
+        try {
+          const answer = await press.send();
+          if (lines.get(key) !== line) return;
+          line.shift();
+          attempt(() => {
+            press.done?.(answer);
+          });
+        } catch (error) {
+          if (lines.get(key) !== line) return;
+          line.shift();
+          const next = givesState(entry) && line.find(givesState);
+          if (next) {
+            next.takeBack = both(next, entry);
+            continue;
+          }
+          told = Date.now() + FAILURE_MS;
+          attempt(entry.takeBack);
+          attempt(() => {
+            const text3 = press.failed(error);
+            if (text3) say(text3);
+          });
+        }
+      }
+    }
+    return {
+      press(press) {
+        const running = lines.get(press.key), line = running ?? [];
+        const before = line.filter(givesState).pop();
+        if (before && before.press.state === press.state) return;
+        const entry = { press, takeBack() {
+        } };
+        line.push(entry);
+        lines.set(press.key, line);
+        try {
+          entry.takeBack = press.show();
+        } catch (error) {
+          line.pop();
+          if (!running) lines.delete(press.key);
+          throw error;
+        }
+        if (givesState(entry) && before && before !== line[0] && before === line[line.length - 2]) {
+          line.splice(-2, 1);
+          entry.takeBack = both(entry, before);
+          const sent = line.slice(0, -1).filter(givesState).pop();
+          if (sent && sent.press.state === press.state) {
+            line.pop();
+            sent.takeBack = both(entry, sent);
+          }
+        }
+        if (!running) void send(press.key, line);
+      },
+      unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
+      busy: () => lines.size > 0 || Date.now() < told,
+      /** Another user: nothing of the one before is sent, shown or said any more. */
+      forget() {
+        lines.clear();
+        told = 0;
+      }
+    };
+  }
+  function answerFirst(JE) {
+    const core = JE.core ?? (JE.core = {});
+    if (core.answerFirst) return core.answerFirst;
+    const { press, forget, ...rest } = createAnswerFirst(
+      (text3) => {
+        JE.toast?.(escapeHtml(text3), FAILURE_MS, { failed: true });
+      },
+      (error) => {
+        console.error("🪼 Jellyfin Enhanced: after a press:", error);
+      }
+    );
+    JE.session?.onUserChange?.("answer-first", forget);
+    return core.answerFirst = {
+      ...rest,
+      press(what) {
+        JE.session?.checkNow?.("answer-first");
+        press(what);
+      }
+    };
+  }
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/features/shared/seerr-failure.ts
+  function property(value, key) {
+    if (typeof value !== "object" || value === null) return void 0;
+    const found = Reflect.get(value, key);
+    return found;
+  }
+  var text2 = (value) => typeof value === "string" && value ? value : null;
+  function errorStatus(error) {
+    const status = property(error, "status");
+    return typeof status === "number" ? status : null;
+  }
+  function errorBody(error) {
+    const body = property(error, "responseJSON");
+    const outcome = property(body, "requestOutcome");
+    return {
+      message: text2(property(body, "message")),
+      code: text2(property(body, "code")),
+      requestOutcome: outcome === "unknown" || outcome === "rejected" || outcome === "not_sent" ? outcome : null
+    };
+  }
+  function mayHaveGoneThrough(error) {
+    const { requestOutcome } = errorBody(error);
+    if (requestOutcome !== null) return requestOutcome === "unknown";
+    const status = errorStatus(error);
+    return status === null || status >= 500;
+  }
+
+  // client/src/features/seerr/core/runtime.ts
+  function groupInternals(JE) {
+    const own = seerrCoreContext(JE).own;
+    return own.jellyseerrUi || (own.jellyseerrUi = { state: { jellyseerrHoverPopover: null, jellyseerrHoverLock: false, active4KPopup: null } });
+  }
+  function firstInstall(JE, name) {
+    const internals = groupInternals(JE);
+    const installed = internals.installed || (internals.installed = /* @__PURE__ */ new Set());
+    if (installed.has(name)) return false;
+    installed.add(name);
+    return true;
+  }
+  function translated(JE, key, fallback, params) {
+    const text3 = params ? JE.t(key, params) : JE.t(key);
+    return text3 && text3 !== key ? text3 : fallback;
   }
   function bindViewOrigin(host, element) {
     const internals = groupInternals(host.JE);
@@ -128,40 +281,128 @@
     const value = Reflect.get(error, key);
     return value;
   }
-  function errorStatus(error) {
-    const status = thrownProperty(error, "status");
-    return export18(status) ? status : null;
-  }
-  function errorBody(error) {
-    const body = thrownProperty(error, "responseJSON");
-    if (!export19(body)) return { message: null, code: null, requestOutcome: null };
-    return {
-      message: export22(body.message) && body.message ? body.message : null,
-      code: export22(body.code) && body.code ? body.code : null,
-      requestOutcome: body.requestOutcome === "unknown" || body.requestOutcome === "rejected" || body.requestOutcome === "not_sent" ? body.requestOutcome : null
-    };
-  }
   var RequestNotSentError = class extends Error {
-    constructor(reason, detail) {
+    /** `unread`: what had to be known first could not be read; `status`: the answer to that. */
+    constructor(reason, detail, status = null) {
       super(detail);
       this.reason = reason;
+      this.status = status;
       this.name = "SeerrRequestNotSent";
     }
   };
+  function isIdentityChange(error) {
+    return thrownProperty(error, "name") === "SeerrRequestNotSent" && thrownProperty(error, "reason") === "identity-changed";
+  }
   function classifyFailure(error, quotaEnabled) {
     if (error instanceof RequestNotSentError || error instanceof Error && error.name === "SeerrRequestNotSent") return "not-sent";
     const status = errorStatus(error);
     const { message, requestOutcome } = errorBody(error);
-    if (requestOutcome === "unknown") return "uncertain";
     if (requestOutcome === "not_sent") return "not-sent";
-    if (status === null || status >= 500 && requestOutcome !== "rejected") return "uncertain";
+    if (mayHaveGoneThrough(error)) return "uncertain";
     if (status === 403 && quotaEnabled && /quota\s+exceeded/i.test(message || "")) return "quota";
     if (status === 404) return "user-not-found";
     if (status === 403) return "permission";
     return "rejected";
   }
+  var REQUEST_ERROR_CODES = ["request_as_unknown", "folder_unknown", "no_request_permission", "no_issue_permission", "no_issue_view_permission"];
+  function requestErrorText(JE, error) {
+    const status = errorStatus(error);
+    if (status === 404) return JE.t("jellyseerr_btn_user_not_found");
+    const { code, message } = errorBody(error);
+    if (code && REQUEST_ERROR_CODES.includes(code)) return JE.t(`jellyseerr_err_${code}`);
+    if (message) return message;
+    return status === 403 ? JE.t("jellyseerr_err_no_request_permission") : JE.t("jellyseerr_btn_error");
+  }
+  function hasRequestReason(error) {
+    const status = errorStatus(error);
+    const { code, message } = errorBody(error);
+    return status === 404 || status === 403 || !!message || !!code && REQUEST_ERROR_CODES.includes(code);
+  }
   function uncertainMessage(JE) {
     return translated(JE, "jellyseerr_request_outcome_unknown", "Request status unknown. Check Seerr before requesting again.");
+  }
+
+  // client/src/features/seerr/core/ask.ts
+  var MEDIA_ASKED = "jellyseerr-media-asked";
+  function statusAfter(answer, is4k) {
+    const { status, media } = answer ?? {};
+    if (status === export2.PENDING) return export1.PENDING;
+    if (status === export2.APPROVED) return export1.PROCESSING;
+    return Number(is4k ? media?.status4k : media?.status) || export1.PROCESSING;
+  }
+  var isUnsure = (error) => classifyFailure(error, true) === "uncertain";
+  function tell(asked, step, status) {
+    const { mediaType, tmdbId, is4k } = asked;
+    document.dispatchEvent(new CustomEvent(MEDIA_ASKED, { detail: { mediaType, tmdbId, is4k, step, status } }));
+  }
+  function sentence({ JE }, { title, mediaType, is4k }, error) {
+    const t = JE.t ?? ((key) => key);
+    const name = is4k ? `${title} (4K)` : title;
+    if (JE.jellyseerrUI?.isQuotaError?.(error)) {
+      void JE.jellyseerrUI.showQuotaErrorDialog?.(error, mediaType);
+      return null;
+    }
+    if (isUnsure(error)) return `${name}: ${uncertainMessage({ t })}`;
+    const what = t("jellyseerr_not_requested", { title: name });
+    return hasRequestReason(error) ? `${what} ${requestErrorText({ t }, error)}` : what;
+  }
+  function follow({ JE, own }) {
+    const all = own.seerrAsked = [];
+    JE.session?.onUserChange?.("seerr-asked", () => {
+      for (const former of all.splice(0)) tell(former, "undone");
+    });
+    return all;
+  }
+  function askAtOnce(page, ask) {
+    const { JE, own } = page;
+    const { mediaType, is4k } = ask, tmdbId = String(ask.tmdbId);
+    const asked = { mediaType, tmdbId, is4k, waits: !!ask.turn };
+    const account = page.lease();
+    const all = own.seerrAsked ?? follow(page);
+    const over = () => {
+      const at = all.indexOf(asked);
+      if (at >= 0) all.splice(at, 1);
+    };
+    const end = (step, status) => {
+      over();
+      tell(asked, step, status);
+    };
+    pressOnce();
+    answerFirst(JE).press({
+      key: `seerr:${mediaType}:${tmdbId}:${is4k ? "4k" : "hd"}`,
+      // (A film is asked for once; of a show each press can mean other seasons.)
+      ...mediaType === "movie" && { state: true },
+      show() {
+        all.push(asked);
+        tell(asked, "asked");
+        return () => {
+          if (all.includes(asked)) end("undone");
+        };
+      },
+      send: () => ask.send(),
+      done(answer) {
+        if (!account.current()) {
+          end("undone");
+          return;
+        }
+        const status = statusAfter(answer, is4k);
+        end("made", status);
+        ask.done?.(status, answer);
+        ask.settled?.(true);
+      },
+      failed(error) {
+        if (!account.current() || isIdentityChange(error)) return null;
+        ask.settled?.(false);
+        if (isUnsure(error)) tell(asked, "unsure");
+        if (!ask.failed) return sentence(page, ask, error);
+        ask.failed(error);
+        return null;
+      }
+    });
+    void ask.turn?.then(() => {
+      asked.waits = false;
+      if (all.includes(asked)) tell(asked, "sent");
+    });
   }
 
   // client/generated-shared/stub/client/src/features/seerr/core/ui/icon-markup.ts
@@ -176,14 +417,12 @@
     const ui = JE.jellyseerrUI || (JE.jellyseerrUI = {});
     const internals = groupInternals(JE);
     const state = internals.state;
-    const escapeHtml = escapeWith(JE);
     const icons = () => internals.icons ?? export03;
     const requestHandlers = /* @__PURE__ */ new WeakMap();
-    function disableKeepingFocus(button) {
+    function keepFocus(button) {
       if (document2.activeElement === button && JE.core?.ui?.isTvLayout?.()) {
         button.closest(".jellyseerr-card")?.querySelector(".jellyseerr-poster-image")?.focus();
       }
-      button.disabled = true;
     }
     function configureRequestButton(button, value, isJellyseerrActive, jellyseerrUserFound) {
       const previous = requestHandlers.get(button);
@@ -204,7 +443,7 @@
         button.classList.add("jellyseerr-button-no-user");
         return;
       }
-      if (!export16(value)) {
+      if (!export18(value)) {
         button.innerHTML = `<span>${JE.t("jellyseerr_btn_error")}</span>${icons().error}`;
         button.disabled = true;
         return;
@@ -233,14 +472,14 @@
       button.disabled = false;
     }
     function decorateArrow(arrow, item) {
-      const display4k = export11(item.mediaInfo);
+      const display4k = export10(item.mediaInfo);
       if (display4k === export02.AVAILABLE) {
         arrow.disabled = true;
         arrow.classList.add("jellyseerr-split-arrow-disabled", "jellyseerr-4k-available");
-        arrow.title = "4K Available";
+        arrow.title = JE.t("jellyseerr_btn_available_4k");
       } else if (display4k === export02.PENDING || display4k === export02.REQUESTED || display4k === export02.PROCESSING) {
         arrow.classList.add("jellyseerr-4k-pending");
-        arrow.title = "4K Requested";
+        arrow.title = JE.t("jellyseerr_btn_requested_4k");
       } else {
         arrow.title = JE.t("jellyseerr_btn_request_4k");
       }
@@ -263,8 +502,8 @@
     }
     function configureTvShowButton(button, overallStatus, seasonAnalysis, item) {
       bindViewOrigin(host, button);
-      const setButton = (text2, icon, className, disabled = false, summary = seasonAnalysis?.statusSummary) => {
-        button.innerHTML = `${icon || ""}<span>${text2}</span>`;
+      const setButton = (text3, icon, className, disabled = false, summary = seasonAnalysis?.statusSummary) => {
+        button.innerHTML = `${icon || ""}<span>${text3}</span>`;
         if (summary) button.innerHTML += `<div class="jellyseerr-season-summary">${summary}</div>`;
         button.disabled = disabled;
         button.className = `jellyseerr-request-button jellyseerr-button-tv ${className}`;
@@ -320,72 +559,43 @@
         button.replaceWith(group);
       }
     }
-    const idleRequestHtml = () => `${icons().request}<span>${JE.t("jellyseerr_btn_request")}</span>`;
-    function rejectionMessage(error, kind) {
-      if (kind === "user-not-found") return JE.t("jellyseerr_btn_user_not_found");
-      const { code, message } = errorBody(error);
-      if (kind === "permission") {
-        return JE.t(code ? `jellyseerr_err_${code}` : "jellyseerr_err_no_request_permission") || JE.t("jellyseerr_err_no_request_permission");
-      }
-      if (kind === "uncertain") return uncertainMessage(JE);
-      return message || JE.t("jellyseerr_btn_error");
-    }
     function movieRequestHandler(target, item, preventDefault) {
-      const handler = async (event) => {
+      JE.jellyseerrAPI?.readRequestDefaults?.("movie");
+      return (event) => {
         if (preventDefault) event.preventDefault();
         event.stopPropagation();
         const api = JE.jellyseerrAPI;
         if (!api || !isViewCurrent(host, target)) return;
+        const title = item.title || item.name || "";
         if (api.shouldShowAdvanced()) {
-          void ui.showMovieRequestModal?.(item.id, item.title || item.name || "", item, false);
+          void ui.showMovieRequestModal?.(item.id, title, item, false);
           return;
         }
-        const origin = captureOrigin(host);
-        disableKeepingFocus(target);
-        target.innerHTML = `<span>${JE.t("jellyseerr_btn_requesting")}</span><span class="jellyseerr-button-spinner"></span>`;
-        const live = () => requestHandlers.get(target) === handler;
-        try {
-          await api.requestMedia(item.id, "movie", {}, false, item);
-          if (!live()) return;
-          if (!origin.current()) {
-            target.disabled = false;
-            target.innerHTML = idleRequestHtml();
-            return;
+        keepFocus(target);
+        askAtOnce(askPage(host), {
+          mediaType: "movie",
+          tmdbId: item.id,
+          is4k: false,
+          title,
+          send: () => api.requestMedia(item.id, "movie", {}, false, item),
+          // The cached result itself records the request, so a rebuilt card shows it.
+          done(status) {
+            item.mediaInfo = { ...item.mediaInfo, status };
           }
-          if (!item.mediaInfo) item.mediaInfo = {};
-          item.mediaInfo.status = export1.PROCESSING;
-          target.innerHTML = `<span>${JE.t("jellyseerr_btn_requested")}</span>${icons().requested}`;
-          target.classList.remove("jellyseerr-button-request");
-          target.classList.add("jellyseerr-button-pending");
-        } catch (error) {
-          if (!live()) return;
-          target.disabled = false;
-          if (!origin.current()) {
-            target.innerHTML = idleRequestHtml();
-            return;
-          }
-          if (ui.isQuotaError?.(error)) {
-            await ui.showQuotaErrorDialog?.(error, "movie");
-            if (!live()) return;
-            target.innerHTML = idleRequestHtml();
-            return;
-          }
-          const kind = classifyFailure(error, JE.pluginConfig?.JellyseerrShowQuotaInfo !== false);
-          target.innerHTML = `<span>${escapeHtml(rejectionMessage(error, kind))}</span>${icons().error}`;
-          target.classList.add("jellyseerr-button-error");
-        }
+        });
       };
-      return handler;
     }
     function configureMovieButton(button, item) {
       bindViewOrigin(host, button);
       button.dataset.searchResultItem = JSON.stringify(item);
+      button.dataset.tmdbId = String(item.id);
+      button.dataset.mediaType = "movie";
       const status = item.mediaInfo ? item.mediaInfo.status : 1;
       const downloads = status === export1.DELETED ? (item.mediaInfo?.downloadStatus?.length ?? 0) > 0 : export5(item);
       if (JE.pluginConfig?.JellyseerrEnable4KRequests && !button.closest(".jellyseerr-button-group")) {
         const group = document2.createElement("div");
         group.className = "jellyseerr-button-group";
-        const config2 = export6(export12(status, downloads));
+        const config2 = export6(export11(status, downloads));
         const main = document2.createElement("button");
         bindViewOrigin(host, main);
         main.className = `jellyseerr-request-button jellyseerr-split-main ${config2.cssClass}`;
@@ -405,7 +615,7 @@
         }
         return;
       }
-      const config = export6(export12(status, downloads));
+      const config = export6(export11(status, downloads));
       const icon = config.iconKey ? icons()[config.iconKey] : "";
       if (config.showSpinner) {
         button.innerHTML = `${icon}<span>${JE.t(config.labelKey)}</span><span class="jellyseerr-button-spinner"></span>`;

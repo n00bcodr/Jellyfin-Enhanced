@@ -15,7 +15,8 @@ A test file is selected when, between the map's commit and the working tree (com
   - a file was added to or removed from a directory it listed;
   - the test file itself changed or is new (not in the map);
   - or anything global changed: package.json / package-lock.json, the Node version, the node test runner and reporter
-    (tests/frontend/run.mjs, tests/frontend/helpers/discovery.mjs, scripts/restructure-gates*), the Playwright config.
+    (tests/frontend/run.mjs, tests/frontend/pool/, tests/frontend/helpers/discovery.mjs, scripts/restructure-gates*),
+    the Playwright config.
 The dotnet suite (whole, it is one assembly) is selected when a change is under the plugin, the backend tests, their
 fixtures or the build files, or touches a path the dotnet test run read at runtime (recorded the same way).
 Unknown state fails open: no map, a map from another Node or lockfile, or a diff git cannot compute selects everything.
@@ -43,8 +44,12 @@ ROOT = Path(__file__).resolve().parents[2]
 MAP = Path(os.environ.get('JE_AFFECTED_MAP') or ROOT / 'node_modules/.cache/je-affected/map.json')
 SUITES = ('frontend', 'client-build', 'boundary', 'browser', 'dotnet')
 GLOBAL = ('package.json', 'package-lock.json', 'tests/frontend/run.mjs', 'tests/frontend/helpers/discovery.mjs',
+          'tests/frontend/pool/pool.mjs', 'tests/frontend/pool/worker.mjs', 'tests/frontend/pool/errors.mjs',
+          'tests/frontend/pool/watchdog.cjs', 'tests/frontend/pool/watchdog-plain.cjs', 'tests/frontend/pool/watchdog-thread.cjs',
           'scripts/restructure-gates.sh', 'scripts/restructure-gates-reporter.mjs', 'tests/browser/playwright.config.cjs',
-          'tests/runner/affected.py')
+          'tests/browser/run.cjs', 'tests/runner/affected.py')
+# Loaded by the fast runners in every process, but not by each file while it is recorded on its own (Playwright Test, node --test).
+GLOBAL_TREES = ('tests/browser/runner/', 'tests/frontend/helpers/runtime/')
 DOTNET_TREES = ('Jellyfin.Plugin.JellyfinEnhanced/', 'tests/backend/', 'tests/fixtures/')
 DOTNET_FILES = ('Directory.Build.targets', 'Directory.Build.props', 'global.json', 'NuGet.config', 'nuget.config')
 IGNORED = ('.git/', 'node_modules/', 'artifacts/', 'tests/backend/bin/', 'tests/backend/obj/',
@@ -244,7 +249,7 @@ def changes(since):
 
 
 def select(map_path=MAP, since=None, changed=None):
-    """-> {'all': reason or None, 'suites': {suite: [files]}, 'why': {file: reason}, 'changed': {...}}
+    """-> {'all': reason or None, 'suites': {suite: [files]}, 'why': {file: reason}, 'changed': {...}, 'recorded': suites in the map}
     `changed` ({path: A|M|D}) replaces the diff from the map commit (history replay)."""
     everything = {s: suite_files(s) for s in SUITES}
     if not map_path.exists():
@@ -260,7 +265,7 @@ def select(map_path=MAP, since=None, changed=None):
         return {'all': f'Node {node_version()}, map recorded with {data.get("node")}', 'suites': everything, 'why': {}, 'changed': changed}
     if data.get('lock') != lock_hash():
         return {'all': 'package-lock.json changed since the map', 'suites': everything, 'why': {}, 'changed': changed}
-    glob_hit = sorted(p for p in changed if p in GLOBAL)
+    glob_hit = sorted(p for p in changed if p in GLOBAL or p.startswith(GLOBAL_TREES))
     if glob_hit:
         return {'all': f'global input changed: {", ".join(glob_hit)}', 'suites': everything, 'why': {}, 'changed': changed}
     added_removed_dirs = {}
@@ -296,7 +301,7 @@ def select(map_path=MAP, since=None, changed=None):
             if reason:
                 picked.setdefault(suite, []).append(f)
                 why[f] = reason
-    return {'all': None, 'suites': picked, 'why': why, 'changed': changed, 'map_commit': data['commit']}
+    return {'all': None, 'suites': picked, 'why': why, 'changed': changed, 'map_commit': data['commit'], 'recorded': sorted(data['suites'])}
 
 
 def cmd_select(args):
@@ -329,8 +334,7 @@ def cmd_run(args):
     specs = s['suites'].get('browser', [])
     if specs:
         print(f'affected: Playwright specs: {len(specs)} (all projects)', file=sys.stderr, flush=True)
-        r = subprocess.run(['node', 'node_modules/.bin/playwright', 'test', '--config', 'tests/browser/playwright.config.cjs',
-                            '--reporter=line', *[Path(p).name for p in specs]], cwd=ROOT, env=env)
+        r = subprocess.run(['node', 'tests/browser/run.cjs', *[Path(p).name for p in specs]], cwd=ROOT, env=env)
         rc |= r.returncode
     if s['suites'].get('dotnet'):
         print('affected: dotnet suite', file=sys.stderr, flush=True)

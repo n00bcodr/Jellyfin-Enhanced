@@ -129,7 +129,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services
                     return;
                 }
 
-                var baseline = ReadSnapshot();
+                ConfigSchemaSnapshot? baseline = null;
+                if (File.Exists(SnapshotFilePath))
+                {
+                    // A baseline that cannot be read right now is not a missing one: this throws, nothing is
+                    // written, and the next start compares again.
+                    baseline = ParseSnapshot(File.ReadAllText(SnapshotFilePath)) ?? ReplaceCorruptSnapshot(currentVersion, currentIds);
+                }
 
                 if (baseline == null)
                 {
@@ -362,20 +368,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services
             }
         }
 
-        private ConfigSchemaSnapshot? ReadSnapshot()
+        private static ConfigSchemaSnapshot? ParseSnapshot(string json)
         {
             try
             {
-                if (!File.Exists(SnapshotFilePath)) return null;
-                var json = File.ReadAllText(SnapshotFilePath);
-                if (string.IsNullOrWhiteSpace(json)) return null;
-                return JsonConvert.DeserializeObject<ConfigSchemaSnapshot>(json);
+                return JsonConvert.DeserializeObject<ConfigSchemaSnapshot>(json) is { SettingIds: not null } snapshot ? snapshot : null;
             }
-            catch (Exception ex)
+            catch (JsonException)
             {
-                _logger.Error($"[WhatsNew] Failed to read config-schema-snapshot.json: {ex.Message}");
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Sets a damaged baseline aside and starts a new one that knows every current setting except those still
+        /// pending in whats-new.json: what the administrator has not acknowledged stays new, and nothing else becomes new.
+        /// </summary>
+        private ConfigSchemaSnapshot ReplaceCorruptSnapshot(string currentVersion, List<string> currentIds)
+        {
+            var aside = SnapshotFilePath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            if (File.Exists(aside)) aside += "-" + Guid.NewGuid().ToString("N")[..8];
+            File.Move(SnapshotFilePath, aside);
+            _logger.Warning($"[WhatsNew] config-schema-snapshot.json is damaged; it was moved to {aside} and a new baseline is made.");
+
+            var pending = GetState();
+            var baseline = new ConfigSchemaSnapshot
+            {
+                PluginVersion = pending?.PluginVersion ?? currentVersion,
+                SettingIds = currentIds.Where(id => pending?.NewSettings?.ContainsKey(id) != true).ToList(),
+            };
+            WriteSnapshot(baseline);
+            return baseline;
         }
 
         private void WriteSnapshot(ConfigSchemaSnapshot snapshot)

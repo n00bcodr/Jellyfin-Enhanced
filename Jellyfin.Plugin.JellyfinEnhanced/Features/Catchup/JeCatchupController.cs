@@ -1,7 +1,10 @@
 using System.Text.Json.Serialization;
 using Jellyfin.Data;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Catchup.Services;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -32,17 +35,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Catchup
     /// can't fake either.
     /// </summary>
     [ApiController]
+    [Infrastructure.Http.AsSent]
     [Route("JellyfinEnhanced/catchup")]
-    public class JeCatchupController : ControllerBase
+    public class JeCatchupController : JeControllerBase
     {
         private readonly CatchUpLogService _log;
-        private readonly IUserManager _userManager;
         private readonly ILibraryManager _libraryManager;
 
-        public JeCatchupController(CatchUpLogService log, IUserManager userManager, ILibraryManager libraryManager)
+        public JeCatchupController(CatchUpLogService log, IUserManager userManager, ILibraryManager libraryManager, Logger logger, UserConfigurationManager userConfigurationManager)
+            : base(userManager, logger, userConfigurationManager)
         {
             _log = log;
-            _userManager = userManager;
             _libraryManager = libraryManager;
         }
 
@@ -62,13 +65,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Catchup
 
         [HttpPost("event")]
         [Authorize]
+        [RequestSizeLimit(BodyLimits.Event)]
         public IActionResult PostEvent([FromBody] CatchUpEventRequest req)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config?.CatchUpEnabled != true || config.CatchUpLogEnabled != true) return NoContent();
 
             var userId = UserHelper.GetCurrentUserId(User);
-            var user = userId.HasValue ? _userManager.GetUserById(userId.Value) : null;
+            var user = userId.HasValue ? _requestUsers.Get(userId.Value) : null;
             if (user == null) return Unauthorized();
 
             var type = req.Type?.ToLowerInvariant();
@@ -88,7 +92,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Catchup
 
             _log.Append(new CatchUpEvent
             {
-                Ts = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                Ts = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture),
                 UserId = user.Id.ToString("N"),
                 User = user.Username,
                 Type = type,
@@ -105,18 +109,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Catchup
 
         /// <summary>Newest-first feed with optional filters. Admin only.</summary>
         [HttpGet("events")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public ActionResult<CatchUpEventsResponse> GetEvents(
             [FromQuery] string? user, [FromQuery] string? action, [FromQuery] string? q,
             [FromQuery] string? since, [FromQuery] int limit = 200)
         {
             if (!IsAdmin()) return Forbid();
             var all = _log.ReadAll();
+            // Somebody who was renamed is one person here too, as in the summary.
+            var names = CatchUpLogService.NewestNames(all);
             var actions = (action ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
             limit = Math.Clamp(limit, 1, 1000);
 
             var query = Enumerable.Reverse(all).Where(e =>
-                (string.IsNullOrEmpty(user) || string.Equals(e.User, user, StringComparison.OrdinalIgnoreCase)) &&
+                (string.IsNullOrEmpty(user) || string.Equals(names.GetValueOrDefault(CatchUpLogService.PersonOf(e)), user, StringComparison.OrdinalIgnoreCase)) &&
                 (actions.Count == 0 || actions.Contains(e.Action ?? e.Type)) &&
                 (string.IsNullOrEmpty(since) || string.CompareOrdinal(e.Ts, since) >= 0) &&
                 (string.IsNullOrEmpty(q) || (e.ItemName ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase)));
@@ -124,14 +130,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Catchup
             return new CatchUpEventsResponse
             {
                 Events = query.Take(limit).ToList(),
-                Users = all.Select(e => e.User).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(u => u, StringComparer.OrdinalIgnoreCase).ToList(),
+                Users = names.Values.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(u => u, StringComparer.OrdinalIgnoreCase).ToList(),
                 Total = all.Count,
             };
         }
 
         /// <summary>Per-user counts and the most watched / dismissed / watchlisted titles. Admin only.</summary>
         [HttpGet("summary")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public ActionResult<CatchUpSummary> GetSummary()
         {
             if (!IsAdmin()) return Forbid();

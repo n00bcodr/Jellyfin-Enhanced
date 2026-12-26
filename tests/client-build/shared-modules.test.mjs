@@ -14,6 +14,7 @@ import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import { buildClient, minDirectory, repositoryRoot } from '../../scripts/client-build.mjs';
 import { analyseSharedModule, sharedModuleId, statefulTopLevel } from '../../scripts/client/shared-modules.mjs';
+import { fixtureConfig } from './helpers/fixture-config.mjs';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -23,7 +24,8 @@ const manifest = JSON.parse(readFileSync(join(repositoryRoot, 'client/shared-mod
 const modules = Object.entries(manifest.modules).map(([source, provider]) => ({ source, provider: provider.slice('js/'.length) }));
 const componentScripts = JSON.parse(readFileSync(join(plugin, 'js/component-scripts.json'), 'utf8'))
   .map(item => item.trim()).filter(item => item && !item.startsWith('//'));
-const read = path => readFileSync(join(plugin, path), 'utf8');
+const texts = new Map();   // the committed outputs, read once
+const read = path => { if (!texts.has(path)) texts.set(path, readFileSync(join(plugin, path), 'utf8')); return texts.get(path); };
 /** Whether every page that runs `path` has run `provider` (the provider is in core, or in path's group or one it is after). */
 const groupsFile = JSON.parse(readFileSync(join(plugin, 'js/component-groups.json'), 'utf8')).groups;
 const groupOf = new Map(groupsFile.flatMap(group => group.modules.map(module => [module, group.id])));
@@ -60,44 +62,98 @@ test('outside the component scripts nothing reads a shared module (contracts/boo
   assert.ok(read('js/contracts/bootstrap.js').includes('\n  // client/src/contracts/schema.ts\n'));
 });
 
-/** Every top-level const of `files` bound to an object, array or collection: what could be shared mutable state. */
-function mutableBindings(program, checker, files) {
-  const targets = new Map();
-  for (const file of files) {
-    for (const statement of program.getSourceFile(join(repositoryRoot, file)).statements) {
-      if (!ts.isVariableStatement(statement)) continue;
-      for (const declaration of statement.declarationList.declarations) {
-        let value = declaration.initializer;
-        while (value && (ts.isAsExpression(value) || ts.isSatisfiesExpression(value) || ts.isParenthesizedExpression(value))) value = value.expression;
-        if (!value || !ts.isIdentifier(declaration.name)) continue;
-        if (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value) || ts.isNewExpression(value) || ts.isCallExpression(value)) {
-          targets.set(checker.getSymbolAtLocation(declaration.name), `${file}:${declaration.name.text}`);
-        }
-      }
-    }
-  }
-  return targets;
+/** Every top-level const of `source` bound to an object, array or collection: what could be shared mutable state. */
+function mutableBindings(source) {
+  return source.statements.filter(ts.isVariableStatement).flatMap(statement => [...statement.declarationList.declarations]).filter(declaration => {
+    let value = declaration.initializer;
+    while (value && (ts.isAsExpression(value) || ts.isSatisfiesExpression(value) || ts.isParenthesizedExpression(value))) value = value.expression;
+    return value && ts.isIdentifier(declaration.name)
+      && (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value) || ts.isNewExpression(value) || ts.isCallExpression(value));
+  }).map(declaration => declaration.name);
 }
 
-test('shared modules hold no state: nothing at top level, and no client source mutates their constant tables', async () => {
-  const closure = new Set();
-  for (const { source } of modules) for (const file of (await analyseSharedModule(esbuild, repositoryRoot, source)).closure) closure.add(file);
-  assert.deepEqual(statefulTopLevel(ts, repositoryRoot, [...closure], manifest.reviewed), []);
+/**
+ * The names one parsed file gives to exported things: [the name it had, the name it gets], in import and export
+ * specifiers, default imports and exports, and `import A = B.C`.
+ */
+function renamings(source) {
+  return source.statements.flatMap(statement => {
+    if (ts.isExportAssignment(statement)) return ts.isIdentifier(statement.expression) ? [[statement.expression.text, 'default']] : [];
+    if (ts.isImportEqualsDeclaration(statement)) {
+      const target = statement.moduleReference;
+      return [[ts.isExternalModuleReference(target) ? 'default' : (ts.isQualifiedName(target) ? target.right : target).text, statement.name.text]];
+    }
+    const clause = ts.isImportDeclaration(statement) ? statement.importClause : ts.isExportDeclaration(statement) ? statement : undefined;
+    const bindings = clause?.namedBindings ?? clause?.exportClause;
+    return [...(clause?.name && ts.isImportDeclaration(statement) ? [['default', clause.name.text]] : []),
+      ...(bindings && !ts.isNamespaceImport(bindings) && !ts.isNamespaceExport(bindings)
+        ? bindings.elements.map(({ propertyName, name }) => [(propertyName ?? name).text, name.text]) : [])];
+  });
+}
 
+/**
+ * A program in which every reference to a table resolves as in one over all client sources, and only what that takes.
+ * A reference is an identifier with the table's name, or with one an import or export gives it (`renamings`, followed
+ * to the end). A file that contains none of these names has no reference: it is empty here, unless it may pass a table
+ * on (`export *`). `mentioning` lists the files that contain one of `names`. No lib.*.d.ts is needed to resolve them.
+ * `sources` maps each client file to its text.
+ */
+function programAround(tableNames, sources, compilerOptions) {
+  const names = new Set(tableNames);
+  const trees = new Map();   // parsed once, for the names and for the program
+  const tree = (file, text = sources.get(file)) => {
+    if (!trees.has(file)) trees.set(file, ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
+    return trees.get(file);
+  };
+  // What the parser reads: an identifier or a quoted name may be written with escapes.
+  const plain = [...sources].map(([file, text]) => [file, !/\\[ux]/.test(text) ? text
+    : text.replace(/\\(?:u\{([\da-f]+)\}|u([\da-f]{4})|x([\da-f]{2}))/gi, (all, ...codes) => {
+      const code = parseInt(codes[0] ?? codes[1] ?? codes[2], 16);
+      return code > 0x10ffff ? all : String.fromCodePoint(code);
+    })]);
+  let mentioning;
+  for (let size = -1; size !== names.size;) {
+    size = names.size;
+    const mention = new RegExp(`(?<![\\w$])(?:${[...names].map(name => name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('|')})(?![\\w$])`);
+    mentioning = plain.filter(([, text]) => mention.test(text)).map(([file]) => file);
+    // A default import does not contain the name `default`: once a table has that name, any file may import it.
+    const pairs = (names.has('default') ? [...sources.keys()] : mentioning).flatMap(file => renamings(tree(file)));
+    for (let before = -1; before !== names.size;) { before = names.size; for (const [from, to] of pairs) if (names.has(from)) names.add(to); }
+  }
+  const options = { ...compilerOptions, noEmit: true, noLib: true, lib: undefined };
+  const kept = new Set([...mentioning, ...[...sources].filter(([, text]) => /export(?:\s|\/\*[\s\S]*?\*\/|\/\/.*)*\*/.test(text)).map(([file]) => file)]);
+  const host = ts.createCompilerHost(options);
+  host.getSourceFile = (file, languageVersion) => {
+    if (!kept.has(file)) return ts.createSourceFile(file, 'export {};', languageVersion, true);
+    languageVersion.setExternalModuleIndicator?.(tree(file));   // the options decide what counts as a module
+    return tree(file);
+  };
+  return { program: ts.createProgram([...kept], options, host), names, mentioning };
+}
+
+/** Every client source and the options they are checked with. */
+function clientSources() {
   const config = ts.readConfigFile(join(repositoryRoot, 'client/tsconfig.json'), ts.sys.readFile);
-  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, join(repositoryRoot, 'client'));
-  const program = ts.createProgram(parsed.fileNames, { ...parsed.options, noEmit: true });
+  const { fileNames, options } = ts.parseJsonConfigFileContent(config.config, ts.sys, join(repositoryRoot, 'client'));
+  return { sources: new Map(fileNames.map(file => [file, readFileSync(file, 'utf8')])), options };
+}
+
+/** The tables of the `closure` files (paths under `root`), and every place in `sources` that mutates one. */
+function tableMutations(root, closure, sources, compilerOptions) {
+  const parse = file => ts.createSourceFile(file, readFileSync(join(root, file), 'utf8'), ts.ScriptTarget.Latest);
+  const { program, names, mentioning } = programAround(closure.flatMap(file => mutableBindings(parse(file)).map(name => name.text)), sources, compilerOptions);
   const checker = program.getTypeChecker();
-  const targets = mutableBindings(program, checker, [...closure]);
-  assert.ok(targets.size > 10, 'the constant tables were found');
+  // (A closure file that is not in the program has no table.)
+  const targets = new Map(closure.flatMap(file => mutableBindings(program.getSourceFile(join(root, file)) ?? parse(file))
+    .map(name => [checker.getSymbolAtLocation(name), `${file}:${name.text}`])));
   const MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin', 'set', 'add', 'delete', 'clear']);
   const ASSIGN = node => ts.isBinaryExpression(node.parent) && node.parent.left === node
     && node.parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
   const mutations = [];
-  for (const sf of program.getSourceFiles()) {
+  for (const sf of mentioning.map(file => program.getSourceFile(file))) {
     if (sf.isDeclarationFile) continue;
     (function visit(node) {
-      if (ts.isIdentifier(node)) {
+      if (ts.isIdentifier(node) && names.has(node.text)) {
         let symbol = checker.getSymbolAtLocation(node);
         if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
         const name = symbol && targets.get(symbol);
@@ -106,11 +162,11 @@ test('shared modules hold no state: nothing at top level, and no client source m
           let top = node;
           while ((ts.isPropertyAccessExpression(top.parent) || ts.isElementAccessExpression(top.parent)) && top.parent.expression === top) {
             if (ts.isPropertyAccessExpression(top.parent) && ts.isCallExpression(top.parent.parent) && top.parent.parent.expression === top.parent
-              && MUTATORS.has(top.parent.name.text)) mutations.push(`${name}: .${top.parent.name.text}() at ${relative(repositoryRoot, sf.fileName)}`);
+              && MUTATORS.has(top.parent.name.text)) mutations.push(`${name}: .${top.parent.name.text}() at ${relative(root, sf.fileName)}`);
             top = top.parent;
           }
           const parent = top.parent;
-          const where = `${relative(repositoryRoot, sf.fileName)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`;
+          const where = `${relative(root, sf.fileName)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`;
           if (top !== node && ASSIGN(top)) mutations.push(`${name}: assigned at ${where}`);
           if (ts.isDeleteExpression(parent) || ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent))
             && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(parent.operator))) mutations.push(`${name}: updated at ${where}`);
@@ -121,7 +177,46 @@ test('shared modules hold no state: nothing at top level, and no client source m
       ts.forEachChild(node, visit);
     })(sf);
   }
+  return { tables: [...targets.values()], mutations };
+}
+
+test('shared modules hold no state: nothing at top level, and no client source mutates their constant tables', async () => {
+  const closure = [...new Set((await Promise.all(modules.map(({ source }) => analyseSharedModule(esbuild, repositoryRoot, source)))).flatMap(item => item.closure))];
+  assert.deepEqual(statefulTopLevel(ts, repositoryRoot, closure, manifest.reviewed), []);
+  const { sources, options } = clientSources();
+  const { tables, mutations } = tableMutations(repositoryRoot, closure, sources, options);
+  assert.ok(tables.length > 10, 'the constant tables were found');
   assert.deepEqual(mutations, []);
+});
+
+test('a mutation of a constant table is found under every name the table can be given', t => {
+  const root = mkdtempSync(join(tmpdir(), 'je-shared-names-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const table = 'export const TABLE = { a: 1 };\n';
+  const forms = {   // the files between the table and the last one, which mutates it
+    own: ["import { TABLE } from './table';\nTABLE.a = 2;"],
+    renamed: ["import { TABLE as other } from './table';\nother.a = 2;"],
+    comment: ["export { TABLE as /* seerr */ Other } from './table';", "import { Other } from './0';\nOther.a = 2;"],
+    chain: ["export { TABLE as One } from './table';", "export { One as Two } from './0';", "import { Two as three } from './1';\nthree.a = 2;"],
+    star: ["export * from './table';", "export /* all */ * from './0';", "import { TABLE as other } from './1';\nother.a = 2;"],
+    defaultSpecifier: ["export { TABLE as default } from './table';", "import statuses from './0';\nstatuses.a = 2;"],
+    defaultChain: ["export { TABLE as default } from './table';", "export { default } from './0';", "export { default as Named } from './1';", "import { Named } from './2';\nNamed.a = 2;"],
+    defaultStatement: ["import { TABLE } from './table';\nexport default TABLE;", "import statuses from './0';\nstatuses.a = 2;"],
+    string: ["export { TABLE as 'a (table)' } from './table';", "import { 'a (table)' as odd } from './0';\nodd.a = 2;"],
+    escaped: ["import { T\\u0041BLE as other } from './table';\nother.a = 2;"],
+    importEquals: ["import * as all from './table';\nimport short = all.TABLE;\nshort.a = 2;"],
+  };
+  const found = Object.entries(forms).map(([form, files]) => {
+    const dir = join(root, form);
+    mkdirSync(dir);
+    const sources = new Map([['table', table], ...files.map((text, index) => [String(index), text]),
+      ['unrelated', "import other from './nowhere';\nother.a = 2;"]].map(([name, text]) => [join(dir, `${name}.ts`), text]));
+    for (const [file, text] of sources) writeFileSync(file, text);
+    const options = { module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, target: ts.ScriptTarget.ES2022, types: [] };
+    return [form, tableMutations(dir, ['table.ts'], sources, options).mutations];
+  });
+  assert.deepEqual(Object.fromEntries(found), Object.fromEntries(Object.entries(forms).map(([form, files]) =>
+    [form, [`table.ts:TABLE: assigned at ${files.length - 1}.ts:${files.at(-1).split('\n').length}`]])));
 });
 
 test('statefulTopLevel reports module state and accepts constants, functions and reviewed bindings', t => {
@@ -148,7 +243,7 @@ function fixture(t, order, moduleSource = 'export const greet = (name: string) =
   const root = mkdtempSync(join(tmpdir(), 'je-shared-build-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, content) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); };
-  put('client/tsconfig.json', readFileSync(join(repositoryRoot, 'client/tsconfig.json')));
+  put('client/tsconfig.json', fixtureConfig({ dom: true }));   // host/context.ts uses DOM types
   put('client/src/host/context.ts', readFileSync(join(repositoryRoot, 'client/src/host/context.ts')));
   put('client/src/contracts/generated.ts', 'export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };\n');
   put('client/src/greet.ts', moduleSource);

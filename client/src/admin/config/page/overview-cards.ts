@@ -1,11 +1,15 @@
 import type { PageModules } from './modules';
 import type { OverviewFeature } from './types';
+import { anyArrInstance } from './arr-cards';
 import { asControl, asHtml, asInput } from './dom';
+import { createRedraw } from './redraw';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
 export type OverviewCardsDeps = Pick<PageModules, 'context' | 'dependencies' | 'displayCards' | 'plugins'>;
 
 export function createOverviewCards(m: OverviewCardsDeps) {
+        const redraw = createRedraw();
+
         /**
          * Overview → Optional Dependencies
          * Renders a card per optional plugin with its detected state.
@@ -26,7 +30,11 @@ export function createOverviewCards(m: OverviewCardsDeps) {
         function renderOptionalPluginsDashboard() : void {
             const root = asHtml(document.getElementById('je-optional-plugins'));
             if (!root) return;
-            root.textContent = '';
+            const states = OPTIONAL_PLUGINS.map(dep => [dep.getFlag(), m.plugins._jeDisabledPlugins[dep.key] ?? null]);
+            redraw(root, [states, m.plugins.customTabsCompatState], () => drawOptionalPlugins(root));
+        }
+
+        function drawOptionalPlugins(root: HTMLElement): void {
             OPTIONAL_PLUGINS.forEach(function(dep) {
                 var flag = dep.getFlag();
                 var state, statusText;
@@ -129,17 +137,7 @@ export function createOverviewCards(m: OverviewCardsDeps) {
                 var el = asControl(document.getElementById(id));
                 return el ? (el.value || '').trim() : '';
             }
-            function anyArrConfigured() {
-                var cards = document.querySelectorAll<HTMLElement>('#sonarrInstancesList .arr-instance-card, #radarrInstancesList .arr-instance-card');
-                for (var i = 0; i < cards.length; i++) {
-                    const card = cards[i];
-                    if (!card) continue;
-                    var url = asControl(card.querySelector('.arr-instance-url'));
-                    var key = asControl(card.querySelector('.arr-instance-apikey'));
-                    if (url && key && url.value.trim() && key.value.trim()) return true;
-                }
-                return false;
-            }
+            const arrConfigured = anyArrInstance(false);
             function seerrConfigured() {
                 return !!val('jellyseerrUrls') && !!val('JellyseerrApiKey');
             }
@@ -186,11 +184,11 @@ export function createOverviewCards(m: OverviewCardsDeps) {
             feat('Hidden Content', bool('hiddenContentEnabled'), 'pages',
                 hcWarn ? 'Missing required integration plugin' : 'Enabled',
                 hcWarn);
-            var reqWarn = bool('downloadsPageEnabled') && !seerrConfigured() && !anyArrConfigured();
+            var reqWarn = bool('downloadsPageEnabled') && !seerrConfigured() && !arrConfigured;
             feat('Requests Page', bool('downloadsPageEnabled'), 'pages',
                 reqWarn ? 'Enabled but neither Seerr nor *arr is configured' : 'Enabled',
                 reqWarn);
-            var calWarn = bool('calendarPageEnabled') && !anyArrConfigured();
+            var calWarn = bool('calendarPageEnabled') && !arrConfigured;
             feat('Calendar Page', bool('calendarPageEnabled'), 'pages',
                 calWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',
                 calWarn);
@@ -231,11 +229,15 @@ export function createOverviewCards(m: OverviewCardsDeps) {
                 watchlistWarn);
 
             // *arr
-            var arrLinksWarn = bool('arrLinksEnabled') && !anyArrConfigured();
+            var arrLinksWarn = bool('arrLinksEnabled') && !arrConfigured;
             feat('*arr detail-page links', bool('arrLinksEnabled'), 'arr',
                 arrLinksWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',
                 arrLinksWarn);
-            var tagsSyncWarn = bool('arrTagsSyncEnabled') && !anyArrConfigured();
+            var arrSearchWarn = bool('arrSearchEnabled') && !anyArrInstance(true);
+            feat('*arr Search & Manage', bool('arrSearchEnabled'), 'arr',
+                arrSearchWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',
+                arrSearchWarn);
+            var tagsSyncWarn = bool('arrTagsSyncEnabled') && !arrConfigured;
             feat('*arr tags sync', bool('arrTagsSyncEnabled'), 'arr',
                 tagsSyncWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',
                 tagsSyncWarn);
@@ -246,7 +248,10 @@ export function createOverviewCards(m: OverviewCardsDeps) {
                 return (ord[a.state] ?? 0) - (ord[b.state] ?? 0);
             });
 
-            root.textContent = '';
+            redraw(root, features, () => drawFeatures(root, features));
+        }
+
+        function drawFeatures(root: HTMLElement, features: readonly OverviewFeature[]): void {
             if (features.length === 0) {
                 var empty = document.createElement('div');
                 empty.className = 'je-checklist-empty';
@@ -286,13 +291,7 @@ export function createOverviewCards(m: OverviewCardsDeps) {
             });
         }
 
-    /** Runs this module's start-up work, in the page's original order. */
-    function wire(): void {
-
-    }
-
     return {
-        wire,
         renderFeaturesDashboard,
         renderOptionalPluginsDashboard,
     };

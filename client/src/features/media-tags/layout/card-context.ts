@@ -1,5 +1,6 @@
 import { SHAPES, withShape } from './layout-rules';
-import type { LayoutHost } from './layout-runtime-types';
+import type { CardController, LayoutHost } from './layout-runtime-types';
+import { createReturningCards } from './returning-cards';
 import { type CardContext, childrenOf, contextElement, type LayoutFns, type LayoutState, type PreviewLook } from './state';
 
 // A card waiting for its item data shows its tags after this long even
@@ -13,6 +14,9 @@ const AWAIT_CONTEXT_MS = 8000;
  * @param deps - The other layout modules' functions, filled in by createTagLayout.
  */
 export function createCardContext(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
+    /** Hosts whose presentation waits until they are back on the page (releaseCardContext). */
+    const returning = createReturningCards((host) => !!s.controllers.get(host)?.pendingPresentation);
+
     function identityOf(el: HTMLElement) {
         const holder = el.closest<HTMLElement>('[data-id]') || el.closest<HTMLElement>('[data-itemid]');
         const raw = holder?.getAttribute('data-id') || holder?.getAttribute('data-itemid') || '';
@@ -140,17 +144,21 @@ export function createCardContext(s: LayoutState, JE: LayoutHost, deps: LayoutFn
         return map.get(el) || (el.parentElement ? map.get(el.parentElement) : undefined);
     }
 
+    /** Whether any card can look other than the default: a rule, a lock or an item look exists. */
+    function hasLooks(looks: ReturnType<typeof deps.currentLooks>): boolean {
+        return looks.rules.length > 0 || looks.locks.size > 0 || looks.overrides.size > 0;
+    }
+
     function needsCardData(cardType: string | null) {
         const looks = deps.currentLooks();
-        const perItem = looks.locks.size + looks.overrides.size;
-        if (!looks.rules.length && !perItem)
+        if (!hasLooks(looks))
             return false;
         if (!cardType)
             return true;
         if (looks.rules.some((rule) => rule.enabled && rule.when.some((cond) => cond.field !== 'type')))
             return true;
         // A season or episode inherits its series' lock or item look: the series id comes with the data.
-        return perItem > 0 && (cardType === 'Season' || cardType === 'Episode');
+        return looks.locks.size + looks.overrides.size > 0 && (cardType === 'Season' || cardType === 'Episode');
     }
 
     function isAwaiting(host: HTMLElement) {
@@ -181,7 +189,7 @@ export function createCardContext(s: LayoutState, JE: LayoutHost, deps: LayoutFn
             return { source: 'preview', lock: preview, rule: null, index: -1, shape };
         const shaped = (shape === 'list' || shape === 'landscape') && !!deps.currentSettings().shapes[shape];
         const none = { source: (shaped ? 'shape' : 'default'), lock: null, rule: null, index: -1, shape };
-        if (!looks.rules.length && !looks.locks.size && !looks.overrides.size)
+        if (!hasLooks(looks))
             return none;
         const facts = cardFacts(cardContext);
         const lock = deps.requireLook().findLock(looks.locks, facts);
@@ -222,8 +230,7 @@ export function createCardContext(s: LayoutState, JE: LayoutHost, deps: LayoutFn
         const ctrl = s.controllers.get(host);
         if (!ctrl || !ctrl.host.isConnected || !ctrl.groups.size)
             return true;
-        const looks = deps.currentLooks();
-        if (waited || ((looks.rules.length || looks.locks.size) && resolveLayout(ctrl).lookKey !== ctrl.lookKey))
+        if (waited || (hasLooks(deps.currentLooks()) && resolveLayout(ctrl).lookKey !== ctrl.lookKey))
             deps.presentAll(ctrl);
         return true;
     }
@@ -271,7 +278,13 @@ export function createCardContext(s: LayoutState, JE: LayoutHost, deps: LayoutFn
         if (ctrl.host.isConnected)
             deps.presentAll(ctrl);
         else
-            ctrl.pendingPresentation = true;
+            presentWhenBack(ctrl);
+    }
+
+    /** Lay a card that is off the page out once it is back on it (resumePresentation). */
+    function presentWhenBack(ctrl: CardController) {
+        ctrl.pendingPresentation = true;
+        returning.note(ctrl.host);
     }
 
     function resumePresentation(target: HTMLElement) {
@@ -282,5 +295,20 @@ export function createCardContext(s: LayoutState, JE: LayoutHost, deps: LayoutFn
         if (ctrl?.host.isConnected) JE.statusTagBackdrop?.resume?.(ctrl.host);
     }
 
-    return { shapeOfCard, shapeOf, shapesInUse, findHost, ensureHost, captionAnchor, isIgnoredContext, controllerFor, contextOf, isAwaiting, resolveLayout, lookSource, setPreviewLook, cardIdentity, setCardContext, awaitCardContext, endAwait, releaseCardContext, resumePresentation };
+    /**
+     * Whether resumePresentation() has more to do on the page now than drop a
+     * controller whose card shows another item by now: a card left waiting for
+     * presentation while it was off the page, or one the status-tag painter
+     * let go of then, is back on it. The tag pipeline then resumes every
+     * scanned card; otherwise only the cards in what was added to the page
+     * since its last scan. True whenever that cannot be told (no WeakRef, or
+     * a painter without the answer).
+     */
+    function resumeDue(): boolean {
+        if (returning.anyBack() !== false) return true;
+        const painter = JE.statusTagBackdrop;
+        return !!painter && painter.releasedBack?.() !== false;
+    }
+
+    return { shapeOfCard, shapeOf, shapesInUse, findHost, ensureHost, captionAnchor, isIgnoredContext, controllerFor, contextOf, isAwaiting, resolveLayout, lookSource, setPreviewLook, cardIdentity, setCardContext, awaitCardContext, endAwait, releaseCardContext, presentWhenBack, resumePresentation, resumeDue };
 }

@@ -26,6 +26,365 @@
   var shared = /* @__PURE__ */ sharedModule("features/calendar/host");
   var export0 = /* @__PURE__ */ sharedExport(shared, "calendarHost");
 
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/features/shared/last-shown.ts
+  var LINE = 'class="je-not-updated" role="status" style="margin: 0 0 1em; opacity: 0.8;"';
+  var notUpdatedHtml = (text, again = "") => text === null ? `<p ${LINE} hidden></p>` : `<p ${LINE}>${escapeHtml(text)} ${again}</p>`;
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/features/shared/idle-control.ts
+  var isIdle = (control) => control.getAttribute("aria-disabled") === "true";
+  function swallow(event) {
+    if (!isIdle(event.currentTarget)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  function setIdle(control, off) {
+    control.addEventListener("click", swallow, true);
+    if (off) {
+      control.setAttribute("aria-disabled", "true");
+      pressOnce();
+    } else control.removeAttribute("aria-disabled");
+  }
+
+  // client/src/features/shared/page-chrome.ts
+  var CSS_ID = "je-page-chrome-css";
+  var CSS = `
+.je-page-topbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 20px; }
+.je-page-title { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px; margin: 0; font-size: 32px; font-weight: 700; line-height: 1.25; letter-spacing: normal; }
+.je-page-title .material-icons.je-page-icon { font-size: 36px; opacity: 0.85; flex: none; }
+.je-page-title img.je-page-icon { height: 40px; width: auto; flex: none; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.4)); }
+.je-page-name { min-width: 0; overflow-wrap: anywhere; }
+.je-page-count { font-size: 17px; font-weight: 400; opacity: 0.6; }
+.je-page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; margin-inline-start: auto; }
+.je-page-refresh { background: none; border: 0; cursor: pointer; color: inherit; opacity: 0.75; padding: 8px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+.je-page-refresh:hover:not([aria-disabled="true"]), .je-page-refresh:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 10%, transparent); }
+.je-page-refresh[aria-disabled="true"] { cursor: default; }
+.je-page-refresh .material-icons { font-size: 22px; }
+.je-page-refresh.je-page-refresh-spin .material-icons { animation: je-page-spin 0.8s linear infinite; }
+@keyframes je-page-spin { to { transform: rotate(360deg); } }
+.je-page-state { text-align: center; padding: 32px 16px; font-size: 15px; opacity: 0.7; }
+.je-page-state button { margin-top: 12px; background: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 6px; padding: 6px 16px; cursor: pointer; font: inherit; }
+.je-page-state button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+@media (max-width: 600px) { .je-page-topbar { margin-bottom: 14px; } .je-page-title { font-size: 26px; min-height: 40px; } .je-page-title .material-icons.je-page-icon { font-size: 30px; } .je-page-title img.je-page-icon { height: 32px; } }
+@media (prefers-reduced-motion: reduce) { .je-page-refresh.je-page-refresh-spin .material-icons { animation: none; } }
+`;
+  function ensurePageChromeCss() {
+    if (document.getElementById(CSS_ID)) return;
+    const style = document.createElement("style");
+    style.id = CSS_ID;
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  }
+  function titleHtml({ title, icon, image, count }) {
+    ensurePageChromeCss();
+    const picture = image ? `<img class="je-page-icon" alt="" src="${escapeHtml(image)}">` : icon ? `<span class="material-icons je-page-icon" aria-hidden="true">${escapeHtml(icon)}</span>` : "";
+    const counted = count === void 0 ? "" : `<span class="je-page-count">${escapeHtml(count)}</span>`;
+    return `<h1 class="je-page-title">${picture}<span class="je-page-name">${escapeHtml(title)}</span>${counted}</h1>`;
+  }
+  var refreshButtonHtml = (label, attributes = "") => `<button type="button" class="je-page-refresh" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}" ${attributes}><i class="material-icons" aria-hidden="true">refresh</i></button>`;
+  var pageHeaderHtml = (title, actions = "") => `<div class="je-page-topbar">${titleHtml(title)}<div class="je-page-actions">${actions}</div></div>`;
+  function elementOf(markup2) {
+    const template = document.createElement("template");
+    template.innerHTML = markup2;
+    return template.content.firstElementChild;
+  }
+  function pageHeader(title, ...actions) {
+    const row = elementOf(pageHeaderHtml(title));
+    row.lastElementChild?.append(...actions);
+    return row;
+  }
+  var SPIN = "je-page-refresh-spin";
+  var TURN_MS = 800;
+  var turning = /* @__PURE__ */ new WeakMap();
+  function turnWhile(button, reading) {
+    const since = Date.now();
+    const mine = {};
+    turning.set(button, mine);
+    button.classList.add(SPIN);
+    const done = () => {
+      setTimeout(() => {
+        if (turning.get(button) === mine) button.classList.remove(SPIN);
+      }, TURN_MS - (Date.now() - since) % TURN_MS);
+    };
+    reading.then(done, done);
+  }
+  function pressRefresh(button, read) {
+    if (isIdle(button)) return;
+    setIdle(button, true);
+    const reading = read(), done = () => {
+      setIdle(button, false);
+    };
+    turnWhile(button, reading);
+    reading.then(done, done);
+  }
+  function refreshButton(label, read) {
+    const button = elementOf(refreshButtonHtml(label));
+    button.addEventListener("click", () => {
+      pressRefresh(button, read);
+    });
+    return button;
+  }
+
+  // client/src/features/shared/keyed-rows.ts
+  function drawRows(parent, rows, drawn = /* @__PURE__ */ new Map()) {
+    const now = /* @__PURE__ */ new Map();
+    for (const row of rows) {
+      let key = row.key;
+      while (now.has(key)) key += "+";
+      const kept = drawn.get(key);
+      if (kept) row.touch?.(kept);
+      now.set(key, kept ?? row.make());
+    }
+    const wanted = new Set(now.values());
+    for (const child of [...parent.childNodes]) if (!wanted.has(child)) child.remove();
+    let next = parent.firstChild;
+    for (const row of wanted) {
+      if (row === next) next = next.nextSibling;
+      else parent.insertBefore(row, next);
+    }
+    return now;
+  }
+
+  // client/src/features/shared/patch-html.ts
+  var ROW = "data-row";
+  var adopt = (node) => document.importNode(node, true);
+  var kindOf = (element) => `${element.tagName}.${element.classList[0] ?? ""}`;
+  function patchAttributes(live, before, after) {
+    for (const { name, value } of after.attributes) {
+      if (before.getAttribute(name) === value) continue;
+      if (name === "class") {
+        for (const token of before.classList) if (!after.classList.contains(token)) live.classList.remove(token);
+        live.classList.add(...after.classList);
+      } else live.setAttribute(name, value);
+      if (name === "value" && live instanceof HTMLInputElement && live.value !== value) live.value = value;
+    }
+    for (const { name } of [...before.attributes]) if (!after.hasAttribute(name)) live.removeAttribute(name);
+  }
+  var holdsRows = (element) => element.firstElementChild?.hasAttribute(ROW) ?? null;
+  function patchRows(live, before, after) {
+    const were = /* @__PURE__ */ new Map(), drawn = /* @__PURE__ */ new Map();
+    [...before.children].forEach((row, index) => {
+      const there = live.children[index], key = row.getAttribute(ROW) ?? "";
+      if (there instanceof HTMLElement) {
+        were.set(key, row);
+        drawn.set(key, there);
+      }
+    });
+    drawRows(live, [...after.children].map((row) => {
+      const key = row.getAttribute(ROW) ?? "";
+      return {
+        key,
+        make: () => adopt(row),
+        touch: (there) => {
+          const was = were.get(key);
+          if (was) patch(there, was, row);
+        }
+      };
+    }), drawn);
+  }
+  function patch(live, before, after) {
+    if (before.isEqualNode(after)) return live;
+    if (kindOf(before) !== kindOf(after) || after.tagName === "IMG") {
+      const next = adopt(after);
+      live.replaceWith(next);
+      return next;
+    }
+    patchAttributes(live, before, after);
+    const had = holdsRows(before), has = holdsRows(after);
+    if (had && has === false) {
+      live.replaceChildren(...[...after.childNodes].map(adopt));
+      return live;
+    }
+    if (had || had === null && has) {
+      patchRows(live, before, after);
+      return live;
+    }
+    const were = [...before.childNodes], now = [...after.childNodes], there = [...live.childNodes];
+    now.forEach((node, index) => {
+      const was = were[index], shown = there[index];
+      if (!was || !shown) live.insertBefore(adopt(node), there[were.length] ?? null);
+      else if (was instanceof Element && node instanceof Element && shown instanceof Element) patch(shown, was, node);
+      else if (!was.isEqualNode(node)) shown.replaceWith(adopt(node));
+    });
+    for (const node of there.slice(now.length, were.length)) node.remove();
+    return live;
+  }
+  function drawParsed(html, content, was) {
+    const parsed = content.firstElementChild;
+    if (!parsed) throw new Error("Nothing to draw");
+    return { html, parsed, live: was ? patch(was.live, was.parsed, parsed) : adopt(parsed) };
+  }
+  function drawAnew(html, parse) {
+    const root = () => {
+      const element = parse().firstElementChild;
+      if (!element) throw new Error("Nothing to draw");
+      return element;
+    };
+    let parsed;
+    return { html, live: document.adoptNode(root()), get parsed() {
+      return parsed ?? (parsed = root());
+    } };
+  }
+
+  // client/src/features/shared/grow-list.ts
+  var AHEAD = "1200px";
+  function growList(grid, items, make, { step = 48, first = step, atLeast = 0, there = 0 } = {}) {
+    let drawn = there;
+    const draw = (count) => {
+      const cards = document.createDocumentFragment();
+      for (const item of items.slice(drawn, drawn + count)) cards.appendChild(make(item));
+      drawn = Math.min(items.length, drawn + count);
+      return cards;
+    };
+    const watches = typeof window.IntersectionObserver === "function";
+    if (there) {
+      while (grid.children.length > there) grid.lastElementChild?.remove();
+      if (!watches) grid.append(draw(items.length));
+    } else grid.replaceChildren(draw(watches ? Math.max(first, atLeast) : items.length));
+    if (drawn >= items.length) return () => {
+    };
+    const rest = document.createElement("div");
+    rest.style.gridColumn = "1 / -1";
+    rest.setAttribute("aria-hidden", "true");
+    rest.style.setProperty("overflow-anchor", "none");
+    rest.style.height = "1000000px";
+    grid.appendChild(rest);
+    const keepSpace = () => {
+      const top = grid.getBoundingClientRect().top - grid.scrollTop;
+      rest.style.height = `${Math.round((rest.getBoundingClientRect().top - top) / drawn * (items.length - drawn))}px`;
+    };
+    let stopped = false;
+    const observer = new IntersectionObserver((entries) => {
+      if (stopped || !entries.some((entry) => entry.isIntersecting)) return;
+      rest.before(draw(step));
+      observer.unobserve(rest);
+      if (drawn >= items.length) {
+        rest.remove();
+        return;
+      }
+      keepSpace();
+      observer.observe(rest);
+    }, { rootMargin: `${AHEAD} 0px`, scrollMargin: `${AHEAD} 0px` });
+    keepSpace();
+    observer.observe(rest);
+    return () => {
+      stopped = true;
+      observer.disconnect();
+    };
+  }
+
+  // client/src/features/calendar/calendar-days.ts
+  var STEP = 4;
+  var ABOVE_PX = 200;
+  var NAME_PX = 40;
+  var ENTRY_PX = { list: 56, cards: 180 };
+  function onScreen(days, columns, cards, top = ABOVE_PX) {
+    let count = 0;
+    for (; count < days.length && top < window.innerHeight; count += columns)
+      top += NAME_PX + Math.max(...days.slice(count, count + columns).map((day2) => day2.entries)) * ENTRY_PX[cards ? "cards" : "list"];
+    return count + 1;
+  }
+  var day = (key, entries, write) => ({ key, entries, write });
+  function markup(html) {
+    return { html, parse() {
+      const template = document.createElement("template");
+      template.innerHTML = html;
+      return template.content;
+    } };
+  }
+  function drawMarkup({ html, parse }, was) {
+    return was?.html === html ? was : was ? drawParsed(html, parse(), was) : drawAnew(html, parse);
+  }
+  function createDays() {
+    let list = null, look = "";
+    let days = /* @__PURE__ */ new Map();
+    const drawn = /* @__PURE__ */ new Map();
+    let stop = () => {
+    };
+    function draw({ key, write }) {
+      const now = drawMarkup(write(), drawn.get(key));
+      drawn.set(key, now);
+      return now.live;
+    }
+    function clear() {
+      stop();
+      stop = () => {
+      };
+      list = null;
+      days = /* @__PURE__ */ new Map();
+      drawn.clear();
+    }
+    return {
+      clear,
+      /** @param columns How many days stand beside each other, at most. @param as How their entries look: another look starts anew. */
+      show(into, next, columns, as) {
+        if (into !== list || as !== look) clear();
+        const were = [...days.keys()], cards = as === "cards", there = list ? [...into.children].filter((each) => !each.hasAttribute("aria-hidden")) : [];
+        const same = next.length === were.length && were.every((key, index) => key === next[index]?.key);
+        list = into;
+        look = as;
+        days = new Map(next.map((day2) => [day2.key, day2]));
+        for (const key of drawn.keys()) if (!days.has(key)) drawn.delete(key);
+        const make = ({ key }) => draw(days.get(key));
+        if (!there.length) {
+          stop();
+          stop = growList(into, next, make, { step: STEP, first: onScreen(next, columns, cards) });
+          return;
+        }
+        const places = there.map((each) => each.getBoundingClientRect()), now = new Map(next.map(({ key }, index) => [key, index + 1]));
+        const upTo = (keys) => Math.max(0, ...keys.map((key) => now.get(key) ?? 0));
+        const above = upTo(were.slice(0, places.findIndex(({ bottom }) => bottom > 0) + 1)), first = Math.max(0, above - 1);
+        const top = (first ? places[were.indexOf(next[first]?.key ?? "")] : into.getBoundingClientRect())?.top;
+        let count = Math.min(next.length, Math.max(
+          upTo(were.filter((_, index) => (places[index]?.top ?? Infinity) < window.innerHeight)),
+          first + onScreen(next.slice(first), columns, cards, top)
+        ));
+        const stays = ({ key, write }) => {
+          const was = drawn.get(key);
+          return was?.live.parentNode === into && was.html === write().html;
+        };
+        for (let day2 = next[count]; day2 && stays(day2); day2 = next[count]) count++;
+        if (same && count === there.length) {
+          next.slice(0, count).forEach(draw);
+          return;
+        }
+        stop();
+        drawRows(
+          into,
+          next.slice(0, count).map((day2) => ({ key: day2.key, make: () => draw(day2), touch: () => {
+            draw(day2);
+          } })),
+          new Map([...drawn].map(([key, { live }]) => [key, live]))
+        );
+        stop = growList(into, next, make, { step: STEP, there: count });
+      }
+    };
+  }
+
   // client/src/features/calendar/calendar-page-render-views.ts
   (function() {
     "use strict";
@@ -41,7 +400,10 @@
     const formatRangeLabel = P.formatRangeLabel;
     const formatHourLabel = P.formatHourLabel;
     const locale = P.locale;
-    const weekdayName = (index) => new Date(2026, 1, 1 + index).toLocaleDateString(locale(), { weekday: "short" });
+    const weekdayNames = () => {
+      const name = new Intl.DateTimeFormat(locale(), { weekday: "short" });
+      return Array.from({ length: 7 }, (_, index) => name.format(new Date(2026, 1, 1 + index)));
+    };
     const renderEvent = P.renderEvent;
     const renderAgendaEvent = P.renderAgendaEvent;
     const renderCardItems = P.renderCardItems;
@@ -75,8 +437,10 @@
       buttons.forEach((btn) => {
         const mode = btn.dataset.mode;
         btn.classList.toggle("active", mode === state.settings.displayMode);
+        btn.setAttribute("aria-pressed", String(mode === state.settings.displayMode));
       });
     }
+    const empty = () => ({ html: `<div class="je-calendar-empty">${JE.t("calendar_no_releases")}</div>` });
     function renderMonthView() {
       const anchor = new Date(state.currentDate);
       anchor.setHours(0, 0, 0, 0);
@@ -88,83 +452,84 @@
       if (hiddenContent) filteredEvents = hiddenContent.filterCalendarEvents(filteredEvents);
       const groupedEvents = groupEventsByDate(filteredEvents);
       if (filteredEvents.length === 0) {
-        return `<div class="je-calendar-empty">${JE.t("calendar_no_releases")}</div>`;
+        return empty();
       }
       const daysOfWeek = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
       const firstDayOfWeekIndex = daysOfWeek.indexOf(state.settings.firstDayOfWeek);
       const orderedDaysOfWeek = [...daysOfWeek.slice(firstDayOfWeekIndex), ...daysOfWeek.slice(0, firstDayOfWeekIndex)];
+      const names = weekdayNames();
       let html = '<div class="je-calendar-month">';
       html += '<div class="je-calendar-weekdays">';
-      orderedDaysOfWeek.forEach((day) => {
-        html += `<div class="je-calendar-weekday">${weekdayName(daysOfWeek.indexOf(day))}</div>`;
+      orderedDaysOfWeek.forEach((day2) => {
+        html += `<div class="je-calendar-weekday">${JE.escapeHtml(names[daysOfWeek.indexOf(day2)] ?? "")}</div>`;
       });
       html += "</div>";
-      html += '<div class="je-calendar-month-grid">';
-      for (let i = 0; i < firstDay; i++) {
-        html += '<div class="je-calendar-day je-calendar-day-placeholder" style="opacity: 0.3;"></div>';
+      html += '<div class="je-calendar-month-grid"></div></div>';
+      const days = [];
+      if (firstDay) {
+        const place = '<div class="je-calendar-day je-calendar-day-placeholder" style="opacity: 0.3;"></div>';
+        days.push(day(`before ${anchor.getFullYear()}-${anchor.getMonth()}`, 0, () => markup(`<div style="display: contents">${place.repeat(firstDay)}</div>`)));
       }
-      for (let day = 1; day <= daysInMonth; day++) {
+      for (let date = 1; date <= daysInMonth; date++) {
         const year = anchor.getFullYear();
         const month = String(anchor.getMonth() + 1).padStart(2, "0");
-        const dayStr = String(day).padStart(2, "0");
+        const dayStr = String(date).padStart(2, "0");
         const dateStr = `${year}-${month}-${dayStr}`;
         let dayEvents = groupedEvents[dateStr] || [];
         dayEvents.sort(compareEventsWithinDay);
         dayEvents = collapseEpisodes(dayEvents);
-        const dayDate = new Date(year, anchor.getMonth(), day);
+        const dayDate = new Date(year, anchor.getMonth(), date);
         const todayClass = isTodayDate(dayDate) ? " je-calendar-today" : "";
-        const weekdayLabel = weekdayName(dayDate.getDay());
-        html += `
+        const weekdayLabel = JE.escapeHtml(names[dayDate.getDay()] ?? "");
+        days.push(day(dateStr, dayEvents.length, () => markup(`
         <div class="je-calendar-day${todayClass}">
           <div class="je-calendar-day-header">
-            <span class="je-calendar-day-number">${day}</span>
+            <span class="je-calendar-day-number">${date}</span>
             <span class="je-calendar-month-day-name">${weekdayLabel}</span>
           </div>
           <div class="${state.settings.displayMode === "cards" ? "je-calendar-day-cards" : "je-calendar-events-list"}">
             ${state.settings.displayMode === "cards" ? renderCardItems(dayEvents) : dayEvents.map((event) => renderEvent(event)).join("")}
           </div>
         </div>
-      `;
+      `)));
       }
-      html += "</div></div>";
-      return html;
+      return { html, list: ".je-calendar-month-grid", days };
     }
     function renderWeekView() {
       const { start } = getRangeForView(state.currentDate, "week");
-      const daysOfWeek = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
       let filteredEvents = filterEvents(state.events);
       const hiddenContent = ctx.peer("hiddenContent");
       if (hiddenContent) filteredEvents = hiddenContent.filterCalendarEvents(filteredEvents);
       const groupedEvents = groupEventsByDate(filteredEvents);
       if (filteredEvents.length === 0) {
-        return `<div class="je-calendar-empty">${JE.t("calendar_no_releases")}</div>`;
+        return empty();
       }
-      let html = '<div class="je-calendar-grid">';
+      const names = weekdayNames();
+      const days = [];
       for (let i = 0; i < 7; i++) {
-        const day = new Date(start);
-        day.setDate(start.getDate() + i);
-        const year = day.getFullYear();
-        const month = String(day.getMonth() + 1).padStart(2, "0");
-        const dayNum = String(day.getDate()).padStart(2, "0");
-        const dateKey2 = `${year}-${month}-${dayNum}`;
-        let dayEvents = groupedEvents[dateKey2] || [];
+        const date = new Date(start);
+        date.setDate(start.getDate() + i);
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, "0");
+        const dayNum = String(date.getDate()).padStart(2, "0");
+        const dateKey = `${year}-${month}-${dayNum}`;
+        let dayEvents = groupedEvents[dateKey] || [];
         dayEvents.sort(compareEventsWithinDay);
         dayEvents = collapseEpisodes(dayEvents);
-        const todayClass = isTodayDate(day) ? " je-calendar-today" : "";
-        html += `
+        const todayClass = isTodayDate(date) ? " je-calendar-today" : "";
+        days.push(day(dateKey, dayEvents.length, () => markup(`
         <div class="je-calendar-day${todayClass}">
           <div class="je-calendar-day-header">
-            <span class="je-calendar-day-number">${day.getDate()}</span>
-            <span class="je-calendar-day-name">${weekdayName(day.getDay())}</span>
+            <span class="je-calendar-day-number">${date.getDate()}</span>
+            <span class="je-calendar-day-name">${JE.escapeHtml(names[date.getDay()] ?? "")}</span>
           </div>
           <div class="${state.settings.displayMode === "cards" ? "je-calendar-day-cards" : "je-calendar-events-list"}">
             ${state.settings.displayMode === "cards" ? renderCardItems(dayEvents) : dayEvents.map((event) => renderEvent(event)).join("")}
           </div>
         </div>
-      `;
+      `)));
       }
-      html += "</div>";
-      return html;
+      return { html: '<div class="je-calendar-grid"></div>', list: ".je-calendar-grid", days };
     }
     function renderAgendaView() {
       let filteredEvents = filterEvents(state.events);
@@ -173,30 +538,27 @@
       const groupedEvents = groupEventsByDate(filteredEvents);
       const dates = Object.keys(groupedEvents).sort();
       if (dates.length === 0) {
-        return `<div class="je-calendar-empty">${JE.t("calendar_no_releases")}</div>`;
+        return empty();
       }
-      let html = '<div class="je-calendar-agenda">';
-      dates.forEach((dateKey2) => {
-        const [year = "0", month = "1", day = "1"] = dateKey2.split("-");
-        const dateObj = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-        const weekday = dateObj.toLocaleDateString(locale(), { weekday: "short" });
-        const monthDay = dateObj.toLocaleDateString(locale(), { month: "short", day: "numeric" });
-        let dayEvents = groupedEvents[dateKey2] || [];
+      const days = dates.map((dateKey) => {
+        const [year = "0", month = "1", date = "1"] = dateKey.split("-");
+        const dateObj = new Date(parseInt(year), parseInt(month) - 1, parseInt(date));
+        const dateLabel = (options) => dateObj.toLocaleDateString(locale(), options);
+        let dayEvents = groupedEvents[dateKey] || [];
         dayEvents.sort(compareEventsWithinDay);
         dayEvents = collapseEpisodes(dayEvents);
-        html += `
+        return day(dateKey, dayEvents.length, () => markup(`
         <div class="je-calendar-agenda-row">
           <div class="je-calendar-agenda-date">
-            <div>${weekday}, ${monthDay}</div>
+            <div>${dateLabel({ weekday: "short" })}, ${dateLabel({ month: "short", day: "numeric" })}</div>
           </div>
           <div class="je-calendar-agenda-events">
             ${dayEvents.map((event) => renderAgendaEvent(event)).join("")}
           </div>
         </div>
-      `;
+      `));
       });
-      html += "</div>";
-      return html;
+      return { html: '<div class="je-calendar-agenda"></div>', list: ".je-calendar-agenda", days };
     }
     function renderDayView() {
       let filteredEvents = filterEvents(state.events);
@@ -204,19 +566,19 @@
       if (hiddenContent) filteredEvents = hiddenContent.filterCalendarEvents(filteredEvents);
       const groupedEvents = groupEventsByDate(filteredEvents);
       const current = new Date(state.currentDate);
-      const dateKey2 = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, "0")}-${String(current.getDate()).padStart(2, "0")}`;
-      let dayEvents = groupedEvents[dateKey2] || [];
+      const dateKey = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, "0")}-${String(current.getDate()).padStart(2, "0")}`;
+      let dayEvents = groupedEvents[dateKey] || [];
       dayEvents.sort(compareEventsWithinDay);
       dayEvents = collapseEpisodes(dayEvents);
       if (dayEvents.length === 0) {
-        return `<div class="je-calendar-empty">${JE.t("calendar_no_releases")}</div>`;
+        return empty();
       }
       if (state.settings.displayMode === "cards") {
-        return `
+        return { html: `
         <div class="je-calendar-dayline je-calendar-day-cards">
           ${renderCardItems(dayEvents)}
         </div>
-      `;
+      ` };
       }
       const groups = { allDay: [], hours: /* @__PURE__ */ new Map() };
       dayEvents.forEach((event) => {
@@ -262,10 +624,19 @@
       `;
       }
       html += "</div>";
-      return html;
+      return { html };
+    }
+    const retryButton = () => `<button type="button" class="je-calendar-nav-btn je-calendar-nav-today" onclick="window.JellyfinEnhanced.calendarPage.refresh(); event.stopPropagation();">${JE.t("calendar_retry")}</button>`;
+    const byRequests = () => state.settings.forceOnlyRequested || state.activeFilters.has("Requests");
+    function notUpdated() {
+      if (state.isLoading || !state.events.length && state.error || byRequests() && state.requestError) return null;
+      return state.notUpdated ?? (byRequests() && state.requestsNotUpdated ? JE.t("requests_requests_load_failed") : null);
     }
     function renderCalendar() {
-      if (state.error && !state.events.length || state.requestError && (state.settings.forceOnlyRequested || state.activeFilters.has("Requests"))) return `<div class="je-calendar-error" role="alert">${JE.escapeHtml(state.error || state.requestError || "")}<button type="button" class="je-calendar-nav-btn je-calendar-nav-today" onclick="window.JellyfinEnhanced.calendarPage.refresh(); event.stopPropagation();">${JE.t("calendar_retry")}</button></div>`;
+      if (state.error && !state.events.length || state.requestError && byRequests()) {
+        const retry = !state.error && state.requestsNoAccount ? "" : retryButton();
+        return { html: `<div class="je-calendar-error" role="alert">${JE.escapeHtml(state.error || state.requestError || "")}${retry}</div>` };
+      }
       if (state.viewMode === "week") return renderWeekView();
       if (state.viewMode === "agenda") return renderAgendaView();
       if (state.viewMode === "day") return renderDayView();
@@ -273,69 +644,54 @@
     }
     function renderLegend() {
       const hasActiveFilters = state.activeFilters.size > 0;
-      const getItemClass = (filterType) => {
-        if (!hasActiveFilters) return "";
-        return state.activeFilters.has(filterType) ? "active" : "inactive";
+      const toggle = (look, pressed, call, color, icon, label) => `<button type="button" class="je-calendar-legend-item ${look}" aria-pressed="${pressed}" onclick="window.JellyfinEnhanced.calendarPage.${call}; event.stopPropagation();">
+          <span class="je-msym-rounded" aria-hidden="true" style="${color ? `color: ${color}; ` : ""}font-size: 18px;">${icon}</span>
+          <span>${label}</span>
+        </button>`;
+      const filter = (type, color, icon, label) => {
+        const on = state.activeFilters.has(type);
+        return toggle(on ? "active" : hasActiveFilters ? "inactive" : "", on, `toggleFilter('${type}')`, color, icon, label);
       };
       const showRequestsFilter = !!JE.pluginConfig?.JellyseerrEnabled && !state.settings.forceOnlyRequested;
-      const requestsLabel = JE.t?.("requests_requests") || "Requests";
-      const requestsLegend = showRequestsFilter ? `<div class="je-calendar-legend-item ${getItemClass("Requests")}" onclick="window.JellyfinEnhanced.calendarPage.toggleFilter('Requests'); event.stopPropagation();">
-          <span class="je-msym-rounded" style="color: #6f63f2; font-size: 18px;">download</span>
-          <span>${requestsLabel}</span>
-        </div>` : "";
-      const watchlistLegend = state.settings.highlightFavorites ? `<div class="je-calendar-legend-item ${getItemClass("Watchlist")}" onclick="window.JellyfinEnhanced.calendarPage.toggleFilter('Watchlist'); event.stopPropagation();">
-          <span class="je-msym-rounded" style="color: #ffd700; font-size: 18px; font-variation-settings: 'FILL' 1;">bookmark</span>
-          <span>${JE.t("calendar_watchlist")}</span>
-        </div>` : "";
-      const watchedLegend = state.settings.highlightWatchedSeries ? `<div class="je-calendar-legend-item ${getItemClass("Watched")}" onclick="window.JellyfinEnhanced.calendarPage.toggleFilter('Watched'); event.stopPropagation();">
-          <span class="je-msym-rounded" style="color: #64b5f6; font-size: 18px;">visibility</span>
-          <span>${JE.t("calendar_watched")}</span>
-        </div>` : "";
+      const requestsLegend = showRequestsFilter ? filter("Requests", "#6f63f2", "download", JE.t?.("requests_requests") || "Requests") : "";
+      const watchlistLegend = state.settings.highlightFavorites ? filter("Watchlist", "#ffd700; font-variation-settings: 'FILL' 1", "bookmark", JE.t("calendar_watchlist")) : "";
+      const watchedLegend = state.settings.highlightWatchedSeries ? filter("Watched", "#64b5f6", "visibility", JE.t("calendar_watched")) : "";
       const hasTwoFilters = state.activeFilters.size >= 2;
-      const unmonitoredLegend = `<div class="je-calendar-legend-item je-calendar-unmonitored-toggle ${state.settings.showUnmonitored ? "active" : hasActiveFilters ? "inactive" : ""}" onclick="window.JellyfinEnhanced.calendarPage.toggleShowUnmonitored(); event.stopPropagation();" style="cursor: pointer;">
-        <span class="je-msym-rounded" style="color: #ff9800; font-size: 18px;">${state.settings.showUnmonitored ? "visibility" : "visibility_off"}</span>
-        <span>${JE.t?.("calendar_include_unmonitored") || "Unmonitored"}</span>
-      </div>`;
-      const collapseLegend = `<div class="je-calendar-legend-item ${state.settings.collapseEpisodes ? "active" : ""}" onclick="window.JellyfinEnhanced.calendarPage.toggleCollapseEpisodes(); event.stopPropagation();" style="cursor: pointer;">
-        <span class="je-msym-rounded" style="font-size: 18px;">${state.settings.collapseEpisodes ? "unfold_less" : "unfold_more"}</span>
-        <span>${JE.t("calendar_collapse_episodes")}</span>
-      </div>`;
+      const { showUnmonitored, collapseEpisodes: collapseEpisodes2 } = state.settings;
+      const unmonitoredLegend = toggle(
+        `je-calendar-unmonitored-toggle ${showUnmonitored ? "active" : hasActiveFilters ? "inactive" : ""}`,
+        !!showUnmonitored,
+        "toggleShowUnmonitored()",
+        "#ff9800",
+        showUnmonitored ? "visibility" : "visibility_off",
+        JE.t?.("calendar_include_unmonitored") || "Unmonitored"
+      );
+      const collapseLegend = toggle(
+        collapseEpisodes2 ? "active" : "",
+        !!collapseEpisodes2,
+        "toggleCollapseEpisodes()",
+        "",
+        collapseEpisodes2 ? "unfold_less" : "unfold_more",
+        JE.t("calendar_collapse_episodes")
+      );
+      const modeButton = (mode, label) => `<button type="button" class="je-calendar-filter-btn ${state.filterMatchMode === mode ? "active" : ""}" aria-pressed="${state.filterMatchMode === mode}" data-filter-mode="${mode}" ${hasTwoFilters ? "" : 'disabled aria-disabled="true"'}>${label}</button>`;
       const filterControls = `
       <div class="je-calendar-filter-controls">
         <div class="je-calendar-filter-toggle ${hasTwoFilters ? "" : "is-disabled"}" role="group" aria-label="${JE.escapeHtml(JE.t("calendar_filter_mode"))}">
-          <button type="button" class="je-calendar-filter-btn ${state.filterMatchMode === "any" ? "active" : ""}" data-filter-mode="any" ${hasTwoFilters ? "" : 'disabled aria-disabled="true"'}>${JE.t("calendar_filter_any")}</button>
-          <button type="button" class="je-calendar-filter-btn ${state.filterMatchMode === "all" ? "active" : ""}" data-filter-mode="all" ${hasTwoFilters ? "" : 'disabled aria-disabled="true"'}>${JE.t("calendar_filter_all")}</button>
+          ${modeButton("any", JE.t("calendar_filter_any"))}
+          ${modeButton("all", JE.t("calendar_filter_all"))}
         </div>
-        <button type="button" class="je-calendar-filter-invert ${state.filterInvert ? "active" : ""} ${hasActiveFilters ? "" : "is-disabled"}" data-filter-invert="true" ${hasActiveFilters ? "" : 'disabled aria-disabled="true"'}>${JE.t("calendar_filter_not")}</button>
+        <button type="button" class="je-calendar-filter-invert ${state.filterInvert ? "active" : ""} ${hasActiveFilters ? "" : "is-disabled"}" aria-pressed="${!!state.filterInvert}" data-filter-invert="true" ${hasActiveFilters ? "" : 'disabled aria-disabled="true"'}>${JE.t("calendar_filter_not")}</button>
       </div>`;
-      const animeLegend = JE.pluginConfig?.ShokoConfigured ? `<div class="je-calendar-legend-item ${getItemClass("Anime")}" onclick="window.JellyfinEnhanced.calendarPage.toggleFilter('Anime'); event.stopPropagation();">
-          <span class="je-msym-rounded" style="color: ${STATUS_COLORS.Anime}; font-size: 18px;">animation</span>
-          <span>${JE.t("calendar_anime")}</span>
-        </div>` : "";
       return `
       <div class="je-calendar-legend">
         ${filterControls}
-        <div class="je-calendar-legend-item ${getItemClass("CinemaRelease")}" onclick="window.JellyfinEnhanced.calendarPage.toggleFilter('CinemaRelease'); event.stopPropagation();">
-          <span class="je-msym-rounded" style="color: ${STATUS_COLORS.CinemaRelease}; font-size: 18px;">local_movies</span>
-          <span>${JE.t("calendar_cinema_release")}</span>
-        </div>
-        <div class="je-calendar-legend-item ${getItemClass("DigitalRelease")}" onclick="window.JellyfinEnhanced.calendarPage.toggleFilter('DigitalRelease'); event.stopPropagation();">
-          <span class="je-msym-rounded" style="color: ${STATUS_COLORS.DigitalRelease}; font-size: 18px;">ondemand_video</span>
-          <span>${JE.t("calendar_digital_release")}</span>
-        </div>
-        <div class="je-calendar-legend-item ${getItemClass("PhysicalRelease")}" onclick="window.JellyfinEnhanced.calendarPage.toggleFilter('PhysicalRelease'); event.stopPropagation();">
-          <span class="je-msym-rounded" style="color: ${STATUS_COLORS.PhysicalRelease}; font-size: 18px;">album</span>
-          <span>${JE.t("calendar_physical_release")}</span>
-        </div>
-        <div class="je-calendar-legend-item ${getItemClass("Episode")}" onclick="window.JellyfinEnhanced.calendarPage.toggleFilter('Episode'); event.stopPropagation();">
-          <span class="je-msym-rounded" style="color: ${STATUS_COLORS.Episode}; font-size: 18px;">tv_guide</span>
-          <span>${JE.t("calendar_episode")}</span>
-        </div>
-        ${animeLegend}
-        <div class="je-calendar-legend-item ${getItemClass("Available")}" onclick="window.JellyfinEnhanced.calendarPage.toggleFilter('Available'); event.stopPropagation();">
-          <span class="je-msym-rounded" style="color: #4caf50; font-size: 18px;">check_circle</span>
-          <span>${JE.t?.("jellyseerr_btn_available") || "Available"}</span>
-        </div>
+        ${filter("CinemaRelease", STATUS_COLORS.CinemaRelease, "local_movies", JE.t("calendar_cinema_release"))}
+        ${filter("DigitalRelease", STATUS_COLORS.DigitalRelease, "ondemand_video", JE.t("calendar_digital_release"))}
+        ${filter("PhysicalRelease", STATUS_COLORS.PhysicalRelease, "album", JE.t("calendar_physical_release"))}
+        ${filter("Episode", STATUS_COLORS.Episode, "tv_guide", JE.t("calendar_episode"))}
+        ${JE.pluginConfig?.ShokoConfigured ? filter("Anime", STATUS_COLORS.Anime, "animation", JE.t("calendar_anime")) : ""}
+        ${filter("Available", "#4caf50", "check_circle", JE.t?.("jellyseerr_btn_available") || "Available")}
         ${requestsLegend}
         ${watchlistLegend}
         ${watchedLegend}
@@ -350,7 +706,7 @@
         page = document.createElement("div");
         page.id = "je-calendar-page";
         page.className = "page type-interior mainAnimatedPage hide";
-        page.setAttribute("data-title", "Calendar");
+        page.setAttribute("data-title", JE.t("calendar_title"));
         page.setAttribute("data-backbutton", "true");
         page.setAttribute("data-url", "#/calendar");
         page.setAttribute("data-type", "custom");
@@ -370,6 +726,46 @@
       }
       return page;
     }
+    function loadingBlocks() {
+      const label = JE.t("calendar_loading");
+      if (state.viewMode === "month" || state.viewMode === "week") {
+        return [state.viewMode === "month" ? 35 : 7, { minWidth: "max(150px, 12%)", height: "20em", label }];
+      }
+      return [8, { minWidth: "100%", height: "6em", label }];
+    }
+    let titleRow = null;
+    function drawTitle(anew) {
+      const text = JE.t("calendar_title");
+      if (!anew && titleRow?.text === text) return titleRow.row;
+      const row = pageHeader({ title: text, icon: "calendar_today" }, refreshButton(JE.t("common_refresh"), () => P.loadAllData()));
+      if (!anew) titleRow?.row.replaceWith(row);
+      titleRow = { text, row };
+      return row;
+    }
+    let drawn = null;
+    const daysShown = createDays();
+    JE.session?.onUserChange("calendar-page-days", () => {
+      drawn = null;
+      daysShown.clear();
+    });
+    const columns = () => state.viewMode === "agenda" ? 1 : window.innerWidth > 1340 ? 7 : Math.max(1, Math.floor(window.innerWidth / 158));
+    const controlKey = (el) => [
+      el.getAttribute("onclick") ?? el.classList[0],
+      // (The arrow of a group stands in its first episode when it is folded, in its last one when it is not.)
+      el.dataset.groupKey ?? el.closest("[data-event-id]")?.dataset.eventId,
+      el.dataset.mode,
+      el.dataset.filterMode
+    ].join("|");
+    function focusedControl(container) {
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement) || active === container || !container.contains(active)) return null;
+      const key = controlKey(active);
+      return () => {
+        const controls = [...container.querySelectorAll("button, a[href], [tabindex]")];
+        const same = controls.find((el) => controlKey(el) === key) ?? controls.find((el) => el.classList.contains("je-calendar-nav-today"));
+        same?.focus({ preventScroll: true });
+      };
+    }
     function renderPage(targetContainer) {
       syncPageModeClasses();
       let container;
@@ -387,58 +783,64 @@
       if (typeof state.sidebarCollapsed !== "boolean") {
         state.sidebarCollapsed = getDefaultSidebarCollapsed();
       }
-      container.innerHTML = `
+      const head = `
       <div class="je-calendar-header">
-        <h1 class="je-calendar-title">${formatRangeLabel()}</h1>
+        <h2 class="je-calendar-title">${formatRangeLabel()}</h2>
         <div class="je-calendar-actions je-calendar-actions-center">
           <div class="je-calendar-nav">
             <div class="je-calendar-nav-group">
-              <button class="je-calendar-nav-btn" onclick="window.JellyfinEnhanced.calendarPage.shiftPeriod('prev'); event.stopPropagation();" aria-label="${JE.t?.("prev") || "Previous"}">‹</button>
+              <button class="je-calendar-nav-btn" onclick="window.JellyfinEnhanced.calendarPage.shiftPeriod('prev'); event.stopPropagation();" aria-label="${JE.escapeHtml(JE.t("header_previous_page"))}">‹</button>
               <button class="je-calendar-nav-btn je-calendar-nav-today" onclick="window.JellyfinEnhanced.calendarPage.goToday(); event.stopPropagation();">${JE.t("calendar_today")}</button>
-              <button class="je-calendar-nav-btn" onclick="window.JellyfinEnhanced.calendarPage.shiftPeriod('next'); event.stopPropagation();" aria-label="${JE.t?.("next") || "Next"}">›</button>
+              <button class="je-calendar-nav-btn" onclick="window.JellyfinEnhanced.calendarPage.shiftPeriod('next'); event.stopPropagation();" aria-label="${JE.escapeHtml(JE.t("header_next_page"))}">›</button>
             </div>
           </div>
         </div>
         <div class="je-calendar-actions je-calendar-actions-right">
           <div class="je-calendar-nav">
-            <button class="je-calendar-view-btn ${state.viewMode === "day" ? "active" : ""}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('day'); event.stopPropagation();">${JE.t?.("calendar_day") || "Day"}</button>
-            <button class="je-calendar-view-btn ${state.viewMode === "week" ? "active" : ""}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('week'); event.stopPropagation();">${JE.t("calendar_week")}</button>
-            <button class="je-calendar-view-btn ${state.viewMode === "month" ? "active" : ""}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('month'); event.stopPropagation();">${JE.t("calendar_month")}</button>
-            <button class="je-calendar-view-btn ${state.viewMode === "agenda" ? "active" : ""}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('agenda'); event.stopPropagation();">${JE.t("calendar_agenda")}</button>
+            <button class="je-calendar-view-btn ${state.viewMode === "day" ? "active" : ""}" aria-pressed="${state.viewMode === "day"}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('day'); event.stopPropagation();">${JE.t?.("calendar_day") || "Day"}</button>
+            <button class="je-calendar-view-btn ${state.viewMode === "week" ? "active" : ""}" aria-pressed="${state.viewMode === "week"}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('week'); event.stopPropagation();">${JE.t("calendar_week")}</button>
+            <button class="je-calendar-view-btn ${state.viewMode === "month" ? "active" : ""}" aria-pressed="${state.viewMode === "month"}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('month'); event.stopPropagation();">${JE.t("calendar_month")}</button>
+            <button class="je-calendar-view-btn ${state.viewMode === "agenda" ? "active" : ""}" aria-pressed="${state.viewMode === "agenda"}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('agenda'); event.stopPropagation();">${JE.t("calendar_agenda")}</button>
             <div class="je-calendar-mode-toggle ${state.viewMode === "agenda" ? "is-disabled" : ""}" role="group" aria-label="${JE.escapeHtml(JE.t("calendar_display_mode"))}">
-              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === "list" ? "active" : ""}" title="${JE.escapeHtml(JE.t("calendar_display_list"))}" aria-label="${JE.escapeHtml(JE.t("calendar_display_list"))}" data-mode="list" ${state.viewMode === "agenda" ? 'disabled aria-disabled="true"' : ""}>
-                <span class="material-icons">view_list</span>
+              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === "list" ? "active" : ""}" title="${JE.escapeHtml(JE.t("calendar_display_list"))}" aria-label="${JE.escapeHtml(JE.t("calendar_display_list"))}" data-mode="list" aria-pressed="${state.settings.displayMode === "list"}" ${state.viewMode === "agenda" ? 'disabled aria-disabled="true"' : ""}>
+                <span class="material-icons" aria-hidden="true">view_list</span>
               </button>
-              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === "backdrop" ? "active" : ""}" title="${JE.escapeHtml(JE.t("calendar_display_backdrop"))}" aria-label="${JE.escapeHtml(JE.t("calendar_display_backdrop"))}" data-mode="backdrop" ${state.viewMode === "agenda" ? 'disabled aria-disabled="true"' : ""}>
-                <span class="material-icons">image</span>
+              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === "backdrop" ? "active" : ""}" title="${JE.escapeHtml(JE.t("calendar_display_backdrop"))}" aria-label="${JE.escapeHtml(JE.t("calendar_display_backdrop"))}" data-mode="backdrop" aria-pressed="${state.settings.displayMode === "backdrop"}" ${state.viewMode === "agenda" ? 'disabled aria-disabled="true"' : ""}>
+                <span class="material-icons" aria-hidden="true">image</span>
               </button>
-              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === "cards" ? "active" : ""}" title="${JE.escapeHtml(JE.t("calendar_display_cards"))}" aria-label="${JE.escapeHtml(JE.t("calendar_display_cards"))}" data-mode="cards" ${state.viewMode === "agenda" ? 'disabled aria-disabled="true"' : ""}>
-                <span class="material-icons">view_module</span>
+              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === "cards" ? "active" : ""}" title="${JE.escapeHtml(JE.t("calendar_display_cards"))}" aria-label="${JE.escapeHtml(JE.t("calendar_display_cards"))}" data-mode="cards" aria-pressed="${state.settings.displayMode === "cards"}" ${state.viewMode === "agenda" ? 'disabled aria-disabled="true"' : ""}>
+                <span class="material-icons" aria-hidden="true">view_module</span>
               </button>
             </div>
           </div>
         </div>
-      </div>
-
-      ${state.isLoading ? JE.core.ui.skeletonGridHtml(7, { minWidth: "9em", height: "6em", label: JE.t("calendar_loading") }) : ""}
-
+      </div>`;
+      const view = state.isLoading ? { html: JE.core.ui.skeletonGridHtml(...loadingBlocks()) } : renderCalendar();
+      const body = `
         <div class="je-calendar-layout">
           <div class="je-calendar-main">
-            ${!state.isLoading ? renderCalendar() : ""}
+            ${notUpdatedHtml(notUpdated(), retryButton())}${view.html}
           </div>
           <aside class="je-calendar-sidebar${state.sidebarCollapsed ? " is-collapsed" : ""}">
-            <button type="button" class="je-calendar-sidebar-toggle" aria-expanded="${state.sidebarCollapsed ? "false" : "true"}" aria-controls="je-calendar-sidebar-content">
-              <span class="material-icons je-calendar-sidebar-toggle-icon">expand_more</span>
+            <button type="button" class="je-calendar-sidebar-toggle" aria-expanded="${state.sidebarCollapsed ? "false" : "true"}" aria-controls="je-calendar-sidebar-content" aria-label="${JE.escapeHtml(JE.t("discovery_filters"))}">
+              <span class="material-icons je-calendar-sidebar-toggle-icon" aria-hidden="true">expand_more</span>
             </button>
             <div class="je-calendar-sidebar-content" id="je-calendar-sidebar-content">
               ${renderLegend().replace('je-calendar-legend"', 'je-calendar-legend je-calendar-legend-vertical"')}
             </div>
           </aside>
-        </div>
-
-      ${""}
-    `;
-      applySidebarCollapsedState();
+        </div>`;
+      const was = drawn?.container === container && drawn.parts.every(({ live }) => live.parentNode === container) ? drawn.parts : [];
+      const again = focusedControl(container);
+      const parts = [markup(head), markup(body)].map((part, index) => drawMarkup(part, was[index]));
+      drawn = { container, parts };
+      const title = drawTitle(!was.length);
+      if (!was.length) container.replaceChildren(title, ...parts.map(({ live }) => live));
+      const list = view.list && container.querySelector(view.list);
+      if (list && view.days) daysShown.show(list, view.days, columns(), state.viewMode === "agenda" ? "list" : state.settings.displayMode || "list");
+      else daysShown.clear();
+      if (!container.contains(document.activeElement)) again?.();
+      if (parts[1] !== was[1]) applySidebarCollapsedState();
     }
     function syncPageModeClasses() {
       const nodes = document.querySelectorAll(".je-calendar-page, .content-primary.je-calendar-page");

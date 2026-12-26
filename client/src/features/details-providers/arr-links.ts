@@ -1,391 +1,460 @@
 /** Admin-only Sonarr/Radarr/Bazarr links (with library status) on item details. */
+import { escapeHtml } from '../../core/ui/escape-html';
 import { api, bridge, hasApi } from './host';
-import type { ArrLinksBridge, ObserverHandleLike } from './host';
-import { hashItemId, lookupDetailsItem, visibleDetailPage } from './page';
-import { externalLink } from './links';
+import type { ArrLinksBridge } from './host';
+import type { Undo } from '../../core/live';
+import { hashItemId, lookupDetailsItem, sessionLease, visibleDetailPage } from './page';
+import { onDetailsDrawn, onDetailsRedrawn } from '../shared/details-drawn';
+import { externalLinkIconSize } from '../shared/external-link-size';
+import { flatLink } from '../shared/flat-link';
+import { liveFeature } from '../shared/live-feature';
+import { externalLink, placeLinks, removeLinks } from './links';
 import {
-    decodeInstanceErrors, decodeRadarrMatches, decodeSonarrMatches, enabledInstances, externalTmdbIds, mappedUrl,
-    parseUrlMappings, radarrDropdownItems, singleRadarrLink, singleSonarrLink, sonarrDropdownItems
+    decodeInstanceErrors, decodeRadarrMatches, decodeSonarrMatches, enabledInstances, externalTmdbIds,
+    radarrDropdownItems, singleRadarrLink, singleSonarrLink, sonarrDropdownItems
 } from './arr-domain';
-import type { ArrInstance, ArrStatus, DropdownItem, InstanceError, RadarrMatch, SonarrMatch } from './arr-domain';
+import type { ArrInstance, ArrStatus, DropdownItem, FromServer, InstanceError, RadarrMatch, SonarrMatch } from './arr-domain';
+import { mappedUrl, parseUrlMappings } from '../shared/arr-url-mappings';
 import { createCustomElement } from '../shared/dom';
 
 const JE = bridge<ArrLinksBridge>('Arr links');
 const logPrefix = '🪼 Jellyfin Enhanced: Arr Links:';
+/** A dropdown as a whole: its .arr-link is only the toggle inside it. */
+const LINKS = '.arr-dropdown, .arr-link';
+const IN_USE = '.arr-dropdown.open, .arr-link:focus, .arr-dropdown-item:focus';
+/** How long a complete answer counts for the next visits: a film is added to Radarr, or its download ends, meanwhile. */
+const KEPT_MS = 5 * 60 * 1000;
+/**
+ * What the servers said about a title. `until`: a visit from then on asks again, and what is known is there meanwhile; 0
+ * when an instance or the lookup failed. `matches` is another list only when something in it is new.
+ */
+interface Answer<Match> { matches: Match[]; until: number; state: 'counts' | 'ended' | 'asking' }
+interface Source<Match extends FromServer> {
+    readonly kind: 'Sonarr' | 'Radarr'; readonly path: string; readonly answers: Map<string, Answer<Match>>;
+    /** The first lookup of a title: a page left before it ended and opened again waits for the same one. */
+    readonly first: Map<string, Promise<Answer<Match>>>;
+    decode(data: unknown, address: string): Match[];
+    addressOf(match: Match): string | null;
+}
 const serverAddress = () => (hasApi() && typeof api().serverAddress === 'function' ? api().serverAddress?.() ?? window.location.origin : window.location.origin);
 
-JE.initializeArrLinksScript = async function initializeArrLinksScript() {
-    if (!JE.pluginConfig.ArrLinksEnabled) {
-        console.log(`${logPrefix} Integration disabled in plugin settings.`);
-        return;
+/** The administrator's servers, as they are set now. */
+function readServers() {
+    const config = JE.pluginConfig, address = serverAddress();
+    // Multi-instance support, dropping disabled entries; falls back to the
+    // legacy single fields below.
+    const sonarr: ArrInstance[] = enabledInstances(config.SonarrInstances, 'Sonarr', address);
+    const radarr: ArrInstance[] = enabledInstances(config.RadarrInstances, 'Radarr', address);
+    if (sonarr.length === 0 && config.SonarrUrl) {
+        const legacyUrl = mappedUrl(parseUrlMappings(config.SonarrUrlMappings || ''), config.SonarrUrl, address);
+        if (legacyUrl) sonarr.push({ name: 'Sonarr', url: legacyUrl });
     }
-    // The identity epoch this initialization belongs to: after a user switch
-    // its asynchronous work must stop.
-    const initEpoch = JE.session ? JE.session.getEpoch() : 0;
-    const initIsCurrent = () => !JE.session || JE.session.isCurrent(initEpoch);
+    if (radarr.length === 0 && config.RadarrUrl) {
+        const legacyUrl = mappedUrl(parseUrlMappings(config.RadarrUrlMappings || ''), config.RadarrUrl, address);
+        if (legacyUrl) radarr.push({ name: 'Radarr', url: legacyUrl });
+    }
+    return { sonarr, radarr, bazarr: mappedUrl(parseUrlMappings(config.BazarrUrlMappings || ''), config.BazarrUrl, address) };
+}
 
-    // The shared admin check (helpers), the same source every admin-gated module reads.
-    const isAdmin = JE.helpers.isAdmin();
-    console.log(`${logPrefix} Admin status: ${isAdmin}`);
-    if (!isAdmin) {
-        console.log(`${logPrefix} User is not an administrator. Links will not be shown.`);
-        return;
+function initializeArrLinksScript(undo: Undo): () => void {
+    // Surface stored-config corruption to the admin.
+    const reported = new Set<string>();
+    function reportCorruption(): void {
+        for (const kind of ['Sonarr', 'Radarr'] as const) {
+            if (!JE.pluginConfig[`${kind}InstancesCorrupt`]) { reported.delete(kind); continue; }
+            if (reported.has(kind)) continue;
+            reported.add(kind);
+            JE.toast?.(JE.t('arr_links_config_corrupt', { source: kind }), undefined, { failed: true });
+            console.error(`${logPrefix} ${kind}Instances stored JSON is corrupt.`);
+        }
     }
-    console.log(`${logPrefix} Initializing...`);
+    reportCorruption();
 
-    // Surface stored-config corruption to the admin on first init.
-    if (JE.pluginConfig.SonarrInstancesCorrupt && typeof JE.toast === 'function') {
-        JE.toast('⚠ Sonarr instance configuration is corrupt. Open the Jellyfin Enhanced config page to reset it.');
-        console.error(`${logPrefix} SonarrInstances stored JSON is corrupt.`);
-    }
-    if (JE.pluginConfig.RadarrInstancesCorrupt && typeof JE.toast === 'function') {
-        JE.toast('⚠ Radarr instance configuration is corrupt. Open the Jellyfin Enhanced config page to reset it.');
-        console.error(`${logPrefix} RadarrInstances stored JSON is corrupt.`);
-    }
-
-    let isAddingLinks = false; // Lock to prevent concurrent runs
+    /** The lookup that is under way: whether its links can still go to the page it was started for. */
+    let running: (() => boolean) | null = null;
+    let rescan = false; // a scan dropped while it can runs once it has finished
     let debounceTimer: number | null = null;
-    let observer: ObserverHandleLike | null | undefined = null;
-    // Sonarr titleSlugs + Radarr matches by id, per initialization (an
-    // account switch re-initializes; config changes need a reload).
-    const sonarrCache = new Map<string, SonarrMatch[]>();
-    const radarrCache = new Map<string, RadarrMatch[]>();
+    let stopped = false;
+    /** Rises with every change of the settings or the account: a lookup from before it adds nothing. */
+    let revision = 0;
+    /** The links on the page are from before a change: they stay until the new ones take their place. */
+    let outdated = false;
+    let servers = readServers();
+    const sonarr: Source<SonarrMatch> = { kind: 'Sonarr', path: '/arr/series-slugs?tvdbId=', answers: new Map(), first: new Map(), decode: decodeSonarrMatches, addressOf: match => match.instanceUrl };
+    const radarr: Source<RadarrMatch> = { kind: 'Radarr', path: '/arr/movie-instances?tmdbId=', answers: new Map(), first: new Map(), decode: decodeRadarrMatches, addressOf: match => match.url };
+    /** Which answer the links in a row are from, and what it said then. */
+    const builtFrom = new WeakMap<Element, { answer: Answer<unknown>; matches: readonly unknown[] }>();
+    /** The links on the page can be from before the newest answer. */
+    let aged = false;
+    /** The link that had the focus when the page was left: Jellyfin gives it back as the page is shown again. Nobody is at it yet. */
+    let givenBack: Element | null = null;
 
-    try {
-        const SONARR_ICON_URL = JE.cdn.selfhst('svg/sonarr.svg');
-        const RADARR_ICON_URL = JE.cdn.selfhst('svg/radarr-light-hybrid-light.svg');
-        const BAZARR_ICON_URL = JE.cdn.selfhst('svg/bazarr.svg');
-        const address = serverAddress();
-        const config = JE.pluginConfig;
-        // Multi-instance support, dropping disabled entries; falls back to the
-        // legacy single fields below.
-        const sonarrInstances: ArrInstance[] = enabledInstances(config.SonarrInstances, 'Sonarr', address);
-        const radarrInstances: ArrInstance[] = enabledInstances(config.RadarrInstances, 'Radarr', address);
-        if (sonarrInstances.length === 0 && config.SonarrUrl) {
-            const legacyUrl = mappedUrl(parseUrlMappings(config.SonarrUrlMappings || ''), config.SonarrUrl, address);
-            if (legacyUrl) sonarrInstances.push({ name: 'Sonarr', url: legacyUrl });
-        }
-        if (radarrInstances.length === 0 && config.RadarrUrl) {
-            const legacyUrl = mappedUrl(parseUrlMappings(config.RadarrUrlMappings || ''), config.RadarrUrl, address);
-            if (legacyUrl) radarrInstances.push({ name: 'Radarr', url: legacyUrl });
-        }
-        const bazarrUrl = mappedUrl(parseUrlMappings(config.BazarrUrlMappings || ''), config.BazarrUrl, address);
-
-        const styleId = 'arr-links-styles';
-        if (!document.getElementById(styleId)) {
-            const style = document.createElement('style');
-            style.id = styleId;
-            style.textContent = ARR_LINKS_CSS;
-            document.head.appendChild(style);
-        }
-
-        // One toast per failure kind per session, and per distinct instance error.
-        const toastedGlobalFailure = { sonarr: false, radarr: false };
-        const toastedInstanceErrors = new Set<string>();
-        // JE.toast renders HTML: admin-set names and upstream reasons are escaped.
-        const esc = (value: unknown) => {
-            const shared = JE.helpers.escHtml;
-            if (shared) return shared(value);
-            return String(value == null ? '' : value)
-                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-        };
-        function surfaceInstanceErrors(kind: 'Sonarr' | 'Radarr', errors: InstanceError[] | undefined): void {
-            if (!errors || errors.length === 0) {
-                // Everything that was failing has recovered: the same error may toast again.
-                for (const key of [...toastedInstanceErrors]) if (key.startsWith(kind + '|')) toastedInstanceErrors.delete(key);
-                return;
-            }
-            const seenThisTick = new Set<string>();
-            for (const err of errors) {
-                const key = `${kind}|${err.instanceName}|${err.reason}`;
-                seenThisTick.add(key);
-                if (toastedInstanceErrors.has(key)) continue;
-                toastedInstanceErrors.add(key);
-                if (typeof JE.toast === 'function') {
-                    JE.toast('⚠ ' + esc(kind) + ' instance "' + esc(err.instanceName || 'unknown') + '" failed: ' + esc(err.reason));
-                }
-                console.warn(`${logPrefix} ${kind} instance "${err.instanceName}" error: ${err.reason}`);
-            }
-            // Self-heal: drop entries for errors that did not reappear.
-            for (const key of [...toastedInstanceErrors]) if (key.startsWith(kind + '|') && !seenThisTick.has(key)) toastedInstanceErrors.delete(key);
-        }
-        function surfaceGlobalFailure(kind: 'Sonarr' | 'Radarr', detail: unknown): void {
-            const flag = kind === 'Sonarr' ? 'sonarr' : 'radarr';
-            if (toastedGlobalFailure[flag]) return;
-            toastedGlobalFailure[flag] = true;
-            if (typeof JE.toast === 'function') JE.toast('⚠ ' + esc(kind) + ' lookup failed; links unavailable. See console for details.');
-            console.warn(`${logPrefix} ${kind} lookup backend failed:`, detail);
-        }
-
-        /**
-         * Sonarr URL slugs across all configured instances. On a backend
-         * failure: no links and a toast, never guessed per-instance slugs.
-         */
-        async function getSonarrSlugs(tvdbId: string): Promise<SonarrMatch[]> {
-            if (!tvdbId) return [];
-            const cached = sonarrCache.get(tvdbId);
-            if (cached) return cached;
-            try {
-                const data = await JE.core.api.plugin(`/arr/series-slugs?tvdbId=${encodeURIComponent(tvdbId)}`);
-                // A cleared transient failure may toast again later.
-                toastedGlobalFailure.sonarr = false;
-                surfaceInstanceErrors('Sonarr', decodeInstanceErrors(data));
-                const results = decodeSonarrMatches(data, serverAddress());
-                sonarrCache.set(tvdbId, results);
-                return results;
-            } catch (e) {
-                surfaceGlobalFailure('Sonarr', e);
-                return [];
-            }
-        }
-        /** Radarr instances holding the movie; on failure no links and a toast. */
-        async function getRadarrInstances(tmdbId: string): Promise<RadarrMatch[]> {
-            if (!tmdbId) return [];
-            const cached = radarrCache.get(tmdbId);
-            if (cached) return cached;
-            try {
-                const data = await JE.core.api.plugin(`/arr/movie-instances?tmdbId=${encodeURIComponent(tmdbId)}`);
-                toastedGlobalFailure.radarr = false;
-                surfaceInstanceErrors('Radarr', decodeInstanceErrors(data));
-                const results = decodeRadarrMatches(data, serverAddress());
-                radarrCache.set(tmdbId, results);
-                return results;
-            } catch (e) {
-                surfaceGlobalFailure('Radarr', e);
-                return [];
-            }
-        }
-
-        const ICON_URLS: Readonly<Record<string, string>> = {
-            'arr-link-sonarr': SONARR_ICON_URL,
-            'arr-link-radarr': RADARR_ICON_URL,
-            'arr-link-bazarr': BAZARR_ICON_URL,
-        };
-        const asText = () => !!JE.pluginConfig.ShowArrLinksAsText;
-        function iconImage(iconClass: string, alt: string): HTMLImageElement | null {
-            const iconUrl = Object.prototype.hasOwnProperty.call(ICON_URLS, iconClass) ? ICON_URLS[iconClass] : undefined;
-            if (!iconUrl) return null;
-            const img = document.createElement('img');
-            img.src = iconUrl;
-            img.alt = alt;
-            img.className = 'arr-link-img';
-            const iconSize = JE.helpers.getExternalLinkIconSize();
-            img.style.width = `${iconSize}px`;
-            img.style.height = `${iconSize}px`;
-            return img;
-        }
-        function createLinkButton(label: string, url: string, iconClass: string, status: ArrStatus | null = null, badge = '', tooltip = ''): HTMLAnchorElement {
-            const statusClass = status ? ` arr-link--${status}` : '';
-            const button = externalLink(JE.helpers, url, { title: tooltip || label, className: `button-link emby-button arr-link${statusClass}` });
-            if (asText()) {
-                button.textContent = label;
-                // Badge in text mode so status is visible without hovering
-                if (badge) {
-                    const badgeEl = document.createElement('span');
-                    badgeEl.className = `arr-badge arr-badge--${status || 'missing'}`;
-                    badgeEl.textContent = badge;
-                    button.appendChild(badgeEl);
-                }
-            } else {
-                // <img> sits inline exactly like Jellyfin's own external link icons
-                const img = iconImage(iconClass, label);
-                if (img) button.appendChild(img);
-            }
-            return button;
-        }
-        function createDropdown(label: string, iconClass: string, items: DropdownItem[]): HTMLSpanElement {
-            const wrapper = document.createElement('span');
-            wrapper.className = 'arr-dropdown';
-            // Theme-aware colours, captured when the menu is created
-            const themeVars = JE.themer?.getThemeVariables?.() || {};
-            wrapper.style.setProperty('--arr-menu-bg', themeVars.secondaryBg || 'rgba(20,20,28,0.98)');
-            wrapper.style.setProperty('--arr-menu-text', themeVars.textColor || '#fff');
-            wrapper.style.setProperty('--arr-menu-border', 'rgba(255,255,255,0.2)');
-            wrapper.style.setProperty('--arr-menu-hover', 'rgba(255,255,255,0.1)');
-            wrapper.style.setProperty('--arr-menu-muted', 'rgba(255,255,255,0.55)');
-
-            const toggle = createCustomElement('a', 'emby-linkbutton');
-            toggle.className = 'button-link emby-button arr-link';
-            toggle.href = '#';
-            toggle.title = `${label} (${items.length} instances)`;
-            if (asText()) {
-                toggle.textContent = label;
-            } else {
-                const img = iconImage(iconClass, label);
-                if (img) toggle.appendChild(img);
-            }
-            const arrow = document.createElement('span');
-            arrow.textContent = '▾';
-            arrow.style.cssText = 'font-size:0.8em; opacity:0.8; margin-left:2px; line-height:1; vertical-align:middle; color: white;';
-            toggle.appendChild(arrow);
-            toggle.addEventListener('click', event => {
-                event.preventDefault();
-                event.stopPropagation();
-                document.querySelectorAll('.arr-dropdown.open').forEach(dropdown => { if (dropdown !== wrapper) dropdown.classList.remove('open'); });
-                wrapper.classList.toggle('open');
-            });
-
-            const menu = document.createElement('div');
-            menu.className = 'arr-dropdown-menu';
-            for (const item of items) {
-                const link = externalLink(JE.helpers, item.url, { title: item.tip || item.name, className: 'arr-dropdown-item' });
-                const dot = document.createElement('span');
-                dot.className = `arr-dropdown-dot arr-dropdown-dot--${item.status || 'missing'}`;
-                link.appendChild(dot);
-                const nameSpan = document.createElement('span');
-                nameSpan.className = 'arr-dropdown-item-name';
-                nameSpan.textContent = item.name;
-                link.appendChild(nameSpan);
-                if (item.badge) {
-                    const badgeSpan = document.createElement('span');
-                    badgeSpan.className = `arr-badge arr-badge--${item.status || 'missing'}`;
-                    badgeSpan.textContent = item.badge;
-                    link.appendChild(badgeSpan);
-                }
-                if (item.size) {
-                    const sizeSpan = document.createElement('span');
-                    sizeSpan.className = 'arr-dropdown-item-stats';
-                    sizeSpan.textContent = item.size;
-                    link.appendChild(sizeSpan);
-                }
-                menu.appendChild(link);
-            }
-            wrapper.append(toggle, menu);
-            return wrapper;
-        }
-
-        async function addArrLinks(): Promise<void> {
-            if (isAddingLinks) return;
-            const visiblePage = visibleDetailPage();
-            if (!visiblePage) return;
-            const anchorElement = visiblePage.querySelector('.itemExternalLinks');
-
-            // Clean up stale links from non-visible pages to prevent conflicts
-            document.querySelectorAll('#itemDetailPage.hide .arr-link').forEach(staleLink => {
-                if (staleLink.previousSibling?.nodeType === Node.TEXT_NODE) staleLink.previousSibling.remove();
-                staleLink.remove();
-            });
-            if (!anchorElement || anchorElement.querySelector('.arr-link')) return;
-
-            // The awaited lookups can span seconds; append only while the anchor
-            // is still on the visible page, the route names the same item and
-            // the admin session that started this is still the signed-in one.
-            const hashAtStart = window.location.hash;
-            const isStillValidTarget = () => document.contains(anchorElement)
-                && !anchorElement.closest('#itemDetailPage.hide')
-                && window.location.hash === hashAtStart
-                && initIsCurrent();
-            const separator = () => anchorElement.appendChild(document.createTextNode(asText() ? ', ' : ' '));
-
-            isAddingLinks = true;
-            try {
-                const itemId = hashItemId();
-                if (!itemId) return;
-                const item = await lookupDetailsItem(JE.helpers, itemId, false);
-                if (!isStillValidTarget()) return;
-                // Only movies and TV shows
-                if (item?.Type !== 'Movie' && item?.Type !== 'Series') return;
-                const ids = externalTmdbIds([...visiblePage.querySelectorAll<HTMLAnchorElement>('.itemExternalLinks a, .externalIdLinks a')].map(link => link.href));
-                // Only with a TMDB link on the page
-                if (!ids.hasTmdbLink) return;
-                // One instance collapses to a plain link (status opt-in);
-                // dropdowns always show status, distinguishing instances.
-                const showStatusOnSingle = JE.pluginConfig.ArrLinksShowStatusSingle === true;
-
-                if (item.Type === 'Series' && item.Name && sonarrInstances.length > 0) {
-                    const slugMatches = await getSonarrSlugs(item.ProviderIds.Tvdb || '');
-                    if (!isStillValidTarget()) return;
-                    const valid = slugMatches.filter((match): match is SonarrMatch & { instanceUrl: string } => !!match.instanceUrl);
-                    const [single] = valid;
-                    if (valid.length === 1 && single) {
-                        const link = singleSonarrLink(single, showStatusOnSingle);
-                        separator();
-                        anchorElement.appendChild(createLinkButton('Sonarr', link.url, 'arr-link-sonarr', link.status, link.badge, link.tip));
-                    } else if (valid.length > 1) {
-                        separator();
-                        anchorElement.appendChild(createDropdown('Sonarr', 'arr-link-sonarr', sonarrDropdownItems(valid)));
-                    }
-                }
-
-                const tmdbId = ids.tmdb;
-                if (item.Type === 'Movie' && tmdbId && radarrInstances.length > 0) {
-                    const matches = await getRadarrInstances(tmdbId);
-                    if (!isStillValidTarget()) return;
-                    const valid = matches.filter((match): match is RadarrMatch & { url: string } => !!match.url);
-                    const [single] = valid;
-                    if (valid.length === 1 && single) {
-                        const link = singleRadarrLink(single, tmdbId, showStatusOnSingle);
-                        separator();
-                        anchorElement.appendChild(createLinkButton('Radarr', link.url, 'arr-link-radarr', link.status, link.badge, link.tip));
-                    } else if (valid.length > 1) {
-                        separator();
-                        anchorElement.appendChild(createDropdown('Radarr', 'arr-link-radarr', radarrDropdownItems(valid, tmdbId)));
-                    }
-                }
-
-                if (bazarrUrl && (item.Type === 'Series' || item.Type === 'Movie')) {
-                    separator();
-                    anchorElement.appendChild(createLinkButton('Bazarr', `${bazarrUrl}/${item.Type === 'Series' ? 'series' : 'movies'}/`, 'arr-link-bazarr'));
-                }
-            } finally {
-                isAddingLinks = false;
-            }
-        }
-
-        // One delegated listener closes all dropdowns on an outside click;
-        // guarded so a re-initialization does not stack duplicates.
-        if (!JE._arrDropdownCloserInstalled) {
-            JE._arrDropdownCloserInstalled = true;
-            document.addEventListener('click', event => {
-                const target = event.target;
-                if (!(target instanceof Element) || !target.closest('.arr-dropdown')) {
-                    document.querySelectorAll('.arr-dropdown.open').forEach(dropdown => dropdown.classList.remove('open'));
-                }
-            });
-        }
-
-        // A stale invocation must never register the shared 'arr-links'
-        // observer: it would take the current user's subscription down with it.
-        if (!initIsCurrent()) return;
-        // After a user switch the observer retires itself instead of injecting
-        // admin-only links (with stale cached data) for the next user.
-        observer = JE.helpers.createObserver('arr-links', () => {
-            if (JE.session && !JE.session.isCurrent(initEpoch)) {
-                if (observer) {
-                    observer.disconnect();
-                    console.log(`${logPrefix} Observer disconnected — user changed`);
-                }
-                return;
-            }
-            if (!JE.pluginConfig.ArrLinksEnabled) {
-                if (observer) {
-                    observer.disconnect();
-                    console.log(`${logPrefix} Observer disconnected — feature disabled`);
-                }
-                return;
-            }
-            // Debounce rapid DOM changes
-            if (debounceTimer) clearTimeout(debounceTimer);
-            debounceTimer = setTimeout(() => { void addArrLinks(); }, 100);
-        }, document.body, { childList: true, subtree: true }) || null;
-        JE._arrLinksObserver = observer;
-        console.log(`${logPrefix} Initialized successfully`);
-    } catch (err) {
-        console.error(`${logPrefix} Failed to initialize`, err);
+    const SONARR_ICON_URL = JE.cdn.selfhst('svg/sonarr.svg');
+    const RADARR_ICON_URL = JE.cdn.selfhst('svg/radarr-light-hybrid-light.svg');
+    const BAZARR_ICON_URL = JE.cdn.selfhst('svg/bazarr.svg');
+    const styleId = 'arr-links-styles';
+    if (!document.getElementById(styleId)) {
+        const style = document.createElement('style');
+        style.id = styleId;
+        style.textContent = ARR_LINKS_CSS;
+        document.head.appendChild(style);
+        undo(() => { style.remove(); });
     }
-};
 
-// Re-run the whole initialization for the incoming user after a switch (the
-// admin gate, observer and caches live in the init closure). Runs off
-// je:user-data-loaded so the admin check reads the new user's settings.
-document.addEventListener('je:user-data-loaded', () => {
-    if (!JE.pluginConfig.ArrLinksEnabled) return;
-    try { JE._arrLinksObserver?.disconnect(); } catch { /* already gone */ }
-    void JE.initializeArrLinksScript?.();
+    // One toast per failure kind per session, and per distinct instance error.
+    const toastedGlobalFailure = { sonarr: false, radarr: false };
+    const toastedInstanceErrors = new Set<string>();
+    // JE.toast renders HTML: admin-set names and upstream reasons are escaped.
+    function surfaceInstanceErrors(kind: 'Sonarr' | 'Radarr', errors: InstanceError[] | undefined): void {
+        if (!errors || errors.length === 0) {
+            // Everything that was failing has recovered: the same error may toast again.
+            for (const key of [...toastedInstanceErrors]) if (key.startsWith(kind + '|')) toastedInstanceErrors.delete(key);
+            return;
+        }
+        const seenThisTick = new Set<string>();
+        for (const err of errors) {
+            const key = `${kind}|${err.instanceName}|${err.reason}`;
+            seenThisTick.add(key);
+            if (toastedInstanceErrors.has(key)) continue;
+            toastedInstanceErrors.add(key);
+            if (typeof JE.toast === 'function') {
+                JE.toast(JE.t('arr_links_instance_failed', { source: escapeHtml(kind), name: escapeHtml(err.instanceName || JE.t('requests_unknown')), reason: escapeHtml(err.reason) }), undefined, { failed: true });
+            }
+            console.warn(`${logPrefix} ${kind} instance "${err.instanceName}" error: ${err.reason}`);
+        }
+        // Self-heal: drop entries for errors that did not reappear.
+        for (const key of [...toastedInstanceErrors]) if (key.startsWith(kind + '|') && !seenThisTick.has(key)) toastedInstanceErrors.delete(key);
+    }
+    function surfaceGlobalFailure(kind: 'Sonarr' | 'Radarr', detail: unknown): void {
+        const flag = kind === 'Sonarr' ? 'sonarr' : 'radarr';
+        if (toastedGlobalFailure[flag]) return;
+        toastedGlobalFailure[flag] = true;
+        if (typeof JE.toast === 'function') JE.toast(JE.t('arr_links_lookup_failed', { source: escapeHtml(kind) }), undefined, { failed: true });
+        console.warn(`${logPrefix} ${kind} lookup backend failed:`, detail);
+    }
+
+    /** Asks the servers about a title. Of one that does not answer, what it said before still counts; nothing is ever guessed. */
+    async function ask<Match extends FromServer>({ kind, path, answers, decode, addressOf }: Source<Match>, id: string, answer: Answer<Match>): Promise<Answer<Match>> {
+        const asked = revision, order = (kind === 'Sonarr' ? servers.sonarr : servers.radarr).map(server => server.url);
+        const place = (match: Match) => order.indexOf(addressOf(match) ?? '');
+        try {
+            const data = await JE.core.api.plugin(path + encodeURIComponent(id));
+            // (Asked for by the person before, or of other servers: nothing of it is told to the next one, or kept.)
+            if (revision !== asked) return answer;
+            // A cleared transient failure may toast again later.
+            toastedGlobalFailure[kind === 'Sonarr' ? 'sonarr' : 'radarr'] = false;
+            const errors = decodeInstanceErrors(data) ?? [];
+            surfaceInstanceErrors(kind, errors);
+            const said = decode(data, serverAddress());
+            const kept = answer.matches.filter(({ server }) => errors.some(error => error.server === server) && !said.some(match => match.server === server));
+            const matches = [...said, ...kept];
+            if (kept.length) matches.sort((a, b) => place(a) - place(b));
+            if (JSON.stringify(matches) !== JSON.stringify(answer.matches)) answer.matches = matches;
+            answer.until = errors.length ? 0 : Date.now() + KEPT_MS;
+        } catch (e) {
+            // (Somebody who signs out ends the lookup.)
+            if (revision !== asked) return answer;
+            surfaceGlobalFailure(kind, e);
+        }
+        answer.state = 'counts';
+        answers.set(id, answer);
+        return answer;
+    }
+    /** The servers' answer about a title. One that has ended is given at once; the links follow when the new one says something else. */
+    async function lookUp<Match extends FromServer>(source: Source<Match>, id: string): Promise<Answer<Match>> {
+        const known = source.answers.get(id);
+        if (!known) {
+            const first = source.first.get(id) ?? ask(source, id, { matches: [], until: 0, state: 'counts' });
+            source.first.set(id, first);
+            return first;
+        }
+        if (known.state === 'ended') {
+            const { matches } = known, asked = revision;
+            known.state = 'asking';
+            void ask(source, id, known).then(() => {
+                if (known.matches === matches || revision !== asked) return;
+                aged = true;
+                noLinks = null;
+                scheduleArrLinks();
+            });
+        }
+        return known;
+    }
+
+    const ICON_URLS: Readonly<Record<string, string>> = {
+        'arr-link-sonarr': SONARR_ICON_URL,
+        'arr-link-radarr': RADARR_ICON_URL,
+        'arr-link-bazarr': BAZARR_ICON_URL,
+    };
+    const asText = () => !!JE.pluginConfig.ShowArrLinksAsText;
+    function iconImage(iconClass: string, alt: string): HTMLImageElement | null {
+        const iconUrl = Object.prototype.hasOwnProperty.call(ICON_URLS, iconClass) ? ICON_URLS[iconClass] : undefined;
+        if (!iconUrl) return null;
+        const img = document.createElement('img');
+        img.src = iconUrl;
+        img.alt = alt;
+        img.className = 'arr-link-img';
+        const iconSize = externalLinkIconSize();
+        img.style.width = `${iconSize}px`;
+        img.style.height = `${iconSize}px`;
+        return img;
+    }
+    function createLinkButton(label: string, url: string, iconClass: string, status: ArrStatus | null = null, badge = '', tooltip = ''): HTMLAnchorElement {
+        const statusClass = status ? ` arr-link--${status}` : '';
+        const button = externalLink(JE.helpers, url, { title: tooltip || label, className: `button-link emby-button arr-link${statusClass}` });
+        if (asText()) {
+            button.textContent = label;
+            // Badge in text mode so status is visible without hovering
+            if (badge) {
+                const badgeEl = document.createElement('span');
+                badgeEl.className = `arr-badge arr-badge--${status || 'missing'}`;
+                badgeEl.textContent = badge;
+                button.appendChild(badgeEl);
+            }
+        } else {
+            // <img> sits inline exactly like Jellyfin's own external link icons
+            const img = iconImage(iconClass, label);
+            if (img) button.appendChild(img);
+        }
+        return button;
+    }
+    function createDropdown(label: string, iconClass: string, items: DropdownItem[]): HTMLSpanElement {
+        const wrapper = document.createElement('span');
+        wrapper.className = 'arr-dropdown';
+        // Theme-aware colours, captured when the menu is created. (Without a theme JE knows, Jellyfin's own: dark in light ones.)
+        const ink = (alpha: number): string => `rgba(var(--jf-palette-text-primaryChannel, 255 255 255) / ${alpha})`;
+        const themeVars = JE.themer?.getThemeVariables?.() || {};
+        wrapper.style.setProperty('--arr-menu-bg', themeVars.secondaryBg || 'rgba(20,20,28,0.98)');
+        wrapper.style.setProperty('--arr-menu-text', JE.themer?.activeTheme?.key !== 'default' && themeVars.textColor || ink(1));
+        wrapper.style.setProperty('--arr-menu-border', ink(0.2));
+        wrapper.style.setProperty('--arr-menu-hover', ink(0.1));
+        wrapper.style.setProperty('--arr-menu-muted', ink(0.55));
+
+        const toggle = createCustomElement('a', 'emby-linkbutton');
+        toggle.className = 'button-link emby-button arr-link';
+        toggle.href = '#';
+        toggle.title = JE.t('arr_links_instances', { source: label, count: items.length });
+        if (asText()) {
+            toggle.textContent = label;
+        } else {
+            const img = iconImage(iconClass, label);
+            if (img) toggle.appendChild(img);
+        }
+        const arrow = document.createElement('span');
+        arrow.textContent = '▾';
+        // A family of its own: Jellyfin's web fonts do not have it (see features/shared/icons.ts).
+        arrow.style.cssText = 'font-family:sans-serif; font-size:0.8em; opacity:0.8; margin-left:2px; line-height:1; vertical-align:middle; color: ' + ink(1);
+        toggle.appendChild(arrow);
+        toggle.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            document.querySelectorAll('.arr-dropdown.open').forEach(dropdown => { if (dropdown !== wrapper) dropdown.classList.remove('open'); });
+            wrapper.classList.toggle('open');
+        });
+
+        const menu = document.createElement('div');
+        menu.className = 'arr-dropdown-menu';
+        for (const item of items) {
+            const link = externalLink(JE.helpers, item.url, { title: item.tip || item.name, className: 'arr-dropdown-item' });
+            const dot = document.createElement('span');
+            dot.className = `arr-dropdown-dot arr-dropdown-dot--${item.status || 'missing'}`;
+            link.appendChild(dot);
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'arr-dropdown-item-name';
+            nameSpan.textContent = item.name;
+            link.appendChild(nameSpan);
+            if (item.badge) {
+                const badgeSpan = document.createElement('span');
+                badgeSpan.className = `arr-badge arr-badge--${item.status || 'missing'}`;
+                badgeSpan.textContent = item.badge;
+                link.appendChild(badgeSpan);
+            }
+            if (item.size) {
+                const sizeSpan = document.createElement('span');
+                sizeSpan.className = 'arr-dropdown-item-stats';
+                sizeSpan.textContent = item.size;
+                link.appendChild(sizeSpan);
+            }
+            menu.appendChild(link);
+        }
+        wrapper.append(toggle, menu);
+        return wrapper;
+    }
+
+    /** The item last seen to be neither a film nor a show. An open page that changes does not ask Jellyfin for it again. */
+    let noTitle: string | null = null;
+    /** The title, and Jellyfin's links on its page, for which this visit found nothing to link to. The same goes for it. */
+    let noLinks: string | null = null;
+    async function addArrLinks(): Promise<void> {
+        // (One for another page is not waited for: a server that is off answers after ten seconds.)
+        if (running?.()) {
+            rescan = true;
+            return;
+        }
+        const visiblePage = visibleDetailPage();
+        // Between two accounts the admin check already answers for the one that is signed in now.
+        if (!visiblePage || !JE.helpers.isAdmin()) return;
+        const anchorElement = visiblePage.querySelector('.itemExternalLinks');
+
+        // Clean up stale links from non-visible pages to prevent conflicts
+        removeLinks('#itemDetailPage.hide .arr-dropdown, #itemDetailPage.hide .arr-link');
+        if (!anchorElement) return;
+        const shown = !!anchorElement.querySelector('.arr-link');
+        if (shown && !outdated && !aged) return;
+
+        // The awaited lookups can span seconds; append only while the anchor
+        // is still on the visible page, the route names the same item and
+        // the admin session that started this is still the signed-in one.
+        const hashAtStart = window.location.hash, asked = revision, session = sessionLease(JE.session);
+        const isStillValidTarget = () => running === isStillValidTarget && document.contains(anchorElement)
+            && !anchorElement.closest('#itemDetailPage.hide')
+            && window.location.hash === hashAtStart
+            && !stopped && revision === asked && session();
+        const row = document.createDocumentFragment();
+        const add = (link: HTMLElement) => { row.append(asText() ? ', ' : ' ', link); };
+
+        running = isStillValidTarget;
+        rescan = false;
+        try {
+            const itemId = hashItemId();
+            const linksShown = () => [...visiblePage.querySelectorAll<HTMLAnchorElement>('.itemExternalLinks a:not(.arr-link, .arr-dropdown-item), .externalIdLinks a')].map(link => link.href);
+            const idsShown = () => externalTmdbIds(linksShown());
+            const looked = [itemId, ...linksShown()].join(' ');
+            // Only movies and TV shows, with a TMDB link on the page
+            if (!itemId || itemId === noTitle || looked === noLinks || !idsShown().hasTmdbLink) return;
+            const item = await lookupDetailsItem(JE.helpers, itemId, false);
+            if (!isStillValidTarget()) return;
+            if (item?.Type !== 'Movie' && item?.Type !== 'Series') {
+                if (item) noTitle = itemId;
+                return;
+            }
+            const ids = idsShown();
+            if (!ids.hasTmdbLink) return;
+            // One instance collapses to a plain link (status opt-in);
+            // dropdowns always show status, distinguishing instances.
+            const showStatusOnSingle = JE.pluginConfig.ArrLinksShowStatusSingle === true;
+            let answer: Answer<unknown> | null = null;
+
+            if (item.Type === 'Series' && item.Name && servers.sonarr.length > 0) {
+                const tvdbId = item.ProviderIds.Tvdb, slugs = answer = tvdbId ? await lookUp(sonarr, tvdbId) : null;
+                if (!isStillValidTarget()) return;
+                const valid = (slugs?.matches ?? []).filter((match): match is SonarrMatch & { instanceUrl: string } => !!match.instanceUrl);
+                const [single] = valid;
+                if (valid.length === 1 && single) {
+                    const link = singleSonarrLink(single, showStatusOnSingle, JE.t);
+                    add(createLinkButton('Sonarr', link.url, 'arr-link-sonarr', link.status, link.badge, link.tip));
+                } else if (valid.length > 1) {
+                    add(createDropdown('Sonarr', 'arr-link-sonarr', sonarrDropdownItems(valid, JE.t)));
+                }
+            }
+
+            const tmdbId = ids.tmdb;
+            if (item.Type === 'Movie' && tmdbId && servers.radarr.length > 0) {
+                const instances = answer = await lookUp(radarr, tmdbId);
+                if (!isStillValidTarget()) return;
+                const valid = instances.matches.filter((match): match is RadarrMatch & { url: string } => !!match.url);
+                const [single] = valid;
+                if (valid.length === 1 && single) {
+                    const link = singleRadarrLink(single, tmdbId, showStatusOnSingle, JE.t);
+                    add(createLinkButton('Radarr', link.url, 'arr-link-radarr', link.status, link.badge, link.tip));
+                } else if (valid.length > 1) {
+                    add(createDropdown('Radarr', 'arr-link-radarr', radarrDropdownItems(valid, tmdbId, JE.t)));
+                }
+            }
+
+            if (servers.bazarr && (item.Type === 'Series' || item.Type === 'Movie')) {
+                add(createLinkButton('Bazarr', `${servers.bazarr}/${item.Type === 'Series' ? 'series' : 'movies'}/`, 'arr-link-bazarr'));
+            }
+            aged = false;
+            // Nothing new, or somebody is at them: a menu does not close under the hand, and the next visit brings the new ones.
+            const inUse = anchorElement.querySelector(IN_USE);
+            if (shown && !outdated && (answer?.matches === builtFrom.get(anchorElement)?.matches || (inUse && inUse !== givenBack))) return;
+            if (!row.hasChildNodes()) noLinks = looked;
+            // (Counted from the end: Bazarr is always the last one.)
+            const linksOf = () => [...anchorElement.querySelectorAll<HTMLElement>('.arr-link')].reverse(), focused = linksOf().findIndex(link => link === document.activeElement);
+            placeLinks(anchorElement, LINKS, row);
+            if (focused >= 0) (linksOf()[focused] ?? linksOf()[0])?.focus({ preventScroll: true });
+            if (answer) builtFrom.set(anchorElement, { answer, matches: answer.matches });
+            else builtFrom.delete(anchorElement);
+            outdated = false;
+        } finally {
+            if (running === isStillValidTarget) {
+                running = null;
+                if (rescan) scheduleArrLinks();
+            }
+        }
+    }
+
+    const closeDropdowns = (event: Event) => {
+        const target = event.target;
+        if (target instanceof Element && target.closest('.arr-dropdown')) return;
+        document.querySelectorAll('.arr-dropdown.open').forEach(dropdown => dropdown.classList.remove('open'));
+    };
+    document.addEventListener('click', closeDropdowns);
+    undo(() => { document.removeEventListener('click', closeDropdowns); });
+
+    // Jellyfin can draw the row of links again in place.
+    function scheduleArrLinks(): void {
+        if (stopped) return;
+        // Debounce rapid DOM changes
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => { void addArrLinks(); }, 100);
+    }
+    function forget(): void {
+        revision++;
+        noLinks = null;
+        for (const { answers, first } of [sonarr, radarr]) { answers.clear(); first.clear(); }
+    }
+    undo(JE.session?.onUserChange('arr-links', () => {
+        forget();
+        removeLinks(LINKS);
+    }));
+    undo(onDetailsRedrawn(JE.helpers, 'arr-links', scheduleArrLinks));
+    // A kept page shown again by a class toggle changes no child: its links were removed when it was left.
+    undo(onDetailsDrawn(JE.helpers, page => {
+        const now = Date.now(), row = page.querySelector('.itemExternalLinks');
+        for (const answer of [...sonarr.answers.values(), ...radarr.answers.values()]) if (answer.state === 'counts' && answer.until <= now) answer.state = 'ended';
+        noLinks = null;
+        // Shown again after another kind of page, it still has its links.
+        const built = row && builtFrom.get(row);
+        // (Its menu can be open since then.)
+        row?.querySelectorAll('.arr-dropdown.open').forEach(dropdown => {
+            if (dropdown.contains(document.activeElement)) dropdown.querySelector<HTMLElement>('.arr-link')?.focus({ preventScroll: true });
+            dropdown.classList.remove('open');
+        });
+        givenBack = document.activeElement;
+        aged = !!built && (built.answer.until <= now || built.answer.matches !== built.matches);
+        void addArrLinks();
+    }));
+    undo(() => {
+        stopped = true;
+        if (debounceTimer) clearTimeout(debounceTimer);
+        removeLinks(LINKS);
+    });
+    return () => {
+        forget();
+        reportCorruption();
+        servers = readServers();
+        outdated = true;
+        void addArrLinks();
+    };
+}
+
+JE.initializeArrLinksScript = liveFeature(JE, {
+    name: 'arr-links', config: ['ArrLinksEnabled', 'ArrLinksShowStatusSingle', 'ShowArrLinksAsText', 'Sonarr*', 'Radarr*', 'Bazarr*'], answers: true, words: true,
+    // The shared admin check (helpers), the same source every admin-gated module reads.
+    enabled: () => !!JE.pluginConfig.ArrLinksEnabled && !!JE.helpers.isAdmin(),
+    // A dropdown is open.
+    busy: () => !!document.querySelector('.arr-dropdown.open'),
+    start: initializeArrLinksScript
 });
 
+// Whether somebody is an administrator is known once their data is here.
+document.addEventListener('je:user-data-loaded', () => { JE.initializeArrLinksScript?.(); });
+
 const ARR_LINKS_CSS = `
+                    ${flatLink('.arr-link')}
+
                     /* Status colors on the link button border */
                     .arr-link--complete { border-left: 3px solid #52b54b !important; }
                     .arr-link--partial  { border-left: 3px solid #e5a00d !important; }
@@ -466,18 +535,4 @@ const ARR_LINKS_CSS = `
                     .arr-dropdown-dot--complete { background: #52b54b; }
                     .arr-dropdown-dot--partial  { background: #e5a00d; }
                     .arr-dropdown-dot--missing  { background: #888; }
-
-                    /* Progress bar */
-                    .arr-progress {
-                        display: block;
-                        height: 2px;
-                        margin-top: 2px;
-                        border-radius: 1px;
-                        background: rgba(255,255,255,0.1);
-                        overflow: hidden;
-                    }
-                    .arr-progress-fill { height: 100%; border-radius: 1px; transition: width 0.3s; }
-                    .arr-progress-fill--complete { background: #52b54b; }
-                    .arr-progress-fill--partial  { background: #e5a00d; }
-                    .arr-progress-fill--missing  { background: #666; }
                 `;

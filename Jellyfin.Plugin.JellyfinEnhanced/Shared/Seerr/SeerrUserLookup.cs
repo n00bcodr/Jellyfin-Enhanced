@@ -4,6 +4,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using static Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr.SeerrCaches;
 
@@ -27,86 +28,112 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
             _userDisplayResolver = userDisplayResolver;
         }
 
-        public async Task<JellyseerrUser?> GetJellyseerrUser(string jellyfinUserId, bool bypassCache = false, bool allowAutoImport = true)
+        /// <summary>
+        /// The Seerr user linked to a Jellyfin user, from the user cache or Seerr's user list
+        /// (each configured URL in turn), importing the user when allowed, and whether a missing user is only a failure:
+        /// Failed is true when no configured URL gave its user list, so nobody knows whether the user is linked. A
+        /// caller that shows a list must not answer that as "not linked" or as an empty list. A list that breaks off counts as not
+        /// given, and so does every list when the Seerr settings changed meanwhile. A user is imported only when a whole list does
+        /// not have them.
+        /// The user is that of the first address that lists them, and the result does not say which one: its id is right at another
+        /// address only because all of them should lead to one Seerr (docs/seerr/seerr-settings.md). The Seerr proxy and the
+        /// Requests page rely on that; automatic requests do not (AutoRequestSender).
+        /// </summary>
+        /// <param name="jellyfinUserId">The Jellyfin user id, with or without dashes.</param>
+        /// <param name="config">
+        /// The settings the caller goes on with. They are never read here: between two reads another Seerr can have been saved,
+        /// and an account's number is somebody else's there.
+        /// </param>
+        /// <param name="bypassCache">Skip the user cache (and sharing a download with other lookups).</param>
+        /// <param name="allowAutoImport">Whether a missing user may be imported into Seerr.</param>
+        /// <param name="userLists">
+        /// One Permission Audit run's user lists: a list read for an earlier user is matched
+        /// again instead of downloading it once more. Null outside the audit.
+        /// </param>
+        /// <returns>The Seerr user, or null, and whether nobody knows.</returns>
+        internal async Task<(JellyseerrUser? User, bool Failed)> FindJellyseerrUser(string jellyfinUserId, Configuration.PluginConfiguration? config, bool bypassCache = false, bool allowAutoImport = true, SeerrUserListDownloads.AuditLists? userLists = null)
         {
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
+            // Read before the present configuration is: a save replaces it first, then clears the caches.
+            var generation = UserCacheGeneration;
+            if (config == null || !config.JellyseerrEnabled)
+            {
+                return default;
+            }
+
+            if (string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
                 _logger.Warning("Seerr configuration is missing. Cannot look up user ID.");
-                return null;
+                return default;
             }
 
             // Skip blocked users entirely — no lookup, no import, no API calls
             if (IsJellyseerrImportBlocked(jellyfinUserId, config))
             {
-                return null;
+                return default;
             }
 
+            var key = UserCacheKey(jellyfinUserId, config);
+            // The caller took its settings before a save, or they are saved during this lookup.
+            var former = key != UserCacheKey(jellyfinUserId, JellyfinEnhanced.Instance?.Configuration);
+            bool SettingsChanged() => former || UserCacheGeneration != generation;
             bool cacheEnabled = !config.JellyseerrDisableCache && !bypassCache;
             if (cacheEnabled)
             {
                 lock (_userCacheLock)
                 {
-                    if (_userCache.TryGetValue(jellyfinUserId, out var cached))
+                    if (_userCache.TryGetValue(key, out var cached))
                     {
                         // Negative entries use a much shorter TTL so transient
                         // failures don't poison discovery for 30 min after recovery.
                         var ttl = cached.User == null ? TimeSpan.FromSeconds(60) : GetUserIdCacheTtl();
                         if (DateTime.UtcNow - cached.CachedAt < ttl)
                         {
-                            return cached.User;
+                            return (cached.User, false);
                         }
                     }
                 }
             }
 
-            // _logger.Info($"Attempting to find Seerr user for Jellyfin User ID: {jellyfinUserId}");
-            var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            // Taken together before the first wait: the key belongs to these addresses, whatever is saved meanwhile.
+            var apiKey = config.JellyseerrApiKey;
+            var urls = SeerrAddresses.Parse(config.JellyseerrUrls, SeerrAddressSeparators.LinesAndCommas);
             var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
             httpClient.Timeout = TimeSpan.FromSeconds(15);
 
+            // The addresses that gave their list to its end.
+            var listed = new HashSet<string>();
             foreach (var url in urls)
             {
-                var trimmedUrl = url.Trim();
-                var requestUri = $"{trimmedUrl.TrimEnd('/')}/api/v1/user?take=1000"; // Fetch all users to find a match
                 try
                 {
-                    using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                        HttpMethod.Get, requestUri, config.JellyseerrApiKey);
-                    using var response = await httpClient.SendAsync(request);
-                    var (json, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
-
+                    // Every caller logs and matches on its own, whether it downloaded the
+                    // list itself or shares another lookup's download.
+                    var (user, read, error) = await FindInListAsync(httpClient, url, apiKey, jellyfinUserId, generation, cacheEnabled, userLists);
                     if (error != null)
                     {
                         // Distinct error logging by class lets admins triage
                         // (HTML response = reverse proxy, 401 = key wrong, etc.)
-                        _logger.Warning($"Failed to fetch users from Seerr at {trimmedUrl}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
+                        if (OutageLog.IsNews("Seerr users " + url, $"{error.Code} {error.HttpStatus}"))
+                            _logger.Warning($"Failed to fetch users from Seerr at {url}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
                         continue;
                     }
 
-                    var usersResponse = System.Text.Json.JsonSerializer.Deserialize<JsonElement>(json!);
-                    if (usersResponse.TryGetProperty("results", out var usersArray))
+                    if (user != null)
                     {
-                        var users = System.Text.Json.JsonSerializer.Deserialize<List<JellyseerrUser>>(usersArray.ToString());
-                        var normalizedJellyfinUserId = jellyfinUserId.Replace("-", "");
-                        var user = users?.FirstOrDefault(u => string.Equals(u.JellyfinUserId, normalizedJellyfinUserId, StringComparison.OrdinalIgnoreCase));
-                        if (user != null)
+                        if (cacheEnabled)
                         {
-                            if (cacheEnabled)
-                            {
-                                lock (_userCacheLock)
-                                {
-                                    _userCache[jellyfinUserId] = (user, DateTime.UtcNow);
-                                }
-                            }
-                            return user;
+                            CacheJellyseerrUser(key, user, generation);
                         }
-                        _logger.Info($"No matching Jellyfin User ID found in the {users?.Count ?? 0} users from {trimmedUrl}");
+                        return (user, false);
                     }
+
+                    listed.Add(url);
+                    _logger.Info($"No matching Jellyfin User ID found in the {read} users from {url}");
                 }
                 catch (Exception ex)
                 {
-                    _logger.Error($"Exception while trying to get Seerr user ID from {trimmedUrl}: {ex.Message}");
+                    if (OutageLog.IsNews("Seerr users " + url, ex.Message))
+                        _logger.Error($"Exception while trying to get Seerr user ID from {url}: {ex.Message}");
                 }
             }
 
@@ -118,22 +145,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
             // effect — including users an admin may have deliberately kept out
             // of Seerr (but not yet added to the blocklist).
             var importDefinite = false;
-            if (allowAutoImport && config.JellyseerrAutoImportUsers)
+            var importUnanswered = false;
+            if (allowAutoImport && config.JellyseerrAutoImportUsers && listed.Count > 0 && !SettingsChanged())
             {
                 _logger.Info($"User not found in Jellyseerr. Attempting just-in-time import for Jellyfin User ID {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}...");
-                var (importedUser, definite) = await TryAutoImportJellyseerrUser(jellyfinUserId, urls, httpClient);
-                importDefinite = definite;
+                (var importedUser, importDefinite, importUnanswered) = await TryAutoImportJellyseerrUser(jellyfinUserId, urls, listed, apiKey, generation, httpClient);
                 if (importedUser != null)
                 {
                     if (cacheEnabled)
                     {
-                        lock (_userCacheLock)
-                        {
-                            _userCache[jellyfinUserId] = (importedUser, DateTime.UtcNow);
-                        }
+                        CacheJellyseerrUser(key, importedUser, generation);
                     }
 
-                    return importedUser;
+                    return (importedUser, false);
                 }
             }
 
@@ -142,33 +166,63 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
             // next request can retry immediately.
             if (cacheEnabled && importDefinite)
             {
-                lock (_userCacheLock)
-                {
-                    _userCache[jellyfinUserId] = (null, DateTime.UtcNow);
-                }
+                CacheJellyseerrUser(key, null, generation);
             }
 
-            _logger.Warning($"Could not find or import a matching Seerr user for Jellyfin User ID {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} after checking all URLs.");
-            return null;
+            // Without a list nobody knows whether there is such a user, and the reason is in the log already.
+            if (listed.Count > 0)
+                _logger.Warning($"Could not find or import a matching Seerr user for Jellyfin User ID {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} after checking all URLs.");
+            // An answer about the Seerr of earlier settings says nothing about the present one, and an import that Seerr is
+            // still at, or never got, may end with an account.
+            return (null, listed.Count == 0 || importUnanswered || SettingsChanged());
         }
 
-        private async Task<(JellyseerrUser? User, bool Definite)> TryAutoImportJellyseerrUser(string jellyfinUserId, string[] urls, HttpClient httpClient)
+        /// <summary>The user in the list of one address, which is read page by page only as far as it takes.</summary>
+        /// <returns>The user or null, how many users were read, and why the list could not be read to its end. Transport and parse failures throw.</returns>
+        private static async Task<(JellyseerrUser? User, int Read, SeerrError? Error)> FindInListAsync(
+            HttpClient httpClient, string url, string apiKey, string jellyfinUserId, long generation, bool shareInFlight, SeerrUserListDownloads.AuditLists? userLists)
         {
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            var apiKey = config?.JellyseerrApiKey ?? string.Empty;
+            var normalizedJellyfinUserId = jellyfinUserId.Replace("-", "");
+            JellyseerrUser? user = null;
+            var read = 0;
+            var error = await SeerrUserPages.ReadAsync(url, async requestUri =>
+            {
+                var list = await SeerrUserListDownloads.GetAsync(httpClient, requestUri, apiKey, generation, shareInFlight, userLists);
+                read += list.Users.Count;
+                user = list.Users.FirstOrDefault(u => string.Equals(u.JellyfinUserId, normalizedJellyfinUserId, StringComparison.OrdinalIgnoreCase));
+                return new SeerrUserPages.Page(list.Users.Count, list.Total, Found: user != null, list.Error);
+            });
+            return (user, read, error);
+        }
 
+        /// <summary>Has Seerr make an account for the user.</summary>
+        /// <param name="listed">The addresses that gave their user list just before. One that did not is asked too, but its silence
+        /// says nothing: a dead second address must not hide what Seerr answers at the first.</param>
+        /// <returns>The user or null, whether that is final, and whether Seerr may have made the account without saying so (an error of its own stays "no account": it can give that each time).</returns>
+        private async Task<(JellyseerrUser? User, bool Definite, bool Unanswered)> TryAutoImportJellyseerrUser(string jellyfinUserId, string[] urls, HashSet<string> listed, string apiKey, long generation, HttpClient httpClient)
+        {
             // Jellyseerr requires dashless UUIDs — dashed format causes empty email and UNIQUE constraint errors
             var normalizedUserId = jellyfinUserId.Replace("-", "");
 
             // Track whether we got any HTTP response from Jellyseerr (vs network failures).
             // This determines whether a null result should be negative-cached or retried.
             var reachedJellyseerr = false;
+            // Whether an URL gave no complete answer: it may know the user, so the result is not definite.
+            var unanswered = false;
+            // Whether Seerr may have made the account without saying so.
+            var silent = false;
 
             foreach (var url in urls)
             {
+                // The settings changed since the lookup started: nothing is written to what may be the old Seerr.
+                if (UserCacheGeneration != generation)
+                {
+                    return (null, false, false);
+                }
+
                 try
                 {
-                    var importUri = $"{url.Trim().TrimEnd('/')}/api/v1/user/import-from-jellyfin";
+                    var importUri = $"{url}/api/v1/user/import-from-jellyfin";
                     var requestBody = JsonSerializer.Serialize(new { jellyfinUserIds = new[] { normalizedUserId } });
 
                     using var importRequest = Shared.Seerr.SeerrHttpHelper.BuildRequest(
@@ -177,76 +231,91 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                     reachedJellyseerr = true;
                     var (importJson, importError) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(importResponse, importUri);
 
-                    if (importError != null)
+                    // The email is taken: by this user's own account, which an import that JE waited for in vain has made
+                    // meanwhile, or by an orphaned one of a renamed or deleted Jellyfin user. The list tells which.
+                    // SQLite: "UNIQUE constraint failed: user.email"; PostgreSQL: "... violates unique constraint ...".
+                    var emailTaken = importError?.Message?.Contains("unique constraint", StringComparison.OrdinalIgnoreCase) == true;
+                    if (importError != null && !emailTaken)
                     {
-                        // Email collision is a definite failure — a renamed/deleted Jellyfin user left
-                        // an orphaned Jellyseerr account with the same email. Won't resolve on retry.
-                        if (!string.IsNullOrEmpty(importError.Message)
-                            && importError.Message.Contains("UNIQUE constraint failed: user.email", StringComparison.OrdinalIgnoreCase))
-                        {
-                            _logger.Warning($"Could not auto-import Jellyfin User ID {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}: an existing Jellyseerr account has a conflicting email (possibly from a previous user that was renamed or deleted). Remove the conflicting user in Jellyseerr to resolve this.");
-                            return (null, true);
-                        }
-
                         _logger.Warning($"Failed to auto-import user to Jellyseerr at {url}: code={importError.Code} status={importError.HttpStatus} cf-ray={importError.CfRay} — {importError.Message}");
+                        // Only Seerr's own refusal says something about the user; a 5xx or a proxy's page does not.
+                        unanswered |= Shared.Seerr.SeerrRequestOutcomes.ForUpstreamError(importError) != Shared.Seerr.SeerrRequestOutcome.Rejected;
+                        // Behind a gateway's error or a proxy's page Seerr may still be at it.
+                        silent |= listed.Contains(url) && !JellyseerrUserImportHelper.IsOver(importError);
                         continue;
                     }
 
-                    // The import endpoint returns an array of newly created users.
-                    // Parse it directly to avoid a second API call.
-                    var importedUsers = JsonSerializer.Deserialize<List<JellyseerrUser>>(importJson!);
-                    var user = importedUsers?.FirstOrDefault(u => string.Equals(u.JellyfinUserId, normalizedUserId, StringComparison.OrdinalIgnoreCase));
-                    if (user != null)
+                    if (importError == null)
                     {
-                        _logger.Info($"Auto-imported Seerr user ID {user.Id} for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}");
-                        return (user, true);
-                    }
-
-                    // Some Jellyseerr versions return an empty array even on success (user already existed
-                    // but wasn't in the import response). Fall back to a full user list query to find them.
-                    _logger.Info($"Import succeeded at {url.Trim()} but user not in response. Doing fresh lookup...");
-                    var lookupUri = $"{url.Trim().TrimEnd('/')}/api/v1/user?take=1000";
-                    using var lookupRequest = Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                        HttpMethod.Get, lookupUri, apiKey);
-                    using var lookupResponse = await httpClient.SendAsync(lookupRequest);
-                    var (lookupJson, lookupError) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(lookupResponse, lookupUri);
-                    if (lookupError == null && lookupJson != null)
-                    {
-                        var lookupRoot = JsonSerializer.Deserialize<JsonElement>(lookupJson);
-                        if (lookupRoot.TryGetProperty("results", out var usersArray))
+                        // The import endpoint returns an array of newly created users.
+                        // Parse it directly to avoid a second API call.
+                        var importedUsers = JsonSerializer.Deserialize<List<JellyseerrUser>>(importJson!);
+                        var user = importedUsers?.FirstOrDefault(u => string.Equals(u.JellyfinUserId, normalizedUserId, StringComparison.OrdinalIgnoreCase));
+                        if (user != null)
                         {
-                            var allUsers = JsonSerializer.Deserialize<List<JellyseerrUser>>(usersArray.ToString());
-                            var found = allUsers?.FirstOrDefault(u => string.Equals(u.JellyfinUserId, normalizedUserId, StringComparison.OrdinalIgnoreCase));
-                            if (found != null)
-                            {
-                                _logger.Info($"Found Seerr user ID {found.Id} for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} via fresh lookup");
-                                return (found, true);
-                            }
+                            _logger.Info($"Auto-imported Seerr user ID {user.Id} for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}");
+                            return (user, true, false);
                         }
-                    }
-                    else if (lookupError != null)
-                    {
-                        _logger.Debug($"Fresh lookup at {url.Trim()} failed: code={lookupError.Code} status={lookupError.HttpStatus} cf-ray={lookupError.CfRay}");
+
+                        // Some Jellyseerr versions return an empty array even on success (user already existed
+                        // but wasn't in the import response). Fall back to a full user list query to find them.
+                        _logger.Info($"Import succeeded at {url} but user not in response. Doing fresh lookup...");
                     }
 
-                    // Import succeeded and fresh lookup found nothing — user is genuinely not importable
-                    return (null, true);
+                    var (found, _, lookupError) = await FindInListAsync(httpClient, url, apiKey, jellyfinUserId, generation, shareInFlight: false, userLists: null);
+                    if (found != null)
+                    {
+                        _logger.Info($"Found Seerr user ID {found.Id} for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} via fresh lookup");
+                        return (found, true, false);
+                    }
+
+                    if (lookupError != null)
+                    {
+                        // The import went through but the list could not be read, so nothing is known about the user yet.
+                        unanswered = true;
+                        silent |= listed.Contains(url);
+                        _logger.Debug($"Fresh lookup at {url} failed: code={lookupError.Code} status={lookupError.HttpStatus} cf-ray={lookupError.CfRay}");
+                        continue;
+                    }
+
+                    if (emailTaken)
+                    {
+                        // Won't resolve on retry, at no address.
+                        _logger.Warning($"Could not auto-import Jellyfin User ID {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}: an existing Jellyseerr account has a conflicting email (possibly from a previous user that was renamed or deleted). Remove the conflicting user in Jellyseerr to resolve this.");
+                        return (null, true, false);
+                    }
+
+                    // Import succeeded and fresh lookup found nothing — user is genuinely not importable, unless an address
+                    // before this one is still at it.
+                    return (null, !silent, silent);
                 }
                 catch (HttpRequestException ex)
                 {
-                    // Network errors, timeouts, etc. are transient — try the next URL
+                    // Network errors are transient — try the next URL
+                    unanswered = true;
+                    silent |= listed.Contains(url);
                     _logger.Debug($"Connection error during auto-import for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {url}: {ex.Message}");
                 }
-                catch (JsonException ex)
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException)
                 {
-                    // Invalid Jellyseerr response — log warning but try next URL
+                    // Invalid Jellyseerr response (no JSON, or JSON of another shape) — log warning but try next URL.
+                    // It says nothing about the user.
+                    unanswered = true;
+                    silent |= listed.Contains(url);
                     _logger.Warning($"Invalid response from Jellyseerr during auto-import for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {url}: {ex.Message}");
+                }
+                catch (Exception ex)
+                {
+                    // Mostly HttpClient's timeout, a TaskCanceledException: no caller can cancel this. Try the next URL.
+                    unanswered = true;
+                    silent |= listed.Contains(url);
+                    _logger.Warning($"No answer from Jellyseerr during auto-import for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {url}: {ex.Message}");
                 }
             }
 
-            // Definite only if we actually got an HTTP response from at least one URL.
-            // If all URLs failed with exceptions (network down), this is transient and should not be cached.
-            return (null, reachedJellyseerr);
+            // Definite only if at least one URL answered and none failed on the way: a network
+            // error or a timeout is transient and should not be cached.
+            return (null, reachedJellyseerr && !unanswered, silent);
         }
 
         public static bool IsJellyseerrImportBlocked(string jellyfinUserId, Configuration.PluginConfiguration config)
@@ -265,9 +334,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
         /// The Seerr user id for a Jellyfin user when it is in the user-id cache
         /// (unexpired, cache not disabled), without contacting Seerr; null otherwise.
         /// </summary>
-        public static string? TryGetCachedJellyseerrUserId(string jellyfinUserId)
+        /// <param name="jellyfinUserId">The Jellyfin user.</param>
+        /// <param name="config">The settings the caller goes on with.</param>
+        public static string? TryGetCachedJellyseerrUserId(string jellyfinUserId, Configuration.PluginConfiguration? config)
         {
-            var config = JellyfinEnhanced.Instance?.Configuration;
             if (config != null && config.JellyseerrDisableCache)
             {
                 return null;
@@ -275,7 +345,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
 
             lock (_userIdCacheLock)
             {
-                if (_userIdCache.TryGetValue(jellyfinUserId, out var cached) &&
+                if (_userIdCache.TryGetValue(UserCacheKey(jellyfinUserId, config), out var cached) &&
                     DateTime.UtcNow - cached.CachedAt < GetUserIdCacheTtl())
                 {
                     return cached.JellyseerrUserId;
@@ -285,30 +355,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
             return null;
         }
 
-        public async Task<string?> GetJellyseerrUserId(string jellyfinUserId)
+        /// <summary>The number of the user <see cref="FindJellyseerrUser"/> finds, kept for a while.</summary>
+        internal async Task<(string? Id, bool Failed)> FindJellyseerrUserId(string jellyfinUserId, Configuration.PluginConfiguration? config)
         {
-            var config = JellyfinEnhanced.Instance?.Configuration;
+            var generation = UserCacheGeneration;
             bool cacheEnabled = config == null || !config.JellyseerrDisableCache;
 
             // Check cache first (unless disabled)
-            var cachedId = TryGetCachedJellyseerrUserId(jellyfinUserId);
+            var key = UserCacheKey(jellyfinUserId, config);
+            var cachedId = TryGetCachedJellyseerrUserId(jellyfinUserId, config);
             if (cachedId != null)
             {
-                return cachedId;
+                return (cachedId, false);
             }
 
-            var user = await GetJellyseerrUser(jellyfinUserId);
+            var (user, failed) = await FindJellyseerrUser(jellyfinUserId, config);
             var jellyseerrUserId = user?.Id.ToString();
 
             if (!string.IsNullOrEmpty(jellyseerrUserId) && cacheEnabled)
             {
                 lock (_userIdCacheLock)
                 {
-                    _userIdCache[jellyfinUserId] = (jellyseerrUserId, DateTime.UtcNow);
+                    // Not after a clear since this lookup started: the id may be the old Seerr's.
+                    if (UserCacheGeneration == generation)
+                    {
+                        _userIdCache[key] = (jellyseerrUserId, DateTime.UtcNow);
+                    }
                 }
             }
 
-            return jellyseerrUserId;
+            return (jellyseerrUserId, failed);
         }
     }
 }

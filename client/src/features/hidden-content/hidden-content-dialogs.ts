@@ -1,7 +1,8 @@
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
+import { installOnce, onDispose } from './host';
 import { lease, onIdentityDispose, type DialogOptions } from './host';
 import type { HiddenItem } from './model';
-import { isTvBackKey } from '../../core/ui/tv-back';
+import { messageLine } from '../../core/ui/message-line';
+import { holdFocus } from '../shared/modal-focus';
 import { host, registry, type HiddenHost } from './host';
 /**
  * @file Hidden Content — undo toast and the hide-confirmation dialogs
@@ -105,7 +106,7 @@ import { host, registry, type HiddenHost } from './host';
 
         release=onIdentityDispose(JE,dispose);
         dismissActiveUndo=dispose;
-        document.body.appendChild(toast);
+        messageLine(document).appendChild(toast);
         requestAnimationFrame(() => {
             if(!token.current()){dispose();return;}
             if(!closing)toast.classList.add('je-visible');
@@ -128,6 +129,11 @@ import { host, registry, type HiddenHost } from './host';
         const until = localStorage.getItem(suppressStorageKey());
         if (until && new Date(until) > new Date()) return true;
         return false;
+    }
+
+    /** Ends a running "don't ask again for 15 minutes". */
+    function clearConfirmationSuppression() {
+        localStorage.removeItem(suppressStorageKey());
     }
 
     /**
@@ -359,7 +365,7 @@ import { host, registry, type HiddenHost } from './host';
         const closeDialog = () => {
             release();
             overlay.remove();
-            document.removeEventListener('keydown', escHandler);
+            releaseFocus();
         };
 
         if (hasSurface) {
@@ -376,16 +382,9 @@ import { host, registry, type HiddenHost } from './host';
             if (e.target === overlay) closeDialog();
         });
 
-        const escHandler = (e: KeyboardEvent) => {
-            if (!isTvBackKey(e)) return;
-            e.preventDefault();
-            closeDialog();
-            JE.core?.ui?.swallowTvBack?.();
-        };
-        document.addEventListener('keydown', escHandler);
-
         const release=onDispose(JE,closeDialog);
         document.body.appendChild(overlay);
+        const releaseFocus = holdFocus(JE, dialog, closeDialog);
     }
 
     /**
@@ -403,13 +402,14 @@ import { host, registry, type HiddenHost } from './host';
             if (onHidden) onHidden();
             return;
         }
-        showHideConfirmation(itemData.name || 'Item', () => {
+        showHideConfirmation(itemData.name || JE.t('hidden_content_item'), () => {
+            if (dialogOptions.onChooseEverywhere) { dialogOptions.onChooseEverywhere(); return; }
             hideItem(itemData);
             if (onHidden) onHidden();
         }, dialogOptions);
     }
 
     JE.session?.onUserChange('hidden-content-dialogs',()=>{document.querySelectorAll('.je-undo-toast,.je-hide-confirm-overlay').forEach(el=>el.remove());});
-    Object.assign(internal, { showUndoToast, confirmAndHide });
+    Object.assign(internal, { showUndoToast, confirmAndHide, clearConfirmationSuppression });
 
 })(host.JellyfinEnhanced);

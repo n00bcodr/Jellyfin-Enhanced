@@ -2,11 +2,12 @@
 import importlib.util
 import json
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from inprocess import run_script
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -24,8 +25,7 @@ class TargetSelectionTests(unittest.TestCase):
             for target in ('jf10', 'jf13', 'typo'):
                 with self.subTest(runner=runner, target=target), tempfile.TemporaryDirectory() as temp:
                     output = Path(temp) / 'must-not-exist'
-                    result = subprocess.run([sys.executable, str(ROOT / runner), '--target', target,
-                                             '--artifacts', str(output)], capture_output=True, text=True)
+                    result = run_script(runner, '--target', target, '--artifacts', output)
                     self.assertEqual(2, result.returncode, result.stdout + result.stderr)
                     self.assertIn('invalid choice', result.stderr)
                     self.assertIn('jf12', result.stderr)
@@ -57,7 +57,7 @@ class TargetSelectionTests(unittest.TestCase):
                     process.return_value.wait.return_value = 0
                     self.assertEqual(0, runner.main())
                 self.assertEqual(expected, json.loads((Path(temp) / 'summary.json').read_text())[0]['command'])
-        result = subprocess.run([sys.executable, str(ROOT / 'tests/run.py'), 'browser', '--project', 'webkit'], capture_output=True, text=True)
+        result = run_script('tests/run.py', 'browser', '--project', 'webkit')
         self.assertEqual(2, result.returncode)
         self.assertIn('invalid choice', result.stderr)
 

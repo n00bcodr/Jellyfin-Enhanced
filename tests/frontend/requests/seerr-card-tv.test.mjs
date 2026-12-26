@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../helpers/harness.mjs';
 
-function setup(t, { tv, modal, moreInfo = true }) {
+function setup(t, { tv, modal, moreInfo = true, item = {}, config = {} }) {
   const opened = [];
   const h = createHarness({ JE: {
     t: key => key, escapeHtml: value => String(value),
-    pluginConfig: { JellyseerrUseMoreInfoModal: modal },
+    pluginConfig: { JellyseerrUseMoreInfoModal: modal, ...config },
     jellyseerrAPI: { resolveJellyseerrBaseUrl: () => 'http://seerr:5055' },
     ...(moreInfo && { jellyseerrMoreInfo: { open: (...args) => opened.push(args) } }),
     cdn: { url: path => `/cdn/${path}`, selfhst: path => `/selfhst/${path}` }
@@ -14,7 +14,7 @@ function setup(t, { tv, modal, moreInfo = true }) {
   t.after(() => h.close());
   if (tv) h.document.documentElement.classList.add('layout-tv');
   for (const file of ['core/ui-kit.js', 'jellyseerr/seerr-status.js', 'jellyseerr/ui/ui-icons.js', 'jellyseerr/ui/ui-badges.js', 'jellyseerr/ui/ui-cards.js']) h.load(file);
-  const card = h.JE.jellyseerrUI.createJellyseerrCard({ id: 603, mediaType: 'movie', title: 'The Matrix', overview: 'Neo' }, true, true);
+  const card = h.JE.jellyseerrUI.createJellyseerrCard({ id: 603, mediaType: 'movie', title: 'The Matrix', overview: 'Neo', ...item }, true, true);
   h.document.body.appendChild(card);
   return { h, card, opened };
 }
@@ -74,7 +74,31 @@ test('TV layout: OK on a poster opens More Info, and the title is not a separate
   const poster = card.querySelector('.jellyseerr-poster-image');
   poster.focus();
   keydown(h, poster, { key: 'Enter' });
-  assert.deepEqual(opened, [[603, 'movie']]);
+  assert.deepEqual(opened.map(([id, type, known]) => [id, type, known?.id]), [[603, 'movie', 603]]);
   assert.equal(card.querySelector('.jellyseerr-overview'), null);
   assert.equal(card.querySelector('.jellyseerr-more-info-link').getAttribute('tabindex'), '-1');
+});
+
+test('an available title opens in Jellyfin only where this user has it, and in More Info otherwise', t => {
+  const open = mediaInfo => {
+    const { h, card, opened } = setup(t, { tv: false, modal: true, item: { mediaInfo: { status: 5, ...mediaInfo } }, config: { JellyseerrAvailablePosterLinksToJellyfin: true } });
+    const href = card.querySelector('.jellyseerr-more-info-link').getAttribute('href');
+    const badge = card.querySelector('.jellyseerr-status-badge').className;
+    card.querySelector('.jellyseerr-poster-image').dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    return { href, badge, opened: opened.length, inLibrary: card.classList.contains('jellyseerr-card-in-library') };
+  };
+  const mine = open({ jellyfinMediaId: 'hd' });
+  assert.deepEqual([mine.href, mine.opened, mine.inLibrary], ['#!/details?id=hd', 0, true]);
+  const hidden = open({ jellyfinMediaId: 'hd', jellyfinMediaIdHidden: true });
+  assert.deepEqual([hidden.href, hidden.opened, hidden.inLibrary], ['#', 1, false]);
+  assert.equal(hidden.badge, mine.badge, 'it is still available');
+  assert.equal(open({ jellyfinMediaId: 'hd', jellyfinMediaIdHidden: true, jellyfinMediaId4k: 'uhd' }).href, '#!/details?id=uhd');
+});
+
+test('a screen reader gets the poster as a button with the title and what Seerr has of it', t => {
+  const poster = card => card.querySelector('.jellyseerr-poster-image');
+  const wanted = poster(setup(t, { tv: false, modal: false }).card);
+  assert.equal(wanted.getAttribute('role'), 'button');
+  assert.match(wanted.getAttribute('aria-label'), /^The Matrix/);
+  assert.equal(poster(setup(t, { tv: false, modal: false, item: { mediaInfo: { status: 5 } } }).card).getAttribute('aria-label'), 'The Matrix, jellyseerr_btn_available');
 });

@@ -14,7 +14,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
     /// <param name="Count">Number of visible rated reviews; null when the item has no review key (no chip at all).</param>
     public readonly record struct PosterTagReviewSummary(double? Average, int? Count)
     {
-        /// <summary>No review chip for this item (feature off, unsupported type or no TMDB id).</summary>
+        /// <summary>No review chip for this item (feature off, unsupported type, no TMDB id, or the reviews cannot be read).</summary>
         public static readonly PosterTagReviewSummary None = new(null, null);
     }
 
@@ -34,7 +34,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
     {
         private static readonly TimeSpan IndexTtl = TimeSpan.FromMinutes(5);
 
-        private sealed record Index(Dictionary<string, List<UserReview>> ByKey, DateTime BuiltAt, long Generation);
+        // ByKey is null when the reviews could not be read: no chip then, not "no reviews".
+        private sealed record Index(Dictionary<string, List<UserReview>>? ByKey, DateTime BuiltAt, long Generation);
 
         private readonly UserConfigurationManager _userConfig;
         private readonly PosterTagUserCache _users;
@@ -66,6 +67,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             if (key == null) return PosterTagReviewSummary.None;
 
             var index = GetIndex();
+            if (index.ByKey == null) return PosterTagReviewSummary.None;
             if (!index.ByKey.TryGetValue(key, out var reviews)) return new PosterTagReviewSummary(null, 0);
 
             var viewerIsAdmin = viewer.HasPermission(PermissionKind.IsAdministrator);
@@ -172,6 +174,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             catch (Exception ex)
             {
                 _logger.Warning($"Native poster tags: could not index reviews: {ex.Message}");
+                return new Index(null, DateTime.UtcNow, generation);
             }
 
             return new Index(byKey, DateTime.UtcNow, generation);

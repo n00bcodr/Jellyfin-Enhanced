@@ -1,6 +1,7 @@
 import { bookmarksHost, findBridge, type BookmarkHost } from './host';
 import { createLifetime } from './lifetime';
-const { ctx, host, getApi } = bookmarksHost();
+import { liveFeature } from '../shared/live-feature';
+const { ctx, host } = bookmarksHost();
 /**
  * Bookmarks Library View — initialization / boot.
  * Typed entry retaining the established library DOM and public bridge.
@@ -18,24 +19,71 @@ function install(JE: BookmarkHost) {
 
   // All earlier-loaded module exports (this file loads last).
   const {
-    isPluginPagesActive,
-    injectNavigation,
-    setupNavigationWatcher,
+    hidePage,
     handleNavigation,
-    interceptNavigation,
     handleViewShow,
     handleNavClick,
     renderIfSectionExists,
+    redraw,
+    clear,
     hookViewEvents,
   } = internal;
 
-  if (!isPluginPagesActive || !injectNavigation || !setupNavigationWatcher || !handleNavigation || !interceptNavigation || !handleViewShow || !handleNavClick || !renderIfSectionExists || !hookViewEvents) throw new Error('Bookmarks library entry order invalid');
+  if (!hidePage || !handleNavigation || !handleViewShow || !handleNavClick || !renderIfSectionExists || !redraw || !clear || !hookViewEvents) throw new Error('Bookmarks library entry order invalid');
   const logPrefix = '🪼 Jellyfin Enhanced: Bookmarks Library:';
 
   function getJE() {
     // This window's bridge, else a same-origin parent frame's (host.ts findBridge).
     return findBridge(host);
   }
+
+  /** The library's page and tab, for as long as Bookmarks is on. */
+  const start = liveFeature(JE, {
+    name: 'bookmarks-library', config: ['BookmarksEnabled', 'BookmarksUseCustomTabs', 'BookmarksUseNativeTab'], words: true,
+    enabled: () => !!JE.pluginConfig?.BookmarksEnabled,
+    start(undo) {
+      const run = createLifetime(ctx, 'library-run');
+      undo(run.dispose);
+      undo(clear);
+      undo(hidePage);
+      run.listen(document, 'click', handleNavClick);
+      // handleViewShow inspects the raw viewshow event's target; rawEvent
+      // is null for router-internal notifications, matching the old
+      // document-level listener which only fired on real events.
+      run.keep(JE.core.navigation.onViewPage((_view, _element, _hash, _itemPromise, rawEvent) => {
+        if (rawEvent) handleViewShow(rawEvent);
+      }));
+      // Show/hide the standalone page on every nav path — hashchange,
+      // popstate AND pushState transitions the raw listeners missed.
+      run.keep(JE.core.navigation.onNavigate(handleNavigation));
+      handleNavigation();
+
+      // Native tab (self-contained, no external Custom Tabs plugin needed -
+      // see enhanced/native-tabs.js). The existing Custom Tabs watcher below
+      // (findActiveBookmarksContainer / renderIfSectionExists) already treats
+      // any ".sections.bookmarks" wrapped in an ".is-active" tabContent as
+      // valid, so it picks up our own panel unmodified. The loader takes the
+      // tab away again (bootstrap/loader/group-triggers.ts).
+      if (JE.pluginConfig?.BookmarksUseNativeTab) {
+        JE.nativeTabs.register('bookmarks', JE.t('bookmarks_library_title'), (panel) => {
+          const marker = document.createElement('div');
+          marker.className = 'sections bookmarks';
+          panel.appendChild(marker);
+        }, 'location_on');
+      }
+
+      // Watch for section being injected by CustomTabs. Observe document.body
+      // (not .mainAnimatedPages) because Jellyfin replaces .mainAnimatedPages
+      // when navigating to the admin dashboard — an observer bound to the old
+      // element would become orphaned after returning to home (issue 536).
+      // Routes to the shared multiplexed body observer.
+      run.keep(JE.helpers.observeTabContainers('bookmarks-library-custom-tab', '.sections.bookmarks', renderIfSectionExists, { passMatches: true }));
+
+      // Try immediate render in case tab is already visible
+      renderIfSectionExists();
+      return change => { if (change.words) redraw(); };
+    }
+  });
 
   /**
    * Initialize
@@ -44,9 +92,10 @@ function install(JE: BookmarkHost) {
     console.log(`${logPrefix} Initializing (build id: ${Date.now()})...`);
 
     let attempts = 0;
-    const checkReady = setInterval(() => {
+    let checkReady: number | undefined;
+    const check = () => {
       attempts += 1;
-      if (attempts > 300) { clearInterval(checkReady); return; }
+      if (attempts > 300) { clearInterval(checkReady); return false; }
       const je = getJE();
       const ready = !!(je && je.userConfig && je.bookmarks);
 
@@ -62,56 +111,15 @@ function install(JE: BookmarkHost) {
         }
         hookViewEvents();
 
-        // Sidebar navigation (when neither Plugin Pages, Custom Tabs, nor the
-        // native tab is handling it)
-        if (!isPluginPagesActive() && !JE.pluginConfig?.BookmarksUseCustomTabs && !JE.pluginConfig?.BookmarksUseNativeTab) {
-          injectNavigation();
-          setupNavigationWatcher();
-          
-          // The capture-phase intercepts need the raw events (they call
-          // stopImmediatePropagation before Jellyfin's router reacts), so they
-          // stay real listeners — added via the lifecycle handle so they are
-          // tracked and removable.
-          lifetime.listen(window, 'hashchange', interceptNavigation, true);
-          lifetime.listen(window, 'popstate', interceptNavigation, true);
-          lifetime.listen(document, 'click', handleNavClick);
-          // handleViewShow inspects the raw viewshow event's target; rawEvent
-          // is null for router-internal notifications, matching the old
-          // document-level listener which only fired on real events.
-          lifetime.keep(JE.core.navigation.onViewPage((view, element, hash, itemPromise, rawEvent) => {
-            if (rawEvent) handleViewShow(rawEvent);
-          }));
-          // Show/hide the standalone page on every nav path — hashchange,
-          // popstate AND pushState transitions the raw listeners missed.
-          lifetime.keep(JE.core.navigation.onNavigate(handleNavigation));
-          handleNavigation();
-        }
-
-        // Native tab (self-contained, no external Custom Tabs plugin needed -
-        // see enhanced/native-tabs.js). The existing Custom Tabs watcher below
-        // (findActiveBookmarksContainer / renderIfSectionExists) already treats
-        // any ".sections.bookmarks" wrapped in an ".is-active" tabContent as
-        // valid, so it picks up our own panel unmodified.
-        if (JE.pluginConfig?.BookmarksUseNativeTab) {
-          JE.nativeTabs.register('bookmarks', JE.t('bookmarks_library_title'), (panel) => {
-            const marker = document.createElement('div');
-            marker.className = 'sections bookmarks';
-            panel.appendChild(marker);
-          }, 'location_on');
-        }
-
-        // Watch for section being injected by CustomTabs. Observe document.body
-        // (not .mainAnimatedPages) because Jellyfin replaces .mainAnimatedPages
-        // when navigating to the admin dashboard — an observer bound to the old
-        // element would become orphaned after returning to home (issue 536).
-        // Routes to the shared multiplexed body observer.
-        lifetime.keep(JE.helpers.observeTabContainers('bookmarks-library-custom-tab', '.sections.bookmarks', renderIfSectionExists));
-
-        // Try immediate render in case tab is already visible
-        renderIfSectionExists();
+        start();
         console.log(`${logPrefix} ✓ Ready`);
+        return true;
       }
-    }, 100);
+      return false;
+    };
+    // Once the other pages' modules have run too, so that this page's tab stays the last one. Bookmarks and user data are
+    // normally there by then: only a page that loads before them asks again.
+    queueMicrotask(() => { if (!check()) checkReady = setInterval(check, 100); });
   }
 
   // Initialize

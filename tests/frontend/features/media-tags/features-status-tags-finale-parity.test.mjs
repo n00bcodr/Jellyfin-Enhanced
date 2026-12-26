@@ -48,7 +48,7 @@ async function setup(t, { cache = false, cards = [aggregate, finale], parent = a
       setTimeout: (fn, ms = 0, ...args) => { const id = ++timerId; timers.set(id, { at: clock + ms, run: () => fn(...args) }); return id; },
       clearTimeout: id => timers.delete(id),
       requestIdleCallback: fn => idle.push(fn), IntersectionObserver: class {
-      constructor(fn) { this.fn = fn; } observe(target) { queueMicrotask(() => this.fn([{ target, isIntersecting: true }])); }
+      constructor(fn) { this.fn = fn; } observe(target) { queueMicrotask(() => this.fn([{ target, isIntersecting: true, boundingClientRect: target.getBoundingClientRect() }])); }
       unobserve() {} disconnect() {}
     } },
     JE: {
@@ -107,6 +107,11 @@ for (const cache of [false, true]) {
     if (!cache) assert.ok(h.calls.some(c => c.url.includes('/tag-data/') && JSON.parse(c.data).includes(SERIES)));
   });
 }
+
+test('an episode whose file says it ends at 0 is the finale too when Jellyfin itself has to be asked', async t => {
+  const h = await setup(t, { cards: [{ ...finale, IndexNumberEnd: 0 }] });
+  assert.equal(h.key(EPISODE), 'series_finale');
+});
 
 for (const parent of [null, { ...aggregate, LatestEpisodeAired: null, LatestEpisodeIndex: null }]) {
   test(`batch finale cannot use an ${parent ? 'aggregate-stripped' : 'inaccessible'} parent`, async t => {

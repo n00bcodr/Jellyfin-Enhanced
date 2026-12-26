@@ -157,7 +157,8 @@ public class PrivacyCacheTests
         var ids = Enumerable.Range(0, TagCacheService.MaxTombstones + 2).Select(_ => Guid.NewGuid()).ToArray();
         var library = new Mock<ILibraryManager>(); library.Setup(x => x.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns(ids);
         var viewer = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
-        Seed(f, ids.ToDictionary(id => id.ToString("N"), _ => Entry(100)));
+        Directory.CreateDirectory(f.Core.ConfigRoot);
+        ManyEntries.Write(SnapshotPath(f), (id, updated) => Snapshot(new() { [id] = Entry(updated) }), ids.Select(id => (id.ToString("N"), DateTimeOffset.FromUnixTimeMilliseconds(100))));
         using var cache = Create(f, library); cache.LoadFromDisk();
         Assert.Equal(ids.Length, cache.GetCacheForUser(viewer, out var version, out var cursor, out _, out var removed, null, null).Count);
         Assert.Empty(removed);
@@ -176,9 +177,22 @@ public class PrivacyCacheTests
         Assert.Empty(removed);
         Assert.False(cache.RemoveEntry(Guid.NewGuid()));
 
-        // Past the bounded log, one version change makes clients reload instead.
-        foreach (var id in ids.Skip(2)) cache.RemoveEntry(id);
+        // The log fills up (with entries put in directly but for the last): it is still a delta, naming all of them.
+        var log = (System.Collections.Concurrent.ConcurrentDictionary<string, long>)typeof(TagCacheService)
+            .GetField("_tombstones", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(cache)!;
+        for (var i = log.Count; i < TagCacheService.MaxTombstones - 1; i++) log[$"{i:x32}"] = next;
+        Assert.True(cache.RemoveEntry(ids[2]));
+        Assert.Equal(TagCacheService.MaxTombstones, log.Count);
+        cache.GetCacheForUser(viewer, out after, out _, out _, out removed, cursor, null);
+        Assert.Equal(version, after);
+        Assert.Equal(TagCacheService.MaxTombstones, removed.Length);
+        // Past the bounded log, one version change makes clients reload instead, and the log starts again.
+        Assert.True(cache.RemoveEntry(ids[3]));
         Assert.Equal(version + 1, cache.Version);
+        Assert.True(cache.RemoveEntry(ids[4]));
+        Assert.Equal(version + 1, cache.Version);
+        cache.GetCacheForUser(viewer, out _, out _, out _, out removed, next, null);
+        Assert.Equal([ids[4].ToString("N")], removed);
     }
 
     [Fact]
@@ -229,7 +243,8 @@ public class PrivacyCacheTests
     private static void Seed(JE.Tests.ApiPluginFixture f, Dictionary<string, TagCacheEntry> items)
     {
         Directory.CreateDirectory(f.Core.ConfigRoot);
-        // Current-schema fixture exercises the persisted contract consumed across process restarts.
-        File.WriteAllText(SnapshotPath(f), JsonSerializer.Serialize(new { SchemaVersion = TagCacheService.CurrentCacheSchemaVersion, Version = 7, LastModified = 200, LastReconciledUtcTicks = new DateTime(2026, 1, 1).Ticks, Items = items }));
+        File.WriteAllText(SnapshotPath(f), JsonSerializer.Serialize(Snapshot(items)));
     }
+    // Current-schema fixture exercises the persisted contract consumed across process restarts.
+    private static object Snapshot(Dictionary<string, TagCacheEntry> items) => new { SchemaVersion = TagCacheService.CurrentCacheSchemaVersion, Version = 7, LastModified = 200, LastReconciledUtcTicks = new DateTime(2026, 1, 1).Ticks, Items = items };
 }

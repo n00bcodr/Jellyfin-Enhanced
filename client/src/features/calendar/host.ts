@@ -1,3 +1,6 @@
+import type { Live } from '../../core/live';
+import type { PageLoader } from '../shared/standalone-page';
+import type { ObserveTabContainers } from '../shared/tab-container';
 import type { CalendarLifetime } from './lifetime';
 import { featureContext, type FeatureContext } from '../../host/context';
 import type { CalendarEvent, CalendarInternal, CalendarFacade } from './types';
@@ -10,6 +13,7 @@ interface Lifecycle {
 export interface CalendarHost {
  internals: {calendarLifetime?: CalendarLifetime; calendarPage?: Partial<CalendarInternal>}; calendarPage?: CalendarFacade;
  initializeCalendarPage?: () => void;
+ live?: Live; loader?: PageLoader;
  currentSettings?: Settings; loadSettings?(): Settings;
  saveUserSettings?(file: string, settings: Settings): unknown;
  pluginConfig?: {
@@ -19,14 +23,14 @@ export interface CalendarHost {
  JellyseerrEnabled?: boolean; ShokoConfigured?: boolean; ShokoUrl?: string; ShokoUrlMappings?: string;
  };
  session?: {userScopedKey(base: string): string; getEpoch(): number; isCurrent(epoch: number): boolean; getServerId?(): string | null; getUserId?(): string | null; createLease?(): {isCurrent(): boolean}; onUserChange(name: string, callback: () => void): (() => void) | void};
- t(key: string, params?: Record<string, string | number>): string; escapeHtml(value: string | undefined): string; toast?(message: string): void;
+ t(key: string, params?: Record<string, string | number>): string; escapeHtml(value: string | undefined): string; toast?(message: string, duration?: number, options?: { failed?: boolean }): void;
  cdn: {selfhst(path: string): string}; themer?: {getThemeVariables(): {primaryAccent?: string}};
- helpers: {escHtml?(value: unknown): string; onNavigate?(callback: () => void): () => void;
+ helpers: {onNavigate?(callback: () => void): () => void;
  onSidebarRebuilt(id: string, selector: string, callback: () => void): () => void;
  isActiveTabContainer(element: HTMLElement): boolean;
- observeTabContainers(id: string, selector: string, callback: () => void): {teardown(): void};};
+ observeTabContainers: ObserveTabContainers<{teardown(): void}>;};
  nativeTabs: {register(id: string, title: string, mount: (panel: HTMLElement) => void, icon: string): void};
- core: {api: {plugin(path: string, options?: {method: string; body: unknown}): Promise<unknown>}; mediaLanguage?: {uiLocale?(): string | undefined};
+ core: {api: {plugin(path: string, options?: {method?: string; body?: unknown; priority?: 'low' | 'normal'; skipCache?: boolean}): Promise<unknown>}; mediaLanguage?: {uiLocale?(): string | undefined};
  ui: {injectCss(id: string, css: string): void; skeletonGridHtml(count: number, options: {minWidth: string; height: string; label: string}): string};
  lifecycle: {register(name: string): Lifecycle}};
 }

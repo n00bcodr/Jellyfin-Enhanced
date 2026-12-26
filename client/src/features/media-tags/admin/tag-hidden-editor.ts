@@ -90,6 +90,7 @@ export function createHiddenTags(h: HiddenEditorHost) {
         const input = el('input');
         input.type = 'text';
         input.id = 'tagStyleText';
+        input.dataset.tsKey = 'text';
         input.maxLength = 32;
         input.placeholder = picked.name;
         input.value = textOf(g, picked.key);

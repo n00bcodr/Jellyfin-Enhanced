@@ -15,7 +15,7 @@ namespace JE.Tests.Features.SpoilerGuard;
 /// <summary>
 /// Opt-in server benchmark of paged full loads (GET tag-cache?limit=2000&amp;after=): set JE_BENCH_TAG_CACHE=1 and run
 /// <c>dotnet test tests/backend -p:JellyfinTarget=jf12 --filter PrivacyCachePagingBenchmark --logger "console;verbosity=detailed"</c>.
-/// Without the variable it does nothing, so the regular suite stays fast. Reports, per library size, the time and
+/// Without the variable it is skipped. Reports, per library size, the time and
 /// bytes allocated to page through the whole cache for a user who sees everything, for one who sees a third, and
 /// for four readers at once, next to the per-page scan-and-sort the paging replaced (timed on the same keys).
 /// </summary>
@@ -26,10 +26,9 @@ public class PrivacyCachePagingBenchmark
 
     public PrivacyCachePagingBenchmark(ITestOutputHelper output) => _output = output;
 
-    [Fact]
+    [BenchmarkFact("JE_BENCH_TAG_CACHE")]
     public void Paged_full_loads_at_50k_and_200k_entries()
     {
-        if (Environment.GetEnvironmentVariable("JE_BENCH_TAG_CACHE") != "1") return;
         foreach (var size in new[] { 50_000, 200_000 }) Run(size);
     }
 

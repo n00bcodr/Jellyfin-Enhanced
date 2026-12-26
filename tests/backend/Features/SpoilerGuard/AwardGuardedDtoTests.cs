@@ -54,7 +54,7 @@ public class AwardGuardedDtoTests
         mdblist.MergeMediaBatchIntoCache(mediaType, ["42"], new Dictionary<string, MdblistCacheEntry> {
             ["42"] = new() { Found = true, Confirmed = true, FetchedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Ratings = [new() { Source = "imdb", Score = 81 }] } });
         using var wiki = new WikidataAwardsService(transport, f.Core.Paths.Object, f.Core.Logger);
-        var awards = new AwardTagsService(transport, f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
+        var awards = new AwardTagsService(f.Core.Paths.Object, mdblist, wiki, f.Core.Logger);
         await awards.RefreshAsync([(mediaType, "42")], config, null, default);
         var library = new Mock<ILibraryManager>();
         library.Setup(l => l.GetItemById<BaseItem>(item.Id, user)).Returns(item);
@@ -65,14 +65,14 @@ public class AwardGuardedDtoTests
         using var cache = new TagCacheService(library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger,
             new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger), mdblist, awards);
         var resolver = new SpoilerUserResolver(f.Core.Manager, library.Object, f.Core.Logger, null!);
-        var stripper = new SpoilerTagDataStripper(library.Object, data, resolver);
+        var stripper = SeriesProgressFake.Stripper(library.Object, data, resolver);
         var controller = ApiAssetTests.Controller(f.Core, users.Object, cache, library.Object, data, f.Core.Manager, resolver, stripper);
         controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(user.Id);
         var state = new UserSpoilerBlur();
         if (kind == "Series") state.Series[item.Id.ToString("N")] = new();
         else state.Movies[item.Id.ToString("N")] = new();
         f.Core.Manager.SaveUserConfiguration(user.Id.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName, state);
-        var result = Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagData(user.Id, [item.Id.ToString()]));
+        var result = Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagData(user.Id, [item.Id.ToString()]).GetAwaiter().GetResult());
         var dto = JsonSerializer.SerializeToElement(result.Value).GetProperty("Items")[0];
         var shared = new TagCacheEntry { Type = kind, Awards = cache.GetAwards(item), Ratings = cache.GetSourceRatings(item), CommunityRating = 8 };
         var policy = SpoilerTagDataStripper.CreatePolicy(config, state);
@@ -84,5 +84,66 @@ public class AwardGuardedDtoTests
         Assert.Equal(removed, dto.GetProperty("Ratings").ValueKind == JsonValueKind.Null);
         Assert.Equal(removed, dto.GetProperty("CommunityRating").ValueKind == JsonValueKind.Null);
         Assert.Equal(shared.Awards, cache.GetAwards(item));
+    }
+    // A guarded title whose ratings show is asked for again like any other when MDBList had no answer for it yet.
+    [Theory]
+    [InlineData("Movie", false)]
+    [InlineData("Movie", true)]
+    [InlineData("Series", false)]
+    [InlineData("Series", true)]
+    [InlineData("Season", false)]
+    [InlineData("Season", true)]
+    [InlineData("Episode", false)]
+    [InlineData("Episode", true)]
+    public async Task AGuardedTitleSaysWhenItsScoresAreStillOnTheirWay(string kind, bool stripRatings)
+    {
+        using var f = new ApiPluginFixture();
+        var config = f.Plugin.Configuration;
+        (config.SpoilerBlurEnabled, config.SpoilerStripTags, config.SpoilerStripRatings) = (true, true, stripRatings);
+        (config.MdblistApiKey, config.RatingTagsEnabled, config.RatingTagsSources) = ("fixture-only", true, ["imdb"]);
+        var user = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        var series = new Series { Id = Guid.NewGuid(), Name = "Series", ProviderIds = new() { ["Tmdb"] = "42" } };
+        BaseItem item = kind switch
+        {
+            "Series" => series,
+            "Season" => new Season { Id = Guid.NewGuid(), SeriesId = series.Id, IndexNumber = 2 },
+            "Episode" => new TagCacheSubtitleLanguagesTests.Episode { Id = Guid.NewGuid(), SeriesId = series.Id, ParentIndexNumber = 2, IndexNumber = 1 },
+            _ => new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "42" } },
+        };
+        item.Name = "Title";
+        // The batch leaves the title out, and its own lookup takes longer than the answer waits.
+        var lookup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var transport = new IntegrationTransport(async (request, token) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/user") return IntegrationTransport.Response("{\"rate_limit\":1000,\"rate_limit_remaining\":1000}");
+            if (request.Method == HttpMethod.Get) await lookup.Task.WaitAsync(token);
+            return IntegrationTransport.Response("[]");
+        });
+        using var mdblist = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemById<BaseItem>(series.Id)).Returns(series);
+        library.Setup(l => l.GetItemById<BaseItem>(item.Id, user)).Returns(item);
+        var users = new Mock<IUserManager>();
+        users.Setup(u => u.GetUserById(user.Id)).Returns(user);
+        var data = Mock.Of<IUserDataManager>();
+        using var cache = new TagCacheService(library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger,
+            new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger), mdblist) { RequestLookupWait = TimeSpan.Zero };
+        var resolver = new SpoilerUserResolver(f.Core.Manager, library.Object, f.Core.Logger, null!);
+        var controller = ApiAssetTests.Controller(f.Core, users.Object, cache, library.Object, data, f.Core.Manager, resolver, SeriesProgressFake.Stripper(library.Object, data, resolver));
+        controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(user.Id);
+        var state = new UserSpoilerBlur();
+        if (kind == "Movie") state.Movies[item.Id.ToString("N")] = new();
+        else state.Series[series.Id.ToString("N")] = new();
+        f.Core.Manager.SaveUserConfiguration(user.Id.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName, state);
+        try
+        {
+            var result = Assert.IsType<OkObjectResult>(await ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagData(user.Id, [item.Id.ToString()]).WaitAsync(Until.Hang));
+            var dto = JsonSerializer.SerializeToElement(result.Value).GetProperty("Items")[0];
+            Assert.Equal(JsonValueKind.Null, dto.GetProperty("ProviderIds").ValueKind); // the answer for a guarded title
+            var said = stripRatings ? JsonValueKind.Null : JsonValueKind.True;
+            Assert.Equal(said, dto.GetProperty("RatingsPending").ValueKind);
+            Assert.Equal(!stripRatings, dto.GetProperty("RatingsRefreshAt").ValueKind == JsonValueKind.Number);
+        }
+        finally { lookup.TrySetResult(); }
     }
 }

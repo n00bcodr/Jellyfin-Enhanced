@@ -19,43 +19,44 @@
   var shared2 = /* @__PURE__ */ sharedModule("features/downloads/runtime");
   var export02 = /* @__PURE__ */ sharedExport(shared2, "runtime");
 
+  // client/src/features/downloads/status.ts
+  var ALL_TAB = "all";
+  function statusKey(status) {
+    const key = String(status || "unknown").toLowerCase();
+    return key === ALL_TAB ? "status-all" : key;
+  }
+
   // client/src/features/downloads/actions.ts
   function install(deps) {
-    const { JE, P, host, getApi } = deps;
+    const { P } = deps;
     const life = export02(deps);
     if (life.installed.has("actions")) return;
     life.installed.add("actions");
     const state = P.state;
-    const renderPage = P.renderPage;
-    const renderSection = P.renderSection;
-    const fetchRequests = () => {
+    const read = { requests: () => P.fetchRequests(), issues: () => P.fetchIssues(), history: () => P.fetchHistory() };
+    function choose(list, newFilter = false) {
       const lease = life.capture();
-      return P.fetchRequests().then(() => lease);
-    };
-    const fetchIssues = () => {
-      const lease = life.capture();
-      return P.fetchIssues().then(() => lease);
-    };
-    const fetchHistory = () => {
-      const lease = life.capture();
-      return P.fetchHistory().then(() => lease);
-    };
+      P.showChosen(list, newFilter);
+      void read[list]().then(() => {
+        if (!lease.current()) return;
+        P.show(lease, list);
+        P.prepareNext(list);
+      });
+    }
     function filterDownloads(status) {
-      state.downloadsActiveTab = status;
+      state.downloadsActiveTab = status === ALL_TAB ? ALL_TAB : statusKey(status);
       state.downloadsSearchQuery = "";
-      renderPage();
+      P.renderSection("downloads");
     }
     function searchDownloads(query) {
       state.downloadsSearchQuery = query;
-      renderPage();
+      P.renderSection("downloads");
     }
     function filterRequests(filter) {
       state.requestsFilter = filter;
       P.saveView();
       state.requestsPage = 1;
-      fetchRequests().then((lease) => {
-        if (lease.current()) renderSection("requests");
-      });
+      choose("requests", true);
     }
     function filterIssues(filter) {
       if (!filter || filter !== "open" && filter !== "resolved") return;
@@ -63,56 +64,42 @@
       state.issuesFilter = filter;
       P.saveView();
       state.issuesPage = 1;
-      fetchIssues().then((lease) => {
-        if (lease.current()) renderSection("issues");
-      });
+      choose("issues", true);
     }
     function nextPage() {
       if (state.requestsPage < state.requestsTotalPages) {
         state.requestsPage++;
-        fetchRequests().then((lease) => {
-          if (lease.current()) renderSection("requests");
-        });
+        choose("requests");
       }
     }
     function prevPage() {
       if (state.requestsPage > 1) {
         state.requestsPage--;
-        fetchRequests().then((lease) => {
-          if (lease.current()) renderSection("requests");
-        });
+        choose("requests");
       }
     }
     function nextIssuesPage() {
       if (state.issuesPage < state.issuesTotalPages) {
         state.issuesPage++;
-        fetchIssues().then((lease) => {
-          if (lease.current()) renderSection("issues");
-        });
+        choose("issues");
       }
     }
     function prevIssuesPage() {
       if (state.issuesPage > 1) {
         state.issuesPage--;
-        fetchIssues().then((lease) => {
-          if (lease.current()) renderSection("issues");
-        });
+        choose("issues");
       }
     }
     function nextHistoryPage() {
       if (state.historyPage < state.historyTotalPages) {
         state.historyPage++;
-        fetchHistory().then((lease) => {
-          if (lease.current()) renderSection("history");
-        });
+        choose("history");
       }
     }
     function prevHistoryPage() {
       if (state.historyPage > 1) {
         state.historyPage--;
-        fetchHistory().then((lease) => {
-          if (lease.current()) renderSection("history");
-        });
+        choose("history");
       }
     }
     P.filterDownloads = filterDownloads;

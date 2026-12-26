@@ -40,8 +40,9 @@ public class CoreAwardsTests
         {
             // Hold the first request open while the other 19 callers arrive; none may start its own.
             var pending = Enumerable.Range(0, 20).Select(_ => service.GetAwardsAsync("movie", "123", default)).ToArray();
-            Assert.True(await handler.Entered.WaitAsync(TimeSpan.FromSeconds(15)));
-            Assert.False(await handler.Entered.WaitAsync(TimeSpan.FromMilliseconds(250)));
+            Assert.True(await handler.Entered.WaitAsync(Until.Hang));
+            // Each call came back when it had to wait, so a caller that did not wait for the first would have asked by now.
+            Assert.Equal(1, handler.Calls);
             handler.Release.SetResult();
             var results = await Task.WhenAll(pending);
             Assert.All(results, r => { Assert.False(r.Found); Assert.True(r.Confirmed); });

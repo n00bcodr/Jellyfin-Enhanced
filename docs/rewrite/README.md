@@ -29,12 +29,16 @@ Each feature should define narrow interfaces at its adapter boundary, not a perm
 
 ## Review and verification
 
-Use [REVIEW.md](../../REVIEW.md) for independent review of each stable feature slice. Keep findings and command output under ignored artifacts, tied to the reviewed revision. Repeated mistakes should become executable checks or simpler interfaces. The review protocol does not replace real-host validation.
+[Gates and checks in detail](gates.md) says what each check runs, what to do when one fails, and what is looked at in a real Jellyfin. Use [REVIEW.md](../../REVIEW.md) for independent review of each stable feature slice. Keep findings and command output under ignored artifacts, tied to the reviewed revision. Repeated mistakes should become executable checks or simpler interfaces. The review protocol does not replace real-host validation.
 
 ## Completion requirements
 
 All production JavaScript and embedded admin logic must be accounted for in a feature-parity inventory. The pinned baseline contains 182 ordered modules and 209 production JavaScript files (27 outside the ordered manifest), plus inline HTML runtime scripts. Run `node scripts/rewrite-inventory.mjs` to refresh [the structural inventory](migration-inventory.json), or add `--check` to detect drift. The optional `--require-complete` rejects remaining legacy/inline scripts; passing it alone is not behavioral parity. A completed rewrite requires typed replacements or a documented, intentional exclusion approved by the user; generated assets and third-party assets are not hand-written runtime modules. No claim of completion while functional modules remain unconverted. Establish the release validation set and record every unresolved gap honestly.
 
 The [bug ledger](bug-ledger.json) tracks distinct confirmed findings, fix evidence and independent verification separately. Review artifacts retain full reproductions and hashes on the development host. Counts exclude repeated reports and test failures for the same defect; the ongoing audit also reconciles implementation and integration discoveries.
+
+A press shows its result before the server has answered, and takes it back with a sentence when it did not happen. Every feature that writes does it with `client/src/core/answer-first.ts`, which keeps the order, sends only the last of several quick presses and forgets everything when another user signs in; its header shows how.
+
+An open page always is what a fresh one would be: [how a feature goes live](live.md) says how a setting's change reaches it, and a test fails for a setting that nothing accounts for.
 
 Generated standalone and dashboard pages use the [typed HTML build contract](html-build.md), including loader-safe inline scripts, source maps and freshness checks.

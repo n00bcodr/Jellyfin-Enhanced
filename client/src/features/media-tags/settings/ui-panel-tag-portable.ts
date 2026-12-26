@@ -10,20 +10,21 @@
  * (POST user-settings/{id}/media-tags/preview, the settings save path's
  * validators): the dialog shows what changes and which fields are skipped, and
  * only after a confirmation are the changed fields written into the user's
- * document and saved the usual way. The panel then opens again on the new
- * settings with Undo for a few seconds.
+ * document and saved the usual way. The open section and the cards show them
+ * with the press, with Undo for a few seconds; a save that is refused takes
+ * them back.
  */
 import type { JsonValue } from '../../../contracts/generated';
 import { apiClient, optionalApiClient, panelHost, registry, type PanelBridge, type PanelApiClient } from './host';
 import type { PanelContext } from '../../settings-panel/public-api';
 import { closestTarget, focusElement, queryButton, queryElement, queryElements, setDisabled } from '../../shared/dom';
-import { decodePresets, decodePreview, exportedParts, isPresetSource, refusal, savedPreset, statusOf, type PortableChange, type Preset, type PresetList, type PresetSource } from './portable-model';
+import { flashLabel, whileDisabled } from './button-feedback';
+import { decodePresets, decodePreview, exportedParts, isPresetSource, refusal, savedPreset, statusOf, withinLimit, type PortableChange, type Preset, type PresetList, type PresetSource } from './portable-model';
+import { copyText, download, readFile, stamp } from './portable-files';
 import { isJson } from '../../shared/settings-values';
 
 type Deps = Pick<PanelBridge, 'internals' | 'core' | 'currentSettings' | 'userConfig' | 'escapeHtml' | 't' | 'session' | 'toCamelCase'
-    | 'isSettingInherited' | 'setSettingInherited' | 'saveUserSettings' | 'reinitializeTagLayout' | 'showEnhancedPanel'
-    | 'initializeQualityTags' | 'initializeGenreTags' | 'initializeLanguageTags' | 'initializeRatingTags' | 'initializeAgeRatingTags'
-    | 'initializeStatusTags' | 'initializeAwardsTags' | 'initializeLogoTags' | 'initializeCustomTags'
+    | 'isSettingInherited' | 'setSettingInherited' | 'saveUserSettings' | 'reinitializeTagLayout' | 'initializeTagStyles' | 'toast'
     | 'reinitializeQualityTags' | 'reinitializeGenreTags' | 'reinitializeLanguageTags' | 'reinitializeRatingTags' | 'reinitializeAgeRatingTags'
     | 'reinitializeStatusTags' | 'reinitializeAwardsTags' | 'reinitializeLogoTags' | 'reinitializeCustomTags'>;
 
@@ -33,7 +34,7 @@ const MAX_NAME = 60;
 const MAX_DESCRIPTION = 240;
 /** Values longer than this are cut in the change list (the whole value is still applied). */
 const MAX_VALUE_TEXT = 80;
-const ERROR_CODES = ['not-json', 'not-object', 'kind', 'version', 'newer', 'settings', 'name', 'description', 'empty', 'full', 'save'];
+const ERROR_CODES = ['not-json', 'not-object', 'kind', 'version', 'newer', 'settings', 'name', 'description', 'empty', 'full', 'too-large', 'save'];
 const SKIP_REASONS = ['unknown', 'secret', 'signal', 'invalid'];
 
 /** Fields the settings show under their own label (the label key the control uses). */
@@ -77,39 +78,37 @@ export interface TagPortableTools {
     injectDialogCss(): void;
     stamp(): string;
 }
-/** Opened again after an import (internal.tagPortableReopen). */
-export interface TagPortableReopen { messageKey: string | null }
-export type WireTagPortable = (hub: HTMLElement, ctx: Partial<Pick<PanelContext, 'help' | 'closePanel' | 'openPane' | 'resetAutoCloseTimer'>>, hooks: { announce(message: string): void }) => () => void;
+/** An import (or an Undo) that was applied: what it changed, until when Undo is offered, whether its session lasts. */
+interface Applied { changes: PortableChange[]; until: number; isCurrent: () => boolean; undoes: Applied | null; undone: boolean; refused: boolean }
+export type WireTagPortable = (hub: HTMLElement, ctx: Partial<Pick<PanelContext, 'help' | 'resetAutoCloseTimer' | 'onShowAgain' | 'whenWanted'>>, hooks: { announce(message: string): void }) => () => void;
 
-export function installUiPanelTagPortable(JE: Deps): void {
+function installUiPanelTagPortable(JE: Deps): void {
     const internal = registry(JE);
 
-    /**
-     * The group switches an import can change, and how the page follows each
-     * one live (the same calls the group editor's switches make).
-     */
-    const GROUP_SWITCHES: ReadonlyArray<{ key: string; group: string; container: string; init(): void; reinit(): void }> = [
-        { key: 'qualityTagsEnabled', group: 'quality', container: 'quality-overlay-container', init: () => JE.initializeQualityTags?.(), reinit: () => JE.reinitializeQualityTags?.() },
-        { key: 'genreTagsEnabled', group: 'genre', container: 'genre-overlay-container', init: () => JE.initializeGenreTags?.(), reinit: () => JE.reinitializeGenreTags?.() },
-        { key: 'languageTagsEnabled', group: 'language', container: 'language-overlay-container', init: () => JE.initializeLanguageTags?.(), reinit: () => JE.reinitializeLanguageTags?.() },
-        { key: 'ratingTagsEnabled', group: 'rating', container: 'rating-overlay-container', init: () => JE.initializeRatingTags?.(), reinit: () => JE.reinitializeRatingTags?.() },
-        { key: 'ageRatingTagsEnabled', group: 'ageRating', container: 'age-rating-overlay-container', init: () => JE.initializeAgeRatingTags?.(), reinit: () => JE.reinitializeAgeRatingTags?.() },
-        { key: 'statusTagsEnabled', group: 'status', container: 'status-overlay-container', init: () => JE.initializeStatusTags?.(), reinit: () => JE.reinitializeStatusTags?.() },
-        { key: 'awardsTagsEnabled', group: 'awards', container: 'awards-overlay-container', init: () => JE.initializeAwardsTags?.(), reinit: () => JE.reinitializeAwardsTags?.() },
-        { key: 'logoTagsEnabled', group: 'logos', container: 'logo-overlay-container', init: () => JE.initializeLogoTags?.(), reinit: () => JE.reinitializeLogoTags?.() },
-        { key: 'customTagsEnabled', group: 'custom', container: 'custom-overlay-container', init: () => JE.initializeCustomTags?.(), reinit: () => JE.reinitializeCustomTags?.() },
+    /** The tag types an import can turn on or off, and how what is on is drawn again (people's ages and places are not). */
+    const TYPES: ReadonlyArray<{ key: string; redraw?(): void }> = [
+        { key: 'qualityTagsEnabled', redraw: () => JE.reinitializeQualityTags?.() },
+        { key: 'genreTagsEnabled', redraw: () => JE.reinitializeGenreTags?.() },
+        { key: 'languageTagsEnabled', redraw: () => JE.reinitializeLanguageTags?.() },
+        { key: 'ratingTagsEnabled', redraw: () => JE.reinitializeRatingTags?.() },
+        { key: 'ageRatingTagsEnabled', redraw: () => JE.reinitializeAgeRatingTags?.() },
+        { key: 'statusTagsEnabled', redraw: () => JE.reinitializeStatusTags?.() },
+        { key: 'awardsTagsEnabled', redraw: () => JE.reinitializeAwardsTags?.() },
+        { key: 'logoTagsEnabled', redraw: () => JE.reinitializeLogoTags?.() },
+        { key: 'customTagsEnabled', redraw: () => JE.reinitializeCustomTags?.() },
+        { key: 'peopleTagsEnabled' },
     ];
 
     const esc = (value: unknown) => JE.escapeHtml(String(value ?? ''));
     /** Translated and escaped. */
     const tx = (key: string, params?: Record<string, string | number>) => esc(JE.t(key, params));
 
-    /**
-     * The last import applied in this browser tab, for Undo after the panel
-     * opened again: the changes it made, until when Undo is offered and
-     * whether the session that made it is still the signed-in one.
-     */
-    let lastImport: { changes: PortableChange[]; until: number; count: number; isCurrent: () => boolean } | null = null;
+    /** The last import of this browser tab, for its Undo: also in a panel that was built meanwhile. */
+    let lastImport: Applied | null = null;
+    /** The one the server refused: the bar says so and offers it again. */
+    let refused: Applied | null = null;
+    /** Draws the bar of the section that is there now. */
+    let drawBar = () => {};
 
     // ── Shared helpers (the admin page uses them too) ───────────────────
 
@@ -172,12 +171,12 @@ export function installUiPanelTagPortable(JE: Deps): void {
 
     /** The `error` code of a refused request (a fetch Response from ApiClient.ajax), or 'save'. */
     async function errorOf(err: unknown): Promise<{ code: string; max?: unknown }> {
+        const json: unknown = err !== null && typeof err === 'object' ? Reflect.get(err, 'json') : undefined;
+        let body: unknown = err;
         try {
-            const json: unknown = err !== null && typeof err === 'object' ? Reflect.get(err, 'json') : undefined;
-            const body: unknown = typeof json === 'function' ? await Reflect.apply(json, err, []) : err;
-            return refusal(body);
+            if (typeof json === 'function') body = await Reflect.apply(json, err, []);
         } catch { /* not JSON */ }
-        return { code: 'save' };
+        return refusal(body, statusOf(err));
     }
 
     /** Parse pasted or loaded text as a JSON document. */
@@ -190,50 +189,6 @@ export function installUiPanelTagPortable(JE: Deps): void {
             return { error: 'not-json' };
         }
     }
-
-    /** Offer a document as a file download (`name` without extension). */
-    function download(document: unknown, name: string): void {
-        const blob = new Blob([`${JSON.stringify(document, null, 2)}\n`], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = window.document.createElement('a');
-        a.href = url;
-        a.download = `${name}.json`;
-        a.style.display = 'none';
-        window.document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
-
-    /** Copy text to the clipboard (the textarea fallback where the async API is missing or refused). */
-    async function copyText(text: string, fallback?: HTMLTextAreaElement): Promise<boolean> {
-        try {
-            if (navigator.clipboard?.writeText) {
-                await navigator.clipboard.writeText(text);
-                return true;
-            }
-        } catch { /* fall back */ }
-        if (!fallback) return false;
-        // The document may sit in a closed disclosure: show it to select it.
-        fallback.closest('details')?.setAttribute('open', '');
-        fallback.focus();
-        fallback.select();
-        try { return window.document.execCommand('copy'); } catch { return false; }
-    }
-
-    /** Read a chosen file as text. */
-    function readFile(file: File): Promise<string> {
-        if (typeof file.text === 'function') return file.text();
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ''));
-            reader.onerror = () => reject(reader.error);
-            reader.readAsText(file);
-        });
-    }
-
-    /** A date stamp for file names (2026-10-31). */
-    const stamp = () => new Date().toISOString().slice(0, 10);
 
     /**
      * A modal dialog drawn inside `host` (the settings panel or the admin
@@ -488,20 +443,19 @@ export function installUiPanelTagPortable(JE: Deps): void {
     const clientKey = (field: unknown) => { const name = String(field); return name.charAt(0).toLowerCase() + name.slice(1); };
 
     /**
-     * Write changed fields into the user's document and save it through the
-     * normal settings save (which normalises them once more), then follow the
-     * new group switches on the page. A null value keeps (or makes) the field
-     * follow the administrator: it is saved as null, never as today's default.
-     * A failed save rolls back only what the import still owns: a field the
-     * panel changed while the save was on its way keeps that newer edit.
-     * Resolves false when the import's session ended first (nothing more is
-     * done for it); rejects when the save failed (nothing is kept then).
+     * Write changed fields into the user's document, show them, and save it
+     * through the normal settings save (which normalises them once more). A
+     * null value keeps (or makes) the field follow the administrator: it is
+     * saved as null, never as today's default. A refused save rolls back only
+     * what the import still owns (a field the panel changed while the save was
+     * on its way keeps that newer edit), and nothing when `stays` says that
+     * what is shown is what the server has. Rejects when the save was refused.
      */
-    async function writeChanges(changes: readonly PortableChange[], isCurrent: () => boolean): Promise<boolean> {
+    async function writeChanges(changes: readonly PortableChange[], isCurrent: () => boolean, stays: () => boolean): Promise<void> {
         const settings = JE.currentSettings;
         const before: Record<string, JsonValue | undefined> = {};
         const inheritedBefore: Record<string, boolean> = {};
-        const wasOn = Object.fromEntries(GROUP_SWITCHES.map((g) => [g.key, !!settings[g.key]]));
+        let on = new Set(TYPES.filter((type) => settings[type.key]));
         const nativeBefore = JE.userConfig?.settings?.useNativePosterTags;
         let nativeWritten: JsonValue | undefined;
         for (const change of changes) {
@@ -530,6 +484,7 @@ export function installUiPanelTagPortable(JE: Deps): void {
          * document, and only while the import's session lasts (config.js).
          */
         const rollback = () => {
+            if (stays()) return;
             rolledBack = true;
             for (const key of Object.keys(before)) {
                 if (owned(key) !== written[key]) continue;
@@ -542,32 +497,36 @@ export function installUiPanelTagPortable(JE: Deps): void {
                 if (JE.setSettingInherited?.(settings, key, inheritedBefore[key] === true)) settings[key] = before[key];
             }
         };
+        /** The cards and the open section as the settings are now. */
+        const show = () => {
+            if (!isCurrent()) return;
+            JE.core?.tagLayout?.invalidateSettings?.();
+            const was = on;
+            on = new Set(TYPES.filter((type) => settings[type.key]));
+            for (const type of TYPES) {
+                try {
+                    if (on.has(type) !== was.has(type)) internal.switchTagType?.(type.key, on.has(type));
+                    else if (on.has(type)) type.redraw?.();
+                } catch (err) {
+                    console.warn(`🪼 Jellyfin Enhanced: could not redraw the tags of ${type.key} after an import`, err);
+                }
+            }
+            if ('tagStylePreset' in before) void JE.initializeTagStyles?.();
+            document.body.classList.toggle('je-tags-hide-on-hover', !!settings.tagsHideOnHover);
+            JE.reinitializeTagLayout?.();
+            internal.mediaTagsHub?.follow();
+        };
+        // The dialog goes and the Undo comes first.
+        const { dom } = JE.core;
+        if (dom) dom.afterNextPaint(show); else show();
         try {
             // Queued saves read the document at their turn: one for a session that
             // ended by then is dropped, never sent for the next account.
-            await JE.saveUserSettings('settings.json', settings, { throwOnError: true, isCurrent, onError: rollback });
+            await JE.saveUserSettings('settings.json', settings, { throwOnError: true, isCurrent, onError: rollback, notifyOnError: () => false });
         } catch (err) {
-            // The tags drawn meanwhile may show the import's values: draw them again.
-            if (rolledBack && isCurrent()) {
-                JE.core?.tagLayout?.invalidateSettings?.();
-                JE.reinitializeTagLayout?.();
-            }
+            if (rolledBack) show();
             throw err;
         }
-        if (!isCurrent()) return false;
-        JE.core?.tagLayout?.invalidateSettings?.();
-        for (const g of GROUP_SWITCHES) {
-            const on = !!settings[g.key];
-            try {
-                if (on && !wasOn[g.key]) g.init();
-                else if (on) g.reinit();
-                else if (wasOn[g.key]) internal.removeTagGroup?.(g.group, g.container);
-            } catch (err) {
-                console.warn(`🪼 Jellyfin Enhanced: could not redraw the ${g.group} tags after an import`, err);
-            }
-        }
-        JE.reinitializeTagLayout?.();
-        return true;
     }
 
     /**
@@ -592,6 +551,8 @@ export function installUiPanelTagPortable(JE: Deps): void {
         let dialog: PortableDialog | null = null;
         let undoTimer: ReturnType<typeof setTimeout> | undefined;
         let presets: PresetList | null = null;
+        /** The answer the list was drawn from: the same one again leaves it alone. */
+        let drawnFrom = '';
         /** The preset whose deletion failed (Retry deletes it). */
         let failedDelete: { id: unknown; name: string } | null = null;
         const ajax = (request: Parameters<PanelApiClient['ajax']>[0]) => apiClient().ajax(request);
@@ -653,11 +614,15 @@ export function installUiPanelTagPortable(JE: Deps): void {
             try {
                 const answer = await ajax({ type: 'GET', url: userUrl('presets'), dataType: 'json' });
                 if (!live()) return;
+                const said = JSON.stringify(answer);
+                if (said === drawnFrom) return;
+                drawnFrom = said;
                 presets = decodePresets(answer);
                 drawPresets();
             } catch (err) {
                 if (!live()) return;
                 console.warn('🪼 Jellyfin Enhanced: could not load the Media Tags presets', err);
+                drawnFrom = '';
                 const hadFocus = list.contains(window.document.activeElement);
                 list.innerHTML = `<p class="je-mth-off">${tx('tag_presets_load_failed')}</p>`;
                 if (hadFocus) focusElement(presetsCard.querySelector('[data-tp="save-preset"]'), { preventScroll: true });
@@ -840,7 +805,7 @@ export function installUiPanelTagPortable(JE: Deps): void {
             }
             let answer: unknown;
             try {
-                answer = await ajax({ type: 'POST', url: userUrl('preview'), data: JSON.stringify(document), contentType: 'application/json', dataType: 'json' });
+                answer = await ajax({ type: 'POST', url: userUrl('preview'), data: withinLimit(document), contentType: 'application/json', dataType: 'json' });
             } catch (err) {
                 if (!live() || d.closed()) return;
                 const { code } = await errorOf(err);
@@ -858,29 +823,17 @@ export function installUiPanelTagPortable(JE: Deps): void {
             d.body.innerHTML = (preview.name ? `<p class="je-pt-hint">${tx('tag_portable_preset_named', { name: String(preview.name) })}</p>` : '') + previewHtml(answer || {});
             d.foot.innerHTML = (back ? buttonHtml('back', 'tag_portable_back') : '') + buttonHtml('cancel', 'jellyseerr_modal_cancel')
                 + (changes.length ? buttonHtml('apply', 'tag_portable_apply_count', { primary: true, params: { count: changes.length } }) : '');
-            d.foot.onclick = async (e) => {
-                const button = actionOf(e);
-                const action = button?.dataset.ptAction;
+            d.foot.onclick = (e) => {
+                const action = actionOf(e)?.dataset.ptAction;
                 if (action === 'back') back?.();
                 else if (action === 'cancel') d.close();
-                else if (action === 'apply' && button) {
+                else if (action === 'apply') {
                     // Changed in the panel since the preview: it no longer says what Apply changes.
                     if (clientSnapshot(fields) !== compared) {
                         showPreview(d, document, back, JE.t('tag_portable_import_changed'));
                         return;
                     }
-                    setDisabled(button, true);
-                    d.status(JE.t('tag_portable_applying'));
-                    try {
-                        await apply(changes);
-                    } catch (err) {
-                        if (!live()) return;
-                        console.warn('🪼 Jellyfin Enhanced: could not apply the imported Media Tags settings', err);
-                        // Closed while the save was on its way: say it on the panel instead.
-                        if (d.closed()) { hooks.announce(JE.t('tag_portable_apply_failed')); return; }
-                        setDisabled(button, false);
-                        d.status(JE.t('tag_portable_apply_failed'), 'error');
-                    }
+                    apply(changes);
                 }
             };
             focusElement(d.foot.querySelector('[data-pt-action="apply"]') || d.foot.querySelector('[data-pt-action="cancel"]'));
@@ -888,7 +841,7 @@ export function installUiPanelTagPortable(JE: Deps): void {
 
         /** The import dialog: a file or pasted text, then the preview. */
         const openSource = ({ titleKey, hintKey, onDocument, nextKey = 'tag_portable_preview' }: {
-            titleKey: string; hintKey: string; nextKey?: string; onDocument: (d: PortableDialog, doc: object, back: () => void) => void;
+            titleKey: string; hintKey: string; nextKey?: string; onDocument: (d: PortableDialog, doc: object, back: () => void) => Promise<void>;
         }) => {
             const d = show(JE.t(titleKey));
             const step = () => {
@@ -896,70 +849,90 @@ export function installUiPanelTagPortable(JE: Deps): void {
                 d.foot.innerHTML = buttonHtml('cancel', 'jellyseerr_modal_cancel') + buttonHtml('next', nextKey, { primary: true });
                 wireSource(d);
                 d.foot.onclick = (e) => {
-                    const action = actionOf(e)?.getAttribute('data-pt-action');
+                    const next = actionOf(e), action = next?.getAttribute('data-pt-action');
                     if (action === 'cancel') { d.close(); return; }
-                    if (action !== 'next') return;
+                    if (!next || action !== 'next') return;
                     const paste = d.body.querySelector('[data-pt-paste]');
                     if (!(paste instanceof HTMLTextAreaElement)) throw new TypeError('The paste box is missing');
-                    const parsed = parseDocument(paste.value);
-                    if (parsed.error || !parsed.document) { d.status(errorText(parsed.error ?? 'not-object'), 'error'); return; }
-                    onDocument(d, parsed.document, () => { d.status(''); step(); d.focusFirst(); });
+                    const { document: chosen, error } = parseDocument(paste.value);
+                    if (error || !chosen) { d.status(errorText(error ?? 'not-object'), 'error'); return; }
+                    // One at a time: a second click while a preset is saved would store it twice.
+                    void whileDisabled(next, () => onDocument(d, chosen, () => { d.status(''); step(); d.focusFirst(); }));
                 };
                 d.focusFirst();
             };
             step();
         };
 
+        /** Bring the bar into view, with the focus on what it offers. */
+        const goToBar = () => {
+            const button = queryButton(undoBar, 'button');
+            // Scroll the pane only: scrollIntoView would also move the panel's own (clipped) box.
+            const main = portableCard.closest('.je-panel-main');
+            if (main && button) {
+                const box = main.getBoundingClientRect();
+                main.scrollTop += button.getBoundingClientRect().top - box.top - box.height / 2;
+            }
+            button?.focus({ preventScroll: true });
+        };
+
         /**
-         * Apply a preview's changes, then open the panel again on the new
-         * settings with Undo (`undo`: this is the Undo itself, no new Undo).
+         * Apply a preview's changes. What they change is shown with the press, and saved behind it.
+         * @param undoes - The import whose Undo this is; an Undo offers no other.
          */
-        const apply = async (changes: readonly PortableChange[], opts: { undo?: boolean } = {}) => {
-            const current = sessionCheck();
-            if (!live() || !await writeChanges(changes, current)) return;
-            // Published only while the import's session lasts; a closed panel
-            // of that session still offers it when opened again.
-            if (!opts.undo) lastImport = { changes: changes.slice(), until: Date.now() + UNDO_MS, count: changes.length, isCurrent: current };
+        const apply = (changes: readonly PortableChange[], undoes: Applied | null = null) => {
             if (!live()) return;
+            const made: Applied = { changes: changes.slice(), until: Date.now() + UNDO_MS, isCurrent: sessionCheck(), undoes, undone: false, refused: false };
+            refused = null;
+            lastImport = undoes ? null : made;
+            const saved = writeChanges(changes, made.isCurrent, () => !!undoes?.refused);
             dialog?.close();
-            reopen(opts.undo ? 'tag_portable_undone' : null);
+            drawUndo();
+            if (!undoes) goToBar();
+            hooks.announce(undoes ? JE.t('tag_portable_undone') : JE.t('tag_portable_applied', { count: changes.length }));
+            saved.catch((err) => {
+                console.warn('🪼 Jellyfin Enhanced: could not save the imported Media Tags settings', err);
+                made.refused = true;
+                if (lastImport === made) lastImport = null;
+                // An import that was undone meanwhile is what is shown: nothing was changed.
+                if (!made.isCurrent() || made.undone || undoes?.refused) return;
+                refused = made;
+                drawBar();
+                hooks.announce(JE.t('tag_portable_apply_failed'));
+                if (!undoBar.isConnected || !undoBar.getClientRects().length) JE.toast?.(JE.t('tag_portable_apply_failed'), undefined, { failed: true });
+            });
         };
 
-        /** Open the panel again (every control reads the new settings) on the Media Tags Layout tab; `messageKey` is announced after it opened. */
-        const reopen = (messageKey: string | null) => {
-            internal.tagPortableReopen = { messageKey };
-            ctx.closePanel?.();
-            Promise.resolve(JE.showEnhancedPanel?.()).catch((err) => console.warn('🪼 Jellyfin Enhanced: could not open the settings again', err));
-        };
-
-        /** Show Undo for what is left of the last import's window. */
+        /** Show Undo for what is left of the last import's window, or that the last one was refused. */
         const drawUndo = () => {
             clearTimeout(undoTimer);
             const left = lastImport ? lastImport.until - Date.now() : 0;
-            if (!lastImport || left <= 0 || !lastImport.isCurrent() || !live()) {
-                // Undo used or expired while it had focus: hand focus to Import beside it.
-                const hadFocus = undoBar.contains(window.document.activeElement);
+            const offer = lastImport && left > 0 ? lastImport : refused;
+            const hadFocus = undoBar.contains(window.document.activeElement);
+            if (!offer || !offer.isCurrent() || !live()) {
                 undoBar.hidden = true;
                 undoBar.innerHTML = '';
+                // Undo used or expired while it had focus: hand focus to Import beside it.
                 if (hadFocus) focusElement(portableCard.querySelector('[data-tp="import"]'), { preventScroll: true });
                 return;
             }
             undoBar.hidden = false;
-            undoBar.innerHTML = `<span>${tx('tag_portable_applied', { count: lastImport.count })}</span><button type="button" class="je-mth-button" data-tp="undo">${tx('hidden_content_undo')}</button>`;
-            undoTimer = setTimeout(() => { if (!disposed) drawUndo(); }, left);
+            undoBar.innerHTML = offer.refused
+                ? `<span>${tx('tag_portable_apply_failed')}</span><button type="button" class="je-mth-button" data-tp="again">${tx('panel_media_tags_retry')}</button>`
+                : `<span>${tx('tag_portable_applied', { count: offer.changes.length })}</span><button type="button" class="je-mth-button" data-tp="undo">${tx('hidden_content_undo')}</button>`;
+            if (hadFocus) focusElement(undoBar.querySelector('button'), { preventScroll: true });
+            if (!offer.refused) undoTimer = setTimeout(() => { if (!disposed) drawUndo(); }, left);
         };
 
-        const undo = async () => {
+        const undo = () => {
             const last = lastImport;
             if (!last || !last.isCurrent() || !live()) return;
-            lastImport = null;
-            drawUndo();
-            try {
-                await apply(last.changes.map((c) => ({ field: c.field, from: c.to, to: c.from })), { undo: true });
-            } catch (err) {
-                console.warn('🪼 Jellyfin Enhanced: could not undo the Media Tags import', err);
-                if (live()) hooks.announce(JE.t('tag_portable_apply_failed'));
-            }
+            last.undone = true;
+            apply(last.changes.map((c) => ({ field: c.field, from: c.to, to: c.from })), last);
+        };
+        /** The refused one once more: an Undo as an Undo. */
+        const again = () => {
+            if (refused?.isCurrent()) apply(refused.changes, refused.undoes);
         };
 
         // ── Presets ──
@@ -1024,7 +997,7 @@ export function installUiPanelTagPortable(JE: Deps): void {
          */
         const savePreset = async (d: PortableDialog, document: object, isCurrent: () => boolean = sessionCheck()) => {
             if (!live() || !isCurrent()) return;
-            const answer = await ajax({ type: 'POST', url: userUrl('presets'), data: JSON.stringify(document), contentType: 'application/json', dataType: 'json' });
+            const answer = await ajax({ type: 'POST', url: userUrl('presets'), data: withinLimit(document), contentType: 'application/json', dataType: 'json' });
             if (!live() || !isCurrent()) return;
             await loadPresets();
             const saved = savedPreset(answer);
@@ -1059,9 +1032,7 @@ export function installUiPanelTagPortable(JE: Deps): void {
             const text = JSON.stringify(shareable(preset, source), null, 2);
             if (await copyText(text)) {
                 hooks.announce(JE.t('tag_presets_shared', { name: presetText(preset, source).name }));
-                const old = button.textContent;
-                button.textContent = JE.t('tag_portable_copied');
-                setTimeout(() => { if (button.isConnected) button.textContent = old; }, 1500);
+                flashLabel(button, JE.t('tag_portable_copied'), JE.t('tag_presets_share'));
                 return;
             }
             // No clipboard here: show the text to copy by hand.
@@ -1119,6 +1090,7 @@ export function installUiPanelTagPortable(JE: Deps): void {
             if (action === 'export') openExport();
             else if (action === 'import') openSource({ titleKey: 'tag_portable_import_title', hintKey: 'tag_portable_import_desc', onDocument: (d, doc, back) => showPreview(d, doc, back) });
             else if (action === 'undo') undo();
+            else if (action === 'again') again();
             else if (action === 'save-preset') openSavePreset();
             else if (action === 'import-preset') openImportPreset();
             else if (action === 'delete-retry') { if (failedDelete) deletePreset(failedDelete); }
@@ -1139,29 +1111,13 @@ export function installUiPanelTagPortable(JE: Deps): void {
         presetsCard.addEventListener('click', onClick);
         portableCard.addEventListener('click', onClick);
 
-        const presetsLoaded = loadPresets();
+        void loadPresets();
+        // A preset may come from another device: the list is read once in each opening, when somebody goes for the section.
+        let openedAgain = false;
+        ctx.onShowAgain?.(() => { openedAgain = true; });
+        ctx.whenWanted?.('media-tags', () => { if (openedAgain) void loadPresets(); });
+        drawBar = drawUndo;
         drawUndo();
-        // Opened again after an import: back on the Layout tab, at the Undo
-        // (once the presets list above it has its height).
-        const reopened = internal.tagPortableReopen;
-        if (reopened) {
-            internal.tagPortableReopen = null;
-            presetsLoaded.then(() => setTimeout(() => {
-                if (disposed) return;
-                ctx.openPane?.('media-tags');
-                internal.mediaTagsHub?.openTab?.('layout');
-                const target = queryButton(undoBar, 'button') || queryElement(portableCard, '[data-tp="import"]');
-                // Scroll the pane only: scrollIntoView would also move the panel's own (clipped) box.
-                const main = portableCard.closest('.je-panel-main');
-                if (main && target) {
-                    const box = main.getBoundingClientRect();
-                    main.scrollTop += target.getBoundingClientRect().top - box.top - box.height / 2;
-                }
-                target?.focus({ preventScroll: true });
-                if (reopened.messageKey) hooks.announce(JE.t(reopened.messageKey));
-                else if (lastImport?.isCurrent()) hooks.announce(JE.t('tag_portable_applied', { count: lastImport.count }));
-            }, 0));
-        }
 
         return () => {
             disposed = true;
@@ -1175,8 +1131,7 @@ export function installUiPanelTagPortable(JE: Deps): void {
 
     /** Forget the last import's Undo (a user switch). */
     JE.session?.onUserChange?.('tag-portable', () => {
-        lastImport = null;
-        internal.tagPortableReopen = null;
+        lastImport = refused = null;
     });
 }
 

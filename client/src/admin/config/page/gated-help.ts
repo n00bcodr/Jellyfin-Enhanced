@@ -1,8 +1,9 @@
 import type { PageModules } from './modules';
 import { asHtml, asInput } from './dom';
+import { settingDescriptions } from '../setting-descriptions';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type GatedHelpDeps = Pick<PageModules, 'context' | 'actions' | 'banners' | 'branding' | 'dependencies' | 'overviewCards' | 'serviceStatus'>;
+export type GatedHelpDeps = Pick<PageModules, 'context' | 'actions' | 'branding' | 'dependencies' | 'overviewCards' | 'serviceStatus'>;
 
 export function createGatedHelp(m: GatedHelpDeps) {
         // ==============================================================
@@ -50,7 +51,7 @@ export function createGatedHelp(m: GatedHelpDeps) {
                     if (thisOn && !wasOn) anyRise = true;
                     _jeGatedHelpState[parentId] = thisOn;
                 });
-                el.hidden = !allOn;
+                if (el.hidden === allOn) el.hidden = !allOn;
                 if (autoExpandOnRise && allOn && anyRise && el instanceof HTMLDetailsElement) {
                     el.open = true;
                 }
@@ -75,10 +76,11 @@ export function createGatedHelp(m: GatedHelpDeps) {
             });
         }
 
+        /** Whether every rule was evaluated once, so that later only those need it whose reasons changed. */
+        var allEvaluated = false;
+
         /**
          * Orchestrator: evaluates all section, individual, and parent dependency rules.
-         * Each step is isolated so a throw in the status dashboard (which reads a lot
-         * of field values) can't cascade and break dependency updates.
          */
         function updateAllDependencies() : void {
             enforceTabExclusivity();
@@ -87,10 +89,30 @@ export function createGatedHelp(m: GatedHelpDeps) {
             m.dependencies.CUSTOM_TABS_V12_HINTS.forEach(m.dependencies.updateCustomTabsV12Hint);
             m.dependencies.updateSearchExcludeLibraryWarning();
             m.branding.scheduleElsewhereIconWarning();
-            m.dependencies.PARENT_DEPS.forEach(m.dependencies.updateParentDep);
+            const descriptions = settingDescriptions();
+            m.dependencies.PARENT_DEPS.forEach(dep => m.dependencies.updateParentDep(dep, descriptions));
             m.dependencies.updateRegionSourceNote();
-            m.dependencies.updateWatchlistMemoryVisibility();
+            m.dependencies.updateWatchlistMemoryVisibility(descriptions);
             m.actions.updateClearTagCachesQuickBtnVisibility();
+            renderDashboards();
+            allEvaluated = true;
+        }
+
+        /**
+         * What the list of installed plugins decides: the settings that need one, and the cards of the Overview. The
+         * rules of the tabs and of parent settings know nothing of plugins and stay as they are.
+         */
+        function updatePluginDependencies() : void {
+            if (!allEvaluated) { updateAllDependencies(); return; }
+            m.dependencies.INDIVIDUAL_DEPS.forEach(m.dependencies.updateIndividualDep);
+            renderDashboards();
+        }
+
+        /**
+         * Each step is isolated so a throw in the status dashboard (which reads a lot
+         * of field values) can't cascade and break dependency updates.
+         */
+        function renderDashboards() : void {
             // `updateStatusDashboard` and the legacy `renderChecklist` both
             // now delegate to `renderServiceStatusDashboard`. Calling both
             // here would rebuild the service grid TWICE per dependency tick
@@ -109,14 +131,6 @@ export function createGatedHelp(m: GatedHelpDeps) {
                 m.overviewCards.renderFeaturesDashboard();
             } catch (e) {
                 console.warn('[JE] renderFeaturesDashboard threw:', e);
-            }
-            try {
-                // Re-sync banner parent gating. loadConfig sets .checked
-                // programmatically, which DOESN'T fire the change event our
-                // banner listener uses — so we need an explicit refresh here.
-                m.banners.syncAllBannerParents();
-            } catch (e) {
-                console.warn('[JE] syncAllBannerParents threw:', e);
             }
             try {
                 // Don't auto-expand when triggered by a bulk dep sync —
@@ -187,5 +201,6 @@ export function createGatedHelp(m: GatedHelpDeps) {
         wire,
         enforceTabExclusivity,
         updateAllDependencies,
+        updatePluginDependencies,
     };
 }

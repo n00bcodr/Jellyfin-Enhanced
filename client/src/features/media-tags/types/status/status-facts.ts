@@ -1,5 +1,6 @@
 // What the badge rules read about an item, from a server tag-cache entry or a /tag-data item. No browser state.
 import { isRecord, record, records, text, type JsonRecord } from '../../pipeline/dto';
+import type { EpisodeRef, SeriesFacts } from './status-badge';
 
 /** The stream and version fields a direct-play answer depends on (tag-direct-play INPUTS). */
 export interface MediaInputs { source: readonly string[]; stream: readonly string[] }
@@ -131,7 +132,7 @@ export function watchedAll(el: Element | null | undefined): boolean {
     return !!(el?.closest('.card') || el)?.querySelector('.playedIndicator');
 }
 /** A show released in one drop: its premiere and its final episode aired at most this many days apart. */
-export const BINGE_DROP_DAYS = 3;
+const BINGE_DROP_DAYS = 3;
 /**
  * Whether an ended show was released in one drop (day numbers of its premiere and of its final regular episode):
  * such a show is "Binge Ready" where a weekly one has a "Series Finale".
@@ -181,6 +182,13 @@ export function fromServerEntry(entry: JsonRecord, itemId: string | null | undef
     };
 }
 
+/** The last episode of a file that holds several; a file can name an end of 0, which is none. */
+function endOf(item: JsonRecord): number | null {
+    const first = toInt(item.IndexNumber);
+    const last = toInt(item.IndexNumberEnd);
+    return first !== null && last !== null && last > first ? last : null;
+}
+
 /**
  * The fields the badge rules read, from a /tag-data item (or a raw
  * BaseItemDto on the per-item fallback).
@@ -200,7 +208,7 @@ export function fromItem(item: JsonRecord, inputs: MediaInputs): StatusData {
         ...readFacts(item),
         season: type === 'Episode' ? toInt(index.Season ?? item.ParentIndexNumber) : type === 'Season' ? toInt(item.IndexNumber) : null,
         episode: type === 'Episode' ? toInt(index.Episode ?? item.IndexNumber) : null,
-        episodeEnd: type === 'Episode' ? toInt(index.EpisodeEnd ?? item.IndexNumberEnd) : null,
+        episodeEnd: type === 'Episode' ? toInt(index.EpisodeEnd) ?? endOf(item) : null,
         seriesId: type === 'Series' ? normId(item.Id) : normId(item.SeriesId),
         // A season/episode item does not say whether its series has a TMDB
         // id; the server answers only for those that do.
@@ -222,7 +230,7 @@ export function fromItem(item: JsonRecord, inputs: MediaInputs): StatusData {
  * @param [sources] - Its media sources, first one first (StreamData.Sources or /tag-data MediaSources).
  * @returns null when the data has no stream list (stripped or not sent).
  */
-export function probedOf(streams: unknown, sources?: unknown): boolean|null {
+function probedOf(streams: unknown, sources?: unknown): boolean|null {
     if (!Array.isArray(streams)) return null;
     const first = Array.isArray(sources) ? record(sources[0]).Id : null;
     const all = records(streams);
@@ -238,7 +246,7 @@ export function probedOf(streams: unknown, sources?: unknown): boolean|null {
  * A replaced or re-encoded file changes it, so an old verdict is never shown for new media; score
  * or review changes do not.
  * */
-export function mediaKeyOf(streams: unknown, sources: unknown, inputs: MediaInputs): string {
+function mediaKeyOf(streams: unknown, sources: unknown, inputs: MediaInputs): string {
     const parts: string[] = [];
     // Null members stay in: this hash keys stored verdicts, and each one is a part of it.
     const list: JsonRecord[] = (Array.isArray(sources) ? sources : []).map(record);
@@ -257,14 +265,14 @@ export function mediaKeyOf(streams: unknown, sources: unknown, inputs: MediaInpu
 /**
  * @returns The item's version ids, first one first.
  */
-export function versionIds(sources: unknown): string[] {
+function versionIds(sources: unknown): string[] {
     return records(sources).map((source) => source.Id).filter((id): id is string => typeof id === 'string' && !!id);
 }
 
 /**
  * @returns The sources' file names (unknown entries included as undefined).
  */
-export function sourcePaths(sources: unknown): Array<unknown> {
+function sourcePaths(sources: unknown): Array<unknown> {
     return Array.isArray(sources) ? sources.map((source: unknown) => record(source).Path) : [];
 }
 
@@ -272,7 +280,25 @@ export function sourcePaths(sources: unknown): Array<unknown> {
  * Whether any of the given file names is a .strm (Jellyfin compares
  * without case).
  * */
-export function isStrm(paths: Array<unknown>): boolean {
+function isStrm(paths: Array<unknown>): boolean {
     return paths.some((path) => typeof path === 'string' && path.toLowerCase().endsWith('.strm'));
 }
 
+/**
+ * The facts of one series in a /status-tags/series answer, or null.
+ * @param raw - The answer's value for the series.
+ * @param airDay - The day a date names, or null when it names none (status-badge.ts).
+ */
+export function readSeriesFacts(raw: unknown, airDay: (value: unknown) => unknown): SeriesFacts | null {
+    if (!isRecord(raw)) return null;
+    const episode = (ep: unknown, withType: boolean): EpisodeRef | null => (isRecord(ep) && airDay(ep.date) !== null
+        ? { date: String(ep.date), season: toInt(ep.season), episode: toInt(ep.episode), ...(withType ? { type: typeof ep.type === 'string' ? ep.type : null } : {}) }
+        : null);
+    return {
+        status: typeof raw.status === 'string' ? raw.status : null,
+        last: episode(raw.lastAired, true),
+        regular: episode(raw.lastRegularAired, true),
+        next: episode(raw.nextAired, false),
+        seasonEpisodes: isRecord(raw.seasonEpisodes) ? raw.seasonEpisodes : null,
+    };
+}

@@ -1,8 +1,8 @@
 [
   {
     "name": "history551-avatar-basepath",
-    "file": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/helpers.js",
-    "before": "fetch(ApiClient.getUrl(avatarUrl), { headers: getAvatarAuthHeaders() })",
+    "file": "client/src/features/shared/helpers.ts",
+    "before": "fetch(api().getUrl(avatarUrl), { headers: getAvatarAuthHeaders() })",
     "after": "fetch(avatarUrl, { headers: getAvatarAuthHeaders() })",
     "test": "history551 protected avatars preserve the configured Jellyfin base path and authorization",
     "sources": [
@@ -16,8 +16,8 @@
   },
   {
     "name": "history504-avatar-dedup",
-    "file": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/helpers.js",
-    "before": "if (avatarFetchPromises.has(avatarUrl)) return avatarFetchPromises.get(avatarUrl);",
+    "file": "client/src/features/shared/helpers.ts",
+    "before": "if (avatarFetchPromises.has(avatarUrl)) return avatarFetchPromises.get(avatarUrl) || '';",
     "after": "/* historical defect: duplicate simultaneous avatar downloads */",
     "test": "history504 repeated and concurrent avatar rendering downloads one blob and releases it",
     "sources": [
@@ -30,9 +30,9 @@
   },
   {
     "name": "history414-native-cue",
-    "file": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/subtitles.js",
-    "before": "let styleElement = document.getElementById('je-html-videoplayer-cuestyle');",
-    "after": "let styleElement = document.getElementById('htmlvideoplayer-cuestyle');",
+    "file": "client/src/features/player/subtitles.ts",
+    "before": "let styleElement = document.querySelector<HTMLStyleElement>('#je-html-videoplayer-cuestyle');",
+    "after": "let styleElement = document.querySelector<HTMLStyleElement>('#htmlvideoplayer-cuestyle');",
     "test": "history414 legacy cue stylesheet survives custom subtitle enable and disable",
     "sources": [
       "https://github.com/n00bcodr/Jellyfin-Enhanced/pull/414",
@@ -46,7 +46,7 @@
   {
     "name": "history519-primary-locale",
     "layer": "frontend",
-    "file": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/translations.js",
+    "file": "client/src/features/shared/translations.ts",
     "before": "        if (normalizedLang) {\n            langCodes.push(normalizedLang);\n        }\n",
     "after": "",
     "test": "translations normalize per-user language and cache the bundled Unicode response",

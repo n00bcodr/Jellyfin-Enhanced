@@ -179,6 +179,7 @@
     "jellyseerr_modal_requesting": "അഭ്യർത്ഥിക്കുന്നു…",
     "jellyseerr_modal_toast_request_success": "{{icon:tv}} \"{title}\"-ന്റെ {count} സീസൺ(കൾ) അഭ്യർത്ഥിച്ചു",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} സീസണുകൾ അഭ്യർത്ഥിക്കുന്നതിൽ പരാജയപ്പെട്ടു",
+    "jellyseerr_not_requested": "\"{title}\" അഭ്യർത്ഥിച്ചില്ല.",
     "jellyseerr_modal_title_movie": "സിനിമ അഭ്യർത്ഥിക്കുക",
     "jellyseerr_modal_requested_by": "അഭ്യർത്ഥിച്ചത്",
     "jellyseerr_modal_overview": "അവലോകനം",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "അടുത്ത ട്രെയിലർ",
     "tv_clip_auto_next": "സ്വയം അടുത്തത്",
     "tv_clip_pause": "താൽക്കാലികമായി നിർത്തുക",
-    "tv_clip_other": "മറ്റൊരു ട്രെയിലർ തിരഞ്ഞെടുക്കുക"
+    "tv_clip_other": "മറ്റൊരു ട്രെയിലർ തിരഞ്ഞെടുക്കുക",
+    "requests_pending_badge_label": "{count} തീർപ്പാക്കാത്ത അഭ്യർത്ഥനകൾ",
+    "requests_pending_badge_label_one": "{count} തീർപ്പാക്കാത്ത അഭ്യർത്ഥന"
 }

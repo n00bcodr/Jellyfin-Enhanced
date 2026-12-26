@@ -8,19 +8,19 @@ import type { PanelContext } from './context';
 import { selectById } from '../shared/dom';
 import { decodeCultures, decodeLocaleCodes, displayLanguageOptions, normalizeLangCode, normalizeSavedLanguage, type Culture } from './language-options';
 
-type Deps = Pick<PanelBridge, 'internals' | 'currentSettings' | 'userConfig' | 'session' | 'saveUserSettings' | 'toast' | 't'>;
+type Deps = Pick<PanelBridge, 'live' | 'internals' | 'currentSettings' | 'userConfig' | 'session' | 'saveUserSettings' | 'toast' | 't'>;
 
 const CACHE_PREFIX = 'JE_translation_';
 const CACHE_TIMESTAMP_PREFIX = 'JE_translation_ts_';
 
-export function installUiPanelLanguage(JE: Deps): void {
+function installUiPanelLanguage(JE: Deps): void {
     const internal = registry(JE);
 
     /**
      * Wires the language dropdown and translation-cache controls.
      * @param ctx Shared panel context assembled in ui-panel.ts.
      */
-    internal.wireLanguageControls = function(ctx: Pick<PanelContext, 'resetAutoCloseTimer'> & Partial<Pick<PanelContext, 'onClose'>>) {
+    internal.wireLanguageControls = function(ctx: Pick<PanelContext, 'resetAutoCloseTimer'> & Partial<Pick<PanelContext, 'onClose' | 'whenWanted'>>) {
         const { resetAutoCloseTimer } = ctx;
 
         // --- Language Settings ---
@@ -38,7 +38,6 @@ export function installUiPanelLanguage(JE: Deps): void {
             const serverId = () => typeof client.serverId === 'function' ? client.serverId() : client.serverId;
             const server = serverId();
             let closed = false;
-            let reloadTimer: ReturnType<typeof setTimeout> | null = null;
             const sameDocument = () => apiClient() === client
                 && client.getCurrentUserId() === userId && client.getUrl('/') === serverRoot
                 && client.accessToken?.() === token && serverId() === server && JE.session?.getEpoch() === epoch
@@ -46,7 +45,6 @@ export function installUiPanelLanguage(JE: Deps): void {
             const current = () => !closed && displayLanguageSelect.isConnected && sameDocument();
             const dispose = () => {
                 closed = true;
-                if (reloadTimer !== null) clearTimeout(reloadTimer);
                 displayLanguageSelect.removeEventListener('change', saveLanguage);
             };
             ctx.onClose?.(dispose);
@@ -55,7 +53,7 @@ export function installUiPanelLanguage(JE: Deps): void {
             const savedLanguage = (typeof fromSettings === 'string' && fromSettings) || localStorageLang || '';
             let userChanged = false;
             let saving = false;
-            let localeCodes: string[] = [];
+            let localeCodes: string[] = savedLanguage ? [savedLanguage] : []; // until the list is there: never "automatic" for a chosen one
             let cultures: Culture[] = [];
             const renderOptions = () => {
                 if (!current()) return;
@@ -75,12 +73,17 @@ export function installUiPanelLanguage(JE: Deps): void {
             // The choices are the plugin's embedded locales only (BUG-015: no runtime GitHub
             // listing). Each response enhances the selector independently: the culture-name
             // lookup must never hold the bundled language choices hostage.
-            void client.ajax({ type: 'GET', url: client.getUrl('/JellyfinEnhanced/locales'), dataType: 'json' })
-                .then(response => { if (current()) { localeCodes = decodeLocaleCodes(response); renderOptions(); } })
-                .catch(err => { if (current()) console.warn('🪼 Jellyfin Enhanced: Failed to load language options:', err); });
-            void client.ajax({ type: 'GET', url: client.getUrl('/Localization/Cultures'), dataType: 'json' })
-                .then(response => { if (current()) { cultures = decodeCultures(response); renderOptions(); } })
-                .catch(() => undefined);
+            const askForChoices = () => {
+                renderOptions();
+                void client.ajax({ type: 'GET', url: client.getUrl('/JellyfinEnhanced/locales'), dataType: 'json' })
+                    .then(response => { if (current()) { localeCodes = decodeLocaleCodes(response); renderOptions(); } })
+                    .catch(err => { if (current()) console.warn('🪼 Jellyfin Enhanced: Failed to load language options:', err); });
+                void client.ajax({ type: 'GET', url: client.getUrl('/Localization/Cultures'), dataType: 'json' })
+                    .then(response => { if (current()) { cultures = decodeCultures(response); renderOptions(); } })
+                    .catch(() => undefined);
+            };
+            if (ctx.whenWanted) ctx.whenWanted('language', askForChoices);
+            else askForChoices();
 
             async function saveLanguage(): Promise<void> {
                 if (!current() || saving) return;
@@ -100,15 +103,15 @@ export function installUiPanelLanguage(JE: Deps): void {
                 try {
                     await JE.saveUserSettings('settings.json', settings, { throwOnError: true, isCurrent: sameDocument, notifyOnError: current, onError: rollback });
                     if (!sameDocument()) return;
-                    // A user-requested write may finish after close; reconcile its saved
-                    // preference, while toast/reload remain owned by the visible panel.
+                    // A user-requested write may finish after close: the interface has the language then all the same.
                     localStorage.setItem(languageKey, normalizeLangCode(newLang) || '');
-                    if (!current()) return;
-                    JE.toast(JE.t('toast_language_changed'));
-                    reloadTimer = setTimeout(() => { if (current()) window.location.reload(); }, 1500);
+                    // The loader has Jellyfin and every open part of JE, this panel among them, say it in the new language.
+                    const seen = current();
+                    await JE.live?.changed(new Set(['displayLanguage']));
+                    if (seen && sameDocument()) JE.toast(JE.t('toast_language_switched'));
                 } catch (_) {
                     rollback();
-                    // The settings writer reports the failure; no success or reload follows.
+                    // The settings writer reports the failure; no success follows.
                 } finally {
                     saving = false;
                     if (current()) displayLanguageSelect.disabled = false;
@@ -121,7 +124,7 @@ export function installUiPanelLanguage(JE: Deps): void {
         // Clear translation cache button
         const clearTranslationCacheButton = document.getElementById('clearTranslationCacheButton');
         if (clearTranslationCacheButton) {
-            clearTranslationCacheButton.addEventListener('click', () => {
+            clearTranslationCacheButton.addEventListener('click', async () => {
                 const cacheKeys: string[] = [];
                 for (let i = 0; i < localStorage.length; i++) {
                     const key = localStorage.key(i);
@@ -132,9 +135,11 @@ export function installUiPanelLanguage(JE: Deps): void {
 
                 cacheKeys.forEach(key => localStorage.removeItem(key));
 
-                JE.toast(JE.t('toast_translation_cache_cleared', { count: cacheKeys.length }));
-                setTimeout(() => window.location.reload(), 2000);
                 resetAutoCloseTimer();
+                const epoch = JE.session?.getEpoch();
+                // The words are fetched again, and every open part of JE says them anew if they are different.
+                await JE.live?.changed(new Set(['displayLanguage']));
+                if (epoch === JE.session?.getEpoch()) JE.toast(JE.t('toast_translation_cache_emptied', { count: cacheKeys.length }));
             });
         }
     };

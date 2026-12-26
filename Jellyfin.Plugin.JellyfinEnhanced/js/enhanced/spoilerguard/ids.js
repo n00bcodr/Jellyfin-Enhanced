@@ -103,6 +103,12 @@
       set hasAnyState(value) {
         registry.hasAnyState = value;
       },
+      get everGuarded() {
+        return required("everGuarded");
+      },
+      set everGuarded(value) {
+        registry.everGuarded = value;
+      },
       get isDisableSnoozed() {
         return required("isDisableSnoozed");
       },
@@ -121,6 +127,12 @@
       set isMovieEnabledFor(value) {
         registry.isMovieEnabledFor = value;
       },
+      get noteMovieVersions() {
+        return required("noteMovieVersions");
+      },
+      set noteMovieVersions(value) {
+        registry.noteMovieVersions = value;
+      },
       get isCollectionEnabledFor() {
         return required("isCollectionEnabledFor");
       },
@@ -138,6 +150,12 @@
       },
       set isEnabledForKind(value) {
         registry.isEnabledForKind = value;
+      },
+      get guardKey() {
+        return required("guardKey");
+      },
+      set guardKey(value) {
+        registry.guardKey = value;
       },
       get enableForSeries() {
         return required("enableForSeries");
@@ -247,11 +265,41 @@
       set refreshSpoilerableImages(value) {
         registry.refreshSpoilerableImages = value;
       },
-      get scheduleFullReload() {
-        return required("scheduleFullReload");
+      get takeState() {
+        return required("takeState");
       },
-      set scheduleFullReload(value) {
-        registry.scheduleFullReload = value;
+      set takeState(value) {
+        registry.takeState = value;
+      },
+      get startState() {
+        return required("startState");
+      },
+      set startState(value) {
+        registry.startState = value;
+      },
+      get endState() {
+        return required("endState");
+      },
+      set endState(value) {
+        registry.endState = value;
+      },
+      get rulesChanged() {
+        return required("rulesChanged");
+      },
+      set rulesChanged(value) {
+        registry.rulesChanged = value;
+      },
+      get followOnPage() {
+        return required("followOnPage");
+      },
+      set followOnPage(value) {
+        registry.followOnPage = value;
+      },
+      get showOnOpenPage() {
+        return required("showOnOpenPage");
+      },
+      set showOnOpenPage(value) {
+        registry.showOnOpenPage = value;
       },
       get bustSpoilerImageUrl() {
         return required("bustSpoilerImageUrl");

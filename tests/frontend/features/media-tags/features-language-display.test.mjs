@@ -1,23 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHarness } from '../../helpers/harness.mjs';
+import { tagRenderers } from '../../helpers/tag-renderers.mjs';
+import { priorityLanguages } from '../../../../client/src/features/media-tags/settings/priority-languages.ts';
 const en = JSON.parse(readFileSync(new URL('../../../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json', import.meta.url)));
 const translate = (key, params = {}) => Object.entries(params).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, v), en[key] || key);
 
+const page = tagRenderers({
+  files: ['core/lifecycle.js', 'core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/media-language.js', 'tags/languagetags.js'],
+  start: ['Language'],
+  html: '<div class="card" data-id="a"><div class="cardBox"><div class="cardScalable"><div class="cardImageContainer"></div></div><div class="cardText">Title</div></div></div>',
+  settings: { languageTagsEnabled: true }, plugin: { TagCacheServerMode: false },
+  JE: { t: translate, cdn: { flagSvg: code => `/flags/${code}.svg` } },
+  pipeline: { tagStripRevision: () => 'none' },
+  register: value => ({ ...value, render: (el, item, extras = {}) => value.render(el, item, { stripRevision: 'none', ...extras }) }),
+});
+
 /** Real renderer factory and layout controller, with captured pipeline registration. */
-function setup(t, settings = {}, plugin = {}, prepare = () => {}) {
-  const registrations = new Map();
-  const h = createHarness({ html: '<div class="card" data-id="a"><div class="cardBox"><div class="cardScalable"><div class="cardImageContainer"></div></div><div class="cardText">Title</div></div></div>',
-    JE: { currentSettings: { languageTagsEnabled: true, ...settings }, pluginConfig: { TagCacheServerMode: false, ...plugin }, t: translate,
-      cdn: { flagSvg: code => `/flags/${code}.svg` }, session: { getUserId: () => 'a', getServerId: () => 's', onUserChange() {} },
-      _cacheManager: { register() {}, markDirty() {} }, tagPipeline: { tagStripRevision: () => 'none', registerRenderer: (key, value) => registrations.set(key, { ...value, render: (el, item, extras = {}) => value.render(el, item, { stripRevision: 'none', ...extras }) }), clearProcessed() {}, scheduleScan() {} } } });
-  t.after(() => h.close());
-  prepare(h.window);
-  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/media-language.js', 'tags/languagetags.js']) h.load(file);
-  h.JE.initializeLanguageTags();
+function setup(t, settings, plugin, before) {
+  const h = page(t, { settings, plugin, before });
   h.target = h.document.querySelector('.cardScalable');
-  h.renderer = registrations.get('language');
+  h.renderer = h.renderers.get('language');
   h.chips = () => [...h.target.querySelector('.language-overlay-container')?.children || []].filter(el => !el.hidden && el.style.display !== 'none' && !el.classList.contains('je-tag-more'));
   return h;
 }
@@ -147,6 +150,31 @@ test('a language code or count badge remains visible as a Summary pill fact', t 
   assert.match(h.target.querySelector('.je-tag-pill').textContent, /EN/);
 });
 
+// A film marked as watched just before its page was left said "Mark played" when a flag on its poster opened it again: an
+// address that changes by itself is Back to Jellyfin, which then shows the page as it was left.
+test('a press on a flag goes through Jellyfin\'s router like one on its poster, and every other press is left alone', t => {
+  const h = setup(t, {});
+  const link = h.document.createElement('a'); link.className = 'cardImageContainer'; link.href = '#/details?id=a&serverId=s';
+  h.target.append(link);
+  h.renderer.renderFromServerCache(h.target, { AudioLanguages: ['en'] });
+  h.document.body.insertAdjacentHTML('beforeend', `<a id="old" href="#!/details?id=b"></a><a id="list" href="#/list?type=tag"></a>
+    <a id="window" target="_blank" href="#/details?id=a"></a><div id="card"><a id="own" href="#/details?id=a"></a></div>`);
+  const shown = []; h.window.Emby = { Page: { show: path => { shown.push(path); } } };
+  const press = (selector, init = {}) => {
+    const event = new h.window.MouseEvent('click', { bubbles: true, cancelable: true, ...init });
+    // Nobody follows the link here: only who took the press counts.
+    const stop = pressed => { event.taken = pressed.defaultPrevented; pressed.preventDefault(); };
+    h.window.addEventListener('click', stop, { once: true }); h.document.querySelector(selector).dispatchEvent(event); return event.taken;
+  };
+  assert.equal(press('a.language-link img'), true);
+  assert.deepEqual(shown, ['#/details?id=a&serverId=s']);
+  assert.equal(press('#old'), false, 'Jellyfin sends an address with #! on, and opens the page anew; More Info closes by that change of the address');
+  assert.deepEqual([press('#list'), press('#window'), press('a.language-link', { ctrlKey: true }), press('a.language-link', { metaKey: true }), press('a.language-link', { button: 1 })], [false, false, false, false, false]);
+  h.document.querySelector('#card').addEventListener('click', event => event.preventDefault()); press('#own');
+  h.window.location.hash = '#/details?id=a&serverId=s'; assert.equal(press('a.language-link'), false, 'it is open already');
+  assert.equal(shown.length, 1);
+});
+
 test('hoverable language chips use unfocusable native anchors through clones and caption moves', async t => {
   const h = setup(t, { languageTagsShowSubtitles: true });
   const overlay = h.document.createElement('div'); overlay.className = 'cardOverlayContainer';
@@ -178,6 +206,22 @@ test('hoverable language chips use unfocusable native anchors through clones and
   assert.equal(hovered.length, 2);
   for (const a of hovered) assert.equal(a.getAttribute('tabindex'), '-1');
   assert.equal(link.hasAttribute('tabindex'), false);
+});
+
+test('a series looks the same from the batch lookup, and from what the browser kept of it, as from the server\'s cache', t => {
+  const h = setup(t, { languageTagsShowSubtitles: true, tagGroupCaps: { language: 0 }, tagLayoutSettingsVersion: 1 });
+  const facts = { AudioLanguages: ['ja', 'en'], PartialAudioLanguages: ['en'], SubtitleLanguages: ['de', 'fr'], SdhSubtitleLanguages: ['fr'] };
+  const drawn = () => h.chips().map(chip => [chip.title, chip.dataset.partial, chip.dataset.jeSdh]);
+  const again = () => { h.JE.reinitializeLanguageTags(); h.target.replaceChildren(); delete h.target.dataset.jeLanguageTagged; };
+  h.renderer.renderFromServerCache(h.target, facts);
+  const cached = drawn();
+  assert.deepEqual(cached.map(([, partial, sdh]) => [partial, sdh]), [[undefined, undefined], ['true', undefined], [undefined, undefined], [undefined, 'true']]);
+  again();
+  h.renderer.render(h.target, { Id: 'a', Type: 'Series', ...facts }, { firstEpisode: { Id: 'episode', Type: 'Episode', SubtitleLanguages: ['de'], MediaStreams: [{ Type: 'Audio', Language: 'ja' }] } });
+  assert.deepEqual(drawn(), cached);
+  again();
+  h.renderer.renderFromCache(h.target, 'a');
+  assert.deepEqual(drawn(), cached);
 });
 
 test('container batch fallback reads subtitle facts from the projected first episode', t => {
@@ -317,7 +361,8 @@ test('personal ISO choices validate, deduplicate audio equivalences and support 
   assert.deepEqual(Array.from(M.priorityList(['eng', 'en', 'ger', 'deu', 'tgl', 'tl', 'fil', 'nob', 'nno'])), ['en', 'de', 'fil', 'no']);
   for (const raw of ['English', 'pt-BR', 'xx', 'xxx', 'und', 'mul', 'pob', '__proto__']) assert.equal(M.priorityCode(raw), null);
   assert.equal(M.priorityList(Array(13).fill('en')), null);
-  const choices = M.priorityChoices();
+  const choices = priorityLanguages(M, 'No dialogue');
+  assert.equal(choices.find(c => c.code === 'zxx').name, 'No dialogue');
   const french = choices.find(c => c.code === 'fr');
   assert.equal(french.name, 'French');
   assert.ok(french.aliases.includes('fre') && french.aliases.includes('fra'));
@@ -340,7 +385,7 @@ test('language editor searches equivalent names and keeps full ISO names on brow
   const original = h.window.Intl.DisplayNames;
   h.window.Intl.DisplayNames = class { of(code) { return code; } };
   try {
-    const choices = h.JE.core.mediaLanguage.priorityChoices();
+    const choices = priorityLanguages(h.JE.core.mediaLanguage, 'No dialogue');
     assert.equal(choices.find(c => c.code === 'aa').name, 'Afar');
     const filipino = choices.find(c => c.code === 'fil');
     assert.ok(filipino.aliases.some(name => name.includes('Tagalog')));

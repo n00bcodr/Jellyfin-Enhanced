@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness } from '../../helpers/harness.mjs';
+import { createApiClient, createHarness } from '../../helpers/harness.mjs';
+import { sharedWindow } from '../../helpers/shared-window.mjs';
+import { rivalWindow } from '../../helpers/rival-window.mjs';
 
 const MOVIE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const SERIES = 'cccccccccccccccccccccccccccccccc';
@@ -10,49 +12,67 @@ const SEASON = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 /** A Jellyfin 12 card with its ⋮ button. */
 const card = (id, type) => `<div class="card" data-id="${id}" data-type="${type}"><div class="cardBox"><button is="paper-icon-button-light" data-action="menu" class="cardOverlayButton">⋮</button><div class="cardText">t</div></div></div>`;
 
-/**
- * The Maintainerr rows (upstream 481a10ee) over the real UI kit and DOM observer, with the Jellyfin API mocked: the
- * current user, and the plugin's /maintainerr routes (state per item, and the actions). The rows ship inside
- * tags/tag-item-menu.js here (the bundle's load order is pinned), after the Media Tags row.
- */
-function setup(t, { admin = true, available = true, requests: requestsOn = false, provider = 'maintainerr', html = '', states = {}, fail = null, url } = {}) {
-  const requests = [];
-  const userChange = [];
-  const io = { epoch: 0 };
+/** The rows over the real UI kit and DOM observer. The rows ship inside tags/tag-item-menu.js here (the bundle's load order is pinned), after the Media Tags row. */
+function openPage() {
+  const userChange = [], io = { epoch: 0 };
   const h = createHarness({
-    ...(url ? { url } : {}),
-    html: html + '<div id="sheets"></div>',
     JE: {
-      pluginConfig: { MaintainerrActionsAvailable: available, RemovalRequestsAvailable: requestsOn, LeavingSoonProvider: provider, ToastDuration: 1500 },
+      pluginConfig: { MaintainerrActionsAvailable: true },
       t: (key, params) => params ? `${key}:${Object.values(params).join('|')}` : key,
       session: {
         onUserChange: (name, fn) => userChange.push(fn),
         createLease: () => { const epoch = io.epoch; return { epoch, isCurrent: () => io.epoch === epoch }; },
       },
     },
-    apiClient: {
+  });
+  for (const file of ['enhanced/config.js', 'core/ui-kit.js', 'core/dom-observer.js', 'tags/tag-item-menu.js']) h.load(file);
+  /** Another user signs in (the session's reset callbacks run, and earlier leases stop being current). */
+  const switchUser = () => { io.epoch++; for (const fn of userChange) fn({ epoch: io.epoch }); };
+  return Object.assign(h, { switchUser });
+}
+
+const page = sharedWindow({
+  open: openPage,
+  reset(h, { pluginConfig, html, url, client }) {
+    h.switchUser();
+    h.JE.pluginConfig = pluginConfig;
+    h.window.ApiClient = createApiClient(client);
+    if (url) h.window.history.replaceState(null, '', url);
+    h.document.body.innerHTML = html;
+  },
+});
+
+/**
+ * The Maintainerr rows (upstream 481a10ee) for a user who just signed in, with the Jellyfin API mocked: the
+ * current user, and the plugin's /maintainerr routes (state per item, and the actions).
+ */
+function setup(t, { admin = true, available = true, requests: requestsOn = false, provider = 'maintainerr', html = '', states = {}, fail = null, url, answer } = {}) {
+  const requests = [], reads = [];
+  const h = page(t, {
+    url, html: html + '<div id="sheets"></div>',
+    pluginConfig: { MaintainerrActionsAvailable: available, RemovalRequestsAvailable: requestsOn, LeavingSoonProvider: provider, ToastDuration: 1500 },
+    client: {
       getCurrentUser: async () => ({ Policy: { IsAdministrator: admin } }),
-      getItem: async (userId, id) => ({ Id: id, Type: 'Movie' }),
+      getItem: async (userId, id) => { reads.push(id); return { Id: id, Type: 'Movie' }; },
       ajax: async ({ type, url, data }) => {
         const u = new URL(url);
         // Each removal tool has its own routes (upstream da0ea773): JellyfinEnhanced/maintainerr/... or /reclaimerr/....
         const tool = u.pathname.match(/^\/JellyfinEnhanced\/(maintainerr|reclaimerr)\//)?.[1];
         requests.push({ type, tool, path: u.pathname.replace(/^\/JellyfinEnhanced\/(maintainerr|reclaimerr)\//, ''), body: data ? JSON.parse(data) : null });
-        const reject = (status, error) => { throw Object.assign(new Error('HTTP ' + status), { status, json: async () => ({ error }) }); };
+        const reject = (status, error, code) => { throw Object.assign(new Error('HTTP ' + status), { status, json: async () => ({ error, code }) }); };
         if (type === 'GET') {
+          await answer;
           const id = u.pathname.split('/').pop();
           if (!(id in states)) reject(404);
           return { ItemId: id, Supported: true, ...states[id] };
         }
-        if (fail) reject(fail.status, fail.error);
+        if (fail) reject(fail.status, fail.error, fail.code);
         const body = JSON.parse(data);
         const state = states[body.itemId] || {};
         return { ItemId: body.itemId, Supported: true, Marked: u.pathname.endsWith('/mark') || u.pathname.endsWith('/postpone'), DeleteAt: state.DeleteAt ?? null };
       },
     },
   });
-  t.after(() => h.close());
-  for (const file of ['enhanced/config.js', 'core/ui-kit.js', 'core/dom-observer.js', 'tags/tag-item-menu.js']) h.load(file);
   const settle = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
   const frame = () => new Promise((resolve) => h.window.requestAnimationFrame(() => resolve()));
   const $ = (sel) => h.document.querySelector(sel);
@@ -75,9 +95,7 @@ function setup(t, { admin = true, available = true, requests: requestsOn = false
   const open = (id, rows) => openFrom(`.card[data-id="${id}"] [data-action="menu"]`, rows);
   const rowIds = () => $$('.actionSheetScroller [data-id^="je-maintainerr-"]').map((el) => el.dataset.id);
   const toasts = () => $$('.jellyfin-enhanced-toast').map((el) => el.textContent);
-  /** Another user signs in (the session's reset callbacks run, and earlier leases stop being current). */
-  const switchUser = () => { io.epoch++; for (const fn of userChange) fn({ epoch: io.epoch }); };
-  return { ...h, requests, settle, frame, $, $$, click, open, openFrom, rowIds, toasts, switchUser };
+  return { ...h, requests, reads, settle, frame, $, $$, click, open, openFrom, openSheet, rowIds, toasts };
 }
 
 test('an administrator gets Mark for removal on an unlisted movie, before Share; Mark posts and offers Undo, which posts the opposite', async t => {
@@ -150,6 +168,59 @@ test('a listed item gets Keep and Postpone; Postpone opens a chooser whose day b
   assert.ok(h.toasts().at(-1).startsWith('maintainerr_kept'));
 });
 
+test('on a TV the arrows stay in the date window, the focus comes back to a button of it, and Back closes the window and nothing else', async t => {
+  const h = setup(t, { html: '<button id="behind">x</button>' }), ui = h.JE.core.ui, { isTvLayout } = ui;
+  ui.isTvLayout = () => true; t.after(() => { ui.isTvLayout = isTvLayout; });
+  // How the remotes of Samsung, LG and of apps say Back, and a keyboard.
+  for (const key of [{ key: 'Unidentified', keyCode: 10009 }, { key: 'Unidentified', keyCode: 461 }, { key: 'GoBack' }, { key: 'Escape' }]) {
+    h.JE.removalMenu.postpone(SERIES, { Marked: true, DeleteAt: Date.now() + 5 * 86400000 }, h.$('#behind'));
+    const dialog = h.$('.je-mt-dialog'), focused = () => h.document.activeElement;
+    assert.ok(dialog.classList.contains('focuscontainer'), 'Jellyfin moves the focus among what is in here');
+    assert.ok(focused().matches('.je-mt-day'));
+    h.$('#behind').focus();
+    assert.ok(dialog.contains(focused()) && focused() !== dialog, 'on a button: from the whole window no arrow reaches one');
+    const held = new h.window.KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }); focused().dispatchEvent(held);
+    assert.ok(held.defaultPrevented, 'the key that opened it, held too long, does not press that button');
+    let heard = 0; const behind = () => { heard++; }; h.window.addEventListener('keydown', behind);
+    const event = new h.window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...key }); focused().dispatchEvent(event);
+    h.window.removeEventListener('keydown', behind);
+    assert.deepEqual([h.$('.je-mt-dialog'), event.defaultPrevented, heard, focused().id], [null, true, 0, 'behind'], JSON.stringify(key));
+  }
+});
+
+test('OK held too long on Close of the date window does not press what opened it; letting go or clicking works at once', t => {
+  const h = setup(t, { html: '<button id="behind">x</button>' });
+  let now = Date.now();
+  const realNow = h.window.Date.now;
+  h.window.Date.now = () => now;
+  t.after(() => { h.window.Date.now = realNow; });
+  const opener = h.$('#behind');
+  let clicks = 0;
+  opener.addEventListener('click', () => { clicks++; });
+  const press = (repeat = false) => {
+    const event = new h.window.KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true });
+    h.document.activeElement.dispatchEvent(event);
+    if (!event.defaultPrevented) h.document.activeElement.click();
+    return event;
+  };
+  h.JE.removalMenu.postpone(SERIES, { Marked: true, DeleteAt: now + 5 * 86400000 }, opener);
+  now += 600;
+  h.$('.je-mt-x').focus();
+  press();
+  assert.equal(h.$('.je-mt-dialog'), null);
+  assert.equal(h.document.activeElement, opener);
+  assert.equal(press(true).defaultPrevented, true, 'held Enter does not press the opener');
+  assert.equal(clicks, 0);
+  opener.dispatchEvent(new h.window.KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+  press();
+  assert.equal(clicks, 1, 'letting go lets the next press work at once');
+  h.JE.removalMenu.postpone(SERIES, { Marked: true, DeleteAt: now + 5 * 86400000 }, opener);
+  now += 600;
+  h.$('.je-mt-x').click();
+  opener.click();
+  assert.equal(clicks, 2, 'a pointer click works at once without keyup');
+});
+
 test('the removal date dialog has no Reset timer and no Cancel (upstream fc9b58ea): the close button and Escape close it, sending nothing', async t => {
   const soon = Date.now() + 5 * 86400000 + 3600000;
   for (const provider of ['maintainerr', 'reclaimerr']) {
@@ -201,7 +272,8 @@ test('Mark from the detail page sends the version picked there (and so does Keep
   await h.settle();
   assert.deepEqual(h.requests.at(-1), { type: 'POST', tool: 'maintainerr', path: 'mark', body: { itemId: MOVIE, mediaSourceId: VERSION_HD } });
 
-  // The version is read when the row is pressed: the one picked on the page then.
+  // The version is read when the row is pressed: the one picked on the page then. (Kept elsewhere meanwhile, so it can be marked again.)
+  h.window.dispatchEvent(new h.window.Event('je-leaving-soon-changed'));
   h.$('.selectSource').value = VERSION_4K;
   h.$('#sheets').textContent = '';
   await h.openFrom('#itemDetailPage .btnMoreCommands');
@@ -229,6 +301,76 @@ test('Mark from the detail page sends the version picked there (and so does Keep
   k.click(k.$('.jellyfin-enhanced-toast-action'));
   await k.settle();
   assert.deepEqual(k.requests.at(-1), { type: 'POST', tool: 'maintainerr', path: 'mark', body: { itemId: MOVIE, mediaSourceId: VERSION_4K } });
+});
+
+/** Lets what is already known reach the page, without another frame or timer. */
+const microtasks = async () => { for (let i = 0; i < 20; i++) await null; };
+
+for (const [how, event] of [['the pointer', 'pointerover'], ['the focus', 'focusin']]) test(`${how} on a ⋮ asks for the title's state once, so its menu has the rows in the first frame`, async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') + card(EPISODE, 'Episode'), states: { [MOVIE]: { Marked: true, CollectionId: 2 } } });
+  const reach = id => h.$(`.card[data-id="${id}"] [data-action="menu"]`).dispatchEvent(new h.window.Event(event, { bubbles: true }));
+  reach(EPISODE);
+  reach(MOVIE); reach(MOVIE);
+  await h.settle();
+  assert.deepEqual(h.requests.map(r => r.path), [`item/${MOVIE}`], 'asked before the press, and once');
+  h.click(h.$(`.card[data-id="${MOVIE}"] [data-action="menu"]`));
+  h.openSheet(['addtocollection', 'share']);
+  await h.frame();
+  await microtasks();
+  assert.deepEqual(h.rowIds(), ['je-maintainerr-keep', 'je-maintainerr-postpone'], 'before the menu is painted');
+  assert.equal(h.requests.length, 1, 'the press does not ask again');
+
+  // Opened again soon after an action: what the action said.
+  h.click(h.$('[data-id="je-maintainerr-keep"]'));
+  await h.settle();
+  h.$('#sheets').textContent = '';
+  const asked = h.requests.length;
+  await h.open(MOVIE);
+  assert.deepEqual(h.rowIds(), ['je-maintainerr-mark'], 'the title was kept');
+  assert.equal(h.requests.length, asked);
+});
+
+test('rows that come late move nothing in the open menu: they go to its end', async t => {
+  let tell;
+  const h = setup(t, { html: card(MOVIE, 'Movie'), states: { [MOVIE]: { Marked: false } }, answer: new Promise(resolve => { tell = resolve; }) });
+  h.click(h.$(`.card[data-id="${MOVIE}"] [data-action="menu"]`));
+  const sheet = h.openSheet(['addtocollection', 'share', 'refresh']);
+  sheet.style.top = '700px';
+  Object.defineProperty(sheet, 'offsetHeight', { get: () => sheet.querySelectorAll('.actionSheetMenuItem').length * 60 });
+  await h.frame();
+  await h.frame();
+  await h.settle();
+  const before = h.$$('.actionSheetMenuItem').map(row => row.dataset.id), top = sheet.style.top;
+  assert.ok(!before.includes('je-maintainerr-mark'));
+  tell();
+  await h.settle();
+  assert.deepEqual(h.$$('.actionSheetMenuItem').map(row => row.dataset.id), [...before, 'je-maintainerr-mark']);
+  assert.equal(sheet.style.top, top, 'the menu stays where it is');
+  assert.ok(parseFloat(sheet.style.maxHeight) > 0, 'and does not outgrow the screen');
+});
+
+test('on a TV the list is centred in a sheet as high as the screen: a late row does not make it higher', async t => {
+  let tell;
+  const h = setup(t, { html: card(MOVIE, 'Movie'), states: { [MOVIE]: { Marked: false } }, answer: new Promise(resolve => { tell = resolve; }) });
+  h.click(h.$(`.card[data-id="${MOVIE}"] [data-action="menu"]`));
+  const sheet = h.openSheet(['addtocollection', 'share', 'refresh']), scroller = sheet.querySelector('.actionSheetScroller');
+  Object.defineProperty(scroller, 'offsetHeight', { get: () => scroller.querySelectorAll('.actionSheetMenuItem').length * 60 });
+  await h.frame();
+  await h.frame();
+  await h.settle();
+  const height = scroller.offsetHeight;
+  tell();
+  await h.settle();
+  assert.equal(h.$$('.actionSheetMenuItem').at(-1).dataset.id, 'je-maintainerr-mark');
+  assert.equal(scroller.style.maxHeight, `${height}px`);
+});
+
+test('a detail page says the type of its title itself: its ⋮ reads no item', async t => {
+  const html = detailPage(VERSION_4K).replace('⋮</button>', `⋮</button><button class="btnPlaystate" data-id="${VERSION_4K}" data-type="Movie"></button>`);
+  const h = setup(t, { url: `http://jellyfin.test/web/index.html#/details?id=${VERSION_4K}`, html, states: { [VERSION_4K]: { Marked: false } } });
+  await h.openFrom('#itemDetailPage .btnMoreCommands');
+  assert.deepEqual(h.rowIds(), ['je-maintainerr-mark']);
+  assert.deepEqual(h.reads, []);
 });
 
 test('a season gets the rows too, from its card and from its own page; an episode still gets none', async t => {
@@ -277,6 +419,42 @@ test('no rows for non-administrators, with the actions off, on unsupported items
   assert.deepEqual(h5.rowIds(), [], 'a 404 (actions off on the server) adds nothing');
 });
 
+test('a long press that begins choosing several posters puts no row for the first of them into the menu of them all', async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') + card(SERIES, 'Series'), states: { [MOVIE]: { Marked: false }, [SERIES]: { Marked: true } } });
+  for (const id of [MOVIE, SERIES]) {
+    h.$(`.card[data-id="${id}"]`).dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })); // Jellyfin opens no menu for it
+    const bulk = h.openSheet(['selectall', 'addtocollection', 'addtoplaylist', 'refresh']);
+    await h.frame(); await h.settle();
+    assert.deepEqual(h.rowIds(), []);
+    bulk.remove();
+  }
+  await h.open(MOVIE);
+  assert.deepEqual(h.rowIds(), ['je-maintainerr-mark'], 'its own menu has the row');
+});
+
+test('a poster that was held puts no row into the menu of the song that is playing', async t => {
+  for (const [press, rows] of [['.btnToggleContextMenu', []], [`.card[data-id="${MOVIE}"]`, ['je-maintainerr-mark']]]) {
+    const h = setup(t, { html: `${card(MOVIE, 'Movie')}<button class="btnToggleContextMenu"></button>`, states: { [MOVIE]: { Marked: false } } });
+    h.$(`.card[data-id="${MOVIE}"]`).dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    h.click(h.$(press));
+    h.openSheet(['shuffle', 'instantmix', 'addtoplaylist', 'share']);
+    await h.frame(); await h.settle();
+    assert.deepEqual(h.rowIds(), rows, press);
+  }
+});
+
+// Held or right-clicked, the ⋮ of a film's page brings no menu; pressed, it or a poster's may still wait for the server.
+for (const [type, press] of [['contextmenu', '#itemDetailPage .btnMoreCommands'], ['click', '#itemDetailPage .btnMoreCommands'], ['click', '.card [data-action="menu"]']]) test(`a film's ⋮ whose menu never came puts no row into the menu of the song that is playing (${type} on ${press})`, async t => {
+  for (const song of [false, true]) {
+    const h = setup(t, { html: `${detailPage(VERSION_HD)}${card(MOVIE, 'Movie')}<button class="btnToggleContextMenu"></button>`, url: `http://jellyfin.test/web/index.html#/details?id=${MOVIE}`, states: { [MOVIE]: { Marked: false } } });
+    h.$(press).dispatchEvent(new h.window.MouseEvent(type, { bubbles: true, cancelable: true }));
+    if (song) h.click(h.$('.btnToggleContextMenu'));
+    h.openSheet(['shuffle', 'instantmix', 'addtoplaylist', 'share']);
+    await h.frame(); await h.settle();
+    assert.deepEqual(h.rowIds(), song ? [] : ['je-maintainerr-mark']);
+  }
+});
+
 test('a refused action shows the server\'s reason and offers no Undo', async t => {
   const h = setup(t, { html: card(MOVIE, 'Movie'), states: { [MOVIE]: { Marked: false } }, fail: { status: 400, error: 'No Maintainerr manual collection is on this item\'s library (the movie collections are: Leaving Soon (Movies)).' } });
   await h.open(MOVIE);
@@ -284,6 +462,16 @@ test('a refused action shows the server\'s reason and offers no Undo', async t =
   await h.settle();
   assert.deepEqual(h.toasts(), ['maintainerr_failed:No Maintainerr manual collection is on this item\'s library (the movie collections are: Leaving Soon (Movies)).']);
   assert.equal(h.$('.jellyfin-enhanced-toast-action'), null);
+});
+
+test('who is not told why a removal request failed reads a whole sentence of their own language', async t => {
+  for (const [code, sentence] of [['removal_request_failed', 'reclaimerr_request_failed'], ['removal_request_refused', 'reclaimerr_request_refused']]) {
+    const h = setup(t, { admin: false, available: false, requests: true, provider: 'reclaimerr', html: card(MOVIE, 'Movie'), states: { [MOVIE]: { Marked: false, canRequest: true } }, fail: { status: 502, error: 'not for you', code } });
+    await h.open(MOVIE);
+    h.click(h.$('[data-id="je-maintainerr-request"]'));
+    await h.settle();
+    assert.deepEqual(h.toasts(), [sentence]);
+  }
 });
 
 test('a user switch while an action is on its way shows the next user nothing, and asks again whether they are an administrator', async t => {
@@ -458,6 +646,16 @@ test('a done action tells the Leaving soon page to reload; a failed one does not
   assert.equal(failed, 0);
 });
 
+test('with Reclaimerr, the copies of a series are asked for once, as Mark is about to be pressed', async t => {
+  const h = setup(t, { provider: 'reclaimerr', html: card(SERIES, 'Series'), states: { [SERIES]: { Marked: false }, copies: { copies: [{ id: 1, name: 'Sonarr' }, { id: 2, name: 'Sonarr 4K' }], guess: 2 } } });
+  await h.open(SERIES);
+  const row = h.document.querySelector('[data-id="je-maintainerr-mark"]'), asked = () => h.requests.filter(r => r.path.endsWith('/copies')).length;
+  for (const [type, clientX] of [['pointerenter', 40], ['pointermove', 41], ['pointerleave', 42]]) row.dispatchEvent(new h.window.MouseEvent(type, { clientX }));
+  await new Promise(resolve => setTimeout(resolve, 100)); assert.equal(asked(), 0, 'the pointer only crossed it');
+  row.dispatchEvent(new h.window.Event('pointerdown')); await h.settle(); assert.equal(asked(), 1);
+  row.click(); await h.settle();
+  assert.ok(h.document.querySelector('.je-mt-copy')); assert.equal(asked(), 1);
+});
 test('with Reclaimerr, marking a series kept in two Sonarr copies asks which copy, preselecting its own (upstream 253bdf78)', async t => {
   const copies = [{ id: 1, name: 'Sonarr', path: '/tv/Show' }, { id: 2, name: 'Sonarr 4K', path: '/tv4k/Show' }];
   // The harness answers a GET by its last path segment: item/<id>/copies reads states.copies.
@@ -493,4 +691,66 @@ test('with Reclaimerr, marking a series kept in two Sonarr copies asks which cop
   // A movie, or a series kept once, asks for no copy.
   h.JE.removalMenu.postpone(SERIES, { Marked: false }, null, 'mark', undefined, { copies: copies.slice(0, 1), guess: null });
   assert.equal(h.$('.je-mt-dialog .je-mt-copy'), null);
+});
+
+for (const [zone, now] of [['America/Los_Angeles', '2026-11-20T20:00:00-08:00'], ['Pacific/Auckland', '2026-11-20T08:00:00+13:00']]) test(`the exact-day field offers local days Reclaimerr takes, and starts on one, in ${zone}`, async t => {
+  const was = process.env.TZ;
+  process.env.TZ = zone;
+  t.after(() => { process.env.TZ = was; });
+  const h = setup(t, { provider: 'reclaimerr' }), start = Date.parse(now), realNow = h.window.Date.now;
+  h.window.Date.now = () => start;
+  t.after(() => { h.window.Date.now = realNow; });
+  const open = (state, mode) => { h.JE.removalMenu.postpone(SERIES, state, null, mode); return h.$('.je-mt-date'); };
+
+  const scheduled = open({ Marked: true, DeleteAt: start + 3 * 86400000, CollectionId: -4 });
+  assert.deepEqual([scheduled.min, scheduled.value], ['2026-11-21', '2026-11-23'], 'tomorrow can be picked');
+  assert.equal(open({ Marked: false }, 'mark').value, '2026-12-20');
+
+  // A cleanup candidate only moves later than its deadline, here in the afternoon of the 25th.
+  const deadline = new Date(2026, 10, 25, 15).getTime();
+  const candidate = open({ Marked: true, DeleteAt: deadline, CollectionId: 2 });
+  assert.deepEqual([candidate.min, candidate.value], ['2026-11-26', '2026-11-26']);
+  candidate.value = '2026-11-25';
+  h.click(h.$('.je-mt-applydate'));
+  await h.settle();
+  assert.equal(h.requests.length, 0, 'a day it refuses is not sent');
+  assert.ok(h.$('.je-mt-dialog'), 'and the dialog stays');
+  candidate.value = candidate.min;
+  h.click(h.$('.je-mt-applydate'));
+  await h.settle();
+  assert.ok(Date.parse(h.requests.at(-1).body.date) > deadline);
+});
+
+test('the day chooser goes with its page and its user, and keeps the focus while it is open', async t => {
+  const h = setup(t, { provider: 'reclaimerr', html: '<button id="behind">page</button>' });
+  const open = () => { h.JE.removalMenu.postpone(SERIES, { Marked: false }, h.$('#behind'), 'mark'); return h.$('.je-mt-dialog'); };
+  const tab = (shiftKey = false) => {
+    const event = new h.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+    h.document.activeElement.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const dialog = open(), first = dialog.querySelector('.je-mt-x'), last = dialog.querySelector('.je-mt-applydate');
+  last.focus();
+  assert.equal(tab(), true); assert.equal(h.document.activeElement, first);
+  assert.equal(tab(true), true); assert.equal(h.document.activeElement, last);
+  dialog.querySelector('.je-mt-input').focus();
+  assert.equal(tab(), false, 'inside, Tab moves on by itself');
+  h.$('#behind').focus();
+  assert.ok(dialog.contains(h.document.activeElement), 'the page behind cannot take the focus');
+
+  h.window.dispatchEvent(new h.window.Event('hashchange'));
+  assert.equal(h.$('.je-mt-dialog'), null, 'another page');
+  h.$('#behind').focus();
+  assert.equal(h.document.activeElement.id, 'behind', 'closed, it lets go');
+  open(); h.switchUser();
+  assert.equal(h.$('.je-mt-dialog'), null, 'another user');
+});
+
+test('the day chooser does not fight over the focus with a menu that closes, and has it once the menu is gone', t => {
+  const h = setup(t, { provider: 'reclaimerr', html: '<button id="behind">page</button>' });
+  const menu = rivalWindow(h.document, h.$('#behind'));
+  h.JE.removalMenu.postpone(SERIES, { Marked: false }, h.$('#behind'), 'mark');
+  assert.ok(menu.answers < 10, `the menu had to take the focus back ${menu.answers} times`);
+  menu.close();
+  assert.ok(h.$('.je-mt-dialog').contains(h.document.activeElement), 'the day chooser has the focus');
 });

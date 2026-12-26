@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness } from '../../helpers/harness.mjs';
+import { createApiClient, createHarness } from '../../helpers/harness.mjs';
+import { sessionStub, sharedWindow } from '../../helpers/shared-window.mjs';
 
 // The two opt-in Status families: Leaving soon (server-resolved Leaving facts
 // on the tag cache entry) and the web direct-play warning
@@ -27,100 +28,117 @@ function playback(kind) {
   return { MediaSources: [{ SupportsDirectPlay: false, SupportsDirectStream: false, Container: 'mkv', TranscodeReasons: ['VideoCodecNotSupported', 'AudioCodecNotSupported'], MediaStreams: streams, DefaultAudioStreamIndex: 1 }] };
 }
 
-/** The direct-play request deadline (tag-direct-play.js DEADLINE_MS). */
-const DEADLINE_MS = 15000;
+/** The direct-play request deadline (tag-direct-play.js DEADLINE_MS), and how long it collects answers before it stores them (PERSIST_DELAY_MS). */
+const DEADLINE_MS = 15000, PERSIST_MS = 2000;
+
+/** Status Tags with the direct-play module in a browser whose observers, idle periods and requests are those of the test on the page (`h.live`). */
+function openPage() {
+  const renderers = new Map(), session = sessionStub('user-a', 'server-a');
+  const live = { idle: [], saves: [] };
+  class Observer {
+    constructor(callback) { this.callback = callback; this.targets = new Set(); live.observers.push(this); }
+    observe(target) { this.targets.add(target); if (live.autoIntersect) this.callback([{ target, isIntersecting: true }]); }
+    unobserve(target) { this.targets.delete(target); }
+    disconnect() { this.targets.clear(); }
+  }
+  const h = createHarness({
+    globals: { IntersectionObserver: Observer, requestIdleCallback: (fn) => { live.idle.push(fn); return live.idle.length; } },
+    JE: {
+      currentSettings: {}, pluginConfig: {}, t: translate, session,
+      _cacheManager: { register() {}, markDirty() {} },
+      tagPipeline: { tagStripRevision: () => 'none', registerRenderer: (name, r) => renderers.set(name, { ...r, render: (el, item, extras = {}) => r.render(el, item, { stripRevision: 'none', ...extras }) }), getRenderer: name => renderers.get(name), peekServerEntry: () => null, clearProcessed() {}, scheduleScan() {} },
+    },
+  });
+  h.document.documentElement.setAttribute('lang', 'en-US');
+  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'tags/tag-direct-play.js', 'tags/status-vocabulary.js', 'tags/statustags.js']) h.load(file);
+  return Object.assign(h, { renderers, live, userChange: session.listeners });
+}
+
+function resetPage(h, { settings, plugin, cards, store, apiClient, answer, hold, honourAbort, autoIntersect }) {
+  const { JE, window, live } = h;
+  JE.session.signIn();
+  JE.tagDirectPlay.setProfile(null);
+  // The module has at most one idle slice and one save waiting. Those of the last test find nothing left to do.
+  for (const fn of live.idle.splice(0)) fn({ timeRemaining: () => 50, didTimeout: false });
+  for (const fn of live.saves.splice(0)) fn();
+  live.idle.length = 0;
+  Object.assign(live, { autoIntersect, observers: [], requests: [], pending: [], deadlines: [], network: { open: 0, peak: 0 }, now: NOW });
+  const { requests, pending, deadlines, network } = live;
+  JE.currentSettings = { statusTagsEnabled: true, statusTagsTrending: false, ...settings };
+  JE.pluginConfig = { StatusTagsEnabled: true, TmdbEnabled: false, TagCacheServerMode: true, ...plugin };
+  if (store) JE.tagCacheStore = store;
+  window.ApiClient = createApiClient({
+    getUrl: (path, params) => (params ? `${path}?${new URLSearchParams(params)}` : path),
+    ajax: async (request) => {
+      assert.ok(request.url.includes('status-tags/trending'), `unexpected ApiClient request ${request.url}`);
+      return { source: null, movies: {}, series: {} };
+    },
+    ...apiClient,
+  });
+  window.fetch = async (url, init) => {
+    const id = /Items\/([^/]+)\/PlaybackInfo/.exec(url)?.[1];
+    assert.ok(id, `unexpected request ${url}`);
+    assert.equal(init.method, 'POST');
+    requests.push({ id, body: JSON.parse(init.body), url, headers: init.headers, signal: init.signal });
+    network.open++;
+    network.peak = Math.max(network.peak, network.open);
+    try {
+      if (hold) {
+        await new Promise((resolve, reject) => {
+          pending.push(resolve);
+          if (honourAbort) init.signal.addEventListener('abort', () => reject(new window.DOMException('The operation was aborted.', 'AbortError')), { once: true });
+        });
+      }
+      const kind = answer(id);
+      if (kind instanceof Error) throw kind;
+      return { ok: true, status: 200, json: async () => playback(kind) };
+    } finally { network.open--; }
+  };
+  // Request deadlines pass by hand (expire()); every other timer is real.
+  const realSetTimeout = window.setTimeout.bind(window), realClearTimeout = window.clearTimeout.bind(window);
+  window.setTimeout = (fn, ms, ...rest) => {
+    if (ms === PERSIST_MS) live.saves.push(fn);
+    if (ms !== DEADLINE_MS) return realSetTimeout(fn, ms, ...rest);
+    const timer = { fn };
+    deadlines.push(timer);
+    return timer;
+  };
+  window.clearTimeout = (timer) => {
+    const at = deadlines.indexOf(timer);
+    if (at >= 0) deadlines.splice(at, 1);
+    else realClearTimeout(timer);
+  };
+  window.Date.now = () => live.now;
+  h.document.body.innerHTML = Array.from({ length: cards }, (_, i) => card(`c${i}`)).join('');
+  JE.initializeStatusTags();
+}
+const sharedPage = sharedWindow({ open: openPage, reset: resetPage });
 
 /**
- * Status Tags with the direct-play module. PlaybackInfo answers come from
+ * Status Tags with the direct-play module, after a sign-in with nothing
+ * answered yet. PlaybackInfo answers come from
  * `answer(id)` (a kind for playback(), or a function throwing), each request
  * (a fetch) is recorded, and may be held until released; a held request is
  * aborted by its signal like a real fetch, unless `honourAbort` is false.
  * Request deadlines only pass when a test calls expire(). Idle slices only
  * run when a test calls slice(); IntersectionObserver entries only when it
  * calls intersect() (or, with autoIntersect, on observe).
+ * `own`: newly loaded modules in a window of the test's own, for a test about
+ * what the direct-play module counts or hooks up once in the page's lifetime.
  */
-function setup(t, { settings = {}, plugin = {}, cards = 3, answer = () => 'transcode', hold = false, honourAbort = true, autoIntersect = true, store = null, apiClient = {} } = {}) {
-  const renderers = new Map();
-  const userChange = new Map();
-  const requests = [];
-  const pending = [];
-  const network = { open: 0, peak: 0 };
-  const idle = [];
-  const observers = [];
-  class Observer {
-    constructor(callback) { this.callback = callback; this.targets = new Set(); observers.push(this); }
-    observe(target) { this.targets.add(target); if (autoIntersect) this.callback([{ target, isIntersecting: true }]); }
-    unobserve(target) { this.targets.delete(target); }
-    disconnect() { this.targets.clear(); }
-  }
-  const h = createHarness({
-    html: Array.from({ length: cards }, (_, i) => card(`c${i}`)).join(''),
-    globals: { IntersectionObserver: Observer, requestIdleCallback: (fn) => { idle.push(fn); return idle.length; } },
-    JE: {
-      currentSettings: { statusTagsEnabled: true, statusTagsTrending: false, ...settings },
-      pluginConfig: { StatusTagsEnabled: true, TmdbEnabled: false, TagCacheServerMode: true, ...plugin },
-      t: translate,
-      session: { getUserId: () => 'user-a', getServerId: () => 'server-a', getEpoch: () => 0, isCurrent: () => true, onUserChange: (name, fn) => userChange.set(name, fn) },
-      _cacheManager: { register() {}, markDirty() {} },
-      tagCacheStore: store || undefined,
-      tagPipeline: { tagStripRevision: () => 'none', registerRenderer: (name, r) => renderers.set(name, { ...r, render: (el, item, extras = {}) => r.render(el, item, { stripRevision: 'none', ...extras }) }), getRenderer: name => renderers.get(name), peekServerEntry: () => null, clearProcessed() {}, scheduleScan() {} },
-    },
-    apiClient: {
-      getUrl: (path, params) => (params ? `${path}?${new URLSearchParams(params)}` : path),
-      getCurrentUserId: () => 'user-a',
-      ajax: async (request) => {
-        assert.ok(request.url.includes('status-tags/trending'), `unexpected ApiClient request ${request.url}`);
-        return { source: null, movies: {}, series: {} };
-      },
-      ...apiClient,
-    },
-    fetch: async (url, init) => {
-      const id = /Items\/([^/]+)\/PlaybackInfo/.exec(url)?.[1];
-      assert.ok(id, `unexpected request ${url}`);
-      assert.equal(init.method, 'POST');
-      requests.push({ id, body: JSON.parse(init.body), url, headers: init.headers, signal: init.signal });
-      network.open++;
-      network.peak = Math.max(network.peak, network.open);
-      try {
-        if (hold) {
-          await new Promise((resolve, reject) => {
-            pending.push(resolve);
-            if (honourAbort) init.signal.addEventListener('abort', () => reject(new h.window.DOMException('The operation was aborted.', 'AbortError')), { once: true });
-          });
-        }
-        const kind = answer(id);
-        if (kind instanceof Error) throw kind;
-        return { ok: true, status: 200, json: async () => playback(kind) };
-      } finally { network.open--; }
-    },
-  });
-  t.after(() => h.close());
-  // Request deadlines pass by hand (expire()); every other timer is real.
-  const deadlines = [];
-  const realSetTimeout = h.window.setTimeout.bind(h.window);
-  const realClearTimeout = h.window.clearTimeout.bind(h.window);
-  h.window.setTimeout = (fn, ms, ...rest) => {
-    if (ms !== DEADLINE_MS) return realSetTimeout(fn, ms, ...rest);
-    const timer = { fn };
-    deadlines.push(timer);
-    return timer;
-  };
-  h.window.clearTimeout = (timer) => {
-    const at = deadlines.indexOf(timer);
-    if (at >= 0) deadlines.splice(at, 1);
-    else realClearTimeout(timer);
-  };
-  let now = NOW;
-  h.window.Date.now = () => now;
-  h.document.documentElement.setAttribute('lang', 'en-US');
-  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'tags/tag-direct-play.js', 'tags/status-vocabulary.js', 'tags/statustags.js']) h.load(file);
-  h.JE.initializeStatusTags();
+function setup(t, { settings = {}, plugin = {}, cards = 3, answer = () => 'transcode', hold = false, honourAbort = true, autoIntersect = true, store = null, apiClient = {}, own = false } = {}) {
+  const options = { settings, plugin, cards, answer, hold, honourAbort, autoIntersect, store, apiClient };
+  let h;
+  if (own) { h = openPage(); t.after(() => h.close()); resetPage(h, options); } else h = sharedPage(t, options);
+  const { live, renderers } = h, { requests, pending, deadlines, network, observers, idle } = live;
+  // A request the test never answered would keep its place among the two that may be on the network.
+  if (hold) t.after(async () => { pending.splice(0).forEach(r => r()); await settle(); await settle(); });
   const hosts = [...h.document.querySelectorAll('.je-tag-host')];
   const renderer = renderers.get('status');
   const settle = () => new Promise(resolve => setTimeout(resolve, 0));
-  return Object.assign(h, {
-    hosts, requests, idle, observers, userChange, renderer, network, deadlines,
-    setNow(ms) { now = ms; },
+  return {
+    ...h, hosts, requests, idle, observers, renderer, network, deadlines,
+    setNow(ms) { live.now = ms; },
     show(entry, host = hosts[0], id = 'item1') {
       delete host.closest('.card').dataset.jeStatusTagged;
       host.querySelectorAll('.status-overlay-container').forEach(n => n.remove());
@@ -143,7 +161,7 @@ function setup(t, { settings = {}, plugin = {}, cards = 3, answer = () => 'trans
     /** Let every pending request deadline pass. */
     async expire() { deadlines.splice(0).forEach(timer => timer.fn()); await settle(); await settle(); },
     settle,
-  });
+  };
 }
 
 const LEAVING = { settings: { statusTagsLeaving: true }, plugin: { LeavingSoonAvailable: true } };
@@ -201,61 +219,73 @@ test('Leaving soon counts local calendar days and redraws at midnight', t => {
   assert.equal(h.badge(), 'Leaving today');
 });
 
-test('direct play: classify reads the first source, reasons from the answer or the transcoding URL', () => {
-  const h = createHarness({ JE: { t: translate } });
-  try {
-    h.load('tags/tag-direct-play.js');
-    const dp = h.JE.tagDirectPlay;
-    assert.equal(dp.classify(playback('direct')).directPlay, true);
-    const remux = dp.classify(playback('remux'));
-    assert.deepEqual([remux.directPlay, remux.remux, remux.container], [false, true, 'mkv']);
-    const transcode = dp.classify(playback('transcode'));
-    assert.deepEqual([transcode.remux, transcode.video, transcode.audio], [false, 'hevc', 'dts']);
-    assert.equal(dp.describe(transcode, 'Transcode'), 'Transcode: video codec hevc, audio codec dts');
-    const fromUrl = dp.classify({ MediaSources: [{ SupportsDirectPlay: false, TranscodingUrl: '/videos/x/master.m3u8?TranscodeReasons=ContainerBitrateExceedsLimit,SubtitleCodecNotSupported', MediaStreams: [] }] });
-    assert.deepEqual([...fromUrl.reasons], ['ContainerBitrateExceedsLimit', 'SubtitleCodecNotSupported']);
-    assert.equal(dp.describe(fromUrl, 'Transcode'), 'Transcode: bitrate, subtitles');
-    assert.equal(dp.describe({ ...fromUrl, reasons: ['SomethingNew'] }, 'Transcode'), 'Transcode: other');
-    assert.equal(dp.classify({ MediaSources: [] }), null);
-    // The profile has jellyfin-web's shape and a stable hash (its contents: the fixture test below).
-    const profile = dp.profile();
-    assert.ok(Array.isArray(profile.DirectPlayProfiles) && Array.isArray(profile.CodecProfiles) && Array.isArray(profile.SubtitleProfiles));
-    assert.equal(profile.MaxStaticBitrate, 100000000);
-    assert.match(dp.profileHash(), /^[0-9a-f]{8}$/);
-    assert.equal(dp.profileHash(), dp.profileHash());
-    dp.setProfile({ DirectPlayProfiles: [] });
-    assert.notEqual(dp.profileHash(), null);
-    assert.deepEqual(dp.profile(), { DirectPlayProfiles: [] });
-  } finally { h.close(); }
+test('direct play: classify reads the first source, reasons from the answer or the transcoding URL', t => {
+  const dp = setup(t).JE.tagDirectPlay;
+  assert.equal(dp.classify(playback('direct')).directPlay, true);
+  const remux = dp.classify(playback('remux'));
+  assert.deepEqual([remux.directPlay, remux.remux, remux.container], [false, true, 'mkv']);
+  const transcode = dp.classify(playback('transcode'));
+  assert.deepEqual([transcode.remux, transcode.video, transcode.audio], [false, 'hevc', 'dts']);
+  assert.equal(dp.describe(transcode, 'Transcode'), 'Transcode: video codec hevc, audio codec dts');
+  const fromUrl = dp.classify({ MediaSources: [{ SupportsDirectPlay: false, TranscodingUrl: '/videos/x/master.m3u8?TranscodeReasons=ContainerBitrateExceedsLimit,SubtitleCodecNotSupported', MediaStreams: [] }] });
+  assert.deepEqual([...fromUrl.reasons], ['ContainerBitrateExceedsLimit', 'SubtitleCodecNotSupported']);
+  assert.equal(dp.describe(fromUrl, 'Transcode'), 'Transcode: bitrate, subtitles');
+  assert.equal(dp.describe({ ...fromUrl, reasons: ['SomethingNew'] }, 'Transcode'), 'Transcode: other');
+  assert.equal(dp.classify({ MediaSources: [] }), null);
+  // The profile has jellyfin-web's shape and a stable hash (its contents: the fixture test below).
+  const profile = dp.profile();
+  assert.ok(Array.isArray(profile.DirectPlayProfiles) && Array.isArray(profile.CodecProfiles) && Array.isArray(profile.SubtitleProfiles));
+  assert.equal(profile.MaxStaticBitrate, 100000000);
+  assert.match(dp.profileHash(), /^[0-9a-f]{8}$/);
+  assert.equal(dp.profileHash(), dp.profileHash());
+  dp.setProfile({ DirectPlayProfiles: [] });
+  assert.notEqual(dp.profileHash(), null);
+  assert.deepEqual(dp.profile(), { DirectPlayProfiles: [] });
 });
 
 /** A value from the page's realm as a plain one (deepEqual compares prototypes). */
 const plain = value => JSON.parse(JSON.stringify(value));
 const WEB_PROFILE = JSON.parse(readFileSync(new URL('../../../fixtures/direct-play-web-12.1-chromium.json', import.meta.url), 'utf8'));
 
-/**
- * The module in a browser that answers like the one the fixture was
- * captured in: its user agent, canPlayType answers (per element type),
- * speaker count, MediaSource and text tracks, and the case's local settings.
- */
-function capturedBrowser(t, kase, { userAgent = WEB_PROFILE.userAgent, apiClient = {}, session = {} } = {}) {
+function openCaptured() {
   const h = createHarness({
-    JE: { t: translate, session: { getUserId: () => 'u1', ...session } },
-    apiClient: { getCurrentUserId: () => 'u1', getSavedEndpointInfo: () => ({}), ...apiClient },
+    JE: { t: translate, session: {} },
     globals: {
       MediaSource: function MediaSource() {},
       AudioContext: class { constructor() { this.destination = { maxChannelCount: WEB_PROFILE.env.speakers }; } close() { return Promise.resolve(); } },
     },
   });
-  t.after(() => h.close());
-  Object.defineProperty(h.window.navigator, 'userAgent', { value: userAgent, configurable: true });
   const { HTMLMediaElement, HTMLAudioElement } = h.window;
-  HTMLMediaElement.prototype.canPlayType = function canPlayType(type) { return kase.canPlayType[`${this instanceof HTMLAudioElement ? 'audio' : 'video'}|${type}`] ?? ''; };
+  HTMLMediaElement.prototype.canPlayType = function canPlayType(type) { return h.canPlayType[`${this instanceof HTMLAudioElement ? 'audio' : 'video'}|${type}`] ?? ''; };
   Object.defineProperty(HTMLMediaElement.prototype, 'textTracks', { get: () => (WEB_PROFILE.env.textTracks ? [] : undefined), configurable: true });
   h.window.HTMLCanvasElement.prototype.getContext = () => ({}); // Chromium draws 2D (PGS rendering needs it)
   Object.defineProperty(HTMLMediaElement.prototype, 'audioTracks', { get: () => (WEB_PROFILE.env.audioTracks ? [] : undefined), configurable: true });
-  for (const [key, value] of Object.entries(kase.settings)) h.window.localStorage.setItem(key.replace(/^USER-/, 'u1-'), value);
   h.load('tags/tag-direct-play.js');
+  return h;
+}
+function resetCaptured(h, { kase, userAgent, apiClient, session }) {
+  h.canPlayType = kase.canPlayType;
+  h.JE.session = { getUserId: () => 'u1', ...session };
+  h.window.ApiClient = createApiClient({ getCurrentUserId: () => 'u1', getSavedEndpointInfo: () => ({}), ...apiClient });
+  Object.defineProperty(h.window.navigator, 'userAgent', { value: userAgent, configurable: true });
+  for (const [key, value] of Object.entries(kase.settings)) h.window.localStorage.setItem(key.replace(/^USER-/, 'u1-'), value);
+  h.JE.tagDirectPlay.setProfile(null); // built anew from these
+}
+const sharedCaptured = sharedWindow({ open: openCaptured, reset: resetCaptured });
+
+/**
+ * The module in a browser that answers like the one the fixture was
+ * captured in: its user agent, canPlayType answers (per element type),
+ * speaker count, MediaSource and text tracks, and the case's local settings.
+ * `own`: newly loaded in a window of the test's own, for a test of the session
+ * hook, which the module registers once.
+ */
+function capturedBrowser(t, kase, { userAgent = WEB_PROFILE.userAgent, apiClient = {}, session = {}, own = false } = {}) {
+  const options = { kase, userAgent, apiClient, session };
+  if (!own) return sharedCaptured(t, options);
+  const h = openCaptured();
+  t.after(() => h.close());
+  resetCaptured(h, options);
   return h;
 }
 
@@ -332,7 +362,7 @@ test('direct play: the profile and its hash follow the signed-in user and the pl
   const [defaults, settings, burnIn] = WEB_PROFILE.cases;
   let user = 'u1';
   const hooks = new Map();
-  const h = capturedBrowser(t, defaults, { apiClient: { getCurrentUserId: () => user }, session: { getUserId: () => user, onUserChange: (name, fn) => hooks.set(name, fn) } });
+  const h = capturedBrowser(t, defaults, { own: true, apiClient: { getCurrentUserId: () => user }, session: { getUserId: () => user, onUserChange: (name, fn) => hooks.set(name, fn) } });
   const dp = h.JE.tagDirectPlay;
   const host = h.document.createElement('div');
   h.document.body.append(host);
@@ -400,7 +430,7 @@ test('direct play: a native answer pending across a user switch is dropped, and 
   const [defaults, settings] = WEB_PROFILE.cases;
   let user = 'u1';
   const hooks = new Map();
-  const h = capturedBrowser(t, defaults, { apiClient: { getCurrentUserId: () => user }, session: { getUserId: () => user, onUserChange: (name, fn) => hooks.set(name, fn) } });
+  const h = capturedBrowser(t, defaults, { own: true, apiClient: { getCurrentUserId: () => user }, session: { getUserId: () => user, onUserChange: (name, fn) => hooks.set(name, fn) } });
   for (const [key, value] of Object.entries(settings.settings)) if (key.startsWith('USER-')) h.window.localStorage.setItem(key.replace(/^USER-/, 'u2-'), value);
   const asked = [];
   h.window.NativeShell = { AppHost: { getDeviceProfile: (builder) => { const answer = { ...builder(defaults.options), Name: `shell-${user}` }; return new Promise(resolve => asked.push({ user, answer, resolve: () => resolve(answer) })); } } };
@@ -673,7 +703,7 @@ test('direct play: a released card is watched again when its answer lapses, and 
 });
 
 test('direct play: another profile or bitrate lapses the answers of the released cards', async t => {
-  const h = setup(t, { cards: 2, settings: { statusTagsDirectPlay: true }, autoIntersect: false });
+  const h = setup(t, { own: true, cards: 2, settings: { statusTagsDirectPlay: true }, autoIntersect: false });
   let navigated = () => assert.fail('the navigation hook was never registered');
   h.JE.core.navigation = { onNavigate(fn) { navigated = fn; } };
   h.hosts.forEach((host, i) => { h.show(movie(), host, `m${i}`); h.intersect(host); });
@@ -937,7 +967,7 @@ test('direct play: when ApiClient\'s own header writer sets no Authorization, no
 });
 
 test('direct play: a request that never settles is aborted at its deadline and frees its slot, also across a reset and a user switch', async t => {
-  const h = setup(t, { cards: 6, settings: { statusTagsDirectPlay: true }, hold: true });
+  const h = setup(t, { own: true, cards: 6, settings: { statusTagsDirectPlay: true }, hold: true });
   const dp = h.JE.tagDirectPlay;
   h.show(movie(), h.hosts[0], 's1');
   h.show(movie(), h.hosts[1], 's2');
@@ -974,7 +1004,7 @@ test('direct play: a request that never settles is aborted at its deadline and f
 
 test('direct play: a stalled item counts as failed and is asked again only after the retry delay; an answer after the deadline is ignored', async t => {
   // A fetch that ignores the abort and answers late (the slot must not wait for it).
-  const h = setup(t, { cards: 3, settings: { statusTagsDirectPlay: true }, hold: true, honourAbort: false, answer: () => 'remux' });
+  const h = setup(t, { own: true, cards: 3, settings: { statusTagsDirectPlay: true }, hold: true, honourAbort: false, answer: () => 'remux' });
   const dp = h.JE.tagDirectPlay;
   h.show(movie(), h.hosts[0], 'st');
   await h.slice();

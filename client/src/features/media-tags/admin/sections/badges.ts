@@ -112,7 +112,7 @@ const LEAVING_STATES: Readonly<Record<string, 'on' | 'off'>> = { 'Up to date': '
  * @param s - The last status answer.
  * @returns {{key: string, state: string}}
  */
-export function leavingState(configured: boolean, s: LeavingStatus | null): { key: string; state: 'on' | 'off' | 'warn' } {
+function leavingState(configured: boolean, s: LeavingStatus | null): { key: string; state: 'on' | 'off' | 'warn' } {
     const key = !configured ? 'No source set' : !s ? 'Status unavailable' : s.LastError ? 'Last refresh failed: {error}' : s.LastSuccess ? 'Up to date' : 'Not read yet';
     return { key, state: own(LEAVING_STATES, key) ?? 'warn' };
 }

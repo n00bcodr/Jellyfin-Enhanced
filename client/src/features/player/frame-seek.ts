@@ -1,13 +1,17 @@
-import { playerUnsupportedText, type PlayerContext, type TrackKind } from './context';
+import { playerUnsupportedText, refusedInGroup, type PlayerContext } from './context';
 import type { SeekHistory } from './osd-seek-history';
-import { decodeItem, decodeSegments, decodeSessions, type MediaSegment, type Stream, type PlayingSession } from './wire';
+import { decodeItem, decodeStreams, type Stream } from './wire';
 import { getActiveMediaSourceId, normalizeItemId, parseItemIdFromVideosSrc } from './identity';
+import { osdElement, osdItemId } from '../shared/osd-playback';
 /**
  * @param history The position Jump to Last Position returns to, shared with the OSD's history.
  * @param jumpToLastOsdPosition Jump to Last Position for a player without a `<video>` (osd-seek-history.ts).
+ * @param resolveItemId The item a `<video>` plays (now-playing.ts; that script loads after this one, so it is looked up
+ *   on each press).
  */
-export function installFrameSeek(context: PlayerContext, history: SeekHistory, jumpToLastOsdPosition: () => void) {
- const { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback } = context;
+export function installFrameSeek(context: PlayerContext, history: SeekHistory, jumpToLastOsdPosition: () => void,
+ resolveItemId: (video: HTMLVideoElement) => Promise<string | null>) {
+ const { JE, ApiClient, lifetime, getVideo, tWithFallback, group, playing: playingHere } = context;
     // Frame Step (YouTube-style , / .). FPS cached per (itemId + media source) so series
     // auto-play swaps don't cross-pollute. Transient failures fall back to 24 without caching.
     const FRAME_STEP_FALLBACK_FPS = 24;
@@ -16,9 +20,21 @@ export function installFrameSeek(context: PlayerContext, history: SeekHistory, j
     let _frameOverlay: HTMLElement | null = null;
     let _frameOverlayHideTimer: number | null = null;
     let _frameOverlayFadeTimer: number | null = null;
-    const _fallbackFpsWarned = new Set();
+    const _fallbackFpsWarned = new Set<string>();
+    /** Source URL -> the item it plays: an HLS source names none, and the server is asked once, not on every press. */
+    const _itemOfSource = new Map<string, Promise<string | null>>();
 
-
+    function playingItemId(video: HTMLVideoElement): Promise<string | null> {
+        const source = video.currentSrc || video.src;
+        const known = _itemOfSource.get(source);
+        if (known) return known;
+        const lookup = resolveItemId(video).catch(() => null).then(itemId => {
+            if (!itemId && _itemOfSource.get(source) === lookup) _itemOfSource.delete(source);
+            return itemId;
+        });
+        if (source) _itemOfSource.set(source, lookup);
+        return lookup;
+    }
 
     function pickFps(stream: Stream | null | undefined) {
         if (!stream) return null;
@@ -29,6 +45,9 @@ export function installFrameSeek(context: PlayerContext, history: SeekHistory, j
         }
         return null;
     }
+
+    /** The rate Jellyfin's player in this page knows of what `video` shows. */
+    const fpsInPage = (video: HTMLVideoElement) => pickFps(decodeStreams(playingHere(video)?.source).find(({ Type }) => Type === 'Video'));
 
     async function fetchFpsForItem(itemId: string, activeMediaSourceId: string | null) {
         if (!itemId || !ApiClient) return null;
@@ -60,7 +79,8 @@ export function installFrameSeek(context: PlayerContext, history: SeekHistory, j
 
     async function resolveFps(video: HTMLVideoElement) {
         const lease = lifetime.lease(video);
-        const itemId = getCurrentVideoItemId();
+        const itemId = await playingItemId(video);
+        if (!lease.current()) return FRAME_STEP_FALLBACK_FPS; // the press is stale: frameStep drops it
         const cacheKey = getFpsCacheKey(itemId, video);
         const cached = cacheKey ? _fpsCache.get(cacheKey) : undefined;
         if (cached !== undefined) return cached;
@@ -80,14 +100,15 @@ export function installFrameSeek(context: PlayerContext, history: SeekHistory, j
                     : `${itemId}|src:${(video?.currentSrc || video?.src || '').split('?')[0]}`)
                 : null;
             if (lease.current() && finalKey && isReal) _fpsCache.set(finalKey, fps);
-            if (lease.current() && !isReal && itemId && !_fallbackFpsWarned.has(itemId)) {
+            const warnKey = itemId ?? (video.currentSrc || video.src);
+            if (lease.current() && !isReal && !_fallbackFpsWarned.has(warnKey)) {
                 try {
                     JE.toast(tWithFallback(
                         'toast_frame_step_fps_fallback',
                         'ℹ Frame step using fallback {fps} fps (actual rate unknown)',
                         { fps: FRAME_STEP_FALLBACK_FPS }
                     ));
-                    _fallbackFpsWarned.add(itemId);
+                    _fallbackFpsWarned.add(warnKey);
                 } catch (err) {
                     console.warn('🪼 Jellyfin Enhanced: frame-step fallback toast failed', err);
                 }
@@ -148,6 +169,7 @@ export function installFrameSeek(context: PlayerContext, history: SeekHistory, j
             JE.toast(playerUnsupportedText(context));
             return;
         }
+        if (refusedInGroup(context)) return;
         if (!video.paused) {
             try {
                 const r: unknown = video.pause();
@@ -160,7 +182,7 @@ export function installFrameSeek(context: PlayerContext, history: SeekHistory, j
             }
         }
 
-        const fps = await resolveFps(video);
+        const fps = fpsInPage(video) ?? await resolveFps(video);
         if (!lease.current() || video !== getVideo()) return;
         const frameDuration = 1 / fps;
         const delta = direction === 'forward' ? frameDuration : -frameDuration;
@@ -190,7 +212,20 @@ export function installFrameSeek(context: PlayerContext, history: SeekHistory, j
     let _lastStablePosition: number | null = null;   // updated continuously during normal playback
     // history.position is snapshotted from it at seek start.
     let _jumpingBack = false;
+    // While a restarted stream of the same item finds its place again: where playback was. Until then it plays from
+    // its start for a moment, and the player seeks it, once or twice, to where the old stream was or the user went.
+    let _restartedAt: number | null = null;
+    const RESTART_SLACK_SECONDS = 3;
+    /**
+     * After every jump of a SyncPlay group Jellyfin puts each member exactly on the spot, once or twice. Those are no jumps
+     * to go back from.
+     */
+    const GROUP_SLACK_SECONDS = 2;
+    const putOnTheSpot = (from: number, to: number): boolean => Math.abs(to - from) < GROUP_SLACK_SECONDS && group.active();
     const seekTracked = new Map<HTMLVideoElement, () => void>();
+    const streamedItem = (video: HTMLVideoElement): string | null => parseItemIdFromVideosSrc(video.currentSrc || video.src);
+    /** Forgets the positions of the item before, once another one is known to play. */
+    let _followItem = () => {};
 
     /**
      * Attaches timeupdate + seeking listeners to the given video element to track
@@ -201,25 +236,53 @@ export function installFrameSeek(context: PlayerContext, history: SeekHistory, j
     JE.attachSeekTracker = (video) => {
         if (!video || seekTracked.has(video)) return;
         for (const release of seekTracked.values()) release();
-        seekTracked.clear(); _lastStablePosition = history.position = null; _jumpingBack = false;
+        seekTracked.clear(); _lastStablePosition = _restartedAt = history.position = null; _jumpingBack = false;
 
         // Keep a rolling record of where we actually are during normal playback
         const timeupdate = () => {
+            _followItem();
             if (_jumpingBack) return;
-            if (!video.seeking && Number.isFinite(video.currentTime) && video.currentTime > 0) {
+            if (!video.seeking && Number.isFinite(video.currentTime) && video.currentTime > (_restartedAt === null ? 0 : RESTART_SLACK_SECONDS)) {
+                _restartedAt = null;
                 _lastStablePosition = video.currentTime;
             }
         };
 
         const seeking = () => {
+            _followItem();
             if (_jumpingBack) return;
-            if (_lastStablePosition !== null) {
+            if (_restartedAt !== null) {
+                if (Math.abs(video.currentTime - _restartedAt) > RESTART_SLACK_SECONDS) history.position = _restartedAt;
+                _restartedAt = _lastStablePosition = video.currentTime;
+            } else if (_lastStablePosition !== null && !putOnTheSpot(_lastStablePosition, video.currentTime)) {
                 history.position = _lastStablePosition;
             }
         };
-        video.addEventListener('timeupdate', timeupdate);
-        video.addEventListener('seeking', seeking);
-        seekTracked.set(video, () => { video.removeEventListener('timeupdate', timeupdate); video.removeEventListener('seeking', seeking); });
+        // The next episode plays in the same element: a position of the previous one means nothing in it. A restart of
+        // the same item's stream (another quality or audio track, a seek while transcoding) keeps the position.
+        // An HLS stream names no item. The OSD does, but for the next episode only a moment after it started: until then
+        // the position is kept as if it were a restart, and forgotten as soon as the OSD names another item.
+        const itemNow = () => normalizeItemId(streamedItem(video) ?? osdItemId());
+        // Live TV counts from zero in every new stream. Jellyfin marks the position slider of a stream without a length; the
+        // running time beside it is no sign, because it grows with the stream when the guide has no programme.
+        const endless = () => osdElement('.mdl-slider-background-lower-clear') !== null;
+        let playing = itemNow();
+        _followItem = () => {
+            const now = itemNow();
+            if (now === null || now === playing) return;
+            if (playing !== null) _lastStablePosition = _restartedAt = history.position = null;
+            playing = now;
+        };
+        const loadstart = () => {
+            // A stream before this one that nothing named (no rating button in the controls) can have been another item.
+            const unknown = playing === null;
+            _followItem();
+            if (unknown || itemNow() === null || endless()) playing = _lastStablePosition = history.position = null;
+            _restartedAt = _lastStablePosition;
+        };
+        const listeners = { timeupdate, seeking, loadstart };
+        for (const [type, listener] of Object.entries(listeners)) video.addEventListener(type, listener);
+        seekTracked.set(video, () => { for (const [type, listener] of Object.entries(listeners)) video.removeEventListener(type, listener); });
     };
 
     /**
@@ -231,7 +294,9 @@ export function installFrameSeek(context: PlayerContext, history: SeekHistory, j
             jumpToLastOsdPosition();
             return;
         }
-        if (history.position === null) {
+        _followItem();
+        // While a stream that names no item starts, it can be the next episode's: the position is not used, and not lost either.
+        if (history.position === null || (_restartedAt !== null && streamedItem(video) === null)) {
             JE.toast(tWithFallback('toast_no_last_position', '{{icon:rewind}} No previous position saved'));
             return;
         }
@@ -239,8 +304,10 @@ export function installFrameSeek(context: PlayerContext, history: SeekHistory, j
         history.position = null; // consume it so repeated presses don't loop
         _jumpingBack = true;
         _lastStablePosition = null;    // reset so it re-accumulates after the jump
-        video.currentTime = targetTime;
-        lifetime.timeout(() => { _jumpingBack = false; }, 500);
+        const together = group.seek(video, targetTime);
+        if (!together) video.currentTime = targetTime;
+        // A group goes there once the server has told everybody.
+        lifetime.timeout(() => { _jumpingBack = false; }, together ? 3000 : 500);
 
         const mins = Math.floor(targetTime / 60);
         const secs = Math.floor(targetTime % 60).toString().padStart(2, '0');
@@ -250,8 +317,8 @@ export function installFrameSeek(context: PlayerContext, history: SeekHistory, j
 
 lifetime.onReset(() => {
  _frameOverlay?.remove(); _frameOverlay = null; _frameOverlayHideTimer = _frameOverlayFadeTimer = null;
- for (const release of seekTracked.values()) release(); seekTracked.clear();
+ for (const release of seekTracked.values()) release(); seekTracked.clear(); _followItem = () => {};
  _lastStablePosition = history.position = null; _jumpingBack = false;
- _fpsCache.clear(); _fpsInflight.clear(); _fallbackFpsWarned.clear();
+ _fpsCache.clear(); _fpsInflight.clear(); _itemOfSource.clear(); _fallbackFpsWarned.clear();
 });
 }

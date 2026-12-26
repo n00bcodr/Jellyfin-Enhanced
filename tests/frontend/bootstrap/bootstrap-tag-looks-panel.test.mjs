@@ -8,7 +8,7 @@ const SERIES = 'cccccccccccccccccccccccccccccccc';
 
 /**
  * The real "Where each look applies" section over the real layout controller and tag look module, with the
- * Jellyfin API mocked: /UserViews, /Genres, /Users/{id}/Items and the
+ * Jellyfin API mocked: /UserViews, /Genres, /Items and the
  * tag pipeline's /tag-data (batch mode: no server tag cache). With realSave
  * the real JE.saveUserSettings posts the settings, failing with HTTP 500
  * while saveStatus is 500.
@@ -316,6 +316,7 @@ test('the locked list loads titles once its tab shows, in batches of 50, and unl
   await h.settle(); await h.settle();
   const itemRequests = h.requests.filter(u => u.includes('/Items'));
   assert.equal(itemRequests.length, 2);
+  assert.ok(itemRequests.every(u => new URL(u).pathname === '/Items' && new URL(u).searchParams.get('userId')), itemRequests[0]);
   assert.deepEqual(itemRequests.map(u => new URL(u).searchParams.get('Ids').split(',').length), [50, 10]);
   const items = () => Array.from(h.mount().querySelectorAll('.je-tag-looks-locked-list li'));
   assert.equal(items().length, 60);
@@ -402,6 +403,20 @@ test('a save that fails with HTTP 500 resolves false, restores the locks and rul
   assert.equal(h.rows().length, 0);
 });
 
+test('a rule saved for somebody who has left is told to nobody, neither as saved nor as failed', async t => {
+  for (const answer of ['resolve', 'reject']) {
+    const h = setup(t, { settings: { tagLookRules: [kidsRule] } }), save = {};
+    await h.open();
+    h.JE.saveUserSettings = () => new Promise((resolve, reject) => { Object.assign(save, { resolve, reject }); });
+    h.click(h.buttonIn(h.mount(), 'reviews_delete'));
+    await h.settle();
+    h.io.epoch++; h.io.user = 'somebody-else';
+    save[answer](answer === 'reject' ? new Error('offline') : undefined);
+    await h.settle(); await h.settle();
+    assert.deepEqual(h.toasts, [], answer);
+  }
+});
+
 test('rule actions only stick when the entire form fits in the visible scroller', async t => {
   const h = setup(t);
   const scroller = h.document.createElement('div');
@@ -454,6 +469,50 @@ test('the phone landing puts the form before saved rules, and restores desktop o
   change();
   assert.equal(side.parentElement.lastElementChild, side);
   assert.equal(h.document.activeElement, field);
+});
+
+test('what arrives while the panel is closed is there when it is shown again, and "Unlock all" asks again', async t => {
+  const h = setup(t, { settings: { tagLookRules: [kidsRule], tagLayoutLocks: { [MOVIE]: { layout: 'bands', density: 'full', lockedAt: 1 } } } });
+  let shownAgain;
+  h.JE.internals.enhancedUi.wireTagLooks({ resetAutoCloseTimer() {}, onShowAgain: fn => { shownAgain = fn; } });
+  h.JE.internals.enhancedUi.tagLooksPanel.show();
+  const mount = h.mount(), page = mount.parentNode;
+  mount.remove();
+  await h.settle(); await h.settle();
+  page.append(mount);
+  shownAgain();
+  await h.settle(); await h.settle();
+  assert.match(h.rows()[0], /tag_looks_cond_library:Kids/);
+  assert.match(mount.querySelector('.je-tag-looks-locked-list li').textContent, /Title aa/);
+  const later = [], timers = h.window.setTimeout, unlock = mount.querySelector('.je-tag-looks-unlock-all');
+  h.window.setTimeout = (callback, ms) => { later.push({ callback, ms }); return 0; };
+  h.click(unlock);
+  h.window.setTimeout = timers;
+  assert.equal(unlock.textContent, 'tag_looks_unlock_all_confirm');
+  mount.remove();
+  for (const { callback } of later) callback();
+  page.append(mount);
+  assert.equal(unlock.textContent, 'tag_looks_unlock_all');
+  h.click(unlock);
+  assert.equal(Object.keys(h.JE.currentSettings.tagLayoutLocks).length, 1, 'the first press only asks');
+});
+
+test('a panel is not kept with names that could not be loaded', async t => {
+  for (const [what, path] of [['the libraries', '/UserViews'], ['the genres', '/Genres'], ['the titles of locked items', '/Items']]) {
+    const h = setup(t, { settings: { tagLayoutLocks: { [MOVIE]: { layout: 'bands', density: 'full', lockedAt: 1 } } } });
+    const { ajax } = h.window.ApiClient;
+    let incomplete = 0;
+    const open = async () => {
+      h.JE.internals.enhancedUi.wireTagLooks({ incomplete: () => { incomplete++; } });
+      h.JE.internals.enhancedUi.tagLooksPanel.show();
+      await h.settle(); await h.settle();
+    };
+    await open();
+    assert.equal(incomplete, 0, what);
+    h.window.ApiClient.ajax = async request => { if (new URL(request.url).pathname.endsWith(path)) throw new Error('offline'); return ajax(request); };
+    await open();
+    assert.equal(incomplete, 1, what);
+  }
 });
 
 test('a lock kept or changed elsewhere (the item editor) shows in the locked list at once', async t => {

@@ -1,5 +1,22 @@
 (() => {
-"use strict";(()=>{var t=`      #je-recommendations-container { padding: 5em 0.5em 0; }
+"use strict";(()=>{function o(e,r){if(typeof document>"u"||!document.head||document.getElementById(e))return;let t=document.createElement("style");t.id=e,t.textContent=r,document.head.appendChild(t)}var i=`      .je-msym-rounded {
+        font-family: 'JE Material Symbols Rounded';
+        font-weight: normal;
+        font-style: normal;
+        font-size: 24px;
+        line-height: 1;
+        letter-spacing: normal;
+        text-transform: none;
+        display: inline-block;
+        white-space: nowrap;
+        word-wrap: normal;
+        direction: ltr;
+        -webkit-font-feature-settings: 'liga';
+        -moz-font-feature-settings: 'liga';
+        font-feature-settings: 'liga';
+        -webkit-font-smoothing: antialiased;
+      }
+`;var a=`      #je-recommendations-container { padding: 5em 0.5em 0; }
 
       [dir="ltr"] .je-pad-left {
         padding-left: max(3.3vw, env(safe-area-inset-left)) !important;
@@ -13,60 +30,44 @@
       [dir="rtl"] .je-pad-right {
         padding-left: max(3.3vw, env(safe-area-inset-left)) !important;
       }
-      /* The items container carries the page padding (je-pad-*); once Jellyfin's
-         scroller upgrades it adds its own side padding too, which pushed the
-         first card ~3.3vw to the right of the section heading. */
+
       .je-recommendations-section .emby-scroller {
         padding-left: 0 !important;
         padding-right: 0 !important;
       }
-      /* Standalone (Plugin Pages) host: Jellyfin's userPluginSettingsContainer is
-         padded-left/right, and the rows add je-pad-* on top, which doubled the
-         left gap. Cancel the host's padding so ours is the only one (and the
-         rows can still scroll out to the viewport edge). */
+
       .userPluginSettingsContainer .je-recommendations-page {
         margin-left: calc(-1 * max(3.3vw, env(safe-area-inset-left)));
         margin-right: calc(-1 * max(3.3vw, env(safe-area-inset-right)));
       }
-      /* The title sticks under Jellyfin's header (offset measured in
-         recommendations-render.js) with the same backdrop as the category bar. */
+
       .je-recommendations-title {
         position: sticky;
         top: var(--je-sticky-top, 0px);
         z-index: 3;
-        padding-top: 0.45em;
-        padding-bottom: 0.45em;
+        padding-top: 8px;
+        padding-bottom: 14px;
         display: flex;
         align-items: center;
-        gap: 0.6em;
-        margin-bottom: 0.25em;
-        font-size: 2rem;
-        font-weight: 700;
-        letter-spacing: -0.01em;
-        color: #fff;
-      }
-      .je-recommendations-title .je-reco-logo {
-        height: 1.3em;
-        width: auto;
-        flex-shrink: 0;
-        filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.4));
+        gap: 19px;
+        margin-bottom: 8px;
+        color: rgb(var(--jf-palette-text-primaryChannel, 255 255 255));
       }
 
-      /* Row edge fades and hover scroll arrows */
+
       .je-recommendations-section {
         --je-fade: 56px;
       }
       .je-recommendations-section .emby-scroller {
         scrollbar-width: none;
-        /* Jellyfin defines emby-scroller lazily, so after a reload straight onto
-           the standalone page nothing makes the row scrollable. */
+
         overflow-x: auto;
         overflow-y: hidden;
       }
       .je-recommendations-section .emby-scroller::-webkit-scrollbar {
         display: none;
       }
-      /* Touch screens: Android WebView drops whole rows of posters while scrolling under a mask. */
+
       @media (hover: hover) {
         .je-recommendations-section .emby-scroller.je-fade-r {
           -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - var(--je-fade)), transparent);
@@ -107,30 +108,13 @@
         background: rgba(79, 70, 229, 0.9);
         transform: scale(1.08);
       }
-      .je-msym-rounded {
-        font-family: 'JE Material Symbols Rounded';
-        font-weight: normal;
-        font-style: normal;
-        font-size: 24px;
-        line-height: 1;
-        letter-spacing: normal;
-        text-transform: none;
-        display: inline-block;
-        white-space: nowrap;
-        word-wrap: normal;
-        direction: ltr;
-        -webkit-font-feature-settings: 'liga';
-        -moz-font-feature-settings: 'liga';
-        font-feature-settings: 'liga';
-        -webkit-font-smoothing: antialiased;
-      }
       .je-scroll-btn .je-msym-rounded { font-size: 28px; }
       @media (hover: hover) {
         .je-scroll-btn.show { display: flex; }
         .je-recommendations-section:hover .je-scroll-btn.show { opacity: 1; }
       }
       .je-tile-image {
-        /* Soft off-white rather than pure white, so logo tiles don't glare on dark themes */
+
         background: linear-gradient(145deg, #f3f5f9, #dfe4ee);
         border-radius: 12px;
         box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.07), 0 4px 14px rgba(0, 0, 0, 0.28);
@@ -156,8 +140,7 @@
         align-items: center;
         justify-content: center;
       }
-      /* Dark scrim between the backdrop and the title so the label stays
-         readable on light genre colours (orange, teal) */
+
       .je-genre-tile-image::after {
         content: "";
         position: absolute;
@@ -197,8 +180,7 @@
       .content-primary.je-recommendations-category-page {
         overflow: visible !important;
       }
-      /* --je-sticky-top is the measured height of Jellyfin's header (set in
-         recommendations-category.js); 5.5em is the fallback if none is found. */
+
       .je-recommendations-category-header {
         position: sticky;
         top: var(--je-sticky-top, 5.5em);
@@ -209,8 +191,7 @@
         padding: 0.8em 1.5em;
         margin-top: calc(var(--je-sticky-top, 5.5em) + 0.5em);
       }
-      /* Full-width blur/tint layer behind the bar: it extends past the page's
-         side padding, and the tint only shows once the bar is stuck. */
+
       .je-recommendations-category-header::before,
       .je-recommendations-title::before {
         content: "";
@@ -230,38 +211,32 @@
       .je-recommendations-title.je-stuck::before {
         background-color: rgba(8, 14, 20, 0.82);
       }
+      @supports (color: color-mix(in srgb, red 82%, transparent)) {
+        .je-recommendations-category-header.je-stuck::before,
+        .je-recommendations-title.je-stuck::before {
+          background-color: color-mix(in srgb, var(--jf-palette-background-default, rgb(var(--jf-palette-common-backgroundChannel, 8 14 20))) 82%, transparent);
+        }
+      }
       .je-recommendations-category-header #je-recommendations-category-back {
         flex: 0 0 auto;
       }
       .je-recommendations-category-header h1 {
         margin: 0;
       }
-      /* ---- Filters: the page's, at the end of its title bar, and the same on a category page's header.
-         All | Movies | Series is one segmented control (a faint track holding the three, the chosen one a
-         light chip with dark words); the Filters button (the "More from" sections' button and menu) is a
-         pill of the same ground, its word beside Jellyfin's filter icon, filled like a chosen segment while
-         anything in it narrows the page ("Filters: 2"). What is set is said under the bar, each with its x. */
-      /* (The bar keeps the room above it that the title's own heading had, so it is not stuck until scrolled.) */
+
+
       .je-recommendations-title.je-reco-header {
         flex-wrap: wrap;
-        row-gap: 0.4em;
-        margin-top: 0.67em;
-      }
-      .je-reco-header .je-reco-heading {
-        display: flex;
-        align-items: center;
-        gap: 0.6em;
-        min-width: 0;
-        margin: 0;
-        font: inherit;
-        letter-spacing: inherit;
+        row-gap: 13px;
+        margin-top: 4px;
       }
       .je-reco-tools,
       .je-recommendations-category-controls {
         display: flex;
         align-items: center;
         gap: 0.6em;
-        flex: none;
+        flex: 0 1 auto;
+        flex-wrap: wrap;
       }
       .je-reco-tools {
         margin-inline-start: auto;
@@ -287,7 +262,7 @@
         min-height: 34px;
         margin: 0;
       }
-      /* (The one in use inverted, in the theme's own colours: its text for the ground, its page for the words.) */
+
       .je-recommendations-category-header .jellyseerr-filter-btn.emby-tab-button-active,
       .je-reco-tools .jellyseerr-filter-btn.emby-tab-button-active {
         background: var(--jf-palette-text-primary, #e8e8e8);
@@ -318,11 +293,10 @@
         background: var(--jf-palette-text-primary, #e8e8e8);
         color: var(--jf-palette-background-default, #101010);
       }
-      /* The pill's ::after is only its press area: a theme that draws the chosen tab's bar there (JellyFlix's
-         .emby-tab-button-active::after) would draw it through the words while filters are set. */
+
       .je-reco-tools .jellyseerr-filters-btn.emby-tab-button::after,
       .je-recommendations-category-controls .jellyseerr-filters-btn.emby-tab-button::after { background: none; }
-      /* Forced colours: each an edge, the one in use (and Filters while set) in the system's highlight. */
+
       @media (forced-colors: active) {
         .je-reco-tools .jellyseerr-filters-btn.emby-tab-button,
         .je-recommendations-category-controls .jellyseerr-filters-btn.emby-tab-button,
@@ -335,7 +309,7 @@
       }
       .je-reco-tools .jellyseerr-filters-btn .material-icons,
       .je-recommendations-category-controls .jellyseerr-filters-btn .material-icons { font-size: 1.2em; }
-      /* (Its count is in its words: no dot.) */
+
       .je-reco-tools .jellyseerr-filters-btn[data-on] .material-icons::after,
       .je-recommendations-category-controls .jellyseerr-filters-btn[data-on] .material-icons::after { display: none; }
       .je-reco-tools .jellyseerr-filters-name,
@@ -352,16 +326,14 @@
         box-shadow: 0 0 0 2px var(--jf-palette-primary-main, #00a4dc);
         border-radius: 999px;
       }
-      /* What is set: under the page's title bar, and under a category page's header, on the gutter. */
+
       .je-recommendations-title + .jellyseerr-filters-set,
       .je-recommendations-category-header + .jellyseerr-filters-set {
         margin: 0.2em max(3.3vw, env(safe-area-inset-right)) 0.8em max(3.3vw, env(safe-area-inset-left));
       }
-      /* Nothing matches the filters: said where the rows or the cards would be. */
+
       .je-reco-filters-none { padding-top: 1.5em; }
-      /* On a phone the page's filters take their own row under its title; a category page's go under its
-         title, the sort at the row's end, and with All | Movies | Series beside them the Filters button is its
-         icon alone (its words still name it to a screen reader), with the dot while anything in it is set. */
+
       @media (max-width: 699px) {
         .je-reco-tools { flex: 1 1 100%; margin-inline-start: 0; }
         .je-recommendations-category-header { flex-wrap: wrap; row-gap: 0.7em; }
@@ -370,16 +342,16 @@
           margin-left: 0 !important;
         }
         .je-recommendations-category-controls > #je-recommendations-category-sort { margin-inline-start: auto; }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-filters-btn.emby-tab-button { padding: 0 0.7em; }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-discovery-filter .jellyseerr-filter-btn.emby-tab-button { padding: 0 0.75em; }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-filters-name {
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-btn.emby-tab-button { padding: 0 0.7em; }
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-discovery-filter .jellyseerr-filter-btn.emby-tab-button { padding: 0 0.75em; }
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-name {
           position: absolute;
           width: 1px;
           height: 1px;
           overflow: hidden;
           clip-path: inset(50%);
         }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-filters-btn[data-on] .material-icons::after { display: block; }
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-btn[data-on] .material-icons::after { display: block; }
       }
-    `;var o=t;(function(){"use strict";if(document.getElementById("je-recommendations-tile-styles"))return;let e=document.createElement("style");e.id="je-recommendations-tile-styles",e.textContent=o,document.head.appendChild(e)})();})();
+    `;function s(e,r,t){let n=r.core?.featureContext;if(typeof n!="function")throw new Error(`${e}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);return n(e,r,t)}function c(){let e=window;return{JE:e.JellyfinEnhanced??(e.JellyfinEnhanced={}),api:()=>e.ApiClient}}var l=new WeakMap;function d(e){let r=l.get(e);return r||(r=s("seerr",e,{internalSlots:["recommendationsPage"],internalsObject:()=>e.internals??(e.internals={})}),l.set(e,r)),r}function m(){let{JE:e}=c(),r=d(e).own;return{JE:e,P:r.recommendationsPage??(r.recommendationsPage={})}}o("je-recommendations-icon-styles",i);m().P.injectTileStyles=()=>{o("je-recommendations-tile-styles",a)};})();
 })();

@@ -15,6 +15,31 @@
   var shared = /* @__PURE__ */ sharedModule("features/media-tags/host");
   var export5 = /* @__PURE__ */ sharedExport(shared, "tagRuntimeHost");
 
+  // client/src/features/media-tags/layout/returning-cards.ts
+  function createReturningCards(isWaiting) {
+    const refs = typeof WeakRef === "function" ? /* @__PURE__ */ new Set() : null;
+    const noted = /* @__PURE__ */ new WeakSet();
+    function note(host) {
+      if (!refs || noted.has(host)) return;
+      refs.add(new WeakRef(host));
+      noted.add(host);
+    }
+    function anyBack() {
+      if (!refs) return null;
+      for (const ref of refs) {
+        const host = ref.deref();
+        if (!host || !isWaiting(host)) {
+          refs.delete(ref);
+          if (host) noted.delete(host);
+          continue;
+        }
+        if (host.isConnected) return true;
+      }
+      return false;
+    }
+    return { note, anyBack };
+  }
+
   // client/src/features/media-tags/types/status/backdrop/blur.ts
   function boxSizes(sigma) {
     const width = Math.floor(sigma * 3 * Math.sqrt(2 * Math.PI) / 4 + 0.5);
@@ -825,6 +850,7 @@
   // client/src/features/media-tags/types/status/backdrop/painter.ts
   function createStatusTagBackdrop(JE2) {
     const st = createBackdropState();
+    const returning = createReturningCards((host) => st.detached.has(host));
     const fns = {};
     const { read } = createRead(st, fns);
     const drawing = createDraw(st, fns);
@@ -1014,6 +1040,7 @@
       else {
         host.dataset.jeBlur = "1";
         st.detached.add(host);
+        returning.note(host);
       }
       card.sig = "";
       card.on = [];
@@ -1241,6 +1268,13 @@
       track,
       release,
       resume,
+      /**
+       * Whether a card released while it was off the page is back on it, so
+       * resume() would take it up again (the tag pipeline then resumes every
+       * card it scanned; see layout/card-context.ts resumeDue). Null when that
+       * cannot be told (no WeakRef).
+       */
+      releasedBack: returning.anyBack,
       refresh,
       setActive,
       isActive: () => st.active,

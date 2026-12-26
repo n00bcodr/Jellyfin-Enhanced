@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../../helpers/harness.mjs';
+import { lostBesideHas, rules, selectors, withoutHas } from '../../helpers/css-rules.mjs';
 
 // jellyfin-web 12.4 draws a card's played / unplayed-count indicator inside .cardContent, not beside JE's tag host,
 // so only `.cardScalable:has(.countIndicator, .playedIndicator)` tells the stylesheet to move top-right tags below
@@ -15,30 +16,8 @@ function layoutStylesheet(t) {
   return h.JE.core.tagLayout.buildStyles();
 }
 
-/** Style rules as [conditions, selector, declarations], conditions being the enclosing at-rule preludes. */
-function rules(css, conditions = []) {
-  const out = [];
-  let i = 0;
-  while (i < css.length) {
-    const open = css.indexOf('{', i);
-    if (open < 0) break;
-    const prelude = css.slice(i, open).trim();
-    let depth = 1, j = open + 1;
-    for (; j < css.length && depth; j++) depth += css[j] === '{' ? 1 : css[j] === '}' ? -1 : 0;
-    const body = css.slice(open + 1, j - 1);
-    if (prelude.startsWith('@')) out.push(...rules(body, [...conditions, prelude]));
-    else out.push([conditions, prelude.replace(/\s+/g, ' '), body.replace(/\s+/g, ' ').trim()]);
-    i = j;
-  }
-  return out;
-}
-
-/** What a browser without :has() applies: rules without it in their selector, including the no-:has() blocks. */
-const withoutHas = all => all.filter(([conditions, selector]) => !selector.includes(':has(')
-  && conditions.every(c => !c.startsWith('@supports') || c === '@supports not selector(:has(*))'));
-
 test('without :has(), top-right tags still leave the played indicator room on every card', t => {
-  const all = rules(layoutStylesheet(t).replace(/\/\*[\s\S]*?\*\//g, ''));
+  const all = rules(layoutStylesheet(t));
   const HAS_INDICATOR = '.cardScalable:has(.countIndicator, .playedIndicator) > .je-tag-host';
   const room = all.filter(([, selector]) => selector.startsWith(HAS_INDICATOR));
   assert.ok(room.length >= 5, `the indicator rules were found (${room.length})`);
@@ -52,4 +31,24 @@ test('without :has(), top-right tags still leave the played indicator room on ev
   // A browser with :has() never reads them.
   for (const [conditions, selector] of all.filter(([, s]) => s.startsWith('.cardScalable > .je-tag-host')))
     assert.ok(conditions.includes('@supports not selector(:has(*))'), selector);
+});
+
+test('without :has(), no layout rule is lost for one beside it in its list', t => {
+  assert.deepEqual(lostBesideHas(layoutStylesheet(t)), []);
+});
+
+test('without :has(), Flush drops the top edge of the first top chip, but not of a top-right one below an indicator', t => {
+  const old = withoutHas(rules(layoutStylesheet(t)));
+  const edge = old.filter(([, s, b]) => /border-top-color: transparent/.test(b) && /:first-child/.test(s) && /data-je-slot="tl"/.test(s));
+  assert.ok(edge.length, 'top-left and top-right chips have their rule');
+  for (const [, list] of edge) for (const s of selectors(list).filter(x => x.includes('data-je-slot="tr"')))
+    assert.match(s, /:not\([^)]*\.cardScalable > \.je-tag-host\[data-je-indicator-gap\] > \[data-je-slot="tr"\]/, 'the one that leaves an indicator room keeps its edge');
+});
+
+test('without :has(), a flush status chip rides above the badges, and the summaries give way to the reveal', t => {
+  const old = withoutHas(rules(layoutStylesheet(t)));
+  assert.ok(old.some(([, s, b]) => s === '.je-tag-host[data-je-layout="corners"][data-je-edge="flush"][data-je-status-top]' && b === 'z-index: 3;'));
+  const reveal = old.filter(([, s]) => s.includes('.je-tag-host:not([data-je-reveal-full]) > '));
+  assert.ok(reveal.some(([, s, b]) => s.includes('[data-je-slot="dots"]') && b === 'opacity: 0;'));
+  assert.ok(reveal.some(([, s, b]) => s.endsWith('.je-tag-pill[href]') && b === 'pointer-events: none;'));
 });

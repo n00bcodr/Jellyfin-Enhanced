@@ -41,7 +41,7 @@ Each item is a baseline defect, listed with reproduction evidence in `artifacts/
 - **Detail placement.** A detail section no longer joins the outgoing page during a transition.
 - **Failed batches.** A card that fails to build in a feed or category batch now costs a retry. The baseline marked the batch as seen first and lost its titles, and rolling back only the page number left `hasMore` false on the last page. Repeats are now tracked by this slice, marked after rendering, so `JE.seamlessScroll.createDeduplicator` is no longer consumed here.
 - **Sorting under a filter.** A sort reload now renders both media types and leaves hiding to the filter. The baseline rendered only the selected type, so All was missing the other type's first page.
-- **Failure states.** When every row failed, the page offers a retry. A failed or empty genre slider is retried after 60 seconds.
+- **Failure states.** When every row failed, the page offers a retry. When some did, each failed media or genre row keeps its heading with a retry of its own. A failed or empty genre slider is also asked for again after 60 seconds.
 - **Markup.** Tile and sidebar markup is built with the DOM, so slider data cannot inject attributes. The inline `onerror` handler is gone.
 - **Page events.** Closing the page announces one `viewhide` rather than two. The standalone page uses the container inside it rather than the first element with that id.
 - **Parsing.** A malformed `tmdbId` now falls back to a name search instead of ending the lookup.

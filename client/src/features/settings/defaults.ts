@@ -1,5 +1,7 @@
 import type { SettingsBridge, SettingsDocument } from './host';
 import { INHERITED_KEYS, inheritance } from './inheritance';
+import { normalizeRatingSources, resolveRatingColorByScore, resolveRatingMinScore } from '../shared/rating-settings';
+import { SUBTITLE_LOOKS } from '../shared/subtitle-looks';
 export function loadSettings(JE: SettingsBridge): SettingsDocument {
         const userSettings = JE.userConfig?.settings || {};
         const pluginDefaults = JE.pluginConfig || {};
@@ -15,7 +17,7 @@ export function loadSettings(JE: SettingsBridge): SettingsDocument {
             randomButtonEnabled: true,
             randomIncludeMovies: true, randomIncludeShows: true, randomUnwatchedOnly: false,
             randomScopeCurrentContainer: false, randomSourceId: '',
-            showWatchProgress: false, showFileSizes: false, showItemBitrate: false, showAudioLanguages: true, removeContinueWatchingEnabled: false,
+            showWatchProgress: false, showFileSizes: false, showItemBitrate: false, requestsStatusBadgeEnabled: true, showAudioLanguages: true, removeContinueWatchingEnabled: false,
             watchProgressMode: 'percentage',
             itemBitrateMode: 'video',
             watchProgressTimeFormat: 'hours',
@@ -54,66 +56,32 @@ export function loadSettings(JE: SettingsBridge): SettingsDocument {
             disableAllShortcuts: false, longPress2xEnabled: false, subtitleSyncButtonEnabled: false, pipButtonEnabled: false, jumpBackButtonEnabled: false, lastOpenedTab: 'shortcuts'
         };
 
-        // Aliases mapping camelCase client settings keys to potential server plugin default keys
-        const pluginDefaultAliases: Record<string, string[]> = {
-            selectedStylePresetIndex: ['DefaultSubtitleStyle', 'SelectedStylePresetIndex'],
-            selectedFontSizePresetIndex: ['DefaultSubtitleSize', 'SelectedFontSizePresetIndex'],
-            selectedFontFamilyPresetIndex: ['DefaultSubtitleFont', 'SelectedFontFamilyPresetIndex'],
-            displayLanguage: ['DefaultLanguage', 'DisplayLanguage'],
-            watchProgressMode: ['WatchProgressDefaultMode', 'WatchProgressMode'],
-            watchProgressTimeFormat: ['WatchProgressTimeFormat'],
-            pauseScreenDelaySeconds: ['PauseScreenDelaySeconds']
+        // The administrator's default is named as the setting with a capital letter; for these another name is asked as well.
+        const pluginDefaultAliases: Record<string, string> = {
+            selectedStylePresetIndex: 'DefaultSubtitleStyle',
+            selectedFontSizePresetIndex: 'DefaultSubtitleSize',
+            selectedFontFamilyPresetIndex: 'DefaultSubtitleFont',
+            selectedTextEffectPresetIndex: 'DefaultSubtitleTextEffect',
+            displayLanguage: 'DefaultLanguage',
+            watchProgressMode: 'WatchProgressDefaultMode'
         };
 
         /**
          * Resolves a default value from pluginDefaults for a given camelCase key.
          */
-        const getPluginDefault = (key: string) => {
-            const aliases = pluginDefaultAliases[key] || [];
-            const candidates = [
-                key,
-                key.charAt(0).toUpperCase() + key.slice(1),
-                ...aliases
-            ];
+        const getPluginDefault = (key: string) =>
+            [key, key.charAt(0).toUpperCase() + key.slice(1), pluginDefaultAliases[key] ?? key].map(name => pluginDefaults[name]).find(value => value != null);
 
-            for (const candidate of candidates) {
-                const value = pluginDefaults[candidate];
-                if (value !== null && value !== undefined) {
-                    return value;
-                }
-            }
-
-            return undefined;
-        };
-
-        const mergedSettings: SettingsDocument = {};
         // Seed with all keys from the stored user settings so that any field not
         // listed in hardcodedDefaults (e.g. fields added in newer plugin versions,
         // or fields the frontend doesn't actively manage) is preserved as-is and
         // not silently dropped when currentSettings is written back to the server.
-        for (const key in userSettings) {
-            mergedSettings[key] = userSettings[key];
-        }
+        const mergedSettings: SettingsDocument = { ...userSettings };
         for (const key in hardcodedDefaults) {
-            if (Object.prototype.hasOwnProperty.call(userSettings, key) && userSettings[key] !== null && userSettings[key] !== undefined) {
-                // Detect corrupted values (empty arrays or unexpected objects)
-                if (typeof userSettings[key] === 'object' && Array.isArray(userSettings[key]) && userSettings[key].length === 0) {
-                    const fallback = getPluginDefault(key);
-                    mergedSettings[key] = fallback !== undefined ? fallback : hardcodedDefaults[key];
-                } else if (typeof userSettings[key] === 'object' && userSettings[key] !== null && !Array.isArray(userSettings[key])) {
-                    const fallback = getPluginDefault(key);
-                    mergedSettings[key] = fallback !== undefined ? fallback : hardcodedDefaults[key];
-                } else {
-                    mergedSettings[key] = userSettings[key];
-                }
-            } else {
-                const pluginVal = getPluginDefault(key);
-                if (pluginVal !== undefined) {
-                    mergedSettings[key] = pluginVal;
-                } else {
-                    mergedSettings[key] = hardcodedDefaults[key];
-                }
-            }
+            const value = userSettings[key];
+            // An empty array or an object is a corrupted value.
+            const usable = value != null && (typeof value !== 'object' || (Array.isArray(value) && value.length > 0));
+            mergedSettings[key] = usable ? value : getPluginDefault(key) ?? hardcodedDefaults[key];
         }
 
         // Personal language policy: retain null inheritance and intentional empty arrays.
@@ -123,9 +91,9 @@ export function loadSettings(JE: SettingsBridge): SettingsDocument {
             ? userSettings.languageTagsPriorityStrict : null;
 
         // Source scores: retain legacy includes for old documents and preserve an intentional empty list.
-        mergedSettings.ratingTagsSources = JE.ratingSources?.normalizeSources(userSettings.ratingTagsSources) ?? null;
-        mergedSettings.ratingTagsMinScore = JE.ratingSources?.settings(userSettings, JE.pluginConfig).minimum ?? 0;
-        mergedSettings.ratingTagsColorByScore = JE.ratingSources?.settings(userSettings, JE.pluginConfig).color ?? false;
+        mergedSettings.ratingTagsSources = normalizeRatingSources(userSettings.ratingTagsSources);
+        mergedSettings.ratingTagsMinScore = resolveRatingMinScore(userSettings.ratingTagsMinScore, pluginDefaults.RatingTagsMinScore);
+        mergedSettings.ratingTagsColorByScore = resolveRatingColorByScore(userSettings.ratingTagsColorByScore, pluginDefaults.RatingTagsColorByScore);
 
         // Structured layout settings: the loop above treats object values as
         // corrupt, so these are carried over explicitly. A missing or malformed
@@ -133,44 +101,37 @@ export function loadSettings(JE: SettingsBridge): SettingsDocument {
         // (user → admin default → built-in) without writing the derived
         // value back, so a legacy document stays legacy until the user saves
         // a layout setting.
-        for (const key of ['tagLayouts', 'tagGroupCaps', 'tagGroupScopes']) {
+        // The locks per item go through core/tag-look.js, the looks per shape through core/tag-layout.js.
+        for (const key of ['tagLayouts', 'tagGroupCaps', 'tagGroupScopes', 'tagLayoutLocks', 'tagShapeOverrides']) {
             const value = userSettings[key];
             mergedSettings[key] = value && typeof value === 'object' && !Array.isArray(value) ? value : null;
         }
-
-        // Corners edge spacing: null follows the admin's default (normalized
-        // documents; core/tag-layout.js reads it), so no plugin default is pinned.
-        mergedSettings.tagEdgeSpacing = typeof userSettings.tagEdgeSpacing === 'string' && userSettings.tagEdgeSpacing ? userSettings.tagEdgeSpacing : null;
-
-        // Tag Styles preset: null follows the admin's preset, so it never falls
-        // back to the plugin default (that would pin the admin's current choice).
-        mergedSettings.tagStylePreset = typeof userSettings.tagStylePreset === 'string' && userSettings.tagStylePreset ? userSettings.tagStylePreset : null;
-        mergedSettings.tagGroupOrder = Array.isArray(userSettings.tagGroupOrder) ? userSettings.tagGroupOrder : null;
-        // Per-kind opacity and size (null = follow the admin's, normalized documents only); core/tag-layout.js
-        // validates and clamps every value when it reads them.
-        mergedSettings.tagKindLooks = Array.isArray(userSettings.tagKindLooks) ? userSettings.tagKindLooks : null;
-        // Tag look rules (null = inherit the admin's default rules) and per-item
-        // locks; core/tag-look.js normalises both when it reads them.
-        mergedSettings.tagLookRules = Array.isArray(userSettings.tagLookRules) ? userSettings.tagLookRules : null;
-        mergedSettings.tagLayoutLocks = userSettings.tagLayoutLocks && typeof userSettings.tagLayoutLocks === 'object'
-            && !Array.isArray(userSettings.tagLayoutLocks) ? userSettings.tagLayoutLocks : null;
-        // Per-shape tag looks (null = inherit the admin's, normalized documents
-        // only); core/tag-layout.js normalises the value when it reads it.
+        // The same for lists: the order of the groups, opacity and size of each kind (core/tag-layout.js validates and clamps them when
+        // it reads them), and the look rules (core/tag-look.js).
+        for (const key of ['tagGroupOrder', 'tagKindLooks', 'tagLookRules']) {
+            const value = userSettings[key];
+            mergedSettings[key] = Array.isArray(value) ? value : null;
+        }
+        // And for names: the corners' edge spacing and the Tag Styles preset. Never the plugin's default: that would pin what the
+        // administrator has chosen today.
+        for (const key of ['tagEdgeSpacing', 'tagStylePreset']) {
+            const value = userSettings[key];
+            mergedSettings[key] = value && typeof value === 'string' ? value : null;
+        }
         mergedSettings.tagScale = userSettings.tagScale ?? null;
         mergedSettings.tagGap = userSettings.tagGap ?? null;
-        mergedSettings.tagShapeOverrides = userSettings.tagShapeOverrides && typeof userSettings.tagShapeOverrides === 'object'
-            && !Array.isArray(userSettings.tagShapeOverrides) ? userSettings.tagShapeOverrides : null;
 
-        mergedSettings.displayLanguage = Object.prototype.hasOwnProperty.call(userSettings, 'displayLanguage')
-            && userSettings.displayLanguage !== null && userSettings.displayLanguage !== undefined
-            ? userSettings.displayLanguage
-            : (getPluginDefault('displayLanguage') || '');
+        mergedSettings.displayLanguage = userSettings.displayLanguage ?? (getPluginDefault('displayLanguage') || '');
         mergedSettings.lastOpenedTab = userSettings.lastOpenedTab || 'shortcuts';
 
-        // Admin default → per-user default (handled by getPluginDefault above; preserved for backwards compatibility)
-        if (!Object.prototype.hasOwnProperty.call(userSettings, 'removeContinueWatchingEnabled')
-            && pluginDefaults.RemoveContinueWatchingEnabled === true) {
-            mergedSettings.removeContinueWatchingEnabled = true;
+        // The player draws the colours, so they are the style's unless somebody picked colours by hand. A style that the
+        // administrator gave has none of its own yet, or, applied by an earlier version, still those of the style before.
+        const styleIndex = Number(mergedSettings.selectedStylePresetIndex), style = SUBTITLE_LOOKS[styleIndex];
+        const nonePicked = mergedSettings.customSubtitleTextColor === hardcodedDefaults.customSubtitleTextColor
+            && mergedSettings.customSubtitleBgColor === hardcodedDefaults.customSubtitleBgColor;
+        if (style && mergedSettings.usingCustomColors !== true && (styleIndex > 0 || !nonePicked)) {
+            mergedSettings.customSubtitleTextColor = style.textColor;
+            mergedSettings.customSubtitleBgColor = style.bgColor;
         }
 
         // Language presentation enums are normalized on both load and server save.
@@ -183,9 +144,8 @@ export function loadSettings(JE: SettingsBridge): SettingsDocument {
         const defaults: SettingsDocument = {};
         const inherited = new Set<string>();
         for (const key of INHERITED_KEYS) {
-            const fallback = getPluginDefault(key);
-            defaults[key] = fallback !== undefined ? fallback : hardcodedDefaults[key];
-            if (userSettings[key] === null || userSettings[key] === undefined) inherited.add(key);
+            defaults[key] = getPluginDefault(key) ?? hardcodedDefaults[key];
+            if (userSettings[key] == null) inherited.add(key);
         }
         inheritance.set(mergedSettings, { defaults, inherited });
         return mergedSettings;

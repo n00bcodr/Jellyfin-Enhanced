@@ -2,19 +2,19 @@
  * Shows the selected user's avatar above the manual-login password field and
  * progressively loads the user cards. Loaded pre-login as its own script.
  */
-export interface LoginImageBridge { initializeLoginImage?: () => void }
+export interface LoginImageBridge { initializeLoginImage?: () => void; stopLoginImage?: () => void }
 export interface LoginClient { _currentUser?: { Id?: unknown } | null }
 
 const MAX_ATTEMPTS = 200; // 20 s at 100 ms
 const URL_PATTERN = /url\(['"]?(.*?)['"]?\)/;
 
 /** The URL inside a CSS `background-image: url(...)` value, or null. */
-export function backgroundUrl(style: string | null | undefined): string | null {
+function backgroundUrl(style: string | null | undefined): string | null {
     const match = style?.match(URL_PATTERN);
     return match?.[1] ? match[1] : null;
 }
 /** Remove sizing/cache parameters and set the requested quality. */
-export function cleanImageUrl(rawUrl: string, quality: number, origin: string): string {
+function cleanImageUrl(rawUrl: string, quality: number, origin: string): string {
     try {
         const url = new URL(rawUrl, origin);
         url.searchParams.delete('width');
@@ -27,7 +27,7 @@ export function cleanImageUrl(rawUrl: string, quality: number, origin: string): 
         return rawUrl;
     }
 }
-export function baseImageUrl(fullUrl: string, origin: string): string {
+function baseImageUrl(fullUrl: string, origin: string): string {
     try {
         const url = new URL(fullUrl, origin);
         url.searchParams.delete('quality');
@@ -45,10 +45,12 @@ export function createLoginImage(readClient: () => LoginClient | undefined) {
     let initialUpdate: number | null = null;
     /** Resources bound to the login form currently decorated; replaced when Jellyfin renders a new form. */
     let attached: { input: HTMLInputElement; form: Element; dispose(): void } | null = null;
-    let watchingRoutes = false;
+    let watchingRoutes: AbortController | null = null;
+    /** The style each user card had before. */
+    const cardStyles = new WeakMap<HTMLElement, Attr>();
 
     const origin = (): string => window.location.origin;
-    const userImageUrl = (userId: string, quality = 40): string => `${origin()}/Users/${userId}/Images/Primary?quality=${quality}`;
+    const userImageUrl = (userId: string, quality = 40): string => `${origin()}/UserImage?userId=${encodeURIComponent(userId)}&quality=${quality}`;
 
     function isUserLoggedIn(): boolean {
         try {
@@ -190,6 +192,8 @@ export function createLoginImage(readClient: () => LoginClient | undefined) {
         container.querySelectorAll<HTMLElement>('.cardImageContainer').forEach((card, index) => {
             if (card.dataset.progressiveLoaded === 'true') return;
             card.dataset.progressiveLoaded = 'true';
+            const style = card.getAttributeNode('style')?.cloneNode();
+            if (style instanceof Attr) cardStyles.set(card, style);
             const raw = backgroundUrl(card.style.backgroundImage);
             if (!raw) return;
             const base = baseImageUrl(raw, origin());
@@ -220,6 +224,7 @@ export function createLoginImage(readClient: () => LoginClient | undefined) {
                 setTimeout(() => { if (blurOverlay.parentNode) blurOverlay.remove(); }, 300);
             };
             highQuality.onerror = () => {
+                if (!card.dataset.progressiveLoaded) return;
                 console.warn(`🪼 Jellyfin Enhanced: Login Image - Card ${index + 1} high quality failed, keeping low quality`);
                 card.style.backgroundImage = `url("${lowQualityUrl}")`;
                 if (blurOverlay.parentNode) blurOverlay.remove();
@@ -288,16 +293,17 @@ export function createLoginImage(readClient: () => LoginClient | undefined) {
      */
     function watchRoutes(): void {
         if (watchingRoutes) return;
-        watchingRoutes = true;
+        watchingRoutes = new AbortController();
+        const { signal } = watchingRoutes;
         const recheck = (): void => {
             if (isUserLoggedIn()) { cleanup(); return; }
             if (attached && attached.input.isConnected && attached.input === nameInput()) return;
             attempts = 0;
             initializeLoginImage();
         };
-        window.addEventListener('hashchange', recheck);
-        window.addEventListener('popstate', recheck);
-        document.addEventListener('viewshow', recheck);
+        window.addEventListener('hashchange', recheck, { signal });
+        window.addEventListener('popstate', recheck, { signal });
+        document.addEventListener('viewshow', recheck, { signal });
     }
 
     function initializeLoginImage(): void {
@@ -307,7 +313,6 @@ export function createLoginImage(readClient: () => LoginClient | undefined) {
         if (nameInput() && loginForm()) {
             const fresh = !attached;
             if (setupObservers() && fresh) console.log('🪼 Jellyfin Enhanced: Login Image initialized');
-            window.addEventListener('beforeunload', cleanup);
             watchRoutes();
             return;
         }
@@ -316,5 +321,22 @@ export function createLoginImage(readClient: () => LoginClient | undefined) {
         else watchRoutes();
     }
 
-    return { initializeLoginImage };
+    /** The administrator switched it off: the form and the cards are Jellyfin's again. */
+    function stopLoginImage(): void {
+        if (attemptTimer !== null) { clearTimeout(attemptTimer); attemptTimer = null; }
+        attempts = 0;
+        watchingRoutes?.abort();
+        watchingRoutes = null;
+        cleanup();
+        resetFormState();
+        for (const card of document.querySelectorAll<HTMLElement>('.cardImageContainer[data-progressive-loaded]')) {
+            card.querySelector('.progressive-blur-overlay')?.remove();
+            delete card.dataset.progressiveLoaded;
+            const style = cardStyles.get(card);
+            if (style) card.setAttributeNode(style);
+            else card.removeAttribute('style');
+        }
+    }
+
+    return { initializeLoginImage, stopLoginImage };
 }

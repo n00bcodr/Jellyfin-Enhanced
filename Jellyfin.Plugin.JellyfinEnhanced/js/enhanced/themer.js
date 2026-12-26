@@ -333,9 +333,6 @@
           }
         }
         if (!found) found = { key: "default", ...fallback() };
-        if (!this.activeTheme || this.activeTheme.key !== found.key) {
-          console.log(`🪼 Jellyfin Enhanced: Detected ${found.name} theme`);
-        }
         this.activeTheme = found;
         this.lastDetectedAt = Date.now();
         return found;
@@ -403,7 +400,6 @@
        */
       registerTheme(themeKey, themeConfig) {
         this.registerThemes({ [themeKey]: themeConfig });
-        console.log(`🪼 Jellyfin Enhanced: Registered theme - ${themeConfig.name} (identifier: ${names(themeConfig.uniqueIdentifier).join(", ")})`);
       },
       /** Register several themes at once, ahead of the default one. */
       registerThemes(map) {

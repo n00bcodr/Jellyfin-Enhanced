@@ -22,5 +22,5 @@ function sample(rule, overrides) {
 }
 export const contractValue = (name, overrides) => sample(schema.$defs[name], overrides);
 export const bootstrapFixture = (overrides = {}) => contractValue('BootstrapResponse', {
-  Version: '1.2.3', UserId: USER_A, ...overrides
+  Version: '1.2.3', UserId: USER_A, Live: { Stamp: '1.2.3-build123,start.0,start.0', Answers: 'start.0' }, ...overrides
 });

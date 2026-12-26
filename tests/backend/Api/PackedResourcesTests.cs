@@ -1,6 +1,9 @@
+using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Assets;
+using Microsoft.AspNetCore.Mvc;
 using JE.Tests.Architecture;
 
 namespace JE.Tests;
@@ -80,6 +83,49 @@ public class PackedResourcesTests
         Assert.True(direct.Count == 0, "Read embedded resources through PackedResources (Open, Exists, Names), not from the assembly: " + string.Join(", ", direct));
     }
 
+    // The start-up scripts and the locales are embedded as brotli streams. A browser that takes brotli gets them as they
+    // are, so nothing is unpacked and compressed again for it, and they are small over HTTPS too, where Jellyfin's own
+    // response compression is off.
+    [Theory]
+    [InlineData("gzip, deflate, br, zstd", true)]
+    [InlineData("br;q=0, gzip", false)]
+    [InlineData("gzip, deflate", false)]
+    [InlineData(null, false)]
+    public async Task EmbeddedScriptsAndLocalesGoOutAsTheyAreEmbeddedToAClientThatTakesBrotli(string? acceptEncoding, bool brotli)
+    {
+        using var fixture = new CoreFixture();
+        foreach (var (path, ask) in new (string, Func<JePlatformController, ActionResult>)[]
+        {
+            ("min/js/plugin.js", controller => controller.GetMainScript()),
+            ("min/js/contracts/bootstrap.js", controller => controller.GetScript("contracts/bootstrap.js")),
+            ("min/js/contracts/bootstrap.js.map", controller => controller.GetScript("contracts/bootstrap.js.map")),
+            ("js/core/api-client.js", controller => controller.GetScript("core/api-client.js")),
+            ("js/locales/de.json", controller => controller.GetLocale("de")),
+            ("js/locales/de.json", controller => controller.GetLocale("de-AT")),
+            ("js/component-scripts.json", controller => controller.GetScript("component-scripts.json"))
+        })
+        {
+            var packed = PackedResources.OpenBrotli(Plugin, ResourceName(path));
+            Assert.Equal(path != "js/component-scripts.json", packed != null);
+            var controller = ApiAssetTests.Controller(fixture);
+            if (acceptEncoding != null) controller.Request.Headers.AcceptEncoding = acceptEncoding;
+            var file = Assert.IsType<FileStreamResult>(ask(controller));
+            Assert.Equal("Accept-Encoding", controller.Response.Headers.Vary);
+            Assert.Equal(brotli && packed != null ? "br" : "", controller.Response.Headers.ContentEncoding.ToString());
+            if (brotli && packed != null) Assert.Equal(await Bytes(packed), await Bytes(file.FileStream));
+            // Either way the client reads the same text.
+            if (file.FileStream.CanSeek) file.FileStream.Position = 0;
+            var text = brotli && packed != null ? new BrotliStream(file.FileStream, CompressionMode.Decompress) : file.FileStream;
+            Assert.Equal(await Bytes(PackedResources.Open(Plugin, ResourceName(path))!), await Bytes(text));
+        }
+        static async Task<byte[]> Bytes(Stream stream)
+        {
+            await using var copy = new MemoryStream();
+            await stream.CopyToAsync(copy);
+            return copy.ToArray();
+        }
+    }
+
     // The captions the server draws on native clients' posters come from the packed locales.
     [Fact]
     public void ThePackedLocalesAreWhatTheServerSideCaptionsAreReadFrom()
@@ -91,11 +137,11 @@ public class PackedResourcesTests
         Assert.Equal(expected, Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution.StatusRules.Text("language_tags_dual", System.Globalization.CultureInfo.GetCultureInfo("en")));
     }
 
-    // The size budget (client/assembly-budget.json) is a ratchet like the bundle's: lowering it needs no reason, a
-    // history entry that raises it must give one. It would have caught the DLL doubling when the source maps and the
-    // minified twins were first embedded. It counts what the assembly embeds, not the DLL file's length: this suite
-    // runs with coverage in gate T, and the file on disk is then the instrumented copy (0.65 MB longer), while the
-    // resources are the same bytes either way. The DLL is the resources plus about 3 MB of code.
+    // The size limit (client/assembly-budget.json) is far above today's size on purpose, like the bundle's: it
+    // catches an accident, not a feature. A history entry that raises it must give a reason. It counts what the
+    // assembly embeds, not the DLL file's length: this suite runs with coverage in gate T, and the file on disk is
+    // then the instrumented copy (0.65 MB longer), while the resources are the same bytes either way. The DLL is the
+    // resources plus about 3 MB of code.
     [Fact]
     public void WhatThePluginAssemblyEmbedsIsWithinTheCheckedInSizeBudget()
     {

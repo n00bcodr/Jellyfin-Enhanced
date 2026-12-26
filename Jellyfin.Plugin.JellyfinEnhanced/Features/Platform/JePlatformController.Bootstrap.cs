@@ -4,9 +4,13 @@ using MediaBrowser.Controller.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Sessions;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using static Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr.SeerrCaches;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.ArrSearch.PublicApi;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PublicApi;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.PublicApi;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks.PublicApi;
 
@@ -99,12 +103,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 : null;
         }
 
-        // [AllowAnonymous]: public-config is loaded by `loadLoginImageEarly` before
-        // the user logs in, so we cannot gate the whole endpoint on [Authorize].
-        // Instead, sensitive Seerr fields (BaseUrl, UrlMappings) are REDACTED for
-        // unauthenticated callers — they only need login-screen toggles like
-        // EnableLoginImage. Authenticated callers (any Jellyfin user) get the full
-        // payload so client-side "Open in Seerr" deep links still work.
+        // Anonymous: `loadLoginImageEarly` asks for it before the user signs in, and gets
+        // what SignedOutConfig names. A signed-in user gets the full payload.
         [HttpGet("public-config")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public ActionResult GetPublicConfig()
@@ -115,7 +115,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 return StatusCode(503);
             }
 
-            return new JsonResult(BuildPublicConfig(config));
+            var publicConfig = BuildPublicConfig(config, IsAdminUser());
+            return new JsonResult(User?.Identity?.IsAuthenticated == true ? publicConfig : Features.Platform.Services.SignedOutConfig.Of(publicConfig));
         }
 
         /// <summary>
@@ -138,11 +139,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
 
         /// <summary>
         /// The public config payload. Shared by /public-config and /bootstrap so the
-        /// field list lives in one place. Redaction of the Seerr URLs is keyed on the
-        /// CURRENT request's authentication state, exactly as /public-config does.
+        /// field list lives in one place. The Seerr URLs go only to a signed-in caller
+        /// who may use Seerr.
         /// </summary>
-        private BootstrapPublicConfig BuildPublicConfig(PluginConfiguration config)
+        private BootstrapPublicConfig BuildPublicConfig(PluginConfiguration config, bool isAdmin)
         {
+            var (arrProgressActive, arrArrivalActive) = ArrSearchApi.Gates(config);
             // Expose whether TMDB is configured as a boolean so all users
             // (including non-admin) can use TMDB-dependent features like
             // Reviews and Elsewhere without leaking the actual API key.
@@ -151,11 +153,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             // Same reasoning as tmdbEnabled above -- expose only whether an
             // MDBList key is configured, never the key itself.
             var mdblistEnabled = !string.IsNullOrWhiteSpace(config.MdblistApiKey);
-
-            // Only authenticated callers see internal Seerr URLs — they're used by
-            // client-side deep links and would otherwise leak network topology to
-            // unauthenticated visitors hitting the login page.
-            bool isAuthed = User?.Identity?.IsAuthenticated == true;
 
             // Maintenance banner state comes from the runtime state (in-memory), not just the
             // saved toggle: a scheduled window or a timed manual window is active without the
@@ -168,19 +165,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
 
             string jellyseerrBaseUrl = string.Empty;
             string jellyseerrUrlMappings = string.Empty;
-            if (isAuthed)
+            // For the "Open in Seerr" links. Not for whom the administrator has shut out of Seerr, except an administrator, who reads it in the settings.
+            if (User?.Identity?.IsAuthenticated == true
+                && (isAdmin || !Shared.Seerr.SeerrUserLookup.IsJellyseerrImportBlocked(UserHelper.GetCurrentUserId(User)?.ToString("N") ?? string.Empty, config)))
             {
-                try
-                {
-                    if (!string.IsNullOrWhiteSpace(config.JellyseerrUrls))
-                    {
-                        jellyseerrBaseUrl = config.JellyseerrUrls
-                            .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                            .Select(u => u.Trim())
-                            .FirstOrDefault() ?? string.Empty;
-                    }
-                }
-                catch { /* ignore */ }
+                jellyseerrBaseUrl = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.Lines).FirstOrDefault() ?? string.Empty;
                 jellyseerrUrlMappings = config.JellyseerrUrlMappings ?? string.Empty;
             }
 
@@ -466,6 +455,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 ShowArrLinksAsText = config.ShowArrLinksAsText,
                 ArrLinksShowStatusSingle = config.ArrLinksShowStatusSingle,
 
+                // Arr Search Settings
+                ArrSearchEnabled = config.ArrSearchEnabled,
+                ArrSearchManageEnabled = config.ArrSearchManageEnabled,
+                ArrProgressActive = arrProgressActive,
+                ArrArrivalActive = arrArrivalActive,
+
                 // Arr Tags Sync Settings
                 ArrTagsSyncEnabled = config.ArrTagsSyncEnabled,
                 ArrTagsPrefix = config.ArrTagsPrefix,
@@ -511,6 +506,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 DownloadsFilterByUserRequests = config.DownloadsFilterByUserRequests,
                 DownloadsShowHistory = config.DownloadsShowHistory,
                 DownloadsHistoryAdminOnly = config.DownloadsHistoryAdminOnly,
+                DownloadsTabBadgeEnabled = config.DownloadsTabBadgeEnabled,
+                DownloadsTabBadgeAccent = config.DownloadsTabBadgeAccent,
+                DownloadsStatusBadgeEnabled = config.DownloadsStatusBadgeEnabled,
+                DownloadsStatusBadgeAccent = config.DownloadsStatusBadgeAccent,
 
                 // Calendar Page Settings
                 CalendarPageEnabled = config.CalendarPageEnabled,
@@ -566,15 +565,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 MaintenanceModeEndsAt = mmState.IsActive ? mmState.EndsAt : null,
                 MaintenanceModeAction = config.MaintenanceModeAction,
                 // Derived, never the raw value: the stored setting can be a
-                // JSON array of real user GUIDs, and this endpoint is
-                // anonymous (pre-login). No client script reads this field —
+                // JSON array of real user GUIDs, and every signed-in user
+                // gets this. No client script reads this field —
                 // enforcement is server-side — so only the shape is exposed.
                 MaintenanceModeAffectedUsers = PluginConfiguration.DeriveAffectedUsersShape(config.MaintenanceModeAffectedUsers),
 
                 // Spoiler Guard — frontend uses these to decide whether the per-show toggle appears.
                 SpoilerBlurEnabled = config.SpoilerBlurEnabled,
                 SpoilerBlurIntensity = config.SpoilerBlurIntensity,
-                SpoilerBlurStrictRefresh = config.SpoilerBlurStrictRefresh,
                 // Strip-policy fields drive the per-user override UI — only
                 // admin-enabled categories surface an opt-out toggle.
                 SpoilerStripSeriesOverview = config.SpoilerStripSeriesOverview ?? config.SpoilerStripOverview,
@@ -596,6 +594,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 // policy and are deliberately not exposed.
                 SpoilerAdvancedMode = config.SpoilerAdvancedMode,
             };
+        }
+
+        /// <summary>
+        /// How current the caller's page is: the stamp it compares with its own (docs/rewrite/live.md). Three counters from
+        /// memory, no file or database read. Asking also registers the device for the push.
+        /// </summary>
+        [HttpGet("live")]
+        [Authorize]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public ActionResult GetLive()
+        {
+            if (UserHelper.GetCurrentUserId(User) is not { } userId) return Forbid();
+            LiveState.Current.Opened(UserHelper.GetClaimValue(User, "Jellyfin-DeviceId"));
+            return Content(LiveState.Current.For(userId.ToString("N")));
         }
 
         /// <summary>
@@ -634,6 +646,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             // matching AuthorizeUserConfigAccess.
             var authorizedUserId = userId.Value.ToString("N");
 
+            // Before anything is read: what changes from here on makes the page ask again.
+            var stamp = LiveState.Current.For(authorizedUserId);
+            var answers = LiveState.Current.Answers(authorizedUserId, () => _userManager?.GetUserById(userId.Value) is { } account ? MediaTagsApi.TagCache.AccessFingerprint(account) : null);
+            LiveState.Current.Opened(UserHelper.GetClaimValue(User, "Jellyfin-DeviceId"));
+
+            // This page load's tag pipeline is about to ask for a tag-cache delta: if the caller reads the
+            // tag cache and their access set has expired, start computing it now (in the background; the
+            // response neither waits for it nor carries anything from it).
+            if (config.TagCacheServerMode)
+            {
+                var tokenUserId = userId.Value;
+                var users = _userManager;
+                MediaTagsApi.TagCache.WarmUserAccess(tokenUserId, () => users.GetUserById(tokenUserId));
+            }
+
             IReadOnlyList<string>? componentScripts = null;
             try
             {
@@ -660,14 +687,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
 
             var settingsSnapshot = TryLoadUserDocument("settings.json", authorizedUserId, () => LoadRevisionedSettings(authorizedUserId));
             var bookmarkSnapshot = TryLoadUserDocument("bookmark.json", authorizedUserId, () => BookmarksApi.Documents.Read(_userConfigurationManager, authorizedUserId));
+            var hiddenContent = TryLoadUserDocument("hidden-content.json", authorizedUserId, () => _hiddenContentDocumentService.LoadUserHiddenContentDocument(authorizedUserId, () => _spoilerSeerrRedactor.LoadRows(userId.ToString(), HttpContext, _requestUsers)));
+            var prefetched = BuildBootstrapPrefetched(config, userId.Value, authorizedUserId, isAdmin);
+            // What a page may name goes by the titles this user hides and guards, too.
+            Func<string>? titles = hiddenContent is null || (config.SpoilerBlurEnabled && prefetched.SpoilerBlurSeries is null) ? null
+                : () => TransportJson.DigestOf(new object?[] { hiddenContent, prefetched.SpoilerBlurSeries });
             return TransportJson.Create(new BootstrapResponse
             {
                 Version = JellyfinEnhanced.Instance?.Version.ToString() ?? "unknown",
                 // Lets the client confirm the payload belongs to the user it expects
                 // (a token swap during a user switch must never be applied silently).
                 UserId = authorizedUserId,
-                PublicConfig = BuildPublicConfig(config),
+                PublicConfig = BuildPublicConfig(config, isAdmin),
                 PrivateConfig = isAdmin ? BuildPrivateConfig(config) : null,
+                // This user's answer, which the public config shared by everyone cannot carry. The list of
+                // trusted users behind it is never sent.
+                ActiveStreamsAllowed = ActiveSessionsService.MayRead(config, isAdmin, userId.Value),
                 // Same name checks the client used to run against GET /Plugins.
                 HasCustomTabs = IsPluginInstalled("Custom Tabs"),
                 HasPluginPages = IsPluginInstalled("Plugin Pages"),
@@ -676,15 +711,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                     Settings = settingsSnapshot?.Settings,
                     SettingsRevision = settingsSnapshot?.Revision,
                     Shortcuts = TryLoadUserDocument("shortcuts.json", authorizedUserId, () => _userConfigurationManager.GetUserConfigurationStrict<UserShortcuts>(authorizedUserId, "shortcuts.json")),
-                    Bookmark = null,
+                    // This client reads the snapshot. A page of an older release that stayed open across the
+                    // update reads this list when somebody signs in, and then saves it whole.
+                    Bookmark = bookmarkSnapshot == null ? null : TryLoadUserDocument("bookmark.json", authorizedUserId, () => WholeBookmarkList(bookmarkSnapshot.Document)),
                     BookmarkSnapshot = bookmarkSnapshot,
-                    Elsewhere = TryLoadUserDocument("elsewhere.json", authorizedUserId, () => _userConfigurationManager.GetUserConfiguration<ElsewhereSettings>(authorizedUserId, "elsewhere.json")),
-                    HiddenContent = TryLoadUserDocument("hidden-content.json", authorizedUserId, () => _hiddenContentDocumentService.LoadUserHiddenContentDocument(authorizedUserId)),
+                    Elsewhere = TryLoadUserDocument("elsewhere.json", authorizedUserId, () => _userConfigurationManager.ReadUserConfiguration<ElsewhereSettings>(authorizedUserId, "elsewhere.json")),
+                    HiddenContent = hiddenContent,
                 },
                 ComponentScripts = componentScripts,
                 // Which modules load together and on demand (js/component-groups.json).
                 ComponentGroups = componentGroups,
-                Prefetched = BuildBootstrapPrefetched(config, userId.Value, authorizedUserId, isAdmin),
+                Prefetched = prefetched,
+                Live = new BootstrapLive { Stamp = stamp, Answers = answers, Kept = LiveState.Current.Kept(authorizedUserId, stamp, answers, titles, _pluginSecret.Get()) },
             });
         }
 
@@ -701,7 +739,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         ///   SpoilerBlurSeries    — GET spoiler-blur/series (the caller's own state)
         ///   SeerrUserStatus      — GET jellyseerr/user-status, when no Seerr lookup is needed
         ///   SeerrStatus          — GET jellyseerr/status, from the 30-second probe cache only
-        ///   ActiveStreamSessions — GET active-streams/sessions, admins or ActiveStreamsAllUsers
+        ///   ActiveStreamSessions — GET active-streams/sessions, for whom ActiveSessionsService.MayRead allows
         ///   TagStripRevision     — the StripRevision POST tag-data answers carry (no endpoint of its
         ///                          own), null when the Spoiler Guard state could not be read
         /// </summary>
@@ -723,14 +761,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 ? Shared.SpoilerGuard.SpoilerTagDataStripper.NoTagStrip
                 : spoilerBlurSeries == null
                     ? null
-                    : Shared.SpoilerGuard.SpoilerTagDataStripper.TagStripRevision(Shared.SpoilerGuard.SpoilerTagDataStripper.CreatePolicy(config, spoilerBlurSeries));
+                    : _spoilerSeerrRedactor.TagStripRevision(config, spoilerBlurSeries, authorizedUserId);
 
             // The client gets the same list GET spoiler-blur/series sends: no title the caller may not see.
             if (spoilerBlurSeries != null)
             {
                 try
                 {
-                    spoilerBlurSeries = Shared.SpoilerGuard.SpoilerTitleVisibility.WithoutHiddenTitles(_libraryManager, () => _userManager.GetUserById(userId), spoilerBlurSeries);
+                    spoilerBlurSeries = Shared.SpoilerGuard.SpoilerTitleVisibility.WithoutHiddenTitles(_libraryManager, () => _requestUsers.Get(userId), spoilerBlurSeries);
                 }
                 catch (Exception ex)
                 {
@@ -755,11 +793,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 }
             }
 
-            if (CanReadActiveSessions(config, isAdmin))
+            if (ActiveSessionsService.MayRead(config, isAdmin, userId))
             {
                 try
                 {
-                    activeStreamSessions = _activeSessionsService.BuildActiveSessionList(isAdmin, _spoilerSeerrRedactor.LoadRows(userId.ToString(), HttpContext));
+                    activeStreamSessions = _activeSessionsService.BuildActiveSessionList(isAdmin, _spoilerSeerrRedactor.LoadRows(userId.ToString(), HttpContext, _requestUsers));
                 }
                 catch (Exception ex)
                 {
@@ -778,11 +816,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         }
 
         /// <summary>
+        /// The bookmarks for a page of an older release. That page saves the whole list, so what cannot be sent is left out
+        /// alone: a null, and a time of "NaN", which is a number for this reader and which no answer can carry.
+        /// </summary>
+        private static UserBookmark? WholeBookmarkList(string document)
+        {
+            var list = UserConfigurationManager.ParseStored<UserBookmark>(document);
+            foreach (var (id, bookmark) in list?.Bookmarks.ToArray() ?? [])
+            {
+                if (bookmark is null || !double.IsFinite(bookmark.Timestamp)) list!.Bookmarks.Remove(id);
+            }
+
+            return list;
+        }
+
+        /// <summary>
         /// Loads one per-user document for the bootstrap payload. A failure yields
         /// null (the client then applies the same defaults it uses when the
         /// standalone endpoint fails) instead of failing the whole bootstrap.
         /// </summary>
-        private T? TryLoadUserDocument<T>(string fileName, string authorizedUserId, Func<T> load) where T : class
+        private T? TryLoadUserDocument<T>(string fileName, string authorizedUserId, Func<T?> load) where T : class
         {
             try
             {
@@ -831,8 +884,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                     return new UserSpoilerBlur();
                 }
 
-                return _userConfigurationManager.GetUserConfigurationStrict<UserSpoilerBlur>(
-                    userKey, fileName, quarantineCorrupt: false);
+                return _userConfigurationManager.ReadUserConfiguration<UserSpoilerBlur>(userKey, fileName);
             }
             catch (Exception)
             {
@@ -840,15 +892,5 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 return null;
             }
         }
-
-        // ==================== Arr Links ====================
-
-        /// <summary>
-        /// Whether the caller may read the active-streams session list: the feature
-        /// is on and the caller is an admin or ActiveStreamsAllUsers is set. The same
-        /// gate GetActiveSessions applies, for the bootstrap payload.
-        /// </summary>
-        private static bool CanReadActiveSessions(Configuration.PluginConfiguration config, bool isAdmin)
-            => config.ActiveStreamsEnabled && (isAdmin || config.ActiveStreamsAllUsers);
     }
 }

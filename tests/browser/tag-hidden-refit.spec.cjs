@@ -1,8 +1,4 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const fs = require('node:fs');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
-const en = JSON.parse(fs.readFileSync(path.join(root, 'locales/en.json')));
+const { test, expect, loadScripts, give, TOOLS, VIRTUAL_TIME } = require('./helpers/tag-page.cjs');
 
 /**
  * Production Awards (ml) opposite production Status (mr) on a 12vw Corners
@@ -11,24 +7,27 @@ const en = JSON.parse(fs.readFileSync(path.join(root, 'locales/en.json')));
  */
 async function setup(page, cards = 1) {
   await page.setViewportSize({ width: 1400, height: 800 });
-  await page.goto('/');
-  await page.setContent(`<style>
-    @font-face { font-family:'JE Material Symbols Outlined'; src:url('/Jellyfin.Plugin.JellyfinEnhanced/js/fonts/materialsymbolsoutlined-subset.woff2') }
-    body { margin:0 } #view.hide { display:none }
+  await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>
+    html { opacity:0 } body { margin:0 } #view.hide { display:none }
     #wrap { width:100% }
     .cardBox { container-type:inline-size; width:12vw }
     .cardScalable { position:relative; width:12vw; aspect-ratio:2/3 }
     .cardImageContainer { position:absolute; inset:0; border-radius:8px }
     .je-tag-host { position:absolute!important; inset:0 }
   </style><div id="view"><div id="wrap"${cards > 1 ? ' style="display:flex;flex-wrap:wrap"' : ''}>${'<div class="card" data-type="Movie"><div class="cardBox"><div class="cardScalable"><a class="cardImageContainer" href="#/details?id=0123456789abcdef0123456789abcdef"></a><div class="je-tag-host"></div></div><div class="cardText">Fixture</div></div></div>'.repeat(cards)}</div></div>`);
-  await page.evaluate(en => {
+  await page.evaluate(TOOLS);
+  await give(page, ['icons']);
+  await page.evaluate(() => window.jeTest.icons());
+  await page.evaluate(() => {
+    let texts;
+    const en = key => (texts ??= JSON.parse(window.jeSources.english))[key];
     window.JellyfinEnhanced = { pluginConfig:{}, currentSettings:{tagLayoutSettingsVersion:1,tagLayout:'corners',
       statusTagsEnabled:true,statusTagsShowJustAdded:true,statusTagsJustAddedDays:30,
       tagLayouts:{corners:{groups:[{group:'awards',slot:'ml'},{group:'status',slot:'mr'}]}}},
-      t:key=>en[key] || key, tagPipeline:{registerRenderer(name, renderer){ this[name]=renderer; renderer.injectCss?.(); },clearProcessed(){},scheduleScan(){}} };
-  }, en);
-  for (const file of ['core/ui-kit.js','core/dom-observer.js','core/tag-renderer-base.js','core/tag-layout.js','tags/tag-layout-styles.js',
-    'tags/tag-styles.js','tags/status-vocabulary.js','tags/statustags.js','tags/awardstags.js']) await page.addScriptTag({path:path.join(root,file)});
+      t:key=>en(key) || key, tagPipeline:{registerRenderer(name, renderer){ this[name]=renderer; renderer.injectCss?.(); },clearProcessed(){},scheduleScan(){}} };
+  });
+  await loadScripts(page, ['english','core/ui-kit.js','core/dom-observer.js','core/tag-renderer-base.js','core/tag-layout.js','tags/tag-layout-styles.js',
+    'tags/tag-styles.js','tags/status-vocabulary.js','tags/statustags.js','tags/awardstags.js']);
   await page.evaluate(async () => {
     const JE=JellyfinEnhanced;
     JE.initializeStatusTags(); JE.initializeAwardsTags(); JE.core.tagLayout.invalidateSettings();
@@ -43,6 +42,20 @@ async function setup(page, cards = 1) {
 /** Let the page run a few frames (ResizeObserver callbacks, then the queued fitting pass). */
 async function frames(page, n = 4) {
   await page.evaluate(n => new Promise(r => { const step = k => k ? requestAnimationFrame(() => step(k - 1)) : setTimeout(r, 0); step(n); }), n);
+}
+
+/**
+ * Narrow every card from one width to another in half-pixel steps, as an animated or resizable container does: at each
+ * step the size observer's report, then the fitting pass if that asked for one, as in a frame of its own.
+ */
+function narrow(page, from, to) {
+  return page.evaluate(([from, to]) => {
+    for (let width = from; width >= to; width -= 0.5) {
+      for (const el of document.querySelectorAll('.cardBox, .cardScalable')) el.style.width = `${width}px`;
+      window.jeTest.resized();
+      JellyfinEnhanced.core.tagLayout.flushFit();
+    }
+  }, [from, to]);
 }
 
 /** Card width, the Awards budget and how far Awards overlaps the Status chip. */
@@ -84,10 +97,10 @@ test('a card width change without a window resize refits the card, then settles'
   await page.evaluate(() => { document.getElementById('wrap').style.width='50%';
     for (const el of document.querySelectorAll('.cardBox, .cardScalable')) el.style.width='6vw'; });
   await frames(page);
-  const narrow = await measure(page);
-  expect(narrow.card).toBe(84);
-  expect(narrow.budget).not.toBe(wide.budget);
-  expect(narrow.overlap).toBeLessThan(0);
+  const small = await measure(page);
+  expect(small.card).toBe(84);
+  expect(small.budget).not.toBe(wide.budget);
+  expect(small.overlap).toBeLessThan(0);
   // The fit's own writes never re-trigger it: nothing is queued once it settled.
   const settled = await page.evaluate(async () => {
     const host=document.querySelector('.je-tag-host'),before=host.innerHTML;
@@ -95,19 +108,14 @@ test('a card width change without a window resize refits the card, then settles'
     return host.innerHTML===before;
   });
   expect(settled).toBe(true);
-  expect(narrow).toEqual(await fresh(page));
+  expect(small).toEqual(await fresh(page));
 });
 
 test('many sub-pixel width changes add up to a refit', async ({ page }) => {
   await setup(page);
   const before = await measure(page);
   // An animated or resizable container: every step is under a pixel, with no window resize.
-  await page.evaluate(async () => {
-    for (let width = 167.5; width >= 84; width -= 0.5) {
-      for (const el of document.querySelectorAll('.cardBox, .cardScalable')) el.style.width = `${width}px`;
-      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    }
-  });
+  await narrow(page, 167.5, 84);
   await frames(page);
   const after = await measure(page);
   expect(after.card).toBe(84);
@@ -163,17 +171,12 @@ for (const cards of [1, 300]) test(`card widths that change after the frame's ob
   expect(after).toEqual(await fresh(page));
   if (cards > 1) return;
   // Later sub-pixel changes still add up from the width the pass measured.
-  await page.evaluate(async () => {
-    for (let width = 149.5; width >= 84; width -= 0.5) {
-      for (const el of document.querySelectorAll('.cardBox, .cardScalable')) el.style.width = `${width}px`;
-      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    }
-  });
+  await narrow(page, 149.5, 84);
   await frames(page);
-  const narrow = await measure(page);
-  expect(narrow.card).toBe(84);
-  expect(narrow.budget).not.toBe(after.budget);
-  expect(narrow).toEqual(await fresh(page));
+  const least = await measure(page);
+  expect(least.card).toBe(84);
+  expect(least.budget).not.toBe(after.budget);
+  expect(least).toEqual(await fresh(page));
 });
 
 for (const hidden of [false, true]) test(`a height-only change refits a card whose shape is measured (${hidden ? 'while its view is hidden' : 'on screen'})`, async ({ page }) => {
@@ -217,16 +220,18 @@ for (const hidden of [false, true]) test(`a height-only change refits a card who
 });
 
 test('legacy cards that never needed a fit are not watched for fitting; the whole-pixel pass has a watch of its own', async ({ page, browserName }) => {
-  await page.goto('/');
-  await page.setContent('<div class="card"><div class="cardBox"><div class="cardScalable" style="position:relative;width:180px;height:270px"><div class="je-tag-host"></div></div></div></div>');
-  await page.evaluate(en => {
-    window.JellyfinEnhanced = { pluginConfig:{}, currentSettings:{}, t:key=>en[key] || key,
+  await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1"><div class="card"><div class="cardBox"><div class="cardScalable" style="position:relative;width:180px;height:270px"><div class="je-tag-host"></div></div></div></div>');
+  await page.evaluate(VIRTUAL_TIME);
+  await page.evaluate(() => {
+    let texts;
+    const en = key => (texts ??= JSON.parse(window.jeSources.english))[key];
+    window.JellyfinEnhanced = { pluginConfig:{}, currentSettings:{}, t:key=>en(key) || key,
       tagPipeline:{registerRenderer(name, renderer){ this[name]=renderer; renderer.injectCss?.(); },clearProcessed(){},scheduleScan(){}} };
     const Real=window.ResizeObserver;window.__observed=0;
     window.ResizeObserver=class extends Real{observe(el){window.__observed++;return super.observe(el);}};
-  }, en);
-  for (const file of ['core/ui-kit.js','core/dom-observer.js','core/tag-renderer-base.js','core/tag-layout.js','tags/tag-layout-styles.js',
-    'tags/tag-styles.js','tags/status-vocabulary.js','tags/statustags.js']) await page.addScriptTag({path:path.join(root,file)});
+  });
+  await loadScripts(page, ['english','core/ui-kit.js','core/dom-observer.js','core/tag-renderer-base.js','core/tag-layout.js','tags/tag-layout-styles.js',
+    'tags/tag-styles.js','tags/status-vocabulary.js','tags/statustags.js']);
   const observed = await page.evaluate(async () => {
     const JE=JellyfinEnhanced,L=JE.core.tagLayout,h=document.querySelector('.je-tag-host');
     Object.assign(JE.currentSettings,{statusTagsEnabled:true,statusTagsShowJustAdded:true,statusTagsJustAddedDays:30});
@@ -242,11 +247,11 @@ test('legacy cards that never needed a fit are not watched for fitting; the whol
     L.wholePixels=true;L.refreshPresentation();
     await frames();
     // (That pass runs in idle time.)
-    for(let i=0;i<100&&(L.snapStats().waiting||!h.dataset.jeFlow);i++)await new Promise(r=>setTimeout(r,20));
-    await frames();
+    await window.jeTest.rest();
     return {legacy:h.dataset.jeLegacy,chips:h.querySelectorAll('.status-tag').length,fitting,watched:window.__observed-fitting,
-      nudged:!!h.querySelector('[data-je-group]').style.getPropertyValue('--je-snap-x'),passes:L.snapStats().passes};
+      nudged:!!h.querySelector('[data-je-group]').style.getPropertyValue('--je-snap-x'),passes:L.snapStats().passes,waiting:L.snapStats().waiting};
   });
+  expect(observed.waiting, 'every pass has run').toBe(0);
   expect(observed.chips).toBe(1);
   expect(observed.fitting).toBe(0);
   if (browserName === 'chromium') {

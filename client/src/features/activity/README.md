@@ -10,9 +10,9 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 
 | source | output | load position |
 |---|---|---|
-| `activity-custom-tab.ts` | `js/extras/activity-custom-tab.js` | 182 |
-| `activity-page.ts` | `js/extras/activity-page.js` | 181 |
-| `colored-activity-icons.ts` | `js/extras/colored-activity-icons.js` | 175 |
+| `activity-custom-tab.ts` | `js/extras/activity-custom-tab.js` | 199 |
+| `activity-page.ts` | `js/extras/activity-page.js` | 198 |
+| `colored-activity-icons.ts` | `js/extras/colored-activity-icons.js` | 192 |
 
 ## Public API and global slots
 
@@ -20,6 +20,10 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 
 - Facades this feature publishes on `window.JellyfinEnhanced`: none.
 - `JE.internals` slots it owns (`tests/frontend/architecture/internals-owners.json`): none.
+
+## What the browser keeps
+
+The page stays in its tab between two visits (`shared/tab-container.ts`, 30 minutes, dropped on a user change). Coming back shows it at once and reads the feed again; only events that are new are drawn (`shared/keyed-rows.ts`). New rows are made for the screen first, the others as somebody scrolls down to them (`shared/grow-list.ts`).
 
 ## Settings / admin UI
 

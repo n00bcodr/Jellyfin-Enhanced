@@ -1,7 +1,11 @@
-import { currentUserId, api, hasApi } from './host';
-import type { DetailsSession, ItemCacheHelper, ViewHook } from './host';
+import { api, currentUserId, hasApi } from './host';
+import type { DetailsSession, ItemCacheHelper } from './host';
 import { decodeDetailsItem } from './wire';
 import type { DetailsItem } from './wire';
+import { visibleDetailPage } from '../shared/details-drawn';
+
+// Not the rest of that module: the first page of a session loads this one, and only details pages place anything.
+export { visibleDetailPage };
 
 /** The `id` query parameter of the current SPA route, or null. */
 export function hashItemId(hash: string = window.location.hash): string | null {
@@ -10,10 +14,6 @@ export function hashItemId(hash: string = window.location.hash): string | null {
     } catch {
         return null;
     }
-}
-/** Jellyfin keeps hidden, cached detail views in the DOM; only one is visible. */
-export function visibleDetailPage(): HTMLElement | null {
-    return document.querySelector<HTMLElement>('#itemDetailPage:not(.hide)');
 }
 
 /**
@@ -30,7 +30,6 @@ export function lookupItem(helpers: ItemCacheHelper | undefined, itemId: string,
 export async function lookupDetailsItem(helpers: ItemCacheHelper | undefined, itemId: string, withUser: boolean, userId: string | null = currentUserId()): Promise<DetailsItem | null> {
     return decodeDetailsItem(await lookupItem(helpers, itemId, withUser, userId));
 }
-
 /**
  * Whether asynchronous work started for one details visit may still write.
  * Jellyfin can reuse one view element for the next item and swaps signed-in
@@ -60,57 +59,6 @@ export function sessionLease(session: DetailsSession | undefined): () => boolean
         && (!session || epoch === undefined || session.isCurrent(epoch)) && currentUserId() === userId;
 }
 
-export function isDetailHook(element: Element | null | undefined, hash: string | undefined): boolean {
-    const hasItemId = window.location.hash.includes('id=') || (typeof hash === 'string' && hash.includes('id='));
-    const isItemDetailElement = !!element && (element.id === 'itemDetailPage' || element.classList.contains('itemDetailPage'));
-    return hasItemId || isItemDetailElement;
-}
-/**
- * The view-show hook the details sections share: wait for the visible page
- * (Jellyfin applies `.hide` during the transition), retrying once later when
- * `retry` is set, then process it.
- */
-export function detailPageHook(enabled: () => boolean, unregister: () => void, process: (page: HTMLElement) => void, retry: boolean): ViewHook {
-    return async (_view, element, hash) => {
-        if (!enabled()) {
-            unregister();
-            return;
-        }
-        if (!isDetailHook(element, hash)) return;
-        await new Promise<void>(resolve => setTimeout(resolve, 150));
-        const page = visibleDetailPage();
-        if (page) {
-            process(page);
-        } else if (retry) {
-            setTimeout(() => {
-                const retryPage = visibleDetailPage();
-                if (retryPage) process(retryPage);
-            }, 500);
-        }
-    };
-}
-
-/** Inserts `node` directly after `anchor`. */
-export function insertAfter(anchor: Node, node: Node): boolean {
-    const parent = anchor.parentNode;
-    if (!parent) return false;
-    parent.insertBefore(node, anchor.nextSibling);
-    return true;
-}
-export function insertBefore(anchor: Node, node: Node): boolean {
-    const parent = anchor.parentNode;
-    if (!parent) return false;
-    parent.insertBefore(node, anchor);
-    return true;
-}
-/** First match, in order, of several selectors within a root. */
-export function firstMatch(root: ParentNode, selectors: readonly string[]): Element | null {
-    for (const selector of selectors) {
-        const found = root.querySelector(selector);
-        if (found) return found;
-    }
-    return null;
-}
 /** Removes the first matching section in the page (or visible page / document). */
 export function removeFirst(page: ParentNode | null | undefined, selector: string): void {
     const root: ParentNode = page || visibleDetailPage() || document;

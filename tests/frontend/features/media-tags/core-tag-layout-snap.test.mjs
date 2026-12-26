@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness } from '../../helpers/harness.mjs';
+import { tagRenderers } from '../../helpers/tag-renderers.mjs';
 
 // Whole pixels: Chromium painted the seven contained group containers from
 // a whole pixel. They are no longer contained, so the layout controller
@@ -45,13 +45,21 @@ function handTimers() {
   };
 }
 
+const page = tagRenderers({
+  files: ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js',
+    'tags/rating-sources.js', 'tags/qualitytags.js', 'tags/genretags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js'],
+  start: ['Quality', 'Genre', 'Rating', 'AgeRating'],
+  html: card,
+  settings: { qualityTagsEnabled: true, genreTagsEnabled: true, ratingTagsEnabled: true, ageRatingTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none' },
+  newLayout: true,
+});
+
 /**
- * The real renderers and layout controller over one card, in a browser of Chromium's family (or `vendor`'s)
+ * The real renderers and a new layout controller over one card, in a browser of Chromium's family (or `vendor`'s)
  * whose layout is the table above: a container sits where the table says plus the nudge it carries, as margins
  * that cancel move it.
  */
 function setup(t, { settings = {}, vendor = 'Google Inc.', ratio = 1, boxes = BOXES, globals = {} } = {}) {
-  const renderers = new Map();
   const frames = [];
   /** Every size observer made: its callback and what it watches. */
   const observers = [];
@@ -63,33 +71,17 @@ function setup(t, { settings = {}, vendor = 'Google Inc.', ratio = 1, boxes = BO
   }
   function Entry() {}
   Entry.prototype.devicePixelContentBoxSize = null;
-  const h = createHarness({
-    html: card,
+  const h = page(t, {
+    settings,
+    before: window => Object.defineProperty(window.navigator, 'vendor', { configurable: true, value: vendor }),
     globals: {
       CSS: { supports: () => true }, requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
       requestIdleCallback: fn => { frames.push(() => fn({ timeRemaining: () => 50, didTimeout: false })); return frames.length; },
       ResizeObserver: Observer, ResizeObserverEntry: Entry, devicePixelRatio: ratio,
       ...globals,
     },
-    JE: {
-      currentSettings: { qualityTagsEnabled: true, genreTagsEnabled: true, ratingTagsEnabled: true, ageRatingTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none', ...settings },
-      pluginConfig: { TagCacheServerMode: true },
-      t: key => key,
-      cdn: { flagSvg: code => `http://jellyfin.test/flags/${code}.svg` },
-      session: { getUserId: () => 'a', getServerId: () => 's', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
-      _cacheManager: { register() {}, markDirty() {} },
-      tagPipeline: {
-        registerRenderer: (name, r) => renderers.set(name, r), getRenderer: name => renderers.get(name), clearProcessed() {}, scheduleScan() {},
-        peekReviewRatings: () => null, getReviewRatingsRequestedAt: () => 1, getReviewRatings: async () => null, onReviewRatingsChanged() {},
-      },
-    },
   });
-  t.after(() => h.close());
-  Object.defineProperty(h.window.navigator, 'vendor', { configurable: true, value: vendor });
-  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js',
-    'tags/rating-sources.js', 'tags/qualitytags.js', 'tags/genretags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js']) h.load(file);
-  const JE = h.JE;
-  JE.initializeQualityTags(); JE.initializeGenreTags(); JE.initializeRatingTags(); JE.initializeAgeRatingTags();
+  const { JE, renderers } = h;
   const host = h.document.querySelector('.je-tag-host');
   const root = h.document.querySelector('.cardScalable');
 
@@ -148,12 +140,11 @@ function setup(t, { settings = {}, vendor = 'Google Inc.', ratio = 1, boxes = BO
   const offGrid = (scale = 1) => [...host.querySelectorAll('.je-tag-slot > [data-je-group]')].filter(el => el.dataset.jeGroup !== 'custom').map(el => el.getBoundingClientRect()).filter(r => r.width > 0)
     .map(r => Math.max(...[r.left - ROOT[0], r.top - ROOT[1]].map(v => Math.abs(v * scale - Math.round(v * scale))))).filter(off => off > 1 / 128);
   return Object.assign(h, {
-    layout: JE.core.tagLayout, host, root, renderers, state, styled, settle, grid, sized, watching, observers, group, snap, offGrid,
+    host, root, state, styled, settle, grid, sized, watching, observers, group, snap, offGrid,
     render() { for (const [, r] of renderers) if (r.isEnabled() && r.renderFromServerCache) r.renderFromServerCache(host, entry(), ID); },
     /** Draw the card and let the browser say its grid, then run the passes. */
     show() { this.render(); grid(); settle(); },
     add(name, cls = `${name}-overlay-container`, chip = 'chip') { const el = h.document.createElement('div'); el.className = cls; el.innerHTML = `<div class="${chip}">x</div>`; JE.core.tagLayout.commitGroup(host, name, el); return el; },
-    async apply(changes) { Object.assign(JE.currentSettings, changes); await JE.reinitializeTagLayout(); },
   });
 }
 
@@ -373,6 +364,47 @@ test('an image that loads in a tag, or a font that arrives, gives containers oth
   timers.due(120);
   h.settle();
   assert.deepEqual(h.snap('rating'), [px(nudge(151.6)), px(nudge(250.35))]);
+});
+
+// Outside Chromium nothing of the standard layout is fitted or measured, so nothing else there listens to fonts.
+for (const [browser, vendor] of [['Chromium', 'Google Inc.'], ['Firefox', ''], ['Safari', 'Apple Computer, Inc.']]) test(`${browser}: the page says which icon fonts have arrived, those there before the first card too; one that could not be fetched never counts`, t => {
+  const heard = new Set(), loaded = event => { for (const fn of [...heard]) fn(event); };
+  const h = setup(t, { vendor });
+  const faces = [{ family: '"JE Material Symbols Outlined"', status: 'loading' }, { family: 'JE Material Symbols Rounded', status: 'loaded' }, { family: 'Noto Sans', status: 'loaded' }];
+  h.document.fonts = { addEventListener: (type, fn) => { if (type === 'loadingdone') heard.add(fn); }, removeEventListener: (type, fn) => heard.delete(fn), [Symbol.iterator]: () => faces[Symbol.iterator]() };
+  const said = () => h.document.documentElement.dataset.jeGlyphs;
+  t.after(() => { delete h.document.documentElement.dataset.jeGlyphs; });
+  h.render();
+  h.grid();
+  h.settle();
+  assert.equal(said(), 'rounded');
+  const waiting = heard.size;
+  faces[0].status = 'error';
+  loaded({ fontfaces: [] });
+  assert.equal(said(), 'rounded', 'its icons are still words, and stay clipped');
+  faces[0].status = 'loaded';
+  loaded({ fontfaces: [{ unicodeRange: 'U+0-10FFFF' }] });
+  assert.equal(said(), 'outlined rounded');
+  assert.equal(heard.size, waiting - 1, 'and with all of them there it is waited for no more');
+});
+
+// One WebKit (Playwright 1.63's) sends no 'loadingdone' at all; the one of 1.58 does. In both the font itself tells.
+test('the page says which icon fonts have arrived in a browser that sends no event for it; one that could not be fetched never counts', async t => {
+  const h = setup(t, { vendor: 'Apple Computer, Inc.' });
+  const face = family => { const f = { family, status: 'unloaded' }; f.loaded = new Promise((good, bad) => { f.come = () => { f.status = 'loaded'; good(f); }; f.fail = () => { f.status = 'error'; bad(new Error('no font')); }; }); return f; };
+  const outlined = face("'JE Material Symbols Outlined'"), rounded = face('JE Material Symbols Rounded'), faces = [outlined, rounded];
+  h.document.fonts = { addEventListener() {}, removeEventListener() {}, [Symbol.iterator]: () => faces[Symbol.iterator]() };
+  const said = () => h.document.documentElement.dataset.jeGlyphs, soon = () => new Promise(resolve => setImmediate(resolve));
+  t.after(() => { delete h.document.documentElement.dataset.jeGlyphs; });
+  h.render();
+  h.settle();
+  assert.equal(said(), undefined);
+  outlined.come();
+  await soon();
+  assert.equal(said(), 'outlined');
+  rounded.fail();
+  await soon();
+  assert.equal(said(), 'outlined', 'and a failure is no error of the page');
 });
 
 /** A Caption card (a fitted layout) on a page whose fonts the test loads by hand, and a count of its fits. */

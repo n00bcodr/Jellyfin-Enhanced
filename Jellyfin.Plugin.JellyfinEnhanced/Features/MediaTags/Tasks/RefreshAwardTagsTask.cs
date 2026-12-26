@@ -20,6 +20,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         public bool IsEnabled => !IsHidden;
         public bool IsLogged => true;
         public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => new[] { new TaskTriggerInfo { Type = TaskTriggerInfoType.DailyTrigger, TimeOfDayTicks = TimeSpan.FromHours(4).Ticks } };
-        public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken) => _cache.RefreshAwardsAsync(progress, cancellationToken);
+        public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
+        {
+            // Shown as failed in Scheduled Tasks, after everything that did come in was saved and published.
+            if (await _cache.RefreshAwardsAsync(progress, cancellationToken).ConfigureAwait(false) is { } unread)
+                throw new InvalidOperationException($"{unread} could not be read completely: the awards already known were kept, and the rest is looked up at the next run. "
+                    + "The Jellyfin Enhanced log says why.");
+        }
     }
 }

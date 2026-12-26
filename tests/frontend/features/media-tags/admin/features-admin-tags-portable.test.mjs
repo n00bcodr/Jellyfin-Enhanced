@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness, plain } from '../../../helpers/harness.mjs';
+import { deferred, plain } from '../../../helpers/harness.mjs';
+import { boot as ownBoot, sharedAdminPage } from '../../../helpers/admin-tags-page.mjs';
+import { liveFixture } from '../../../helpers/live.mjs';
+import { advance } from '../../../helpers/runtime/clock.mjs';
 
 // The Media Tags admin page's Server tab: export and import of the server
 // settings and the presets offered to users (admintags/sections/portable.js),
@@ -27,12 +30,17 @@ const BASE = {
 const catalog = { presets: ['default'], age: [], groups: { quality: [], ageRating: [], rating: [], genre: [], status: [], language: [] }, palettes: { default: {} } };
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
+const PORTABLE = 'enhanced/settingspanel/ui-panel-tag-portable.js';
+const { boot } = sharedAdminPage({ modules: [PORTABLE] });
+/** The Server tab's cards, and the sections that own the other fields these tests edit and import. */
+const SECTIONS = ['server-portable', 'server-presets', 'layout-look', 'layout-display', 'badges-windows'];
+
 /**
  * The page on its Server tab over a mocked server.
  * @param {import('node:test').TestContext} t
  * @param {{config?: object, confirm?: boolean, adminPreview?: (doc: object) => object, userPreview?: (doc: object) => object}} [options]
  */
-function setup(t, { config = {}, confirm = true, adminPreview, userPreview } = {}) {
+function setup(t, { config = {}, confirm = true, adminPreview, userPreview, sections = SECTIONS, own = false, live, pluginConfig, catalog: catalogAnswer = catalog } = {}) {
   const server = structuredClone({ ...BASE, ...config });
   const patches = [];
   const requests = [];
@@ -40,15 +48,14 @@ function setup(t, { config = {}, confirm = true, adminPreview, userPreview } = {
   const confirms = [];
   // failSave: the next field saves fail (an error other than a conflict).
   // saveGate: a promise each field save waits for before it writes (a save on its way).
-  const flags = { failSave: false, saveGate: null };
-  const h = createHarness({
-    html: '<div id="jeTaRoot"></div>',
+  // configGate: the same for the answer of a configuration read (taken when it was asked).
+  const flags = { failSave: false, saveGate: null, configGate: null, configReads: 0 };
+  const h = (own ? ownBoot : boot)(t, {
+    server, sections, ...(own && { modules: [PORTABLE] }),
     url: 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=server',
-    JE: { t: (key, params) => (params ? `${key}:${Object.values(params).join('|')}` : key), pluginConfig: {}, currentSettings: {}, saveUserSettings: async () => {} },
     apiClient: {
-      getUrl: (path, query) => `http://jellyfin.test/${path.replace(/^\//, '')}${query ? `?${new URLSearchParams(query)}` : ''}`,
       getJSON: async () => [],
-      getPluginConfiguration: async () => structuredClone(server),
+      getPluginConfiguration: async () => { const answer = structuredClone(server); flags.configReads++; if (flags.configGate) await flags.configGate; return answer; },
       ajax: async (request) => {
         const path = new URL(request.url).pathname;
         const body = request.data ? JSON.parse(request.data) : null;
@@ -77,34 +84,34 @@ function setup(t, { config = {}, confirm = true, adminPreview, userPreview } = {
           if (userPreview) return userPreview(body);
           return { kind: body.kind, v: 1, name: body.name ?? null, description: body.description ?? null, imported: body.settings, changes: [], skipped: [] };
         }
-        if (path.endsWith('/tag-styles/catalog')) return catalog;
+        if (path.endsWith('/tag-styles/catalog')) return catalogAnswer;
         if (path.endsWith('/tag-cache/summary')) return { enabled: true, entries: 0, lastModified: 0, rebuilding: false };
         if (path.endsWith('/Localization/Cultures')) return [];
         return null;
       },
     },
-    globals: { jeCdnUrl: (p) => `http://jellyfin.test/JellyfinEnhanced/cdn/${p}`, Dashboard: {} },
   });
-  const cleanup = [];
-  t.after(() => { for (const fn of cleanup.reverse()) fn(); h.close(); });
-  h.window.HTMLCanvasElement.prototype.getContext = () => ({ fillStyle: '#000000' });
-  h.window.Element.prototype.scrollIntoView = function () {};
+  h.JE.saveUserSettings = async () => {};
+  if (pluginConfig) {
+    const previousPluginConfig = h.JE.pluginConfig;
+    h.JE.pluginConfig = structuredClone(pluginConfig);
+    h.cleanup.push(() => { h.JE.pluginConfig = previousPluginConfig; });
+  }
+  if (live) {
+    h.JE.live = live;
+    h.cleanup.push(() => { delete h.JE.live; });
+  }
   Object.defineProperty(h.window.navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { copies.push(text); } } });
-  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js', 'tags/rating-sources.js', 'enhanced/settingspanel/ui-panel-tag-editor.js', 'enhanced/settingspanel/ui-panel-tag-portable.js']) h.load(file);
-  h.load('enhanced/admintags/admin-tags.js');
-  h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
-  const A = h.JE.adminTags;
-  for (const file of A.SECTION_FILES) h.load(`enhanced/admintags/${file}`);
   const root = h.document.getElementById('jeTaRoot');
-  const ctx = A.createPage(root, structuredClone(server), { confirm: (text, title) => { confirms.push(text); return confirm; } });
-  cleanup.push(() => ctx.dispose());
-  const settle = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+  const ctx = h.A.createPage(root, structuredClone(server), { confirm: (text, title) => { confirms.push(text); return confirm; } });
+  h.cleanup.push(() => ctx.dispose());
+  const settle = () => advance(0);
   const $ = (sel) => root.querySelector(sel);
   const click = (el) => { assert.ok(el, 'control exists'); el.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true })); };
   const dialog = () => root.querySelector('.je-pt-dialog');
   const action = (name) => dialog()?.querySelector(`[data-pt-action="${name}"]`);
   const paste = (text) => { dialog().querySelector('[data-pt-paste]').value = text; };
-  return { ...h, A, ctx, root, server, flags, patches, requests, copies, confirms, settle, $, click, dialog, action, paste, status: () => dialog()?.querySelector('.je-pt-status').textContent };
+  return { ...h, ctx, root, server, flags, patches, requests, copies, confirms, settle, $, click, dialog, action, paste, status: () => dialog()?.querySelector('.je-pt-status').textContent };
 }
 
 test('the Server tab has the import and export block and the offered presets, declared as a page field', async t => {
@@ -129,6 +136,7 @@ test('export saves pending edits first and shows the server document, without se
   assert.equal(document.kind, 'je-media-tags-admin');
   assert.equal(document.settings.TagsHideOnHover, true);
   assert.equal(document.settings.CustomTagRuleKey, undefined);
+  assert.match(h.dialog().textContent, /names libraries, titles, collections, apps and lists of this server/, 'before it is given to others');
   h.click(h.action('copy'));
   await h.settle();
   assert.equal(JSON.parse(h.copies[0]).kind, 'je-media-tags-admin');
@@ -139,7 +147,7 @@ test('export refuses while a pending edit is refused by a conflict, and exports 
   h.ctx.set('TagLayout', 'bands');
   h.server.TagLayout = 'minimal'; // another administrator saved the layout meanwhile
   h.click(h.$('#jeTaExport'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.A.pendingState().state, 'conflict');
   assert.ok(!h.requests.some((r) => r.path.endsWith('/admin/media-tags/export')), 'the stored settings were not read');
   assert.equal(h.dialog().querySelector('textarea'), null, 'no document is offered');
@@ -149,7 +157,7 @@ test('export refuses while a pending edit is refused by a conflict, and exports 
   h.click(h.$('#jeTaSaved [data-je-keep]'));
   await h.ctx.flush();
   h.click(h.$('#jeTaExport'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(JSON.parse(h.dialog().querySelector('textarea').value).settings.TagLayout, 'bands');
 });
 
@@ -159,14 +167,14 @@ test('export refuses while a pending edit failed to save, and exports after a su
   h.flags.failSave = true;
   h.ctx.set('TagsHideOnHover', true);
   h.click(h.$('#jeTaExport'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.A.pendingState().state, 'error');
   assert.ok(!h.requests.some((r) => r.path.endsWith('/admin/media-tags/export')));
   assert.equal(h.action('download'), null);
   assert.equal(h.status(), 'Not exported: changes on this page are not saved yet. Retry the save, or choose Keep mine or Take theirs, then export again.');
   h.flags.failSave = false;
   h.click(h.$('#jeTaExport'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(JSON.parse(h.dialog().querySelector('textarea').value).settings.TagsHideOnHover, true);
 });
 
@@ -178,7 +186,7 @@ test('import previews, confirms and writes the changed fields through the locked
   await h.settle();
   assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Tag Layout', 'Status Tags Just Added Days']);
   h.click(h.action('apply'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.confirms.length, 1, 'asked first');
   assert.deepEqual(plain(h.patches.at(-1)), { Changes: { TagLayout: 'bands', StatusTagsJustAddedDays: 9 }, Expected: { TagLayout: 'corners', StatusTagsJustAddedDays: 7 } });
   assert.equal(h.server.TagLayout, 'bands');
@@ -187,7 +195,7 @@ test('import previews, confirms and writes the changed fields through the locked
   assert.match(snack.textContent, /2 server settings changed/);
   h.click(snack.querySelector('button'));
   await h.ctx.flush();
-  await h.settle(6);
+  await h.settle();
   assert.deepEqual(plain(h.patches.at(-1)), { Changes: { TagLayout: 'corners', StatusTagsJustAddedDays: 7 }, Expected: { TagLayout: 'bands', StatusTagsJustAddedDays: 9 } });
   assert.equal(h.server.TagLayout, 'corners');
 });
@@ -201,7 +209,7 @@ test('a field another administrator changed meanwhile waits for Keep mine / Take
   // Someone else saved the layout after this page read it.
   h.server.TagLayout = 'minimal';
   h.click(h.action('apply'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.server.TagLayout, 'minimal', 'their value is kept');
   assert.equal(h.patches[0].Expected.TagLayout, 'corners', 'the import expected what this page read');
   assert.equal(h.server.TagGap, 'roomy', 'the field nobody else touched is saved');
@@ -215,17 +223,17 @@ test('a field another administrator changed meanwhile waits for Keep mine / Take
 
 test('import after another administrator changed a field this page never edited writes every listed change, and Undo restores theirs', async t => {
   const h = setup(t);
-  await h.settle(10);
+  await h.settle();
   // Another administrator (or another tab) saved the layout after this page read it.
   h.server.TagLayout = 'bands';
   h.click(h.$('#jeTaImport'));
   h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagLayout: 'corners', StatusTagsJustAddedDays: 9 } }));
   h.click(h.action('next'));
-  await h.settle(10);
+  await h.settle();
   assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Tag Layout', 'Status Tags Just Added Days']);
   const n = h.patches.length;
   h.click(h.action('apply'));
-  await h.settle(20);
+  await h.settle();
   assert.deepEqual(plain(h.patches.slice(n)), [{ Changes: { TagLayout: 'corners', StatusTagsJustAddedDays: 9 }, Expected: { TagLayout: 'bands', StatusTagsJustAddedDays: 7 } }], 'both listed changes are written');
   assert.equal(h.server.TagLayout, 'corners');
   assert.equal(h.server.StatusTagsJustAddedDays, 9);
@@ -237,23 +245,23 @@ test('import after another administrator changed a field this page never edited 
 
   h.click(snack.querySelector('button'));
   await h.ctx.flush();
-  await h.settle(20);
+  await h.settle();
   assert.deepEqual(plain(h.patches.at(-1)), { Changes: { TagLayout: 'bands', StatusTagsJustAddedDays: 7 }, Expected: { TagLayout: 'corners', StatusTagsJustAddedDays: 9 } }, 'Undo puts back the value before the import');
   assert.equal(h.server.TagLayout, 'bands');
 });
 
 test('import: a field changed by another administrator to another value after the preview is a conflict, not a skipped change', async t => {
   const h = setup(t);
-  await h.settle(10);
+  await h.settle();
   h.server.TagLayout = 'bands';
   h.click(h.$('#jeTaImport'));
   h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagLayout: 'corners', StatusTagsJustAddedDays: 9 } }));
   h.click(h.action('next'));
-  await h.settle(10);
+  await h.settle();
   // Changed again after the preview.
   h.server.TagLayout = 'minimal';
   h.click(h.action('apply'));
-  await h.settle(20);
+  await h.settle();
   assert.equal(h.server.TagLayout, 'minimal', 'their value is kept');
   assert.equal(h.server.StatusTagsJustAddedDays, 9);
   assert.equal(h.status(), 'Another administrator changed some of these settings meanwhile: choose Keep mine or Take theirs at the top of the page. The other settings were saved.');
@@ -269,16 +277,16 @@ test('import saves an edit still on its way before the preview, so the document\
   h.click(h.$('#jeTaImport'));
   h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagLayout: 'corners', StatusTagsJustAddedDays: 9 } }));
   h.click(h.action('next'));
-  await h.settle(10);
+  await h.settle();
   assert.ok(!h.requests.some((r) => r.path.endsWith('/admin/media-tags/preview')), 'no preview while the save is on its way');
   h.flags.saveGate = null;
   release();
   await saving;
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.server.TagLayout, 'bands');
   assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Tag Layout', 'Status Tags Just Added Days'], 'compared with the saved edit');
   h.click(h.action('apply'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.server.TagLayout, 'corners', 'the document\'s layout');
   assert.equal(h.server.StatusTagsJustAddedDays, 9);
   assert.equal(h.dialog(), null);
@@ -295,16 +303,16 @@ test('import refuses while an edit failed to save, and previews and applies afte
   h.click(h.$('#jeTaImport'));
   h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagLayout: 'corners', StatusTagsJustAddedDays: 9 } }));
   h.click(h.action('next'));
-  await h.settle(10);
+  await h.settle();
   assert.ok(!h.requests.some((r) => r.path.endsWith('/admin/media-tags/preview')), 'not previewed against settings the page does not show');
   assert.equal(h.status(), 'Not previewed: changes on this page are not saved yet. Retry the save, or choose Keep mine or Take theirs, then preview again.');
   assert.equal(h.action('apply'), null);
   h.flags.failSave = false;
   h.click(h.action('next'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.server.TagLayout, 'bands', 'the retained edit was saved first');
   h.click(h.action('apply'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.server.TagLayout, 'corners');
   assert.equal(h.server.StatusTagsJustAddedDays, 9);
   assert.equal(h.A.pendingState().state, 'saved');
@@ -315,17 +323,17 @@ test('import: an edit on the page after the preview to a field the document sets
   h.click(h.$('#jeTaImport'));
   h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagLayout: 'corners', StatusTagsJustAddedDays: 9 } }));
   h.click(h.action('next'));
-  await h.settle(10);
+  await h.settle();
   assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Status Tags Just Added Days'], 'the layout is already corners');
   h.ctx.set('TagLayout', 'bands');
   h.click(h.action('apply'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.server.TagLayout, 'bands', 'the edit was saved first');
   assert.equal(h.server.StatusTagsJustAddedDays, 7, 'nothing applied from the old preview');
   assert.equal(h.status(), 'Settings on this page changed since the preview. This is the preview again: check it, then apply.');
   assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Tag Layout', 'Status Tags Just Added Days']);
   h.click(h.action('apply'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.server.TagLayout, 'corners');
   assert.equal(h.server.StatusTagsJustAddedDays, 9);
 });
@@ -339,9 +347,27 @@ test('declining the confirmation or a refused document writes nothing', async t 
   const reasons = Array.from(h.dialog().querySelectorAll('.je-pt-skip .je-pt-reason'), (el) => el.textContent.trim());
   assert.deepEqual(reasons, ['tag_portable_skip_secret', 'tag_portable_skip_unknown']);
   h.click(h.action('apply'));
-  await h.settle(6);
+  await h.settle();
   assert.equal(h.patches.length, 0);
   assert.equal(h.server.CustomTagRuleKey, 'secret-key');
+});
+
+test('a file over the size limit is called too large: refused by a proxy, or longer than the server reads', async t => {
+  const page = () => { throw { status: 413, json: async () => { throw new SyntaxError('<html>'); } }; };
+  const h = setup(t, { adminPreview: page, userPreview: page });
+  const document = (kind, length) => JSON.stringify({ v: 1, kind, name: 'Long', settings: { TagLayout: 'x'.repeat(length) } });
+  // The server's own document may be 8 MiB, a preset for users as long as a user's document.
+  for (const [button, kind, limit] of [['#jeTaImport', 'je-media-tags-admin', 8 * 1024 * 1024], ['#jeTaOfferImport', 'je-media-tags-preset', 64 * 1024]]) {
+    const sent = () => h.requests.filter((r) => r.path.endsWith('/media-tags/preview')).length;
+    h.click(h.$(button)); await h.settle();
+    h.paste(document(kind, limit - 200)); h.click(h.action('next')); await h.settle();
+    assert.equal(h.status(), 'tag_portable_error_too_large', `${button}: the proxy`);
+    const before = sent(); assert.ok(before);
+    h.paste(document(kind, limit)); h.click(h.action('next')); await h.settle();
+    assert.equal(h.status(), 'tag_portable_error_too_large', `${button}: too long`);
+    assert.equal(sent(), before, 'not sent: the server hangs up in the middle of it');
+    h.click(h.action('cancel')); await h.settle();
+  }
 });
 
 test('offered presets: offer one from a file, list it, share it and remove it, capped at 20', async t => {
@@ -353,7 +379,7 @@ test('offered presets: offer one from a file, list it, share it and remove it, c
   assert.ok(h.requests.some((r) => r.path.endsWith('/user-settings/user-a/media-tags/preview')), 'checked with the settings save path validators');
   assert.equal(h.dialog().querySelector('#jeTaOfferName').value, 'Family night');
   h.click(h.action('offer'));
-  await h.settle(8);
+  await h.settle();
   const stored = JSON.parse(h.server.TagOfferedPresets);
   assert.equal(stored.length, 1);
   assert.match(stored[0].id, /^family-night-[a-z0-9]+$/);
@@ -386,12 +412,12 @@ test('offered presets: Offer again after a failed save stores the preset once', 
   await h.settle();
   h.flags.failSave = true;
   h.click(h.action('offer'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.status(), 'Not saved. Try again.');
   assert.equal(h.action('offer').disabled, false, 'Offer can be pressed again');
   h.flags.failSave = false;
   h.click(h.action('offer'));
-  await h.settle(10);
+  await h.settle();
   const stored = JSON.parse(h.server.TagOfferedPresets);
   assert.deepEqual(stored.map((p) => p.name), ['Retry preset']);
   assert.equal(h.dialog(), null);
@@ -408,11 +434,11 @@ test('offered presets: Offer again while the save is refused, then Keep mine, st
   // Another administrator offered one meanwhile.
   h.server.TagOfferedPresets = JSON.stringify([{ v: 1, kind: 'je-media-tags-preset', id: 'theirs-1', name: 'Theirs', description: '', settings: { TagGap: 'tight' } }]);
   h.click(h.action('offer'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.A.pendingState().state, 'conflict');
   h.dialog().querySelector('#jeTaOfferName').value = 'Family night (big)';
   h.click(h.action('offer'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(JSON.parse(h.ctx.config.TagOfferedPresets).length, 1, 'the pending list holds this dialog\'s preset once');
   h.click(h.$('#jeTaSaved [data-je-keep]'));
   await h.ctx.flush();
@@ -423,7 +449,7 @@ test('offered presets: Offer again while the save is refused, then Keep mine, st
 test('offer my settings uses the administrator\'s own export, and settings the server drops are shown', async t => {
   const h = setup(t, { userPreview: (doc) => ({ kind: doc.kind, v: 1, imported: { TagLayout: 'bands' }, changes: [], skipped: [{ field: 'TagScale', reason: 'invalid', detail: 'must be one of smaller, default, larger, largest' }] }) });
   h.click(h.$('#jeTaOfferMine'));
-  await h.settle(6);
+  await h.settle();
   assert.ok(h.requests.some((r) => r.path.endsWith('/user-settings/user-a/media-tags/export')));
   assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-skip .je-pt-field'), (el) => el.textContent), ['Tag Scale']);
   h.click(h.action('offer'));
@@ -431,7 +457,7 @@ test('offer my settings uses the administrator\'s own export, and settings the s
   assert.equal(h.status(), 'tag_portable_error_name', 'a name is required');
   h.dialog().querySelector('#jeTaOfferName').value = 'Admin look';
   h.click(h.action('offer'));
-  await h.settle(8);
+  await h.settle();
   assert.deepEqual(JSON.parse(h.server.TagOfferedPresets)[0].settings, { TagLayout: 'bands' });
 });
 
@@ -443,7 +469,7 @@ const loadingShown = (h) => Array.from(h.dialog().querySelectorAll('.je-pt-hint'
 
 test('offer my settings: a failed read of my settings hides the loading line and Retry reads them again', async t => {
   const h = setup(t);
-  await h.settle(8);
+  await h.settle();
   const ajax = h.window.ApiClient.ajax;
   let refuse = true;
   h.window.ApiClient.ajax = async (request) => {
@@ -451,34 +477,34 @@ test('offer my settings: a failed read of my settings hides the loading line and
     return ajax(request);
   };
   h.click(h.$('#jeTaOfferMine'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.status(), 'Could not read the settings. Try again.');
   assert.equal(loadingShown(h), false, 'no "Loading" beside the error');
   assert.equal(h.document.activeElement, h.action('retry'), 'Retry in the same dialog');
   refuse = false;
   h.click(h.action('retry'));
-  await h.settle(10);
+  await h.settle();
   assert.ok(h.dialog().querySelector('#jeTaOfferName'), 'the name step');
 });
 
 test('offer my settings: a refused check hides the loading line and offers Retry', async t => {
   let refuse = true;
   const h = setup(t, { userPreview: (doc) => { if (refuse) throw { status: 500 }; return { kind: doc.kind, v: 1, imported: { TagLayout: 'bands' }, changes: [], skipped: [] }; } });
-  await h.settle(8);
+  await h.settle();
   h.click(h.$('#jeTaOfferMine'));
-  await h.settle(10);
+  await h.settle();
   assert.notEqual(h.status(), '');
   assert.equal(loadingShown(h), false);
   assert.equal(h.document.activeElement, h.action('retry'));
   refuse = false;
   h.click(h.action('retry'));
-  await h.settle(10);
+  await h.settle();
   assert.ok(h.dialog().querySelector('#jeTaOfferName'));
 });
 
 test('export: a failed read offers Retry in the same dialog, which exports', async t => {
   const h = setup(t);
-  await h.settle(8);
+  await h.settle();
   const ajax = h.window.ApiClient.ajax;
   let refuse = true;
   h.window.ApiClient.ajax = async (request) => {
@@ -486,21 +512,21 @@ test('export: a failed read offers Retry in the same dialog, which exports', asy
     return ajax(request);
   };
   h.click(h.$('#jeTaExport'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(h.status(), 'Could not read the settings. Try again.');
   assert.equal(loadingShown(h), false);
   assert.equal(h.document.activeElement, h.action('retry'));
   refuse = false;
   h.click(h.action('retry'));
-  await h.settle(10);
+  await h.settle();
   assert.equal(JSON.parse(h.dialog().querySelector('textarea').value).kind, 'je-media-tags-admin');
 });
 
 // ── Offer my settings after a failed save of my own settings (astra R5-3 = opus R5 2) ──
 
 test('offer my settings stops when my own settings fail to save, offers nothing, and Retry offers what the panel shows', async t => {
-  const h = setup(t);
-  await h.settle(8);
+  const h = setup(t, { own: true });
+  await h.settle();
   h.JE.userConfig ||= {}; h.JE.userConfig.settingsRevision = 'fixture-loaded';
   h.load('enhanced/config.js');
   // The panel shows Minimal; the stored settings still say Bands.
@@ -523,7 +549,7 @@ test('offer my settings stops when my own settings fail to save, offers nothing,
     return ajax(request);
   };
   h.click(h.$('#jeTaOfferMine'));
-  await h.settle(15);
+  await h.settle();
   assert.equal(h.status(), 'Not offered: your latest change to your own Media Tags settings is not saved yet. Check the connection, then try again.');
   assert.ok(!h.requests.some((r) => r.path.endsWith('/media-tags/export')), 'the stored settings are not read');
   assert.equal(h.dialog().querySelector('#jeTaOfferName'), null, 'no name step');
@@ -532,48 +558,48 @@ test('offer my settings stops when my own settings fail to save, offers nothing,
 
   refuse = false;
   h.click(h.action('retry'));
-  await h.settle(15);
+  await h.settle();
   assert.equal(posted.at(-1).tagLayout, 'minimal');
   h.dialog().querySelector('#jeTaOfferName').value = 'My current layout';
   h.click(h.action('offer'));
-  await h.settle(15);
+  await h.settle();
   assert.equal(JSON.parse(h.server.TagOfferedPresets)[0].settings.TagLayout, 'minimal', 'the offered preset is what the panel shows');
 });
 
 test('offer my settings: a page view closed while my settings save posts nothing for it', async t => {
   const h = setup(t);
-  await h.settle(8);
+  await h.settle();
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
   h.JE.saveUserSettings = async () => { await gate; };
   h.click(h.$('#jeTaOfferMine'));
-  await h.settle(4);
+  await h.settle();
   h.ctx.dispose();
   release();
-  await h.settle(10);
+  await h.settle();
   assert.ok(!h.requests.some((r) => r.path.endsWith('/user-settings/user-a/media-tags/export')), 'no read for a view that ended');
 });
 
 // ── A field another administrator cleared (astra R5-4 = opus R5 1) ────
 
 test('import after another administrator cleared a field (omitted by the configuration API) writes that listed change too', async t => {
-  const h = setup(t, {
+  const h = setup(t, { sections: [...SECTIONS, 'layout-groups'],
     config: { TagGroupCaps: { Quality: 2 } },
     // As PreviewAdmin compares: from the stored value, null when unset.
     adminPreview: (doc) => ({ kind: doc.kind, v: 1, imported: doc.settings, skipped: [],
       changes: Object.entries(doc.settings).filter(([k, v]) => !same(h.server[k], v)).map(([field, to]) => ({ field, from: h.server[field] ?? null, to })) }),
   });
-  await h.settle(10);
+  await h.settle();
   delete h.server.TagGroupCaps; // reset elsewhere: the API omits the null value
   h.click(h.$('#jeTaImport'));
   h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagGroupCaps: { Quality: 2 }, StatusTagsJustAddedDays: 9 } }));
   h.click(h.action('next'));
-  await h.settle(12);
+  await h.settle();
   assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Tag Group Caps', 'Status Tags Just Added Days']);
   assert.equal(h.ctx.config.TagGroupCaps, null, 'the page read the cleared field as cleared');
   const n = h.patches.length;
   h.click(h.action('apply'));
-  await h.settle(20);
+  await h.settle();
   assert.deepEqual(plain(h.patches.slice(n)), [{ Changes: { TagGroupCaps: { Quality: 2 }, StatusTagsJustAddedDays: 9 }, Expected: { TagGroupCaps: null, StatusTagsJustAddedDays: 7 } }], 'both listed changes are written');
   assert.deepEqual(h.server.TagGroupCaps, { Quality: 2 });
   assert.equal(h.server.StatusTagsJustAddedDays, 9);
@@ -583,23 +609,23 @@ test('import after another administrator cleared a field (omitted by the configu
 test('import Apply writes a listed change against the value the preview compared, even when the page\'s copy already equals the new value', async t => {
   // The server changed the layout between the page's read and the preview: the preview says bands → corners.
   const h = setup(t, { adminPreview: (doc) => ({ kind: doc.kind, v: 1, imported: doc.settings, skipped: [], changes: [{ field: 'TagLayout', from: 'bands', to: 'corners' }] }) });
-  await h.settle(10);
+  await h.settle();
   h.click(h.$('#jeTaImport'));
   h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagLayout: 'corners' } }));
   h.click(h.action('next'));
-  await h.settle(12);
+  await h.settle();
   h.server.TagLayout = 'bands';
   assert.equal(h.ctx.config.TagLayout, 'corners');
   const n = h.patches.length;
   h.click(h.action('apply'));
-  await h.settle(20);
+  await h.settle();
   assert.deepEqual(plain(h.patches.slice(n)), [{ Changes: { TagLayout: 'corners' }, Expected: { TagLayout: 'bands' } }], 'sent with the compared value as Expected');
   assert.equal(h.server.TagLayout, 'corners');
 });
 
 test('a full configuration read again clears a page field the server omits, but keeps an edit not saved yet', async t => {
-  const h = setup(t, { config: { TagGroupCaps: { Quality: 2 }, TagShapeOverrides: { Landscape: { Layout: 'bands' } } } });
-  await h.settle(10);
+  const h = setup(t, { sections: [...SECTIONS, 'layout-groups', 'layout-shapes'], config: { TagGroupCaps: { Quality: 2 }, TagShapeOverrides: { Landscape: { Layout: 'bands' } } } });
+  await h.settle();
   let release;
   h.flags.saveGate = new Promise((resolve) => { release = resolve; });
   h.ctx.set('TagShapeOverrides', { Landscape: { Layout: 'minimal' } });
@@ -618,13 +644,13 @@ test('a full configuration read again clears a page field the server omits, but 
 
 test('Undo of an import used with the keyboard hands focus to Import; a replaced bar never steals focus moved elsewhere', async t => {
   const h = setup(t);
-  await h.settle(10);
+  await h.settle();
   h.click(h.$('#jeTaImport'));
   h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagLayout: 'bands' } }));
   h.click(h.action('next'));
-  await h.settle(12);
+  await h.settle();
   h.click(h.action('apply'));
-  await h.settle(20);
+  await h.settle();
   assert.equal(h.server.TagLayout, 'bands');
   const undo = h.$('.je-ta-snack button');
   undo.focus();
@@ -633,7 +659,7 @@ test('Undo of an import used with the keyboard hands focus to Import; a replaced
   assert.equal(undo.isConnected, false);
   assert.equal(h.document.activeElement, h.$('#jeTaImport'), 'focus on Import, not dropped to the page');
   await h.ctx.flush();
-  await h.settle(12);
+  await h.settle();
   assert.equal(h.server.TagLayout, 'corners');
 
   // The same removal replaces a bar: focus in it moves to a control on the page...
@@ -648,4 +674,320 @@ test('Undo of an import used with the keyboard hands focus to Import; a replaced
   elsewhere.focus();
   h.ctx.snack('fourth');
   assert.equal(h.document.activeElement, elsewhere);
+});
+
+/** An import of one setting up to its confirmed Apply; its reload of the settings then waits for `gate`. */
+async function applyImport(h, gate) {
+  h.click(h.$('#jeTaImport'));
+  h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { StatusTagsJustAddedDays: 9 } }));
+  h.click(h.action('next'));
+  await h.settle();
+  const reads = h.flags.configReads;
+  h.flags.configGate = gate.promise;
+  h.click(h.action('apply'));
+  await h.settle();
+  assert.equal(h.server.StatusTagsJustAddedDays, 9, 'imported');
+  assert.equal(h.flags.configReads, reads + 1, 'the page is reading the settings again');
+}
+
+test('an edit made and saved while the page reads its settings again after an import, or after its Undo, stays', async t => {
+  const h = setup(t);
+  const afterImport = deferred();
+  await applyImport(h, afterImport);
+  h.ctx.set('TagLayout', 'bands');
+  assert.equal(await h.ctx.flush(), true);
+  afterImport.resolve();
+  await h.settle();
+  assert.equal(h.server.TagLayout, 'bands');
+  assert.equal(h.ctx.config.TagLayout, 'bands', 'the page shows what the server holds');
+
+  const afterUndo = deferred();
+  const reads = h.flags.configReads;
+  h.flags.configGate = afterUndo.promise;
+  h.click(h.$('.je-ta-snack button'));
+  await h.ctx.flush();
+  await h.settle();
+  assert.equal(h.flags.configReads, reads + 1, 'read again after the undo');
+  h.ctx.set('TagScale', 'larger');
+  assert.equal(await h.ctx.flush(), true);
+  afterUndo.resolve();
+  await h.settle();
+  assert.equal(h.ctx.config.TagScale, 'larger');
+  assert.equal(h.ctx.config.StatusTagsJustAddedDays, 7, 'the import is undone');
+});
+
+test('import: an edit saved while the settings are read for the preview stays on the page', async t => {
+  const h = setup(t);
+  const gate = deferred();
+  h.click(h.$('#jeTaImport'));
+  h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { StatusTagsJustAddedDays: 9 } }));
+  h.flags.configGate = gate.promise;
+  h.click(h.action('next'));
+  await h.settle();
+  assert.equal(h.flags.configReads, 1);
+  h.ctx.set('TagLayout', 'bands');
+  assert.equal(await h.ctx.flush(), true);
+  gate.resolve();
+  await h.settle();
+  assert.ok(h.action('apply'), 'the preview is shown');
+  assert.equal(h.ctx.config.TagLayout, 'bands');
+});
+
+test('offered presets: Undo of a removal puts that preset back into the list as it is by then', async t => {
+  const preset = (id) => ({ v: 1, kind: 'je-media-tags-preset', id, name: id.toUpperCase(), description: '', settings: { TagGap: 'tight' } });
+  const h = setup(t, { config: { TagOfferedPresets: JSON.stringify([preset('a'), preset('b')]) } });
+  h.click(h.$('[data-offer-id="a"] [data-offer-action="remove"]'));
+  await h.settle();
+  // Another administrator offered C meanwhile, and this one takes theirs.
+  h.server.TagOfferedPresets = JSON.stringify([preset('b'), preset('c')]);
+  await h.ctx.flush();
+  h.click(h.$('#jeTaSaved [data-je-theirs]'));
+  await h.settle();
+  assert.deepEqual([...h.root.querySelectorAll('[data-offer-id]')].map((el) => el.dataset.offerId), ['b', 'c']);
+  h.click(h.$('.je-ta-snack button'));
+  await h.ctx.flush();
+  assert.deepEqual(JSON.parse(h.server.TagOfferedPresets).map((p) => p.id), ['a', 'b', 'c']);
+});
+
+test('offered presets: Undo of a removal adds no twenty-first preset, which the server would refuse', async t => {
+  const preset = (id) => ({ v: 1, kind: 'je-media-tags-preset', id, name: id, description: '', settings: { TagGap: 'tight' } });
+  const others = Array.from({ length: 19 }, (_, i) => preset(`p${i}`));
+  const h = setup(t, { config: { TagOfferedPresets: JSON.stringify([preset('a'), ...others]) } });
+  h.click(h.$('[data-offer-id="a"] [data-offer-action="remove"]'));
+  await h.settle();
+  await h.ctx.flush();
+  h.ctx.set('TagOfferedPresets', JSON.stringify([...others, preset('b')]));
+  await h.ctx.flush();
+  const saves = h.patches.length;
+  h.click(h.$('.je-ta-snack button'));
+  await h.ctx.flush();
+  assert.equal(h.patches.length, saves, 'nothing is sent');
+  assert.match(h.$('.je-ta-snack').textContent, /20 presets are offered already\. Remove one first\./);
+});
+
+test('Age rating row updates its hidden rating count when public settings arrive after an import or Undo, without redrawing the tab or asking the server', async t => {
+  const live = liveFixture();
+  const h = setup(t, {
+    sections: [...SECTIONS, 'group-age-rating', 'colours'],
+    config: { TagHiddenValues: { AgeRating: ['g'] } },
+    pluginConfig: { TagHiddenValues: { AgeRating: ['g'] }, TagHiddenAgeRatings: ['G', 'TV-Y', 'TV-G'] },
+    live: live.live,
+  });
+  await h.settle();
+  const row = h.$('.je-ta-grow[data-group="ageRating"]');
+  const sum = row.querySelector('.je-ta-grow-sum');
+  assert.equal(sum.textContent, 'Colour-coded by board · 3 ratings hidden');
+
+  // Import settings that hide another age rating board; public settings have not arrived yet.
+  h.click(h.$('#jeTaImport'));
+  h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagHiddenValues: { AgeRating: ['pg13'] } } }));
+  h.click(h.action('next'));
+  await h.settle();
+  h.click(h.action('apply'));
+  await h.settle();
+  await h.settle();
+  assert.deepEqual(plain(h.server.TagHiddenValues), { AgeRating: ['pg13'] });
+  assert.equal(sum.textContent, 'Colour-coded by board · 3 ratings hidden', 'before public settings arrive, the old count is still shown');
+
+  // Open Groups, expand the Age rating row, and focus a control inside it.
+  h.click(h.$('#jeTaTab-groups'));
+  h.click(row.querySelector('.je-ta-expand'));
+  assert.equal(row.dataset.open, 'true');
+  const scopeBox = h.$('#jeTaScope-ageRating-movies');
+  scopeBox.focus();
+  assert.equal(h.document.activeElement, scopeBox);
+
+  const presetsSection = h.A.sections.find((s) => s.id === 'server-presets');
+  let tabRedraws = 0;
+  const realRefresh = presetsSection.refresh;
+  presetsSection.refresh = (...args) => { tabRedraws++; return realRefresh(...args); };
+  h.cleanup.push(() => { presetsSection.refresh = realRefresh; });
+  const requestsBefore = h.requests.length;
+  const readsBefore = h.flags.configReads;
+
+  h.JE.pluginConfig.TagHiddenValues = { AgeRating: ['pg13'] };
+  h.JE.pluginConfig.TagHiddenAgeRatings = ['PG-13', '12A', '12', 'FSK 12', 'M'];
+  live.change({ config: ['TagHiddenValues', 'TagHiddenAgeRatings'] });
+
+  assert.equal(sum.textContent, 'Colour-coded by board · 5 ratings hidden', 'updates to the new count once public settings arrive');
+  assert.equal(h.$('.je-ta-grow[data-group="ageRating"]'), row, 'same row node');
+  assert.equal(row.dataset.open, 'true', 'open group row stays open');
+  assert.equal(h.document.activeElement, scopeBox, 'focus stays on the control');
+  assert.equal(h.root.dataset.tab, 'groups');
+  assert.equal(tabRedraws, 0, 'the tab is not redrawn');
+  assert.equal(h.requests.length, requestsBefore, 'no extra server request');
+  assert.equal(h.flags.configReads, readsBefore, 'configuration is not read again');
+
+  // Undo the import, open a window (Export dialog), then deliver the restored public settings.
+  h.click(h.$('.je-ta-snack button'));
+  await h.ctx.flush();
+  await h.settle();
+  await h.settle();
+  assert.deepEqual(plain(h.server.TagHiddenValues), { AgeRating: ['g'] });
+  assert.equal(sum.textContent, 'Colour-coded by board · 5 ratings hidden', 'before public settings arrive after Undo, the previous count is still shown');
+
+  h.click(h.$('#jeTaTab-server'));
+  h.click(h.$('#jeTaExport'));
+  await h.settle();
+  const openDialog = h.dialog();
+  assert.ok(openDialog, 'Export window is open');
+  const redrawsBeforeUndo = tabRedraws;
+  const requestsBeforeUndo = h.requests.length;
+  const readsBeforeUndo = h.flags.configReads;
+
+  h.JE.pluginConfig.TagHiddenValues = { AgeRating: ['g'] };
+  h.JE.pluginConfig.TagHiddenAgeRatings = ['G', 'TV-Y', 'TV-G'];
+  live.change({ config: ['TagHiddenValues', 'TagHiddenAgeRatings'] });
+
+  assert.equal(sum.textContent, 'Colour-coded by board · 3 ratings hidden', 'updates after Undo once public settings arrive');
+  assert.equal(h.dialog(), openDialog, 'open window stays open');
+  assert.equal(h.root.dataset.tab, 'server');
+  assert.equal(tabRedraws, redrawsBeforeUndo, 'the tab is not redrawn on Undo either');
+  assert.equal(h.requests.length, requestsBeforeUndo);
+  assert.equal(h.flags.configReads, readsBeforeUndo);
+
+  // After the view is disposed, later public settings changes do nothing.
+  h.ctx.dispose();
+  h.JE.pluginConfig.TagHiddenAgeRatings = ['R'];
+  live.change({ config: ['TagHiddenAgeRatings'] });
+  assert.equal(sum.textContent, 'Colour-coded by board · 3 ratings hidden');
+});
+
+test('Age rating row keeps an unsaved hidden-board edit when older public settings arrive, then follows the new count after the save', async t => {
+  const live = liveFixture();
+  const ageCatalog = {
+    ...catalog,
+    age: [
+      { id: 'g', ratings: ['G', 'TV-Y', 'TV-G'] },
+      { id: 'pg13', ratings: ['PG-13', '12A', '12', 'FSK 12', 'M'] },
+    ],
+    groups: { ...catalog.groups, ageRating: [{ key: 'g', name: 'G' }, { key: 'pg13', name: 'PG-13' }] },
+  };
+  const h = setup(t, {
+    sections: [...SECTIONS, 'group-age-rating', 'colours'],
+    config: { TagHiddenValues: { AgeRating: ['g'] } },
+    pluginConfig: { TagHiddenValues: { AgeRating: ['g'] }, TagHiddenAgeRatings: ['G', 'TV-Y', 'TV-G'] },
+    live: live.live,
+    catalog: ageCatalog,
+  });
+  await h.settle();
+  await h.settle();
+  const sum = h.$('.je-ta-grow[data-group="ageRating"] .je-ta-grow-sum');
+  assert.equal(sum.textContent, 'Colour-coded by board · 3 ratings hidden');
+
+  // Hide another age rating board in Colours and text (queued for save, not saved yet).
+  h.click(h.$('#jeTaTab-colours'));
+  h.click(h.$('#tagStyleTabs .je-ts-tab[data-group="ageRating"]'));
+  h.click(h.$('#tagStyleTargetToggle'));
+  h.click(h.$('#tagStyleTargets .je-ts-target[data-label="pg13"]'));
+  h.click(h.$('#tagStyleHide'));
+  assert.equal(sum.textContent, 'Colour-coded by board · 8 ratings hidden');
+
+  // Older public settings arrive while the edit is still waiting to save.
+  h.JE.pluginConfig.TagHiddenValues = { AgeRating: ['g'] };
+  h.JE.pluginConfig.TagHiddenAgeRatings = ['G', 'TV-Y', 'TV-G'];
+  live.change({ config: ['TagHiddenValues', 'TagHiddenAgeRatings'] });
+  assert.equal(sum.textContent, 'Colour-coded by board · 8 ratings hidden', 'waiting save is not overwritten by older public settings');
+
+  // A failed save keeps the edit protected against older public settings too.
+  h.expectConsoleError(/could not save the Media Tags settings/);
+  h.flags.failSave = true;
+  assert.equal(await h.ctx.flush(), false);
+  h.JE.pluginConfig.TagHiddenValues = null;
+  h.JE.pluginConfig.TagHiddenAgeRatings = [];
+  live.change({ config: ['TagHiddenValues', 'TagHiddenAgeRatings'] });
+  assert.equal(sum.textContent, 'Colour-coded by board · 8 ratings hidden', 'failed save stays protected');
+
+  // Once the save goes through, the new public settings update the count.
+  h.flags.failSave = false;
+  assert.equal(await h.ctx.flush(), true);
+  assert.deepEqual(plain(h.server.TagHiddenValues), { AgeRating: ['g', 'pg13'] });
+  h.JE.pluginConfig.TagHiddenValues = { AgeRating: ['g', 'pg13'] };
+  h.JE.pluginConfig.TagHiddenAgeRatings = ['G', 'TV-Y', 'TV-G', 'PG-13', '12A', '12', 'FSK 12', 'M', '12+'];
+  live.change({ config: ['TagHiddenValues', 'TagHiddenAgeRatings'] });
+  assert.equal(sum.textContent, 'Colour-coded by board · 9 ratings hidden', 'after the save, new public settings update the count');
+});
+
+test('Age rating row does not draw onto a detached page after it leaves the document without dispose', async t => {
+  const live = liveFixture();
+  const h = setup(t, {
+    sections: [...SECTIONS, 'group-age-rating', 'colours'],
+    config: { TagHiddenValues: { AgeRating: ['g'] } },
+    pluginConfig: { TagHiddenValues: { AgeRating: ['g'] }, TagHiddenAgeRatings: ['G', 'TV-Y', 'TV-G'] },
+    live: live.live,
+  });
+  await h.settle();
+  const sum = h.$('.je-ta-grow[data-group="ageRating"] .je-ta-grow-sum');
+  assert.equal(sum.textContent, 'Colour-coded by board · 3 ratings hidden');
+
+  // Jellyfin evicts the page element on viewdestroy without disposing the view.
+  h.root.remove();
+  assert.equal(h.root.isConnected, false);
+  assert.equal(h.ctx.disposed, false);
+
+  h.JE.pluginConfig.TagHiddenValues = { AgeRating: ['pg13'] };
+  h.JE.pluginConfig.TagHiddenAgeRatings = ['PG-13', '12A', '12', 'FSK 12', 'M'];
+  live.change({ config: ['TagHiddenValues', 'TagHiddenAgeRatings'] });
+  assert.equal(sum.textContent, 'Colour-coded by board · 3 ratings hidden', 'detached page is left untouched');
+});
+
+test('Age rating row updates to the new public count once an in-flight TagHiddenValues save finishes', async t => {
+  const live = liveFixture();
+  const ageCatalog = {
+    ...catalog,
+    age: [
+      { id: 'g', ratings: ['G', 'TV-Y', 'TV-G'] },
+      { id: 'pg13', ratings: ['PG-13', '12A', '12', 'FSK 12', 'M'] },
+    ],
+    groups: { ...catalog.groups, ageRating: [{ key: 'g', name: 'G' }, { key: 'pg13', name: 'PG-13' }] },
+  };
+  const h = setup(t, {
+    sections: [...SECTIONS, 'group-age-rating', 'colours'],
+    config: { TagHiddenValues: { AgeRating: ['g'] } },
+    pluginConfig: { TagHiddenValues: { AgeRating: ['g'] }, TagHiddenAgeRatings: ['G', 'TV-Y', 'TV-G'] },
+    live: live.live,
+    catalog: ageCatalog,
+  });
+  await h.settle();
+  await h.settle();
+  const sum = h.$('.je-ta-grow[data-group="ageRating"] .je-ta-grow-sum');
+  assert.equal(sum.textContent, 'Colour-coded by board · 3 ratings hidden');
+
+  // Hide another age rating board and hold its save in flight.
+  h.click(h.$('#jeTaTab-colours'));
+  h.click(h.$('#tagStyleTabs .je-ts-tab[data-group="ageRating"]'));
+  h.click(h.$('#tagStyleTargetToggle'));
+  h.click(h.$('#tagStyleTargets .je-ts-target[data-label="pg13"]'));
+  h.click(h.$('#tagStyleHide'));
+  assert.equal(sum.textContent, 'Colour-coded by board · 8 ratings hidden');
+
+  const gate = deferred();
+  h.flags.saveGate = gate.promise;
+  const saving = h.ctx.flush();
+  await h.settle();
+  assert.equal(h.patches.length, 1);
+  assert.equal(h.A.pendingState().state, 'saving');
+
+  // Public settings with the server's new count arrive before host.patch resolves.
+  const presetsSection = h.A.sections.find((s) => s.id === 'server-presets');
+  let tabRedraws = 0;
+  const realRefresh = presetsSection.refresh;
+  presetsSection.refresh = (...args) => { tabRedraws++; return realRefresh(...args); };
+  h.cleanup.push(() => { presetsSection.refresh = realRefresh; });
+  const requestsBefore = h.requests.length;
+  const readsBefore = h.flags.configReads;
+
+  h.JE.pluginConfig.TagHiddenValues = { AgeRating: ['g', 'pg13'] };
+  h.JE.pluginConfig.TagHiddenAgeRatings = ['G', 'TV-Y', 'TV-G', 'PG-13', '12A', '12', 'FSK 12', 'M', '12+'];
+  live.change({ config: ['TagHiddenValues', 'TagHiddenAgeRatings'] });
+  assert.equal(sum.textContent, 'Colour-coded by board · 8 ratings hidden', 'kept while the save is still in flight');
+
+  // Once the save ends, the row picks up the public count without redrawing the tab or asking the server again.
+  h.flags.saveGate = null;
+  gate.resolve();
+  assert.equal(await saving, true);
+  assert.equal(sum.textContent, 'Colour-coded by board · 9 ratings hidden', 'shows the new public count once the save ends');
+  assert.equal(tabRedraws, 0, 'the tab is not redrawn');
+  assert.equal(h.requests.length, requestsBefore, 'no extra server request');
+  assert.equal(h.flags.configReads, readsBefore, 'configuration is not read again');
 });

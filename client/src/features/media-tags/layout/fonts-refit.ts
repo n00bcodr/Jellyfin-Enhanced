@@ -1,11 +1,33 @@
-import type { LayoutHost } from './layout-runtime-types';
+import type { CardController, LayoutHost } from './layout-runtime-types';
 import type { LayoutFns, LayoutState } from './state';
 
 /** Faces come in bursts (a family's weights, a script's subsets): the cards are gone through once, this long after the first (ms). */
 const FONTS_SETTLE_MS = 150;
 
+/** The icon fonts of the tags' own icons, by the word they put in the page's `data-je-glyphs` once they are there. */
+const GLYPH_FONTS = { outlined: 'JE Material Symbols Outlined', rounded: 'JE Material Symbols Rounded' };
+const GLYPH_FAMILIES = new Set(Object.values(GLYPH_FONTS));
+/** @returns A font face's family without the quotes some browsers keep. */
+const familyOf = (face: FontFace) => face.family.replace(/["']/g, '');
+
+/**
+ * Say on the page which icon fonts have arrived. Until then an icon is a word, clipped to the icon's width; from then on
+ * there is nothing to clip, and the clip comes off (genretags.ts, userreviewtags.ts, customtags.ts): the browser goes
+ * through every clip of every card again in each scrolled frame, and these were four of a card's ten.
+ * @returns Whether all of them are there.
+ */
+function noteGlyphs(): boolean {
+    try {
+        const all = Object.entries(GLYPH_FONTS), here = all.filter(([, family]) =>
+            Array.from(document.fonts).some((face) => face.status === 'loaded' && familyOf(face) === family)).map(([word]) => word);
+        const root = document.documentElement, words = here.join(' ');
+        if (words && root.dataset.jeGlyphs !== words) root.dataset.jeGlyphs = words;
+        return here.length === all.length;
+    } catch { return false; /* no list of fonts to look through: the clips stay */ }
+}
+
 /** @returns A font face's unicode-range ("U+0000-00FF, U+0131, U+4??") as [from, to] code points. */
-export function unicodeRanges(text: string): number[][] {
+function unicodeRanges(text: string): number[][] {
     const ranges: number[][] = [];
     for (const part of String(text || 'U+0-10FFFF').split(',')) {
         const found = /U\+([0-9a-f?]+)(?:-([0-9a-f]+))?/i.exec(part);
@@ -35,9 +57,27 @@ export function createFontsRefit(s: LayoutState, JE: LayoutHost, deps: LayoutFns
     void JE;
     /** Whether fonts arriving are heard (watchFonts). */
     let fontsWatched = false;
+    /** Whether the icon fonts are waited for, or there (watchGlyphs). */
+    let glyphsWatched = false;
     let fontsDue: ReturnType<typeof setTimeout> | 0 = 0;
     /** The characters the faces that arrived since the cards were last gone through can draw ([from, to]); null: not known, so any. */
     let fontRanges: number[][] | null = [];
+
+    /**
+     * Note the icon fonts as they come (noteGlyphs), until all are there. For every card that is drawn: watchFonts is only
+     * for those that are fitted or measured, which in the standard layout is none outside Chromium.
+     */
+    function watchGlyphs(): void {
+        if (glyphsWatched) return;
+        glyphsWatched = true;
+        if (noteGlyphs()) return;
+        const note = () => { if (noteGlyphs()) document.fonts.removeEventListener?.('loadingdone', note); };
+        try {
+            document.fonts?.addEventListener?.('loadingdone', note);
+            // Not every WebKit sends that event (Playwright 1.63's does not); in all of them each font tells by itself.
+            for (const face of document.fonts) if (GLYPH_FAMILIES.has(familyOf(face))) face.loaded?.then(note, () => undefined);
+        } catch { /* no font loading to hear of */ }
+    }
 
     function watchFonts(): void {
         if (fontsWatched) return;
@@ -77,18 +117,22 @@ export function createFontsRefit(s: LayoutState, JE: LayoutHost, deps: LayoutFns
         };
         for (const host of document.querySelectorAll<HTMLElement>('.je-tag-host')) {
             const ctrl = s.controllers.get(host);
-            if (!ctrl || !ctrl.layout || !concerns(host)) continue;
-            // Under the pointer or holding focus a theme may have the card zoomed, and widths read then are scaled
-            // against room that is not: it is fitted when that is over (snapLater).
-            const card = host.closest('.card, .listItem') || host.parentElement;
-            let busy = false;
-            try { busy = !!card && card.matches(':hover, :focus-within'); } catch { busy = false; }
-            if (busy) { ctrl.refit = true; deps.snapLater(ctrl); continue; }
-            // (A card that is fitted is measured after its fit; scheduleFit takes its nudges off for it.)
-            deps.scheduleFit(ctrl);
-            if (!s.pendingFit.has(ctrl) && deps.snapSupported()) deps.snapAgain(ctrl);
+            if (ctrl && ctrl.layout && concerns(host)) refitCard(ctrl);
         }
     }
 
-    return { watchFonts };
+    /** What a card's chips are drawn with has arrived and gives them other sizes (a font, an image): fit it again, or measure its whole pixels again where it is not fitted. */
+    function refitCard(ctrl: CardController): void {
+        // Under the pointer or holding focus a theme may have the card zoomed, and widths read then are scaled
+        // against room that is not: it is fitted when that is over (snapLater).
+        const card = ctrl.host.closest('.card, .listItem') || ctrl.host.parentElement;
+        let busy = false;
+        try { busy = !!card && card.matches(':hover, :focus-within'); } catch { busy = false; }
+        if (busy) { ctrl.refit = true; deps.snapLater(ctrl); return; }
+        // (A card that is fitted is measured after its fit; scheduleFit takes its nudges off for it.)
+        deps.scheduleFit(ctrl);
+        if (!s.pendingFit.has(ctrl) && deps.snapSupported()) deps.snapAgain(ctrl);
+    }
+
+    return { watchFonts, watchGlyphs, refitCard };
 }

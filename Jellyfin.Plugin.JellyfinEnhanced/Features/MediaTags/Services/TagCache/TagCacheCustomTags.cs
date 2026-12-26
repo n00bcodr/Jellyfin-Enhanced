@@ -6,7 +6,10 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using MediaBrowser.Controller.Entities;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
+using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 {
@@ -64,6 +67,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         private volatile bool _collectionMatchesUnreconciled;
 
+        // Retries of a failed read of the collections, or of tags, that a flush is scheduled for. Past them the next
+        // flush, reconcile, build or rule change reads them again.
+        private const int MaxCollectionReadRetries = 3;
+
+        // The last read of the collections failed: what they hold is unknown, or known only from before. Until a
+        // pass reads them again (a request never does), nothing is taken from the matches the cached entries have.
+        private volatile bool _collectionReadFailed;
+        private int _collectionReadRetries;
+
+        // Ids of one read of tags: each is a few hundred bytes, so this bounds the statement, not the memory.
+        private const int TagReadPageSize = 10_000;
+
+        // In place of the fingerprint once a read of tags failed or a save changed the rules: no rules have it, so the
+        // next flush, reconcile or start matches every entry again.
+        private const string UnreadTags = "unread";
+        private int _tagReadRetries;
+
         /// <summary>What a flush needs from before its batch is applied (see <see cref="ApplyCustomTagFollowUps"/>).</summary>
         /// <param name="SeriesBefore">CustomTags of the batch's Series entries, by cache key.</param>
         /// <param name="CollectionTouched">A batch item was a collection: a known rule collection, a cached BoxSet, or a removal while matches are unreconciled.</param>
@@ -74,7 +94,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// CustomTags were computed under; persisted with the snapshot.
         /// </summary>
         private volatile string _customTagsFingerprint = string.Empty;
-        private int _customRefreshQueued;
+
+        // What a running full build is published as: the rules it began with, or UnreadTags once a save changed them.
+        private volatile string _customTagsFingerprintOfBuild = string.Empty;
 
         /// <summary>The matcher for the current configuration.</summary>
         private static CustomTagMatcher CurrentCustomTagMatcher() => CustomTagMatcher.For(JellyfinEnhanced.Instance?.Configuration);
@@ -91,17 +113,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <returns>The rule ids, or null.</returns>
         internal string[]? CustomTagsFor(BaseItem item, BaseItem? series)
         {
-            var matcher = CurrentCustomTagMatcher();
-            if (matcher.IsEmpty) return null;
             IEnumerable<string> tags = item.Tags ?? Array.Empty<string>();
             if (series?.Tags is { Length: > 0 } inherited) tags = tags.Concat(inherited);
-            IEnumerable<string>? collections = null;
-            if (matcher.HasCollectionRules && ServerModeEnabled)
-            {
-                collections = CollectionsOf(Collections(matcher), item.Id, series?.Id).Select(c => c.Name);
-            }
+            return CustomTagsFor(CurrentCustomTagMatcher(), item.Id, tags, series?.Id);
+        }
 
-            return matcher.Match(tags, collections);
+        private string[]? CustomTagsFor(CustomTagMatcher matcher, Guid itemId, IEnumerable<string> tags, Guid? seriesId)
+        {
+            if (matcher.IsEmpty) return null;
+            if (!matcher.HasCollectionRules || !ServerModeEnabled) return matcher.Match(tags, null);
+            if (Collections(matcher) is { } membership) return matcher.Match(tags, CollectionsOf(membership, itemId, seriesId).Select(c => c.Name));
+
+            // The collections cannot be read now: the item keeps the collection matches it has, for rules that remain.
+            var matched = matcher.Match(tags, null) ?? Array.Empty<string>();
+            var held = _cache.TryGetValue(itemId.ToString("N"), out var entry) ? entry.CustomTags ?? Array.Empty<string>() : Array.Empty<string>();
+            var ids = matcher.Ids.Where(id => Array.IndexOf(CustomTagRuleSet.IsCollectionId(id) ? held : matched, id) >= 0).ToArray();
+            return ids.Length == 0 ? null : ids;
         }
 
         /// <summary>The collections holding an item or its Series.</summary>
@@ -143,25 +170,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             return VisibleCustomTags(ids, item.Id, series?.Id, ResolveUserAccess(user).Ids);
         }
 
-        /// <summary>
-        /// A cache entry as one user may see it: its collection matches only for collections the
-        /// user can access (see <see cref="VisibleCustomTags"/>). The shared entry is never
-        /// changed; a clone is returned when something is dropped.
-        /// </summary>
-        /// <param name="entry">A cache entry (or an on-demand build).</param>
-        /// <param name="itemId">The entry's item id.</param>
-        /// <param name="user">The viewer.</param>
-        /// <returns>The entry or a filtered clone.</returns>
-        public TagCacheEntry FilterCustomTagsForUser(TagCacheEntry entry, Guid itemId, JUser user)
-        {
-            if (entry.CustomTags is not { } ids || !Array.Exists(ids, CustomTagRuleSet.IsCollectionId)) return entry;
-            return WithVisibleCustomTags(entry, itemId, ResolveUserAccess(user).Ids);
-        }
-
         /// <summary>The entry with only the collection matches <paramref name="access"/> admits (a clone when any is dropped).</summary>
-        private TagCacheEntry WithVisibleCustomTags(TagCacheEntry entry, Guid itemId, HashSet<string> access)
+        private TagCacheEntry WithVisibleCustomTags(TagCacheEntry entry, Guid itemId, ItemAccess access)
         {
-            if (entry.CustomTags is not { } ids || !Array.Exists(ids, CustomTagRuleSet.IsCollectionId)) return entry;
+            if (entry.CustomTags is not { } ids || access.Everything || !Array.Exists(ids, CustomTagRuleSet.IsCollectionId)) return entry;
             var seriesId = Guid.TryParse(entry.SeriesId, out var sid) ? sid : (Guid?)null;
             var visible = VisibleCustomTags(ids, itemId, seriesId, access);
             if (SameIds(visible, ids)) return entry;
@@ -175,15 +187,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// only while a collection that produced it (holding the item or its Series, with the
         /// rule's name) is in the user's access set. Null when nothing is left.
         /// </summary>
-        private string[]? VisibleCustomTags(string[] ids, Guid itemId, Guid? seriesId, HashSet<string> access)
+        private string[]? VisibleCustomTags(string[] ids, Guid itemId, Guid? seriesId, ItemAccess access)
         {
             var matcher = CurrentCustomTagMatcher();
-            var names = matcher.HasCollectionRules && ServerModeEnabled
-                ? CollectionsOf(Collections(matcher), itemId, seriesId).Where(c => access.Contains(c.Id.ToString("N"))).Select(c => c.Name)
-                : Enumerable.Empty<string>();
+            var names = RuleCollectionsOf(itemId, seriesId).Where(c => access.Contains(c.Id.ToString("N"))).Select(c => c.Name);
             var allowed = matcher.Match(null, names) ?? Array.Empty<string>();
             var visible = ids.Where(id => !CustomTagRuleSet.IsCollectionId(id) || Array.IndexOf(allowed, id) >= 0).ToArray();
             return visible.Length == 0 ? null : visible;
+        }
+
+        /// <summary>The collections a rule names that hold an item or its Series (none with the cache off, see <see cref="CustomTagsFor"/>).</summary>
+        private IEnumerable<CollectionRef> RuleCollectionsOf(Guid itemId, Guid? seriesId)
+        {
+            var matcher = CurrentCustomTagMatcher();
+            return matcher.HasCollectionRules && ServerModeEnabled
+                ? CollectionsOf(Collections(matcher) ?? CollectionMembership.Empty, itemId, seriesId)
+                : Enumerable.Empty<CollectionRef>();
         }
 
         /// <summary>
@@ -197,7 +216,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             if (!matcher.HasCollectionRules || !ServerModeEnabled) return string.Empty;
             ulong sum = 0;
             var count = 0;
-            foreach (var id in Collections(matcher).CollectionIds)
+            foreach (var id in (Collections(matcher) ?? CollectionMembership.Empty).CollectionIds)
             {
                 var key = id.ToString("N");
                 if (access.Contains(key)) continue;
@@ -208,8 +227,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             return count == 0 ? string.Empty : ";c" + count.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + sum.ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        /// <summary>The collection membership for the current rules, read once and then kept.</summary>
-        private CollectionMembership Collections(CustomTagMatcher matcher)
+        /// <summary>
+        /// The collection membership for the current rules, read once and then kept. After a failed read: the one
+        /// known before it, or null when there is none; the next pass over the collections reads them again.
+        /// </summary>
+        private CollectionMembership? Collections(CustomTagMatcher matcher)
         {
             var current = _collections;
             var fingerprint = CollectionFingerprint(matcher);
@@ -217,27 +239,42 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             lock (_collectionsLock)
             {
                 current = _collections;
-                if (current != null && current.Fingerprint == fingerprint) return current;
-                current = ReadCollections(matcher);
-                _collections = current;
-                return current;
+                if (_collectionReadFailed || (current != null && current.Fingerprint == fingerprint)) return current;
+                if (ReadCollections(matcher) is not { } read) return current;
+                _collections = read;
+                return read;
             }
         }
 
         /// <summary>What the membership map depends on: the collection rules' values.</summary>
-        private static string CollectionFingerprint(CustomTagMatcher matcher) => string.Join("\n", matcher.Rules
-            .Where(r => r.Match == CustomTagRuleSet.MatchCollection)
-            .Select(r => r.Value.ToLowerInvariant())
-            .Order(StringComparer.Ordinal));
+        private static string CollectionFingerprint(CustomTagMatcher matcher)
+        {
+            // Asked for every title; a matcher never changes.
+            if (_fingerprint is { } known && ReferenceEquals(known.Item1, matcher)) return known.Item2;
+            var fingerprint = string.Join("\n", matcher.Rules
+                .Where(r => r.Match == CustomTagRuleSet.MatchCollection)
+                .Select(r => r.Value.ToLowerInvariant())
+                .Order(StringComparer.Ordinal));
+            _fingerprint = Tuple.Create(matcher, fingerprint);
+            return fingerprint;
+        }
+
+        private static volatile Tuple<CustomTagMatcher, string>? _fingerprint;
 
         /// <summary>
         /// One pass over the library's collections: the members (by id) of every collection
-        /// a rule names, with the names of those collections.
+        /// a rule names, with the names of those collections. Null when they could not be read,
+        /// which also schedules a flush to try again. Callers hold <see cref="_collectionsLock"/>.
         /// </summary>
-        private CollectionMembership ReadCollections(CustomTagMatcher matcher)
+        private CollectionMembership? ReadCollections(CustomTagMatcher matcher)
         {
             var fingerprint = CollectionFingerprint(matcher);
-            if (!matcher.HasCollectionRules) return CollectionMembership.Empty with { Fingerprint = fingerprint };
+            if (!matcher.HasCollectionRules)
+            {
+                _collectionReadFailed = false;
+                return CollectionMembership.Empty with { Fingerprint = fingerprint };
+            }
+
             var ids = new HashSet<Guid>();
             var byItem = new Dictionary<Guid, List<CollectionRef>>();
             try
@@ -252,10 +289,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 {
                     if (boxSet is not Folder folder || !matcher.IsRuleCollection(boxSet.Name)) continue;
                     ids.Add(boxSet.Id);
-                    foreach (var child in folder.GetLinkedChildren())
+                    foreach (var member in _libraryManager.MemberIds(folder))
                     {
-                        if (child == null) continue;
-                        if (!byItem.TryGetValue(child.Id, out var list)) byItem[child.Id] = list = new List<CollectionRef>(1);
+                        if (!byItem.TryGetValue(member, out var list)) byItem[member] = list = new List<CollectionRef>(1);
                         if (!list.Exists(c => c.Id == boxSet.Id)) list.Add(new CollectionRef(boxSet.Id, boxSet.Name));
                     }
                 }
@@ -263,8 +299,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             catch (Exception ex)
             {
                 _logger.Warning($"[TagCache] Failed to read collections for Custom tags: {ex.Message}");
+                _collectionReadFailed = true;
+                if (Interlocked.Increment(ref _collectionReadRetries) <= MaxCollectionReadRetries) ScheduleFlush();
+                return null;
             }
 
+            _collectionReadFailed = false;
+            Interlocked.Exchange(ref _collectionReadRetries, 0);
             return new CollectionMembership(fingerprint, ids, byItem.ToDictionary(p => p.Key, p => p.Value.OrderBy(c => c.Id).ToArray()));
         }
 
@@ -275,21 +316,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <see cref="_collectionMatchesUnreconciled"/>) the earlier members are unknown, even if
         /// something has read the membership since: every cached entry with a collection match
         /// counts as changed too, and <paramref name="wasUnknown"/> tells the caller to mark the
-        /// matches reconciled once it has patched them. Callers hold the rebuild lock.
+        /// matches reconciled once it has patched them. When the collections cannot be read, nothing
+        /// counts as changed and what is known of them stays. Callers hold the rebuild lock.
         /// </summary>
         private HashSet<Guid> RefreshCollectionMembership(out bool wasUnknown)
         {
             var matcher = CurrentCustomTagMatcher();
             var unknown = wasUnknown = _collectionMatchesUnreconciled || _collections == null;
             var before = unknown ? CollectionMembership.Empty : _collections!;
+            var changed = new HashSet<Guid>();
             CollectionMembership after;
             lock (_collectionsLock)
             {
-                after = ReadCollections(matcher);
-                _collections = after;
+                if (ReadCollections(matcher) is not { } read)
+                {
+                    wasUnknown = false;
+                    return changed;
+                }
+
+                _collections = after = read;
             }
 
-            var changed = new HashSet<Guid>();
             foreach (var id in before.ByItem.Keys.Concat(after.ByItem.Keys))
             {
                 var a = before.ByItem.TryGetValue(id, out var x) ? x : Array.Empty<CollectionRef>();
@@ -310,18 +357,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         /// <summary>
-        /// Before a full build: read the collections for the current rules. Returns the
-        /// rules' match fingerprint, which the build records when it publishes.
+        /// Before a full build: note the current rules, which the build records when it publishes, and read the
+        /// collections for them.
         /// </summary>
-        private string PrepareCustomTagsForBuild()
+        private void PrepareCustomTagsForBuild()
         {
             var matcher = CurrentCustomTagMatcher();
+            _customTagsFingerprintOfBuild = matcher.Fingerprint;
             lock (_collectionsLock)
             {
-                _collections = ReadCollections(matcher);
+                if (ReadCollections(matcher) is { } read) _collections = read;
             }
+        }
 
-            return matcher.Fingerprint;
+        /// <summary>
+        /// A full build has just been published with the rules it matched under. Its collection matches are current
+        /// unless the collections could not be read for it: then the next pass over them checks every one.
+        /// </summary>
+        private void NoteCustomTagsPublished()
+        {
+            _customTagsFingerprint = _customTagsFingerprintOfBuild;
+            _collectionMatchesUnreconciled = _collectionReadFailed;
         }
 
         /// <summary>
@@ -335,11 +391,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private bool ApplyCustomTagFollowUps(IReadOnlyList<(Guid Id, bool Removed)> batch, CustomTagBatchState before)
         {
             var matcher = CurrentCustomTagMatcher();
+            if (matcher.Fingerprint != _customTagsFingerprint) return RefreshAllCustomTags();
             if (matcher.IsEmpty) return false;
             var roots = new HashSet<Guid>();
             // Read before the batch, and again now: the batch's rebuilds may have read the
             // membership (a collection added by this batch is only known now).
-            var collectionChanged = matcher.HasCollectionRules && (before.CollectionTouched || IsCollectionChange(batch));
+            var collectionChanged = matcher.HasCollectionRules && (_collectionReadFailed || before.CollectionTouched || IsCollectionChange(batch));
             var wasUnknown = false;
             if (collectionChanged) roots.UnionWith(RefreshCollectionMembership(out wasUnknown));
             foreach (var (key, series) in before.SeriesBefore)
@@ -390,6 +447,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private bool ReconcileCustomTags(CancellationToken cancellationToken)
         {
             var matcher = CurrentCustomTagMatcher();
+            if (matcher.Fingerprint != _customTagsFingerprint) return RefreshAllCustomTags();
             if (!matcher.HasCollectionRules && (_collections?.ByItem.Count ?? 0) == 0) return false;
             var changed = RefreshCollectionMembership(out var wasUnknown);
             var patched = changed.Count > 0 && PatchCustomTags(changed, includeRoots: true, touchCollectionMatches: true, cancellationToken);
@@ -400,7 +458,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>
         /// Recompute CustomTags in place for some items (rebuild lock held): the roots
         /// themselves when <paramref name="includeRoots"/> is set, and every cached Season
-        /// and Episode of a root that is a Series. Only the metadata is read, never streams.
+        /// and Episode of a root that is a Series. Only their tags are read.
         /// With <paramref name="touchCollectionMatches"/> (their collections changed) an entry
         /// with a collection match is re-stamped even when its ids stay the same: which users
         /// may see the match can have changed, and a delta must carry it again.
@@ -415,45 +473,55 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 if (hit && Guid.TryParse(key, out var id)) ids.Add(id);
             }
 
-            return PatchCustomTagsOf(ids, touchCollectionMatches, cancellationToken);
+            return PatchCustomTagsOf(CurrentCustomTagMatcher(), ids, touchCollectionMatches, cancellationToken) == true;
         }
 
-        /// <summary>Recompute and store CustomTags for cached items, reading their metadata in pages (see <see cref="PatchCustomTags"/>).</summary>
-        private bool PatchCustomTagsOf(IReadOnlyList<Guid> ids, bool touchCollectionMatches, CancellationToken cancellationToken)
+        /// <summary>
+        /// Recompute and store CustomTags for cached items (see <see cref="PatchCustomTags"/>). Only their tags and
+        /// their series' are read: a library of 76,000 entries, read as items, takes over a minute. True when an entry
+        /// changed; null when the tags could not be read: the entries keep their matches, and a flush tries again.
+        /// All of them are matched under the same rules, also when a save changes the rules meanwhile.
+        /// </summary>
+        private bool? PatchCustomTagsOf(CustomTagMatcher matcher, IReadOnlyList<Guid> ids, bool touchCollectionMatches, CancellationToken cancellationToken)
         {
             if (ids.Count == 0) return false;
+            var entries = new List<(Guid Id, string Key, Guid SeriesId)>(ids.Count);
+            foreach (var id in ids)
+            {
+                var key = id.ToString("N");
+                if (_cache.TryGetValue(key, out var entry)) entries.Add((id, key, Guid.TryParse(entry.SeriesId, out var series) ? series : Guid.Empty));
+            }
+
+            IReadOnlyDictionary<Guid, string[]> tagsOf;
+            try
+            {
+                tagsOf = ReadTags(entries.SelectMany(e => new[] { e.Id, e.SeriesId }).Where(id => id != Guid.Empty).ToHashSet(), cancellationToken);
+                Interlocked.Exchange(ref _tagReadRetries, 0);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.Warning($"[TagCache] Failed to read tags for Custom tags: {ex.Message}");
+                _customTagsFingerprint = UnreadTags;
+                if (Interlocked.Increment(ref _tagReadRetries) <= MaxCollectionReadRetries) ScheduleFlush();
+                return null;
+            }
+
             using var writes = BeginInPlaceWrites();
             var changed = false;
-            var seriesMemo = new Dictionary<Guid, BaseItem?>();
-            foreach (var page in HydrateInPages(ids, cancellationToken))
+            foreach (var (id, key, seriesId) in entries)
             {
-                if (ShouldAbortCacheWork) break;
-                foreach (var item in page)
-                {
-                    var key = item.Id.ToString("N");
-                    if (!_cache.TryGetValue(key, out var entry)) continue;
-                    var seriesId = item switch
-                    {
-                        MediaBrowser.Controller.Entities.TV.Episode e => e.SeriesId,
-                        MediaBrowser.Controller.Entities.TV.Season s => s.SeriesId,
-                        _ => Guid.Empty,
-                    };
-                    BaseItem? series = null;
-                    if (seriesId != Guid.Empty && !seriesMemo.TryGetValue(seriesId, out series))
-                    {
-                        series = GetParentSeries(item);
-                        seriesMemo[seriesId] = series;
-                    }
-
-                    var tags = CustomTagsFor(item, series);
-                    if (SameIds(tags, entry.CustomTags) && !(touchCollectionMatches && tags != null && Array.Exists(tags, CustomTagRuleSet.IsCollectionId))) continue;
-                    var updated = entry.Clone();
-                    updated.CustomTags = tags;
-                    updated.LastUpdated = NextStamp();
-                    RaiseMaxLastUpdated(updated.LastUpdated);
-                    StoreEntry(key, updated);
-                    changed = true;
-                }
+                if (ShouldAbortCacheWork || cancellationToken.IsCancellationRequested) break;
+                if (!tagsOf.TryGetValue(id, out var own) || !_cache.TryGetValue(key, out var entry)) continue;
+                var tags = tagsOf.TryGetValue(seriesId, out var inherited)
+                    ? CustomTagsFor(matcher, id, own.Concat(inherited), seriesId)
+                    : CustomTagsFor(matcher, id, own, null);
+                if (SameIds(tags, entry.CustomTags) && !(touchCollectionMatches && tags != null && Array.Exists(tags, CustomTagRuleSet.IsCollectionId))) continue;
+                var updated = entry.Clone();
+                updated.CustomTags = tags;
+                updated.LastUpdated = NextStamp();
+                RaiseMaxLastUpdated(updated.LastUpdated);
+                StoreEntry(key, updated);
+                changed = true;
             }
 
             if (!changed) return false;
@@ -461,6 +529,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             TouchLastModified();
             ScheduleDebouncedSave();
             return true;
+        }
+
+        /// <summary>The tags of library items, by item id, as Jellyfin would load them with the item. An item that is gone is left out.</summary>
+        private IReadOnlyDictionary<Guid, string[]> ReadTags(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+        {
+            if (_database == null) return HydrateInPages(ids.ToList(), cancellationToken).SelectMany(page => page).ToDictionary(item => item.Id, item => item.Tags ?? []);
+            var tags = new Dictionary<Guid, string[]>(ids.Count);
+            using var db = _database.CreateDbContext();
+            foreach (var page in ids.Chunk(TagReadPageSize))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                foreach (var item in db.BaseItems.Where(item => EF.Parameter(page).Contains(item.Id)).Select(item => new { item.Id, item.Tags }))
+                {
+                    tags[item.Id] = string.IsNullOrWhiteSpace(item.Tags) ? [] : item.Tags.Split('|');
+                }
+            }
+
+            return tags;
         }
 
         /// <summary>
@@ -471,11 +557,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         /// <summary>
         /// An on-demand entry matched again under the current Custom rules (tags and
-        /// collections only, no media reads): the same instance when its matches are unchanged.
+        /// collections only, no media reads): the same instance when its matches are unchanged,
+        /// null when its series could not be looked up, so that they are not known.
         /// </summary>
-        internal TagCacheEntry RematchCustomTags(BaseItem item, TagCacheEntry entry)
+        internal TagCacheEntry? RematchCustomTags(BaseItem item, TagCacheEntry entry)
         {
-            var series = item is MediaBrowser.Controller.Entities.TV.Season or MediaBrowser.Controller.Entities.TV.Episode ? GetParentSeries(item) : null;
+            BaseItem? series;
+            try
+            {
+                series = ReadParentSeries(item);
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"[TagCache] Failed to get parent series for {item.Id}: {ex.Message}");
+                return null;
+            }
+
             var tags = CustomTagsFor(item, series);
             if (SameIds(tags, entry.CustomTags)) return entry;
             var copy = entry.Clone();
@@ -485,58 +582,51 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         /// <summary>
         /// After a configuration save or a snapshot load: when what the rules match differs
-        /// from what the cache was computed under, re-match every entry in the background
-        /// (once queued, later calls wait for it).
+        /// from what the cache was computed under, re-match every entry in the background. A build, a reconcile or a
+        /// flush that runs meanwhile matches each entry under the rules of that moment, so from here on the cache counts
+        /// as matched under none: a save that takes the change back must not find the old rules and ask for nothing.
         /// </summary>
         internal void QueueCustomTagRefreshIfStale()
         {
             if (!ServerModeEnabled) return;
-            var wanted = CurrentCustomTagMatcher().Fingerprint;
-            if (wanted == _customTagsFingerprint || Interlocked.CompareExchange(ref _customRefreshQueued, 1, 0) != 0) return;
-            _ = Task.Run(() =>
-            {
-                try
-                {
-                    _rebuildLock.Wait();
-                    try
-                    {
-                        Interlocked.Exchange(ref _customRefreshQueued, 0);
-                        RefreshAllCustomTags();
-                    }
-                    finally
-                    {
-                        _rebuildLock.Release();
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Interlocked.Exchange(ref _customRefreshQueued, 0);
-                    _logger.Error($"[TagCache] Custom tag refresh failed: {ex.Message}");
-                }
-            });
+            var fingerprint = CurrentCustomTagMatcher().Fingerprint;
+            if (fingerprint != _customTagsFingerprintOfBuild) _customTagsFingerprintOfBuild = UnreadTags;
+            if (fingerprint == _customTagsFingerprint) return;
+            _customTagsFingerprint = UnreadTags;
+            AfterSave("custom tags", () => RepublishWhileLiveAsync(() => { RefreshAllCustomTags(); return false; }), atOnce: true);
         }
 
-        /// <summary>Re-match every cached entry against the current rules (rebuild lock held).</summary>
-        private void RefreshAllCustomTags()
+        /// <summary>
+        /// Re-match every cached entry against the current rules (rebuild lock held). When the collections or the tags cannot
+        /// be read the entries stay as they are, and the next flush tries again. Returns true when an entry changed.
+        /// The open pages are told in any case: they asked right after the save, and a build, a reconcile or a flush may have
+        /// set the new matches since then without a word, so that none is left to change here.
+        /// </summary>
+        private bool RefreshAllCustomTags()
         {
-            if (ShouldAbortCacheWork || _cacheReleased) return;
+            if (ShouldAbortCacheWork || _cacheReleased) return false;
             var matcher = CurrentCustomTagMatcher();
             var fingerprint = matcher.Fingerprint;
-            if (fingerprint == _customTagsFingerprint) return;
+            if (fingerprint == _customTagsFingerprint) return false;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             lock (_collectionsLock)
             {
-                _collections = ReadCollections(matcher);
+                if (ReadCollections(matcher) is not { } read) return false;
+                _collections = read;
             }
 
             var ids = _cache.Keys.Select(key => Guid.TryParse(key, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToList();
-            PatchCustomTagsOf(ids, touchCollectionMatches: false, CancellationToken.None);
-            if (ShouldAbortCacheWork) return;
+            if (PatchCustomTagsOf(matcher, ids, touchCollectionMatches: false, CancellationToken.None) is not { } changed) return false;
+            if (ShouldAbortCacheWork) return changed;
             _customTagsFingerprint = fingerprint;
             // Every entry was matched against a fresh read.
             _collectionMatchesUnreconciled = false;
             ScheduleDebouncedSave();
+            // A save that took the change back while this ran found the rules it was made under, and asked for nothing.
+            QueueCustomTagRefreshIfStale();
             _logger.Info($"[TagCache] Custom tag rules re-matched over {ids.Count} entries in {sw.Elapsed.TotalSeconds:F1}s");
+            LiveState.Current.EverybodyChanged();
+            return changed;
         }
 
         private static bool SameIds(string[]? a, string[]? b)

@@ -8,20 +8,22 @@
   "scripts": {
     "test": "npm run test:frontend",
     "test:frontend": "node tests/frontend/run.mjs",
+    "test:backend": "python3 tests/backend/fast.py",
     "test:frontend:coverage": "node tests/frontend/helpers/coverage.mjs",
-    "test:browser": "playwright test --config tests/browser/playwright.config.cjs",
-    "test:visual": "playwright test --config tests/browser/playwright.config.cjs --grep @visual",
+    "test:browser": "node tests/browser/run.cjs",
+    "test:visual": "node tests/browser/run.cjs --grep @visual",
     "contracts:generate": "dotnet run --project tools/ClientContracts/ClientContracts.csproj --configuration Release -- .",
     "contracts:check": "dotnet run --project tools/ClientContracts/ClientContracts.csproj --configuration Release -- . --check",
     "client:typecheck": "node scripts/client-build.mjs --typecheck",
     "client:build": "node scripts/client-build.mjs",
     "client:check": "node scripts/client-build.mjs --check",
-    "test:client-build": "node --test tests/client-build/*.test.mjs",
+    "test:client-build": "node tests/client-build/run.mjs",
     "verify:rewrite": "node scripts/client-verify.mjs",
     "verify:restructure": "scripts/restructure-gates.sh all && scripts/restructure-gates.sh browser",
     "inventory:rewrite": "node scripts/rewrite-inventory.mjs",
     "inventory:rewrite:check": "node scripts/rewrite-inventory.mjs --check",
-    "test:contract-boundary": "node --test tools/ClientContracts/boundary.test.mjs"
+    "test:contract-boundary": "node --test tools/ClientContracts/boundary.test.mjs",
+    "test:all": "node tests/all.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.58.2",
@@ -31,7 +33,10 @@
     "istanbul-lib-report": "3.0.1",
     "istanbul-reports": "3.2.0",
     "jsdom": "26.1.0",
-    "tsc-rs": "0.8.0",
+    "tsc-rs": "0.9.0",
     "typescript": "6.0.3"
+  },
+  "overrides": {
+    "parse5": "8.1.1"
   }
 }

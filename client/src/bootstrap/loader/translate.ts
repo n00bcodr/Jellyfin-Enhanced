@@ -39,18 +39,9 @@ export function createTranslator(scope: () => Scope | undefined): Translate {
         return text.replace(/\{\{icon:([a-zA-Z]+)\}\}/g, (match: string, iconName: string) => {
             const iconKey = iconName.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase();
             const iconConstant = scope()?.IconName?.[iconKey];
-            // If IconName is not loaded yet, keep the placeholder.
-            if (!iconConstant) {
-                console.debug(`[JE.t] IconName.${iconKey} not available yet, keeping placeholder`);
-                return match;
-            }
-            const iconResult = scope()?.icon?.(iconConstant);
-            // If the icon function returns a pending token, keep the original placeholder.
-            if (iconResult && iconResult.startsWith('{{ICON_PENDING:')) {
-                console.debug(`[JE.t] Icon system not ready, keeping placeholder for ${iconName}`);
-                return match;
-            }
-            return iconResult || match;
+            const iconResult = iconConstant && scope()?.icon?.(iconConstant);
+            // While icons.js has not loaded, the placeholder stays.
+            return iconResult && !iconResult.startsWith('{{ICON_PENDING:') ? iconResult : match;
         });
     };
 }

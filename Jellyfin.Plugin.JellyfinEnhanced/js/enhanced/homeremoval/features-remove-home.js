@@ -1,11 +1,8 @@
 (() => {
 "use strict";
 (() => {
-  var __defProp = Object.defineProperty;
-  var __export = (target, all) => {
-    for (var name in all)
-      __defProp(target, name, { get: all[name], enumerable: true });
-  };
+  // client/src/features/shared/tab-container.ts
+  var KEEP_MS = 30 * 6e4;
 
   // client/src/host/context.ts
   function featureContext(feature, core, slots) {
@@ -15,285 +12,11 @@
     }
     return shared(feature, core, slots);
   }
-  function publishSharedModules(modules) {
-    const JE = window.JellyfinEnhanced;
-    if (!JE) return;
-    const core = JE.core ?? (JE.core = {});
-    let registry2 = core.sharedModules;
-    if (!registry2) {
-      registry2 = /* @__PURE__ */ Object.create(null);
-      Object.defineProperty(core, "sharedModules", { value: registry2, configurable: true, writable: true, enumerable: false });
-    }
-    for (const [id, namespace] of Object.entries(modules)) registry2[id] ?? (registry2[id] = namespace);
-  }
-
-  // client/src/features/hidden-content/model.ts
-  var model_exports = {};
-  __export(model_exports, {
-    aliasMetadata: () => aliasMetadata,
-    decodeDocument: () => decodeDocument,
-    decodeItem: () => decodeItem,
-    decodeLibraryItem: () => decodeLibraryItem,
-    decodeSeerrItem: () => decodeSeerrItem,
-    decodeSeerrSearch: () => decodeSeerrSearch,
-    decodeUsers: () => decodeUsers,
-    defaults: () => defaults,
-    earliestHiddenAt: () => earliestHiddenAt,
-    mergeHomeScope: () => mergeHomeScope,
-    normalizeId: () => normalizeId,
-    record: () => record,
-    sameValue: () => sameValue,
-    settingsFor: () => settingsFor,
-    widestScope: () => widestScope,
-    withChanges: () => withChanges,
-    withPlainNames: () => withPlainNames
-  });
-  var defaults = {
-    enabled: true,
-    filterLibrary: true,
-    filterDiscovery: true,
-    filterUpcoming: true,
-    filterCalendar: true,
-    filterSearch: false,
-    filterRecommendations: true,
-    filterRequests: true,
-    filterNextUp: true,
-    filterContinueWatching: true,
-    showHideConfirmation: true,
-    showHideButtons: true,
-    showButtonJellyseerr: true,
-    showButtonLibrary: false,
-    showButtonDetails: true,
-    showButtonCast: false,
-    experimentalHideCollections: false
-  };
-  function record(value) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid hidden-content object");
-    return value;
-  }
-  function normalizeId(id) {
-    return typeof id === "string" || typeof id === "number" || typeof id === "bigint" ? String(id).replace(/-/g, "").toLowerCase() : "";
-  }
-  var itemStrings = ["itemId", "name", "type", "posterPath", "seriesId", "seriesName", "hiddenAt", "hideScope"];
-  var ESCAPED = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#039;": "'", "&#39;": "'" };
-  var unescapeName = (name) => name.replace(/&(?:amp|lt|gt|quot|#0?39);/g, (e) => ESCAPED[e] ?? e);
-  function withPlainNames(doc) {
-    let items = null;
-    for (const [key, item] of Object.entries(doc.items)) {
-      if (typeof item.name !== "string" || !item.name.includes("&")) continue;
-      const name = unescapeName(item.name);
-      if (name === item.name) continue;
-      (items ?? (items = { ...doc.items }))[key] = { ...item, name };
-    }
-    return items ? { ...doc, items } : doc;
-  }
-  function field(source, name) {
-    return Object.prototype.hasOwnProperty.call(source, name) ? source[name] : source[name[0]?.toUpperCase() + name.slice(1)];
-  }
-  function decodeItem(value) {
-    const raw = record(value);
-    const item = { ...raw };
-    for (const key of [...itemStrings, "tmdbId", "seasonNumber", "episodeNumber"]) delete item[key];
-    for (const key of itemStrings) {
-      const v = field(raw, key);
-      if (v !== void 0 && v !== null) {
-        if (typeof v !== "string") throw new Error(`Invalid ${key}`);
-        item[key] = v;
-      }
-    }
-    const tmdb = field(raw, "tmdbId");
-    if (tmdb !== void 0 && tmdb !== null) {
-      if (typeof tmdb !== "string" && (typeof tmdb !== "number" || !Number.isFinite(tmdb))) throw new Error("Invalid tmdbId");
-      item.tmdbId = tmdb;
-    }
-    for (const key of ["seasonNumber", "episodeNumber"]) {
-      const v = field(raw, key);
-      if (v !== void 0) {
-        if (v !== null && (typeof v !== "number" || !Number.isFinite(v))) throw new Error(`Invalid ${key}`);
-        item[key] = v;
-      }
-    }
-    for (const key of [...itemStrings, "tmdbId", "seasonNumber", "episodeNumber"]) delete item[key[0]?.toUpperCase() + key.slice(1)];
-    return item;
-  }
-  function decodeDocument(value) {
-    const raw = record(value);
-    const rawItems = record(field(raw, "items"));
-    const rawSettings = field(raw, "settings");
-    const settings = rawSettings == null ? {} : { ...record(rawSettings) };
-    for (const key of Object.keys(defaults)) {
-      const v = field(settings, key);
-      if (v !== void 0 && typeof v !== "boolean") throw new Error(`Invalid setting ${key}`);
-      if (v !== void 0) settings[key] = v;
-      delete settings[key[0]?.toUpperCase() + key.slice(1)];
-    }
-    const items = Object.fromEntries(Object.entries(rawItems).map(([key, item]) => [key, decodeItem(item)]));
-    const document2 = { ...raw, items, settings };
-    delete document2.Items;
-    delete document2.Settings;
-    return document2;
-  }
-  function settingsFor(data) {
-    const settings = { ...defaults };
-    for (const key of Object.keys(defaults)) {
-      const v = data.settings[key];
-      if (typeof v === "boolean") settings[key] = v;
-    }
-    return settings;
-  }
-  function decodeUsers(value) {
-    const users = record(value).users;
-    if (!Array.isArray(users)) throw new Error("Invalid admin user list");
-    return users.map((value2) => {
-      const u = record(value2);
-      if (typeof u.userId !== "string" || typeof u.userName !== "string" || typeof u.count !== "number" || !Number.isInteger(u.count) || u.count < 0) throw new Error("Invalid admin user");
-      return { userId: u.userId, userName: u.userName, count: u.count };
-    });
-  }
-  function widestScope(a, b) {
-    if (!a) return b || "";
-    if (!b) return a;
-    const left = a.toLowerCase(), right = b.toLowerCase();
-    const ranks = { global: 4, homesections: 3, continuewatching: 2, nextup: 2 };
-    const ra = ranks[left] ?? 1, rb = ranks[right] ?? 1;
-    return ra === 2 && rb === 2 && left !== right ? "homesections" : ra >= rb ? left : right;
-  }
-  function mergeHomeScope(existing, incoming = "continuewatching") {
-    const ex = existing.toLowerCase(), inc = incoming.toLowerCase();
-    return !ex ? inc : ex === "global" || ex === "homesections" || ex === inc ? ex : "homesections";
-  }
-  function decodeLibraryItem(value) {
-    const r = record(value);
-    const result = {};
-    for (const k of ["Id", "Name", "Type", "SeriesId", "SeriesName"]) {
-      const v = r[k];
-      if (v != null) {
-        if (typeof v !== "string") throw new Error(`Invalid item ${k}`);
-        result[k] = v;
-      }
-    }
-    for (const k of ["ParentIndexNumber", "IndexNumber", "ProductionYear"]) {
-      const v = r[k];
-      if (v != null) {
-        if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`Invalid item ${k}`);
-        result[k] = v;
-      }
-    }
-    if (r.ProviderIds != null) {
-      const ids = record(r.ProviderIds);
-      result.ProviderIds = {};
-      for (const k of ["Tmdb", "tmdb"]) {
-        const v = ids[k];
-        if (v != null) {
-          if (typeof v !== "string") throw new Error("Invalid provider ID");
-          result.ProviderIds[k] = v;
-        }
-      }
-    }
-    return result;
-  }
-  function decodeSeerrItem(value) {
-    const r = record(value), result = {};
-    for (const k of ["mediaType", "posterPath", "poster_path", "title", "name", "releaseDate", "firstAirDate"]) {
-      const v = r[k];
-      if (v != null) {
-        if (typeof v !== "string") throw new Error(`Invalid Seerr ${k}`);
-        result[k] = v;
-      }
-    }
-    if (r.id != null) {
-      if (typeof r.id !== "number" || !Number.isFinite(r.id)) throw new Error("Invalid Seerr ID");
-      result.id = r.id;
-    }
-    const info = r.mediaInfo && typeof r.mediaInfo === "object" && !Array.isArray(r.mediaInfo) ? record(r.mediaInfo) : {};
-    const linked = [info.jellyfinMediaId, info.jellyfinMediaId4k].find((id) => typeof id === "string" && id !== "");
-    if (linked) result.jellyfinMediaId = linked;
-    return result;
-  }
-  function decodeSeerrSearch(value) {
-    const results = record(value).results;
-    if (!Array.isArray(results)) throw new Error("Invalid Seerr results");
-    return { results: results.map(decodeSeerrItem) };
-  }
-  function sameValue(left, right) {
-    if (Object.is(left, right)) return true;
-    if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
-    if (Array.isArray(left) || Array.isArray(right)) return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((v, i) => sameValue(v, right[i]));
-    const a = record(left), b = record(right), keys = Object.keys(a);
-    return keys.length === Object.keys(b).length && keys.every((k) => Object.prototype.hasOwnProperty.call(b, k) && sameValue(a[k], b[k]));
-  }
-  function withChanges(base, edited, onto) {
-    const apply = (from, to, target, respell = false) => {
-      const out = { ...target };
-      const changed = [.../* @__PURE__ */ new Set([...Object.keys(from), ...Object.keys(to)])].filter((key) => !sameValue(from[key], to[key]));
-      if (respell) {
-        const replaced = new Set(changed.filter((key) => from[key] !== void 0).map(normalizeId)), keys = new Set(changed);
-        for (const key of Object.keys(out)) if (replaced.has(normalizeId(key)) && from[key] === void 0 && !keys.has(key)) delete out[key];
-      }
-      for (const key of changed) {
-        const value = to[key];
-        if (value === void 0) delete out[key];
-        else out[key] = value;
-      }
-      return out;
-    };
-    return { ...apply(base, edited, onto), items: apply(base.items, edited.items, onto.items, true), settings: apply(base.settings, edited.settings, onto.settings) };
-  }
-  function parsedFraction(stamp, time) {
-    const seconds = Math.floor(time / 1e3) * 1e3, millis = time - seconds;
-    const probe = millis === 123 ? 456 : 123;
-    const decimals = /\.(\d+)/g;
-    for (let match = decimals.exec(stamp); match; match = decimals.exec(stamp)) {
-      const digits = match[1];
-      if (!digits) continue;
-      const start = match.index + 1, end = start + digits.length;
-      const replace = (value) => stamp.slice(0, start) + value + digits.slice(3) + stamp.slice(end);
-      const changed = Date.parse(replace(String(probe).padStart(3, "0")));
-      if (changed === seconds + probe) return digits;
-      if (seconds + probe > 864e13 && !Number.isFinite(changed) && Date.parse(replace("000")) === seconds) return digits;
-    }
-    return String(millis).padStart(3, "0");
-  }
-  function compareHiddenTimes(left, right) {
-    const a = Date.parse(left), b = Date.parse(right);
-    if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
-    const seconds = Math.floor(a / 1e3) - Math.floor(b / 1e3);
-    if (seconds !== 0) return seconds;
-    const x = parsedFraction(left, a), y = parsedFraction(right, b), width = Math.max(x.length, y.length);
-    const ax = x.padEnd(width, "0"), by = y.padEnd(width, "0");
-    return ax < by ? -1 : ax > by ? 1 : 0;
-  }
-  function earliestHiddenAt(items) {
-    let selected = "";
-    for (const item of items) {
-      const stamp = item.hiddenAt;
-      if (!stamp) continue;
-      if (!selected || compareHiddenTimes(stamp, selected) < 0) selected = stamp;
-    }
-    return selected || (/* @__PURE__ */ new Date()).toISOString();
-  }
-  function aliasMetadata(items) {
-    const merged = Object.assign({}, ...items.slice().reverse());
-    for (const key of ["name", "type", "posterPath", "seriesId", "seriesName"]) {
-      const value = items.find((item) => !!item[key])?.[key];
-      if (value !== void 0) merged[key] = value;
-    }
-    const tmdb = items.find((item) => item.tmdbId !== void 0 && item.tmdbId !== "")?.tmdbId;
-    if (tmdb !== void 0) merged.tmdbId = tmdb;
-    for (const key of ["seasonNumber", "episodeNumber"]) {
-      const value = items.find((item) => item[key] != null)?.[key];
-      if (value !== void 0) merged[key] = value;
-    }
-    return merged;
-  }
-
-  // client/generated-shared/publish/js/enhanced/homeremoval/features-remove-home.js.ts
-  publishSharedModules({ "features/hidden-content/model": model_exports });
 
   // client/src/features/hidden-content/host.ts
   var browser = window;
   if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
-  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard, Emby: browser.Emby };
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
   function getApi() {
     const api = browser.ApiClient;
     if (!api) throw new Error("Hidden Content API unavailable");
@@ -319,9 +42,17 @@
     });
   }
   function homeRemovalFacade(JE) {
-    return { get buildNativeActionSheetItem() {
-      return JE.internals?.features?.buildNativeActionSheetItem;
-    } };
+    return {
+      get buildNativeActionSheetItem() {
+        return JE.internals?.features?.buildNativeActionSheetItem;
+      },
+      get fitRemoveItemToMenu() {
+        return JE.internals?.features?.fitRemoveItemToMenu;
+      },
+      get showNotification() {
+        return JE.internals?.features?.showNotification;
+      }
+    };
   }
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
@@ -362,11 +93,23 @@
     const epoch = JE.session?.getEpoch(), userId = api.getCurrentUserId(), root = api.getUrl("/"), token = api.accessToken?.(), route = location.hash;
     return { api, destination: JSON.stringify([root, userId]), current: () => {
       try {
-        return browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || location.hash === route && state.view === version);
+        return !!browser.document && browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || state.view === version && browser.location.hash === route);
       } catch {
         return false;
       }
     } };
+  }
+  var REQUEST_TIMEOUT_MS = 3e4;
+  async function withTimeout(request) {
+    let timer;
+    const timedOut = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("hidden-content request timed out")), REQUEST_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([request, timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
   function enqueueWrite(JE, operation) {
     const token = lease(JE), queues = runtime(JE).queues;
@@ -383,10 +126,79 @@
     return next;
   }
 
+  // client/src/features/shared/saved-answer.ts
+  var isWhole = (answer) => !!answer && typeof answer === "object" && "headers" in answer && "json" in answer && typeof answer.json === "function";
+  async function readSaved(answer) {
+    return isWhole(answer) ? { body: await answer.json(), stamp: answer.headers.get("X-JE-Live") } : { body: answer, stamp: null };
+  }
+
+  // client/src/features/hidden-content/model.ts
+  function record(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid hidden-content object");
+    return value;
+  }
+  function normalizeId(id) {
+    if (typeof id === "number" || typeof id === "bigint") return String(id).replace(/-/g, "");
+    return typeof id === "string" ? (id.includes("-") ? id.replace(/-/g, "") : id).toLowerCase() : "";
+  }
+  var itemStrings = ["itemId", "name", "type", "posterPath", "seriesId", "seriesName", "hiddenAt", "hideScope"];
+  var owns = (source, key) => Object.prototype.hasOwnProperty.call(source, key);
+  var STORED_AS = {
+    itemId: "ItemId",
+    name: "Name",
+    type: "Type",
+    posterPath: "PosterPath",
+    seriesId: "SeriesId",
+    seriesName: "SeriesName",
+    hiddenAt: "HiddenAt",
+    hideScope: "HideScope",
+    tmdbId: "TmdbId",
+    seasonNumber: "SeasonNumber",
+    episodeNumber: "EpisodeNumber",
+    ItemId: "ItemId",
+    Name: "Name",
+    Type: "Type",
+    PosterPath: "PosterPath",
+    SeriesId: "SeriesId",
+    SeriesName: "SeriesName",
+    HiddenAt: "HiddenAt",
+    HideScope: "HideScope",
+    TmdbId: "TmdbId",
+    SeasonNumber: "SeasonNumber",
+    EpisodeNumber: "EpisodeNumber"
+  };
+  function decodeItem(value) {
+    const raw = record(value);
+    const read = (key) => raw[key] !== void 0 || owns(raw, key) ? raw[key] : raw[STORED_AS[key]];
+    const item = Object.keys(raw).every((key) => owns(STORED_AS, key)) ? {} : Object.fromEntries(Object.entries(raw).filter(([key]) => !owns(STORED_AS, key)));
+    for (const key of itemStrings) {
+      const v = read(key);
+      if (v !== void 0 && v !== null) {
+        if (typeof v !== "string") throw new Error(`Invalid ${key}`);
+        item[key] = v;
+      }
+    }
+    const tmdb = read("tmdbId");
+    if (tmdb !== void 0 && tmdb !== null) {
+      if (typeof tmdb !== "string" && (typeof tmdb !== "number" || !Number.isFinite(tmdb))) throw new Error("Invalid tmdbId");
+      item.tmdbId = tmdb;
+    }
+    for (const key of ["seasonNumber", "episodeNumber"]) {
+      const v = read(key);
+      if (v !== void 0) {
+        if (v !== null && (typeof v !== "number" || !Number.isFinite(v))) throw new Error(`Invalid ${key}`);
+        item[key] = v;
+      }
+    }
+    return item;
+  }
+
   // client/src/features/hidden-content/home-model.ts
   function isHomeSurface(value) {
     return value === "continuewatching" || value === "nextup";
   }
+  var removalKey = (surface, itemId) => `home-row:${surface}:${normalizeId(itemId)}`;
+  var REMOVED_FROM = "data-je-removed-from";
   function errorMessage(error, fallback) {
     if (!error || typeof error !== "object") return fallback;
     if ("responseJSON" in error && error.responseJSON && typeof error.responseJSON === "object") {
@@ -397,6 +209,197 @@
     return "statusText" in error && typeof error.statusText === "string" ? error.statusText : fallback;
   }
 
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/core/answer-first.ts
+  var FAILURE_MS = 6e3;
+  function createAnswerFirst(say, report) {
+    const lines = /* @__PURE__ */ new Map();
+    let told = 0;
+    function attempt(step) {
+      try {
+        step();
+      } catch (error) {
+        report(error);
+      }
+    }
+    const givesState = ({ press }) => press.state !== void 0;
+    function both({ takeBack: later }, { takeBack: earlier }) {
+      return () => {
+        attempt(later);
+        attempt(earlier);
+      };
+    }
+    async function send(key, line) {
+      while (lines.get(key) === line) {
+        const [entry] = line;
+        if (!entry) {
+          lines.delete(key);
+          return;
+        }
+        const { press } = entry;
+        try {
+          const answer = await press.send();
+          if (lines.get(key) !== line) return;
+          line.shift();
+          attempt(() => {
+            press.done?.(answer);
+          });
+        } catch (error) {
+          if (lines.get(key) !== line) return;
+          line.shift();
+          const next = givesState(entry) && line.find(givesState);
+          if (next) {
+            next.takeBack = both(next, entry);
+            continue;
+          }
+          told = Date.now() + FAILURE_MS;
+          attempt(entry.takeBack);
+          attempt(() => {
+            const text = press.failed(error);
+            if (text) say(text);
+          });
+        }
+      }
+    }
+    return {
+      press(press) {
+        const running = lines.get(press.key), line = running ?? [];
+        const before = line.filter(givesState).pop();
+        if (before && before.press.state === press.state) return;
+        const entry = { press, takeBack() {
+        } };
+        line.push(entry);
+        lines.set(press.key, line);
+        try {
+          entry.takeBack = press.show();
+        } catch (error) {
+          line.pop();
+          if (!running) lines.delete(press.key);
+          throw error;
+        }
+        if (givesState(entry) && before && before !== line[0] && before === line[line.length - 2]) {
+          line.splice(-2, 1);
+          entry.takeBack = both(entry, before);
+          const sent = line.slice(0, -1).filter(givesState).pop();
+          if (sent && sent.press.state === press.state) {
+            line.pop();
+            sent.takeBack = both(entry, sent);
+          }
+        }
+        if (!running) void send(press.key, line);
+      },
+      unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
+      busy: () => lines.size > 0 || Date.now() < told,
+      /** Another user: nothing of the one before is sent, shown or said any more. */
+      forget() {
+        lines.clear();
+        told = 0;
+      }
+    };
+  }
+  function answerFirst(JE) {
+    const core = JE.core ?? (JE.core = {});
+    if (core.answerFirst) return core.answerFirst;
+    const { press, forget, ...rest } = createAnswerFirst(
+      (text) => {
+        JE.toast?.(escapeHtml(text), FAILURE_MS, { failed: true });
+      },
+      (error) => {
+        console.error("🪼 Jellyfin Enhanced: after a press:", error);
+      }
+    );
+    JE.session?.onUserChange?.("answer-first", forget);
+    return core.answerFirst = {
+      ...rest,
+      press(what) {
+        JE.session?.checkNow?.("answer-first");
+        press(what);
+      }
+    };
+  }
+
+  // client/src/features/shared/item-menu.ts
+  var ON_SCREEN = "jeMenuOnScreen";
+  var sheetOf = (scroller) => scroller.closest(".actionSheet, .dialog");
+  var lowest = () => (document.documentElement.clientHeight || window.innerHeight || 0) - 10;
+  function noteMenu(scroller) {
+    const sheet = sheetOf(scroller);
+    if (sheet && !sheet.dataset[ON_SCREEN]) window.requestAnimationFrame(() => {
+      sheet.dataset[ON_SCREEN] = "1";
+    });
+  }
+  function fitMenu(scroller) {
+    const sheet = sheetOf(scroller), top = parseFloat(sheet?.style.top ?? "");
+    if (!sheet || !Number.isFinite(top) || sheet.dataset[ON_SCREEN]) return;
+    const overflow = top + sheet.offsetHeight - lowest();
+    if (overflow > 0) sheet.style.top = `${Math.max(10, top - overflow)}px`;
+  }
+
+  // client/src/features/hidden-content/hide-card.ts
+  var ROWS_STYLE_ID = "je-hidden-rows-style";
+  var ROWS = [".verticalSection", ".section", ".homeSection"];
+  var EMPTY_ROW = "je-hidden-row";
+  var hasHas = () => typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("selector(:has(*))");
+  var LEFT_PAGE = ".mainAnimatedPage.hide";
+  var unwatch;
+  var watched = /* @__PURE__ */ new WeakSet();
+  function followRows(card) {
+    for (let row = card.closest(ROWS.join()); row; row = row.parentElement?.closest(ROWS.join()) ?? null) {
+      if (watched.has(row)) continue;
+      watched.add(row);
+      const followed = row;
+      const mark = () => {
+        const hidden = followed.querySelector(".card.je-hidden");
+        const empty = !!hidden && !followed.querySelector(".card:not(.je-hidden)");
+        if (followed.classList.contains(EMPTY_ROW) !== empty) followed.classList.toggle(EMPTY_ROW);
+        if (hidden) return;
+        watcher.disconnect();
+        watched.delete(followed);
+      };
+      const watcher = new MutationObserver(mark);
+      watcher.observe(row, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+      mark();
+    }
+  }
+  function putStyle(id, css) {
+    if (!document.getElementById(id)) document.head.append(Object.assign(document.createElement("style"), { id, textContent: css }));
+  }
+  function passFocusOn(card) {
+    if (!host.JellyfinEnhanced.core?.ui?.isTvLayout?.()) return;
+    card.focus = (options) => {
+      [ROWS.join(), ".page"].flatMap((area) => {
+        const cards = [...card.closest(area)?.querySelectorAll(".card") ?? []], at = cards.indexOf(card);
+        return [...cards.slice(at), ...cards.slice(0, at).reverse()];
+      }).some((other) => {
+        if (!other.getClientRects().length) return false;
+        HTMLElement.prototype.focus.call(other, options);
+        return other === document.activeElement;
+      });
+    };
+    if (card.contains(document.activeElement)) card.focus();
+  }
+  function hideCard(card) {
+    card.classList.add("je-hidden");
+    if (!card.classList.contains("card")) return;
+    passFocusOn(card);
+    if (!hasHas()) followRows(card);
+    if (document.getElementById(ROWS_STYLE_ID)) return;
+    unwatch ?? (unwatch = host.JellyfinEnhanced.helpers?.onViewPage?.(cardsShown));
+    cardsShown();
+  }
+  function cardsShown() {
+    const hidden = Array.from(document.querySelectorAll(".card.je-hidden"));
+    if (hidden.every((card) => card.closest(LEFT_PAGE))) document.getElementById(ROWS_STYLE_ID)?.remove();
+    else putStyle(ROWS_STYLE_ID, (hasHas() ? ROWS.map((row) => `${row}:has(.card.je-hidden):not(:has(.card:not(.je-hidden)))`).join() : `.${EMPTY_ROW}`) + "{display:none!important}");
+    if (hidden.length) return;
+    unwatch?.();
+    unwatch = void 0;
+  }
+
   // client/src/features/hidden-content/features-remove-home.ts
   (function(JE) {
     if (!installOnce(JE, "features-remove-home")) return;
@@ -405,13 +408,8 @@
     const featureCtx = hiddenContentContext(JE);
     const showNotification = (message, type = "info") => {
       try {
-        if (host.Dashboard?.alert) {
-          host.Dashboard.alert(message);
-        } else if (host.Emby?.Notifications) {
-          host.Emby.Notifications.show({ title: message, type, timeout: 3e3 });
-        } else {
-          console.log(`🪼 Jellyfin Enhanced: Notification (${type}): ${message}`);
-        }
+        JE.toast?.(JE.escapeHtml(message), 3e3, { failed: type === "error", unseen: true });
+        host.Dashboard?.alert(message);
       } catch (e) {
         console.error("🪼 Jellyfin Enhanced: Failed to show notification", e);
       }
@@ -429,12 +427,6 @@
       if (!(button instanceof HTMLButtonElement)) throw new Error("Invalid action sheet button");
       button.querySelector(".actionSheetItemText").textContent = opts.text;
       return button;
-    }
-    function setActionSheetItemIcon(button, iconName) {
-      const span = button.querySelector(".actionsheetMenuItemIcon");
-      if (span) {
-        span.className = `actionsheetMenuItemIcon listItemIcon listItemIcon-transparent material-icons ${iconName}`;
-      }
     }
     function fitRemoveItemToMenu(button, scroller) {
       try {
@@ -458,12 +450,7 @@
       }
     }
     const REMOVE_CONTEXT_TTL_MS = 5e3;
-    if (!document.getElementById("je-home-hidden-style")) {
-      const style = document.createElement("style");
-      style.id = "je-home-hidden-style";
-      style.textContent = ".je-hidden{display:none!important}";
-      document.head.appendChild(style);
-    }
+    putStyle("je-home-hidden-style", ".je-hidden{display:none!important}");
     let sectionSurfaceCache = /* @__PURE__ */ new WeakMap();
     const HSS_ROW_CLASS_SURFACE = {
       continuewatching: "continuewatching",
@@ -568,10 +555,11 @@
       if (title.includes("continue watching")) return "continuewatching";
       return null;
     }
+    const cardOf = (el) => el.closest(".card") ?? el;
+    const isBegun = (el) => [cardOf(el), el].some((each) => each.getAttribute("data-positionticks"));
     JE.detectCardRowSurface = function(el) {
       if (!el) return null;
-      const card = (typeof el.closest === "function" ? el.closest(".card") : null) || el;
-      const section = typeof card.closest === "function" ? card.closest(".section, .verticalSection, .homeSection") : null;
+      const section = cardOf(el).closest(".section, .verticalSection, .homeSection");
       if (!section) return null;
       let kind;
       if (sectionSurfaceCache.has(section)) {
@@ -582,79 +570,113 @@
       }
       if (!kind) return null;
       if (kind !== "both") return kind;
-      const ticks = card.getAttribute && card.getAttribute("data-positionticks") || el.getAttribute && el.getAttribute("data-positionticks");
-      return ticks ? "continuewatching" : "nextup";
+      return isBegun(el) ? "continuewatching" : "nextup";
     };
     JE.detectCardSurface = function(el) {
       if (!el) return null;
-      const row = JE.detectCardRowSurface(el);
-      if (row) return row;
-      const card = (typeof el.closest === "function" ? el.closest(".card") : null) || el;
-      const ticks = card.getAttribute && card.getAttribute("data-positionticks") || el.getAttribute && el.getAttribute("data-positionticks");
-      return ticks ? "continuewatching" : null;
+      return JE.detectCardRowSurface(el) ?? (isBegun(el) ? "continuewatching" : null);
     };
-    function optimisticHideRemovedCard(itemId, surface, card) {
-      try {
-        if (card && card.isConnected) {
-          card.classList.add("je-hidden");
-          card.setAttribute("data-je-hidden-direct", "1");
-          return;
+    function hideRemovedCard(itemId, surface, card) {
+      const cards = card?.isConnected ? [card] : [...document.querySelectorAll(".card[data-id]")].filter((each) => normalizeId(each.dataset.id) === normalizeId(itemId) && JE.detectCardSurface(each) === surface);
+      for (const each of cards) {
+        hideCard(each);
+        each.setAttribute("data-je-hidden-direct", "1");
+        each.setAttribute(REMOVED_FROM, surface);
+      }
+      return () => {
+        for (const each of cards) {
+          each.classList.remove("je-hidden");
+          each.removeAttribute("data-je-hidden-direct");
+          each.removeAttribute(REMOVED_FROM);
         }
-        document.querySelectorAll(`.card[data-id="${CSS.escape(itemId)}"]`).forEach((c) => {
-          if (JE.detectCardSurface(c) === surface) {
-            c.classList.add("je-hidden");
-            c.setAttribute("data-je-hidden-direct", "1");
+        if (JE.hiddenContent?.getSettings?.().enabled !== false) featureCtx.own.hiddenContent?.refreshNativeCardVisibility?.();
+      };
+    }
+    const NOT_SENT = new Error("Removal no longer wanted");
+    async function sendRemoval(itemId, surface, path) {
+      const token = lease(JE), intent = featureCtx.own.hiddenContent?.captureItemIntent?.(itemId);
+      await JE.hiddenContent?.flushPendingSave?.();
+      if (!token.current()) throw NOT_SENT;
+      const tell = async (api) => {
+        if (intent?.current() === false) throw NOT_SENT;
+        const answer = await withTimeout(readSaved(await withTimeout(api.ajax({
+          type: "POST",
+          url: api.getUrl(`/JellyfinEnhanced/${path}/hide/${itemId}`),
+          data: "{}",
+          contentType: "application/json",
+          headers: { "Content-Type": "application/json" }
+        }))));
+        const response = record(answer.body);
+        if (response.success !== true) throw new Error("Invalid scoped hide response");
+        if (!token.current()) return false;
+        const newerLocalIntent = intent?.current() === false;
+        try {
+          const { entry } = response;
+          JE.hiddenContent?.markScopedHidden?.(itemId, surface, newerLocalIntent, entry == null ? void 0 : decodeItem(entry));
+          const written = JE.hiddenContent && featureCtx.own.hiddenContent?.storedList?.();
+          if (written) JE.live?.saved({ document: "hiddenContent", written, stamp: answer.stamp, onlyHides: true });
+        } catch (e) {
+          console.warn("🪼 Jellyfin Enhanced: markScopedHidden mirror failed", e);
+        }
+        return newerLocalIntent;
+      };
+      const write = enqueueWrite(JE, async (api) => {
+        try {
+          return { changed: await tell(api) };
+        } catch (error) {
+          return { error };
+        }
+      });
+      const outcome = await (JE.live?.wrote(write) ?? write);
+      if ("error" in outcome) throw outcome.error;
+      const { changed } = outcome;
+      if (token.current() && JE.hiddenContent?.getSettings?.().enabled === false) void JE.hiddenContent.refresh();
+      return changed;
+    }
+    const removals = /* @__PURE__ */ new Map();
+    function removeFromHomeSurface(itemId, surface, card, told = { failure: false }) {
+      const config = isHomeSurface(surface) ? REMOVE_SURFACES[surface] : void 0;
+      if (!lease(JE).api.getCurrentUserId() || !itemId || !config) {
+        showNotification(JE.t("remove_continue_watching_error"), "error");
+        return Promise.resolve(false);
+      }
+      const key = removalKey(surface, itemId), running = removals.get(key);
+      if (running) return running;
+      const removal = new Promise((resolve) => {
+        answerFirst(JE).press({
+          key,
+          state: true,
+          show: () => hideRemovedCard(itemId, surface, card),
+          send() {
+            const sent = sendRemoval(itemId, surface, config.path);
+            sent.then(() => {
+              resolve(true);
+            }, () => {
+              resolve(false);
+            });
+            return sent;
+          },
+          done(changed) {
+            if (changed) featureCtx.own.hiddenContent?.refreshNativeCardVisibility?.();
+          },
+          failed(error) {
+            if (error === NOT_SENT || told.failure) return null;
+            told.failure = true;
+            return JE.t("remove_continue_watching_error_api", { error: errorMessage(error, JE.t("unknown_error")) });
           }
         });
-      } catch (e) {
-        console.warn("🪼 Jellyfin Enhanced: optimistic DOM-hide failed", e);
-      }
+      });
+      removals.set(key, removal);
+      const ended = () => {
+        if (removals.get(key) === removal) removals.delete(key);
+      };
+      void removal.then(ended);
+      return removal;
     }
-    async function removeFromHomeSurface(itemId, surface, card) {
-      const token = lease(JE);
-      const view = lease(JE, true);
-      const config = isHomeSurface(surface) ? REMOVE_SURFACES[surface] : void 0;
-      const userId = token.api.getCurrentUserId();
-      if (!userId || !itemId || !config) {
-        showNotification(JE.t("remove_continue_watching_error"), "error");
-        return false;
-      }
-      const intent = featureCtx.own.hiddenContent?.captureItemIntent?.(itemId);
-      try {
-        await JE.hiddenContent?.flushPendingSave?.();
-      } catch (e) {
-        showNotification(JE.t("remove_continue_watching_error_api", { error: errorMessage(e, JE.t("unknown_error")) }), "error");
-        return false;
-      }
-      if (!token.current() || intent?.current() === false) return false;
-      return enqueueWrite(JE, async (api) => {
-        if (intent?.current() === false) return false;
-        try {
-          const response = await api.ajax({
-            type: "POST",
-            url: api.getUrl(`/JellyfinEnhanced/${config.path}/hide/${itemId}`),
-            data: "{}",
-            contentType: "application/json",
-            dataType: "json",
-            headers: { "Content-Type": "application/json" }
-          });
-          if (record(response).success !== true) throw new Error("Invalid scoped hide response");
-          if (!token.current()) return true;
-          const newerLocalIntent = intent?.current() === false;
-          if (view.current() && !newerLocalIntent) optimisticHideRemovedCard(itemId, surface, card);
-          try {
-            JE.hiddenContent?.markScopedHidden?.(itemId, surface, newerLocalIntent);
-          } catch (e) {
-            console.warn("🪼 Jellyfin Enhanced: markScopedHidden mirror failed", e);
-          }
-          return true;
-        } catch (error) {
-          const message = errorMessage(error, JE.t("unknown_error"));
-          if (token.current()) showNotification(JE.t("remove_continue_watching_error_api", { error: message }), "error");
-          return false;
-        }
-      }).catch(() => false);
-    }
+    const newestShown = (selector) => {
+      const all = [...document.querySelectorAll(selector)].reverse();
+      return all.find((each) => each.offsetParent !== null) ?? all[0] ?? null;
+    };
     function closeOpenActionSheet() {
       try {
         const dialogs = document.querySelectorAll("dialog[open]");
@@ -669,53 +691,20 @@
           }
         }
         if (dispatched) return true;
-        const sheets = [...document.querySelectorAll(".actionSheet, .actionsheet, .dialogContainer .dialog, .dialog.opened")];
-        const sheet = sheets.reverse().find((s) => s.offsetParent !== null) || sheets[0];
-        if (sheet) {
-          sheet.dispatchEvent(new KeyboardEvent("keydown", {
-            key: "Escape",
-            code: "Escape",
-            keyCode: 27,
-            which: 27,
-            bubbles: true,
-            cancelable: true
-          }));
-        }
+        newestShown(".actionSheet, .actionsheet, .dialogContainer .dialog, .dialog.opened")?.dispatchEvent(new KeyboardEvent("keydown", {
+          key: "Escape",
+          code: "Escape",
+          keyCode: 27,
+          which: 27,
+          bubbles: true,
+          cancelable: true
+        }));
         return true;
       } catch (err) {
         console.warn("🪼 Jellyfin Enhanced: action sheet close failed", err);
         return false;
       }
     }
-    function hideEmptyHomeSections() {
-      try {
-        const sections = document.querySelectorAll(".verticalSection, .section, .homeSection");
-        for (const section of sections) {
-          const titleEl = section.querySelector(".sectionTitle, h2, .headerText, .sectionTitle-sectionTitle");
-          const title = (titleEl?.textContent || "").toLowerCase().trim();
-          const isCW = title.startsWith("continue watching");
-          const isNextUp = title.startsWith("next up");
-          if (!isCW && !isNextUp) continue;
-          const cards = section.querySelectorAll(".card[data-positionticks], .card[data-id]");
-          let visibleCount = 0;
-          for (const card of cards) {
-            if (card.classList.contains("je-hidden")) continue;
-            if (card.style.display === "none") continue;
-            visibleCount++;
-          }
-          if (visibleCount === 0) {
-            section.classList.add("je-home-empty");
-            section.style.display = "none";
-          } else if (section.classList.contains("je-home-empty")) {
-            section.classList.remove("je-home-empty");
-            section.style.display = "";
-          }
-        }
-      } catch (err) {
-        console.warn("🪼 Jellyfin Enhanced: hideEmptyHomeSections failed", err);
-      }
-    }
-    JE.hideEmptyHomeSections = hideEmptyHomeSections;
     function createRemoveButton(scroller, itemId, surface, card) {
       const config = REMOVE_SURFACES[surface] || REMOVE_SURFACES.continuewatching;
       const button = buildNativeActionSheetItem(scroller, {
@@ -731,23 +720,16 @@
         const success = await removeFromHomeSurface(itemId, surface, card);
         if (success && buttonToken.current()) {
           showNotification(JE.t(config.successKey), "success");
-          hideEmptyHomeSections();
         }
       });
       return button;
     }
-    function getActiveActionSheetScroller() {
-      const scrollers = document.querySelectorAll(".actionSheetScroller");
-      for (let i = scrollers.length - 1; i >= 0; i--) {
-        const scroller = scrollers[i];
-        if (scroller && scroller.offsetParent !== null) return scroller;
-      }
-      return scrollers[scrollers.length - 1] ?? null;
-    }
+    const getActiveActionSheetScroller = () => newestShown(".actionSheetScroller");
     JE.addRemoveButton = () => {
       if (!JE.currentSettings.removeContinueWatchingEnabled) return;
       const scroller = getActiveActionSheetScroller();
       if (!scroller) return;
+      noteMenu(scroller);
       const existing = scroller.querySelector('[data-id="remove-continue-watching"]');
       const insertionPoint = scroller.querySelector('[data-id="playallfromhere"]') || scroller.querySelector('[data-id="resume"]') || scroller.querySelector('[data-id="play"]');
       if (!insertionPoint) {
@@ -771,6 +753,7 @@
       const removeButton = createRemoveButton(scroller, ctx.itemId, wantSurface, ctx.card);
       insertionPoint.after(removeButton);
       fitRemoveItemToMenu(removeButton, scroller);
+      fitMenu(scroller);
       JE.state.removeContext = null;
     };
     JE.session?.onUserChange("hidden-content-home", () => {
@@ -780,21 +763,15 @@
       configuredSectionsCache = /* @__PURE__ */ new WeakMap();
       sectionSurfaceCache = /* @__PURE__ */ new WeakMap();
       if (JE.state) JE.state.removeContext = null;
-      document.querySelectorAll(".je-home-empty").forEach((el) => {
-        el.classList.remove("je-home-empty");
-        if (el instanceof HTMLElement) el.style.display = "";
-      });
       document.querySelectorAll('[data-id="remove-continue-watching"],[data-id="je-multiselect-remove"]').forEach((el) => el.remove());
     });
     internal.showNotification = showNotification;
     internal.REMOVE_SURFACES = REMOVE_SURFACES;
     internal.buildNativeActionSheetItem = buildNativeActionSheetItem;
     JE.homeRemoval = homeRemovalFacade(JE);
-    internal.setActionSheetItemIcon = setActionSheetItemIcon;
     internal.fitRemoveItemToMenu = fitRemoveItemToMenu;
     internal.removeFromHomeSurface = removeFromHomeSurface;
     internal.closeOpenActionSheet = closeOpenActionSheet;
-    internal.hideEmptyHomeSections = hideEmptyHomeSections;
     internal.getActiveActionSheetScroller = getActiveActionSheetScroller;
   })(host.JellyfinEnhanced);
 })();

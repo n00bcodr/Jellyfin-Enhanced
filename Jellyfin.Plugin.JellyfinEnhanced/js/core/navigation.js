@@ -32,6 +32,13 @@
         deps.report("Error in view handler", error);
       }
     }
+    function notifyViewHandlers(view, element, hash, event) {
+      const generation = ++viewGeneration;
+      for (const entry of [...views]) {
+        if (generation !== viewGeneration) break;
+        if (views.has(entry)) invoke(entry, view, element, hash, event);
+      }
+    }
     const navigation = {
       onNavigate(callback) {
         const entry = {};
@@ -48,6 +55,13 @@
         return () => {
           views.delete(entry);
         };
+      },
+      /**
+       * Runs the view handlers again for the view shown now, as its show would: for a page the host drew again in
+       * place, which sends no viewshow (a details page whose title arrived). `element`: the view's, when known.
+       */
+      replayViewShow(element) {
+        notifyViewHandlers(deps.currentView() || void 0, element || deps.currentElement(), deps.hash(), null);
       },
       getCurrentView: () => deps.currentView(),
       /**
@@ -96,13 +110,7 @@
           }
         }
       },
-      notifyViewHandlers(view, element, hash, event) {
-        const generation = ++viewGeneration;
-        for (const entry of [...views]) {
-          if (generation !== viewGeneration) break;
-          if (views.has(entry)) invoke(entry, view, element, hash, event);
-        }
-      }
+      notifyViewHandlers
     };
   }
 
@@ -203,6 +211,7 @@
     }
     function initialize() {
       document.addEventListener("viewshow", (event) => {
+        runtime.dispatchNavigate();
         lastEvent = event;
         queueMicrotask(() => {
           if (lastEvent === event) lastEvent = null;

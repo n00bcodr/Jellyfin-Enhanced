@@ -60,6 +60,7 @@ public class PrivacySeerrRedactionTests
         public UserSpoilerBlur State { get; set; } = new();
         public SpoilerSeerrRedactor Redactor { get; }
         public SpoilerNextUnwatchedService Next { get; }
+        public SeriesProgressFake Progress { get; }
         public PluginConfiguration Config => Plugin.Plugin.Configuration;
         public Fixture()
         {
@@ -69,7 +70,8 @@ public class PrivacySeerrRedactionTests
             var identities = new RequestIdentityService(Mock.Of<ISessionManager>(), Users.Object,
                 new SpoilerIdentityService(Users.Object, Plugin.Core.Logger, Plugin.Core.Paths.Object), Plugin.Core.Logger);
             var resolver = new SpoilerUserResolver(Plugin.Core.Manager, Library.Object, Plugin.Core.Logger, identities);
-            Next = new SpoilerNextUnwatchedService(Library.Object, Users.Object, Data.Object, Plugin.Core.Logger);
+            Next = SeriesProgressFake.Service(Library.Object, Users.Object, Data.Object, Plugin.Core.Logger, out var progress);
+            Progress = progress;
             Redactor = new SpoilerSeerrRedactor(resolver, Library.Object, Users.Object, Data.Object, Next);
             Save();
         }
@@ -100,6 +102,14 @@ public class PrivacySeerrRedactionTests
             Save();
             return movie;
         }
+        /// <summary>Makes <paramref name="version"/> another version of <paramref name="film"/>, as Jellyfin reports them.</summary>
+        public void AddVersion(Movie film, Movie version)
+        {
+            version.PrimaryVersionId = film.Id;
+            Library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns([film.Id, version.Id]);
+            Library.Setup(l => l.GetItemIdsWithAlternateVersions(It.IsAny<IReadOnlyList<Guid>>())).Returns(new HashSet<Guid> { film.Id });
+            Library.Setup(l => l.GetLinkedAlternateVersions(It.Is<Video>(v => v.Id == film.Id))).Returns([version]);
+        }
         /// <summary>Adds a library episode, as the redactor's queries find it.</summary>
         public Episode AddEpisode(Series series, int season, int number, bool played = false, string? tvdb = null, string? tmdb = null, string? seasonTmdb = null, string? seasonTvdb = null)
         {
@@ -114,10 +124,11 @@ public class PrivacySeerrRedactionTests
             {
                 lists = (new List<BaseItem>(), new List<BaseItem>());
                 _episodes[series.Id] = lists;
-                var (all, playedList) = lists;
+                var all = lists.All;
                 Library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.ParentId == series.Id && q.IsPlayed == null))).Returns(() => all.ToArray());
-                Library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.ParentId == series.Id && q.IsPlayed == true))).Returns(() => playedList.ToArray());
+                Library.Setup(l => l.GetItemIds(It.Is<InternalItemsQuery>(q => q.IsPlayed == true))).Returns((InternalItemsQuery q) => _episodes.Values.SelectMany(lists => lists.Played).Select(e => e.Id).Intersect(q.ItemIds).ToList());
             }
+            Library.Setup(l => l.GetItemById(episode.Id)).Returns(episode);
             lists.All.Add(episode);
             if (played) lists.Played.Add(episode);
             return episode;
@@ -539,6 +550,18 @@ public class PrivacySeerrRedactionTests
     }
 
     [Fact]
+    public void AMovieInTheFolderOfAnOptedInCollectionIsProtected()
+    {
+        using var f = new Fixture();
+        var movie = f.AddMovie();
+        var boxSet = new BoxSet { Id = Guid.NewGuid(), Children = [movie] };
+        f.Library.Setup(l => l.GetItemById(boxSet.Id)).Returns(boxSet);
+        f.Library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.ItemIds.Contains(movie.Id)))).Returns(new BaseItem[] { movie });
+        f.State.Collections[boxSet.Id.ToString("N")] = new(); f.Save();
+        Assert.Equal("Spoiler Guard activated", (string?)f.SeerrObject(MovieJson, MoviePath)["overview"]);
+    }
+
+    [Fact]
     public void AMovieGuardedOnlyThroughACollectionSaysSo()
     {
         using var f = new Fixture();
@@ -773,6 +796,100 @@ public class PrivacySeerrRedactionTests
         Assert.Same(TvJson, f.Seerr(TvJson, TvPath));
     }
 
+    // Seerr can know a film by a version the guard is not stored under.
+    [Theory]
+    [InlineData("film", "version")]
+    [InlineData("version", "film")]
+    [InlineData("collection", "version")]
+    public void AGuardOnAFilmCoversTheVersionSeerrKnows(string guardedBy, string knownAs)
+    {
+        using var f = new Fixture();
+        // Only the version Seerr knows has the TMDB id, or none has it and Seerr names the version itself.
+        foreach (var byTmdb in new[] { true, false })
+        {
+            var film = f.AddMovie(byTmdb && knownAs == "film" ? "299534" : "1");
+            var version = f.AddMovie(byTmdb && knownAs == "version" ? "299534" : "1");
+            f.AddVersion(film, version);
+            f.State = new();
+            if (guardedBy == "collection")
+            {
+                var box = new BoxSet { Id = Guid.NewGuid(), LinkedChildren = [new LinkedChild { ItemId = film.Id }] };
+                f.Library.Setup(l => l.GetItemById(box.Id)).Returns(box);
+                f.Library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.ItemIds.Contains(film.Id)))).Returns(new BaseItem[] { film });
+                BaseItem.LibraryManager = f.Library.Object;
+                f.State.Collections[box.Id.ToString("N")] = new();
+            }
+            else f.State.Movies[(guardedBy == "film" ? film : version).Id.ToString("N")] = new();
+            f.Save();
+            // The index of versions is read once; the events tell it of these.
+            foreach (var movie in new[] { film, version }) f.Library.Raise(l => l.ItemUpdated += null, f.Library.Object, new ItemChangeEventArgs { Item = movie });
+            var known = (knownAs == "film" ? film : version).Id.ToString("N");
+            var json = byTmdb ? MovieJson : MovieJson.Replace("\"status\":5", $"\"status\":5,\"jellyfinMediaId4k\":\"{known}\"");
+            var body = f.SeerrObject(json, MoviePath);
+            Assert.Equal("Spoiler Guard activated", (string?)body["overview"]);
+            Assert.Equal(guardedBy == "collection", body.ContainsKey("jeSpoilerGuardInherited"));
+        }
+    }
+
+    [Fact]
+    public void VersionsThatCannotBeReadLeaveEveryFilmHiddenForAUserWhoGuardsOne()
+    {
+        using var f = new Fixture(); f.GuardMovie("1");
+        Assert.Same(MovieJson, f.Seerr(MovieJson, MoviePath));
+        using var failing = new Fixture(); failing.GuardMovie("1");
+        failing.Library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Throws(new InvalidOperationException("offline"));
+        Assert.Equal("Spoiler Guard activated", (string?)failing.SeerrObject(MovieJson, MoviePath)["overview"]);
+        Assert.Same(TvJson, failing.Seerr(TvJson, TvPath));
+    }
+
+    // A number no season has is not season 1 or the specials.
+    [Theory]
+    [InlineData("99999999999999999999")]
+    [InlineData("\u0662")]
+    public void ASeasonPathWhoseNumberCannotBeReadIsHidden(string number)
+    {
+        using var f = new Fixture(); f.GuardSeries();
+        const string Body = "{\"id\":3002,\"name\":\"The Secret Season\",\"overview\":\"Secret plot\",\"episodes\":[{\"id\":1,\"name\":\"Secret title\",\"overview\":\"Secret\"}]}";
+        foreach (var season in new[] { f.SeerrObject(Body, $"/api/v1/tv/1433/season/{number}"), f.Tmdb(Body, $"tv/1433/season/{number}") })
+        {
+            Assert.DoesNotContain("Secret", season.ToJsonString());
+        }
+    }
+
+    [Theory]
+    [InlineData("\"name\":\"The Secret Season\"")]
+    [InlineData("\"seasonNumber\":null,\"season_number\":null,\"name\":\"The Secret Season\"")]
+    [InlineData("\"seasonNumber\":\"one\",\"season_number\":\"one\",\"name\":\"The Secret Season\"")]
+    [InlineData("\"seasonNumber\":99999999999,\"season_number\":99999999999,\"name\":\"The Secret Season\"")]
+    public void AListedSeasonWithoutAReadableNumberIsHidden(string fields)
+    {
+        using var f = new Fixture(); f.GuardSeries();
+        var json = $"{{\"id\":1433,\"name\":\"Show\",\"seasons\":[{{{fields},\"overview\":\"Secret plot\",\"airDate\":\"2006-02-06\",\"air_date\":\"2006-02-06\",\"posterPath\":\"/s.jpg\",\"poster_path\":\"/s.jpg\"}}]}}";
+        foreach (var (body, date, poster) in new[] { (f.SeerrObject(json, TvPath), "airDate", "posterPath"), (f.Tmdb(json, "tv/1433"), "air_date", "poster_path") })
+        {
+            var season = body["seasons"]![0]!.AsObject();
+            Assert.Equal("Spoiler Guard activated", (string?)season["name"]);
+            Assert.False(season.ContainsKey("overview")); Assert.False(season.ContainsKey(date)); Assert.False(season.ContainsKey(poster));
+        }
+    }
+
+    // A browser reads both of these. The answer is a failure then, never the body as it came.
+    [Theory]
+    [InlineData("twice")]
+    [InlineData("deep")]
+    public void ABodyThatCannotBeCheckedIsNeverHandedOut(string fault)
+    {
+        using var f = new Fixture(); f.GuardMovie();
+        var json = fault == "twice"
+            ? "{\"id\":299534,\"overview\":\"Secret plot\",\"overview\":\"Secret plot\"}"
+            : "{\"id\":299534,\"overview\":\"Secret plot\",\"extra\":" + new string('[', 100) + new string(']', 100) + "}";
+        Assert.ThrowsAny<InvalidDataException>(() => f.Seerr(json, MoviePath));
+        Assert.ThrowsAny<InvalidDataException>(() => f.Redactor.TryRedactTmdb(json, "movie/299534", f.UserId.ToString("N"), new DefaultHttpContext(), out _));
+        // Someone who guards nothing gets it as it is.
+        f.State = new(); f.Save();
+        Assert.Same(json, f.Seerr(json, MoviePath));
+    }
+
     [Fact]
     public void ABodyThatIsNotJsonPassesThrough()
     {
@@ -804,6 +921,22 @@ public class PrivacySeerrRedactionTests
         Assert.Equal(2, (int?)body["page"]); Assert.Equal(9, (int?)body["totalPages"]);
     }
 
+    // Each guarded movie on a list is checked for a played state, which used to read the caller from
+    // the database once per movie. One response now reads the caller once.
+    [Fact]
+    public void AListChecksEveryGuardedMovieWithOneCallerRead()
+    {
+        using var f = new Fixture(); f.GuardMovie("101"); f.GuardMovie("102", played: true); f.GuardMovie("103");
+        var json = "{\"page\":1,\"totalPages\":1,\"results\":["
+            + string.Join(",", new[] { 101, 102, 103 }.Select(id => "{\"id\":" + id + ",\"title\":\"Film " + id + "\",\"overview\":\"Plot " + id + "\"}"))
+            + "]}";
+        var results = f.SeerrObject(json, "/api/v1/discover/movies?page=1")["results"]!.AsArray();
+        Assert.Equal("Spoiler Guard activated", (string?)results[0]!["overview"]);
+        Assert.Equal("Plot 102", (string?)results[1]!["overview"]);
+        Assert.Equal("Spoiler Guard activated", (string?)results[2]!["overview"]);
+        f.Users.Verify(u => u.GetUserById(f.UserId), Times.Once);
+    }
+
     [Fact]
     public void ListsMatchThroughMediaInfoAndKeepPeopleAndOtherKinds()
     {
@@ -814,6 +947,39 @@ public class PrivacySeerrRedactionTests
         var results = f.SeerrObject(json, "/api/v1/search?query=x")["results"]!.AsArray();
         Assert.Equal("Spoiler Guard activated", (string?)results[0]!["overview"]);
         Assert.Equal("Person", (string?)results[1]!["name"]);
+    }
+
+    // A search that finds a person lists the titles they are known for, each as a full result of its own.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheTitlesAPersonIsKnownForAreGuardedToo(bool tmdb)
+    {
+        using var f = new Fixture(); f.GuardMovie();
+        var (type, known, votes) = tmdb ? ("media_type", "known_for", "vote_average") : ("mediaType", "knownFor", "voteAverage");
+        var json = $"{{\"results\":[{{\"{type}\":\"person\",\"id\":5,\"name\":\"Person\",\"{known}\":["
+            + $"{{\"{type}\":\"movie\",\"id\":299534,\"title\":\"Endgame\",\"overview\":\"Secret plot\",\"{votes}\":8.2}},"
+            + $"{{\"{type}\":\"movie\",\"id\":7,\"overview\":\"Other plot\"}}]}}]}}";
+        var person = (tmdb ? f.Tmdb(json, "search/person") : f.SeerrObject(json, "/api/v1/search?query=x"))["results"]![0]!;
+        Assert.Equal("Person", (string?)person["name"]);
+        var titles = person[known]!.AsArray();
+        Assert.Equal("Endgame", (string?)titles[0]!["title"]);
+        Assert.Equal("Spoiler Guard activated", (string?)titles[0]!["overview"]);
+        Assert.Null(titles[0]![votes]);
+        Assert.Equal("Other plot", (string?)titles[1]!["overview"]);
+    }
+
+    // Seerr's API lists a season's episodes in the series' own details as well.
+    [Fact]
+    public void EpisodesListedInTheSeriesDetailsAreHiddenAsInTheirSeason()
+    {
+        using var f = new Fixture(); f.GuardSeries();
+        var body = f.SeerrObject("{\"id\":1433,\"seasons\":[{\"seasonNumber\":1,\"name\":\"First\",\"episodes\":[{\"id\":1,\"episodeNumber\":3,\"name\":\"Secret\",\"overview\":\"Secret plot\",\"stillPath\":\"/e.jpg\"}]}]}", "/api/v1/tv/1433");
+        var season = body["seasons"]![0]!;
+        Assert.Equal("First", (string?)season["name"]);
+        var episode = season["episodes"]![0]!;
+        Assert.Equal("Episode 3", (string?)episode["name"]);
+        Assert.Null(episode["overview"]); Assert.Null(episode["stillPath"]);
     }
 
     [Fact]
@@ -958,6 +1124,37 @@ public class PrivacySeerrRedactionTests
         Assert.True(rows.HidesEpisodeTitle("1433", null, null, null, null));
         Assert.False(rows.HidesEpisodeTitle("7", "7", null, null, "11"));
         Assert.True(rows.HidesEpisodeOverview(null, "71663", null, null, "12"));
+    }
+
+    // Jellyfin's own queries for a series' episodes and for played items take most of a second each in a large library.
+    [Fact]
+    public void AGuardedShowTakesOneReadOfItsEpisodesAndOneOfTheirOutsideIds()
+    {
+        using var f = new Fixture(); var series = f.GuardSeries();
+        var first = f.AddEpisode(series, 2, 1, played: true, tmdb: "501", seasonTmdb: "3002");
+        for (var number = 2; number <= 20; number++) f.AddEpisode(series, 2, number, played: number < 15).SeasonId = first.SeasonId;
+        // The same episode in another folder, not played there: the played one counts.
+        f.AddEpisode(series, 2, 1, tmdb: "501").SeasonId = first.SeasonId;
+        Assert.Equal("The Secret Season", (string?)f.SeerrObject(TvJson, "/api/v1/tv/1433")["seasons"]![2]!["name"]);
+        Assert.Equal([series.Id], Assert.Single(f.Progress.EpisodeReads));
+        // One for the guard list, one for the episodes and the season they started.
+        Assert.Equal([1, 22], f.Progress.ProviderIdReads.Select(read => read.Length));
+        var episode = Assert.IsType<JsonObject>(f.SeerrObject("""{"seasonNumber":2,"episodes":[{"id":501,"name":"Secret"},{"id":999,"name":"Secret"}]}""", "/api/v1/tv/1433/season/2")["episodes"]![0]);
+        Assert.Equal("Secret", (string?)episode["name"]);
+    }
+
+    // With a whole library guarded that is thousands of titles, again every half minute.
+    [Fact]
+    public void TheOutsideIdsOfEveryGuardedTitleAreReadTogether()
+    {
+        using var f = new Fixture();
+        foreach (var number in Enumerable.Range(1, 40)) f.GuardSeries(tmdb: "10" + number);
+        foreach (var number in Enumerable.Range(1, 40)) f.GuardMovie(tmdb: "20" + number);
+        var rows = f.Redactor.LoadRows(f.UserId.ToString("N"), new DefaultHttpContext())!;
+        Assert.NotNull(rows.ForTitle(true, "1040", null, null));
+        Assert.NotNull(rows.ForTitle(false, "2040", null, null));
+        Assert.Null(rows.ForTitle(false, "1040", null, null));
+        Assert.Equal(80, Assert.Single(f.Progress.ProviderIdReads).Length);
     }
 
     // Shoko numbers an episode within its type: a played regular episode 1 and an unwatched
@@ -1156,5 +1353,21 @@ public class PrivacySeerrRedactionTests
         using var f = new Fixture(); f.GuardMovie();
         Assert.Same(MovieJson, f.Redactor.RedactSeerr(MovieJson, MoviePath, null, new DefaultHttpContext()));
         Assert.Same(MovieJson, f.Redactor.RedactSeerr(MovieJson, MoviePath, "not-a-guid", new DefaultHttpContext()));
+    }
+
+    // Each version of a guarded film has an entry; the film is watched in any of them.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFilmWatchedInOneVersionIsNotRedactedForTheOther(bool watched)
+    {
+        using var f = new Fixture();
+        var film = f.GuardMovie(played: watched);
+        var uhd = f.GuardMovie();
+        uhd.PrimaryVersionId = film.Id;
+        f.Library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns([film.Id, uhd.Id]);
+        f.Library.Setup(l => l.GetItemIdsWithAlternateVersions(It.IsAny<IReadOnlyList<Guid>>())).Returns(new HashSet<Guid> { film.Id });
+        f.Library.Setup(l => l.GetLocalAlternateVersionIds(film)).Returns([uhd.Id]);
+        Assert.Equal(watched, (string?)f.SeerrObject(MovieJson, MoviePath)["overview"] != "Spoiler Guard activated");
     }
 }

@@ -5,16 +5,10 @@
 import type { PanelContext } from '../settings-panel/public-api';
 import type { TagGroupEditorApi, TagGroupEditorData } from './settings/ui-panel-tag-editor';
 import type { TagLooksPanel } from './settings/ui-panel-tag-looks';
-import type { TagPortableReopen, TagPortableTools, WireTagPortable } from './settings/ui-panel-tag-portable';
+import type { TagPortableTools, WireTagPortable } from './settings/ui-panel-tag-portable';
 import type {
     PreviewInteraction, PreviewInteractionOptions, TagPreview, TagPreviewData, TagPreviewOptions,
 } from './settings/ui-panel-tag-preview';
-
-// The Media Tags settings panels' registry members and their types.
-export type { TagGroupEditorApi, TagGroupEditorData } from './settings/ui-panel-tag-editor';
-export type { TagLooksPanel } from './settings/ui-panel-tag-looks';
-export type { TagPortableReopen, TagPortableTools, WireTagPortable } from './settings/ui-panel-tag-portable';
-export type { PreviewInteraction, PreviewInteractionOptions, TagPreview, TagPreviewData, TagPreviewOptions } from './settings/ui-panel-tag-preview';
 
 /**
  * media-tags' `JE.mediaTagsSettingsUi` facade (step C4), published by core/tag-layout.js together with
@@ -25,6 +19,8 @@ export interface MediaTagsSettingsUiFacade { readonly registry: MediaTagsSetting
 
 /** The open hub's controls other sections and tests drive (settings/ui-panel-media-tags.ts). */
 export interface MediaTagsHubApi {
+    /** Show the settings as they are now, after something other than the section's own controls set them. */
+    follow(): void;
     openTab(tab: string, options?: { focus?: boolean; focusTab?: boolean }): boolean;
     announce(message: string): void;
     refreshPreview(): void;
@@ -41,13 +37,14 @@ export interface MediaTagsHubApi {
  */
 export interface MediaTagsSettingsUi {
     buildMediaTagsHubHtml?: (ctx: PanelContext) => string;
+    /** The same section as an element, apart from the page: for a panel that opened before this code ran. */
+    buildMediaTagsHub?: (ctx: PanelContext) => HTMLElement | null;
     wireMediaTagsHub?: (ctx: PanelContext) => void;
     wireTagLooks?: (ctx: PanelContext) => void;
     tagLooksPanel?: TagLooksPanel;
     tagPortable?: TagPortableTools;
     buildTagPortableHtml?: () => string;
     wireTagPortable?: WireTagPortable;
-    tagPortableReopen?: TagPortableReopen | null;
     wireTagGroupEditor?: (ctx: PanelContext) => void;
     buildTagGroupEditorHtml?: (ctx: PanelContext) => string;
     tagGroupEditor?: TagGroupEditorApi | null;
@@ -57,18 +54,9 @@ export interface MediaTagsSettingsUi {
     createTagPreview?: (mount: HTMLElement | null, options?: TagPreviewOptions) => TagPreview | null;
     tagPreviewData?: TagPreviewData;
 }
-// Types code outside this folder imported in S2 (host/tag-runtime-host.ts, host/tag-rules-host.ts,
-// host/settings-panel-host.ts). C1 moved the first two into this feature (host.ts, rules-host.ts); the moved
-// settings-panel/host.ts takes MediaLanguage, PosterColours, RatingSources, TagLayout and TagLook from here.
-export type { LanguageConfig, LanguageSettings, MediaLanguage } from './types/language/media-language';
+// settings-panel/host.ts takes these.
+export type { MediaLanguage } from './types/language/media-language';
 export type { PosterColours } from './layout/poster-colours';
-export type { RatingConfig, RatingSettings, RatingSources } from './types/ratings/rating-sources';
-export type { statusVocabulary } from './types/status/status-vocabulary';
+export type { RatingSources } from './types/ratings/rating-sources';
 export type { TagLayout } from './layout/tag-layout';
 export type { TagLook } from './layout/tag-look';
-export type { PipelineApi, RendererApi } from './pipeline/contract';
-export type { JsonRecord } from './pipeline/dto';
-export type { TagScopes, TagSettingsMatrix } from './pipeline/scopes';
-export type { TagCacheStore } from './pipeline/tag-cache-store';
-export type { DirectPlay } from './types/direct-play/tag-direct-play';
-export type { ItemEditor } from './editor/tag-item-editor';

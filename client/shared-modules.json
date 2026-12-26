@@ -14,8 +14,6 @@
     "another group inlines its own copy (scripts/client-build.mjs groupLoads)."
   ],
   "modules": {
-    "client/src/contracts/schema.ts": "js/enhanced/config.js",
-    "client/src/contracts/validate.ts": "js/enhanced/config.js",
     "client/src/features/spoiler-guard/host.ts": "js/enhanced/spoilerguard/ids.js",
     "client/src/features/seerr/core/status.ts": "js/jellyseerr/seerr-status.js",
     "client/src/features/seerr/core/decode.ts": "js/jellyseerr/seerr-status.js",
@@ -28,7 +26,8 @@
     "client/src/features/player/wire.ts": "js/enhanced/player/playback.js",
     "client/src/features/spoiler-guard/ownership.ts": "js/enhanced/spoilerguard/state.js",
     "client/src/features/details-providers/page.ts": "js/enhanced/features-random-button.js",
-    "client/src/features/hidden-content/model.ts": "js/enhanced/homeremoval/features-remove-home.js",
+    "client/src/features/shared/details-drawn.ts": "js/enhanced/itemdetails/features-details-page.js",
+    "client/src/features/hidden-content/model.ts": "js/enhanced/hiddencontent/hidden-content-data.js",
     "client/src/features/player/lifetime.ts": "js/enhanced/player/playback.js",
     "client/src/features/details-providers/host.ts": "js/enhanced/features-random-button.js",
     "client/src/features/seerr/core/display.ts": "js/jellyseerr/ui/ui-popover.js",

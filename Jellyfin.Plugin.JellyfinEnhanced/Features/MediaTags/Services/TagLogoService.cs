@@ -528,7 +528,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             try
             {
                 using var cts = new CancellationTokenSource(ImageTimeout);
-                var client = _httpClientFactory.CreateClient();
+                // The client that follows no redirect: a logo comes from TMDB's own host or not at all.
+                var client = _httpClientFactory.CreateClient(Shared.Arr.ConfiguredAddressHttp.ClientName);
                 using var response = await client.GetAsync($"https://image.tmdb.org/t/p/{size}/{file}", HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
                 var type = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
                 if (!response.IsSuccessStatusCode || !type.StartsWith("image/", StringComparison.OrdinalIgnoreCase)

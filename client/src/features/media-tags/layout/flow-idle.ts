@@ -24,6 +24,13 @@ const IDLE_SLICE_MAX_CARDS = 48;
 const IDLE_LIGHT_CARD = 0.25;
 /** A slice that is not the first runs at the latest this long after the one before it (ms). */
 const IDLE_NEXT_TIMEOUT_MS = 500;
+/**
+ * While something scrolls, the pass is put off for this long at a time (ms), and for SCROLL_WAIT_MAX_MS in all (a row
+ * that moves by itself never stops): the cards stand as they were drawn, and laying them out anew under a moving finger
+ * takes frames of the scroll for a hundredth of a pixel nobody can see then.
+ */
+const SCROLL_WAIT_MS = 300;
+const SCROLL_WAIT_MAX_MS = 6000;
 
 interface Probe { host: HTMLElement; slots: Array<[HTMLElement, string]>; ctrl: CardController | null; conf: LayoutSettings }
 
@@ -36,11 +43,12 @@ interface Probe { host: HTMLElement; slots: Array<[HTMLElement, string]>; ctrl: 
  * @param deps - The other layout modules' functions, filled in by createTagLayout.
  */
 export function createFlowIdle(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
-    void JE;
     let alikeScheduled = false;
     /** How many cards were ever queued for the idle pass, and how many had been when it was last scheduled. */
     let flowQueued = 0;
     let flowSeen = 0;
+    /** When the pass was first put off for a scroll (performance.now), until it is done or the scroll over; 0 when it was not. */
+    let putOffAt = 0;
     /** What a card costs a slice on this device (ms), learnt from the slices that ran; the first assumes this. */
     let idleMsPerCard = 1.5;
 
@@ -72,6 +80,19 @@ export function createFlowIdle(s: LayoutState, JE: LayoutHost, deps: LayoutFns) 
         else setTimeout(() => flushIdle(), next ? 16 : 200);
     }
 
+    /** Put the pass off while something scrolls, within its bound: past that it runs to its end all the same. */
+    function waitsForScroll(): boolean {
+        const now = performance.now();
+        if (!JE.core.ui?.isScrolling()) putOffAt = 0;
+        else if (!putOffAt || now - putOffAt < SCROLL_WAIT_MAX_MS) {
+            putOffAt ||= now;
+            alikeScheduled = true;
+            setTimeout(() => { alikeScheduled = false; scheduleAlike(); }, SCROLL_WAIT_MS);
+            return true;
+        }
+        return false;
+    }
+
     /** How long the next slice of the idle pass may take (ms): a slice's time, and no more than the idle period has left. */
     function idleSliceRoom(deadline?: IdleDeadline): number {
         let room = IDLE_SLICE_MS;
@@ -96,6 +117,7 @@ export function createFlowIdle(s: LayoutState, JE: LayoutHost, deps: LayoutFns) 
      */
     function flushIdle(deadline?: IdleDeadline): void {
         alikeScheduled = false;
+        if (waitsForScroll()) return;
         if (flowQueued !== flowSeen) { scheduleAlike(); return; }
         const began = performance.now();
         const room = idleSliceRoom(deadline);
@@ -109,7 +131,7 @@ export function createFlowIdle(s: LayoutState, JE: LayoutHost, deps: LayoutFns) 
             // and the slice after a run of them took every card it was allowed.
             if (worked > 0) idleMsPerCard = idleMsPerCard * 0.5 + ((performance.now() - started) / worked) * 0.5;
             const more = s.pendingAlike.size > 0 || s.pendingFreed.size > 0 || (s.pendingSnap.size > 0 && deps.snapReady());
-            if (!more) return;
+            if (!more) { putOffAt = 0; return; }
             if (worked > 0 || performance.now() - began >= room) break;
         }
         scheduleAlike(true);

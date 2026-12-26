@@ -28,12 +28,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         // more of the same from the client join it with a comma, Seerr's "all of".
         private static readonly HashSet<string> JoinedWithRoute = new(StringComparer.Ordinal) { "genre", "keywords" };
 
-        private static readonly Regex Date = new(@"^\d{4}-\d{2}-\d{2}$", RegexOptions.Compiled);
-        private static readonly Regex Number = new(@"^\d{1,7}(\.\d{1,2})?$", RegexOptions.Compiled);
-        private static readonly Regex IdList = new(@"^\d{1,9}([,|]\d{1,9}){0,49}$", RegexOptions.Compiled);
-        private static readonly Regex LanguageList = new(@"^[a-z]{2}([,|][a-z]{2}){0,49}$", RegexOptions.Compiled);
-        private static readonly Regex Region = new(@"^[A-Z]{2}$", RegexOptions.Compiled);
-        private static readonly Regex Certifications = new(@"^[A-Za-z0-9+\- ]{1,12}(\|[A-Za-z0-9+\- ]{1,12}){0,19}$", RegexOptions.Compiled);
+        private static readonly Regex Date = new(@"^\d{4}-\d{2}-\d{2}\z", RegexOptions.Compiled);
+        private static readonly Regex Number = new(@"^\d{1,7}(\.\d{1,2})?\z", RegexOptions.Compiled);
+        private static readonly Regex IdList = new(@"^\d{1,9}([,|]\d{1,9}){0,49}\z", RegexOptions.Compiled);
+        private static readonly Regex LanguageList = new(@"^[a-z]{2}([,|][a-z]{2}){0,49}\z", RegexOptions.Compiled);
+        private static readonly Regex Region = new(@"^[A-Z]{2}\z", RegexOptions.Compiled);
+        // As each country writes them ("M/12", "U/A 13+", "Från 7 år"), less what separates them here and in the page's address
+        // (discovery/address.ts), and markup.
+        private static readonly Regex Certifications = new(@"^[^|:,<>\p{C}]{1,40}(\|[^|:,<>\p{C}]{1,40}){0,19}\z", RegexOptions.Compiled);
 
         // Seerr's name, TMDB discover/tv's name, and what a value must look like.
         private static readonly (string Seerr, string Tmdb, Regex Shape)[] TmdbTvParams =

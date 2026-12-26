@@ -1,26 +1,39 @@
 // The loader's component-group globals and types (client/src/bootstrap/loader/, built into js/plugin.js). Kept out of
-// bootstrap-pages-host.ts, which the standalone pages also bundle: their inline source maps carry every line of it.
+// bootstrap-pages-host.ts, which the standalone pages also bundle: what only the loader needs stays out of them.
+import type { AnswerFirst } from '../core/answer-first';
+import type { OpeningPage } from '../core/api/give-way';
 
 /** The pace of a group load: see client/src/bootstrap/loader/group-loader.ts `ensure`. */
 export type GroupPace = 'boot' | 'background' | 'now';
+/** How a group load is asked for: see client/src/bootstrap/loader/group-loader.ts `ensure`. */
+export interface GroupLoadOptions { pace?: GroupPace; prefetch?: boolean }
 /** `JE.loader`: the component-group loader, for features and automation. */
 export interface ComponentGroupLoader {
-    ensure(ids: string | readonly string[], options?: { pace?: GroupPace }): Promise<void>;
+    ensure(ids: string | readonly string[], options?: GroupLoadOptions): Promise<void>;
     state(): Record<string, 'loading' | 'ready'>;
-    needed(): string[];
+    needed(address?: string): string[];
     settled(): Promise<void>;
+    /** Opens a page that loads on demand; resolves whether the page was asked to show. */
+    openPage(id: string, resolveShow: () => (() => unknown) | null | undefined): Promise<boolean | null>;
+    /** Starts loading a page the user is about to open, in idle time. */
+    prefetch(id: string): void;
+    /** Resolves when Jellyfin's first posters of this page load are on the screen; null when they are, or none are waited for. */
+    firstView(): Promise<void> | null;
+    /** Resolves when every feature the boot starts has started; null when they have. */
+    starting(): Promise<void> | null;
     catalog(): {
-        groups: Array<{ id: string; exports: string[] }>;
-        initializers: Array<{ group: string; path: string }>;
-        pages: Array<{ group: string; flag: string; delivery: string; tab: Array<string | null | undefined>; marker: string }>;
+        readonly groups: Readonly<Record<string, { readonly exports?: readonly string[]; readonly exportGroups?: Readonly<Record<string, readonly string[]>> }>>;
+        readonly initializers: readonly (readonly [group: string, path: string, ...rest: unknown[]])[];
+        readonly pages: readonly { readonly group: string; readonly flag: string; readonly delivery: string; readonly tab: readonly (string | null | undefined)[]; readonly marker: string }[];
     };
 }
 /** What the loader's group rules use of enhanced/helpers.js and core/navigation.js once "core" has run. */
 export interface LoaderHelpers {
     isActiveTabContainer?(element: Element): boolean;
-    observeTabContainers?(id: string, selector: string, callback: () => void): { teardown(): void } | undefined;
+    observeTabContainers?(id: string, selector: string, callback: (matches?: NodeListOf<Element>) => void,
+        options?: { passMatches?: boolean }): { teardown(): void } | undefined;
 }
-export interface LoaderCore { navigation?: { onNavigate?(callback: () => void): unknown } }
+export interface LoaderCore { navigation?: { onNavigate?(callback: () => void): unknown; replayViewShow?(view: Element): void }; api?: { manager: { clearCache(): void }; pageOpens?(state: OpeningPage): void; pageAwaits?(): () => void }; answerFirst?: Pick<AnswerFirst, 'busy'>; ui?: { skeletonGrid?(count: number, options?: { label?: string }): HTMLElement } }
 
 /** Bundle globals are written by Features/Platform/Services/ClientScriptBundle.cs. */
 interface BundleWindow extends Window {
@@ -29,8 +42,16 @@ interface BundleWindow extends Window {
     __JE_BUNDLE_PROGRESS?: number;
     __JE_BUNDLES?: Record<string, unknown>;
     JE?: unknown;
+    __JE_OTHER_BUILD?: string;
 }
 const bundleWindow = (): BundleWindow => window;
+
+/** The build the server runs, when this file was brought into a page of another one (Features/Platform/Services/OtherBuildScript.cs); '' otherwise. */
+export const broughtIntoOldPage = (): string => bundleWindow().__JE_OTHER_BUILD ?? '';
+/** A cache key as the server sends it (`/JellyfinEnhanced/cache-key`): a proxy or a sign-in page can answer with success and HTML. */
+export const isCacheKey = (text: string): boolean => /^[\w.-]{1,64}$/.test(text);
+/** Whether that is what the server sent, with success, in place of a script of this page's build. */
+export const standsInForOldScript = (text: string): boolean => text.includes('__JE_OTHER_BUILD');
 
 /** What one bundle script defined for a group: its module functions and how many it announced. */
 export interface DefinedBundle { modules: unknown; total: unknown }

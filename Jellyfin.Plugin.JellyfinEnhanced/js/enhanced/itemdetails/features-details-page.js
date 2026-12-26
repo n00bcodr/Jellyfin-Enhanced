@@ -1,7 +1,24 @@
 (() => {
 "use strict";
 (() => {
+  var __defProp = Object.defineProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+
   // client/src/host/context.ts
+  function publishSharedModules(modules) {
+    const JE2 = window.JellyfinEnhanced;
+    if (!JE2) return;
+    const core = JE2.core ?? (JE2.core = {});
+    let registry = core.sharedModules;
+    if (!registry) {
+      registry = /* @__PURE__ */ Object.create(null);
+      Object.defineProperty(core, "sharedModules", { value: registry, configurable: true, writable: true, enumerable: false });
+    }
+    for (const [id, namespace] of Object.entries(modules)) registry[id] ?? (registry[id] = namespace);
+  }
   function sharedModule(id) {
     const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
     if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
@@ -10,6 +27,113 @@
   function sharedExport(namespace, name) {
     return namespace[name];
   }
+
+  // client/src/features/shared/details-drawn.ts
+  var details_drawn_exports = {};
+  __export(details_drawn_exports, {
+    holdPlace: () => holdPlace,
+    isDrawn: () => isDrawn,
+    onDetailsDrawn: () => onDetailsDrawn,
+    onDetailsRedrawn: () => onDetailsRedrawn,
+    visibleDetailPage: () => visibleDetailPage,
+    whenDrawn: () => whenDrawn
+  });
+
+  // client/src/features/shared/host.ts
+  function bridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must initialize first");
+    return host.JellyfinEnhanced;
+  }
+
+  // client/src/features/shared/details-drawn.ts
+  function visibleDetailPage() {
+    return document.querySelector("#itemDetailPage:not(.hide)");
+  }
+  function isDrawn(page) {
+    const title = page.querySelector(".nameContainer");
+    return !title || title.childElementCount > 0;
+  }
+  function whenDrawn(page) {
+    const title = page.querySelector(".nameContainer");
+    if (!title || isDrawn(page)) return Promise.resolve();
+    return new Promise((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (!isDrawn(page)) return;
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(title, { childList: true });
+    });
+  }
+  function onDetailsDrawn(helpers, place, enabled = () => true, ended = () => {
+  }) {
+    let unregister;
+    const stop = () => unregister?.();
+    const shown = async (opening = true) => {
+      if (!enabled()) {
+        stop();
+        ended();
+        return;
+      }
+      const page = visibleDetailPage();
+      if (!page) return;
+      await whenDrawn(page);
+      if (visibleDetailPage() === page) place(page, opening);
+    };
+    let late = bridge().initialized === true;
+    unregister = helpers.onViewPage(() => {
+      void shown(!late);
+    }, { pages: null, fetchItem: false, immediate: true });
+    late = false;
+    return stop;
+  }
+  function onDetailsRedrawn(helpers, name, redrawn) {
+    let listening = null;
+    const follow = () => {
+      if (/^#!?\/?details(?:[/?]|$)/i.test(window.location.hash) === !!listening) return;
+      if (listening) {
+        listening();
+        listening = null;
+        return;
+      }
+      const subscription = helpers.onBodyMutation?.(name, redrawn, { outsideCards: true });
+      listening = () => {
+        subscription?.unsubscribe();
+      };
+    };
+    const unfollow = helpers.onNavigate?.(follow);
+    follow();
+    return () => {
+      unfollow?.();
+      listening?.();
+      listening = null;
+    };
+  }
+  function holdPlace(page, selector, build, insert, opening = true) {
+    const nothing = (part) => {
+      if (part.style.visibility !== "hidden" || part.dataset.unpainted) part.remove();
+    };
+    const shown = page.querySelector(selector);
+    if (shown) return () => {
+      nothing(shown);
+    };
+    if (!opening) return () => {
+    };
+    const place = build();
+    place.style.visibility = "hidden";
+    place.dataset.unpainted = "true";
+    insert(place);
+    requestAnimationFrame(() => {
+      delete place.dataset.unpainted;
+    });
+    return () => {
+      nothing(place);
+    };
+  }
+
+  // client/generated-shared/publish/js/enhanced/itemdetails/features-details-page.js.ts
+  publishSharedModules({ "features/shared/details-drawn": details_drawn_exports });
 
   // client/generated-shared/stub/client/src/features/details-providers/host.ts
   var shared = /* @__PURE__ */ sharedModule("features/details-providers/host");
@@ -20,16 +144,15 @@
 
   // client/generated-shared/stub/client/src/features/details-providers/page.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/details-providers/page");
-  var export12 = /* @__PURE__ */ sharedExport(shared2, "detailsLease");
-  var export32 = /* @__PURE__ */ sharedExport(shared2, "hashItemId");
-  var export7 = /* @__PURE__ */ sharedExport(shared2, "lookupDetailsItem");
-  var export8 = /* @__PURE__ */ sharedExport(shared2, "lookupItem");
-  var export11 = /* @__PURE__ */ sharedExport(shared2, "visibleDetailPage");
+  var export02 = /* @__PURE__ */ sharedExport(shared2, "detailsLease");
+  var export12 = /* @__PURE__ */ sharedExport(shared2, "hashItemId");
+  var export2 = /* @__PURE__ */ sharedExport(shared2, "lookupDetailsItem");
+  var export32 = /* @__PURE__ */ sharedExport(shared2, "lookupItem");
+  var export6 = /* @__PURE__ */ sharedExport(shared2, "visibleDetailPage");
 
   // client/generated-shared/stub/client/src/features/details-providers/wire.ts
   var shared3 = /* @__PURE__ */ sharedModule("features/details-providers/wire");
   var export13 = /* @__PURE__ */ sharedExport(shared3, "decodeDetailsItem");
-  var export52 = /* @__PURE__ */ sharedExport(shared3, "field");
 
   // client/src/features/shared/dom.ts
   function createCustomElement(tag, is) {
@@ -50,12 +173,16 @@
   var lastDetailsItemId = null;
   var lastDetailsLease = null;
   var lastDetailsItemType = null;
+  var lastDetailsSeriesId = null;
   var lastDetailsDefaultSourceId = null;
+  var lastDetailsVersionIds = [];
   var itemTypeFetch = null;
   var FEATURES_SUPPORTED_TYPES = ["Episode", "Season", "Series", "Movie", "BoxSet", "Playlist"];
   var AUDIO_LANGUAGES_SUPPORTED_TYPES = ["Episode", "Season", "Series", "Movie"];
   var BITRATE_SUPPORTED_TYPES = ["Episode", "Movie"];
   var HIDE_SUPPORTED_TYPES = ["Movie", "Series", "Episode", "Season"];
+  var CHIPS = ["watchProgress", "fileSize", "bitrate", "audioLanguage", "releaseDate"];
+  var ANY_CHIP = CHIPS.map((name) => `.mediaInfoItem-${name}`).join();
   function label(key, fallback) {
     const value = JE.t(key);
     return value !== key ? value : fallback;
@@ -64,23 +191,35 @@
     const sources = item?.MediaSources;
     return sources?.length === 1 ? sources[0]?.Id || null : null;
   }
-  function addHideContentButton(hidden, itemId, visiblePage, itemType) {
-    const settings = hidden.getSettings();
-    if (!settings.enabled || !settings.showHideButtons) return;
-    if (itemType === "Person") {
-      if (!settings.showButtonCast) return;
-    } else {
-      if (settings.showButtonDetails === false) return;
-      if (!itemType || !HIDE_SUPPORTED_TYPES.includes(itemType)) return;
+  var syncHideButton = null;
+  var hiddenContentChanges = null;
+  function followHiddenContent() {
+    hiddenContentChanges?.abort();
+    hiddenContentChanges = new AbortController();
+    syncHideButton = null;
+    window.addEventListener("je-hidden-content-changed", () => {
+      syncHideButton?.();
+      runItemDetails();
+    }, { signal: hiddenContentChanges.signal });
+  }
+  function offersHide(hidden, itemType) {
+    const settings = hidden?.getSettings();
+    if (!settings?.enabled || !settings.showHideButtons) return false;
+    if (itemType === "Person") return !!settings.showButtonCast;
+    return settings.showButtonDetails !== false && !!itemType && HIDE_SUPPORTED_TYPES.includes(itemType);
+  }
+  function addHideContentButton(hidden, itemId, showId, visiblePage, itemType) {
+    if (visiblePage.querySelector(".je-detail-hide-btn")) {
+      syncHideButton?.();
+      return;
     }
-    if (visiblePage.querySelector(".je-detail-hide-btn")) return;
     let buttonContainer = null;
     for (const selector of [".detailButtons", ".itemActionsBottom", ".mainDetailButtons", ".detailButtonsContainer"]) {
       buttonContainer = visiblePage.querySelector(selector);
       if (buttonContainer) break;
     }
     if (!buttonContainer) return;
-    const buttonLease = export12(JE.session, itemId, visiblePage);
+    const buttonLease = export02(JE.session, itemId, visiblePage);
     const button = createCustomElement("button", "emby-button");
     button.className = "button-flat detailButton emby-button je-detail-hide-btn";
     button.type = "button";
@@ -104,7 +243,9 @@
         content.appendChild(textSpan);
       }
     };
-    const setHiddenState = () => {
+    let hiddenAs = null;
+    const setHiddenState = (hiddenId) => {
+      hiddenAs = hiddenId;
       button.classList.add("je-already-hidden");
       button.setAttribute("aria-label", hiddenLabel);
       button.title = hiddenLabel;
@@ -119,11 +260,12 @@
         event.preventDefault();
         event.stopPropagation();
         if (!buttonLease.current()) return;
-        hidden.unhideItem(itemId);
-        setHideState();
+        hidden.unhideTitle({ itemId: hiddenId });
+        showState();
       };
     };
     const setHideState = () => {
+      hiddenAs = null;
       button.classList.remove("je-already-hidden");
       button.setAttribute("aria-label", hideLabel);
       button.title = hideLabel;
@@ -134,13 +276,13 @@
         event.preventDefault();
         event.stopPropagation();
         if (!buttonLease.current()) return;
-        const clickLease = export12(JE.session, itemId, visiblePage);
+        const clickLease = export02(JE.session, itemId, visiblePage);
         const nameEl = visiblePage.querySelector('.itemName, h1, h2, [class*="itemName"]');
-        const itemName = nameEl?.textContent?.trim() || "Unknown";
+        const itemName = nameEl?.textContent?.trim() ?? "";
         let tmdbId = "", seriesId = "", seriesName = "";
         let seasonNumber = null, episodeNumber = null;
         try {
-          const item = await export7(JE.helpers, itemId, true);
+          const item = await export2(JE.helpers, itemId, true);
           tmdbId = item?.ProviderIds.Tmdb || "";
           seriesId = item?.SeriesId || "";
           seriesName = item?.SeriesName || "";
@@ -162,7 +304,7 @@
         };
         if (itemType === "Episode" && seriesId) {
           hidden.confirmAndHide(baseItemData, () => {
-            if (clickLease.current()) setHiddenState();
+            if (clickLease.current()) setHiddenState(itemId);
           }, {
             showEpisodeChoice: true,
             onChooseShow: async () => {
@@ -176,57 +318,73 @@
               }
               if (!clickLease.current()) return;
               hidden.hideItem({ itemId: seriesId, name: seriesName || itemName, type: "Series", tmdbId: seriesTmdbId, posterPath: "" });
-              setHiddenState();
+              setHiddenState(seriesId);
             }
           });
         } else {
           hidden.confirmAndHide(baseItemData, () => {
-            if (clickLease.current()) setHiddenState();
+            if (clickLease.current()) setHiddenState(itemId);
           });
         }
       };
     };
-    if (hidden.isHidden(itemId)) setHiddenState();
-    else setHideState();
+    const nowHiddenAs = () => [itemId, showId].find((id) => id && hidden.isHidden(id)) ?? null;
+    const showState = () => {
+      const now = nowHiddenAs();
+      if (now) setHiddenState(now);
+      else setHideState();
+    };
+    showState();
+    syncHideButton = () => {
+      if (button.isConnected && buttonLease.current() && nowHiddenAs() !== hiddenAs) showState();
+    };
     const moreButton = buttonContainer.querySelector(".btnMoreCommands");
     if (moreButton) buttonContainer.insertBefore(button, moreButton);
     else buttonContainer.appendChild(button);
   }
-  var JE_INFO_CHIP = /\bmediaInfoItem-(watchProgress|fileSize|audioLanguage|releaseDate)\b/;
-  function hasJellyfinInfo(container) {
-    for (const child of container.children) {
-      if (!JE_INFO_CHIP.test(child.className)) return true;
-    }
-    return false;
+  function putChipsInOrder(row) {
+    const chips = [...row.querySelectorAll(ANY_CHIP)];
+    const place = (chip) => CHIPS.findIndex((name) => chip.classList.contains(`mediaInfoItem-${name}`));
+    const ordered = [...chips].sort((a, b) => place(a) - place(b));
+    if (ordered.every((chip, index) => chip === chips[index])) return;
+    const behind = chips[chips.length - 1]?.nextSibling ?? null;
+    ordered.forEach((chip) => {
+      row.insertBefore(chip, behind);
+    });
   }
-  function runItemDetails(settled) {
-    const visiblePage = export11();
-    if (!visiblePage) return;
+  function runItemDetails() {
+    const visiblePage = export6();
+    if (!visiblePage || !isDrawn(visiblePage)) return;
     const container = visiblePage.querySelector(".itemMiscInfo.itemMiscInfo-primary");
     if (!container) return;
     try {
-      const itemId = export32();
+      const itemId = export12();
       if (!itemId) return;
       if (lastDetailsItemId !== itemId || !lastDetailsLease?.current()) {
         visiblePage.querySelectorAll(".je-detail-hide-btn").forEach((button) => button.remove());
-        lastDetailsLease = export12(JE.session, itemId, visiblePage);
+        lastDetailsLease = export02(JE.session, itemId, visiblePage);
         lastDetailsItemId = itemId;
         lastDetailsItemType = null;
+        lastDetailsSeriesId = null;
         lastDetailsDefaultSourceId = null;
+        followHiddenContent();
       }
       if (!lastDetailsItemType) {
         if (itemTypeFetch?.itemId !== itemId || !itemTypeFetch.current()) {
-          const lease = export12(JE.session, itemId, visiblePage);
+          const lease = export02(JE.session, itemId, visiblePage);
           const lookup = { itemId, current: lease.current };
           itemTypeFetch = lookup;
-          export8(JE.helpers, itemId, true).then((raw) => {
+          export32(JE.helpers, itemId, true).then((raw) => {
             if (itemTypeFetch === lookup) itemTypeFetch = null;
             if (lastDetailsItemId !== itemId || !lease.current()) return;
             const item = export13(raw);
             if (!item?.Type) return;
             lastDetailsItemType = item?.Type || null;
+            lastDetailsSeriesId = item.SeriesId || null;
             lastDetailsDefaultSourceId = singleSourceId(item);
-            runItemDetails(false);
+            lastDetailsVersionIds = (item.MediaSources ?? []).flatMap((source) => source.Id ?? []);
+            askForPeople(itemId, raw, visiblePage);
+            runItemDetails();
           }).catch(() => {
             if (itemTypeFetch === lookup) itemTypeFetch = null;
           });
@@ -235,119 +393,87 @@
       }
       const itemType = lastDetailsItemType;
       const hiddenContent = ctx.peer("hiddenContent");
-      if (hiddenContent) addHideContentButton(hiddenContent, itemId, visiblePage, itemType);
+      if (offersHide(hiddenContent, itemType)) addHideContentButton(hiddenContent, itemId, lastDetailsSeriesId, visiblePage, itemType);
+      else visiblePage.querySelectorAll(".je-detail-hide-btn").forEach((button) => {
+        button.remove();
+      });
       const spoilerBlur = ctx.peer("spoilerBlur");
       const addSpoilerButton = spoilerBlur?.addSpoilerBlurButton;
       if ((itemType === "Series" || itemType === "Movie" || itemType === "BoxSet") && typeof addSpoilerButton === "function") {
-        addSpoilerButton.call(spoilerBlur, itemId, visiblePage, itemType);
+        addSpoilerButton.call(spoilerBlur, itemId, visiblePage, itemType, lastDetailsVersionIds);
       }
       if (!FEATURES_SUPPORTED_TYPES.includes(itemType)) return;
-      if (!settled && !hasJellyfinInfo(container)) return;
-      if (visit && visit.itemId === itemId && visit.view === visiblePage) startPeoplePrefetch(visit);
       const sourceSelect = visiblePage.querySelector(".selectSource");
       const selectedSourceId = sourceSelect?.value || (sourceSelect && sourceSelect.options.length === 0 ? lastDetailsDefaultSourceId : null);
-      const settings = JE.currentSettings;
+      const settings = JE.currentSettings ?? {}, config = JE.pluginConfig ?? {};
       const chips = features();
-      if (settings?.showWatchProgress) chips.displayWatchProgress?.(itemId, container, selectedSourceId);
-      if (settings?.showFileSizes) chips.displayItemSize?.(itemId, container, selectedSourceId);
-      if (settings?.showItemBitrate && BITRATE_SUPPORTED_TYPES.includes(itemType)) chips.displayItemBitrate?.(itemId, container, selectedSourceId);
-      if (settings?.showAudioLanguages && AUDIO_LANGUAGES_SUPPORTED_TYPES.includes(itemType)) {
-        chips.displayAudioLanguages?.(itemId, container, selectedSourceId);
+      const has = (types) => types.includes(itemType);
+      const wanted = {
+        watchProgress: settings.showWatchProgress && (() => chips.displayWatchProgress?.(itemId, container, selectedSourceId)),
+        fileSize: settings.showFileSizes && (() => chips.displayItemSize?.(itemId, container, selectedSourceId)),
+        bitrate: settings.showItemBitrate && has(BITRATE_SUPPORTED_TYPES) && (() => chips.displayItemBitrate?.(itemId, container, selectedSourceId)),
+        audioLanguage: settings.showAudioLanguages && has(AUDIO_LANGUAGES_SUPPORTED_TYPES) && (() => chips.displayAudioLanguages?.(itemId, container, selectedSourceId)),
+        releaseDate: config.ShowReleaseDates && config.TmdbEnabled && has(AUDIO_LANGUAGES_SUPPORTED_TYPES) && (() => chips.displayReleaseDate?.(itemId, container))
+      };
+      for (const name of CHIPS) {
+        const show = wanted[name];
+        if (show) show();
+        else container.querySelectorAll(`.mediaInfoItem-${name}`).forEach((chip) => {
+          chip.remove();
+        });
       }
-      if (JE.pluginConfig?.ShowReleaseDates && JE.pluginConfig.TmdbEnabled && AUDIO_LANGUAGES_SUPPORTED_TYPES.includes(itemType)) {
-        chips.displayReleaseDate?.(itemId, container);
-      }
+      putChipsInOrder(container);
     } catch (e) {
       console.warn("🪼 Jellyfin Enhanced: Error in item details handler", e);
     }
   }
-  var settledItemDetails = JE.helpers.debounce(() => runItemDetails(true), 100);
-  var earlyItemDetails = JE.helpers.debounce(() => runItemDetails(false), 16, { maxWait: 100 });
-  var handleItemDetails = () => {
-    earlyItemDetails();
-    settledItemDetails();
-  };
-  var visit = null;
-  function endDetailsVisit() {
-    const ended = visit;
-    if (!ended) return;
-    visit = null;
-    features().discardItemStatsPrefetch?.(ended);
-    features().discardReleasePrefetch?.(ended);
-    ctx.peer("peopleTags")?.leave?.(ended.itemId);
+  var peopleOf = null;
+  function leavePeople() {
+    if (peopleOf) ctx.peer("peopleTags")?.leave?.(peopleOf);
+    peopleOf = null;
   }
-  function beginDetailsVisit(view, detail) {
-    endDetailsVisit();
-    const itemId = export32();
-    const paramsId = export52(export52(detail, "params"), "id");
-    if (!itemId || paramsId && paramsId !== itemId) return;
-    const settings = JE.currentSettings || {};
-    const config = JE.pluginConfig || {};
-    if (!(settings.showWatchProgress || settings.showFileSizes || config.ShowReleaseDates && config.TmdbEnabled || settings.peopleTagsEnabled && ctx.peer("peopleTags"))) return;
-    if (lastDetailsItemId === itemId && lastDetailsItemType) return;
-    const userId = export3();
-    const getItemCached = JE.helpers.getItemCached;
-    if (!userId || !getItemCached) return;
-    const current = visit = { itemId, view, epoch: JE.session ? JE.session.getEpoch() : 0, item: null, peopleStarted: false };
-    getItemCached.call(JE.helpers, itemId, { userId }).then((item) => {
-      if (visit !== current || !item) return;
-      current.item = item;
-      setTimeout(() => prefetchChipData(current), 0);
-    }).catch(() => {
-    });
+  function askForPeople(itemId, item, page) {
+    if (peopleOf === itemId || !JE.currentSettings?.peopleTagsEnabled) return;
+    leavePeople();
+    peopleOf = itemId;
+    ctx.peer("peopleTags")?.prefetch?.(itemId, item, page, JE.session ? JE.session.getEpoch() : 0);
   }
-  function visitLive(current) {
-    return visit === current && (!JE.session || JE.session.isCurrent(current.epoch)) && export32() === current.itemId && current.view.isConnected && !current.view.classList.contains("hide");
-  }
-  function prefetchChipData(current) {
-    if (!visitLive(current)) return;
-    const item = export13(current.item);
-    const settings = JE.currentSettings || {};
-    const config = JE.pluginConfig || {};
-    const sources = item?.MediaSources;
-    const type = item?.Type ?? "";
-    if (FEATURES_SUPPORTED_TYPES.includes(type) && (settings.showWatchProgress || settings.showFileSizes) && (!sources || sources.length <= 1)) {
-      features().prefetchItemStats?.(
-        current.itemId,
-        sources?.length === 1 ? sources[0]?.Id || null : null,
-        { watchProgress: !!settings.showWatchProgress, fileSize: !!settings.showFileSizes },
-        current
-      );
-    }
-    if (config.ShowReleaseDates && config.TmdbEnabled && AUDIO_LANGUAGES_SUPPORTED_TYPES.includes(type)) {
-      features().prefetchReleaseDate?.(current.itemId, current.item, current);
-    }
-    const row = current.view.querySelector(".itemMiscInfo.itemMiscInfo-primary");
-    if (row && hasJellyfinInfo(row)) startPeoplePrefetch(current);
-  }
-  function startPeoplePrefetch(current) {
-    if (current.peopleStarted || !current.item || !visitLive(current)) return;
-    current.peopleStarted = true;
-    ctx.peer("peopleTags")?.prefetch?.(current.itemId, current.item, current.view, current.epoch);
-  }
-  JE.core.navigation.onViewPage((_view, _element, _hash, _itemPromise, rawEvent) => {
-    const target = rawEvent?.target;
-    if (target instanceof Element && target.id === "itemDetailPage" && export52(eventDetail(rawEvent), "isRestored") !== true) {
-      beginDetailsVisit(target, eventDetail(rawEvent));
-    }
-  });
   JE.core.navigation.onNavigate(() => {
-    if (visit && export32() !== visit.itemId) endDetailsVisit();
+    if (export12() !== peopleOf) leavePeople();
   });
-  JE.session?.onUserChange("details-prefetch", () => {
-    endDetailsVisit();
+  JE.session?.onUserChange("details-page", () => {
+    hiddenContentChanges?.abort();
+    leavePeople();
     lastDetailsItemId = null;
     lastDetailsLease = null;
     lastDetailsItemType = null;
+    lastDetailsSeriesId = null;
     lastDetailsDefaultSourceId = null;
     itemTypeFetch = null;
     document.querySelectorAll(".je-detail-hide-btn").forEach((button) => button.remove());
   });
-  function eventDetail(event) {
-    return event && "detail" in event ? event.detail : void 0;
-  }
-  JE.helpers.createObserver("item-details-info", () => handleItemDetails(), document.body, { childList: true, subtree: true });
-  JE.helpers.onViewPage(() => handleItemDetails());
+  onDetailsDrawn(JE.helpers, runItemDetails);
+  var placeAgain = JE.helpers.debounce(runItemDetails, 100);
+  onDetailsRedrawn(JE.helpers, "item-details-info", () => placeAgain());
+  JE.live?.feature({
+    name: "details-page",
+    config: ["ShowReleaseDates", "DEFAULT_REGION", "ElsewhereUseSeerrRegion", "JellyseerrEnabled", "HiddenContentEnabled", "AudioLanguageTagShowAsLinks", "AudioLanguageTagSyncEnabled"],
+    settings: ["showWatchProgress", "watchProgressMode", "watchProgressTimeFormat", "showFileSizes", "showItemBitrate", "itemBitrateMode", "showAudioLanguages"],
+    answers: true,
+    words: true,
+    apply(change) {
+      const chips = features(), { config, answers } = change;
+      if (change.words) {
+        chips.forgetLanguageNames?.();
+        document.querySelectorAll(`${ANY_CHIP}, .je-detail-hide-btn`).forEach((part) => {
+          part.remove();
+        });
+      }
+      if (answers || config.has("AudioLanguageTagShowAsLinks") || config.has("AudioLanguageTagSyncEnabled")) chips.refreshLanguageLinks?.();
+      if (answers || config.has("DEFAULT_REGION") || config.has("ElsewhereUseSeerrRegion") || config.has("JellyseerrEnabled")) chips.refreshReleaseDates?.();
+      runItemDetails();
+    }
+  });
 })();
 })();
 //# sourceMappingURL=features-details-page.js.map

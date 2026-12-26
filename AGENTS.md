@@ -2,90 +2,75 @@
 
 Guidance for AI coding agents working in this repository. Human contributors: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Where things live
+## How to hurt yourself and others here
 
-- **Feature map:** [`docs/feature-map.json`](docs/feature-map.json) is the canonical list of features. For each one it gives the client folder, the backend folder, the controller and the test folders. CONTRIBUTING's ["Where things live"](CONTRIBUTING.md#where-things-live) table is rendered from it. To add or rename a feature, change the map first.
-- **Client:** TypeScript in `client/src/`. Features are in `features/<feature>/`, the admin page in `admin/config/`, and the platform in `bootstrap/`, `core/`, `host/`, `pages/` and `contracts/`. Each feature's `README.md` lists its entry outputs, public API and tests. `client/entries/*.json` maps every shipped script under `Jellyfin.Plugin.JellyfinEnhanced/js/` to its source; [its README](client/entries/README.md) explains why manifest names don't always match folders.
-- **Backend:** `Jellyfin.Plugin.JellyfinEnhanced/`.
-  - `Features/<Feature>/` holds `Je<Feature>Controller.cs` (+ partials `Je<Feature>Controller.<Area>.cs`), `Services/`, `Models/`, `Events/`, `Tasks/` and `PublicApi/`.
-  - `Shared/<Area>/` holds code that several features use.
-  - `Infrastructure/`, `Transport/` and `Configuration/` are the other layers.
-  - The pre-restructure folders `Controllers/`, `Services/`, `Helpers/`, `Model/`, `ScheduledTasks/`, `EventHandlers/` and `Extensions/` are retired and must stay empty.
-- **Tests:** `tests/frontend/` (node), `tests/backend/` (xUnit, `JE.Tests.csproj`), `tests/browser/` (Playwright). Each runner's README describes its layout; [`docs/advanced/project-structure.md`](docs/advanced/project-structure.md) has the detailed file index.
+Many agents work at the same time, on machines people use.
 
-## Invariants
+- **Real servers.** `127.0.0.1:8096` on the maintainer's PC is a real Jellyfin with real users. Never call it, nor any address of the local network, nor a real Seerr, Sonarr or Radarr. A server to try things on comes only from `je12 up` (no way out to the network).
+- **Never stop programs by name:** no `pkill`, `killall`, `pgrep … | kill`. The same words are in the command lines of the other agents, of their tests and of the maintainer's servers. Stop only what you started, by its exact PID.
+- **`/tmp` is memory** on that PC. Your own scripts, pictures and results go into `_lab/` of your worktree (never committed).
+- **No whole suites, gates or labs on that PC.** They run on the machines your brief names. One gate at a time per machine, and no `dotnet` beside one: both would fail.
+- **No bare `git stash`:** all worktrees share one stash. Commit, or work in another worktree.
+- **Nothing leaves the machine unless you were asked:** no push, pull request or comment.
 
-- **Shipped outputs.** Never rename or remove a `client/entries` output key, and never edit `Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json` (it pins the bundle's load order) except to add an approved module. The gates compare both with `restructure-base` plus the additions listed in `scripts/component-outputs-approved.json`, and fail on any removal, rename or reordering of an existing entry and on any addition not on that list. An addition comes only from an upstream commit that adds a module, and only with the maintainer's approval: its entry names that commit, the entry it follows (upstream's place) and its manifest, and says why the module is not folded into an existing output. The list holds one so far, upstream `abcaa16d`'s `tags/status-tag-backdrop.js`; other modules upstream adds stay folded into existing outputs. Moving a source edits only the right-hand side of its manifest mapping.
-- **Generated files.** Never hand-edit `js/**` outputs and maps, `client/generated-manifest.json`, `docs/rewrite/migration-inventory.json`, `client/src/contracts/*.ts` or `tests/docs/production-inventory.json`. Regenerate them:
-  - `npm run client:build && npm run inventory:rewrite`;
-  - `npm run contracts:generate`;
-  - `python3 tests/inventory/generate.py` after moving or editing a controller file.
+## What always holds
 
-  The build's outputs are exactly the `outputs` keys of `client/generated-manifest.json` (the `.js`/`.js.map` files under `js/` and `min/js/`, and `Configuration/admin/*.js`). The rest of `js/` is hand-written: `locales/`, `fonts/`, `tags/*.json` and `component-scripts.json`. Commit regenerated outputs in the same commit as their source. A merge or rebase conflict in a generated file is never merged by hand: take either side, regenerate, then `git add` it.
-- **Snapshots and baselines.** Never update a snapshot or baseline to make a gate pass, and never set `JE_UPDATE_SNAPSHOTS`. This covers:
-  - the route/auth, auth-helper, registration and `*.base.json` snapshots in `tests/backend/Architecture/`;
-  - `artifacts/restructure-plan/baselines/*`;
-  - `shared-feature-references.baseline.json`, the `FileSizeTests` allow-list and `tests/frontend/architecture/size-baseline.json`;
-  - the guard baselines `tests/frontend/guards/*-baseline.json`.
+- **Generated files are never edited by hand:** `js/**` and `min/js/**` with their maps, `Configuration/admin/*.js` and the pages of `client/html-entries` (all in `client/generated-manifest.json`), that manifest, `client/html-maps/**`, `client/src/contracts/*.ts`, `docs/rewrite/migration-inventory.json`, `tests/docs/production-inventory.json`. `je12 regen` makes them all; commit them with their source. In a merge conflict take either side of a generated file and make it again. Written by hand in `js/` are only `locales/`, `fonts/`, `tags/*.json` and `component-scripts.json`.
+- **Shipped outputs stay.** Never rename or remove an output key of `client/entries/*.json`, and leave `js/component-scripts.json` (the load order) alone; new code goes into an existing output. A moved source changes only the right side of its mapping. The one exception needs the maintainer: [client/entries/README.md](client/entries/README.md).
+- **A check is never weakened to pass.** No snapshot, baseline, allow-list or failure list is raised or gets an entry (`tests/backend/Architecture/`, `artifacts/restructure-plan/baselines/`, `size-baseline.json`, `tests/frontend/guards/*-baseline.json`), and `JE_UPDATE_SNAPSHOTS` is never set. They only shrink: `node tests/frontend/guards/record.mjs` lowers the guards' after a repair, and a listed failure that passes now is deleted, both in the same commit. Fix the code, or stop and report.
+- **Routes and rights are a contract.** Routes stay under `[Route("JellyfinEnhanced")]`. A new or changed route, verb or authorization is for the maintainer to approve: leave the Architecture snapshot tests and the route list of `inv` failing, check that they name only your addition, and report it.
+- **Stored and cached results have versions.** When you change what is stored, or what comes out for the same input, bump the one whose comment covers it, in the same commit: `git grep -n -iE '(Schema|Resolver|Renderer|Composition)Version'`.
+- **Everything is live.** A new setting reaches open pages without a reload: [docs/rewrite/live.md](docs/rewrite/live.md).
+- **No AI attribution in commits:** no `Co-Authored-By` or `Generated with` line that names a tool. The `tool` gate fails on one; turn it off in your own settings, not here.
 
-  Failure lists and ratchets only shrink. When a change removes a recorded violation, lower its guard baseline with `node tests/frontend/guards/record.mjs` (it never raises one) in the same commit; when a gate notes that a listed failure now passes, delete that line. If a gate fails, fix the code or stop and report.
-- **Frontend feature boundaries** (`tests/frontend/architecture/feature-boundaries.test.mjs`, strict):
-  - A file in `features/<A>/` imports only `features/<A>/**`, `core/**`, `contracts/**`, `features/shared/**`, `host/context.ts`, and another feature's `public-api.ts` with `import type`.
-  - Runtime access to another feature goes through the `FeatureContext` (`ctx.own`/`ctx.peer`, `host/context.ts`).
-  - `host/**` never imports `features/**`.
-  - `JE.internals.<slot>` is read only by the slot's owner (`internals-owners.json`).
-  - Raw `window.JellyfinEnhanced` is allowed only in host files, `bootstrap/**` and `core/lifecycle-entry.ts`.
-- **Backend feature boundaries** (backend.md §7.7, `FeatureBoundaryTests`):
-  - A controller references only its own feature plus `Shared`, `Infrastructure`, `Configuration`, `Transport` and `Logger`.
-  - Another feature is reached only through its `Features.<B>.PublicApi` static forwarders or an entry in `tests/backend/Architecture/feature-dependencies.json` (`allow` per feature, `allowType` per type). Don't add entries. Types count by their source folder, so `Features/<F>/Tasks/` and `StartupService` are scanned as feature `F` whatever their namespace.
-  - A stateless helper or a cross-cutting policy or infrastructure service that several features need moves to `Shared/<Area>/` as a pure rename.
-  - References from `Shared/`/`Infrastructure/` into `Features/` must not grow (folder-keyed M2 ratchet, `shared-feature-references.baseline.json`). It sees IL references only: a `const` (inlined) or a generic argument such as `AddSingleton<T>` is invisible to it, so don't rely on the gate for those.
-- **Folder = namespace.** A file under `Features/<F>/` declares `…Features.<F>[.*]`; a file under `Shared/<Area>/` or `Infrastructure/<Area>/` declares `…Shared.<Area>[.*]` or `…Infrastructure.<Area>[.*]` (no exemptions there). A new `Shared/` file in a legacy namespace such as `…Helpers` fails `FolderNamespaceTests`. Scheduled-task types are the only exception: they keep `Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks`, and `StartupService` keeps `…Services`, wherever their files live. Jellyfin keys a task's saved triggers and history by the type's full name, so renaming one resets admins' schedules.
-- **Sizes.** Controller files (`Je*Controller*.cs`) have at most **1,200** lines; split a controller into partials. Other `Features/**` and `Shared/**` files have at most 1,500. The one exception is `Features/MediaTags/Services/TagCache/TagCacheService.cs`, allow-listed at its current size (4,084 lines) in `FileSizeTests`: it predates the cap, and splitting it is its own refactor. The entry only shrinks, so don't grow the file; lower the entry when it gets smaller. Each feature has one controller type, `Je<Feature>Controller`.
-- **Routes and auth.** Routes stay under `[Route("JellyfinEnhanced")]`. A route, verb or authorization change is a contract change. It shows up in the route/auth snapshot and needs the maintainer, not a regenerated snapshot. Until there is a sanctioned procedure, a task that needs a new route leaves the Architecture snapshot tests (the failure message lists the `+`/`-` lines) and the INV route list failing: check that the diff adds only your route, and report it for review.
-- **Cached output.** Some constants version stored or cached results. Bump the one whose comment covers your change, in the same commit: `PosterTagSettings.ResolverVersion` (`Shared/MediaTags/PosterTags/PosterTagSettings.cs`, tags produced for the same settings and data), `PosterTagComposer.CompositionVersion` (composite pixels) and `TagCacheService.CurrentCacheSchemaVersion` (what a tag-cache entry holds). Find the others with `git grep -n -iE '(Schema|Resolver|Renderer|Composition)Version'`.
+## Where code goes
 
-- **No AI attribution in commits.** No `Co-Authored-By` or `Generated with` line naming an AI tool; the `tool` gate fails on one in any commit since the base. Turn your tool's own attribution off in your personal settings, not in this repository.
+[`docs/feature-map.json`](docs/feature-map.json) lists every feature with its client, backend and test folders. To add or rename one, change the map first.
 
-## How to verify
+- **Client** (`client/src/`, TypeScript): `features/<feature>/` with a `README.md` on its outputs, public API and tests; the admin page in `admin/config/`; the platform in `bootstrap/`, `core/`, `host/`, `pages/`, `contracts/`.
+  - A file in `features/<A>/` imports only `features/<A>/**`, `features/shared/**`, `core/**`, `contracts/**`, `host/context.ts`, and of another feature its `public-api.ts` with `import type`. At run time it reaches that feature through the `FeatureContext` (`ctx.own`, `ctx.peer`).
+  - `host/**` never imports `features/**`. `JE.internals.<slot>` is read only by its owner (`internals-owners.json`). `window.JellyfinEnhanced` itself is for host files, `bootstrap/**` and `core/lifecycle-entry.ts`.
+- **Backend** (`Jellyfin.Plugin.JellyfinEnhanced/`, C#): `Features/<Feature>/` with one controller type `Je<Feature>Controller` (parts: `….<Area>.cs`), `Services/`, `Models/`, `Events/`, `Tasks/`, `PublicApi/`; `Shared/<Area>/` for what several features use; `Infrastructure/`, `Transport/`, `Configuration/`. The old folders `Controllers/`, `Services/`, `Helpers/`, `Model/`, `ScheduledTasks/`, `EventHandlers/` and `Extensions/` at the top stay empty.
+  - A controller uses its own feature, `Shared`, `Infrastructure`, `Configuration`, `Transport` and `Logger`. Another feature is reached through its `PublicApi`; `feature-dependencies.json` gets no new entries. A helper that several features need moves to `Shared/<Area>/` as a pure rename. `Shared/` and `Infrastructure/` gain no reference to `Features/`, also where no test sees it (a `const`, `AddSingleton<T>`).
+  - Folder = namespace. Only scheduled tasks keep `Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks` and `StartupService` keeps `….Services`, wherever they lie: Jellyfin keys a task's times and history by its full type name, so a rename resets them for every admin.
+- **Sizes, in lines:** a controller file 1,200, other files of `Features/` and `Shared/` 1,500, a client file 800 (styles 1,500). Split, by area.
 
-Use Node 26.2.0 for `h` and for anything that regenerates poster language tables.
+## Tests
 
-```bash
-npm run verify:restructure                  # = restructure-gates.sh all && restructure-gates.sh browser (every gate except HOST)
-scripts/restructure-gates.sh all            # the merge gate: be's lanes plus fe's regeneration, each check once
-scripts/restructure-gates.sh browser        # Playwright (chromium, mobile-chromium, firefox), ratcheted against baselines/browser-failures.txt
-scripts/restructure-gates.sh be             # backend: build warnings, Architecture tests, dotnet + npm suites, INV, TOOL (lanes)
-scripts/restructure-gates.sh fe             # frontend gate G (client build/check, typecheck, npm test, output keys), INV, TOOL
-scripts/restructure-gates.sh inv            # production inventory is current; route list unchanged
-scripts/restructure-gates.sh tool           # runner tests, no AI attribution, the type checker's self-test, mutation/history paths
-scripts/restructure-gates.sh h              # poster harness builds + ResolutionData.g.cs check
-scripts/restructure-gates.sh r '<pattern>'  # no stale reference outside artifacts/
-scripts/restructure-gates.sh quick [feat…]  # the inner loop, not a merge gate (below)
-npm run verify:rewrite                      # the rewrite's CI gate
-```
+- **Every repair keeps a test that fails without it.** Watch it fail.
+- **At the lowest level that fails:** a module in `tests/frontend/` or a class in `tests/backend/`; `tests/browser/` only for what needs a real browser (layout, focus, pointer, real styles), never for logic.
+- **In the file that tests this already,** as another row of its table if it has one. A new file only for something no file covers.
+- One test for each way it can break. No test repeats what a type, a guard or another test says, or lists the calls of a stand-in.
+- **No waiting for time**, in no suite: wait for the thing itself ([frontend](tests/frontend/README.md#time), [backend](tests/backend/README.md#layout), [browser](tests/browser/README.md#how-the-suite-runs)).
+- **A test that fails only on a busy machine has a cause.** Find it with `scripts/test-under-load.py --starve` or `--hog 30` (a machine that is full already gets no extra load); never loosen the assertion. It counts as a flake only if it passes alone and then a clean full run passes; write down both, and never put it on a list.
 
-**Inner loop: `quick`.** The typecheck and build, inventory, then the node tests of the features the diff touches plus architecture and guards, and their dotnet tests when a `.cs` file changed: 30 s to 2 min. With an affected map it also runs the node test files and chromium specs whose traced inputs the change touches; record one on a clean base with `scripts/restructure-gates.sh affected record` (needs `strace`, ~5 min). `affected` alone is an alias of `quick`.
+## Checking your work
 
-**Merge gates.** `all` runs four lanes at once (dotnet, the frontend suite, contracts, checks) and keeps ~8.5 of 10 cores busy; a `FAILURE seen after N s in lane X` line appears as soon as any lane writes a failure (`JE_GATE_FAIL_FAST=1` stops the others). `all` takes about 2 min and `browser` about 2 min on the Lenovo (10 cores, quiet); on the second worker (16 threads, but 4 performance and 8 efficiency cores, power-limited, usually shared) about 5½ and 4½ min. Run them in the background. **Never side by side:** on this 10-core, 15 GB machine `all` and `browser` started together fail on timeouts, so heavy gates (`be`, `fe`, `all`, `browser`) take turns on a machine: one started while another runs waits for it. Callers still run one gate at a time per machine under `JE12_GATE_LOCK`. `scripts/gate-timing.py` times any gate per step, file and class.
+`je12` is the command of the skill of that name (`~/.claude/skills/je12/SKILL.md`), the way from a report to a finished commit.
 
-**Type checker:** tsc-rs (exactly pinned) runs every type check; nothing runs `tsc`, and TypeScript 6 is only a parser. A tsc-rs bump changes `scripts/typecheck-tool.mjs` and `package.json` together and lands only after `node scripts/typecheck-selftest.mjs` passes (`docs/rewrite/frontend-build.md`). Gate details are in `artifacts/restructure-plan/PLAN.md` ("Gates"). **Load-sensitive tests:** a test that fails under load and passes alone has a real cause in the test or the product (the ones listed here before were fixed at theirs: `artifacts/restructure-plan/test-speed/RESULTS.md` §3). Reproduce it with `scripts/test-under-load.py --starve` (blocks a Node test's event loop at random moments) or `--hog 30`, fix the cause, never loosen the assertion. **Flake protocol:** a failure counts as a flake only if an isolated rerun passes and then a clean full rerun passes; record both in the step log. Never add a flaky test to a baseline.
+| When | What |
+| --- | --- |
+| After each change | `je12 test`, or one test: `je12 test --only '<file>.test.mjs :: <name>'` |
+| Before a commit | `je12 regen` |
+| Before you say that it works in Jellyfin | `je12 up`, look at it (`je12 browse`), `je12 deploy --smoke`, `je12 down` |
+| Once, on the finished commit | the whole suite (`npm run test:all`) or `je12 gate final`, in the background |
+| Poster tags drawn by the server | also `je12 gate h`, with Node 26.2.0 |
 
-**HOST (real Jellyfin 12.4).** Run this before claiming that something works in Jellyfin:
-1. `scripts/restructure-gates.sh image` checks that the pinned image digest is unchanged.
-2. Start a disposable server with the maintainers' `je` lab tool: `je up <name> <port> --image jellyfin/jellyfin:12.4`. Always pass `--image`. `je` is not on `PATH`: it is `~/.claude/skills/jellyfin-enhanced/scripts/je` (the `jellyfin-enhanced` skill; lab scripts in `/home/jake/je-lab/`).
-3. Before the plugin's first start, point every Sonarr, Radarr and Seerr setting in the lab configuration away from real hosts: the golden copy names the live host for Sonarr and Radarr, and its Seerr is a shared container that forwards requests to that Sonarr. Editing after the server starts races the plugin's startup.
-4. `je up` builds and installs this tree. Since round 13 its build snapshot gets `npm ci`, and it tolerates exactly the warnings in `baselines/build-warnings.txt`. If it fails, install by hand: build with `dotnet build Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj -c Release -p:JellyfinTarget=jf12 -o <dir>`, then stop the container, copy the DLL and a `meta.json` into `config/plugins/JellyfinEnhanced_<version>/` and start it again. The repository has no `meta.json`; use the `META` constant in `je` (`targetAbi` `12.0.0.0`), which `je` writes to `JellyfinEnhanced_12.8.0.0/`.
-5. Check that the plugin loads without JE errors, that the admin page, Media Tags hub and a tagged poster render, that the JE scheduled tasks are listed under their original names, and that `/api-docs/openapi.json` returns 200. Also compare `GET /JellyfinEnhanced/bundle.js` with `scripts/restructure-gates.sh bundle <file>` (`bundle-hash`).
-6. Remove the container and its data afterwards (`je rm <name>`).
+## Read before you work on …
 
-**Guardrail tests:**
-- `tests/frontend/architecture/`: `feature-boundaries`, `file-size`, `generated-markers`, `feature-map`, `feature-readme`.
-- `tests/backend/Architecture/`: `FeatureBoundaryTests`, `FileSizeTests`, `FolderNamespaceTests`, `FeatureMapParityTests`, `ControllerActivationTests`, `ServicesDoNotReadUserTests`, and the route/auth, auth-helper, auth-read, registration and service-factory snapshot tests.
-- To run only the backend guardrails: `dotnet test tests/backend/JE.Tests.csproj -p:JellyfinTarget=jf12 --filter FullyQualifiedName~Architecture`.
+| | |
+| --- | --- |
+| a feature | its `client/src/features/<feature>/README.md`, its page in [docs/rewrite/](docs/rewrite/README.md), and [project-structure.md](docs/advanced/project-structure.md), which says what each file does |
+| markup, styles, observers, timers, failures | [CONTRIBUTING.md, Robustness and security rules](CONTRIBUTING.md#robustness-and-security-rules) |
+| the client build, the bundle, the type checker | [docs/rewrite/frontend-build.md](docs/rewrite/frontend-build.md) |
+| what a page loads and when | [docs/rewrite/bootstrap-contracts.md](docs/rewrite/bootstrap-contracts.md), [client/entries/README.md](client/entries/README.md) |
+| stored files | [docs/rewrite/persistence.md](docs/rewrite/persistence.md) |
+| the settings page | [docs/rewrite/admin-config.md](docs/rewrite/admin-config.md) |
+| tests and how they run | [tests/README.md](tests/README.md) |
+| a failing gate or an architecture test | [docs/rewrite/gates.md](docs/rewrite/gates.md), [tests/backend/README.md](tests/backend/README.md#architecture-gates) |
+| a change of upstream | [docs/upstream-sync-procedure.md](docs/upstream-sync-procedure.md) |
+| somebody else's change | [REVIEW.md](REVIEW.md) |
 
-[`tests/backend/README.md`](tests/backend/README.md) explains each backend check and its exemptions.
-
----
+This page has a limit (`tests/frontend/architecture/agent-guide.test.mjs`): a new rule takes the place of an old one or goes to the page of its area. No history, dates, times or commits here.
 
 Structure informed by Jellyfin Canopy's agent guidance (GPL-3.0).

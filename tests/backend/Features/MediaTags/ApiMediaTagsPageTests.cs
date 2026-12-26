@@ -78,11 +78,18 @@ public class ApiMediaTagsPageTests
 
         SignIn(admin: true);
         var body = JsonConvert.SerializeObject(Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagCacheSummary()).Value);
-        Assert.Equal("{\"enabled\":true,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
+        Assert.Equal("{\"enabled\":true,\"idle\":false,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
 
         f.Plugin.Configuration.TagCacheServerMode = false;
         body = JsonConvert.SerializeObject(Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagCacheSummary()).Value);
-        Assert.Equal("{\"enabled\":false,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
+        Assert.Equal("{\"enabled\":false,\"idle\":false,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
+
+        // On, with nothing that reads it (no tag type for the administrator or any user): idle.
+        f.Plugin.Configuration.TagCacheServerMode = true;
+        cache.InitializeDemand(f.Core.Manager);
+        Assert.True(cache.TryEnterIdleAtStartup());
+        body = JsonConvert.SerializeObject(Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagCacheSummary()).Value);
+        Assert.Equal("{\"enabled\":true,\"idle\":true,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
     }
 
     [Fact]
@@ -118,6 +125,53 @@ public class ApiMediaTagsPageTests
         Changes = StjSerializer.Deserialize<Dictionary<string, JsonElement>>(StjSerializer.Serialize(changes)),
         Expected = expected == null ? null : StjSerializer.Deserialize<Dictionary<string, JsonElement>>(StjSerializer.Serialize(expected)),
     };
+
+    [Fact]
+    public void InvalidSeerrPatternsRejectTheWholeSettingsChange()
+    {
+        using var f = new ApiPluginFixture();
+        var (controller, _) = PatchController(f);
+        const string patterns = "^JE Arr Tag: \\d+-.+$\n^library:(movies|series)-\\d+$";
+        Assert.IsType<OkObjectResult>(controller.PatchSettings(Patch(new { JellyseerrAllowedTagExclusionPatterns = patterns })));
+        var original = f.Plugin.Configuration.ShowFileSizes;
+        var refused = Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new
+        {
+            ShowFileSizes = !original,
+            JellyseerrAllowedTagExclusionPatterns = "^other$\r\n\r\n["
+        })));
+        Assert.Contains("line 3", StjSerializer.Serialize(refused.Value));
+        Assert.Equal(patterns, f.Plugin.Configuration.JellyseerrAllowedTagExclusionPatterns);
+        Assert.Equal(original, f.Plugin.Configuration.ShowFileSizes);
+    }
+
+    [Fact]
+    public void TheSettingsPatchSavesAnyPageSettingForAnAdministratorAndNothingTheServerOwns()
+    {
+        using var f = new ApiPluginFixture();
+        var (controller, signIn) = PatchController(f);
+        signIn(false);
+        Assert.IsType<ForbidResult>(controller.PatchSettings(Patch(new { ShowFileSizes = true })));
+        signIn(true);
+
+        // Not a Media Tags field, and longer than a Media Tags text may be.
+        var links = new string('a', 5000);
+        f.Plugin.Configuration.ShowFileSizes = false;
+        Assert.IsType<OkObjectResult>(controller.PatchSettings(Patch(new { ShowFileSizes = true, CustomPluginLinks = links }, new { ShowFileSizes = false })));
+        Assert.True(f.Plugin.Configuration.ShowFileSizes);
+        Assert.Equal(links, f.Plugin.Configuration.CustomPluginLinks);
+
+        // A Media Tags field keeps its own contract here too.
+        Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new { LogoTagsMaxLogos = 9999 })));
+
+        // Changed since it was read: refused, nothing written.
+        Assert.IsType<ConflictObjectResult>(controller.PatchSettings(Patch(new { ShowFileSizes = false }, new { ShowFileSizes = false })));
+        Assert.True(f.Plugin.Configuration.ShowFileSizes);
+
+        foreach (var field in new[] { "AnalyticsInstallId", "AnalyticsInstallSecret", "AnalyticsLastPayloadJson", "CustomTagRuleKey", "NoSuchSetting" })
+            Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new Dictionary<string, object> { [field] = "x" })));
+        // The wrong type is refused, not coerced.
+        Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new { ShowFileSizes = "yes" })));
+    }
 
     [Fact]
     public void TheMaintainerrSourceBelongsToTheServicesFormNotTheMediaTagsPatch()
@@ -498,7 +552,7 @@ public class ApiMediaTagsPageTests
 
     /// <summary>Waits until <paramref name="thread"/> is blocked (on the configuration write lock).</summary>
     private static void WaitUntilBlocked(Thread thread)
-        => Assert.True(SpinWait.SpinUntil(() => thread.ThreadState.HasFlag(ThreadState.WaitSleepJoin), 5000), "the patch is waiting for the lock");
+        => Assert.True(SpinWait.SpinUntil(() => thread.ThreadState.HasFlag(ThreadState.WaitSleepJoin), Until.Hang), "the patch is waiting for the lock");
 
     [Fact]
     public void AMainPageSaveCommittedWhileThePatchWaitsIsNotPutBackByThePatch()
@@ -517,7 +571,7 @@ public class ApiMediaTagsPageTests
             Assert.True(f.Plugin.Configuration.DisableTagsOnSearchPage);
         }
 
-        Assert.True(patch.Join(5000));
+        Assert.True(patch.Join(Until.Hang));
         Assert.Equal("{\"values\":{\"TagsHideOnHover\":true}}", StjSerializer.Serialize(Assert.IsType<OkObjectResult>(result).Value));
         Assert.True(f.Plugin.Configuration.TagsHideOnHover);
         Assert.True(f.Plugin.Configuration.DisableTagsOnSearchPage, "the patch keeps the field the main page saved while it waited");
@@ -539,7 +593,7 @@ public class ApiMediaTagsPageTests
                 Assert.False(f.Plugin.Configuration.TagsHideOnHover, "the patch does not write inside another save");
                 return MainPageSave(f, c => c.DisableTagsOnSearchPage = true);
             });
-        Assert.True(patch.Join(5000));
+        Assert.True(patch.Join(Until.Hang));
         Assert.IsType<OkObjectResult>(result);
         Assert.True(f.Plugin.Configuration.TagsHideOnHover);
         Assert.True(f.Plugin.Configuration.DisableTagsOnSearchPage, "the patch is applied on top of the save that went first");
@@ -573,14 +627,14 @@ public class ApiMediaTagsPageTests
             {
                 writer.Start();
                 // Each writer either waits for the configuration write lock or (without it) finishes its write now.
-                Assert.True(SpinWait.SpinUntil(() => (writer.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, 5000));
+                Assert.True(SpinWait.SpinUntil(() => (writer.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, Until.Hang));
             }
 
             return next;
         }));
 
-        Assert.True(ending.Join(5000));
-        Assert.True(refreshing.Join(5000));
+        Assert.True(ending.Join(Until.Hang));
+        Assert.True(refreshing.Join(Until.Hang));
         Assert.True(f.Plugin.Configuration.TagsHideOnHover);
         // Both writes are kept: the toggle the ended window cleared, and the translation refresh signal.
         Assert.Equal(
@@ -679,12 +733,10 @@ public class ApiMediaTagsPageTests
         var schema = string.Concat(assembly.GetManifestResourceNames()
             .Where(n => n.StartsWith("Jellyfin.Plugin.JellyfinEnhanced.Configuration.admin.", StringComparison.Ordinal) && n.EndsWith(".js", StringComparison.Ordinal))
             .Select(n => new StreamReader(assembly.GetManifestResourceStream(n)!).ReadToEnd()));
-        foreach (var id in pending)
-        {
-            var onMainPage = html.Contains($"id=\"{id}\"", StringComparison.Ordinal)
-                || System.Text.RegularExpressions.Regex.IsMatch(schema, $@"(?:\bid:\s*|\b(?:tog|sel|T)\(){System.Text.RegularExpressions.Regex.Escape($"'{id}'")}");
-            Assert.True(onMainPage || locations.ContainsKey(id), $"{id} has a control on the main page or a Media Tags location");
-        }
+        var onMainPage = System.Text.RegularExpressions.Regex.Matches(html, "id=\"([^\"]*)\"")
+            .Concat(System.Text.RegularExpressions.Regex.Matches(schema, @"(?:\bid:\s*|\b(?:tog|sel|T)\()'([^']*)'"))
+            .Select(match => match.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+        Assert.All(pending, id => Assert.True(onMainPage.Contains(id) || locations.ContainsKey(id), $"{id} has a control on the main page or a Media Tags location"));
     }
 
     [Fact]

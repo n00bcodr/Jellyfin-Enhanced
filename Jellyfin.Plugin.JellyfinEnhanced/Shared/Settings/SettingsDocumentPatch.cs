@@ -69,7 +69,7 @@ internal static class SettingsDocumentPatch
         foreach (var field in fields.Properties())
         {
             var property = contract.Properties.Single(p => p.Name == field.Name);
-            var previous = Member(merged, field.Name);
+            var previous = Previous(merged, field.Name, property.PropertyType);
             var context = type == typeof(TagLayoutProfiles) ? field.Name.ToLowerInvariant() : slotLayout;
             var value = Merge(previous, field.Value, property.PropertyType, context);
             foreach (var alias in merged.Properties().Where(p => string.Equals(p.Name, field.Name, StringComparison.OrdinalIgnoreCase)).ToArray()) alias.Remove();
@@ -78,10 +78,8 @@ internal static class SettingsDocumentPatch
         return merged;
     }
 
-    private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNameCaseInsensitive = true };
-
     private static T Read<T>(JObject value) where T : class
-        => JsonSerializer.Deserialize<T>(value.ToString(), ReadOptions) ?? throw new InvalidDataException("Invalid settings object.");
+        => UserConfigurationManager.ParseStoredSettings<T>(value.ToString()) ?? throw new InvalidDataException("Invalid settings object.");
 
     private sealed record Origin(string? Key, JObject Raw);
 
@@ -96,8 +94,22 @@ internal static class SettingsDocumentPatch
         }
         else if (element == typeof(TagLayoutGroupSlot))
         {
-            var sources = raw.ToDictionary(Read<TagLayoutGroupSlot>, value => value);
+            var sources = new Dictionary<TagLayoutGroupSlot, JObject>();
+            foreach (var value in raw)
+                if (Read<TagShapeLook>(new JObject { ["Slots"] = new JArray(value) }).Slots is [var slot]) sources[slot] = value;
             TagShapeRules.NormalizeSlots(layout, sources.Keys.ToList(), (source, normalized) => result.Add(new(normalized.Group, sources[source])));
+        }
+        else if (element == typeof(TagLookCondition))
+        {
+            foreach (var value in raw)
+            {
+                var condition = TagLookValidation.NormalizeCondition(Read<TagLookCondition>(value));
+                result.Add(new(condition == null ? null : JsonSerializer.Serialize(new[] { condition.Field, condition.Value.ToUpperInvariant() }), value));
+            }
+        }
+        else if (element == typeof(TagKindLook))
+        {
+            foreach (var value in raw) result.Add(new(Read<TagKindLook>(value).Kind.Trim(), value));
         }
         else
         {
@@ -122,7 +134,32 @@ internal static class SettingsDocumentPatch
         return normalized.ToDictionary(pair => pair.Key, pair => origins[pair.Value]);
     }
 
-    // System.Text.Json's case-insensitive projection uses the last matching property.
+    // As the stored file is read: two lists or dictionaries in different casings combine in order; for other fields the last non-null counts.
+    private static JToken? Previous(JObject value, string name, Type type)
+    {
+        var matches = value.Properties().Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (matches.Length <= 1) return matches.SingleOrDefault()?.Value;
+        var kind = JsonSerializerOptions.Default.GetTypeInfo(type).Kind;
+        if (kind == JsonTypeInfoKind.Enumerable)
+        {
+            var combined = new JArray();
+            foreach (var match in matches)
+                if (match.Value is JArray items)
+                    foreach (var item in items) combined.Add(item);
+            return combined.Count > 0 ? combined : matches[^1].Value;
+        }
+        if (kind == JsonTypeInfoKind.Dictionary)
+        {
+            var combined = new JObject();
+            foreach (var match in matches)
+                if (match.Value is JObject entries)
+                    foreach (var entry in entries.Properties()) combined[entry.Name] = entry.Value;
+            return combined.HasValues ? combined : matches[^1].Value;
+        }
+        return matches.LastOrDefault(p => p.Value.Type != JTokenType.Null)?.Value ?? matches[^1].Value;
+    }
+
+    // As the stored file is read: the last of two equal fields counts, also in another casing.
     private static JToken? Member(JObject value, string name)
         => value.Properties().LastOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))?.Value;
 

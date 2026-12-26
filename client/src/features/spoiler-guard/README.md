@@ -23,6 +23,32 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 | `styles.ts` | `js/enhanced/spoilerguard/styles.js` | 26 |
 | `watched-refresh.ts` | `js/enhanced/spoilerguard/watched-refresh.js` | 30 |
 
+## On an open page
+
+`index.ts` declares the feature live (`docs/rewrite/live.md`): its switch, its rules and the list as another device or an
+administrator changed it count at once, without a reload. Jellyfin's own cards and lists are asked for again by the loader;
+`page-follow.ts` has the details page of a title concerned drawn again and asks for the pictures concerned under a new
+address.
+
+## How a press answers
+
+- **On** counts from the press: the button, the list in memory and the open page say so at once, and the save follows
+  (`JE.core.answerFirst`, one line per title). What only the server can leave out (descriptions, ratings, tags, reviews, the names
+  of characters, titles and pictures of episodes, seasons, chapters and guest stars) is blurred by `shield.ts` until the page has
+  been drawn from its answer, also in a list that is drawn meanwhile. A refusal takes all of it back. Not covered, because the browser is not told of the setting: a film's own poster and
+  the regular cast, where an administrator hides them. A collection's page has nothing of its own to hide.
+- **Off** counts only after the server has said yes. Until then the title is guarded, the button can be pressed again and
+  that keeps the guard on.
+- The settings never lock each other: several in a row are saved together, and a refusal puts back what was there.
+- `shield.ts` follows the same rules as `SpoilerFieldStripFilter.cs`: a field added there needs a line here and in
+  `spoiler-guard.css`.
+- **An answer of Jellyfin that was asked for before the guard changed** and comes after the save is not handed to its page, which
+  would draw it uncovered: `late-answers.ts` asks for it again. That holds for what goes through `window.fetch` (titles, seasons,
+  episodes, similar titles, further files). What a page asked for before the guard's code was there is known when the page reads
+  it (`Response.json`), which is looked at from the first change on, for two minutes after the guard's code came. The second request
+  carries `jeGuard=` with the number of the change in its address, by which its answer is known as a new one. What Jellyfin
+  asks for through `XMLHttpRequest` is not looked at.
+
 ## Public API and global slots
 
 `public-api.ts` is the only module another feature may import, and only with `import type` (feature-boundaries rule 1). It holds types only, no runtime code.

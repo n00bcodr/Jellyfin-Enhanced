@@ -8,6 +8,8 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -31,6 +33,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         private readonly object _subscriptionLock = new();
         private bool _subscribed;
         private readonly ConcurrentDictionary<string, Task<List<RequestItemWithUser>?>> _requestsInFlight = new();
+        // The newest requests of everybody count whenever Jellyfin saves the title. An older one counts only for a title that is
+        // new and that Seerr does not have (StillWaits): else every edit of a film somebody asked for and watched years ago, and
+        // every move of its folder, would put it on their watchlist again.
+        private const int RecentRequests = 1000;
+        // Seerr's own numbers for the state of a request and of a title.
+        private const int SeerrRequestDeclined = 3, SeerrRequestCompleted = 5, SeerrPartlyAvailable = 4, SeerrAvailable = 5, SeerrDeleted = 7;
+        // The titles Jellyfin added in the last day: what a title is, its age rating and its tags often come later. With the
+        // accounts that asked for it long ago and may not see it yet: they get it as soon as they may, though Seerr has it by then.
+        private readonly BoundedMap<Guid, ConcurrentDictionary<string, bool>> _arrived = new(20_000, TimeSpan.FromDays(1));
 
         public WatchlistMonitor(
             ILibraryManager libraryManager,
@@ -91,7 +102,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             _ = Task.Run(() => ProcessItemForWatchlist(e, eventType));
         }
 
-
         // Process an item from library events to check if it matches any Jellyseerr requests.
         private async Task ProcessItemForWatchlist(ItemChangeEventArgs e, string eventType)
         {
@@ -126,6 +136,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     return;
                 }
 
+                // One lock and one place: nearly every list stays empty, and the usual size is about 1 kB each on a computer with many cores.
+                if (e.Item != null && eventType == "ItemAdded") _arrived[e.Item.Id] = new(1, 1, StringComparer.OrdinalIgnoreCase);
+
                 // Check if item has TMDB ID
                 if (e.Item?.ProviderIds == null)
                 {
@@ -148,34 +161,31 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 var mediaType = itemKind == BaseItemKind.Movie ? "movie" : "tv";
                 // _logger.Info($"[Watchlist] New {mediaType} added to library: '{e.Item.Name}' (TMDB: {tmdbId})");
 
-                // Query Jellyseerr for ALL requests in a single API call
-                var jellyseerrUrl = config.JellyseerrUrls?.Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim().TrimEnd('/');
-                if (string.IsNullOrEmpty(jellyseerrUrl) || string.IsNullOrEmpty(config.JellyseerrApiKey))
+                var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.LinesAndCommas);
+                if (urls.Length == 0 || string.IsNullOrEmpty(config.JellyseerrApiKey))
                 {
                     _logger.Warning("[Watchlist] Jellyseerr URL or API key not configured");
                     return;
                 }
 
                 var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
+                var all = _arrived.TryGetValue(e.Item.Id, out var notYet);
 
-                // Fetch all requests at once (no X-Api-User header = all requests)
-                var allRequests = await GetAllJellyseerrRequests(httpClient, jellyseerrUrl, config.JellyseerrApiKey);
+                // Everybody's requests, from the first address that gives them; one that just did is not made to wait for one that is down.
+                var allRequests = urls.Select(url => KeptRequests(url, config.JellyseerrApiKey, all)).FirstOrDefault(kept => kept != null);
+                foreach (var url in urls)
+                {
+                    if (allRequests != null) break;
+                    allRequests = await GetAllJellyseerrRequests(httpClient, url, config.JellyseerrApiKey, all);
+                }
+
                 if (allRequests == null || allRequests.Count == 0)
                 {
                     return;
                 }
 
                 // Find requests matching this TMDB ID and media type
-                var matchingRequests = allRequests.Where(r => r.TmdbId == tmdbId && r.MediaType == mediaType && !string.IsNullOrEmpty(r.RequestedByJellyfinUserId)).ToList();
-
-                if (matchingRequests.Count == 0)
-                {
-                    return;
-                }
-
-                var usersByNormalizedId = _userManager.GetUsers()
-                    .GroupBy(user => NormalizeUserId(user.Id.ToString()), StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+                bool ForThis(RequestItemWithUser r) => r.TmdbId == tmdbId && r.MediaType == mediaType && !string.IsNullOrEmpty(r.RequestedByJellyfinUserId);
 
                 // filter out users in the import
                 // blocklist so a blocked user's existing requests don't keep
@@ -183,12 +193,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 var blockedIds = Shared.Seerr.JellyseerrUserImportHelper
                     .GetBlockedUserIds(config.JellyseerrImportBlockedUsers);
 
-                var requesterIds = matchingRequests
-                    .Select(request => NormalizeUserId(request.RequestedByJellyfinUserId))
+                static HashSet<string> Accounts(IEnumerable<RequestItemWithUser> requests)
+                    => requests.Select(request => NormalizeUserId(request.RequestedByJellyfinUserId)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var recent = Accounts(allRequests.Where(request => request.Recent).Where(ForThis));
+                bool Counts(RequestItemWithUser old) => old.StillWaits || (!old.Declined && notYet?.ContainsKey(NormalizeUserId(old.RequestedByJellyfinUserId)) == true);
+                var requesterIds = recent.Union(Accounts(allRequests.Where(request => !request.Recent).Where(ForThis).Where(Counts)), StringComparer.OrdinalIgnoreCase)
                     .Where(id => !string.IsNullOrEmpty(id))
                     .Where(id => !blockedIds.Contains(id))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
+                if (requesterIds.Count == 0) return;
 
                 // Add to watchlist for each user who requested it (only log if actually added)
                 var addedCount = 0;
@@ -196,39 +209,73 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
                 foreach (var jellyfinUserId in requesterIds)
                 {
-                    if (!usersByNormalizedId.TryGetValue(jellyfinUserId, out var user))
+                    // Only those who asked for it: Jellyfin reads every user with all permissions and preferences otherwise,
+                    // seconds with some hundred accounts, for each requested title a scan adds or an administrator edits.
+                    if (!Guid.TryParseExact(jellyfinUserId, "N", out var requester) || requester == Guid.Empty || _userManager.GetUserById(requester) is not { } user)
                     {
                         continue;
                     }
 
+                    // A copy this user cannot open, say in a 4K library, is not theirs to watch: another copy, or the scheduled sync
+                    // once it is shared with them, puts the title on their watchlist. So does the next save of this one, for an
+                    // account that may not see a title before its age rating or its tags are known.
+                    if (_libraryManager.GetItemById<BaseItem>(e.Item.Id, user) == null)
+                    {
+                        notYet?.TryAdd(jellyfinUserId, true);
+                        continue;
+                    }
+
+                    notYet?.TryRemove(jellyfinUserId, out _);
+
                     // Check if prevention is enabled and item was already processed
                     if (config.PreventWatchlistReAddition)
                     {
-                        var processedItems = _userConfigurationManager.GetProcessedWatchlistItems(user.Id);
+                        ProcessedWatchlistItems processedItems;
+                        try
+                        {
+                            processedItems = _userConfigurationManager.GetProcessedWatchlistItems(user.Id);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.Warning($"[Watchlist] Not adding '{e.Item.Name}' for {user.Username}: what was added before could not be read: {ex.Message}");
+                            continue;
+                        }
+
                         if (processedItems.Items.Any(p => p.TmdbId == tmdbId && p.MediaType == mediaType))
                         {
                             continue; // Skip this user, item was already processed
                         }
                     }
 
-                    var userData = _userDataManager.GetUserData(user, e.Item);
-                    if (userData != null && userData.Likes != true)
+                    try
                     {
-                        userData.Likes = true;
-                        _userDataManager.SaveUserData(user, e.Item, userData, UserDataSaveReason.UpdateUserRating, default);
-                        addedCount++;
-                        addedUsers.Add(user.Username);
-
-                        // Mark as processed if prevention is enabled
-                        if (config.PreventWatchlistReAddition)
+                        // A film that was deleted and is back has its state from before again, which its new object may not know.
+                        var userData = _userDataManager.StatesToSave(_libraryManager, user, e.Item.Id).GetValueOrDefault(e.Item.Id);
+                        // Who asked for it long ago does not get it when they have seen it already.
+                        if (userData is { Played: true } && !recent.Contains(jellyfinUserId)) continue;
+                        if (userData != null && userData.Likes != true)
                         {
-                            _userConfigurationManager.MarkWatchlistItemProcessed(user.Id, tmdbId, mediaType, "monitor");
+                            _userDataManager.SaveLikes(user, e.Item, userData, true, _logger);
+                            addedCount++;
+                            addedUsers.Add(user.Username);
+
+                            // Mark as processed if prevention is enabled
+                            if (config.PreventWatchlistReAddition)
+                            {
+                                _userConfigurationManager.MarkWatchlistItemProcessed(user.Id, tmdbId, mediaType, "monitor");
+                            }
+                        }
+                        else if (userData != null && userData.Likes == true && config.PreventWatchlistReAddition)
+                        {
+                            // Item is already in watchlist, mark as processed if not already marked
+                            _userConfigurationManager.MarkWatchlistItemProcessed(user.Id, tmdbId, mediaType, "existing");
                         }
                     }
-                    else if (userData != null && userData.Likes == true && config.PreventWatchlistReAddition)
+                    catch (Exception ex)
                     {
-                        // Item is already in watchlist, mark as processed if not already marked
-                        _userConfigurationManager.MarkWatchlistItemProcessed(user.Id, tmdbId, mediaType, "existing");
+                        // The others who asked for it get it all the same, and this one with the next save of the title.
+                        notYet?.TryAdd(jellyfinUserId, true);
+                        _logger.Error($"[Watchlist] '{e.Item.Name}' could not be added to the watchlist of {user.Username}. It is tried again when Jellyfin saves the title again: {ex.Message}");
                     }
                 }
 
@@ -244,61 +291,44 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             }
         }
 
-        // Get ALL requests from Jellyseerr in a single API call
-        private async Task<List<RequestItemWithUser>?> GetAllJellyseerrRequests(HttpClient httpClient, string jellyseerrUrl, string apiKey)
-        {
-            var cacheKey = jellyseerrUrl.TrimEnd('/');
-            var cacheTtl = GetRequestsCacheTtl();
+        private static string RequestsKey(string address, string apiKey, bool all) => Shared.Seerr.SeerrCaches.SourceOf(address, apiKey) + (all ? "|all" : string.Empty);
 
+        // The requests an address gave a moment ago, or null.
+        private List<RequestItemWithUser>? KeptRequests(string address, string apiKey, bool all)
+        {
+            var cacheTtl = GetRequestsCacheTtl();
             lock (_requestsCacheLock)
             {
-                if (_requestsCache.TryGetValue(cacheKey, out var cached) &&
-                    DateTime.UtcNow - cached.CachedAt < cacheTtl)
-                {
-                    return cached.Items;
-                }
+                return _requestsCache.TryGetValue(RequestsKey(address, apiKey, all), out var cached) && DateTime.UtcNow - cached.CachedAt < cacheTtl
+                    ? cached.Items : null;
             }
+        }
+
+        // Everybody's requests, newest first, for a title that arrives to the end of the list: it can come a year after it was requested.
+        private async Task<List<RequestItemWithUser>?> GetAllJellyseerrRequests(HttpClient httpClient, string address, string apiKey, bool all)
+        {
+            var cacheKey = RequestsKey(address, apiKey, all);
 
             async Task<List<RequestItemWithUser>?> FetchAsync()
             {
+                var items = new List<RequestItemWithUser>();
+                var rows = 0;
                 try
                 {
-                    var requestUri = $"{cacheKey}/api/v1/request?take=1000&skip=0&sort=added&filter=all";
-
-                    using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                        HttpMethod.Get, requestUri, apiKey);
-                    using var response = await httpClient.SendAsync(request);
-                    var (content, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
-                    if (error != null)
+                    await Shared.Seerr.SeerrRequestPages.ReadAsync(httpClient, address, apiKey, null, RecentRequests, all ? int.MaxValue : RecentRequests, row =>
                     {
-                        _logger.Warning($"[Watchlist] Failed to fetch requests from Jellyseerr: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
-                        return null;
-                    }
-
-                    var json = JsonSerializer.Deserialize<JsonElement>(content!);
-
-                    if (!json.TryGetProperty("results", out var resultsArray))
-                    {
-                        _logger.Warning("[Watchlist] Requests response missing results array");
-                        return null;
-                    }
-
-                    var items = new List<RequestItemWithUser>();
-                    foreach (var item in resultsArray.EnumerateArray())
-                    {
-                        var parsed = ParseRequestItemWithUser(item);
-                        if (parsed != null)
-                        {
-                            items.Add(parsed);
-                        }
-                    }
+                        // Seerr's rows count, also those of accounts that are not in Jellyfin.
+                        var recent = rows++ < RecentRequests;
+                        if (ParseRequestItemWithUser(row, recent) is { } parsed) items.Add(parsed);
+                    }, default).ConfigureAwait(false);
 
                     return items;
                 }
                 catch (Exception ex)
                 {
-                    _logger.Error($"[Watchlist] Error fetching all requests: {ex.Message}");
-                    return null;
+                    _logger.Warning($"[Watchlist] Could not read all requests from {address}: {ex.Message}");
+                    // One old page Seerr stumbles over must not cost what was asked for today.
+                    return rows >= RecentRequests ? items : null;
                 }
             }
 
@@ -321,8 +351,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             }
         }
 
+        // Whether Seerr still waits for the title of this request, in both qualities. Jellyfin cannot tell a title that was moved,
+        // renamed or added again from a new one; Seerr knows it. When Seerr finds a new title before Jellyfin has its details,
+        // an old request does not count for it.
+        private static bool StillWaits(JsonElement request)
+        {
+            static bool Had(int status) => status is SeerrPartlyAvailable or SeerrAvailable or SeerrDeleted;
+
+            return Status(request, "status") is not (SeerrRequestDeclined or SeerrRequestCompleted)
+                && request.TryGetProperty("media", out var media) && !Had(Status(media, "status")) && !Had(Status(media, "status4k"));
+        }
+
+        private static bool IsDeclined(JsonElement request) => Status(request, "status") == SeerrRequestDeclined;
+
+        private static int Status(JsonElement of, string name) => of.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : 0;
+
         // Parse a request item including the requesting user's Jellyfin ID
-        private RequestItemWithUser? ParseRequestItemWithUser(JsonElement item)
+        private RequestItemWithUser? ParseRequestItemWithUser(JsonElement item, bool recent)
         {
             try
             {
@@ -365,7 +410,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     {
                         TmdbId = tmdbId.Value,
                         MediaType = mediaType,
-                        RequestedByJellyfinUserId = requestedByJellyfinUserId
+                        RequestedByJellyfinUserId = requestedByJellyfinUserId,
+                        Recent = recent,
+                        Declined = IsDeclined(item),
+                        StillWaits = StillWaits(item),
                     };
                 }
             }
@@ -391,19 +439,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             GC.SuppressFinalize(this);
         }
 
-        // Model for Jellyseerr request items
-        private class RequestItem
-        {
-            public int TmdbId { get; set; }
-            public string MediaType { get; set; } = string.Empty;
-        }
-
         // Model for Jellyseerr request items with requesting user
         private class RequestItemWithUser
         {
             public int TmdbId { get; set; }
             public string MediaType { get; set; } = string.Empty;
             public string? RequestedByJellyfinUserId { get; set; }
+            public bool Recent { get; set; }
+            public bool Declined { get; set; }
+            public bool StillWaits { get; set; }
         }
     }
 }

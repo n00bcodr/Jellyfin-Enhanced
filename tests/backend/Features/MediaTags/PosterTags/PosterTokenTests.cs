@@ -28,8 +28,8 @@ public class PosterTokenTests : IDisposable
         const string version10Digest = "5c28225fcda7dccf";
         const string version11Digest = "223695b6d0444ff8";
         var settings = PosterTagSettings.FromSettingsJson("{\"LanguageTagsEnabled\":true,\"LanguageTagsShowSubtitles\":true,\"LanguageTagsStyle\":\"codes\"}", new());
-        Assert.Equal("44", PosterTagSettings.ResolverVersion);
-        Assert.Equal("9.7", PosterTagComposer.PixelVersion);
+        Assert.Equal("45", PosterTagSettings.ResolverVersion);
+        Assert.Equal("9.8", PosterTagComposer.PixelVersion);
         var service = Tokens();
         var old = service.Mint(user, item, version10Digest, "7.1", PosterTagVariantFlags.None, "abcdef");
         var version11 = service.Mint(user, item, version11Digest, "7.1", PosterTagVariantFlags.None, "abcdef");
@@ -46,7 +46,7 @@ public class PosterTokenTests : IDisposable
     public void TextLogoMetricsRetireAlreadyFittedPixelTokens()
     {
         var service = Tokens();
-        Assert.Equal("9.7", PosterTagComposer.PixelVersion);
+        Assert.Equal("9.8", PosterTagComposer.PixelVersion);
         var old = service.Mint(user, item, "logo-side-settings", "8.1", PosterTagVariantFlags.None, "abcdef");
         Assert.False(service.Verify(old, user, item, "logo-side-settings", PosterTagComposer.PixelVersion, out _));
         var current = service.Mint(user, item, "logo-side-settings", PosterTagComposer.PixelVersion, PosterTagVariantFlags.None, "abcdef");
@@ -58,7 +58,7 @@ public class PosterTokenTests : IDisposable
     {
         var service = Tokens();
         var old = service.Mint(user, item, "compact-corners", "8.2", PosterTagVariantFlags.None, "abcdef");
-        Assert.Equal("9.7", PosterTagComposer.PixelVersion);
+        Assert.Equal("9.8", PosterTagComposer.PixelVersion);
         Assert.False(service.Verify(old, user, item, "compact-corners", PosterTagComposer.PixelVersion, out _));
         var current = service.Mint(user, item, "compact-corners", PosterTagComposer.PixelVersion, PosterTagVariantFlags.None, "abcdef");
         Assert.True(service.Verify(current, user, item, "compact-corners", PosterTagComposer.PixelVersion, out _));
@@ -68,7 +68,7 @@ public class PosterTokenTests : IDisposable
     public void FlatGenreChipsAndDefaultColoursRetireRoundChipTokens()
     {
         var service = Tokens();
-        Assert.Equal("9.7", PosterTagComposer.PixelVersion);
+        Assert.Equal("9.8", PosterTagComposer.PixelVersion);
         var old = service.Mint(user, item, "flush-genre", "8.6", PosterTagVariantFlags.None, "abcdef");
         Assert.False(service.Verify(old, user, item, "flush-genre", PosterTagComposer.PixelVersion, out _));
         var current = service.Mint(user, item, "flush-genre", PosterTagComposer.PixelVersion, PosterTagVariantFlags.None, "abcdef");
@@ -79,7 +79,7 @@ public class PosterTokenTests : IDisposable
     public void SharedLanguageChipPixelsRetireOutlinedChipTokens()
     {
         var service = Tokens();
-        Assert.Equal("9.7", PosterTagComposer.PixelVersion);
+        Assert.Equal("9.8", PosterTagComposer.PixelVersion);
         var old = service.Mint(user, item, "language-chips", "8.3", PosterTagVariantFlags.None, "abcdef");
         Assert.False(service.Verify(old, user, item, "language-chips", PosterTagComposer.PixelVersion, out _));
         var current = service.Mint(user, item, "language-chips", PosterTagComposer.PixelVersion, PosterTagVariantFlags.None, "abcdef");
@@ -100,7 +100,7 @@ public class PosterTokenTests : IDisposable
     public void TierTwoPixelsRejectTierOneAndRoundOneTokens(string historicalVersion)
     {
         var service = Tokens();
-        Assert.Equal("9.7", PosterTagComposer.PixelVersion);
+        Assert.Equal("9.8", PosterTagComposer.PixelVersion);
         var old = service.Mint(user, item, "settings", historicalVersion, PosterTagVariantFlags.None, "abcdef");
         Assert.False(service.Verify(old, user, item, "settings", PosterTagComposer.PixelVersion, out _));
     }
@@ -199,7 +199,7 @@ public class PosterTokenTests : IDisposable
         const int count = 8;
         using var allChecked = new Barrier(count);
         var services = Enumerable.Range(0, count).Select(_ => Tokens()).ToList();
-        foreach (var service in services) service.BeforeSecretWriteForTest = () => allChecked.SignalAndWait(TimeSpan.FromSeconds(10));
+        foreach (var service in services) service.BeforeSecretWriteForTest = () => Assert.True(allChecked.SignalAndWait(Until.Hang));
         var tokens = await Task.WhenAll(services.Select(service => Task.Factory.StartNew(() => service.Mint(user, item, "s", "r", PosterTagVariantFlags.None, "123abc"), TaskCreationOptions.LongRunning)));
         Assert.Single(tokens.Distinct());
         Assert.Equal(tokens[0], Tokens().Mint(user, item, "s", "r", PosterTagVariantFlags.None, "123abc"));

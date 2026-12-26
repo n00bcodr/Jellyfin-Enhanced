@@ -1,6 +1,7 @@
 // Browsers before the small/large/dynamic viewport units (Chrome 108, Firefox 101, Safari 15.4) drop a declaration
 // that uses `dvh`. Every such declaration in a shipped stylesheet follows one of the same property in `vh`, which
 // those browsers keep and newer ones override, so a layout sized by the viewport keeps a size everywhere.
+// je-test: with client-sources
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,7 +13,9 @@ const plugin = 'Jellyfin.Plugin.JellyfinEnhanced';
 /** The text of every string and template literal in a built output; a substitution reads as `0`. */
 function stylesheetTexts(output) {
   const text = readFileSync(join(repoRoot, output), 'utf8');
-  const sf = ts.createSourceFile(output, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+  // Without the unit in its text, or an escape that could spell it, no literal of this output has it.
+  if (!/dvh|\\(?:x|u00|u\{0*)(?:64|76|68)/i.test(text)) return [];
+  const sf = ts.createSourceFile(output, text, { languageVersion: ts.ScriptTarget.Latest, jsDocParsingMode: ts.JSDocParsingMode.ParseNone }, false, ts.ScriptKind.JS);
   const values = [];
   (function visit(node) {
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) values.push(node.text);

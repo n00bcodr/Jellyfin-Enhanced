@@ -1,6 +1,190 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/core/answer-first.ts
+  var FAILURE_MS = 6e3;
+  function createAnswerFirst(say, report) {
+    const lines = /* @__PURE__ */ new Map();
+    let told = 0;
+    function attempt(step) {
+      try {
+        step();
+      } catch (error) {
+        report(error);
+      }
+    }
+    const givesState = ({ press }) => press.state !== void 0;
+    function both({ takeBack: later }, { takeBack: earlier }) {
+      return () => {
+        attempt(later);
+        attempt(earlier);
+      };
+    }
+    async function send(key, line) {
+      while (lines.get(key) === line) {
+        const [entry] = line;
+        if (!entry) {
+          lines.delete(key);
+          return;
+        }
+        const { press } = entry;
+        try {
+          const answer = await press.send();
+          if (lines.get(key) !== line) return;
+          line.shift();
+          attempt(() => {
+            press.done?.(answer);
+          });
+        } catch (error) {
+          if (lines.get(key) !== line) return;
+          line.shift();
+          const next = givesState(entry) && line.find(givesState);
+          if (next) {
+            next.takeBack = both(next, entry);
+            continue;
+          }
+          told = Date.now() + FAILURE_MS;
+          attempt(entry.takeBack);
+          attempt(() => {
+            const text = press.failed(error);
+            if (text) say(text);
+          });
+        }
+      }
+    }
+    return {
+      press(press) {
+        const running = lines.get(press.key), line = running ?? [];
+        const before = line.filter(givesState).pop();
+        if (before && before.press.state === press.state) return;
+        const entry = { press, takeBack() {
+        } };
+        line.push(entry);
+        lines.set(press.key, line);
+        try {
+          entry.takeBack = press.show();
+        } catch (error) {
+          line.pop();
+          if (!running) lines.delete(press.key);
+          throw error;
+        }
+        if (givesState(entry) && before && before !== line[0] && before === line[line.length - 2]) {
+          line.splice(-2, 1);
+          entry.takeBack = both(entry, before);
+          const sent = line.slice(0, -1).filter(givesState).pop();
+          if (sent && sent.press.state === press.state) {
+            line.pop();
+            sent.takeBack = both(entry, sent);
+          }
+        }
+        if (!running) void send(press.key, line);
+      },
+      unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
+      busy: () => lines.size > 0 || Date.now() < told,
+      /** Another user: nothing of the one before is sent, shown or said any more. */
+      forget() {
+        lines.clear();
+        told = 0;
+      }
+    };
+  }
+  function answerFirst(JE2) {
+    const core = JE2.core ?? (JE2.core = {});
+    if (core.answerFirst) return core.answerFirst;
+    const { press, forget, ...rest } = createAnswerFirst(
+      (text) => {
+        JE2.toast?.(escapeHtml(text), FAILURE_MS, { failed: true });
+      },
+      (error) => {
+        console.error("🪼 Jellyfin Enhanced: after a press:", error);
+      }
+    );
+    JE2.session?.onUserChange?.("answer-first", forget);
+    return core.answerFirst = {
+      ...rest,
+      press(what) {
+        JE2.session?.checkNow?.("answer-first");
+        press(what);
+      }
+    };
+  }
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/features/shared/idle-control.ts
+  var isIdle = (control) => control.getAttribute("aria-disabled") === "true";
+  function swallow(event) {
+    if (!isIdle(event.currentTarget)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  function setIdle(control, off) {
+    control.addEventListener("click", swallow, true);
+    if (off) {
+      control.setAttribute("aria-disabled", "true");
+      pressOnce();
+    } else control.removeAttribute("aria-disabled");
+  }
+
+  // client/src/features/spoiler-guard/shield.ts
+  var SHIELD = "data-je-guarding";
+  var hides = (rule, wish) => rule !== false && wish !== false;
+  function hiddenParts(config, prefs, series) {
+    const parts = {
+      overview: series ? hides(config?.SpoilerStripSeriesOverview ?? config?.SpoilerStripOverview, prefs.HideSeriesDescriptions) : hides(config?.SpoilerStripOverview, prefs.HideEpisodeDescriptions),
+      seasons: hides(config?.SpoilerStripOverview, prefs.HideEpisodeDescriptions),
+      tagline: hides(config?.SpoilerStripTaglines, prefs.HideTaglines),
+      ratings: hides(config?.SpoilerStripRatings, prefs.HideRatings),
+      tags: hides(config?.SpoilerStripTags, prefs.HideTags),
+      titles: hides(config?.SpoilerReplaceTitle, prefs.ReplaceEpisodeTitles),
+      reviews: hides(config?.SpoilerStripReviews, prefs.HideReviews)
+    };
+    return Object.keys(parts).filter((part) => parts[part]).join(" ");
+  }
+  function shield(root, JE2, prefs, kind) {
+    if (kind !== "series" && kind !== "movie") return;
+    if (kind === "movie" && root.querySelector('.btnPlaystate[data-played="true"]')) return;
+    const config = JE2.pluginConfig, parts = hiddenParts(config, prefs, kind === "series");
+    root.setAttribute(SHIELD, parts);
+    const cover = (cards, hidden) => {
+      if (hidden) {
+        for (const card of root.querySelectorAll(cards)) if (!card.querySelector(".playedIndicator")) card.setAttribute(SHIELD, hidden);
+      }
+    };
+    cover('.card[data-type="Episode"], .listItem[data-type="Episode"]', `picture ${parts}`);
+    const seasonPicture = config?.SpoilerKeepSeasonPosters !== true && prefs.HideSeasonPosters !== false;
+    cover('.card[data-type="Season"], .listItem[data-type="Season"], .season-card', `${seasonPicture ? "picture " : ""}${parts}`);
+    cover(".chapterCard", hides(config?.SpoilerStripChapters, prefs.HideChapterNames) ? "picture titles" : "picture");
+    if (hides(config?.SpoilerStripCast, prefs.HideCast)) cover("#guestCastContent .card", "picture titles");
+  }
+  function unshield(root, own = false) {
+    root.removeAttribute(SHIELD);
+    if (!own) for (const part of root.querySelectorAll(`[${SHIELD}]`)) part.removeAttribute(SHIELD);
+  }
+
   // client/src/features/spoiler-guard/wire.ts
   function record(value) {
     if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("Invalid Spoiler Guard object");
@@ -46,16 +230,20 @@
   // client/generated-shared/stub/client/src/features/spoiler-guard/ownership.ts
   var shared = /* @__PURE__ */ sharedModule("features/spoiler-guard/ownership");
   var export0 = /* @__PURE__ */ sharedExport(shared, "own");
+  var export1 = /* @__PURE__ */ sharedExport(shared, "whenListReady");
 
   // client/generated-shared/stub/client/src/features/spoiler-guard/host.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/spoiler-guard/host");
   var export02 = /* @__PURE__ */ sharedExport(shared2, "spoilerHost");
 
   // client/src/features/spoiler-guard/seerr-toggle.ts
-  var { JE, internal, ctx } = export02();
-  var owner = export0(JE, "seerr-toggle", true);
+  var { JE, internal } = export02();
+  var owner = export0(JE, "seerr-toggle", false);
   var logPrefix = "🪼 Jellyfin Enhanced [SpoilerGuard]:";
-  internal.buildSeerrToggle = function(raw, mediaType) {
+  var latest = null;
+  var stopWaiting = null;
+  var kindOf = (mediaType) => mediaType === "tv" ? "series" : "movie";
+  internal.buildSeerrToggle = function(raw, mediaType, onClose) {
     const data = decodeSeerr(raw);
     const token = owner.lease();
     if (JE.pluginConfig?.SpoilerBlurEnabled !== true) return null;
@@ -71,89 +259,156 @@
     button.dataset.jeMediaType = mediaType;
     const icon = document.createElement("span");
     icon.className = "material-icons";
+    icon.setAttribute("aria-hidden", "true");
     const label = document.createElement("span");
     button.appendChild(icon);
     button.appendChild(label);
     const inherited = data?.jeSpoilerGuardInherited === true;
+    let guarded = data?.jeSpoilerGuard === true;
     function isEnabled() {
-      return data?.jeSpoilerGuard === true || internal.isTmdbEnabled(mediaType, tmdbId, jellyfinMediaId);
+      return guarded || internal.isTmdbEnabled(mediaType, tmdbId, jellyfinMediaId);
     }
+    const key = internal.guardKey("tmdb", internal.pendingKey(mediaType, tmdbId));
+    const pressed = () => JE.core?.answerFirst?.unconfirmed(key);
     function refresh() {
       if (!token.current()) {
         button.disabled = true;
         return;
       }
       const enabled = isEnabled();
-      const onLabel = internal.isTmdbPending(mediaType, tmdbId) ? "spoiler_blur_pending_button_on" : "spoiler_blur_button_on";
+      const waits = internal.isTmdbPending(mediaType, tmdbId) || pressed() === true && !guarded && !jellyfinMediaId;
+      const onLabel = waits ? "spoiler_blur_pending_button_on" : "spoiler_blur_button_on";
       const text = JE.t(enabled ? onLabel : "spoiler_blur_pending_button_off");
       button.classList.toggle("je-spoiler-pending-on", enabled);
       button.setAttribute("aria-pressed", enabled ? "true" : "false");
       const hint = JE.t("spoiler_blur_inherited_hint");
       button.title = inherited && hint !== "spoiler_blur_inherited_hint" ? hint : text;
-      button.disabled = inherited || internal.isStateLoaded() && !internal.isLoadOk();
+      const off = inherited || internal.isStateLoaded() && !internal.isLoadOk();
+      setIdle(button, off && button === document.activeElement);
+      button.disabled = off && !isIdle(button);
+      if (pressed() === false) button.setAttribute("aria-busy", "true");
+      else button.removeAttribute("aria-busy");
       icon.textContent = enabled ? "blur_on" : "blur_off";
       label.textContent = text;
     }
+    const epoch = JE.session ? JE.session.getEpoch() : 0;
+    const sameUser = () => token.current() && (!JE.session || JE.session.isCurrent(epoch));
+    const inWindow = () => {
+      const modal = button.closest(".je-more-info-modal");
+      return sameUser() && button.isConnected && modal?.isConnected === true && !("_isClosing" in modal && modal._isClosing === true);
+    };
+    stopWaiting?.();
     refresh();
-    internal.whenLoaded().then(refresh).catch(function() {
-    });
-    owner.listen(button, "click", function(event) {
+    const stop = stopWaiting = export1(JE, internal, owner, inWindow, refresh, refresh);
+    onClose?.(stop);
+    const say = (name, failed = false) => {
+      JE.toast?.(JE.t(name), void 0, { failed });
+    };
+    function change(enable) {
+      const answers = answerFirst(JE), content = button.closest(".modal-content"), uncovered = enable && !isEnabled();
+      const failed = (error) => {
+        if (!sameUser()) return null;
+        console.warn(`${logPrefix} Seerr toggle failed:`, error);
+        return JE.t("spoiler_blur_pending_error_toast");
+      };
+      const here = () => latest?.key === key ? latest : null;
+      const refreshAll = () => {
+        refresh();
+        here()?.refresh();
+      };
+      const drawn = () => {
+        refresh();
+        return () => {
+          if (enable) {
+            for (const part of [content, here()?.button.closest(".modal-content")]) if (part) unshield(part);
+          }
+          refreshAll();
+        };
+      };
+      if (enable) answers.press({
+        key,
+        state: true,
+        failed,
+        show() {
+          if (content && uncovered) shield(content, JE, internal.getUserPrefs(), kindOf(mediaType));
+          return drawn();
+        },
+        send: () => internal.enableForTmdb(mediaType, tmdbId, displayName),
+        done(result) {
+          refreshAll();
+          if (sameUser() && pressed() === void 0) say(result?.promoted === "pending" ? "spoiler_blur_pending_enabled_toast" : "spoiler_blur_enabled_toast");
+        }
+      });
+      else answers.press({
+        key,
+        state: false,
+        failed,
+        show: drawn,
+        async send() {
+          const result = await internal.disableForTmdb(mediaType, tmdbId);
+          const outcomes = await Promise.allSettled((data?.jeSpoilerGuardItems || []).map((id) => {
+            if (!sameUser()) throw new Error("Another user is signed in");
+            return mediaType === "tv" ? internal.disableForSeries(id) : internal.disableForMovie(id);
+          }));
+          if (result?.removed === false && !outcomes.some((outcome) => outcome.status === "fulfilled")) throw new Error("The server took no guard off");
+          const whole = outcomes.every((outcome) => outcome.status === "fulfilled");
+          const copies = whole && mediaType === "movie" ? /* @__PURE__ */ new Set([...data?.jeSpoilerGuardItems || [], ...jellyfinMediaId ? [jellyfinMediaId] : []]) : [];
+          const still = await Promise.all([...copies].map((id) => internal.isMovieInScope(id).catch(() => null)));
+          return still.includes(true) ? "collection" : whole && !still.includes(null) ? "free" : "unknown";
+        },
+        done(left) {
+          guarded = left !== "free";
+          if (!guarded) raw.jeSpoilerGuard = false;
+          refreshAll();
+          if (sameUser() && pressed() === void 0) say(left === "free" ? "spoiler_blur_pending_disabled_toast" : left === "collection" ? "spoiler_blur_inherited_hint" : "spoiler_blur_pending_error_toast", left === "unknown");
+        }
+      });
+    }
+    let asking = false;
+    function press() {
+      if (button.disabled || isIdle(button) || asking || !internal.isLoadOk()) return;
+      if (!(pressed() ?? isEnabled())) {
+        change(true);
+        return;
+      }
+      asking = true;
+      internal.confirmDisableSpoiler().then((yes) => {
+        if (yes && inWindow()) change(false);
+      }).catch((error) => {
+        if (sameUser()) console.warn(`${logPrefix} Seerr toggle failed:`, error);
+      }).finally(() => {
+        asking = false;
+      });
+    }
+    button.addEventListener("click", function(event) {
       event.preventDefault();
       event.stopPropagation();
-      if (button.disabled) return;
-      button.disabled = true;
-      let wasEnabled = isEnabled();
-      const modal = button.closest(".je-more-info-modal");
-      const epoch = JE.session ? JE.session.getEpoch() : 0;
-      const sameUser = () => token.current() && (!JE.session || JE.session.isCurrent(epoch));
-      const sameView = () => sameUser() && button.isConnected && modal?.isConnected === true && button.closest(".je-more-info-modal") === modal && !("_isClosing" in modal && modal._isClosing === true);
-      void (async function() {
-        let changed = false;
-        try {
-          await internal.whenLoaded();
-          if (!sameView() || !internal.isLoadOk()) return;
-          wasEnabled = isEnabled();
-          if (wasEnabled) {
-            if (!sameView() || !await internal.confirmDisableSpoiler() || !sameView()) return;
-            const result = await internal.disableForTmdb(mediaType, tmdbId);
-            if (!sameView()) return;
-            const items = data?.jeSpoilerGuardItems || [];
-            const outcomes = await Promise.allSettled(items.map((id) => sameView() ? mediaType === "tv" ? internal.disableForSeries(id) : internal.disableForMovie(id) : Promise.resolve()));
-            if (!sameView()) return;
-            const removed = result?.removed !== false || outcomes.some((outcome) => outcome.status === "fulfilled");
-            const failed = !removed || outcomes.some((outcome) => outcome.status === "rejected");
-            JE.toast?.(JE.t(failed ? "spoiler_blur_pending_error_toast" : "spoiler_blur_pending_disabled_toast"));
-            if (!removed) return;
-          } else {
-            const result = await internal.enableForTmdb(mediaType, tmdbId, displayName);
-            if (!sameView()) return;
-            JE.toast?.(JE.t(result?.promoted === "pending" ? "spoiler_blur_pending_enabled_toast" : "spoiler_blur_enabled_toast"));
-          }
-          changed = true;
-        } catch (e) {
-          if (!sameView()) return;
-          console.warn(`${logPrefix} Seerr toggle failed:`, e);
-          JE.toast?.(JE.t("spoiler_blur_pending_error_toast"));
-        } finally {
-          if (sameView()) refresh();
-          button.disabled = inherited || !sameView() || !internal.isLoadOk();
-        }
-        if (changed && sameView()) {
-          try {
-            await ctx.peer("jellyseerrMoreInfo")?.open?.(tmdbId, mediaType);
-          } catch (error) {
-            if (sameView()) console.warn(`${logPrefix} Seerr refresh failed:`, error);
-          }
-        }
-      })();
+      if (button.disabled || isIdle(button) || !token.current()) return;
+      pressOnce();
+      if (internal.isStateLoaded()) {
+        press();
+        return;
+      }
+      setIdle(button, true);
+      void internal.whenLoaded().then(() => {
+        refresh();
+        if (inWindow()) press();
+      });
     });
+    latest = { key, button, refresh };
     return button;
   };
-  internal.appendSeerrToggle = function(mount, raw, mediaType) {
+  internal.appendSeerrToggle = function(mount, raw, mediaType, onClose) {
     if (!mount) return;
     try {
-      const button = internal.buildSeerrToggle(raw, mediaType);
-      if (button) mount.appendChild(button);
+      const button = internal.buildSeerrToggle(raw, mediaType, onClose);
+      if (!button) return;
+      mount.appendChild(button);
+      const content = mount.closest(".modal-content"), data = decodeSeerr(raw);
+      if (!content || data?.jeSpoilerGuard === true) return;
+      const sent = JE.core?.answerFirst?.unconfirmed(internal.guardKey("tmdb", internal.pendingKey(mediaType, data?.id)));
+      if (sent === void 0) unshield(content);
+      else if (sent === true) shield(content, JE, internal.getUserPrefs(), kindOf(mediaType));
     } catch (e) {
       console.warn(`${logPrefix} Seerr toggle render failed:`, e);
     }

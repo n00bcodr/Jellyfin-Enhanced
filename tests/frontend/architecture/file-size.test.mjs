@@ -1,5 +1,6 @@
 // frontend.md §5.1: every client/src .ts file ≤ 800 lines (`*-styles.ts` / `*.css` ≤ 1500; files with a
 // generated header are exempt). Today's offenders are frozen in size-baseline.json and may only shrink.
+// je-test: with client-sources
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareCounts, MAX_LINES, MAX_STYLE_LINES, readJson, sizeOffenders, withoutComments } from './scan.mjs';

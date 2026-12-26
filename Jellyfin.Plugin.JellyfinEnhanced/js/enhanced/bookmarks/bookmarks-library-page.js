@@ -19,16 +19,62 @@
   var shared2 = /* @__PURE__ */ sharedModule("features/bookmarks/lifetime");
   var export0 = /* @__PURE__ */ sharedExport(shared2, "createLifetime");
 
-  // client/src/features/shared/dom.ts
-  function createCustomElement(tag, is) {
-    const create = document.createElement;
-    const element = create.call(document, tag, is);
-    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
-    return element;
+  // client/src/features/shared/standalone-page.ts
+  var BEHIND = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-behind");
+  var TITLE = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-title");
+  var pageHeading = () => document.querySelector(".headerLeft .pageTitle");
+  var showsTitle = (name, heading = pageHeading()) => !!name && document.title === name && (!heading || heading.textContent === name);
+  function shownView(...own) {
+    const shown = [":not(.hide)", ...own.map((id) => `:not(#${id})`)].join("");
+    return document.querySelector(`.mainAnimatedPage${shown}, #displayPreferencesPage${shown}`);
+  }
+  function viewBehind(page, covered) {
+    const behind = covered[BEHIND] ?? covered;
+    if (behind === covered) {
+      const heading = pageHeading();
+      behind[TITLE] = heading?.classList.contains("pageTitleWithLogo") ? null : heading?.textContent ?? "";
+    }
+    return page[BEHIND] = behind;
+  }
+  function restoreView(previous, closing, detail) {
+    previous.classList.remove("hide");
+    const saved = previous[TITLE];
+    if (saved !== void 0 && showsTitle(closing?.getAttribute("data-title"))) {
+      window.LibraryMenu?.setTitle(saved);
+    }
+    previous.dispatchEvent(new CustomEvent("viewshow", { bubbles: true, detail: { type: "interior", isRestored: true, ...detail } }));
+  }
+  var DRAWER = ".mainDrawer-scrollContainer";
+  var pluginPageLink = (page) => `a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.${page}"]`;
+  var findPluginPageLink = (pluginPage) => document.querySelector(DRAWER)?.querySelector(pluginPageLink(pluginPage)) ?? null;
+  var onPluginPages = (page) => page.forPluginPages() && !!findPluginPageLink(page.pluginPage);
+  var hasAddress = (page) => page.enabled() && (page.opensBesideTab === true || !page.tabbed());
+  var opensAtAddress = (page) => hasAddress(page) && !onPluginPages(page);
+
+  // client/src/features/bookmarks/library-standalone.ts
+  function libraryStandalone(JE) {
+    const ownsAddress = (hash, path) => hash.startsWith("#/bookmarks") || path === "/bookmarks";
+    return {
+      group: "bookmarks-library",
+      watcher: "bookmarks",
+      logPrefix: "🪼 Jellyfin Enhanced: Bookmarks Library:",
+      pluginPage: "BookmarksPage",
+      link: {
+        className: "je-nav-bookmarks-item",
+        icon: "bookmarks",
+        title: () => JE.t("bookmarks_library_title"),
+        after: ["je-nav-hidden-content-item", "je-nav-calendar-item"]
+      },
+      enabled: () => !!JE.pluginConfig?.BookmarksEnabled,
+      tabbed: () => !!(JE.pluginConfig?.BookmarksUseCustomTabs || JE.pluginConfig?.BookmarksUseNativeTab),
+      forPluginPages: () => !!JE.pluginConfig?.BookmarksUsePluginPages,
+      ownsAddress,
+      intercepts: ownsAddress
+    };
   }
 
   // client/src/features/bookmarks/library-page.ts
-  var { ctx, host, getApi } = export1();
+  var { ctx } = export1();
   function install(JE) {
     const lifetime = export0(ctx, "library-page");
     const setInterval = lifetime.interval;
@@ -39,7 +85,6 @@
       if (!fn) throw new Error("Missing bookmark module: renderIfSectionExists");
       return fn(...args);
     };
-    const logPrefix = "🪼 Jellyfin Enhanced: Bookmarks Library:";
     const LOCATION_WATCH_INTERVAL_MS = 150;
     const pageState = {
       pageVisible: false,
@@ -47,12 +92,7 @@
       locationSignature: null,
       locationTimer: null
     };
-    function isPluginPagesActive() {
-      const config = JE?.pluginConfig || {};
-      if (!config.BookmarksUsePluginPages) return false;
-      const sb = document.querySelector(".mainDrawer-scrollContainer");
-      return !!sb?.querySelector('a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.BookmarksPage"]');
-    }
+    const address = libraryStandalone(JE);
     function createPageContainer() {
       let page = document.getElementById("je-bookmarks-standalone-page");
       if (!page) {
@@ -83,9 +123,7 @@
     }
     function showPage() {
       if (pageState.pageVisible) return;
-      if (isPluginPagesActive()) return;
-      if (JE?.pluginConfig?.BookmarksUseCustomTabs) return;
-      if (JE?.pluginConfig?.BookmarksUseNativeTab) return;
+      if (!opensAtAddress(address)) return;
       pageState.pageVisible = true;
       startLocationWatcher();
       const page = createPageContainer();
@@ -93,9 +131,9 @@
       if (window.location.hash !== expectedHash) {
         history.pushState({ page: "bookmarks" }, "Bookmarks", expectedHash);
       }
-      const activePage = document.querySelector(".mainAnimatedPage:not(.hide):not(#je-bookmarks-standalone-page)");
+      const activePage = shownView("je-bookmarks-standalone-page");
       if (activePage) {
-        pageState.previousPage = activePage;
+        pageState.previousPage = viewBehind(page, activePage);
         activePage.classList.add("hide");
         activePage.dispatchEvent(
           new CustomEvent("viewhide", {
@@ -135,14 +173,8 @@
           })
         );
       }
-      if (pageState.previousPage && !document.querySelector(".mainAnimatedPage:not(.hide):not(#je-bookmarks-standalone-page)")) {
-        pageState.previousPage.classList.remove("hide");
-        pageState.previousPage.dispatchEvent(
-          new CustomEvent("viewshow", {
-            bubbles: true,
-            detail: { type: "interior", isRestored: true }
-          })
-        );
+      if (pageState.previousPage && !shownView("je-bookmarks-standalone-page")) {
+        restoreView(pageState.previousPage, page);
       }
       pageState.pageVisible = false;
       pageState.previousPage = null;
@@ -174,16 +206,6 @@
         hidePage();
       }
     }
-    function interceptNavigation(e) {
-      const url = "newURL" in e && typeof e.newURL === "string" ? new URL(e.newURL) : window.location;
-      const hash = url.hash;
-      const path = url.pathname;
-      if (hash.startsWith("#/bookmarks") || path === "/bookmarks") {
-        if (e?.stopImmediatePropagation) e.stopImmediatePropagation();
-        if (e?.preventDefault) e.preventDefault();
-        showPage();
-      }
-    }
     function handleViewShow(e) {
       const targetPage = e.target;
       if (!(targetPage instanceof Element) || targetPage.id === "je-bookmarks-standalone-page") return;
@@ -198,64 +220,10 @@
         hidePage();
       }
     }
-    function injectNavigation() {
-      if (!JE?.pluginConfig?.BookmarksEnabled) return;
-      if (isPluginPagesActive()) return;
-      if (JE?.pluginConfig?.BookmarksUseCustomTabs) return;
-      if (JE?.pluginConfig?.BookmarksUseNativeTab) return;
-      const sb = document.querySelector(".mainDrawer-scrollContainer");
-      const pluginPageItem = sb?.querySelector(
-        'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.BookmarksPage"]'
-      );
-      if (pluginPageItem) {
-        pluginPageItem.style.setProperty("display", "none", "important");
-      }
-      if (document.querySelector(".je-nav-bookmarks-item")) return;
-      const jellyfinEnhancedSection = document.querySelector(".jellyfinEnhancedSection");
-      if (jellyfinEnhancedSection) {
-        const navItem = createCustomElement("a", "emby-linkbutton");
-        navItem.className = "navMenuOption lnkMediaFolder emby-button je-nav-bookmarks-item";
-        navItem.href = "#";
-        const iconSpan = document.createElement("span");
-        iconSpan.className = "navMenuOptionIcon material-icons";
-        iconSpan.textContent = "bookmarks";
-        navItem.appendChild(iconSpan);
-        const textSpan = document.createElement("span");
-        textSpan.className = "sectionName navMenuOptionText";
-        textSpan.textContent = JE.t("bookmarks_library_title");
-        navItem.appendChild(textSpan);
-        navItem.addEventListener("click", (e) => {
-          e.preventDefault();
-          showPage();
-        });
-        const hiddenNav = jellyfinEnhancedSection.querySelector(".je-nav-hidden-content-item");
-        const calendarNav = jellyfinEnhancedSection.querySelector(".je-nav-calendar-item");
-        const insertAfter = hiddenNav || calendarNav;
-        if (insertAfter && insertAfter.nextSibling) {
-          jellyfinEnhancedSection.insertBefore(navItem, insertAfter.nextSibling);
-        } else {
-          jellyfinEnhancedSection.appendChild(navItem);
-        }
-        console.log(`${logPrefix} Navigation item injected`);
-      }
-    }
-    function setupNavigationWatcher() {
-      if (!JE?.pluginConfig?.BookmarksEnabled) return;
-      if (isPluginPagesActive()) return;
-      if (JE?.pluginConfig?.BookmarksUseCustomTabs) return;
-      if (JE?.pluginConfig?.BookmarksUseNativeTab) return;
-      lifetime.keep(JE.helpers.onSidebarRebuilt("bookmarks", ".je-nav-bookmarks-item", () => {
-        if (isPluginPagesActive()) return;
-        injectNavigation();
-      }));
-    }
     Object.assign(internal, {
-      isPluginPagesActive,
       showPage,
-      injectNavigation,
-      setupNavigationWatcher,
+      hidePage,
       handleNavigation,
-      interceptNavigation,
       handleViewShow,
       handleNavClick
     });

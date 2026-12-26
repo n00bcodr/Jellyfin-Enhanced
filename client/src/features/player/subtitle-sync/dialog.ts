@@ -10,7 +10,7 @@
  * track-controls.ts), so its slider, its G/H keys and JE's [ ] shortcuts keep agreeing with it.
  * jellyfin-web keeps that offset within ±30 s, and a positive offset shows subtitles earlier.
  *
- * The dialog pauses playback while it is open and resumes it on close only when it paused it.
+ * The dialog pauses playback while it is open (not in a SyncPlay group) and resumes it on close only when it paused it.
  *
  * Upstream ships this as its own component script (enhanced/player/subtitle-sync.js). The component
  * list is pinned here, so auto-skip.ts, the entry before it in upstream's order, installs it.
@@ -26,6 +26,8 @@ import { createTrackLookup, TIMEOUTS, trackLabel, type TrackAnswer } from './tra
 import { createView, OVERLAY_ID, part, searchInput, type DialogState } from './view';
 import { clientRendersSubtitles, createSubtitleWatch, cueSample, linesStillShown, rendererKey, rendererOf, sameRenderer, syncSupport, videoSrc } from './watch';
 import { createCustomElement } from '../../shared/dom';
+import { latinCombo } from '../../shared/latin-combo';
+import { osdElement, playerVideo } from '../../shared/osd-playback';
 
 const BUTTON_ID = 'je-subtitle-sync-btn';
 const STYLE_ID = 'je-subtitle-sync-style';
@@ -78,7 +80,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
         const value = JE.t(key);
         return value && value !== key ? value : fallback;
     };
-    const getVideo = (): HTMLVideoElement | null => ctx.own.player?.getVideo?.() || document.querySelector('video');
+    const getVideo = (): HTMLVideoElement | null => ctx.own.player?.getVideo?.() ?? playerVideo();
     const watch = createSubtitleWatch(getVideo);
     const view = createView(watch, tr);
 
@@ -170,7 +172,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
                     label: tr('subtitle_sync_choose_track', 'Choose subtitles'),
                     run: () => {
                         closeDialog();
-                        document.querySelector<HTMLElement>('.videoOsdBottom .btnSubtitles')?.click();
+                        osdElement('.videoOsdBottom .btnSubtitles')?.click();
                     },
                 });
             } else if (track.error === 'image') {
@@ -233,7 +235,8 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
             view.setStatus(state, tr('subtitle_sync_jump_unavailable', 'This stream can only jump within the part the server has prepared so far, and that line is outside it.'), 'error');
             return;
         }
-        state.video.currentTime = Math.max(0, elementTime);
+        const target = Math.max(0, elementTime);
+        if (!ctx.own.player?.group?.seek(state.video, target)) state.video.currentTime = target;
         closeDialog();
     }
 
@@ -323,10 +326,10 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
         }
         if (target.classList.contains('je-subsync-input')) return;
         // The open shortcut closes the dialog again.
-        const combo = typeof JE.keyCombo === 'function' ? JE.keyCombo(e) : null;
-        const canonical = ctx.peer('canonicalCombo');
-        const bound = JE.state?.activeShortcuts?.SubtitleSync;
-        if (combo && bound && (typeof canonical === 'function' ? canonical(bound) === canonical(combo) : bound === combo)) {
+        const canonical = ctx.peer('canonicalCombo') ?? ((combo: unknown) => combo);
+        const shortcuts = JE.state?.activeShortcuts ?? {}, bound = shortcuts.SubtitleSync;
+        const combo = typeof JE.keyCombo === 'function' ? latinCombo(JE.keyCombo(e), e, Object.values(shortcuts).map(canonical)) : null;
+        if (combo && bound && canonical(bound) === canonical(combo)) {
             e.preventDefault();
             closeDialog();
         }
@@ -381,7 +384,8 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
         // Changes already on screen are recorded first, so only later ones count as made while the dialog
         // was open (see closeDialog).
         watch.noteRenderer();
-        const wasPlaying = !video.paused && !video.ended;
+        // A SyncPlay group plays on, and so does this player: paused, it would be behind the others.
+        const wasPlaying = !video.paused && !video.ended && !ctx.own.player?.group?.active();
         if (wasPlaying) video.pause();
         const overlay = view.buildOverlay();
         const state: DialogState = {
@@ -528,7 +532,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
             existing?.remove();
             return;
         }
-        const subtitlesButton = document.querySelector('.videoOsdBottom .btnSubtitles');
+        const subtitlesButton = osdElement('.videoOsdBottom .btnSubtitles');
         if (!subtitlesButton) return;
         if (existing && existing.previousElementSibling === subtitlesButton) return;
         existing?.remove();
@@ -547,6 +551,13 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
         });
         subtitlesButton.insertAdjacentElement('afterend', button);
     };
+    JE.live?.feature({
+        name: 'subtitle-sync-button', settings: ['subtitleSyncButtonEnabled'], words: true,
+        apply({ words }) {
+            if (words) document.getElementById(BUTTON_ID)?.remove();
+            JE.addSubtitleSyncButton();
+        }
+    });
 
     JE.session?.onUserChange?.('subtitle-sync', () => {
         closeDialog({ resume: false });

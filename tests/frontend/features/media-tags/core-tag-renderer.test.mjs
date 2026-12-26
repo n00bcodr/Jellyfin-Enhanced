@@ -5,7 +5,7 @@ function setup(t,config={}){
  const saved=[], renderers=new Map(), changes=new Map();let scans=0;
  const h=createHarness({html:'<div class="card"><div class="cardScalable"><div class="cardImageContainer"></div><div class="je-tag-host"></div></div></div>',JE:{currentSettings:{tags:true},pluginConfig:config,session:{getUserId:()=> 'a',getServerId:()=> 's',onUserChange:(name,fn)=>changes.set(name,fn)},_cacheManager:{register:fn=>saved.push(fn),markDirty(){}},tagPipeline:{tagStripRevision:()=> 'none',registerRenderer:(name,r)=>renderers.set(name,r),getRenderer:name=>renderers.get(name),clearProcessed(){},scheduleScan:()=>scans++}}});
  t.after(()=>h.close());h.load('core/ui-kit.js');h.load('core/tag-renderer-base.js');
- const spec={logPrefix:'test',settingKey:'tags',containerClass:'test-overlay',taggedAttr:'jeTestTagged',styleId:'test-tag-css',buildCss:()=>'.test-overlay{color:red}',position:{userKey:'position',pluginKey:'Position',fallback:'top-right'},cache:{key:'test-v2',legacyPrefix:'oldtest',hotBucket:'test',pruneOnSave:true},pipeline:{render(ctx,el,item){if(item.Id)ctx.setPersistent(item.Id,item);const overlay=h.document.createElement('div');overlay.className='test-overlay';overlay.innerHTML='<span></span>';ctx.commitOverlay(el,overlay);}}};
+ const spec={logPrefix:'test',settingKey:'tags',containerClass:'test-overlay',taggedAttr:'jeTestTagged',styleId:'test-tag-css',buildCss:()=>'.test-overlay{color:red}',position:{userKey:'position',pluginKey:'Position',fallback:'top-right'},cache:{key:'test-v2',legacyPrefix:'oldtest',hotBucket:'test'},pipeline:{render(ctx,el,item){if(item.Id)ctx.setPersistent(item.Id,item);const overlay=h.document.createElement('div');overlay.className='test-overlay';overlay.innerHTML='<span></span>';ctx.commitOverlay(el,overlay);}}};
  return Object.assign(h,{spec,saved,renderers,changes,scans:()=>scans,register:()=>h.JE.core.tagRenderer.register('test',spec),host:h.document.querySelector('.je-tag-host')});
 }
 test('tag registration preserves enabled contract, hooks and real overlay DOM',t=>{
@@ -17,8 +17,8 @@ test('tag registration preserves enabled contract, hooks and real overlay DOM',t
  h.JE.currentSettings.tags=true;h.JE.core.tagRenderer.reinitialize('test',h.spec);assert.equal(h.scans(),1);assert.equal(h.document.querySelectorAll('#test-tag-css').length,1);
 });
 test('tag position resolves user then administrator then fallback',t=>{
- const h=setup(t,{Position:'bottom-left'});let p=h.JE.core.tagRenderer.resolvePosition('position','Position','top-right');assert.equal(p.bottomVal,'6px');assert.equal(p.leftVal,'6px');
- h.JE.currentSettings.position='top-right';p=h.JE.core.tagRenderer.resolvePosition('position','Position','bottom-left');assert.equal(p.needsTopRightOffset,true);
+ const h=setup(t,{Position:'bottom-left'});let p=h.JE.core.tagRenderer.resolvePosition('position','Position','top-right');assert.equal(p.pos,'bottom-left');
+ h.JE.currentSettings.position='top-right';p=h.JE.core.tagRenderer.resolvePosition('position','Position','bottom-left');assert.equal(p.pos,'top-right');
  delete h.JE.currentSettings.position;delete h.JE.pluginConfig.Position;assert.equal(h.JE.core.tagRenderer.resolvePosition('position','Position','bottom-right').pos,'bottom-right');
 });
 test('tag cache rejects previous-owner data and clears hot/persistent state on user change',t=>{
@@ -61,6 +61,14 @@ test('corner stacking separates top and bottom overlays and clears stale transfo
  const h=setup(t);for(const corner of ['top-right','bottom-left'])for(let i=0;i<2;i++){const el=h.document.createElement('div');el.dataset.jeCorner=corner;el.getBoundingClientRect=()=>({top:10,bottom:30,height:20});h.host.append(el);}
  h.JE.core.tagRenderer.applyCornerStacking(h.host);assert.equal(h.host.children[1].style.transform,'translateY(24px)');assert.equal(h.host.children[3].style.transform,'translateY(-24px)');
  h.host.children[0].remove();h.JE.core.tagRenderer.applyCornerStacking(h.host);assert.equal(h.host.children[0].style.transform,'');
+});
+test('without the layout controller, overlays that land in one corner are stacked in the next frame, and again when one goes',t=>{
+ const h=setup(t);const ctxs=['one','two'].map(name=>h.JE.core.tagRenderer.register(name,{...h.spec,containerClass:`${name}-overlay`,taggedAttr:`je${name}Tagged`,cache:undefined}));
+ const frames=[];h.window.requestAnimationFrame=fn=>frames.push(fn);let measured=0;
+ const overlays=ctxs.map((ctx,i)=>{const el=h.document.createElement('div');el.className=`${['one','two'][i]}-overlay`;el.innerHTML='<span></span>';el.getBoundingClientRect=()=>{measured++;return {top:10,bottom:30,height:20};};assert.equal(ctx.commitOverlay(h.host,el),true);return el;});
+ assert.equal(frames.length,1,'one pass for every overlay of the frame');assert.equal(measured,0);
+ frames.shift()();assert.equal(overlays[1].style.transform,'translateY(24px)');
+ ctxs[0].removeExistingOverlay(h.host);frames.shift()();assert.equal(overlays[1].style.transform,'');
 });
 test('corrupt same-owner tag cache recovers without preventing renderer registration',t=>{
  const h=setup(t,{TagCacheServerMode:false});h.window.localStorage.setItem('test-v2:identity-owner','s:a');h.window.localStorage.setItem('test-v2','{broken');

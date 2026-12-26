@@ -10,6 +10,37 @@
     return shared(feature, core, slots);
   }
 
+  // client/src/features/seerr/origin.ts
+  function text(read) {
+    try {
+      const value = read();
+      return typeof value === "string" && value ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  function captureOrigin(host) {
+    const session = host.JE.session;
+    const epoch = session?.getEpoch?.() ?? null;
+    const user = () => text(() => host.apiClient()?.getCurrentUserId?.());
+    const server = () => text(() => {
+      const client = host.apiClient();
+      const id = client?.serverId;
+      return typeof id === "function" ? Reflect.apply(id, client, []) : id;
+    });
+    const startClient = host.apiClient();
+    const root = () => text(() => host.apiClient()?.getUrl("/"));
+    const token = () => text(() => host.apiClient()?.accessToken?.());
+    const startRoot = root();
+    const startToken = token();
+    const startUser = user();
+    const startServer = server();
+    return {
+      epoch,
+      current: () => host.apiClient() === startClient && root() === startRoot && token() === startToken && (epoch === null || session?.isCurrent?.(epoch) !== false) && user() === startUser && server() === startServer
+    };
+  }
+
   // client/src/features/seerr/host-details.ts
   function bridge() {
     const host = window;
@@ -26,7 +57,7 @@
     let ctx = detailsContexts.get(JE2);
     if (!ctx) {
       ctx = featureContext("seerr", JE2, {
-        internalSlots: ["moreInfoModal"],
+        internalSlots: ["moreInfoModal", "seerrAsked"],
         internalsObject: () => JE2.internals ?? (JE2.internals = {})
       });
       detailsContexts.set(JE2, ctx);
@@ -39,15 +70,13 @@
   }
   function translator(JE2) {
     return (key, fallback = "", params) => {
-      const text = params ? JE2.t?.(key, params) : JE2.t?.(key);
-      return text || fallback;
+      const text2 = params ? JE2.t?.(key, params) : JE2.t?.(key);
+      return text2 || fallback;
     };
   }
-  function escaper(JE2) {
-    return (value) => {
-      if (JE2.escapeHtml) return JE2.escapeHtml(value);
-      return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
-    };
+  function identityLease(JE2) {
+    const host = window;
+    return captureOrigin({ JE: JE2, apiClient: () => host.ApiClient }).current;
   }
   var SEERR_LOG = "🪼 Jellyfin Enhanced:";
 
@@ -89,20 +118,14 @@
     return filled(value);
   }
 
-  // client/src/features/seerr/details/domain/links.ts
-  function urlSafePath(path) {
-    return path.replace(/[\s'"()\\<>]/g, (character) => encodeURIComponent(character).replace(
-      /[()']/g,
-      (escaped) => `%${escaped.charCodeAt(0).toString(16).toUpperCase()}`
-    ));
-  }
+  // client/src/core/tmdb-image.ts
+  var isSafeTmdbImagePath = (path) => typeof path === "string" && /^\/[\w.-]+\.(?:jpe?g|png|webp|avif|svg)$/i.test(path);
   function tmdbImage(size, path) {
-    const value = str(path);
-    return value ? `https://image.tmdb.org/t/p/${size}${urlSafePath(value)}` : "";
+    const file = isSafeTmdbImagePath(path) ? path : "";
+    return file && `https://image.tmdb.org/t/p/${size}${file}`;
   }
-  function isPosterPath(value) {
-    return typeof value === "string" && /^\/[a-zA-Z0-9._-]+\.[a-zA-Z]+$/.test(value);
-  }
+
+  // client/src/features/seerr/details/domain/links.ts
   function detailsHref(itemId) {
     return `#!/details?id=${encodeURIComponent(itemId)}`;
   }
@@ -175,18 +198,84 @@
     return presence;
   }
 
+  // client/src/features/seerr/details/domain/request-more.ts
+  var NO_SEASON = {};
+  function createSeasonQuestion(rules, details) {
+    const seasons = requestableSeasons(details);
+    const mediaInfo = record(details.mediaInfo);
+    const jellyfinMediaId = filled(mediaInfo?.jellyfinMediaId);
+    const everySeason = Object.fromEntries(seasons.map((number) => [number, true]));
+    const statusesWith = (requests) => mergeSeasonStatuses(requests, details.id, mediaInfo?.seasons);
+    const requestable = (statuses, presence) => seasons.some((number) => rules.isRequestable(rules.effectiveMediaStatus(statuses.get(number), jellyfinMediaId, presence, number)));
+    const requestsCouldDecide = (presence) => [[], ...Object.values(rules.REQUEST).map((status) => [
+      { type: "tv", media: { tmdbId: details.id }, seasons: seasons.map((seasonNumber) => ({ seasonNumber, status })) }
+    ])].some((requests) => requestable(statusesWith(requests), presence));
+    return {
+      seasons,
+      jellyfinMediaId,
+      statusesWith,
+      requestable,
+      /** False when no request list can make a season requestable, given these seasons in Jellyfin; null: it may lack them all. */
+      needsRequests: (presence) => requestsCouldDecide(presence ?? NO_SEASON),
+      /** Whether the request list decides whatever Jellyfin has, so that it has to be read first. */
+      needsRequestsWhateverJellyfinHas: () => requestsCouldDecide(everySeason),
+      /** Whether the answer for these statuses depends on which seasons Jellyfin has. */
+      presenceDecides: (statuses) => requestable(statuses, NO_SEASON) !== requestable(statuses, everySeason)
+    };
+  }
+
   // client/src/features/seerr/details/moreinfo/scope.ts
+  function createModalScope() {
+    const controller = new AbortController();
+    const disposers = /* @__PURE__ */ new Set();
+    return {
+      signal: controller.signal,
+      requests: 0,
+      onDispose(callback) {
+        if (controller.signal.aborted) callback();
+        else disposers.add(callback);
+      },
+      dispose() {
+        controller.abort();
+        for (const dispose of [...disposers]) dispose();
+        disposers.clear();
+      }
+    };
+  }
   function isLive(state2, modal) {
     return modal !== null && state2.currentModal === modal && modal._isClosing !== true;
   }
+
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/features/shared/seerr-failure.ts
+  function property(value, key) {
+    if (typeof value !== "object" || value === null) return void 0;
+    const found = Reflect.get(value, key);
+    return found;
+  }
+  function errorStatus(error) {
+    const status = property(error, "status");
+    return typeof status === "number" ? status : null;
+  }
+
+  // client/src/features/shared/last-shown.ts
+  function isAway(error) {
+    const status = errorStatus(error);
+    return status === null || status === 408 || status === 429 || status >= 500;
+  }
+  var ASK_AGAIN = [5e3, 3e4, 12e4];
 
   // client/src/features/seerr/details/moreinfo/seasons-entry.ts
   var JE = bridge();
   var internal = moreInfoRegistry(JE);
   var { state } = internal;
   var logPrefix = `${SEERR_LOG} Jellyseerr More Info:`;
-  var escapeHtml = escaper(JE);
   var t = translator(JE);
+  var episodeCount = (season) => t("jellyseerr_modal_season_episodes", "{count} Episodes", { count: num(season.episodeCount) ?? 0 });
   async function lookupSeason(tmdbId, seasonNumber, options) {
     try {
       const detail = await JE.jellyseerrAPI?.fetchTvSeasonDetails?.(tmdbId, seasonNumber, options);
@@ -205,18 +294,16 @@
     }
     if (!season.posterPath) {
       const candidate = filled(tmdbSeason?.poster_path) ?? filled(own?.posterPath);
-      const fallback = isPosterPath(candidate) ? candidate : details.posterPath;
-      if (isPosterPath(fallback)) {
+      const fallback = isSafeTmdbImagePath(candidate) ? candidate : details.posterPath;
+      if (isSafeTmdbImagePath(fallback)) {
         season.posterPath = fallback;
         const posterEl = card.querySelector(".season-poster");
         if (posterEl) {
           const source = tmdbImage("w185", fallback);
-          const existing = posterEl.querySelector("img");
-          if (existing) {
-            if (existing.src !== source) existing.src = source;
-          } else {
-            const image = document.createElement("img");
-            image.src = source;
+          const image = posterEl.querySelector("img") ?? document.createElement("img");
+          image.referrerPolicy = "no-referrer";
+          if (image.src !== source) image.src = source;
+          if (!image.parentNode) {
             image.alt = card.querySelector(".season-name")?.textContent ?? "";
             posterEl.appendChild(image);
           }
@@ -243,7 +330,7 @@
       if (year) {
         const metaEl = card.querySelector(".season-meta");
         if (metaEl && !(metaEl.textContent ?? "").includes(String(year))) {
-          metaEl.textContent = `${num(season.episodeCount) ?? 0} Episodes • ${year}`;
+          metaEl.textContent = `${episodeCount(season)} • ${year}`;
         }
       }
     }
@@ -279,97 +366,140 @@
       console.debug(`${logPrefix} Failed to backfill season metadata:`, error);
     }
   }
-  function linkChip(className, itemId, label) {
+  var isHiddenSeries = (details) => record(details.mediaInfo)?.jellyfinMediaIdHidden === true;
+  function seasonChip(className, itemId, label) {
+    if (!itemId) return `<span class="season-link-chip ${className}">${label}</span>`;
     return `<a is="emby-linkbutton" class="season-link-chip ${className}" href="${escapeHtml(detailsHref(itemId))}">${label}</a>`;
   }
-  function buildSeasonAvailabilityLinks(season, seasonId = null, seasonId4k = null) {
+  function buildSeasonAvailabilityLinks(season, seasonId = null, seasonId4k = null, hidden = false) {
     const media = JE.seerrStatus?.MEDIA;
     const status = num(season?.status);
     const status4k = num(season?.status4k);
     const available = status === media?.AVAILABLE && !!seasonId || status === media?.PARTIALLY_AVAILABLE || !status && !!seasonId;
     const available4k = status4k === media?.AVAILABLE && !!seasonId4k || status4k === media?.PARTIALLY_AVAILABLE || !status4k && !!seasonId4k;
     const pills = [];
-    if (available) pills.push(seasonId ? linkChip("available", seasonId, "Available") : '<span class="season-link-chip available">Available</span>');
-    if (available4k) {
-      const target = seasonId4k ?? seasonId;
-      pills.push(target ? linkChip("available-4k", target, "4K Available") : '<span class="season-link-chip available-4k">4K Available</span>');
-    }
+    if (available) pills.push(seasonChip("available", hidden ? null : seasonId, "Available"));
+    if (available4k) pills.push(seasonChip("available-4k", hidden ? null : seasonId4k ?? seasonId, "4K Available"));
     return pills.length ? `<div class="season-links">${pills.join("")}</div>` : "";
   }
   async function fetchJellyfinSeasonMap(seriesId) {
     const client = apiClient();
     const userId = client.getCurrentUserId();
     if (!userId || !seriesId) return {};
-    try {
-      const reply = await client.ajax({
-        type: "GET",
-        dataType: "json",
-        url: client.getUrl(`/Users/${userId}/Items`, { ParentId: seriesId, IncludeItemTypes: "Season", Recursive: false, Fields: "ParentIndexNumber,IndexNumber,Name" })
-      });
-      return jellyfinSeasonMap(reply);
-    } catch (error) {
-      console.debug(`${logPrefix} Could not load Jellyfin season links:`, error);
-      return {};
-    }
+    const reply = await client.ajax({
+      type: "GET",
+      dataType: "json",
+      url: client.getUrl("/Items", { userId, ParentId: seriesId, IncludeItemTypes: "Season", Recursive: false, Fields: "ParentIndexNumber,IndexNumber,Name" })
+    });
+    return jellyfinSeasonMap(reply);
   }
   var seasonMaps = /* @__PURE__ */ new WeakMap();
-  async function enrichSeasonCardsWithJellyfinLinks(details, modal = state.currentModal, options = {}) {
-    if (!modal || !isRecord(details) || details.mediaType === "movie") return;
-    const seriesId = filled(record(details.mediaInfo)?.jellyfinMediaId);
-    if (!seriesId || !modal.querySelector("[data-season-number]")) return;
-    let known = options.refresh ? void 0 : seasonMaps.get(details);
-    if (!known) {
-      known = await fetchJellyfinSeasonMap(seriesId);
-      if (Object.keys(known).length > 0) seasonMaps.set(details, known);
-      else seasonMaps.delete(details);
-      if (!isLive(state, modal)) return;
-    }
-    const map = known;
+  var seasonLinkLoads = /* @__PURE__ */ new WeakMap();
+  function applySeasonLinks(modal, details, map) {
     modal.querySelectorAll("[data-season-number]").forEach((card) => {
       const number = Number(card.dataset.seasonNumber);
       const mount = card.querySelector("[data-season-links]");
       if (!mount || !Number.isFinite(number)) return;
       const season = seasonStatus(details, number);
       const entry = map[number];
-      mount.innerHTML = buildSeasonAvailabilityLinks(season, entry?.id ?? seasonJellyfinId(season), seasonJellyfinId(season, true));
+      mount.innerHTML = buildSeasonAvailabilityLinks(season, entry?.id ?? seasonJellyfinId(season), seasonJellyfinId(season, true), isHiddenSeries(details));
       if (entry?.name) {
         const nameEl = card.querySelector(".season-name");
         if (nameEl) nameEl.textContent = entry.name;
       }
     });
   }
-  async function checkForUnrequestedSeasons(details, signal) {
-    if (!isRecord(details)) return false;
-    const seasons = requestableSeasons(details);
-    if (seasons.length === 0) return false;
-    const seerrStatus = JE.seerrStatus;
-    const coreApi = JE.core?.api;
-    try {
-      if (!seerrStatus || !coreApi) throw new Error("Seerr status or core API unavailable");
-      const signalOption = signal ? { signal } : {};
-      const reply = await coreApi.plugin("/jellyseerr/request?take=500&skip=0&filter=all", { skipRetry: true, ...signalOption });
-      const mediaInfo = record(details.mediaInfo);
-      const statuses = mergeSeasonStatuses(records(record(reply)?.results), details.id, mediaInfo?.seasons);
-      const jellyfinMediaId = filled(mediaInfo?.jellyfinMediaId);
-      let presence = null;
-      if (jellyfinMediaId) {
-        try {
-          const client = apiClient();
-          const userId = client.getCurrentUserId();
-          if (userId) {
-            presence = seasonPresence(await coreApi.fetch(client.getUrl(`/Users/${userId}/Items`, {
-              ParentId: jellyfinMediaId,
-              IncludeItemTypes: "Season",
-              Recursive: false,
-              Fields: "IndexNumber"
-            }), { skipRetry: true, ...signalOption }));
-          }
-        } catch {
+  async function enrichSeasonCardsWithJellyfinLinks(details, modal = state.currentModal, options = {}) {
+    if (!modal) return;
+    const target = modal;
+    const previous = seasonLinkLoads.get(target);
+    previous?.dispose();
+    if (!isRecord(details) || details.mediaType === "movie") return;
+    const data = details;
+    const rawSeriesId = filled(record(data.mediaInfo)?.jellyfinMediaId);
+    if (!rawSeriesId || !target.querySelector("[data-season-number]")) return;
+    const seriesId = rawSeriesId;
+    const titleId = target.dataset?.tmdbId;
+    const expectedId = idText(data.id);
+    const sameTitle = () => target.dataset?.tmdbId === titleId && (expectedId === null || titleId === void 0 || titleId === expectedId) && (target.dataset?.mediaType === void 0 || target.dataset.mediaType === "tv");
+    if (!isLive(state, target) || !sameTitle()) return;
+    if (options.refresh) seasonMaps.delete(data);
+    const cached = seasonMaps.get(data);
+    if (cached && cached.seriesId === seriesId) {
+      applySeasonLinks(target, data, cached.map);
+      return;
+    }
+    const client = apiClient();
+    if (!client.getCurrentUserId() || typeof client.ajax !== "function") return;
+    const loadScope = createModalScope();
+    seasonLinkLoads.set(target, loadScope);
+    if (!previous) target._scope?.onDispose(() => seasonLinkLoads.get(target)?.dispose());
+    const sameAccount = identityLease(JE);
+    const current = () => isLive(state, target) && !loadScope.signal.aborted && sameAccount() && sameTitle();
+    let timer;
+    loadScope.onDispose(() => clearTimeout(timer));
+    async function load(times) {
+      if (!current()) return;
+      try {
+        const map = await fetchJellyfinSeasonMap(seriesId);
+        if (!current()) return;
+        seasonMaps.set(data, { seriesId, map });
+        applySeasonLinks(target, data, map);
+      } catch (error) {
+        if (!current()) return;
+        console.debug(`${logPrefix} Could not load Jellyfin season links:`, error);
+        if (times < ASK_AGAIN.length && isAway(error)) {
+          timer = window.setTimeout(() => {
+            void load(times + 1);
+          }, ASK_AGAIN[times]);
+        } else if (!isAway(error)) {
+          seasonMaps.delete(data);
+          applySeasonLinks(target, data, {});
         }
       }
-      return seasons.some((number) => seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(statuses.get(number), jellyfinMediaId, presence, number)));
+    }
+    await load(0);
+  }
+  async function fetchSeasonPresence(seriesId, signal, { timeoutMs, throwAway } = {}) {
+    const client = apiClient();
+    const userId = client.getCurrentUserId();
+    if (!userId || !JE.core?.api) return null;
+    try {
+      return seasonPresence(await JE.core.api.fetch(client.getUrl("/Items", {
+        userId,
+        ParentId: seriesId,
+        IncludeItemTypes: "Season",
+        Recursive: false,
+        Fields: "IndexNumber"
+      }), { skipRetry: true, ...signal && { signal }, ...timeoutMs && { timeoutMs } }));
+    } catch (error) {
+      if (throwAway && isAway(error)) throw error;
+      return null;
+    }
+  }
+  var SEASON_LOOKUP_HEAD_START_MS = 3e3;
+  async function checkForUnrequestedSeasons(details, signal, options) {
+    if (!isRecord(details)) return false;
+    try {
+      const { seerrStatus } = JE;
+      const coreApi = JE.core?.api;
+      if (!seerrStatus || !coreApi) throw new Error("Seerr status or core API unavailable");
+      const question = createSeasonQuestion(seerrStatus, details);
+      const { seasons, jellyfinMediaId } = question;
+      if (seasons.length === 0 || signal?.aborted) return false;
+      if (!question.needsRequests(null)) return false;
+      if (jellyfinMediaId && !question.needsRequestsWhateverJellyfinHas()) {
+        const presence2 = await fetchSeasonPresence(jellyfinMediaId, signal, { timeoutMs: SEASON_LOOKUP_HEAD_START_MS });
+        if (signal?.aborted || !question.needsRequests(presence2)) return false;
+      }
+      const reply = await coreApi.plugin("/jellyseerr/request?take=500&skip=0&filter=all", { skipRetry: true, ...signal && { signal } });
+      const statuses = question.statusesWith(records(record(reply)?.results));
+      const decides = jellyfinMediaId !== null && question.presenceDecides(statuses);
+      const presence = decides ? await fetchSeasonPresence(jellyfinMediaId, signal, { throwAway: options?.throwOnError === true }) : null;
+      return !signal?.aborted && question.requestable(statuses, presence);
     } catch (error) {
       if (signal?.aborted) return false;
+      if (options?.throwOnError) throw error;
       console.error("[More Info Modal] Error checking unrequested seasons:", error);
       return false;
     }
@@ -377,22 +507,22 @@
   function buildSeasonCard(details, season) {
     const number = seasonNumberOf(season) ?? 0;
     const status = seasonStatus(details, number);
-    const poster = filled(season.posterPath) ?? (isPosterPath(details.posterPath) ? details.posterPath : null);
+    const poster = filled(season.posterPath) ?? (isSafeTmdbImagePath(details.posterPath) ? details.posterPath : null);
     const posterUrl = poster ? tmdbImage("w185", poster) : "";
     const name = seasonDisplayName(season, t("jellyseerr_season_specials"), (value) => t("jellyseerr_season_name", "", { number: value }));
     const year = seasonYear(season);
     return `
                         <div class="season-card" data-season-number="${escapeHtml(String(number))}">
                             <div class="season-poster">
-                                ${posterUrl ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(name)}" />` : ""}
+                                ${posterUrl ? `<img referrerpolicy="no-referrer" src="${escapeHtml(posterUrl)}" alt="${escapeHtml(name)}" />` : ""}
                             </div>
                             <div class="season-info">
                                 <div class="season-name">${escapeHtml(name)}</div>
                                 <div class="season-meta">
-                                    ${escapeHtml(num(season.episodeCount) ?? 0)} Episodes
+                                    ${escapeHtml(episodeCount(season))}
                                     ${year ? ` • ${escapeHtml(year)}` : ""}
                                 </div>
-                                <div data-season-links>${buildSeasonAvailabilityLinks(status, seasonJellyfinId(status), seasonJellyfinId(status, true))}</div>
+                                <div data-season-links>${buildSeasonAvailabilityLinks(status, seasonJellyfinId(status), seasonJellyfinId(status, true), isHiddenSeries(details))}</div>
                                 ${season.overview ? `<div class="season-overview">${escapeHtml(str(season.overview))}</div>` : ""}
                             </div>
                         </div>
@@ -404,7 +534,7 @@
     if (!seasons.length) return "";
     return `
         <div class="seasons-section">
-            <h3>Seasons</h3>
+            <h3>${escapeHtml(t("panel_settings_ui_rating_tags_scope_seasons", "Seasons"))}</h3>
             <div class="seasons-grid">
                 ${seasons.map((season) => buildSeasonCard(details, season)).join("")}
             </div>

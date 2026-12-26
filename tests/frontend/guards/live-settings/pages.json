@@ -1,0 +1,53 @@
+{
+  "todoAtMost": 0,
+  "config": {
+    "atUse": {
+      "noted when the tab is made; no page shows it": [
+        "ActivityFeedCustomTabJeOwned",
+        "BookmarksCustomTabJeOwned",
+        "CalendarCustomTabJeOwned",
+        "CatchUpCustomTabJeOwned",
+        "DownloadsCustomTabJeOwned",
+        "HiddenContentCustomTabJeOwned",
+        "LeavingSoonPageCustomTabJeOwned",
+        "RecommendationsCustomTabJeOwned"
+      ],
+      "the server reads it for each answer; the Activity page asks again (`answers`)": [
+        "ActivityFeedOwnOnlyForNonAdmins"
+      ],
+      "the server reads it as it looks whether the next refresh is due": [
+        "LeavingSoonRefreshHours"
+      ],
+      "the home row is another plugin's: it asks each time the home page is made": [
+        "LeavingSoonHideWatched",
+        "LeavingSoonHomeRow"
+      ],
+      "the configuration page reads it when it saves; what it then changes in Custom Tabs, open pages take over (plugin-menus)": [
+        "ActivityFeedAutoCreateCustomTab",
+        "BookmarksAutoCreateCustomTab",
+        "CalendarAutoCreateCustomTab",
+        "CatchUpAutoCreateCustomTab",
+        "DownloadsAutoCreateCustomTab",
+        "HiddenContentAutoCreateCustomTab",
+        "LeavingSoonPageAutoCreateCustomTab",
+        "RecommendationsAutoCreateCustomTab"
+      ],
+      "the server reads it for each swipe that is reported to it": [
+        "CatchUpLogEnabled"
+      ],
+      "the save drops what the server kept from Shoko; the calendar asks again (`answers`)": [
+        "ShokoApiKey",
+        "ShokoShowCredits",
+        "ShokoShowEpisodes",
+        "ShokoShowOther",
+        "ShokoShowParodies",
+        "ShokoShowSpecials",
+        "ShokoShowTrailers"
+      ]
+    },
+    "todo": []
+  },
+  "settings": {
+    "todo": []
+  }
+}

@@ -14,6 +14,16 @@
     return JE.internals.enhancedUi = JE.internals.enhancedUi || {};
   }
 
+  // client/src/core/http-url.ts
+  function parseHttpUrl(value, base) {
+    try {
+      const url = new URL(value, base);
+      return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+    } catch {
+      return null;
+    }
+  }
+
   // client/src/features/settings-panel/release-markdown.ts
   var isCallout = (value) => value === "WARNING" || value === "NOTE" || value === "TIP" || value === "IMPORTANT";
   function markdownToHtml(text, escapeHtml, icons) {
@@ -40,11 +50,11 @@
       body: typeof body === "string" ? body : void 0,
       tagName: field("tag_name"),
       published: publishedAt === null ? /* @__PURE__ */ new Date(0) : typeof publishedAt === "string" || typeof publishedAt === "number" ? new Date(publishedAt) : /* @__PURE__ */ new Date(NaN),
-      htmlUrl: typeof url === "string" && /^https?:\/\//i.test(url) ? url : `https://github.com/${repository}/releases/latest`
+      htmlUrl: typeof url === "string" && parseHttpUrl(url) ? url : `https://github.com/${repository}/releases/latest`
     };
   }
-  function releaseNotesText(body) {
-    return body ? body.length > 3e3 ? body.substring(0, 3e3) + "..." : body : "No release notes available.";
+  function releaseNotesText(body, none) {
+    return body ? body.length > 3e3 ? body.substring(0, 3e3) + "..." : body : none;
   }
 
   // client/src/features/settings-panel/ui-release-notes.ts
@@ -52,24 +62,18 @@
     const internal = registry(JE);
     const GITHUB_REPO = "n00bcodr/Jellyfin-Enhanced";
     const escapeHtml = JE.escapeHtml;
+    const notificationId = "jellyfin-release-notes-notification";
+    JE.session?.onUserChange?.("release-notes", () => document.getElementById(notificationId)?.remove());
+    let known = null;
+    const KEPT_MS = 36e5;
     async function showReleaseNotesNotification() {
-      let release;
-      try {
-        const response = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`);
-        if (!response.ok) throw new Error("Failed to fetch release data");
-        release = decodeRelease(await response.json(), GITHUB_REPO);
-      } catch (error) {
-        console.error("🪼 Jellyfin Enhanced: Failed to fetch release notes:", error);
-        JE.toast(JE.icon(JE.IconName.ERROR) + " " + JE.t("release_notes_load_failed"));
-        return;
-      }
-      const notificationId = "jellyfin-release-notes-notification";
       const existing = document.getElementById(notificationId);
       if (existing) existing.remove();
       const notification = document.createElement("div");
       notification.id = notificationId;
       let autoCloseTimer = null;
       let isMouseInside = false;
+      let readable = false;
       const AUTOCLOSE_DELAY = 2e4;
       const closePanel = () => {
         if (document.getElementById(notificationId)) {
@@ -79,6 +83,7 @@
       };
       const resetAutoCloseTimer = () => {
         if (autoCloseTimer) clearTimeout(autoCloseTimer);
+        if (!readable) return;
         autoCloseTimer = setTimeout(() => {
           if (!isMouseInside) {
             closePanel();
@@ -121,7 +126,6 @@
         flexDirection: "column",
         overflow: "hidden"
       });
-      const releaseNotes = releaseNotesText(release.body);
       const markdown = (text) => markdownToHtml(text, escapeHtml, {
         WARNING: JE.icon(JE.IconName.WARNING),
         NOTE: JE.icon(JE.IconName.NOTE),
@@ -134,24 +138,44 @@
                     <div style="width: 40px; height: 40px; background: #3e74f2bd; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 18px;">${JE.icon(JE.IconName.CLIPBOARD)}</div>
                     <div style="flex: 1;">
                         <div style="font-weight: 600; font-size: 16px; color: #779aeadc;">${escapeHtml(JE.t("release_notes_latest"))}</div>
-                        <div style="font-size: 12px; color: rgba(255,255,255,0.7);">${escapeHtml(release.tagName)} - ${escapeHtml(release.published.toLocaleDateString(JE.core?.mediaLanguage?.uiLocale?.() || void 0))}</div>
+                        <div data-release style="font-size: 12px; min-height: 1.5em; color: rgba(255,255,255,0.7);"></div>
                     </div>
                     <button onclick="this.closest('#jellyfin-release-notes-notification').remove()" style="background: rgba(255,255,255,0.1); border: none; color: #fff; font-size: 20px; cursor: pointer; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; transition: background 0.2s; flex-shrink: 0;" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'">×</button>
                 </div>
             </div>
-            <div style="flex: 1; overflow-y: auto; padding: 20px; font-size: 13px; color: rgba(255,255,255,0.85); line-height: 1.6;">
-                ${markdown(releaseNotes)}
-            </div>
+            <div data-notes aria-live="polite" style="flex: 1; overflow-y: auto; padding: 20px; font-size: 13px; color: rgba(255,255,255,0.85); line-height: 1.6;">${escapeHtml(JE.t("leavingsoon_loading"))}</div>
             <div style="padding: 16px 20px; border-top: 1px solid rgba(255,255,255,0.1); display: flex; gap: 10px; flex-shrink: 0; background: rgba(0,0,0,0.2);">
-                <a href="${escapeHtml(release.htmlUrl)}" target="_blank" style="flex: 1; background: #3e74f2bd; border: 1px solid #779aeadc; color: white; text-decoration: none; padding: 10px 16px; border-radius: 6px; font-size: 13px; font-weight: 500; text-align: center; transition: background 0.2s;" onmouseover="this.style.background='#5284f3'" onmouseout="this.style.background='#3e74f2bd'">${escapeHtml(JE.t("release_notes_view_full"))}</a>
+                <a href="https://github.com/${GITHUB_REPO}/releases/latest" target="_blank" rel="noopener noreferrer" style="flex: 1; background: #3e74f2bd; border: 1px solid #779aeadc; color: white; text-decoration: none; padding: 10px 16px; border-radius: 6px; font-size: 13px; font-weight: 500; text-align: center; transition: background 0.2s;" onmouseover="this.style.background='#5284f3'" onmouseout="this.style.background='#3e74f2bd'">${escapeHtml(JE.t("release_notes_view_full"))}</a>
                 <button onclick="this.closest('#jellyfin-release-notes-notification').remove()" style="background: #f25151b5; border: 1px solid #f2515133; color: white; padding: 10px 16px; border-radius: 6px; font-size: 13px; font-family: inherit; font-weight: 500; cursor: pointer; transition: background 0.2s;" onmouseover="this.style.background='#f36161'" onmouseout="this.style.background='#f25151b5'">${escapeHtml(JE.t("release_notes_close"))}</button>
             </div>
         `;
+      const notes = notification.querySelector("[data-notes]");
+      const fill = (release) => {
+        const about = notification.querySelector("[data-release]");
+        if (about) about.textContent = `${String(release.tagName)} - ${release.published.toLocaleDateString(JE.core?.mediaLanguage?.uiLocale?.() || void 0)}`;
+        if (notes) notes.innerHTML = markdown(releaseNotesText(release.body, JE.t("release_notes_none")));
+        notification.querySelector("a")?.setAttribute("href", release.htmlUrl);
+      };
+      const kept = known && Date.now() - known.at < KEPT_MS ? known.release : null;
+      if (kept) fill(kept);
       document.body.appendChild(notification);
       setTimeout(() => {
         notification.style.transform = "translateY(-50%) translateX(0)";
       }, 10);
+      readable = !!kept;
       resetAutoCloseTimer();
+      if (kept) return;
+      try {
+        const response = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`);
+        if (!response.ok) throw new Error("Failed to fetch release data");
+        known = { release: decodeRelease(await response.json(), GITHUB_REPO), at: Date.now() };
+        fill(known.release);
+      } catch (error) {
+        console.error("🪼 Jellyfin Enhanced: Failed to fetch release notes:", error);
+        if (notes) notes.textContent = JE.t("release_notes_load_failed");
+      }
+      readable = true;
+      if (notification.isConnected) resetAutoCloseTimer();
     }
     internal.GITHUB_REPO = GITHUB_REPO;
     internal.showReleaseNotesNotification = showReleaseNotesNotification;

@@ -103,6 +103,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
             return IsValidRegion(candidate) ? candidate! : "US";
         }
 
+        /// <summary><see cref="ExtractFlatrate"/> of an answer of TMDB, read once for each region while the answer is kept.</summary>
+        internal static List<Provider>? FlatrateOf(TmdbResponseCache.TmdbResponse response, string region)
+            => response.Part("flatrate:" + region, body => ExtractFlatrate(body, region));
+
         /// <summary>
         /// Extracts results[region].flatrate from a TMDB watch/providers body, in
         /// TMDB order, keeping only entries with a string name and a well-formed

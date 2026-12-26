@@ -24,7 +24,7 @@ export interface ChromeLifecycle {
 export interface ChromeCore {
     lifecycle: { register(name: string): ChromeLifecycle };
     navigation: { onNavigate(callback: () => void): () => void };
-    dom: { onBodyMutation(id: string, callback: BodyMutationCallback, options?: { priority?: number }): Unsubscribe };
+    dom: { onBodyMutation(id: string, callback: BodyMutationCallback, options?: { priority?: number; outsideCards?: boolean }): Unsubscribe };
 }
 
 /** The Jellyfin ApiClient members read by identity snapshots. */
@@ -88,7 +88,7 @@ function idString(value: unknown): string | null {
 export interface IdentitySnapshot { readonly userId: string | null; readonly serverId: string | null; readonly epoch: number | null; readonly client: IdentityClient | undefined; readonly credentialsCurrent: () => boolean }
 
 /** Read the signed-in user/server from the live client; getters can throw during sign-out. */
-export function readClientIdentity(client: IdentityClient | undefined): { userId: string | null; serverId: string | null } {
+function readClientIdentity(client: IdentityClient | undefined): { userId: string | null; serverId: string | null } {
     let userId: string | null = null;
     let serverId: string | null = null;
     try { userId = idString(client?.getCurrentUserId?.()); } catch { /* signed out */ }

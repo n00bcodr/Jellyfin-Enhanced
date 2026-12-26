@@ -19,7 +19,7 @@ namespace JE.Tests.Features.MediaTags;
 public class MatroskaLanguageCacheTests
 {
     /// <summary>Minimal EBML writer: just enough Matroska for the reader's header walk.</summary>
-    private static class Ebml
+    internal static class Ebml
     {
         private static byte[] Id(ulong id)
         {
@@ -139,6 +139,35 @@ public class MatroskaLanguageCacheTests
         Assert.False(MatroskaLanguageReader.TryReadAudioLanguages(text, out _));
     }
 
+    // A scan reads every file of the library. One made of nothing but empty elements must not hold it up.
+    [Theory]
+    [InlineData("before the tracks")]
+    [InlineData("among the tracks")]
+    [InlineData("in a track")]
+    [InlineData("tracks")]
+    public void ReaderGivesUpOnAFileWithMoreElementsThanAnyFilmHas(string where)
+    {
+        using var core = new CoreFixture();
+        var path = Path.Combine(core.Root, "made.mkv");
+        byte[] empty = [.. Enumerable.Repeat(new byte[] { 0xEC, 0x80 }, 50_000).SelectMany(x => x)];
+        var audio = Ebml.Track(2, "eng");
+        File.WriteAllBytes(path, where switch
+        {
+            "before the tracks" => Ebml.Segment(empty, Ebml.Tracks(audio)),
+            "among the tracks" => Ebml.Segment(Ebml.Tracks(empty, audio)),
+            "in a track" => Ebml.Segment(Ebml.Tracks(Ebml.Master(0xAE, empty, Ebml.Element(0x83, [2])))),
+            _ => Ebml.File([.. Enumerable.Repeat(audio, 257)]),
+        });
+        Assert.False(MatroskaLanguageReader.TryReadAudioLanguages(path, out var languages, out var transient));
+        Assert.Empty(languages);
+        // Remembered as a file without languages, so the next scan does not read it again.
+        Assert.False(transient);
+
+        File.WriteAllBytes(path, Ebml.File([.. Enumerable.Repeat(audio, 256)]));
+        Assert.True(MatroskaLanguageReader.TryReadAudioLanguages(path, out languages));
+        Assert.Equal(256, languages.Count);
+    }
+
     [Fact]
     public void ResolverAlignsFileLanguagesOntoEmbeddedAudio()
     {
@@ -226,6 +255,36 @@ public class MatroskaLanguageCacheTests
         Assert.Contains("later.mkv", saved);
     }
 
+    /// <summary>
+    /// A library on a network mount that is down for a rebuild keeps its languages: the files are only out of reach,
+    /// so the answers stay, the sweep drops nothing, and the mount coming back costs no re-read of every file.
+    /// </summary>
+    [Fact]
+    public void AnUnreachableFileKeepsItsCachedLanguagesThroughASweep()
+    {
+        using var f = new CoreFixture();
+        using var cache = new MatroskaLanguageCache(f.Paths.Object, f.Logger);
+        var mount = Path.Combine(f.Root, "mount");
+        var film = Path.Combine(mount, "Movies", "Film");
+        Directory.CreateDirectory(film);
+        var visited = WriteMkv(f, "mount/Movies/Film/a.mkv", Ebml.PortugueseAndEnglish());
+        var skipped = WriteMkv(f, "mount/Movies/Film/b.mkv", Ebml.PortugueseAndEnglish());
+        Assert.True(cache.TryGetAudioLanguages(visited, out _));
+        Assert.True(cache.TryGetAudioLanguages(skipped, out _));
+
+        // The mount goes away: an empty mount point is left.
+        Directory.Move(Path.Combine(mount, "Movies"), Path.Combine(f.Root, "offline"));
+        cache.BeginSweep();
+        Assert.True(cache.TryGetAudioLanguages(visited, out var offline));
+        Assert.Equal(new string?[] { "pt-BR", "eng" }, offline);
+        cache.EndSweep(); // the pass never asked for b.mkv (an excluded library)
+
+        Directory.Move(Path.Combine(f.Root, "offline"), Path.Combine(mount, "Movies"));
+        Assert.True(cache.TryGetAudioLanguages(visited, out _));
+        Assert.True(cache.TryGetAudioLanguages(skipped, out _));
+        Assert.Equal(2, cache.Reads);
+    }
+
     [Fact]
     public void CachedLanguagesSurviveARestart()
     {
@@ -307,37 +366,37 @@ public class MatroskaLanguageCacheTests
     }
 
     [Fact]
-    public async Task ConcurrentMissesOnOneFileReadItOnce()
+    public void ConcurrentMissesOnOneFileReadItOnce()
     {
         using var f = new CoreFixture();
         using var cache = new MatroskaLanguageCache(f.Paths.Object, f.Logger);
         var path = WriteMkv(f, "a.mkv", Ebml.PortugueseAndEnglish());
         const int callers = 8;
-        using var start = new Barrier(callers);
 
-        // Hold the first read open until every other caller has had ample time
-        // to reach the miss path, so the misses really overlap: without the
-        // single-flight stripe each of them would open the file too.
+        // Hold the first read open until every other caller waits, so the
+        // misses really overlap: without the single-flight stripe each of
+        // them would open the file too (and wait in its own read).
         using var firstReadStarted = new ManualResetEventSlim();
         using var releaseFirstRead = new ManualResetEventSlim();
         cache.BeforeRead = () =>
         {
             firstReadStarted.Set();
-            releaseFirstRead.Wait(TimeSpan.FromSeconds(10));
+            releaseFirstRead.Wait(Until.Hang);
         };
 
-        var work = Task.WhenAll(Enumerable.Range(0, callers)
-            .Select(_ => Task.Factory.StartNew(() =>
-            {
-                start.SignalAndWait();
-                var parsed = cache.TryGetAudioLanguages(path, out var languages);
-                return (parsed, languages);
-            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)));
+        var results = new (bool parsed, IReadOnlyList<string?>? languages)[callers];
+        var threads = Enumerable.Range(0, callers).Select(i => new Thread(() =>
+        {
+            var parsed = cache.TryGetAudioLanguages(path, out var languages);
+            results[i] = (parsed, languages);
+        })).ToArray();
 
-        Assert.True(firstReadStarted.Wait(TimeSpan.FromSeconds(10)));
-        await Task.Delay(300);
+        threads[0].Start();
+        Assert.True(firstReadStarted.Wait(Until.Hang));
+        foreach (var thread in threads.Skip(1)) thread.Start();
+        foreach (var thread in threads.Skip(1)) Until.BlockedOrEnded(thread);
         releaseFirstRead.Set();
-        var results = await work;
+        foreach (var thread in threads) Assert.True(thread.Join(Until.Hang));
 
         Assert.Equal(1, cache.Reads);
         Assert.Equal(callers - 1, cache.Hits);
@@ -360,16 +419,16 @@ public class MatroskaLanguageCacheTests
         Directory.CreateDirectory(Path.GetDirectoryName(f.ConfigRoot)!);
         File.WriteAllText(f.ConfigRoot, "blocker");
         var path = WriteMkv(f, "a.mkv", Ebml.PortugueseAndEnglish());
-        var delay = TimeSpan.FromMilliseconds(100);
+        var delay = TimeSpan.FromMilliseconds(1);
         using var cache = new MatroskaLanguageCache(f.Paths.Object, f.Logger, delay, TimeSpan.FromSeconds(1));
 
         Assert.True(cache.TryGetAudioLanguages(path, out _));
-        Assert.True(SpinWait.SpinUntil(() => LogContains(f, "Failed to save matroska-languages.json"), TimeSpan.FromSeconds(10)));
+        Assert.True(SpinWait.SpinUntil(() => LogContains(f, "Failed to save matroska-languages.json"), Until.Hang));
         Assert.False(File.Exists(json));
 
         // Only the retry can write it now: the cache is not changed again.
         File.Delete(f.ConfigRoot);
-        Assert.True(SpinWait.SpinUntil(() => File.Exists(json), TimeSpan.FromSeconds(10)));
+        Assert.True(SpinWait.SpinUntil(() => File.Exists(json), Until.Hang));
         Assert.Contains("a.mkv", File.ReadAllText(json));
         Assert.Equal(1, cache.Reads);
     }

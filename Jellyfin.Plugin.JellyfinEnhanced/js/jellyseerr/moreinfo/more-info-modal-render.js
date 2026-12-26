@@ -21,7 +21,7 @@
     let ctx = detailsContexts.get(JE2);
     if (!ctx) {
       ctx = featureContext("seerr", JE2, {
-        internalSlots: ["moreInfoModal"],
+        internalSlots: ["moreInfoModal", "seerrAsked"],
         internalsObject: () => JE2.internals ?? (JE2.internals = {})
       });
       detailsContexts.set(JE2, ctx);
@@ -41,12 +41,6 @@
     return (key, fallback = "", params) => {
       const text = params ? JE2.t?.(key, params) : JE2.t?.(key);
       return text || fallback;
-    };
-  }
-  function escaper(JE2) {
-    return (value) => {
-      if (JE2.escapeHtml) return JE2.escapeHtml(value);
-      return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
     };
   }
 
@@ -100,6 +94,13 @@
     return filled(value);
   }
 
+  // client/src/core/tmdb-image.ts
+  var isSafeTmdbImagePath = (path) => typeof path === "string" && /^\/[\w.-]+\.(?:jpe?g|png|webp|avif|svg)$/i.test(path);
+  function tmdbImage(size, path) {
+    const file = isSafeTmdbImagePath(path) ? path : "";
+    return file && `https://image.tmdb.org/t/p/${size}${file}`;
+  }
+
   // client/src/features/seerr/details/domain/links.ts
   function isExternalTrailerUrl(value) {
     if (typeof value !== "string" || !/^https?:\/\/[^/?#]+/i.test(value) || /[\s\x00-\x1f\x7f\\<>"`]|%(?![\da-f]{2})/i.test(value)) return false;
@@ -112,18 +113,11 @@
       return false;
     }
   }
-  function urlSafePath(path) {
-    return path.replace(/[\s'"()\\<>]/g, (character) => encodeURIComponent(character).replace(
-      /[()']/g,
-      (escaped) => `%${escaped.charCodeAt(0).toString(16).toUpperCase()}`
-    ));
+  function isYouTubeVideoId(value) {
+    return typeof value === "string" && /^[A-Za-z0-9_-]{11}$/.test(value);
   }
-  function tmdbImage(size, path) {
-    const value = str(path);
-    return value ? `https://image.tmdb.org/t/p/${size}${urlSafePath(value)}` : "";
-  }
-  function externalLinkAttrs(href, escapeHtml2, tvLayout) {
-    return tvLayout ? 'href="#"' : `href="${escapeHtml2(href)}" target="_blank" rel="noopener noreferrer"`;
+  function externalLinkAttrs(href, escapeHtml2) {
+    return `href="${escapeHtml2(href)}" target="_blank" rel="noopener noreferrer"`;
   }
 
   // client/src/features/seerr/details/domain/media.ts
@@ -149,13 +143,13 @@
   function formatRuntime(minutes) {
     return `${minutes >= 60 ? `${Math.floor(minutes / 60)}h ` : ""}${minutes % 60 ? `${minutes % 60}m` : ""}`.trim();
   }
-  function runtimeText(details, mediaType) {
+  function runtimeText(details, mediaType, t2) {
     if (mediaType === "movie") {
       const runtime = num(details.runtime);
       return runtime ? formatRuntime(runtime) : "N/A";
     }
     const first = Array.isArray(details.episodeRunTime) ? num(details.episodeRunTime[0]) : void 0;
-    return first !== void 0 ? `${first} min episodes` : "N/A";
+    return first !== void 0 ? t2("jellyseerr_modal_episode_minutes", "", { minutes: first }) : "N/A";
   }
   function headerYear(details, releaseDate) {
     return idText(details.jeYear) ?? (releaseDate ? calendarYear(releaseDate) ?? "N/A" : "N/A");
@@ -170,13 +164,33 @@
     };
   }
 
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
   // client/src/features/seerr/details/moreinfo/render-entry.ts
   var JE = bridge();
   var seerr = seerrDetailsContext(JE);
   var internal = moreInfoRegistry(JE);
-  var escapeHtml = escaper(JE);
   var t = translator(JE);
   var label = (key, fallback = "") => escapeHtml(t(key, fallback));
+  var shown = (value) => value === "N/A" ? label("common_not_available", "N/A") : escapeHtml(value);
+  var STATUS_KEYS = {
+    Rumored: "jellyseerr_modal_status_rumored",
+    Planned: "jellyseerr_modal_status_planned",
+    Pilot: "jellyseerr_modal_status_pilot",
+    "In Production": "jellyseerr_modal_status_in_production",
+    "Post Production": "jellyseerr_modal_status_post_production",
+    Released: "discovery_filter_released",
+    "Returning Series": "jellyseerr_modal_status_returning",
+    Ended: "status_tag_ended",
+    Canceled: "status_tag_cancelled"
+  };
+  function titleStatus(status) {
+    const key = status && STATUS_KEYS[status];
+    return key ? label(key, status) : shown(status ?? "N/A");
+  }
   function statRow(title, value) {
     return `
                 <div class="je-more-info-stat-row">
@@ -187,7 +201,7 @@
   }
   function dateRow(key, value) {
     const text = filled(value);
-    const date = text ? longDate(text, JE.core?.mediaLanguage?.uiLocale?.() || void 0) : void 0;
+    const date = text ? longDate(text, JE.core?.mediaLanguage?.dateLocale?.()) : void 0;
     return date ? statRow(label(key), escapeHtml(date)) : "";
   }
   function ratingBadge(details, mediaType) {
@@ -195,14 +209,14 @@
     if (JE.pluginConfig?.ColoredRatingsEnabled && rating && rating !== "N/A") {
       return `<span class="rating-badge mediaInfoOfficialRating" rating="${escapeHtml(seerr.peer("normalizeOfficialRating")?.(rating) || rating)}">${escapeHtml(rating)}</span>`;
     }
-    return `<span class="rating-badge">${escapeHtml(rating)}</span>`;
+    return `<span class="rating-badge">${shown(rating)}</span>`;
   }
   function buildRightPanel(rawDetails, mediaType, { budget, revenue, releaseDate, tmdbId }) {
     const details = record(rawDetails) ?? {};
     const countries = records(details.productionCountries);
     const companies = records(details.productionCompanies);
     const language = filled(details.originalLanguage);
-    const ratings = details.ratings ? sibling(internal, "buildRatingLogos")(details.ratings, details, mediaType, tmdbId) : `
+    const ratings = details.ratings !== void 0 ? sibling(internal, "buildRatingLogos")(details.ratings, details, mediaType, tmdbId) : `
                     <div class="je-more-info-ratings-skeleton">
                         <span class="je-skel-badge"></span>
                         <span class="je-skel-badge" style="width:72px"></span>
@@ -215,16 +229,16 @@
             </div>
             ${mediaType === "movie" && details.collection ? buildCollectionCard(details.collection) : ""}
             <div class="je-more-info-stats-panel">
-                ${statRow(label("jellyseerr_modal_status"), escapeHtml(filled(details.status) ?? "N/A"))}
+                ${statRow(label("jellyseerr_modal_status"), titleStatus(filled(details.status)))}
                 ${mediaType === "tv" ? `${dateRow("jellyseerr_modal_first_air_date", details.firstAirDate)}${dateRow("jellyseerr_modal_last_air_date", details.lastAirDate)}` : dateRow("jellyseerr_modal_release_date", releaseDate)}
                 ${revenue ? statRow(label("jellyseerr_modal_revenue"), escapeHtml(revenue)) : ""}
                 ${budget ? statRow(label("jellyseerr_modal_budget"), escapeHtml(budget)) : ""}
                 ${language ? statRow(label("jellyseerr_modal_original_language"), escapeHtml(language.toUpperCase())) : ""}
                 ${countries.length ? statRow(label("jellyseerr_modal_production_country"), countries.map((country) => {
       const name = str(country.name) ?? "";
-      const shown = name === "United States of America" ? "United States" : name;
+      const shown2 = name === "United States of America" ? "United States" : name;
       const flag = JE.cdn?.flagPng((str(country.iso_3166_1) ?? "").toLowerCase()) ?? "";
-      return `<div><img src="${escapeHtml(flag)}" alt="${escapeHtml(shown)}" title="${escapeHtml(shown)}" style="margin-right: 6px; vertical-align: middle;" /> ${escapeHtml(shown)}</div>`;
+      return `<div><img src="${escapeHtml(flag)}" alt="${escapeHtml(shown2)}" title="${escapeHtml(shown2)}" style="margin-right: 6px; vertical-align: middle;" /> ${escapeHtml(shown2)}</div>`;
     }).join("")) : ""}
                 ${companies.length ? statRow(label("jellyseerr_modal_studios"), companies.slice(0, 3).map((company) => escapeHtml(str(company.name))).join(", ")) : ""}
                 ${buildStreamingProviders(details)}
@@ -238,15 +252,15 @@
     const config = JE.pluginConfig;
     const seerrRegion = config?.ElsewhereUseSeerrRegion && config.JellyseerrEnabled ? JE.jellyseerrAPI?.streamingRegion : null;
     const region = seerrRegion || String(JE.userConfig?.elsewhere?.Region || "").toUpperCase() || String(config?.DEFAULT_REGION || "US").toUpperCase();
-    const { region: shown, providers } = streamingProviders(rawDetails, region, !!config?.TmdbEnabled);
+    const { region: shown2, providers } = streamingProviders(rawDetails, region, !!config?.TmdbEnabled);
     if (!providers.length) return "";
     return `
         <div class="je-more-info-stat-row">
             <div class="je-more-info-stat-label">${label("jellyseerr_modal_streaming")}</div>
-            <div class="je-more-info-providers-list" title="${escapeHtml(shown)}">
+            <div class="je-more-info-providers-list" title="${escapeHtml(shown2)}">
                 ${providers.map((provider) => {
       const name = escapeHtml(str(provider.name));
-      return `<img src="${escapeHtml(tmdbImage("w92", provider.logoPath))}" alt="${name}" title="${name}" />`;
+      return `<img referrerpolicy="no-referrer" src="${escapeHtml(tmdbImage("w92", provider.logoPath))}" alt="${name}" title="${name}" />`;
     }).join("")}
             </div>
         </div>
@@ -257,11 +271,11 @@
     if (!collection) return "";
     const name = escapeHtml(str(collection.name));
     const backdrop = filled(collection.backdropPath);
-    const image = backdrop ? `https://image.tmdb.org/t/p/w1440_and_h320_multi_faces/${encodeURI(backdrop)}` : "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22400%22 height=%22200%22%3E%3Crect fill=%22%23374151%22 width=%22400%22 height=%22200%22/%3E%3C/svg%3E";
+    const image = tmdbImage("w1440_and_h320_multi_faces", backdrop) || "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22400%22 height=%22200%22%3E%3Crect fill=%22%23374151%22 width=%22400%22 height=%22200%22/%3E%3C/svg%3E";
     return `
         <div class="je-collection-card">
             <div class="je-collection-card-backdrop">
-                <img src="${escapeHtml(image)}" alt="${name}" loading="lazy" />
+                <img referrerpolicy="no-referrer" src="${escapeHtml(image)}" alt="${name}" loading="lazy" />
                 <div class="je-collection-card-overlay"></div>
             </div>
             <div class="je-collection-card-content">
@@ -312,16 +326,24 @@
     ].join("");
     return parts ? `<div class="crew-section">${parts}</div>` : "";
   }
-  function buildTrailerCard(trailer, href) {
+  function trailerTag({ site, key, url }) {
+    if (JE.core?.ui?.isTvLayout?.() !== true) return isExternalTrailerUrl(url) ? "a" : null;
+    return site === "YouTube" && isYouTubeVideoId(key) && (url === void 0 || url === `https://www.youtube.com/watch?v=${key}`) ? "button" : null;
+  }
+  function trailerAttrs(tag, trailer) {
+    return tag === "a" ? `is="emby-linkbutton" ${externalLinkAttrs(str(trailer.url) ?? "", escapeHtml)}` : `type="button" data-video="${escapeHtml(str(trailer.key))}"`;
+  }
+  function buildTrailerCard(trailer) {
     const name = escapeHtml(str(trailer.name));
+    const tag = trailerTag(trailer);
+    if (!tag) return `<span class="je-clip-unavailable">${name} — ${label("tv_clip_unavailable")}</span>`;
     const youtube = trailer.site === "YouTube";
-    const key = str(trailer.key);
-    const thumbnail = youtube && key && /^[A-Za-z0-9_-]{11}$/.test(key) ? `https://img.youtube.com/vi/${key}/mqdefault.jpg` : "";
+    const thumbnail = youtube && isYouTubeVideoId(trailer.key) ? `https://img.youtube.com/vi/${trailer.key}/mqdefault.jpg` : "";
     const icon = youtube ? `<img src="${escapeHtml(JE.cdn?.selfhst("png/youtube.png"))}" alt="YouTube" class="trailer-youtube-icon" />` : "";
     return `
-                        <a is="emby-linkbutton" ${externalLinkAttrs(href, escapeHtml, JE.core?.ui?.isTvLayout?.() === true)} title="${name}" class="trailer-item">
+                        <${tag} ${trailerAttrs(tag, trailer)} title="${name}" class="trailer-item">
                             <div class="trailer-thumbnail">
-                                ${thumbnail ? `<img src="${escapeHtml(thumbnail)}" alt="${name}" />` : ""}
+                                ${thumbnail ? `<img referrerpolicy="no-referrer" src="${escapeHtml(thumbnail)}" alt="${name}" />` : ""}
                                 <div class="je-modal-play-button">
                                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
                                         <path d="M8 5v14l11-7z"/>
@@ -333,11 +355,11 @@
                                 <div class="trailer-name">${name}</div>
                                 <div class="trailer-type">${escapeHtml(str(trailer.type))}</div>
                             </div>
-                        </a>
+                        </${tag}>
                     `;
   }
   function buildTrailersSection(rawDetails) {
-    const cards = records(record(rawDetails)?.relatedVideos).filter((video) => video.type === "Trailer" || video.type === "Teaser").slice(0, 6).map((video) => isExternalTrailerUrl(video.url) ? buildTrailerCard(video, video.url) : `<span class="je-clip-unavailable">${escapeHtml(str(video.name) ?? "")} — ${label("tv_clip_unavailable")}</span>`);
+    const cards = records(record(rawDetails)?.relatedVideos).filter((video) => video.type === "Trailer" || video.type === "Teaser").slice(0, 6).map(buildTrailerCard);
     if (!cards.length) return "";
     return `
         <div class="trailers-section">
@@ -371,7 +393,7 @@
       return `
                         <div class="cast-member">
                             <div class="person-avatar">
-                                ${image ? `<img src="${escapeHtml(image)}" alt="${name}" />` : buildPersonPlaceholder()}
+                                ${image ? `<img referrerpolicy="no-referrer" src="${escapeHtml(image)}" alt="${name}" />` : buildPersonPlaceholder()}
                             </div>
                             <div class="person-name" title="${name}">${name}</div>
                             <div class="person-character" title="${character}">${character}</div>
@@ -382,7 +404,8 @@
         </div>
     `;
   }
-  function buildModalContent(rawDetails, mediaType) {
+  var skeleton = (width, height) => `<span class="je-skel-badge" style="width:${width};height:${height};max-width:100%"></span>`;
+  function buildModalContent(rawDetails, mediaType, opening = false) {
     const details = record(rawDetails) ?? {};
     const title = titleOf(details, mediaType);
     const releaseDate = str(mediaType === "movie" ? details.releaseDate : details.firstAirDate);
@@ -392,21 +415,21 @@
     const revenue = details.revenue ? currency(details.revenue) : null;
     const backdrop = tmdbImage("original", details.backdropPath);
     const poster = tmdbImage("w500", details.posterPath);
-    const genres = records(details.genres).map((genre) => escapeHtml(str(genre.name))).join(", ") || "N/A";
+    const genres = records(details.genres).map((genre) => escapeHtml(str(genre.name))).join(", ") || shown("N/A");
     const tagline = filled(details.tagline);
     const overview = filled(details.overview);
     const tmdbId = idText(details.id) ?? "";
     return `
         <div class="modal-overlay">
             <div class="modal-container">
-                <button class="modal-refresh" aria-label="Refresh" title="Refresh status">
+                <button class="modal-refresh" aria-label="${label("common_refresh")}" title="${label("common_refresh")}">
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="23 4 23 10 17 10"></polyline>
                         <polyline points="1 20 1 14 7 14"></polyline>
                         <path d="M3.51 9a9 9 0 0 1 14.85-3.36M20.49 15a9 9 0 0 1-14.85 3.36"></path>
                     </svg>
                 </button>
-                <button class="modal-close" aria-label="Close">
+                <button class="modal-close" aria-label="${label("awards_close")}">
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <line x1="18" y1="6" x2="6" y2="18"></line>
                         <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -422,17 +445,17 @@
                         <div class="modal-left">
                             <div class="header-section">
                                 <div class="header-poster">
-                                    ${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(title)}" />` : ""}
+                                    ${poster ? `<img referrerpolicy="no-referrer" src="${escapeHtml(poster)}" alt="${escapeHtml(title)}" />` : ""}
                                 </div>
                                 <div class="header-info">
                                     <div class="title-row">
-                                    <h1 class="title">${escapeHtml(title)} ${year ? `<span class="year">(${escapeHtml(year)})</span>` : ""}</h1>
+                                    <h1 class="title">${escapeHtml(title)} ${year ? `<span class="year">(${shown(year)})</span>` : ""}</h1>
                                     <div class="title-chip" data-mount="je-status-chip"></div>
                                     </div>
                                     <div class="meta-info">
-                                        ${ratingBadge(details, mediaType)}
-                                        <span class="runtime">${escapeHtml(runtimeText(details, mediaType))}</span>
-                                        <span class="genres">${genres}</span>
+                                        ${opening ? skeleton("16em", "1.4em") : `${ratingBadge(details, mediaType)}
+                                        <span class="runtime">${shown(runtimeText(details, mediaType, t))}</span>
+                                        <span class="genres">${genres}</span>`}
                                     </div>
                                     ${tagline ? `<p class="tagline">${escapeHtml(tagline)}</p>` : ""}
                                     <div class="je-requested-by" data-mount="je-requested-by"></div>
@@ -442,6 +465,7 @@
                                 </div>
                             </div>
 
+                            ${opening ? `<div class="overview-section">${skeleton("100%", "5em")}</div>` : ""}
                             ${overview ? `
                                 <div class="overview-section">
                                     <h3>${label("jellyseerr_modal_overview", "Overview")}</h3>
@@ -459,7 +483,7 @@
                         </div>
 
                         <div class="modal-right">
-                            ${buildRightPanel(details, mediaType, { budget, revenue, releaseDate, tmdbId })}
+                            ${opening ? `<div class="je-more-info-right-panel">${skeleton("100%", "14em")}</div>` : buildRightPanel(details, mediaType, { budget, revenue, releaseDate, tmdbId })}
                         </div>
                     </div>
 

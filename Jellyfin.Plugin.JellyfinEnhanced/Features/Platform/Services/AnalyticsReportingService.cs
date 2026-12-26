@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Text;
@@ -11,10 +12,12 @@ using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
+using MediaBrowser.Controller.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Models;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Analytics;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 {
@@ -62,6 +65,46 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         private readonly UsageEventCounterService _counters;
         private readonly UserConfigurationManager _userConfigurationManager;
         private readonly Logger _logger;
+        private readonly IUserManager? _userManager;
+        private readonly SpoilerUserResolver? _spoilerResolver;
+
+        // An opt-out the backend has not confirmed yet: a marker file, so a restart keeps it, and a retry while
+        // the server runs. Memory leads and the file follows in the background, so nobody waits for the folder.
+        private static readonly TimeSpan FirstOptOutRetry = TimeSpan.FromHours(1);
+        private static readonly TimeSpan LongestOptOutRetry = TimeSpan.FromHours(24);
+        private readonly object _optOutLock = new();
+        // Null until this run knows: then the file says it.
+        private bool? _optOutPending;
+        // The last change of the marker file.
+        private Task _marker = Task.CompletedTask;
+        private TimeSpan _optOutRetryDelay = FirstOptOutRetry;
+        private ITimer? _optOutRetry;
+        private int _optOutForbidden;
+        // Refusals (403) of an opt-out before JE gives up: about a month, at one attempt a day.
+        private const int OptOutForbiddenLimit = 30;
+
+        private const string SwitchedOffMessage = "[Analytics] Reports were switched off; the one that was being prepared is not sent.";
+
+        // Cancelled by the switch-off, then replaced: what was begun before it never goes out, also not when reports are on again.
+        private CancellationTokenSource _untilSwitchedOff = new();
+        // The last reading of everybody's files. It can outlive its report: see CountOnDiskAsync.
+        private Task _counting = Task.CompletedTask;
+
+        private volatile bool _switchOnUnwritten;
+
+        /// <summary>
+        /// Whether reports are on in memory only, because no save has worked since they were switched on. Nothing is sent
+        /// then: a restart finds them off, with an unsent opt-out that has to be there still, and nobody could opt out an
+        /// installation that was registered meanwhile.
+        /// </summary>
+        internal bool SwitchOnUnwritten
+        {
+            get => _switchOnUnwritten;
+            set => _switchOnUnwritten = value;
+        }
+
+        /// <summary>The clock an unsent opt-out is retried on (tests have their own).</summary>
+        internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
         public AnalyticsReportingService(
             IHttpClientFactory httpClientFactory,
@@ -69,8 +112,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             IServerApplicationHost appHost,
             UsageEventCounterService counters,
             UserConfigurationManager userConfigurationManager,
-            Logger logger)
+            Logger logger,
+            IUserManager? userManager = null,
+            SpoilerUserResolver? spoilerResolver = null)
         {
+            _spoilerResolver = spoilerResolver;
+            _userManager = userManager;
             _httpClientFactory = httpClientFactory;
             _applicationPaths = applicationPaths;
             _appHost = appHost;
@@ -140,7 +187,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// credential. Must be called (and awaited) before BuildPayload
         /// whenever a real send or preview is about to happen.
         /// </summary>
-        public async Task EnsureRegisteredAsync(PluginConfiguration config, CancellationToken cancellationToken)
+        public async Task EnsureRegisteredAsync(PluginConfiguration config, CancellationToken cancellationToken, CancellationToken switchedOff = default)
         {
             if (!string.IsNullOrEmpty(config.AnalyticsInstallId) && !string.IsNullOrEmpty(config.AnalyticsInstallSecret))
             {
@@ -149,15 +196,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 
             try
             {
-                var client = _httpClientFactory.CreateClient();
-                client.Timeout = RequestTimeout;
-
-                using var request = new HttpRequestMessage(HttpMethod.Post, $"{SupabaseUrl}/rest/v1/rpc/register_install");
-                request.Headers.Add("apikey", SupabaseAnonKey);
-                request.Headers.Add("Authorization", $"Bearer {SupabaseAnonKey}");
-                request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
-
-                using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                using var response = await PostAsync("register_install", "{}", null, switchedOff, cancellationToken).ConfigureAwait(false);
+                if (response == null) return;
                 if (!response.IsSuccessStatusCode)
                 {
                     _logger.Warning($"[Analytics] Registration failed with status {(int)response.StatusCode}");
@@ -227,6 +267,83 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         }
 
         /// <summary>
+        /// Asks the backend. Null when reports were switched off, or <paramref name="mayLeave"/> said no, before the request
+        /// left: then it never does. One that has left gets its answer (at most <see cref="RequestTimeout"/>), so that an
+        /// opt-out, which waits its turn, arrives after it.
+        /// </summary>
+        private async Task<HttpResponseMessage?> PostAsync(string function, string json, Func<bool>? mayLeave, CancellationToken switchedOff, CancellationToken cancellationToken)
+        {
+            using var client = Shared.Arr.PublicServiceHttp.CreateClient(_httpClientFactory, RequestTimeout);
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{SupabaseUrl}/rest/v1/rpc/{function}");
+            request.Headers.Add("apikey", SupabaseAnonKey);
+            request.Headers.Add("Authorization", $"Bearer {SupabaseAnonKey}");
+            var body = new OutgoingBody(json, () => !switchedOff.IsCancellationRequested && mayLeave?.Invoke() != false);
+            request.Content = body;
+
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            using var watch = switchedOff.Register(() =>
+            {
+                if (body.Hold()) stop.Cancel();
+            });
+            try
+            {
+                return await client.SendAsync(request, stop.Token).ConfigureAwait(false);
+            }
+            catch (Exception) when (body.IsHeld)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>A request's text. The connection asks for it when it is there, which can be long after the request was made.</summary>
+        private sealed class OutgoingBody : HttpContent
+        {
+            private readonly object _lock = new();
+            private readonly byte[] _json;
+            private readonly Func<bool> _mayLeave;
+            private bool _left;
+
+            public OutgoingBody(string json, Func<bool> mayLeave)
+            {
+                _json = Encoding.UTF8.GetBytes(json);
+                _mayLeave = mayLeave;
+                Headers.ContentType = new("application/json", "utf-8");
+            }
+
+            /// <summary>Whether it stays here for good.</summary>
+            public bool IsHeld { get; private set; }
+
+            /// <summary>Keeps it here, unless some of it may already be on its way.</summary>
+            /// <returns>Whether it stays.</returns>
+            public bool Hold()
+            {
+                lock (_lock) return IsHeld = !_left;
+            }
+
+            protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+                => SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+            protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
+            {
+                // Either this comes first and the switch-off sees that it has left, or the switch-off does and nothing leaves.
+                lock (_lock)
+                {
+                    IsHeld |= !_mayLeave();
+                    if (IsHeld) throw new InvalidOperationException("This request is not wanted any more.");
+                    _left = true;
+                }
+
+                return stream.WriteAsync(_json, cancellationToken).AsTask();
+            }
+
+            protected override bool TryComputeLength(out long length)
+            {
+                length = _json.Length;
+                return true;
+            }
+        }
+
+        /// <summary>
         /// Builds the payload using the ADMIN'S SAVED category toggles. This is
         /// what the real scheduled send uses. Callers must have already
         /// awaited EnsureRegisteredAsync; this method itself does no I/O.
@@ -245,10 +362,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// awaited EnsureRegisteredAsync.
         /// </summary>
         public AnalyticsPayload BuildPayload(PluginConfiguration config, bool shareFeatureFlags, bool shareUsageCounts, bool shareDataSizes) =>
-            BuildPayload(config, shareFeatureFlags, shareUsageCounts, shareDataSizes, _counters.GetSnapshot());
+            BuildPayload(config, shareFeatureFlags, shareUsageCounts ? GetTotalCounts() : null, shareDataSizes ? GetDataFileSizes() : null, _counters.GetSnapshot());
 
         /// <summary>
-        /// Core builder over a caller-supplied counter snapshot. SendAsync
+        /// Core builder over what was read from disk (null: not shared) and a
+        /// caller-supplied counter snapshot. SendCoreAsync
         /// takes the snapshot itself so that, after a successful send, it can
         /// subtract EXACTLY what this payload contained from the live counters
         /// — a second internal snapshot here could differ from the one the
@@ -258,8 +376,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         private AnalyticsPayload BuildPayload(
             PluginConfiguration config,
             bool shareFeatureFlags,
-            bool shareUsageCounts,
-            bool shareDataSizes,
+            List<UsageEventEntry>? totals,
+            Dictionary<string, long>? dataFileSizes,
             (string PeriodStart, Dictionary<string, int> Counters) snapshot)
         {
             var (periodStart, counters) = snapshot;
@@ -279,21 +397,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 payload.Settings = GetStringSettings(config);
             }
 
-            if (shareUsageCounts)
+            if (totals != null)
             {
                 var events = counters
                     .Select(kvp => new UsageEventEntry { Key = kvp.Key, Count = kvp.Value })
                     .ToList();
-                events.AddRange(GetTotalCounts());
+                events.AddRange(totals);
                 payload.Events = events;
             }
 
-            if (shareDataSizes)
-            {
-                payload.DataFileSizes = GetDataFileSizes();
-            }
-
+            payload.DataFileSizes = dataFileSizes;
             return payload;
+        }
+
+        /// <summary>
+        /// What a report counts on disk, read apart from it: a file that never answers is left behind when reports are
+        /// switched off. The next report waits for that reading, so that one file holds up one thread and not one for each report.
+        /// </summary>
+        private async Task<(List<UsageEventEntry>? Totals, Dictionary<string, long>? Sizes)> CountOnDiskAsync(
+            bool usageCounts, bool dataSizes, CancellationToken switchedOff, CancellationToken cancellationToken)
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(switchedOff, cancellationToken);
+            await _counting.WaitAsync(stop.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            switchedOff.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var counting = Task.Run(() => (usageCounts ? GetTotalCounts() : null, dataSizes ? GetDataFileSizes() : null), CancellationToken.None);
+            _counting = counting;
+            await _counting.WaitAsync(stop.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            switchedOff.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
+            return await counting.ConfigureAwait(false);
         }
 
         /// <summary>
@@ -379,7 +513,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             // well-formed BCP-47 forms like zh-Hans-CN survive the filter.
             var languageCodes = (config.LanguageTagsPriority ?? string.Empty)
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(t => System.Text.RegularExpressions.Regex.IsMatch(t, "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$"))
+                .Where(t => System.Text.RegularExpressions.Regex.IsMatch(t, "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}\\z"))
                 .Select(t => t.ToLowerInvariant());
             var joinedCodes = string.Join(",", languageCodes);
             if (!string.IsNullOrEmpty(joinedCodes))
@@ -394,7 +528,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             // useful signal: which other apps admins have had to exclude.
             var excludedClients = (config.NativePosterTagsWebClientNames ?? string.Empty)
                 .Split(new[] { '\n', '\r', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(t => System.Text.RegularExpressions.Regex.IsMatch(t, @"^[A-Za-z0-9][A-Za-z0-9 ._+\-]{0,39}$"))
+                .Where(t => System.Text.RegularExpressions.Regex.IsMatch(t, @"^[A-Za-z0-9][A-Za-z0-9 ._+\-]{0,39}\z"))
                 .Where(t => !Features.MediaTags.PublicApi.MediaTagsApi.NativeClients.BuiltInWebClients.Contains(t, StringComparer.OrdinalIgnoreCase))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Take(20);
@@ -444,7 +578,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// CURRENT total straight off disk every time a report goes out. Keys
         /// are prefixed "total." specifically so they can never collide with,
         /// or be misread as, a per-period delta on the dashboard. Never
-        /// per-user data, only aggregate counts across every GetAllUserIds()
+        /// per-user data, only aggregate counts across every existing user's
         /// folder (or, for reviews, the single shared reviews.json).
         /// Adoption ("how many installs actually have any of this") is
         /// deliberately NOT computed here -- it doesn't need per-user
@@ -454,7 +588,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// </summary>
         private List<UsageEventEntry> GetTotalCounts()
         {
-            var userIds = _userConfigurationManager.GetAllUserIds();
+            var userIds = _userConfigurationManager.GetExistingUserIds(_userManager);
 
             long bookmarks = 0;
             long hiddenContentItems = 0;
@@ -470,23 +604,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 
                 var blur = _userConfigurationManager
                     .GetUserConfiguration<UserSpoilerBlur>(userId, SpoilerBlurImageFilter.SpoilerBlurFileName);
-                spoilerBlurItems += blur.Series.Count + blur.Movies.Count + blur.Collections.Count;
+                spoilerBlurItems += blur.Series.Count + (_spoilerResolver?.CountGuardedFilms(blur) ?? blur.Movies.Count) + blur.Collections.Count;
             }
 
-            long reviews = _userConfigurationManager.GetAllReviews().Reviews.Count;
-
-            return new List<UsageEventEntry>
+            var totals = new List<UsageEventEntry>
             {
                 new UsageEventEntry { Key = "total.bookmarks", Count = (int)bookmarks },
                 new UsageEventEntry { Key = "total.hidden_content_items", Count = (int)hiddenContentItems },
                 new UsageEventEntry { Key = "total.spoiler_blur_items", Count = (int)spoilerBlurItems },
-                new UsageEventEntry { Key = "total.reviews", Count = (int)reviews },
             };
+            try
+            {
+                totals.Add(new UsageEventEntry { Key = "total.reviews", Count = _userConfigurationManager.GetAllReviews().Reviews.Count });
+            }
+            catch (Exception)
+            {
+                // Logged where it was read. Left out: 0 would say that nobody writes reviews.
+            }
+
+            return totals;
         }
 
         /// <summary>
-        /// Runs at startup and on the scheduled task's cadence: no-ops unless analytics is
-        /// enabled, AND either the configured interval has actually elapsed
+        /// Runs at startup and on the scheduled task's cadence. With analytics off it only sends an
+        /// opt-out that has not arrived yet. Otherwise it no-ops unless either the configured interval has actually elapsed
         /// since the last successful send, OR the full plugin version, compiled
         /// build target or running Jellyfin version has changed. This also
         /// refreshes same-version build corrections and host-only upgrades.
@@ -495,7 +636,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         {
             var instance = JellyfinEnhanced.Instance;
             var config = instance?.Configuration;
-            if (instance == null || config == null || !config.AnalyticsEnabled) return;
+            if (instance == null || config == null) return;
+            if (!config.AnalyticsEnabled)
+            {
+                await SendPendingOptOutAsync(cancellationToken).ConfigureAwait(false);
+                return;
+            }
 
             var currentPluginVersion = instance.Version?.ToString() ?? string.Empty;
             // Missing fields from older configurations deliberately trigger one
@@ -516,7 +662,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 return;
             }
 
-            await SendAsync(config, cancellationToken).ConfigureAwait(false);
+            await ForceSendAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -537,13 +683,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                // Re-read live state under the gate: by the time the queued
-                // transition runs, a later save may have disabled analytics
-                // again — in which case this send must not happen.
+                // Taken before the setting is read: a switch-off from here on ends this report.
+                var switchedOff = Volatile.Read(ref _untilSwitchedOff).Token;
+                // Re-read live state under the gate: a save while this waited
+                // may have disabled analytics again — in which case this send
+                // must not happen: it would undo the opt-out on the backend.
                 var config = JellyfinEnhanced.Instance?.Configuration;
                 if (config == null || !config.AnalyticsEnabled) return;
+                if (SwitchOnUnwritten)
+                {
+                    _logger.Warning("[Analytics] Reports were switched on, but that could not be saved. Nothing is sent until a save works.");
+                    return;
+                }
 
-                await SendCoreAsync(config, cancellationToken).ConfigureAwait(false);
+                await SendCoreAsync(config, switchedOff, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -551,22 +704,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
         }
 
-        private async Task SendAsync(PluginConfiguration config, CancellationToken cancellationToken)
+        private async Task SendCoreAsync(PluginConfiguration config, CancellationToken switchedOff, CancellationToken cancellationToken)
         {
-            await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                await SendCoreAsync(config, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                _sendGate.Release();
-            }
-        }
-
-        private async Task SendCoreAsync(PluginConfiguration config, CancellationToken cancellationToken)
-        {
-            await EnsureRegisteredAsync(config, cancellationToken).ConfigureAwait(false);
+            await EnsureRegisteredAsync(config, cancellationToken, switchedOff).ConfigureAwait(false);
+            if (switchedOff.IsCancellationRequested) return;
             if (string.IsNullOrEmpty(config.AnalyticsInstallId) || string.IsNullOrEmpty(config.AnalyticsInstallSecret))
             {
                 _logger.Warning("[Analytics] Skipping report: registration did not complete.");
@@ -577,39 +718,50 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             // Keep the full version locally without changing the backend's
             // three-component plugin_version payload format.
             var currentPluginVersion = JellyfinEnhanced.Instance?.Version?.ToString() ?? string.Empty;
-            var payload = BuildPayload(
-                config,
-                config.AnalyticsShareFeatureFlags,
-                config.AnalyticsShareUsageCounts,
-                config.AnalyticsShareDataSizes,
-                snapshot);
-
             try
             {
-                var rpcBody = new Dictionary<string, object?>
+                var (totals, sizes) = await CountOnDiskAsync(config.AnalyticsShareUsageCounts, config.AnalyticsShareDataSizes, switchedOff, cancellationToken).ConfigureAwait(false);
+                AnalyticsPayload payload;
+                HttpResponseMessage? answer;
+                do
                 {
-                    ["p_install_id"] = payload.InstallId,
-                    ["p_secret"] = config.AnalyticsInstallSecret,
-                    ["p_plugin_version"] = payload.PluginVersion,
-                    ["p_jellyfin_version"] = payload.JellyfinVersion,
-                    ["p_jellyfin_target"] = payload.JellyfinTarget,
-                    ["p_config"] = payload.Config,
-                    ["p_settings"] = payload.Settings,
-                    ["p_period"] = payload.Period,
-                    ["p_events"] = payload.Events,
-                    ["p_data_file_sizes"] = payload.DataFileSizes,
-                    ["p_build_proof"] = BuildAttestation.Prove(payload.InstallId, payload.PluginVersion),
-                };
+                    // Reading, and waiting for the connection, can take long: what the administrator shares is what is saved
+                    // now. With a category taken back before the report has left, it is put together again without it.
+                    config = JellyfinEnhanced.Instance?.Configuration ?? config;
+                    if (switchedOff.IsCancellationRequested || !config.AnalyticsEnabled)
+                    {
+                        _logger.Info(SwitchedOffMessage);
+                        return;
+                    }
 
-                var client = _httpClientFactory.CreateClient();
-                client.Timeout = RequestTimeout;
+                    payload = BuildPayload(
+                        config,
+                        config.AnalyticsShareFeatureFlags,
+                        config.AnalyticsShareUsageCounts ? totals : null,
+                        config.AnalyticsShareDataSizes ? sizes : null,
+                        snapshot);
 
-                using var request = new HttpRequestMessage(HttpMethod.Post, $"{SupabaseUrl}/rest/v1/rpc/report_stats");
-                request.Headers.Add("apikey", SupabaseAnonKey);
-                request.Headers.Add("Authorization", $"Bearer {SupabaseAnonKey}");
-                request.Content = new StringContent(JsonSerializer.Serialize(rpcBody), Encoding.UTF8, "application/json");
+                    var rpcBody = new Dictionary<string, object?>
+                    {
+                        ["p_install_id"] = payload.InstallId,
+                        ["p_secret"] = config.AnalyticsInstallSecret,
+                        ["p_plugin_version"] = payload.PluginVersion,
+                        ["p_jellyfin_version"] = payload.JellyfinVersion,
+                        ["p_jellyfin_target"] = payload.JellyfinTarget,
+                        ["p_config"] = payload.Config,
+                        ["p_settings"] = payload.Settings,
+                        ["p_period"] = payload.Period,
+                        ["p_events"] = payload.Events,
+                        ["p_data_file_sizes"] = payload.DataFileSizes,
+                        ["p_build_proof"] = BuildAttestation.Prove(payload.InstallId, payload.PluginVersion),
+                    };
 
-                using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                    var prepared = payload;
+                    answer = await PostAsync("report_stats", JsonSerializer.Serialize(rpcBody), () => IsStillShared(prepared), switchedOff, cancellationToken).ConfigureAwait(false);
+                }
+                while (answer == null);
+
+                using var response = answer;
                 if (!response.IsSuccessStatusCode)
                 {
                     _logger.Warning($"[Analytics] Report failed with status {(int)response.StatusCode}");
@@ -678,6 +830,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             {
                 // Shutdown path, silent.
             }
+            catch (OperationCanceledException ex) when (switchedOff.IsCancellationRequested && ex.CancellationToken == switchedOff)
+            {
+                _logger.Info(SwitchedOffMessage);
+            }
             catch (Exception ex)
             {
                 // Everything else — HTTP errors, HttpClient timeouts (which
@@ -688,9 +844,107 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
         }
 
+        // Whether reports are on and every category in this one is still ticked.
+        private static bool IsStillShared(AnalyticsPayload payload)
+            => JellyfinEnhanced.Instance?.Configuration is not { } config
+                || (config.AnalyticsEnabled
+                    && (payload.Config == null || config.AnalyticsShareFeatureFlags)
+                    && (payload.Events == null || config.AnalyticsShareUsageCounts)
+                    && (payload.DataFileSizes == null || config.AnalyticsShareDataSizes));
+
         /// <summary>
-        /// Fired once when the admin turns the master toggle OFF (see
-        /// JellyfinEnhanced.UpdateConfiguration). Flags this install's row as
+        /// Ends a report under way and records that the backend has to be told of an opt-out. Called synchronously from
+        /// JellyfinEnhanced.UpdateConfiguration on the ON-&gt;OFF transition, so nothing more leaves once the save is
+        /// answered, and the opt-out survives a restart until <see cref="SendOptOutAsync"/> got through or analytics is
+        /// turned on again.
+        /// </summary>
+        public void MarkOptOutPending()
+        {
+            // Cancelled when this returns; what that ends runs on other threads, so the save does not wait for it.
+            _ = Interlocked.Exchange(ref _untilSwitchedOff, new CancellationTokenSource()).CancelAsync();
+            lock (_optOutLock)
+            {
+                _optOutPending = true;
+                _optOutRetryDelay = FirstOptOutRetry;
+                _optOutForbidden = 0;
+                _marker = KeepMarkerAsync(_marker);
+            }
+        }
+
+        /// <summary>Forgets a pending opt-out: it arrived, there is nothing to flag, or analytics is on again.</summary>
+        public void ClearOptOutPending()
+        {
+            lock (_optOutLock)
+            {
+                _optOutPending = false;
+                _optOutRetry?.Dispose();
+                _optOutRetry = null;
+                _marker = KeepMarkerAsync(_marker);
+            }
+        }
+
+        private string OptOutPendingPath => Path.Join(PluginConfigDir, "analytics-optout-pending");
+
+        // One change after the other, each to what memory says by then: the last one wins.
+        private async Task KeepMarkerAsync(Task before)
+        {
+            await before.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            bool pending;
+            lock (_optOutLock) pending = _optOutPending == true;
+            try
+            {
+                if (pending)
+                {
+                    Directory.CreateDirectory(PluginConfigDir);
+                    File.WriteAllText(OptOutPendingPath, string.Empty);
+                }
+                else
+                {
+                    File.Delete(OptOutPendingPath);
+                }
+            }
+            catch (DirectoryNotFoundException) when (!pending)
+            {
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning(pending
+                    ? $"[Analytics] Could not record the pending opt-out; it is retried only until the server restarts: {ex.Message}"
+                    : $"[Analytics] Could not remove the pending opt-out marker: {ex.Message}");
+            }
+        }
+
+        private async Task SendPendingOptOutAsync(CancellationToken cancellationToken)
+        {
+            if (JellyfinEnhanced.Instance?.Configuration is not { AnalyticsEnabled: false } config) return;
+            bool? pending;
+            lock (_optOutLock) pending = _optOutPending;
+            if (pending == null)
+            {
+                var kept = File.Exists(OptOutPendingPath);
+                lock (_optOutLock) pending = _optOutPending ??= kept;
+            }
+
+            if (pending == true) await SendOptOutAsync(config, cancellationToken).ConfigureAwait(false);
+        }
+
+        // Hourly at first, then further apart, at least once a day.
+        private void RetryOptOutLater()
+        {
+            lock (_optOutLock)
+            {
+                // Turned on again while the request ran.
+                if (_optOutPending != true) return;
+                _optOutRetry?.Dispose();
+                _optOutRetry = Clock.CreateTimer(_ => _ = SendPendingOptOutAsync(CancellationToken.None), null, _optOutRetryDelay, Timeout.InfiniteTimeSpan);
+                _optOutRetryDelay = _optOutRetryDelay * 2 > LongestOptOutRetry ? LongestOptOutRetry : _optOutRetryDelay * 2;
+            }
+        }
+
+        /// <summary>
+        /// Fired when the admin turns the master toggle OFF (see
+        /// JellyfinEnhanced.UpdateConfiguration), and again later while that has not
+        /// arrived. Flags this install's row as
         /// opted out on the backend, so every public view excludes it from
         /// then on, without deleting anything. No-ops if this install was
         /// never registered (nothing to flag). Turning the toggle back on
@@ -699,35 +953,43 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// </summary>
         public async Task SendOptOutAsync(PluginConfiguration config, CancellationToken cancellationToken)
         {
-            if (string.IsNullOrEmpty(config.AnalyticsInstallId) || string.IsNullOrEmpty(config.AnalyticsInstallSecret))
-            {
-                return;
-            }
-
             await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                // A report that ran until now may have registered this install, and a later save may have
+                // turned analytics on again.
+                config = JellyfinEnhanced.Instance?.Configuration ?? config;
+                if (config.AnalyticsEnabled) return;
+                if (string.IsNullOrEmpty(config.AnalyticsInstallId) || string.IsNullOrEmpty(config.AnalyticsInstallSecret))
+                {
+                    ClearOptOutPending();
+                    return;
+                }
+
                 var rpcBody = new Dictionary<string, object?>
                 {
                     ["p_install_id"] = config.AnalyticsInstallId,
                     ["p_secret"] = config.AnalyticsInstallSecret,
                 };
 
-                var client = _httpClientFactory.CreateClient();
-                client.Timeout = RequestTimeout;
-
-                using var request = new HttpRequestMessage(HttpMethod.Post, $"{SupabaseUrl}/rest/v1/rpc/set_opted_out");
-                request.Headers.Add("apikey", SupabaseAnonKey);
-                request.Headers.Add("Authorization", $"Bearer {SupabaseAnonKey}");
-                request.Content = new StringContent(JsonSerializer.Serialize(rpcBody), Encoding.UTF8, "application/json");
-
-                using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
+                using var response = await PostAsync("set_opted_out", JsonSerializer.Serialize(rpcBody), null, CancellationToken.None, cancellationToken).ConfigureAwait(false);
+                if (response is not { IsSuccessStatusCode: true })
                 {
-                    _logger.Warning($"[Analytics] Opt-out flag failed with status {(int)response.StatusCode}");
+                    _logger.Warning($"[Analytics] Opt-out flag failed with status {(int?)response?.StatusCode}");
+                    // A 403 says that the backend has no such install, or that something on the way blocks the server for a while.
+                    if (response?.StatusCode == System.Net.HttpStatusCode.Forbidden && ++_optOutForbidden >= OptOutForbiddenLimit)
+                    {
+                        _logger.Warning($"[Analytics] The opt-out was refused {_optOutForbidden} times; giving up.");
+                        ClearOptOutPending();
+                    }
+                    else
+                    {
+                        RetryOptOutLater();
+                    }
                     return;
                 }
 
+                ClearOptOutPending();
                 _logger.Info("[Analytics] Flagged this install as opted out.");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -739,6 +1001,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 // Includes HttpClient timeouts (TaskCanceledException without
                 // our token set); see SendCoreAsync's catch for rationale.
                 _logger.Warning($"[Analytics] Opt-out flag failed: {ex.Message}");
+                RetryOptOutLater();
             }
             finally
             {

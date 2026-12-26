@@ -5,23 +5,18 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 10009 || code === 461;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
   }
 
-  // client/src/host/context.ts
-  function sharedModule(id) {
-    const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
-    if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
-    return namespace;
-  }
-  function sharedExport(namespace, name) {
-    return namespace[name];
+  // client/src/features/shared/host.ts
+  function bridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must initialize first");
+    return host.JellyfinEnhanced;
   }
 
-  // client/generated-shared/stub/client/src/features/player/wire.ts
-  var shared = /* @__PURE__ */ sharedModule("features/player/wire");
-  var export0 = /* @__PURE__ */ sharedExport(shared, "decodeItem");
-  var export4 = /* @__PURE__ */ sharedExport(shared, "record");
+  // client/src/features/shared/date-locale.ts
+  var dateLocale = () => bridge().core?.mediaLanguage?.dateLocale?.();
 
   // client/src/features/player/pause-view.ts
   function renderPauseProgress(progressBar, progressMeta, current, duration, t) {
@@ -41,13 +36,21 @@
       if (duration > 0 && current < duration) {
         const remainingSeconds = duration - current;
         const endTime = new Date(Date.now() + remainingSeconds * 1e3);
-        const formattedEndTime = endTime.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        const formattedEndTime = endTime.toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" });
         endsAtEl.textContent = t("pausescreen_ends_at", { time: formattedEndTime });
       } else {
         endsAtEl.textContent = "";
       }
     }
   }
+  function formatRuntime(runTimeTicks) {
+    if (!runTimeTicks) return "";
+    const totalMinutes = Math.floor(runTimeTicks / 6e8);
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+  }
+  var worthRetrying = (status) => status >= 500 || status === 408 || status === 429;
   function formatClock(sec) {
     if (!isFinite(sec) || sec <= 0) return "0:00";
     const s = Math.floor(sec % 60).toString().padStart(2, "0");
@@ -58,29 +61,34 @@
   function continuesPlayback(JE2, video) {
     return !!video?.isConnected && !!JE2.isVideoPage?.();
   }
-  var OWN_KEYS_DIALOG = "[data-je-own-keys]";
-  function storedCredentials(activeServerId) {
-    const creds = localStorage.getItem("jellyfin_credentials");
-    if (!creds) return null;
-    try {
-      const parsed = export4(JSON.parse(creds));
-      const servers = Array.isArray(parsed.Servers) ? parsed.Servers.map(export4) : [];
-      let active = null;
-      try {
-        active = activeServerId();
-      } catch {
-        active = null;
-      }
-      const server = active ? servers.find((s) => s.Id === active) : servers[0];
-      return server && typeof server.AccessToken === "string" && typeof server.UserId === "string" ? { token: server.AccessToken, userId: server.UserId } : null;
-    } catch {
-      return null;
-    }
+  var WINDOWS = '[data-je-own-keys], #jellyfin-enhanced-panel, .je-bm-player-modal-overlay, .dialogContainer .dialog, .dialog.opened, .actionSheet, .MuiModal-root, [role="dialog"]:not(#pause-screen-overlay)';
+  var inWindow = (target) => target instanceof Element && !!target.closest(WINDOWS);
+  var windowOpen = () => [...document.querySelectorAll(WINDOWS)].some((element) => {
+    const { display, visibility } = getComputedStyle(element);
+    return display !== "none" && visibility !== "hidden" && !element.closest('.hide, [hidden], [aria-hidden="true"]');
+  });
+  function pauseImageUrls(kind, item, domain, itemId) {
+    const of = (id, tag2) => id ? [`${domain}/Items/${encodeURIComponent(id)}/Images/${kind}${tag2 ? `?tag=${encodeURIComponent(tag2)}` : ""}`] : [];
+    const own = kind === "Backdrop" ? item.BackdropImageTags?.[0] : item.ImageTags?.[kind];
+    if (own) return of(itemId, own);
+    if (kind === "Disc") return [...of(item.ParentId), ...of(item.SeriesId)];
+    const [parent, tag] = kind === "Logo" ? [item.ParentLogoItemId, item.ParentLogoImageTag] : [item.ParentBackdropItemId, item.ParentBackdropImageTags?.[0]];
+    return tag ? of(parent, tag) : [];
+  }
+
+  // client/src/host/context.ts
+  function sharedModule(id) {
+    const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
+    if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
+    return namespace;
+  }
+  function sharedExport(namespace, name) {
+    return namespace[name];
   }
 
   // client/generated-shared/stub/client/src/features/player/lifetime.ts
-  var shared2 = /* @__PURE__ */ sharedModule("features/player/lifetime");
-  var export02 = /* @__PURE__ */ sharedExport(shared2, "createPlayerLifetime");
+  var shared = /* @__PURE__ */ sharedModule("features/player/lifetime");
+  var export0 = /* @__PURE__ */ sharedExport(shared, "createPlayerLifetime");
 
   // client/src/features/player/pause-screen.css
   var pause_screen_default = `
@@ -229,6 +237,7 @@
               height: 100%;
               width: 0%;
               background: rgba(255,255,255,.9);
+              forced-color-adjust: none;
             }
             #pause-screen-progress-meta {
               margin-top: .5rem;
@@ -326,6 +335,10 @@
               #pause-screen-disc {
                 display: none; /* Hide disc on mobile layouts */
               }
+              /* Three times side by side with room for their dots do not fit: each keeps to one line, apart without dots */
+              #pause-screen-progress-meta { flex-wrap: wrap; justify-content: space-between; column-gap: 1em; }
+              #pause-screen-progress-meta span { white-space: nowrap; }
+              #pause-screen-progress-meta span::before, #pause-screen-progress-meta .progress-ends-at::after { content: none; }
             }
 
             /* Mobile Landscape */
@@ -358,12 +371,17 @@
   var pauseStyles = pause_screen_default;
 
   // client/generated-shared/stub/client/src/features/player/host.ts
-  var shared3 = /* @__PURE__ */ sharedModule("features/player/host");
-  var export03 = /* @__PURE__ */ sharedExport(shared3, "playerHost");
+  var shared2 = /* @__PURE__ */ sharedModule("features/player/host");
+  var export02 = /* @__PURE__ */ sharedExport(shared2, "playerHost");
+
+  // client/generated-shared/stub/client/src/features/player/wire.ts
+  var shared3 = /* @__PURE__ */ sharedModule("features/player/wire");
+  var export03 = /* @__PURE__ */ sharedExport(shared3, "decodeItem");
 
   // client/src/features/player/pausescreen.ts
-  var { JE, ApiClient, ctx } = export03();
-  var lifetime = export02(JE, "pause-screen");
+  var { JE, ApiClient, ctx } = export02();
+  var lifetime = export0(JE, "pause-screen");
+  var DOUBLE_CLICK_MS = 500;
   var MAX_KEPT_IMAGES = 6;
   JE.initializePauseScreen = function() {
     if (!JE.currentSettings.pauseScreenEnabled) {
@@ -371,7 +389,11 @@
       console.log("🪼 Jellyfin Enhanced: Custom Pause Screen is disabled.");
       return;
     }
-    if (JE.pauseScreenInstance?.overlay?.isConnected) return;
+    const delayMs = (JE.currentSettings.pauseScreenDelaySeconds ?? 5) * 1e3;
+    if (JE.pauseScreenInstance?.overlay?.isConnected) {
+      JE.pauseScreenInstance.setDelay(delayMs);
+      return;
+    }
     JE.pauseScreenInstance?.destroy();
     const nowPlaying = () => ctx.own.nowPlaying;
     class JellyfinPauseScreen {
@@ -381,19 +403,22 @@
         this.currentVideo = null;
         this.currentItemId = null;
         this.readyItemId = null;
+        this.failedItemId = null;
+        // could not be loaded in this pause: shown as an error, asked for again at the next pause
+        this.askAgain = false;
+        // nobody knew what plays when the pause began: asked once more before the screen would come
         this.syncing = 0;
-        this.userId = null;
-        this.token = null;
+        this.pictureMissed = false;
+        // one did not come in time: asked for again at the next pause
         this.cleanupListeners = null;
         this.imgBlobCache = /* @__PURE__ */ new Map();
-        this.imgProbeCache = /* @__PURE__ */ new Map();
         this.itemCache = /* @__PURE__ */ new Map();
         this.fetchAbort = null;
         this.observer = null;
         this.prevFocused = null;
-        this.pauseScreenDelayMs = (JE.currentSettings.pauseScreenDelaySeconds ?? 5) * 1e3;
+        this.pauseScreenDelayMs = delayMs;
         this.pauseScreenTimer = null;
-        this.lastUserInteractionAt = Date.now();
+        this.lastUserInteractionAt = performance.now();
         this.interactionListeners = null;
         this._dismissedThisPause = false;
         this.overlay = document.createElement("div");
@@ -414,13 +439,6 @@
         this.init();
       }
       init() {
-        const credentials = this.getCredentials();
-        if (!credentials) {
-          console.error("🪼 Jellyfin Enhanced: Jellyfin credentials not found");
-          return;
-        }
-        this.userId = credentials.userId;
-        this.token = credentials.token;
         this.releaseReset = lifetime.onReset(() => {
           if (!this.destroyed && !continuesPlayback(JE, this.currentVideo)) this.clearState();
         });
@@ -429,24 +447,16 @@
           this.clearState();
           for (const url of this.imgBlobCache.values()) URL.revokeObjectURL(url);
           this.imgBlobCache.clear();
-          this.imgProbeCache.clear();
           this.itemCache.clear();
-          this.userId = null;
-          this.token = null;
-          this.credentialTimer = window.setTimeout(() => {
-            if (this.destroyed) return;
-            const fresh = this.getCredentials();
-            this.userId = fresh?.userId || null;
-            this.token = fresh?.token || null;
-          }, 0);
         });
         this.injectStyles();
         this.createOverlay();
         this.setupKeyboardAccessibility();
         this.setupVideoObserver();
       }
-      getCredentials() {
-        return storedCredentials(() => (typeof ApiClient.serverId === "function" ? ApiClient.serverId() : ApiClient.serverId) || null);
+      /** Whose session it is now: jellyfin-web's store has no token of a user who does not want to be remembered. */
+      authorization() {
+        return { "Authorization": `MediaBrowser Token="${ApiClient.accessToken()}"` };
       }
       injectStyles() {
         const style = document.createElement("style");
@@ -499,6 +509,7 @@
         closeButton.innerHTML = "&times;";
         closeButton.onclick = () => {
           this.hideOverlay(true);
+          this.keepSecondPress();
         };
         this.closeButton = closeButton;
         this.overlayContent.appendChild(this.overlayBackdrop);
@@ -512,18 +523,12 @@
         this.overlay.appendChild(this.overlayDisc);
         this.overlay.appendChild(this.focusEnd);
         document.body.appendChild(this.overlay);
-        const tryResume = (event) => {
-          if (event.target === this.overlay || event.target === this.overlayContent) {
-            if (JE.state?.pauseScreenClickTimer) clearTimeout(JE.state.pauseScreenClickTimer);
-            JE.state.pauseScreenClickTimer = window.setTimeout(() => {
-              JE.state.pauseScreenClickTimer = null;
-              this.hideOverlay();
-              if (this.currentVideo?.paused) this.currentVideo.play().catch((error) => console.warn("Play blocked", error));
-            }, 500);
-          }
-        };
-        this.overlay.addEventListener("click", tryResume);
-        this.overlay.addEventListener("touchstart", tryResume, { passive: true });
+        this.overlay.addEventListener("click", (event) => {
+          if (event.target !== this.overlay && event.target !== this.overlayContent) return;
+          this.hideOverlay();
+          this.resume();
+          this.keepSecondPress();
+        });
         const trap = (e) => {
           if (this.overlay.getAttribute("aria-hidden") === "false") {
             if (e.target === this.focusStart) this.overlayContent.focus();
@@ -532,6 +537,39 @@
         };
         this.focusStart.addEventListener("focus", trap);
         this.focusEnd.addEventListener("focus", trap);
+      }
+      /**
+       * The second press of a double click belongs to the pause screen as the first did. The player behind would pause
+       * again and switch fullscreen on or off.
+       */
+      keepSecondPress() {
+        const types = ["pointerdown", "pointerup", "pointercancel", "click", "dblclick", "keydown"];
+        let ours = false;
+        const take = (event) => {
+          if (event.type === "keydown") {
+            end();
+            return;
+          }
+          clearTimeout(timer);
+          if (event.type === "pointerdown") ours = true;
+          else timer = setTimeout(end, DOUBLE_CLICK_MS);
+          if (event.type === "pointerup" || event.type === "pointercancel") return;
+          if (ours || event.type === "dblclick") event.stopImmediatePropagation();
+          if (event.type === "dblclick") end();
+          if (event.type === "click") setTimeout(() => {
+            ours = false;
+          });
+        };
+        const end = () => {
+          for (const type of types) window.removeEventListener(type, take, true);
+        };
+        let timer = setTimeout(end, DOUBLE_CLICK_MS);
+        for (const type of types) window.addEventListener(type, take, true);
+      }
+      /** Plays on. In a SyncPlay group everybody does: the server takes back what one player does by itself. */
+      resume() {
+        if (!this.currentVideo?.paused || ctx.own.player?.group?.play()) return;
+        this.currentVideo.play().catch((err) => console.warn("🪼 Jellyfin Enhanced: Play() blocked:", err));
       }
       /**
        * D-pad handling for TV layouts: the arrows stay on the overlay instead of
@@ -568,16 +606,14 @@
       }
       setupKeyboardAccessibility() {
         this.keyboardListener = (e) => {
-          if (e.target instanceof Element && e.target.closest(OWN_KEYS_DIALOG)) return;
+          if (inWindow(e.target)) return;
           if (this.overlay.getAttribute("aria-hidden") === "false") {
             if (JE.core.ui.isTvLayout() && this.handleRemoteKey(e)) return;
             if (e.code === "Space" || e.code === "Enter") {
               e.preventDefault();
               e.stopPropagation();
               this.hideOverlay();
-              if (this.currentVideo && this.currentVideo.paused) {
-                this.currentVideo.play().catch((err) => console.warn("🪼 Jellyfin Enhanced: Play() blocked:", err));
-              }
+              this.resume();
             }
             if (e.code === "Tab") {
               if (!this.overlay.contains(document.activeElement)) {
@@ -590,12 +626,36 @@
         document.addEventListener("keydown", this.keyboardListener, { capture: true });
       }
       setupVideoObserver() {
-        this.observer = JE.helpers.onBodyMutation("pausescreen", () => this.checkForVideoChanges());
+        this.observer = JE.helpers.onBodyMutation("pausescreen", () => this.checkForVideoChanges(), { outsideCards: true });
         this.checkForVideoChanges();
       }
       resetPauseScreenTimer() {
-        this.lastUserInteractionAt = Date.now();
+        this.lastUserInteractionAt = performance.now();
         this.schedulePauseOverlayDelay();
+      }
+      /** Another delay: it counts from now, unless the overlay is shown already. */
+      setDelay(ms) {
+        this.pauseScreenDelayMs = ms;
+        if (this.overlay.getAttribute("aria-hidden") !== "false") this.schedulePauseOverlayDelay();
+      }
+      /** Switched on while a video is paused: nothing says "pause" again, which is what finds out what plays. */
+      joinPause() {
+        const video = this.currentVideo;
+        if (!video?.paused || video.ended) return;
+        this.lookUp(video);
+      }
+      /** Finds out what is paused; the delay counts from then. A server that has just heard of this device again may not know it yet. */
+      lookUp(video) {
+        this.askAgain = true;
+        void this.syncItem(video).then((itemId) => {
+          if ((itemId || !this.currentItemId) && video === this.currentVideo && video.paused) this.schedulePauseOverlayDelay();
+        });
+      }
+      /** The interface has another language. */
+      sayAgain() {
+        if (!this.currentItemId || !this.currentVideo) return;
+        this.readyItemId = null;
+        void this.syncItem(this.currentVideo);
       }
       schedulePauseOverlayDelay() {
         if (this.pauseScreenTimer) {
@@ -614,11 +674,12 @@
             this.pauseScreenTimer = null;
             return;
           }
-          if (document.querySelector(OWN_KEYS_DIALOG)) {
+          if (windowOpen()) {
+            this.lastUserInteractionAt = performance.now();
             this.pauseScreenTimer = setTimeout(tryShowWhenIdle, 500);
             return;
           }
-          const idleFor = Date.now() - this.lastUserInteractionAt;
+          const idleFor = performance.now() - this.lastUserInteractionAt;
           if (idleFor >= this.pauseScreenDelayMs) {
             if (this.syncing) {
               this.pauseScreenTimer = setTimeout(tryShowWhenIdle, 250);
@@ -626,11 +687,19 @@
             }
             this.pauseScreenTimer = null;
             const sourceId = nowPlaying().itemIdFromSource(video);
-            if (sourceId && sourceId !== this.readyItemId) {
+            const shownId = this.readyItemId ?? this.failedItemId;
+            if (sourceId && sourceId !== this.readyItemId && sourceId !== this.failedItemId) {
               this.syncItem(video).then(() => this.schedulePauseOverlayDelay());
               return;
             }
-            if (this.readyItemId && this.readyItemId === this.currentItemId) this.showOverlay();
+            if (!shownId && this.askAgain) {
+              this.askAgain = false;
+              this.syncItem(video).then(() => {
+                if (this.pauseScreenTimer === null) tryShowWhenIdle();
+              });
+              return;
+            }
+            if (shownId && shownId === this.currentItemId) this.showOverlay();
             return;
           }
           const remainingDelay = Math.max(100, this.pauseScreenDelayMs - idleFor);
@@ -689,10 +758,9 @@
         this.clearState();
         this.currentVideo = video;
         this.cleanupListeners = this.attachVideoListeners(video);
-        this.lastUserInteractionAt = Date.now();
+        this.lastUserInteractionAt = performance.now();
         this.setupInteractionListeners();
         this.itemCache.clear();
-        this.imgProbeCache.clear();
         const np = nowPlaying();
         const itemId = np.itemIdFromSource(video) || np.itemIdFromRoute();
         if (itemId) {
@@ -716,7 +784,7 @@
           this.fetchAbort = null;
         }
         this.currentItemId = null;
-        this.readyItemId = null;
+        this.readyItemId = this.failedItemId = null;
       }
       /** Identifies the playing item and loads its details; null when it can't be identified. */
       async syncItem(video) {
@@ -734,6 +802,9 @@
             this.currentItemId = itemId;
             this.readyItemId = null;
             await this.fetchItemInfo(itemId);
+          } else if (this.pictureMissed) {
+            const record = this.itemCache.get(itemId);
+            if (record) void this.showPictures(record.item, record.domain, itemId);
           }
           return this.readyItemId === itemId ? itemId : null;
         } finally {
@@ -743,9 +814,8 @@
       attachVideoListeners(video) {
         const handlePause = () => {
           if (video === this.currentVideo && !video.ended) {
-            this.syncItem(video).then((itemId) => {
-              if (itemId && video === this.currentVideo && video.paused) this.schedulePauseOverlayDelay();
-            });
+            this.failedItemId = null;
+            this.lookUp(video);
             this.updateProgressStatic();
             if (this.pauseScreenTimer) {
               clearTimeout(this.pauseScreenTimer);
@@ -756,7 +826,7 @@
               resumeRatingsPolling();
             }
             this._dismissedThisPause = false;
-            this.lastUserInteractionAt = Date.now();
+            this.lastUserInteractionAt = performance.now();
             this.resetPauseScreenTimer();
           }
         };
@@ -799,14 +869,14 @@
         this.overlayContent.focus();
       }
       hideOverlay(dismissed = false) {
+        const restoreFocus = this.overlay.getAttribute("aria-hidden") === "false" ? this.prevFocused : null;
+        this.prevFocused = null;
         document.documentElement.classList.remove("pause-screen-active");
         this.overlay.setAttribute("aria-hidden", "true");
         if (dismissed) {
           this._dismissedThisPause = true;
         }
-        if (this.prevFocused && document.contains(this.prevFocused)) {
-          if (this.prevFocused instanceof HTMLElement) this.prevFocused.focus();
-        }
+        if (restoreFocus instanceof HTMLElement && document.contains(restoreFocus)) restoreFocus.focus();
       }
       clearDisplayData() {
         this.overlayPlot.textContent = "";
@@ -825,43 +895,47 @@
           let record = this.itemCache.get(itemId);
           if (!record) {
             const itemResp = await this.fetchWithRetry(ApiClient.getUrl(`/Items/${itemId}`), {
-              headers: { "Authorization": 'MediaBrowser Token="' + this.token + '"', "Accept": "application/json" },
+              headers: { ...this.authorization(), "Accept": "application/json" },
               signal: this.fetchAbort.signal
             });
             if (this.destroyed || generation !== this.generation) return;
-            if (!itemResp) return;
+            if (!itemResp) throw new Error("Empty item response");
             record = { item: itemResp, domain: ApiClient.serverAddress() };
             this.itemCache.set(itemId, record);
           }
-          await this.displayItemInfo(record.item, record.domain, itemId);
-          if (!this.destroyed && generation === this.generation) this.readyItemId = itemId;
+          this.displayItemInfo(record.item);
+          void this.showPictures(record.item, record.domain, itemId);
+          this.readyItemId = itemId;
         } catch (err) {
           if (this.destroyed || generation !== this.generation) return;
           if (!(err instanceof Error && err.name === "AbortError")) {
             console.error("🪼 Jellyfin Enhanced: Error fetching item info:", err);
+            this.failedItemId = itemId;
             this.overlayPlot.textContent = JE.t("pausescreen_fetch_error");
+            this.updateProgressStatic();
           }
         }
       }
       async fetchWithRetry(url, options, maxRetries = 2) {
         for (let i = 0; i <= maxRetries; i++) {
+          let refused = false;
           try {
             const response = await fetch(url, options);
+            refused = !response.ok && !worthRetrying(response.status);
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            return export0(await response.json());
+            return export03(await response.json());
           } catch (error) {
-            if (i === maxRetries || options.signal?.aborted) throw error;
+            if (refused || i === maxRetries || options.signal?.aborted) throw error;
             const signal = options.signal ?? lifetime.lease().signal;
             await lifetime.sleep(1e3 * (i + 1), signal);
             if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
           }
         }
       }
-      async displayItemInfo(item, domain, itemId) {
-        const generation = this.generation;
+      displayItemInfo(item) {
         const year = item.ProductionYear || "";
         const rating = item.OfficialRating || "";
-        const runtime = this.formatRuntime(item.RunTimeTicks);
+        const runtime = formatRuntime(item.RunTimeTicks);
         this.overlayDetails.replaceChildren();
         for (const [value, isRating] of [[year, false], [rating, true], [runtime, false]]) {
           if (!value) continue;
@@ -874,27 +948,28 @@
           this.overlayDetails.appendChild(span);
         }
         this.overlayPlot.textContent = item.Overview || JE.t("pausescreen_no_description");
-        const fit = (urls) => urls.map((url) => `${url}${url.includes("?") ? "&" : "?"}maxWidth=${Math.round((window.screen.width || 1920) * (window.devicePixelRatio || 1))}`);
-        const logoUrls = fit(this.getLogoUrls(item, domain, itemId));
-        const discUrls = fit(this.getDiscUrls(item, domain, itemId));
-        const backdropUrls = fit(this.getBackdropUrls(item, domain, itemId));
-        const [logoURL, discURL, backdropURL] = await Promise.all([
-          this.firstAvailableBlobURL(logoUrls),
-          this.firstAvailableBlobURL(discUrls),
-          this.firstAvailableBlobURL(backdropUrls)
-        ]);
-        if (this.destroyed || generation !== this.generation) return;
-        if (logoURL) this.overlayLogo.src = logoURL;
-        if (discURL) this.overlayDisc.src = discURL;
-        if (backdropURL) this.overlayBackdrop.style.backgroundImage = `url("${backdropURL}")`;
         this.updateProgressStatic();
       }
-      formatRuntime(runTimeTicks) {
-        if (!runTimeTicks) return "";
-        const totalMinutes = Math.floor(runTimeTicks / 6e8);
-        const hours = Math.floor(totalMinutes / 60);
-        const minutes = totalMinutes % 60;
-        return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+      /** The pictures come behind the words, each when it is there. */
+      async showPictures(item, domain, itemId) {
+        const generation = this.generation;
+        this.pictureMissed = false;
+        const fit = (urls) => urls.map((url) => `${url}${url.includes("?") ? "&" : "?"}maxWidth=${Math.round((window.screen.width || 1920) * (window.devicePixelRatio || 1))}`);
+        const show = {
+          Logo: (url) => {
+            this.overlayLogo.src = url;
+          },
+          Disc: (url) => {
+            this.overlayDisc.src = url;
+          },
+          Backdrop: (url) => {
+            this.overlayBackdrop.style.backgroundImage = `url("${url}")`;
+          }
+        };
+        await Promise.all(["Logo", "Disc", "Backdrop"].map(async (kind) => {
+          const url = await this.firstAvailableBlobURL(fit(pauseImageUrls(kind, item, domain, itemId)));
+          if (url && !this.destroyed && generation === this.generation) show[kind](url);
+        }));
       }
       // ------- Progress UI -------
       updateProgressStatic() {
@@ -912,41 +987,11 @@
         for (const url of urls) {
           if (this.destroyed || generation !== this.generation) return null;
           if (!url) continue;
-          const ok = await this.probeImage(url);
-          if (this.destroyed || generation !== this.generation) return null;
-          if (!ok) continue;
           const blobURL = await this.toBlobURL(url);
           if (this.destroyed || generation !== this.generation) return null;
           if (blobURL) return blobURL;
         }
         return null;
-      }
-      async probeImage(url, timeoutMs = 2500) {
-        const generation = this.generation;
-        if (this.destroyed) return false;
-        if (this.imgProbeCache.has(url)) return this.imgProbeCache.get(url);
-        const ctl = new AbortController();
-        this.imageRequests.add(ctl);
-        const t = window.setTimeout(() => ctl.abort(), timeoutMs);
-        try {
-          const res = await fetch(url, {
-            method: "HEAD",
-            headers: { "Authorization": 'MediaBrowser Token="' + this.token + '"' },
-            signal: ctl.signal
-          });
-          clearTimeout(t);
-          if (this.destroyed || generation !== this.generation) return false;
-          const ok = res.ok;
-          this.imgProbeCache.set(url, ok);
-          return ok;
-        } catch {
-          if (this.destroyed || generation !== this.generation) return false;
-          this.imgProbeCache.set(url, false);
-          return false;
-        } finally {
-          clearTimeout(t);
-          this.imageRequests.delete(ctl);
-        }
       }
       async toBlobURL(url, timeoutMs = 5e3) {
         const generation = this.generation;
@@ -962,11 +1007,14 @@
         const t = window.setTimeout(() => ctl.abort(), timeoutMs);
         try {
           const res = await fetch(url, {
-            headers: { "Authorization": 'MediaBrowser Token="' + this.token + '"' },
+            headers: this.authorization(),
             signal: ctl.signal
           });
-          clearTimeout(t);
-          if (this.destroyed || generation !== this.generation || !res.ok) return null;
+          if (this.destroyed || generation !== this.generation) return null;
+          if (!res.ok) {
+            this.pictureMissed || (this.pictureMissed = worthRetrying(res.status));
+            return null;
+          }
           const blob = await res.blob();
           if (this.destroyed || generation !== this.generation) return null;
           const obj = URL.createObjectURL(blob);
@@ -977,41 +1025,15 @@
           }
           return obj;
         } catch {
+          if (generation === this.generation) this.pictureMissed = true;
           return null;
         } finally {
           clearTimeout(t);
           this.imageRequests.delete(ctl);
         }
       }
-      getLogoUrls(item, domain, itemId) {
-        const urls = [];
-        if (item.ImageTags?.Logo) {
-          urls.push(`${domain}/Items/${encodeURIComponent(itemId)}/Images/Logo?tag=${encodeURIComponent(item.ImageTags.Logo)}`);
-        }
-        if (item.ParentId) urls.push(`${domain}/Items/${encodeURIComponent(item.ParentId)}/Images/Logo`);
-        if (item.SeriesId) urls.push(`${domain}/Items/${encodeURIComponent(item.SeriesId)}/Images/Logo`);
-        return urls;
-      }
-      getDiscUrls(item, domain, itemId) {
-        const urls = [`${domain}/Items/${encodeURIComponent(itemId)}/Images/Disc`];
-        if (item.ParentId) urls.push(`${domain}/Items/${encodeURIComponent(item.ParentId)}/Images/Disc`);
-        if (item.SeriesId) urls.push(`${domain}/Items/${encodeURIComponent(item.SeriesId)}/Images/Disc`);
-        return urls;
-      }
-      getBackdropUrls(item, domain, itemId) {
-        const urls = [
-          `${domain}/Items/${encodeURIComponent(itemId)}/Images/Backdrop`
-        ];
-        if (item.ParentId) urls.push(`${domain}/Items/${encodeURIComponent(item.ParentId)}/Images/Backdrop`);
-        if (item.SeriesId) urls.push(`${domain}/Items/${encodeURIComponent(item.SeriesId)}/Images/Backdrop`);
-        return urls;
-      }
       clearState() {
         this.generation++;
-        if (JE.state?.pauseScreenClickTimer) {
-          clearTimeout(JE.state.pauseScreenClickTimer);
-          JE.state.pauseScreenClickTimer = null;
-        }
         for (const request of this.imageRequests) request.abort();
         this.imageRequests.clear();
         this.hideOverlay();
@@ -1029,7 +1051,7 @@
           this.fetchAbort = null;
         }
         this.currentItemId = null;
-        this.readyItemId = null;
+        this.readyItemId = this.failedItemId = null;
         this.currentVideo = null;
         this.removeInteractionListeners();
       }
@@ -1037,7 +1059,6 @@
         this.destroyed = true;
         if (typeof this.releaseReset === "function") this.releaseReset();
         if (typeof this.releaseUser === "function") this.releaseUser();
-        clearTimeout(this.credentialTimer);
         if (this.keyboardListener) {
           document.removeEventListener("keydown", this.keyboardListener, { capture: true });
           this.keyboardListener = null;
@@ -1050,7 +1071,6 @@
         this.removeInteractionListeners();
         for (const url of this.imgBlobCache.values()) URL.revokeObjectURL(url);
         this.imgBlobCache.clear();
-        this.imgProbeCache.clear();
         this.itemCache.clear();
         if (this.overlay?.parentNode) this.overlay.parentNode.removeChild(this.overlay);
         const css = document.getElementById("pause-screen-style");
@@ -1060,6 +1080,18 @@
     JE.pauseScreenInstance = new JellyfinPauseScreen();
     console.log("🪼 Jellyfin Enhanced: Custom Pause Screen initialized.");
   };
+  JE.live?.feature({
+    name: "pause-screen",
+    settings: ["pauseScreenEnabled", "pauseScreenDelaySeconds"],
+    words: true,
+    apply({ settings, words }) {
+      if (settings.size) {
+        JE.initializePauseScreen();
+        if (settings.has("pauseScreenEnabled") && JE.currentSettings.pauseScreenEnabled) JE.pauseScreenInstance?.joinPause();
+      }
+      if (words) JE.pauseScreenInstance?.sayAgain();
+    }
+  });
 })();
 })();
 //# sourceMappingURL=pausescreen.js.map

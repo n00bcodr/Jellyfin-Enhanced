@@ -52,6 +52,12 @@ function sharedModulesInstaller(modules = sharedModules) {
 }
 
 // Feature modules (and shared feature hosts) carry the featureContext delegate, whose error names the slot.
+const read = new Map();
+/** The shared modules whose ids appear in a script's source: looked up once per source. */
+function modulesNamedIn(source) {
+  if (!read.has(source)) read.set(source, sharedModules.filter(module => source.includes(JSON.stringify(module.id))));
+  return read.get(source);
+}
 const usesFeatureContext = code => code.includes('JE.core.featureContext is missing');
 
 /**
@@ -67,7 +73,7 @@ function provideSharedRuntime(run, source, path, { featureContext = true, shared
   const own = run('Object.getPrototypeOf({})');
   const registry = run('window.JellyfinEnhanced.core && window.JellyfinEnhanced.core.sharedModules');
   if (registry) for (const id of Object.keys(registry)) if (Object.getPrototypeOf(registry[id]) !== own) delete registry[id];
-  const missing = shared ? sharedModules.filter(module => module.provider !== path && !registry?.[module.id] && source.includes(JSON.stringify(module.id))) : [];
+  const missing = shared ? modulesNamedIn(source).filter(module => module.provider !== path && !registry?.[module.id]) : [];
   const installer = missing.length ? sharedModulesInstaller(missing) : '';
   if (featureContext && (usesFeatureContext(source) || usesFeatureContext(installer))
     && !run('typeof (window.JellyfinEnhanced.core && window.JellyfinEnhanced.core.featureContext) === "function"')) {

@@ -8,11 +8,7 @@ using Jellyfin.Extensions.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.Controllers;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -43,18 +39,6 @@ public class ElsewhereDocumentTests
 
     private static readonly string[] ExtensionNames = ["Future", "When", "Huge", "Over", "Under", "Fine"];
 
-    private sealed class Activator(ApiPluginFixture fixture) : IControllerActivator
-    {
-        public object Create(ControllerContext context)
-        {
-            var controller = ApiAssetTests.Controller(context.ActionDescriptor.ControllerTypeInfo.AsType(), fixture.Core, fixture.Core.Manager);
-            controller.ControllerContext = context;
-            return controller;
-        }
-
-        public void Release(ControllerContext context, object controller) { }
-    }
-
     private sealed class HeaderAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
@@ -68,10 +52,29 @@ public class ElsewhereDocumentTests
         }
     }
 
+    private static readonly SharedApiHost Api = new((services, mvc) =>
+    {
+        services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, HeaderAuthentication>("test", _ => { });
+        mvc.AddJsonOptions(options =>
+        {
+            // Applies the real JsonDefaults package values, whose string converter accepts numbers.
+            // How the host wires them is assumed here; the route's strictness does not depend on it.
+            var host = JsonDefaults.PascalCaseOptions;
+            options.JsonSerializerOptions.ReadCommentHandling = host.ReadCommentHandling;
+            options.JsonSerializerOptions.WriteIndented = host.WriteIndented;
+            options.JsonSerializerOptions.DefaultIgnoreCondition = host.DefaultIgnoreCondition;
+            options.JsonSerializerOptions.NumberHandling = host.NumberHandling;
+            options.JsonSerializerOptions.Encoder = host.Encoder;
+            options.JsonSerializerOptions.PropertyNamingPolicy = host.PropertyNamingPolicy;
+            options.JsonSerializerOptions.Converters.Clear();
+            foreach (var converter in host.Converters) options.JsonSerializerOptions.Converters.Add(converter);
+        });
+    });
+
     private sealed class Host : IDisposable
     {
         private readonly ApiPluginFixture fixture = new();
-        private readonly TestServer server;
+        private readonly SharedApiHost.Session server;
         public List<(string User, string File)> Saved { get; } = [];
         public string Root => fixture.Core.ConfigRoot;
         public UserConfigurationManager Manager => fixture.Core.Manager;
@@ -79,34 +82,7 @@ public class ElsewhereDocumentTests
         public Host()
         {
             Manager.UserConfigurationSaved += (user, file) => { lock (Saved) Saved.Add((user, file)); };
-            server = new TestServer(new WebHostBuilder().ConfigureServices(services =>
-            {
-                services.AddLogging();
-                services.AddRouting();
-                services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, HeaderAuthentication>("test", _ => { });
-                services.AddAuthorization();
-                services.AddControllers().AddApplicationPart(typeof(Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced).Assembly).AddJsonOptions(options =>
-                {
-                    // Applies the real JsonDefaults package values, whose string converter accepts numbers.
-                    // How the host wires them is assumed here; the route's strictness does not depend on it.
-                    var host = JsonDefaults.PascalCaseOptions;
-                    options.JsonSerializerOptions.ReadCommentHandling = host.ReadCommentHandling;
-                    options.JsonSerializerOptions.WriteIndented = host.WriteIndented;
-                    options.JsonSerializerOptions.DefaultIgnoreCondition = host.DefaultIgnoreCondition;
-                    options.JsonSerializerOptions.NumberHandling = host.NumberHandling;
-                    options.JsonSerializerOptions.Encoder = host.Encoder;
-                    options.JsonSerializerOptions.PropertyNamingPolicy = host.PropertyNamingPolicy;
-                    options.JsonSerializerOptions.Converters.Clear();
-                    foreach (var converter in host.Converters) options.JsonSerializerOptions.Converters.Add(converter);
-                });
-                services.AddSingleton<IControllerActivator>(new Activator(fixture));
-            }).Configure(app =>
-            {
-                app.UseRouting();
-                app.UseAuthentication();
-                app.UseAuthorization();
-                app.UseEndpoints(endpoints => endpoints.MapControllers());
-            }));
+            server = Api.Open(type => ApiAssetTests.Controller(type, fixture.Core, fixture.Core.Manager));
         }
 
         public string PathFor(string user) => Path.Combine(Root, user, FileName);
@@ -172,18 +148,11 @@ public class ElsewhereDocumentTests
         "5",
         "\"text\"",
         "{\"Region\":\"GB\",\"Regions\":[\"DE\"],\"Services\":[\"Netflix\"],\"SeasonProviders\":\"invalid-bool\"}",
-        "{\"Region\":\"GB\",\"Region\":\"DE\"}",
-        "{\"Region\":\"GB\",\"region\":\"DE\"}",
-        "{\"Region\":5}",
         "{\"Region\":{}}",
         "{\"Regions\":\"DE\"}",
         "{\"Regions\":{}}",
-        "{\"Regions\":[1]}",
-        "{\"Regions\":[null]}",
         "{\"Services\":\"Netflix\"}",
         "{\"Services\":[[\"Netflix\"]]}",
-        "{\"SeasonProviders\":1}",
-        "{\"SeasonProviders\":\"true\"}",
         "{\"SeasonProviders\":[]}",
         "{\"seasonproviders\":\"invalid-bool\"}",
         "{\"Future\":\"\\ud800\"}"
@@ -424,6 +393,33 @@ public class ElsewhereDocumentTests
         Assert.True(JToken.DeepEquals(
             JObject.Parse("{\"Region\":\"\",\"Regions\":[],\"Services\":[],\"Keep\":1,\"SeasonProviders\":true}"),
             JObject.Parse(Encoding.UTF8.GetString(host.Stored(User)))));
+    }
+
+    // Up to 12.19 the file was read into its type: text for a switch, a number for a text and a field that stands there twice counted.
+    // It answered a null inside a list as it stood, which names no country and no service.
+    [Theory]
+    [InlineData("{\"SeasonProviders\":\"false\",\"Keep\":\"1\"}", "{\"SeasonProviders\":false,\"Keep\":\"1\"}")]
+    [InlineData("{\"SeasonProviders\":0}", "{\"SeasonProviders\":false}")]
+    [InlineData("{\"SeasonProviders\":\"\"}", "{\"SeasonProviders\":true}")]
+    [InlineData("{\"Region\":5,\"Regions\":[1,\"DE\"]}", "{\"Region\":\"5\",\"Regions\":[\"1\",\"DE\"]}")]
+    [InlineData("{\"Region\":\"GB\",\"Region\":\"DE\"}", "{\"Region\":\"DE\"}")]
+    [InlineData("{\"region\":\"GB\",\"Region\":\"DE\",\"Keep\":1}", "{\"Region\":\"DE\",\"Keep\":1}")]
+    [InlineData("{\"Services\":[\"Hulu\"],\"Services\":[\"Netflix\"]}", "{\"Services\":[\"Hulu\",\"Netflix\"]}")]
+    [InlineData("{\"Regions\":[null],\"Services\":[\"Hulu\",null]}", "{\"Regions\":[],\"Services\":[\"Hulu\"]}")]
+    public async Task AFileEditedByHandReadsAsIn1219AndASaveKeepsItSo(string stored, string read)
+    {
+        using var host = new Host();
+        host.Store(User, stored);
+        using var response = await host.Get();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(read, await response.Content.ReadAsStringAsync());
+        Assert.Equal(stored, Encoding.UTF8.GetString(host.Stored(User)));
+
+        using var saved = await host.Post("{\"Region\":\"AU\"}");
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var expected = JObject.Parse(read);
+        expected["Region"] = "AU";
+        Assert.True(JToken.DeepEquals(expected, JObject.Parse(Encoding.UTF8.GetString(host.Stored(User)))));
     }
 
     [Theory]
@@ -672,7 +668,7 @@ public class ElsewhereDocumentTests
 
         try
         {
-            var deadline = DateTime.UtcNow.AddSeconds(30);
+            var deadline = DateTime.UtcNow + Until.Hang;
             HttpStatusCode status;
             string body;
             do

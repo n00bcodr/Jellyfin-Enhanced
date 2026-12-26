@@ -33,9 +33,6 @@
   }
 
   // client/src/features/seerr/recommendations/stage.ts
-  var PAGE_ID = "je-recommendations-page";
-  var CATEGORY_PAGE_ID = "je-recommendations-category-page";
-  var OTHER_PAGE = `.mainAnimatedPage:not(.hide):not(#${PAGE_ID}):not(#${CATEGORY_PAGE_ID})`;
   function recommendationsHost() {
     const { JE } = discoveryHost();
     const own = discoveryContext(JE).own;

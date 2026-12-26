@@ -78,9 +78,7 @@
       });
       onToggle("hiddenShowHideButtons", "showHideButtons", (checked) => {
         if (checked) {
-          if (hidden.getSettings().showButtonLibrary) {
-            hidden.addLibraryHideButtons();
-          }
+          hidden.addLibraryHideButtons();
         } else {
           hidden.removeLibraryHideButtons();
         }
@@ -92,7 +90,7 @@
         });
       }
       onToggle("hiddenShowConfirmation", "showHideConfirmation", () => {
-        localStorage.removeItem("je_hide_confirm_suppressed_until");
+        hidden.clearConfirmationSuppression();
         resetAutoCloseTimer();
       });
       onToggle("hiddenExperimentalCollections", "experimentalHideCollections", (checked) => {

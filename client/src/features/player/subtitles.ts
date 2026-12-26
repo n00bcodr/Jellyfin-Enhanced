@@ -1,8 +1,9 @@
 import { playerHost } from './host';
-import { decodeItem, decodeItems, decodeSessions, decodeSegments, type Item, type Stream, type PlayingSession, type MediaSegment } from './wire';
 import { createPlayerLifetime } from './lifetime';
 import { isSafeCssColor, isSafeFontFamily } from '../shared/settings-values';
-const { JE, ApiClient } = playerHost();
+import { playerVideo } from '../shared/osd-playback';
+import { SUBTITLE_LOOKS } from '../shared/subtitle-looks';
+const { JE } = playerHost();
 const lifetime = createPlayerLifetime(JE, 'subtitles');
 let subtitleObserver: import('./host').Subscription | null = null;
     let currentSubtitleStyle: { textColor: string; bgColor: string; fontSize: number; fontFamily: string; textShadow: string | undefined } = { textColor: '', bgColor: '', fontSize: 1.2, fontFamily: 'inherit', textShadow: undefined };
@@ -16,7 +17,17 @@ let subtitleObserver: import('./host').Subscription | null = null;
     // Jellyfin renders a secondary subtitle track in its own sibling element inside .videoSubtitles.
     const TEXT_SELECTOR = '.videoSubtitlesInner, .videoSecondarySubtitlesInner';
 
+    /** The player's own elements (jellyfin-web's htmlVideoPlayer), from the outermost in. */
+    const PLAYER_CLASSES = ['videoPlayerContainer', 'videoSubtitles', 'videoSubtitlesInner', 'videoSecondarySubtitlesInner'];
+
     const isSafeFontSize = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+    /**
+     * The least height of a size preset, in px. A preset is a share of the window's width, and that alone drew "Normal"
+     * under 5px high on an upright phone: below a width of 1333px a preset keeps the size it has there. Where it is used,
+     * the plain share is declared first, for an engine that does not know max() and drops the second value.
+     */
+    const leastPx = (vw: number): number => Number((vw * 40 / 3).toFixed(1));
 
     function markStyled(el: Element) {
         if (el.hasAttribute(STYLED_ATTR)) return;
@@ -32,30 +43,33 @@ let subtitleObserver: import('./host').Subscription | null = null;
         else el.removeAttribute('style');
     }
 
+    /** A preset with its name in the language of the moment: the lists are made once, before anybody chose one. */
+    const named = <T extends object>(key: string, preset: T): T & { readonly name: string } =>
+        Object.defineProperty(preset, 'name', { get: () => JE.t(key), enumerable: true }) as T & { readonly name: string };
+
     /**
      * Preset styles for subtitles.
      * @type {Array<object>}
      */
     JE.subtitlePresets = [
-        { name: "Clean White", textColor: "#FFFFFFFF", bgColor: "transparent", previewText: "Aa" },
-        { name: "Classic Black Box", textColor: "#FFFFFFFF", bgColor: "#000000FF", previewText: "Aa" },
-        { name: "Netflix Style", textColor: "#FFFFFFFF", bgColor: "#000000B2", previewText: "Aa" },
-        { name: "Cinema Yellow", textColor: "#FFFF00FF", bgColor: "#000000B2", previewText: "Aa" },
-        { name: "Soft Gray", textColor: "#FFFFFFFF", bgColor: "#444444B2", previewText: "Aa" },
-        { name: "High Contrast", textColor: "#000000FF", bgColor: "#FFFFFFFF", previewText: "Aa" }
-    ];
+        'panel_settings_subtitles_style_clean_white', 'panel_settings_subtitles_style_classic_black_box', 'panel_settings_subtitles_style_netflix',
+        'panel_settings_subtitles_style_cinema_yellow', 'panel_settings_subtitles_style_soft_gray', 'panel_settings_subtitles_style_high_contrast'
+    ].flatMap((key, index) => {
+        const look = SUBTITLE_LOOKS[index];
+        return look ? [named(key, { ...look, previewText: 'Aa' })] : [];
+    });
 
     /**
      * Preset font sizes for subtitles.
      * @type {Array<object>}
      */
     JE.fontSizePresets = [
-        { name: "Tiny", size: 0.8, previewText: "Aa" },
-        { name: "Small", size: 1, previewText: "Aa" },
-        { name: "Normal", size: 1.2, previewText: "Aa" },
-        { name: "Large", size: 1.8, previewText: "Aa" },
-        { name: "Extra Large", size: 2, previewText: "Aa" },
-        { name: "Gigantic", size: 3, previewText: "Aa" }
+        named('panel_settings_subtitles_size_tiny', { size: 0.8, previewText: "Aa" }),
+        named('panel_settings_subtitles_size_small', { size: 1, previewText: "Aa" }),
+        named('panel_settings_subtitles_size_normal', { size: 1.2, previewText: "Aa" }),
+        named('panel_settings_subtitles_size_large', { size: 1.8, previewText: "Aa" }),
+        named('panel_settings_subtitles_size_extra_large', { size: 2, previewText: "Aa" }),
+        named('panel_settings_subtitles_size_gigantic', { size: 3, previewText: "Aa" })
     ];
 
     /**
@@ -63,10 +77,10 @@ let subtitleObserver: import('./host').Subscription | null = null;
      * @type {Array<object>}
      */
     JE.fontFamilyPresets = [
-        { name: "Default", family: "inherit", previewText: "AaBb" },
+        named('common_default', { family: "inherit", previewText: "AaBb" }),
         { name: "Noto Sans", family: "Noto Sans,sans-serif", previewText: "AaBb" },
-        { name: "Sans Serif", family: "Arial,Helvetica,sans-serif", previewText: "AaBb" },
-        { name: "Typewriter", family: "Courier New,Courier,monospace", previewText: "AaBb" },
+        named('panel_settings_subtitles_font_sans_serif', { family: "Arial,Helvetica,sans-serif", previewText: "AaBb" }),
+        named('panel_settings_subtitles_font_typewriter', { family: "Courier New,Courier,monospace", previewText: "AaBb" }),
         { name: "Roboto", family: "Roboto Mono,monospace", previewText: "AaBb" }
     ];
 
@@ -105,11 +119,11 @@ let subtitleObserver: import('./host').Subscription | null = null;
      * @type {Array<object>}
      */
     JE.subtitleTextEffectPresets = [
-        { name: "Auto", shadow: null, previewText: "Aa" },
-        { name: "None", shadow: "none", previewText: "Aa" },
-        { name: "Shadow", shadow: AUTO_SHADOW, previewText: "Aa" },
-        { name: "Outline", shadow: outlineShadow(0.08, '#000'), previewText: "Aa" },
-        { name: "Outline + Shadow", shadow: `${outlineShadow(0.08, '#000')}, 0.12em 0.12em 0.2em rgba(0,0,0,0.85)`, previewText: "Aa" }
+        named('panel_settings_subtitles_text_effect_auto', { shadow: null, previewText: "Aa" }),
+        named('panel_settings_subtitles_text_effect_none', { shadow: "none", previewText: "Aa" }),
+        named('panel_settings_subtitles_text_effect_shadow', { shadow: AUTO_SHADOW, previewText: "Aa" }),
+        named('panel_settings_subtitles_text_effect_outline', { shadow: outlineShadow(0.08, '#000'), previewText: "Aa" }),
+        named('panel_settings_subtitles_text_effect_outline_shadow', { shadow: `${outlineShadow(0.08, '#000')}, 0.12em 0.12em 0.2em rgba(0,0,0,0.85)`, previewText: "Aa" })
     ];
 
     /**
@@ -221,7 +235,9 @@ let subtitleObserver: import('./host').Subscription | null = null;
         // Apply all custom styles directly to videoSubtitlesInner
         element.style.setProperty('background-color', currentSubtitleStyle.bgColor, 'important');
         element.style.setProperty('color', currentSubtitleStyle.textColor, 'important');
-        element.style.setProperty('font-size', `${currentSubtitleStyle.fontSize}vw`, 'important');
+        const { fontSize } = currentSubtitleStyle;
+        element.style.setProperty('font-size', `${fontSize}vw`, 'important');
+        element.style.setProperty('font-size', `max(${fontSize}vw, ${leastPx(fontSize)}px)`, 'important');
         element.style.setProperty('font-family', currentSubtitleStyle.fontFamily, 'important');
         element.style.setProperty('text-shadow', currentSubtitleStyle.textShadow || 'none', 'important');
 
@@ -252,15 +268,27 @@ let subtitleObserver: import('./host').Subscription | null = null;
         element.style.setProperty('margin-bottom', '0', 'important');
     }
 
+    /** Whether a node is the video player's own: its container, the subtitle container or one of its cue boxes. */
+    const isPlayerElement = (node: Node): boolean => node instanceof Element
+        && PLAYER_CLASSES.some(name => node.classList.contains(name));
+
     /**
      * Watches for subtitle elements and applies styles to them as they appear.
+     *
+     * A subtitle preset chosen in the panel starts this on any page, until the next navigation (lifetime.onReset).
+     * Off the video page only the player adds subtitles (a theme video plays there): jellyfin-web puts
+     * .videoPlayerContainer into <body>, .videoSubtitles into that container and the cue boxes into .videoSubtitles.
+     * So those alone are looked at there, instead of walking every element a page build adds twice.
      */
     function startSubtitleObserver() {
         if (subtitleObserver) subtitleObserver.unsubscribe();
         subtitleObserver = JE.helpers.onBodyMutation('subtitles', (mutations) => {
+            const offVideoPage = JE.isVideoPage?.() === false;
             for (const mutation of mutations) {
+                const intoPlayer = !offVideoPage || isPlayerElement(mutation.target);
                 for (const node of mutation.addedNodes) {
                     if (node instanceof HTMLElement) {
+                        if (!intoPlayer && !isPlayerElement(node)) continue;
                         if (node.matches(TEXT_SELECTOR)) {
                             forceApplyInlineStyles(node);
                         } else if (node.querySelectorAll) {
@@ -273,7 +301,7 @@ let subtitleObserver: import('./host').Subscription | null = null;
                     }
                 }
             }
-        });
+        }, { outsideCards: true });
     }
 
     /**
@@ -320,7 +348,7 @@ let subtitleObserver: import('./host').Subscription | null = null;
                 video.htmlvideoplayer::cue {
                     background-color: ${bgColor} !important;
                     color: ${textColor} !important;
-                    font-size: ${fontSize}vw !important;
+                    font-size: ${fontSize}vw !important; font-size: max(${fontSize}vw, ${leastPx(fontSize)}px) !important;
                     font-family: ${fontFamily} !important;
                     text-shadow: ${textShadow || 'none'} !important;
                 }`;
@@ -336,7 +364,7 @@ let subtitleObserver: import('./host').Subscription | null = null;
      * When custom styles are disabled, removes all JE-injected styles cleanly.
      */
     JE.applySavedStylesWhenReady = () => {
-        if (!document.querySelector<HTMLVideoElement>('video')) {
+        if (!playerVideo()) {
             if (subtitleObserver) {
                 subtitleObserver.unsubscribe();
                 subtitleObserver = null;
@@ -368,3 +396,9 @@ let subtitleObserver: import('./host').Subscription | null = null;
     };
 
 lifetime.onReset(removeInjectedStyles);
+JE.live?.feature({
+    name: 'subtitle-styles',
+    settings: ['disableCustomSubtitleStyles', 'customSubtitleTextColor', 'customSubtitleBgColor', 'selectedFontSizePresetIndex', 'selectedFontFamilyPresetIndex',
+        'selectedTextEffectPresetIndex', 'subtitleHorizontalPosition', 'subtitleVerticalPosition'],
+    apply: () => { JE.applySavedStylesWhenReady(); }
+});

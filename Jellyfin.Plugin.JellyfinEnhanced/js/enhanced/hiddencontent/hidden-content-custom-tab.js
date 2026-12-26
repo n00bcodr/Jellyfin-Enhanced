@@ -1,10 +1,109 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
+
+  // client/src/features/shared/tab-container.ts
+  function findActiveTabContainer(helpers, selector, matches) {
+    const all = matches ?? document.querySelectorAll(selector);
+    for (let i = all.length - 1; i >= 0; i--) {
+      const element = all[i];
+      if (element instanceof HTMLElement && helpers?.isActiveTabContainer?.(element)) return element;
+    }
+    return null;
+  }
+  var isHomeAddress = (hash) => /^(?:#!?\/home(?:\.html)?(?:[?#].*)?)?$/.test(hash);
+  var KEEP_MS = 30 * 6e4;
+  function watchTabPage(JE, page) {
+    let child = null;
+    let shown = false;
+    let leftAt = 0;
+    let ended = false;
+    let outdated = false;
+    const drop = () => {
+      child?.replaceChildren();
+      child?.remove();
+      child = null;
+    };
+    const leave = () => {
+      if (!shown) return;
+      shown = false;
+      leftAt = Date.now();
+      page.hide?.();
+      if (outdated) drop();
+    };
+    const forget = () => {
+      drop();
+      leave();
+    };
+    const outdate = () => {
+      outdated = true;
+      if (!shown) drop();
+    };
+    const reconcile = (matches) => {
+      const container = isHomeAddress(window.location.hash) ? findActiveTabContainer(JE.helpers, page.selector, matches) : null;
+      if (!container) {
+        leave();
+        return;
+      }
+      if (ended || shown && child?.parentElement === container) return;
+      const reading = JE.live?.kept.known?.ready;
+      if (reading) {
+        void reading.then(() => {
+          reconcile();
+        });
+        return;
+      }
+      const again = child !== null && !outdated && (shown || Date.now() - leftAt < KEEP_MS);
+      if (!child || !again) {
+        child = document.createElement("div");
+        child.id = page.childId;
+      }
+      outdated = false;
+      if (child.parentElement !== container) container.replaceChildren(child);
+      container.classList.remove("hide");
+      container.style.display = "";
+      shown = true;
+      page.show(child, again);
+    };
+    const onAddress = () => {
+      reconcile();
+    };
+    window.addEventListener("hashchange", onAddress);
+    window.addEventListener("je:spoiler-state-changed", outdate);
+    const stopListening = JE.session?.onUserChange?.(page.id, forget);
+    const watcher = JE.helpers?.observeTabContainers?.(page.id, page.selector, reconcile, { passMatches: true });
+    reconcile();
+    return { update(anew) {
+      if (anew) {
+        outdate();
+        if (!shown) return;
+        leave();
+        reconcile();
+      } else if (shown && child) page.show(child, true);
+    }, teardown() {
+      ended = true;
+      window.removeEventListener("hashchange", onAddress);
+      window.removeEventListener("je:spoiler-state-changed", outdate);
+      if (typeof stopListening === "function") stopListening();
+      if (typeof watcher === "function") watcher();
+      else if (typeof watcher === "object" && watcher !== null && "teardown" in watcher && typeof watcher.teardown === "function") watcher.teardown();
+      forget();
+    } };
+  }
+
   // client/src/features/hidden-content/host.ts
   var browser = window;
   if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
-  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard, Emby: browser.Emby };
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
@@ -42,90 +141,45 @@
   // client/src/features/hidden-content/hidden-content-custom-tab.ts
   (function() {
     "use strict";
-    if (!host.JellyfinEnhanced?.pluginConfig?.HiddenContentEnabled) {
-      return;
-    }
-    var useCustomTabs = !!host.JellyfinEnhanced?.pluginConfig?.HiddenContentUseCustomTabs;
-    var useNativeTab = !!host.JellyfinEnhanced?.pluginConfig?.HiddenContentUseNativeTab;
-    if (!useCustomTabs && !useNativeTab) {
-      return;
-    }
-    if (useNativeTab) {
-      host.JellyfinEnhanced.nativeTabs.register("hidden-content", host.JellyfinEnhanced.t("hidden_content_manage_title") || "Hidden Content", function(panel) {
-        var marker = document.createElement("div");
-        marker.className = "jellyfinenhanced hidden-content";
-        panel.appendChild(marker);
-      }, "remove_red_eye");
-    }
-    var style = document.createElement("style");
-    style.textContent = [
-      ".jellyfinenhanced.hidden-content {",
-      "  padding: 12px 3vw;",
-      "}",
-      ".backgroundContainer.withBackdrop:has(~ * #indexPage .tabContent.is-active .jellyfinenhanced.hidden-content) {",
-      "  background: rgba(0, 0, 0, 0.7) !important;",
-      "  opacity: 1 !important;",
-      "}"
-    ].join("\n");
-    document.head.appendChild(style);
-    var lastMountedContainer = null;
-    function isOnHomePage() {
-      var hash = window.location.hash;
-      return hash === "" || hash === "#/home" || hash === "#/home.html" || hash.indexOf("#/home?") !== -1 || hash.indexOf("#/home.html?") !== -1 || hash.indexOf("#/home#") === 0 || hash.indexOf("#/home.html#") === 0;
-    }
-    function waitForHiddenContent(callback) {
-      var attempts = 0;
-      var check = setInterval(function() {
-        if (++attempts > 300) {
-          clearInterval(check);
-          return;
+    const JE = host.JellyfinEnhanced;
+    if (!installOnce(JE, "hidden-content-custom-tab")) return;
+    liveFeature(JE, {
+      name: "hidden-content-tab",
+      config: ["HiddenContentEnabled", "HiddenContentUseCustomTabs", "HiddenContentUseNativeTab"],
+      enabled: () => !!JE.pluginConfig?.HiddenContentEnabled && !!(JE.pluginConfig.HiddenContentUseCustomTabs || JE.pluginConfig.HiddenContentUseNativeTab),
+      start(undo) {
+        if (JE.pluginConfig?.HiddenContentUseNativeTab) {
+          JE.nativeTabs.register("hidden-content", JE.t("hidden_content_manage_title") || "Hidden Content", function(panel) {
+            var marker = document.createElement("div");
+            marker.className = "jellyfinenhanced hidden-content";
+            panel.appendChild(marker);
+          }, "remove_red_eye");
         }
-        var JE = host.JellyfinEnhanced;
-        if (JE?.hiddenContentPage && JE?.hiddenContent) {
-          clearInterval(check);
-          callback(JE);
-        }
-      }, 100);
-    }
-    function findActiveContainer() {
-      var all = document.querySelectorAll(".jellyfinenhanced.hidden-content");
-      for (var i = all.length - 1; i >= 0; i--) {
-        var el = all[i];
-        if (el && host.JellyfinEnhanced.helpers.isActiveTabContainer(el)) return el;
+        var style = document.createElement("style");
+        style.textContent = [
+          ".jellyfinenhanced.hidden-content {",
+          "  padding: 12px 3vw;",
+          "}",
+          ".backgroundContainer.withBackdrop:has(~ div #indexPage .tabContent.is-active .jellyfinenhanced.hidden-content) {",
+          "  background: rgba(var(--jf-palette-common-backgroundChannel, 0 0 0) / 0.7) !important;",
+          "  opacity: 1 !important;",
+          "}"
+        ].join("\n");
+        document.head.appendChild(style);
+        undo(() => {
+          style.remove();
+        });
+        undo(watchTabPage(JE, {
+          id: "hidden-content-custom-tab",
+          selector: ".jellyfinenhanced.hidden-content",
+          childId: "je-hidden-content-container-tab",
+          show: (child) => {
+            JE.hiddenContentPage?.renderForCustomTab?.(child);
+          }
+        }));
+        return () => void 0;
       }
-      return null;
-    }
-    function renderHiddenContent(container, JE) {
-      if (!container || !JE.hiddenContentPage) return;
-      container.classList.remove("hide");
-      container.style.display = "";
-      var child = document.createElement("div");
-      child.id = "je-hidden-content-container-tab";
-      container.textContent = "";
-      container.appendChild(child);
-      JE.hiddenContentPage.renderForCustomTab?.(child);
-      lastMountedContainer = container;
-    }
-    function watchForContainer(JE) {
-      function tryMount() {
-        if (!isOnHomePage()) return;
-        var container = findActiveContainer();
-        if (!container) {
-          lastMountedContainer = null;
-          return;
-        }
-        var shouldMount = container !== lastMountedContainer || !container.hasChildNodes() || lastMountedContainer && !document.contains(lastMountedContainer);
-        if (shouldMount) {
-          renderHiddenContent(container, JE);
-        }
-      }
-      tryMount();
-      JE.helpers.observeTabContainers("hidden-content-custom-tab", ".jellyfinenhanced.hidden-content", tryMount);
-    }
-    waitForHiddenContent(function(JE) {
-      if (!installOnce(JE, "hidden-content-custom-tab")) return;
-      watchForContainer(JE);
-    });
+    })();
   })();
 })();
 })();

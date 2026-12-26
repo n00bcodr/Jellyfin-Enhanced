@@ -4,7 +4,8 @@ import type { RecommendationsInternals, RecommendationsStage } from './types';
 export const LOG_PREFIX = '🪼 Jellyfin Enhanced: Recommendations:';
 export const PAGE_ID = 'je-recommendations-page';
 export const CATEGORY_PAGE_ID = 'je-recommendations-category-page';
-export const PLUGIN_PAGE_LINK = 'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.RecommendationsPage"]';
+/** Whether an address is the page's own: `#/recommendations`, with or without a query and its filters' fragment. */
+export const isPageHash = (hash: string): boolean => /^#\/recommendations(?:\?[^#]*)?(?:#.*)?$/.test(String(hash || ''));
 /** The category pages' order (kept on its own: the page itself has none). */
 export const SORT_MODULE = 'recommendationsCategory';
 /**
@@ -13,8 +14,6 @@ export const SORT_MODULE = 'recommendationsCategory';
  * (Home's tab, the page of its own), it says what is set (discovery/address.ts).
  */
 export const FILTER_MODULE = 'recommendations';
-/** Any other visible main page, which a hidden recommendations page must not cover up by restoring. */
-export const OTHER_PAGE = `.mainAnimatedPage:not(.hide):not(#${PAGE_ID}):not(#${CATEGORY_PAGE_ID})`;
 
 export function recommendationsHost(): { JE: SeerrDiscoveryHost; P: RecommendationsStage } {
     const { JE } = discoveryHost();

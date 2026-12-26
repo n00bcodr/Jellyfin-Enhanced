@@ -1,9 +1,7 @@
-import type { PlayerContext, TrackKind } from './context';
-import { decodeItem, decodeSegments, decodeSessions, type MediaSegment, type Stream, type PlayingSession } from './wire';
-import { normalizeItemId, parseItemIdFromVideosSrc } from './identity';
+import type { PlayerContext } from './context';
 /** @param cycleAspectInMenu The same for a player without a `<video>`: jellyfin-web's own list (osd-settings-menu.ts). */
 export function installAspect(context: PlayerContext, cycleAspectInMenu: () => void) {
- const { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback } = context;
+ const { JE, getVideo, tWithFallback } = context;
     // ── DOM-free aspect ratio cycling ────────────────────────────────────────
     //
     // Mirrors jellyfin-web's htmlVideoPlayer.setAspectRatio:

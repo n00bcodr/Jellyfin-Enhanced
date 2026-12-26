@@ -1,13 +1,14 @@
-import { playerUnsupportedText, type PlayerContext, type TrackKind } from './context';
-import { decodeItem, decodeSegments, decodeSessions, type MediaSegment, type Stream, type PlayingSession } from './wire';
+import { playerUnsupportedText, type PlayerContext } from './context';
+import type { Stream, PlayingSession } from './wire';
 import { normalizeItemId, parseItemIdFromVideosSrc } from './identity';
 import type { TrackMenu } from './native-track-menu';
+import { createUnseenMenus } from './unseen-menu';
 export function installPlaybackInfo(context: PlayerContext, probeOwnSession: () => Promise<PlayingSession | null>, trackDisplayName: (stream: Stream | null | undefined) => string, menu: TrackMenu) {
- const { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback } = context;
+ const { JE, lifetime, getVideo, getCurrentVideoItemId, tWithFallback } = context;
     // ── ShowPlaybackInfo: jellyfin-web's own stats panel first ───────────────
     //
-    // The shortcut opens the OSD settings menu while a short-lived style keeps
-    // every dialog invisible, and activates its "Playback Info" entry
+    // The shortcut opens the OSD settings menu without showing it
+    // (unseen-menu.ts) and activates its "Playback Info" entry
     // (data-id="stats"), which toggles jellyfin-web's native stats panel. The
     // menu helpers are the track menus' (native-track-menu.ts): they wait for
     // the new sheet, get past Firefox's OSD click guard, and close a sheet the
@@ -15,18 +16,16 @@ export function installPlaybackInfo(context: PlayerContext, probeOwnSession: () 
     // plugin overlay below is the fallback.
     const SETTINGS_BUTTON = 'button.btnVideoOsdSettings';
     const NATIVE_MENU_TIMEOUT_MS = 1500;
-    const HIDDEN_DIALOGS_MS = 400;
     /** The native toggle in flight, so a second press cannot open a second menu. */
     let pendingNative: Promise<boolean> | null = null;
 
     /** Resolves true when jellyfin-web's stats panel was toggled, false when the caller should fall back. */
     async function toggleNativePlaybackInfo() {
         if (!document.querySelector(SETTINGS_BUTTON)) return false;
-        const style = document.createElement('style');
-        style.textContent = '.dialogContainer, .dialogBackdrop, .actionSheet { opacity:0 !important; transition:none !important; }';
-        document.head.appendChild(style);
+        const unseen = createUnseenMenus();
+        unseen.awaitNext();
         try {
-            const container = await menu.openOsdMenu(SETTINGS_BUTTON, '', NATIVE_MENU_TIMEOUT_MS);
+            const container = unseen.found(await menu.openOsdMenu(SETTINGS_BUTTON, '', NATIVE_MENU_TIMEOUT_MS, unseen.theirs));
             const entry = container?.querySelector<HTMLElement>('button[data-id="stats"]');
             if (!entry) {
                 // Leave no invisible sheet behind.
@@ -36,8 +35,7 @@ export function installPlaybackInfo(context: PlayerContext, probeOwnSession: () 
             menu.activate(entry);
             return true;
         } finally {
-            // A plain timer, not a lifetime one: a navigation must never leave every dialog invisible.
-            window.setTimeout(() => style.remove(), HIDDEN_DIALOGS_MS);
+            unseen.done();
         }
     }
 

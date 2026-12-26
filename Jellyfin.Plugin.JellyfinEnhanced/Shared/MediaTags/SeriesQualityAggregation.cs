@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Linq;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution;
@@ -12,13 +11,11 @@ internal static class SeriesQualityAggregation
 {
     // Streams are immutable cache facts shared by Series and Season. A weak memo
     // avoids repeating detection in both containers and in restricted-user reads.
-    private sealed record AudioValue(string? Label);
     private sealed class Detected
     {
         public Detected(TagStreamData streams)
         {
             Labels = QualityTagRules.DetectNonAudio(streams);
-            SingleAudioLanguage = streams.Streams?.Where(stream => stream?.Type == "Audio").Select(stream => stream.Language).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).Count() <= 1;
             var videos = streams.Streams?.Where(stream => stream?.Type == "Video").ToList();
             // One video that the first version already described needs nothing more; a lone video
             // from another version (the first one unprobed) still speaks for the container.
@@ -34,20 +31,61 @@ internal static class SeriesQualityAggregation
                 if (best != null) Labels.Add(best);
             }
         }
-        public bool SingleAudioLanguage { get; }
         public List<string> Labels { get; }
-        public ConcurrentDictionary<string, AudioValue> Audio { get; } = new(StringComparer.Ordinal);
     }
     private static readonly ConditionalWeakTable<TagStreamData, Detected> Detection = new();
     private static List<string> Labels(TagStreamData? streams) => streams == null ? new() : Detection.GetValue(streams, data => new(data)).Labels;
-    private static string? Audio(TagStreamData? streams, string? language, bool legacyAudio = false)
+
+    /// <summary>The sound of one episode, in one vocabulary, and of every other one with the same tracks (<see cref="AudioKey"/>).</summary>
+    private sealed class EpisodeAudio(TagStreamData? streams, bool legacy)
     {
-        if (streams == null) return null;
-        var detected = Detection.GetValue(streams, data => new(data));
-        // With one audio language every preference selects those same tracks,
-        // whether by exact match or fallback. Most episode files take this path.
-        var key = (legacyAudio ? "legacy:" : "current:") + (detected.SingleAudioLanguage ? "" : language ?? "");
-        return detected.Audio.GetOrAdd(key, _ => new(QualityTagRules.DetectAggregationAudio(streams, language, legacyAudio))).Label;
+        private readonly List<TagStreamQuality> _facts = QualityTagRules.DistinctFacts(streams, legacy);
+
+        public (string? Best, List<string> All) For(string? language)
+            => (streams == null ? null : QualityTagRules.DetectAggregationAudio(streams, language, legacy),
+                QualityTagRules.DistinctValues(streams, _facts, QualityTagRules.AudioInfo, language));
+    }
+
+    /// <summary>
+    /// Everything <see cref="EpisodeAudio"/> reads, compared by value. A season is mostly one release, so its episodes'
+    /// sound is read once in each language instead of once per episode.
+    /// </summary>
+    private readonly struct AudioKey : IEquatable<AudioKey>
+    {
+        private readonly List<object?> _facts = new();
+        private readonly int _hash;
+
+        public AudioKey(TagStreamData? streams)
+        {
+            // Versions are told apart, but their ids are each file's own.
+            var versions = new List<string?>();
+            int Version(string? id)
+            {
+                var at = versions.IndexOf(id);
+                if (at < 0) versions.Add(id);
+                return at < 0 ? versions.Count - 1 : at;
+            }
+
+            foreach (var stream in streams?.Streams ?? new List<TagMediaStream>())
+            {
+                if (stream?.Type != "Audio") continue;
+                _facts.AddRange([Version(stream.SourceId), stream.Language, stream.Codec, stream.Profile, stream.Title, stream.DisplayTitle, stream.ChannelLayout, stream.Channels, stream.Role]);
+            }
+
+            foreach (var quality in streams?.DistinctQualities ?? new List<TagStreamQuality>())
+            {
+                if (quality.Category == QualityTagRules.AudioInfo) _facts.AddRange([Version(quality.SourceId), quality.Label, quality.Language]);
+            }
+
+            _facts.Add(streams?.DistinctQualities == null);
+            var hash = default(HashCode);
+            foreach (var fact in _facts) hash.Add(fact);
+            _hash = hash.ToHashCode();
+        }
+
+        public bool Equals(AudioKey other) => _hash == other._hash && _facts.SequenceEqual(other._facts);
+        public override bool Equals(object? obj) => obj is AudioKey other && Equals(other);
+        public override int GetHashCode() => _hash;
     }
 
     internal sealed record Episode(string Id, long? Aired, TagStreamData? Streams, string? Source = null, string? Edition = null);
@@ -75,6 +113,17 @@ internal static class SeriesQualityAggregation
         }
         if (latestProbed >= 0) latest = latestProbed;
         var labels = episodes.Select(e => Labels(e.Streams)).ToArray();
+        // One per distinct sound, in the order they first appear: every fact below is the same as over all episodes.
+        var sounds = episodes.GroupBy(e => new AudioKey(e.Streams)).Select(alike => alike.ToList()).ToList();
+        var latestSound = latest < 0 ? -1 : sounds.FindIndex(alike => alike.Exists(episode => ReferenceEquals(episode, episodes[latest])));
+        var audio = sounds.Select(alike => new EpisodeAudio(alike[0].Streams, legacy: false)).ToArray();
+        var legacyAudio = sounds.Select(alike => new EpisodeAudio(alike[0].Streams, legacy: true)).ToArray();
+        TagQualityCategory AudioFacts(EpisodeAudio[] tracks, string? language)
+        {
+            var heard = tracks.Select(track => track.For(language)).ToArray();
+            return Summarize(heard.Select(sound => sound.Best).ToArray(), QualityTagRules.AudioInfo, latestSound, heard.Select(sound => sound.All).ToArray());
+        }
+
         // An episode's sources: every version's naming fact (its best copy is its value), else the detected or
         // item-level one.
         var sourceSets = episodes.Select((e, i) =>
@@ -87,12 +136,13 @@ internal static class SeriesQualityAggregation
         var sources = sourceSets.Select(set => set.FirstOrDefault()).ToArray();
         var categories = Categories.ToDictionary(key => key, key => key == QualityTagRules.Source
             ? Summarize(sources, key, latest, sourceSets)
-            : Summarize(key == QualityTagRules.AudioInfo ? episodes.Select(e => Audio(e.Streams, null)).ToArray()
-                : labels.Select(list => list.FirstOrDefault(label => QualityTagRules.CategoryOf(label) == key)).ToArray(), key, latest, episodes.Select(e => QualityTagRules.DistinctValues(e.Streams, key, null, allSources: true)).ToArray()));
+            : key == QualityTagRules.AudioInfo ? AudioFacts(audio, null)
+            : Summarize(labels.Select(list => list.FirstOrDefault(label => QualityTagRules.CategoryOf(label) == key)).ToArray(), key, latest,
+                episodes.Select(e => QualityTagRules.DistinctValues(e.Streams, key, null, allSources: true)).ToArray()));
         var languages = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var episode in episodes)
+        foreach (var alike in sounds)
         {
-            foreach (var stream in episode.Streams?.Streams ?? new List<TagMediaStream>())
+            foreach (var stream in alike[0].Streams?.Streams ?? new List<TagMediaStream>())
             {
                 if (stream?.Type != "Audio" || !LanguageFlagRules.Parse(stream.Language, out var parsed) || parsed.Base == null) continue;
                 var code = LanguageFlagRules.CanonicalBase(parsed.Base)!;
@@ -100,28 +150,20 @@ internal static class SeriesQualityAggregation
                 languages.Add(code);
             }
         }
-        TagQualityCategory AudioFacts(string? language, bool legacyAudio) => Summarize(
-            episodes.Select(e => Audio(e.Streams, language, legacyAudio)).ToArray(), QualityTagRules.AudioInfo, latest,
-            episodes.Select(e => QualityTagRules.DistinctValues(e.Streams, QualityTagRules.AudioInfo, language, allSources: true, legacyAudio: legacyAudio)).ToArray());
-        var legacyByLanguage = languages.OrderBy(l => l, StringComparer.Ordinal).ToDictionary(l => l, l => AudioFacts(l, true), StringComparer.Ordinal);
+        var legacyByLanguage = languages.OrderBy(l => l, StringComparer.Ordinal).ToDictionary(l => l, l => AudioFacts(legacyAudio, l), StringComparer.Ordinal);
         var legacyRegionFallback = new Dictionary<string, TagQualityCategory>(StringComparer.Ordinal);
-        var audio = new Dictionary<string, TagQualityCategory>(StringComparer.Ordinal);
-        foreach (var language in languages.OrderBy(l => l, StringComparer.Ordinal))
-        {
-            var values = episodes.Select(e => Audio(e.Streams, language)).ToArray();
-            audio[language] = Summarize(values, QualityTagRules.AudioInfo, latest, episodes.Select(e => QualityTagRules.DistinctValues(e.Streams, QualityTagRules.AudioInfo, language, allSources: true)).ToArray());
-        }
+        var audioByLanguage = languages.OrderBy(l => l, StringComparer.Ordinal).ToDictionary(l => l, l => AudioFacts(audio, l), StringComparer.Ordinal);
         var regionFallback = new Dictionary<string, TagQualityCategory>(StringComparer.Ordinal);
         foreach (var language in languages.Where(code => !code.Contains('-') && languages.Any(variant => variant.StartsWith(code + "-", StringComparison.Ordinal))).OrderBy(code => code, StringComparer.Ordinal))
         {
-            regionFallback[language] = AudioFacts(language + "-ZZ", false);
-            legacyRegionFallback[language] = AudioFacts(language + "-ZZ", true);
+            regionFallback[language] = AudioFacts(audio, language + "-ZZ");
+            legacyRegionFallback[language] = AudioFacts(legacyAudio, language + "-ZZ");
         }
         return new TagQualitySummary
         {
             NextPremiere = episodes.Select(e => e.Aired).Where(date => date > boundary).Min(),
-            EpisodeCount = episodes.Count, Categories = categories, AudioByLanguage = audio, AudioRegionFallback = regionFallback,
-            LegacyAudio = AudioFacts(null, true), LegacyAudioByLanguage = legacyByLanguage, LegacyAudioRegionFallback = legacyRegionFallback,
+            EpisodeCount = episodes.Count, Categories = categories, AudioByLanguage = audioByLanguage, AudioRegionFallback = regionFallback,
+            LegacyAudio = AudioFacts(legacyAudio, null), LegacyAudioByLanguage = legacyByLanguage, LegacyAudioRegionFallback = legacyRegionFallback,
             // A version count describes the latest episode, never the series or season.
             LatestExtras = latest < 0 ? Array.Empty<string>() : QualityTagRules.Detect(episodes[latest].Streams, null, episodes[latest].Source, episodes[latest].Edition)
                 .Where(label => !Categories.Contains(QualityTagRules.CategoryOf(label)) && !QualityTagRules.IsSingleItemFact(label)).ToArray(),

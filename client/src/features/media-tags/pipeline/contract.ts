@@ -31,7 +31,6 @@ export interface TagCacheSpec {
     key: string;
     legacyPrefix: string | readonly string[];
     hotBucket?: string;
-    pruneOnSave?: boolean;
     saveOnUnload?: boolean;
 }
 export interface RenderExtras {
@@ -41,15 +40,19 @@ export interface RenderExtras {
     renderTarget?: HTMLElement;
     stripRevision?: string | null;
 }
+/** Whether render() reads extras.parentSeries (or ratingParentSeries) for this season or episode. */
+export type NeedsParentSeries = (item: JsonRecord) => boolean;
 export interface RefreshInfo { replaced?: boolean }
 export interface TagPipelineSpec {
     render(ctx: TagCtx, el: HTMLElement, item: JsonRecord, extras: RenderExtras): void;
     renderFromCache?(ctx: TagCtx, el: HTMLElement, itemId: string): boolean;
     renderFromServerCache?(ctx: TagCtx, el: HTMLElement, entry: JsonRecord, itemId: string): void;
+    /** The tags drawn from this entry are back on the page in a new card: bring up to date what depends on more than the entry, the card's spot and the settings. */
+    returned?(ctx: TagCtx, el: HTMLElement, entry: JsonRecord, itemId: string): void;
     onServerCacheRefresh?(ctx: TagCtx, updatedIds: readonly string[] | null, info?: RefreshInfo): void;
     cleanup?(ctx: TagCtx): void;
     needsFirstEpisode?: boolean;
-    needsParentSeries?: boolean;
+    needsParentSeries?: NeedsParentSeries | undefined;
     needsLatestEpisode?: boolean;
 }
 export interface TagPositionSpec { userKey: string; pluginKey: string; fallback: string }
@@ -72,11 +75,14 @@ export interface PipelineRendererConfig {
     render(el: HTMLElement, item: JsonRecord, extras: RenderExtras): void;
     renderFromCache?: ((el: HTMLElement, itemId: string) => boolean) | undefined;
     renderFromServerCache?: ((el: HTMLElement, entry: JsonRecord, itemId: string) => void) | undefined;
+    returned?: ((el: HTMLElement, entry: JsonRecord, itemId: string) => void) | undefined;
     onServerCacheRefresh?: ((updatedIds: readonly string[] | null, info?: RefreshInfo) => void) | undefined;
+    /** Take its tags off one card that is about to be drawn again: `changed`, or because they have no place there any more. */
+    undraw?: ((el: HTMLElement, changed: boolean) => void) | undefined;
     cleanup?: (() => void) | undefined;
     isEnabled(): boolean;
     needsFirstEpisode?: boolean;
-    needsParentSeries?: boolean;
+    needsParentSeries?: NeedsParentSeries | undefined;
     needsLatestEpisode?: boolean;
     injectCss?: (() => void) | undefined;
 }
@@ -84,10 +90,12 @@ export interface PipelineRenderer {
     render: PipelineRendererConfig['render'];
     renderFromCache: ((el: HTMLElement, itemId: string) => boolean) | null;
     renderFromServerCache: ((el: HTMLElement, entry: JsonRecord, itemId: string) => void) | null;
+    returned: ((el: HTMLElement, entry: JsonRecord, itemId: string) => void) | null;
     onServerCacheRefresh: ((updatedIds: readonly string[] | null, info?: RefreshInfo) => void) | null;
+    undraw: ((el: HTMLElement, changed: boolean) => void) | null;
     isEnabled(): boolean;
     needsFirstEpisode: boolean;
-    needsParentSeries: boolean;
+    needsParentSeries: NeedsParentSeries | null;
     needsLatestEpisode: boolean;
     injectCss: (() => void) | null;
     cleanup: (() => void) | null;
@@ -97,10 +105,9 @@ export interface PipelineApi {
     initialize(): void;
     getFirstEpisode(userId: string, parentId: string, firstEpisodeId?: string | null): Promise<JsonRecord | null>;
     getParentSeries(userId: string, seriesId: string): Promise<JsonRecord | null>;
-    lookupServerEntries(ids: readonly string[]): Map<string, JsonRecord> | Promise<Map<string, JsonRecord>>;
     rememberItemFacts(entry: JsonRecord, id?: unknown, fetchedAt?: number): void;
     peekItemFacts(id: string): JsonRecord | null;
-    /** Until when peekItemFacts answers for an item: Infinity while the server cache holds it, a fetched projection's expiry, 0 for none. */
+    /** Until when peekItemFacts answers for an item: Infinity while its tag entry is held, a fetched projection's expiry, 0 for none. */
     itemFactsExpiry(id: string): number;
     lookupItemFacts(ids: readonly string[]): Promise<void>;
     peekSeasonFacts(seriesId: string, season: number): JsonRecord | null;
@@ -116,8 +123,18 @@ export interface PipelineApi {
     tagStripRevision(): string | null;
     onReviewRatingsChanged(listener: (changed: Set<string> | null) => void): void;
     clearProcessed(): void;
-    invalidateServerCache(options?: { reuseStored?: boolean }): Promise<void>;
+    invalidateServerCache(): Promise<void>;
+    /** Look through the page in the next idle moment, and draw what has no tags yet. */
     scheduleScan(): void;
+    /** Do that now, if it is due; what `redraw` was asked for too. */
+    scanIfDue(): void;
+    /**
+     * Settings changed what these renderers show, or where (none named): draw the cards that have tags again, on screen
+     * before the next paint, the others in idle time. Each keeps what it shows until then, and the other groups stay.
+     */
+    redraw(renderers: readonly string[]): void;
+    /** What the server answered may be different now: ask again for the cards near the screen, and draw the ones that changed. */
+    askAnew(): Promise<void>;
 }
 export interface RendererApi {
     chipBaseCss(selector: string, code?: boolean): string;
@@ -133,13 +150,6 @@ export interface RendererApi {
 }
 export interface ResolvedPosition {
     pos: string;
-    isTop: boolean;
-    isLeft: boolean;
-    topVal: string;
-    bottomVal: string;
-    leftVal: string;
-    rightVal: string;
-    needsTopRightOffset: boolean;
 }
 export interface DirectPlayResult {
     directPlay: boolean;

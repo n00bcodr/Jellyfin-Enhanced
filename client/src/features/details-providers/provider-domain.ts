@@ -1,4 +1,5 @@
 /** Pure logic for the Awards, MDBList and DoesTheDogDie details sections. */
+import { addressOn } from '../../core/http-url';
 import { field, int, isRecord, list, num, str, stringList, text } from './wire';
 import type { DetailsItem } from './wire';
 
@@ -12,7 +13,7 @@ export interface ProviderTarget { tmdbId: string; mediaType: ProviderMediaType }
  * person mode (awards). Unsupported items resolve to `null` with `unsupported`.
  */
 export async function resolveProviderTarget(item: DetailsItem | null, allowPerson: boolean,
-    seriesLookup: (seriesId: string) => Promise<DetailsItem | null>): Promise<{ target: ProviderTarget | null; unsupported: boolean }> {
+    seriesLookup: (seriesId: string) => Promise<Pick<DetailsItem, 'ProviderIds'> | null>): Promise<{ target: ProviderTarget | null; unsupported: boolean }> {
     const type = item?.Type;
     if (!item) return { target: null, unsupported: true };
     if (type === 'Movie') return { target: wrap(item.ProviderIds.Tmdb, 'movie'), unsupported: false };
@@ -123,14 +124,14 @@ export function decodeMdblistEntry(value: unknown): MdblistEntry | null {
     };
 }
 // Friendly labels for MDBList's raw source keys; others use the raw key.
-export const MDBLIST_LABELS: Readonly<Record<string, string>> = {
+const MDBLIST_LABELS: Readonly<Record<string, string>> = {
     master: 'Master', imdb: 'IMDb', tmdb: 'TMDB', trakt: 'Trakt',
     letterboxd: 'Letterboxd', tomatoes: 'RT Critic', popcorn: 'RT Audience',
     metacritic: 'Metascore', metacriticuser: 'Metacritic User',
     rogerebert: 'Roger Ebert', myanimelist: 'MAL',
 };
 // Logo files served via the "mdblist-logos" CDN source (CdnAssetService.cs).
-export const MDBLIST_LOGOS: Readonly<Record<string, string>> = {
+const MDBLIST_LOGOS: Readonly<Record<string, string>> = {
     master: 'master.png', imdb: 'imdb.png', tmdb: 'tmdb.png', trakt: 'trakt.png',
     letterboxd: 'letterboxd.png', tomatoes: 'rottentomatoes.png', popcorn: 'rottentomatoes_audience.png',
     metacritic: 'metacritic.png', metacriticuser: 'metacritic_audience.png',
@@ -141,24 +142,36 @@ const TOMATOES_STATUS_LOGOS: Readonly<Record<number, string>> = { 1: 'rottentoma
 export const MDBLIST_DEFAULT_ORDER: readonly string[] = ['tmdb', 'tomatoes', 'popcorn', 'imdb', 'trakt', 'metacritic'];
 const own = <T>(map: Readonly<Record<string, T>>, key: string): T | undefined => Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
 
+const RATING_SITES: Readonly<Record<string, string>> = {
+    imdb: 'imdb.com', tmdb: 'themoviedb.org', trakt: 'trakt.tv', letterboxd: 'letterboxd.com', metacritic: 'metacritic.com', tomatoes: 'rottentomatoes.com',
+    popcorn: 'rottentomatoes.com', myanimelist: 'myanimelist.net',
+};
 const localSlug = (value: string) => (value || '').toLowerCase().replace(/'/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 /**
  * Direct link to a rating's source site (ported from jellyfin_ratings'
  * generateLink): cross-provider ids, the per-source url MDBList returns when
  * usable, or a title-built url. null renders the badge as plain text.
  */
-export function mdblistLink(sourceKey: string, ids: Readonly<Record<string, string>>, apiUrl: string | null, mediaType: string, title: string | undefined): string | null {
-    const sLink = String(apiUrl || '');
+function mdblistLink(sourceKey: string, ids: Readonly<Record<string, string>>, apiUrl: string | null, mediaType: string, title: string | undefined): string | null {
+    const received = String(apiUrl || '');
+    // A whole address counts when it is of the site the badge names; these two only ever send the end of one.
+    const whole = received.startsWith('http') && sourceKey !== 'metacriticuser' && sourceKey !== 'rogerebert';
+    const direct = whole ? addressOn(own(RATING_SITES, sourceKey) ?? '', received) : null;
+    if (direct) return direct;
+    const sLink = whole ? '' : received;
     const safeTitle = encodeURIComponent(title || '');
     const safeType = mediaType === 'tv' ? 'tv' : 'movie';
     const id = (key: string) => own(ids, key);
     const path = (value: string) => encodeURIComponent(value);
-    if (sLink.startsWith('http') && sourceKey !== 'metacriticuser' && sourceKey !== 'rogerebert') return sLink;
     switch (sourceKey) {
         case 'imdb': { const v = id('imdb'); return v ? `https://www.imdb.com/title/${path(v)}/` : null; }
         case 'tmdb': { const v = id('tmdb'); return v ? `https://www.themoviedb.org/${safeType}/${path(v)}` : null; }
         case 'trakt': { const v = id('trakt'); return v ? `https://trakt.tv/${safeType === 'tv' ? 'shows' : 'movies'}/${path(v)}` : null; }
-        case 'letterboxd': return (sLink.includes('/film/') || sLink.includes('/slug/')) ? `https://letterboxd.com${sLink.startsWith('/') ? '' : '/'}${sLink}` : null;
+        case 'letterboxd': {
+            if (sLink.includes('/film/') || sLink.includes('/slug/')) return `https://letterboxd.com${sLink.startsWith('/') ? '' : '/'}${sLink}`;
+            // An address on another host, a short one of theirs for example: the same film by its number. Letterboxd has no series.
+            const v = whole && safeType === 'movie' && id('imdb'); return v ? `https://letterboxd.com/imdb/${path(v)}` : null;
+        }
         case 'metacritic':
         case 'metacriticuser': return title ? `https://www.metacritic.com/${safeType}/${localSlug(title)}` : null;
         case 'tomatoes':
@@ -269,10 +282,10 @@ export function decodeDddTriggers(value: unknown): number[] | null {
     return ids.filter((id): id is number => id !== undefined);
 }
 // A topic counts as present when at least this share of votes say yes.
-export const DDD_PRESENT_PCT = 50;
+const DDD_PRESENT_PCT = 50;
 // Topics the user didn't pick need a few votes, so one stray vote doesn't headline.
-export const DDD_MIN_VOTES = 3;
-export const dddVotes = (topic: DddTopic) => topic.Yes + topic.No;
+const DDD_MIN_VOTES = 3;
+const dddVotes = (topic: DddTopic) => topic.Yes + topic.No;
 export const dddPercent = (topic: DddTopic) => Math.round((topic.Yes / (topic.Yes + topic.No)) * 100);
 export const dddTone = (pct: number) => (pct >= 90 ? 'je-ddd-hi' : pct >= 75 ? 'je-ddd-mid' : 'je-ddd-low');
 export const capitalize = (value: string) => value ? value.charAt(0).toUpperCase() + value.slice(1) : value;

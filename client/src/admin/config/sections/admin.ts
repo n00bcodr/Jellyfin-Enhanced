@@ -9,7 +9,7 @@ define({
         icon: 'insights',
         class: 'je-fieldset-wide',
         items: [
-            { type: 'note', html: 'Fully opt-in and off by default. No URLs, API keys, usernames, filenames, or media titles are ever collected. Turning this on always includes just an anonymous install ID, plugin version, and Jellyfin version/target, enough to answer "how many installs are on the latest version." Untick all three options to share only that. Use the preview below to see exactly what would be sent, or read <a class="sectionTitle" href="https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/community-analytics/" target="_blank" rel="noopener">what each option collects and why</a>.' },
+            { type: 'note', html: 'Fully opt-in and off by default. No URLs, API keys, usernames, filenames, or media titles are ever collected. Turning this on always includes just an anonymous install ID, plugin version, and Jellyfin version/target, enough to answer "how many installs are on the latest version." Untick all three options to share only that. Use the preview below to see exactly what would be sent, or read <a class="sectionTitle" href="https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/community-analytics/" target="_blank" rel="noopener noreferrer">what each option collects and why</a>.' },
             { id: 'analyticsEnabled', type: 'toggle', main: true, manual: true, label: 'Share Anonymous Usage Statistics',
               desc: 'Periodically sends an anonymous report to the Jellyfin Enhanced community analytics project. Each install gets a random ID that identifies nothing about you or your server.' },
             { type: 'custom', html: '<div id="analyticsSubOptionsContainer"></div>' },
@@ -34,7 +34,7 @@ define({
         class: 'je-fieldset-wide',
         items: [
             { id: 'maintenanceModeEnabled', type: 'toggle', manual: true, label: 'Enable Maintenance Mode',
-              desc: 'When enabled, the selected action is applied to affected users immediately on save. A banner is shown on the Jellyfin login page. Admins are <strong>never</strong> affected. Disabling restores all users automatically.' },
+              desc: 'When enabled, the selected action is applied to affected users as soon as you click Apply. A banner is shown on the Jellyfin login page. Admins are <strong>never</strong> affected. Disabling restores all users automatically.' },
             { id: 'maintenanceModeDurationMinutes', type: 'number', manual: true, showIf: 'maintenanceModeEnabled', min: 0, max: 525600, step: 1, label: 'Duration (minutes)',
               desc: '0 = stays on until you turn it off. Otherwise maintenance ends itself after this many minutes: the banner shows a live countdown and the toggle above switches off automatically. Changing the number restarts the clock; saving other settings does not.' },
             { type: 'group', showIf: 'maintenanceModeEnabled', title: 'Messages', open: true, items: [
@@ -93,7 +93,7 @@ define({
         icon: 'code',
         items: [
             { id: 'devMode', prop: 'DevMode', type: 'toggle', label: 'Dev Mode',
-              desc: 'Disables JS caching so scripts are always re-fetched from the server. Default: OFF.' },
+              desc: 'Disables JS caching so scripts are always re-fetched from the server. While it is on, everyone also sees the technical reason when Sonarr, Radarr, Shoko or Reclaimerr fails, not only administrators. Default: OFF.' },
             { type: 'note', tone: 'warn', html: 'Do not change this if you do not know why you are changing it.' }
         ]
     }

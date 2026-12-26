@@ -1,61 +1,55 @@
-using System;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
 {
     /// <summary>
-    /// Reads a user's hidden-content.json, seeding it from the plugin defaults on first access. Moved verbatim from the
-    /// controller in restructure S2.9; GET hidden-content.json (HiddenContent) and /bootstrap (Platform) both use it.
+    /// Reads a user's hidden-content.json, and gives a list that was never saved the plugin's default settings. GET
+    /// hidden-content.json (HiddenContent) and /bootstrap (Platform) both use it.
     /// It never reads the request's user: callers pass the id they authorized.
     /// </summary>
     public class HiddenContentDocumentService
     {
+        private const string FileName = "hidden-content.json";
         private readonly UserConfigurationManager _userConfigurationManager;
-        private readonly Logger _logger;
-        private readonly UserDisplayResolver _userDisplayResolver;
 
-        public HiddenContentDocumentService(UserConfigurationManager userConfigurationManager, Logger logger, UserDisplayResolver userDisplayResolver)
+        public HiddenContentDocumentService(UserConfigurationManager userConfigurationManager)
         {
             _userConfigurationManager = userConfigurationManager;
-            _logger = logger;
-            _userDisplayResolver = userDisplayResolver;
         }
 
         /// <summary>
-        /// Loads (seeding defaults on first access) the user's hidden-content.json
-        /// document. Shared by the hidden-content.json endpoint and /bootstrap.
+        /// Loads the user's hidden-content.json document; the administrator's defaults, not stored, when there is none.
         /// Throws when the stored list cannot be read or parsed: the client saves the whole list, so an empty
         /// stand-in would replace it. A read error leaves the file as it is; content that does not parse is moved
         /// aside to <c>.corrupt-{ts}</c> under the file's lock, as the save path does, so the next read starts from
         /// the defaults instead of failing on every page load.
+        /// <paramref name="spoilerGuards"/> loads the caller's Spoiler Guard: a title it hides is not named (<see cref="HiddenContentNames"/>).
         /// </summary>
-        public UserHiddenContent LoadUserHiddenContentDocument(string authorizedUserId)
+        public UserHiddenContent LoadUserHiddenContentDocument(string authorizedUserId, Func<SpoilerSeerrRedactor.GuardedRows?> spoilerGuards)
         {
-            // First-time init: seed Settings from admin defaults under RMW so a parallel CW hide can't clobber it.
-            var defaultConfig = JellyfinEnhanced.Instance?.Configuration;
-            if (defaultConfig != null
-                && !_userConfigurationManager.UserConfigurationExists(authorizedUserId, "hidden-content.json"))
+            UserHiddenContent document;
+            lock (_userConfigurationManager.GetUserFileLock(authorizedUserId, FileName))
             {
-                try
-                {
-                    _userConfigurationManager.RmwUserConfiguration<UserHiddenContent>(
-                        authorizedUserId, "hidden-content.json", hc =>
-                        {
-                            // Re-check inside the lock: another writer may have created the file in the meantime.
-                            if (hc.Items.Count > 0) return 0;
-                            hc.Settings = HiddenContentDefaults.BuildHcDefaultSettings(defaultConfig);
-                            _logger.Info($"Seeded default hidden-content.json for new user {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} from plugin configuration.");
-                            return 1;
-                        });
-                }
-                catch (Exception ex)
-                {
-                    _logger.Warning($"Failed to seed hidden-content.json for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
-                }
+                document = _userConfigurationManager.GetUserConfigurationStrict<UserHiddenContent>(authorizedUserId, FileName);
+                StartFromDefaults(authorizedUserId, document);
             }
+            HiddenContentNames.HideGuarded(document.Items.Values, spoilerGuards);
+            return document;
+        }
 
-            return _userConfigurationManager.GetUserConfigurationStrict<UserHiddenContent>(authorizedUserId, "hidden-content.json");
+        /// <summary>
+        /// Gives <paramref name="document"/> the administrator's default settings when the user has no stored list yet.
+        /// Call it under the file's lock (inside a read-modify-write).
+        /// </summary>
+        /// <returns>Whether the user had no stored list.</returns>
+        public bool StartFromDefaults(string authorizedUserId, UserHiddenContent document)
+        {
+            var defaults = JellyfinEnhanced.Instance?.Configuration;
+            if (defaults == null || document.Items.Count > 0 || _userConfigurationManager.UserConfigurationExists(authorizedUserId, FileName)) return false;
+            document.Settings = HiddenContentDefaults.BuildHcDefaultSettings(defaults);
+            return true;
         }
     }
 }

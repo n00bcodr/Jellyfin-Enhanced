@@ -3,101 +3,118 @@
  * settings refresh, dragging, auto-close, tab switching; delegates the
  * HTML template and section wiring to the ui-panel-*.ts modules.
  * The host owns the one dialog contract every section relies on: dialog
- * semantics, initial focus, Tab kept inside, the page behind inert while it
+ * semantics, initial focus, Tab kept inside, the page behind out of reach while it
  * is open, focus given back on close, and
  * the settings search (sections add their controls through ctx.registerSearch).
  */
-import { apiClient, panelHost, registry, settingsDocumentContract, settingsPanelContext, type PanelBridge } from './host';
-import type { PanelContext, SearchHit, SearchProvider } from './context';
-import { closestTarget, queryButton, queryElement, queryElements, querySelect, queryInput } from '../shared/dom';
-import { isTextEntryType, paneSlug, shouldApplyRefresh } from './panel-refresh';
+import { apiClient, currentUserKey, panelHost, registry, settingsPanelContext, type PanelBridge } from './host';
+import type { PanelContext, PanelTheme, SearchProvider } from './context';
+import type { LiveChange } from '../../core/live';
+import { isQuestionMark } from '../shared/latin-combo';
+import { closestTarget, queryElement, queryElements, queryInput } from '../shared/dom';
+import { createPageHold } from '../shared/page-hold';
+import { focusAgain, focusedControl, type FocusedControl } from './panel-refresh';
+import { isEditableKeyboardTarget, watchUse } from './panel-in-use';
+import { buildSectionNav } from './section-nav';
+import { createSettingsRefresh } from './settings-refresh';
 import { pluginShortcutList } from './shortcut-rules';
+import { createMediaTagsSection } from './media-tags-section';
 
-type Deps = Pick<PanelBridge, 'internals' | 'session' | 'userConfig' | 'currentSettings' | 'toCamelCase' | 'loadSettings'
+type Deps = Pick<PanelBridge, 'live' | 'internals' | 'session' | 'userConfig' | 'currentSettings' | 'toCamelCase' | 'loadSettings'
     | 'initializeShortcuts' | 'themer' | 'pluginConfig' | 'state' | 'CONFIG' | 'core' | 'keyListener' | 'saveUserSettings'
-    | 't' | 'toast' | 'getSettingsSaveState' | 'showEnhancedPanel'>;
+    | 't' | 'toast' | 'loader' | 'getSettingsSaveState' | 'holdSettingsSaves' | 'inheritedSettingKeys' | 'isSettingInherited' | 'setSettingInherited' | 'showEnhancedPanel'>;
 
 const PANEL_ID = 'jellyfin-enhanced-panel';
-const POINTER_EVENTS = ['pointerdown', 'mousedown', 'click'] as const;
-const MAX_RESULTS = 8;
+/** How long a closed panel is kept to be shown again, and how old it may become: libraries, genres and the like are read as it is built. */
+const KEEP_MS = 10 * 60 * 1000, OLDEST_MS = 60 * 60 * 1000;
 
-export function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
+/** Where somebody is in the panel, to be there again when it is built anew. */
+interface PanelPlace {
+    pane: string | undefined; paneOpen: boolean; query: string; scroll: number; focused: FocusedControl | null; opener: HTMLElement | null;
+    /** Where it was dragged to; it is centred otherwise. */
+    moved: { left: string; top: string } | null;
+    mouseInside: boolean;
+}
+interface ShownPanel {
+    isOpen(): boolean; place(): PanelPlace;
+    /** Whether somebody is in the middle of something in it that building it anew would take away. */
+    inUse(): boolean;
+    /** Whether a change gives another panel than the one that was built. */
+    outdated(change: LiveChange): boolean;
+    /** Build it anew, where it is. */
+    again(): void;
+    /** The same, once nobody is in the middle of something in it. */
+    renew(): void;
+    /** What a closed one shows: it can be shown again as long as a panel built now, from this markup, would show the same. */
+    shows(markup?: string): string;
+    /** Put it on the screen, for the session that opens it. */
+    show(sameOpeningIdentity: () => boolean, at?: PanelPlace): void;
+    /** Take a closed one down for good. */
+    dispose(): void;
+}
+/** The panel shows every personal setting, and what the administrator allows. Each is also followed by the feature it belongs to. */
+const EVERY = ['*'];
+/** How often a panel that is in use is looked at again. */
+const IN_USE_PAUSE_MS = 500;
+
+function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
     const internal = registry(JE);
+    const mediaTags = createMediaTagsSection(JE, internal);
+    const refreshSettings = createSettingsRefresh(JE);
 
     /** Closes the open panel through its full teardown. */
     let closeOpenPanel: (() => void) | null = null;
     let cancelOpening: (() => void) | null = null;
-
-    /** Read policy from the host, a previously validated document, or authenticated Users/Me. */
-    async function hostAdministrator(client: ReturnType<typeof apiClient>): Promise<boolean> {
-        const flagOf = (user: unknown): boolean | undefined => {
-            const policy: unknown = user !== null && typeof user === 'object' ? Reflect.get(user, 'Policy') : undefined;
-            const flag: unknown = policy !== null && typeof policy === 'object' ? Reflect.get(policy, 'IsAdministrator') : undefined;
-            return typeof flag === 'boolean' ? flag : undefined;
-        };
-        if (typeof client.getCurrentUser === 'function') {
-            const flag = flagOf(await client.getCurrentUser());
-            if (flag !== undefined) return flag;
+    let shown: ShownPanel | null = null;
+    /** The panel closed last. Building one takes a phone up to a second, showing it again a frame. */
+    let kept: { panel: ShownPanel; shows: string; timer: ReturnType<typeof setTimeout> } | null = null;
+    /** Something is set that nobody waits to see saved (the section somebody is in). The next save has it with it. */
+    let unsaved = false;
+    const saveNow = () => {
+        if (!unsaved) return;
+        unsaved = false;
+        void JE.saveUserSettings('settings.json', JE.currentSettings);
+    };
+    /** Take the kept panel out: to show it, or with `dropKept` because it does not hold any more. */
+    const takeKept = () => { const was = kept; if (was) clearTimeout(was.timer); kept = null; return was; };
+    const dropKept = () => takeKept()?.panel.dispose();
+    const keep = (panel: ShownPanel, shows: string) => { dropKept(); kept = { panel, shows, timer: setTimeout(dropKept, KEEP_MS) }; };
+    JE.session?.onUserChange?.('settings-panel', dropKept);
+    // At once, also under a key that is being set: it is saved with the whole list, which then has to be the newest one.
+    JE.live?.feature({
+        name: 'settings-panel-keys', documents: ['shortcuts'],
+        apply(change) { if (change.documents.has('shortcuts')) takeShortcuts(change.stored.shortcuts); }
+    });
+    JE.live?.feature({
+        name: 'settings-panel', config: EVERY, settings: EVERY, documents: ['shortcuts'], words: true,
+        busy: () => !!shown?.inUse(),
+        apply(change) {
+            dropKept();
+            if (shown?.isOpen() && shown.outdated(change)) shown.again();
         }
-        const loadedFlag = JE.userConfig?.settings?.isAdmin;
-        if (JE.userConfig?.settingsRevision && typeof loadedFlag === 'boolean') return loadedFlag;
-        const flag = flagOf(await client.ajax({ type: 'GET', url: client.getUrl('/Users/Me'), dataType: 'json' }));
-        if (flag === undefined) throw new Error('Current user policy unavailable. Please reopen settings to retry.');
-        return flag;
+    });
+    /** The keys the user set on another device: in the same document, as an open panel holds it. */
+    function takeShortcuts(stored: unknown): void {
+        const list: unknown = stored !== null && typeof stored === 'object' ? Reflect.get(stored, 'Shortcuts') : undefined;
+        if (!Array.isArray(list)) return; // It could not be read: what is here stays.
+        JE.userConfig.shortcuts = Object.assign(JE.userConfig.shortcuts ?? {}, { Shortcuts: structuredClone(list) });
+        for (const action of Object.keys(JE.state.activeShortcuts)) delete JE.state.activeShortcuts[action];
+        JE.initializeShortcuts?.();
     }
-
-    /**
-     * Fetch the user's settings document with its revision and replace the
-     * loaded one when another session changed it (see shouldApplyRefresh).
-     * The legacy unrevisioned GET of settings.json replaced the content but
-     * kept the old revision, so the panel's next save failed as a conflict.
-     */
-    async function refreshSettings(currentUserId: string, sameOpeningIdentity: () => boolean): Promise<boolean> {
-        const client = apiClient();
-        const startRevision = JE.userConfig?.settingsRevision;
-        const startedSettings = JE.currentSettings;
-        const startedDocument = JE.userConfig;
-        const startedState = JE.getSettingsSaveState?.();
-        if (startedState?.pending) return true;
-        const startedContents = JSON.stringify(startedSettings);
-        const mayReplace = () => {
-            const state = JE.getSettingsSaveState?.();
-            return sameOpeningIdentity() && JE.currentSettings === startedSettings && JE.userConfig === startedDocument
-                && !state?.pending && state?.version === startedState?.version
-                && JSON.stringify(startedSettings) === startedContents;
-        };
-        const response = await client.ajax({
-            type: 'GET',
-            url: client.getUrl(`/JellyfinEnhanced/user-settings/${currentUserId}/settings-document?_=${Date.now()}`),
-            dataType: 'json'
-        });
-        if (!sameOpeningIdentity()) return false;
-        // No document: nothing to refresh (the loaded one stays).
-        if (!response) {
-            if (!startRevision) throw new Error('Settings document unavailable. Please reopen settings to retry.');
-            return true;
+    /** Key overrides that did not come with the start-up answers: without them the keys are read-only, so an opened panel asks for them. */
+    async function askForShortcuts(userId: string, isCurrent: () => boolean): Promise<void> {
+        const opened = shown, client = apiClient();
+        if (JE.userConfig.shortcuts || !opened) return;
+        try {
+            const stored: unknown = await client.ajax({ type: 'GET', url: client.getUrl(`/JellyfinEnhanced/user-settings/${userId}/shortcuts.json?_=${Date.now()}`), dataType: 'json' });
+            if (!isCurrent() || JE.userConfig.shortcuts) return;
+            takeShortcuts(stored);
+            dropKept(); // Closed meanwhile: its keys cannot be changed.
+            if (shown?.isOpen()) shown.renew();
+        } catch (e) {
+            console.warn('🪼 Jellyfin Enhanced: The keyboard shortcuts could not be loaded:', e);
         }
-        const contract = settingsDocumentContract();
-        if (!contract) throw new Error('Settings validator unavailable');
-        // The document must carry the caller's authority: the host's own user policy, as
-        // the loader checks it, else the flag of the document the page loaded with.
-        const isAdmin = await hostAdministrator(client);
-        if (!sameOpeningIdentity()) return false;
-        const snapshot = contract.parseSettingsDocument(response, isAdmin);
-        if (!mayReplace()) return true;
-        if (!shouldApplyRefresh(startRevision, JE.userConfig?.settingsRevision, snapshot.Revision)) return true;
-        const settings = JE.toCamelCase(snapshot.Settings);
-        if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) throw new TypeError('Settings document is not an object');
-        JE.userConfig = JE.userConfig || { shortcuts: { Shortcuts: [] } };
-        JE.userConfig.settings = { ...settings };
-        JE.userConfig.settingsRevision = snapshot.Revision;
-        // Reload current settings (a new loaded object with its inheritance state).
-        if (typeof JE.loadSettings === 'function') {
-            JE.currentSettings = JE.loadSettings();
-        }
-        return true;
     }
-
     /**
      * Toggles the main settings and help panel for the plugin.
      */
@@ -144,38 +161,69 @@ export function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)):
             && client.getCurrentUserId() === currentUserId && client.getUrl('/') === openingUrl
             && client.accessToken?.() === openingToken && window.location.hash === openingHash
             && serverId() === openingServerId && JE.session?.getEpoch() === openingEpoch;
-        try {
-            if (currentUserId && !await refreshSettings(currentUserId, sameOpeningIdentity)) return;
-        } catch (e) {
-            if (!sameOpeningIdentity()) return;
-            console.warn("🪼 Jellyfin Enhanced: Could not refresh settings for panel display:", e);
-            if (!JE.userConfig?.settingsRevision) {
-                const key = 'toast_settings_load_failed';
-                const translated = JE.t(key);
-                JE.toast?.(translated && translated !== key ? translated : 'Settings could not be loaded. Please try opening the panel again.');
+        // The settings on screen are this session's own (server, user and token are checked) with the revision they
+        // were read at: they are shown at once. What another tab or device saved since is asked for meanwhile, and
+        // the panel is built again with it, where it was, only when there is something new.
+        if (currentUserId && JE.userConfig?.settingsRevision && JE.getSettingsSaveState?.().current) {
+            releaseOpening();
+            const opened = openPanel(sameOpeningIdentity);
+            const stillShown = () => opened.isOpen() && sameOpeningIdentity();
+            void askForShortcuts(currentUserId, sameOpeningIdentity);
+            try {
+                if (await refreshSettings(currentUserId, stillShown) !== 'newer' || !stillShown()) return;
+            } catch (e) {
+                if (stillShown()) console.warn("🪼 Jellyfin Enhanced: Could not refresh settings for panel display:", e);
                 return;
+            }
+            opened.renew();
+            return;
+        }
+        try {
+            try {
+                if (currentUserId && await refreshSettings(currentUserId, sameOpeningIdentity) === 'left') return;
+            } catch (e) {
+                if (!sameOpeningIdentity()) return;
+                console.warn("🪼 Jellyfin Enhanced: Could not refresh settings for panel display:", e);
+                if (!JE.userConfig?.settingsRevision) {
+                    const key = 'toast_settings_load_failed';
+                    const translated = JE.t(key);
+                    JE.toast?.(translated && translated !== key ? translated : 'Settings could not be loaded. Please try opening the panel again.', undefined, { failed: true });
+                    return;
+                }
             }
         } finally { releaseOpening(); }
 
         if (!sameOpeningIdentity()) return;
-
-        // Re-initialize shortcuts to ensure they're populated before building the panel
-        if (typeof JE.initializeShortcuts === 'function') {
-            JE.initializeShortcuts();
-        }
-
         const existing = document.getElementById(PANEL_ID);
         if (existing) {
             if (closeOpenPanel) closeOpenPanel();
             else existing.remove();
             return;
         }
-        // Get theme-appropriate styles
-        const themeVars = JE.themer.getThemeVariables();
+        openPanel(sameOpeningIdentity);
+        if (currentUserId) void askForShortcuts(currentUserId, sameOpeningIdentity);
+    };
 
-        // Define theme-aware variables
+    /**
+     * Show the panel: the one closed last if a new one would be the same, else one built from the loaded settings.
+     * @param sameOpeningIdentity Whether the session it is opened for is still the one signed in, on the same page.
+     * @param at Where to be in it; without it the last section used, or on a phone the list of sections.
+     */
+    function openPanel(sameOpeningIdentity: () => boolean, at?: PanelPlace): ShownPanel {
+        JE.initializeShortcuts?.();
+        const last = takeKept();
+        const fits = !at && !!last && last.panel.shows() === last.shows;
+        if (!fits) last?.panel.dispose();
+        shown = fits ? last.panel : showEnhancedPanel();
+        shown.show(sameOpeningIdentity, at);
+        return shown;
+    }
+
+    /** The colours the panel is built with, from the theme there is now. */
+    function readTheme(): PanelTheme & { blur: string | undefined } {
+        const themeVars = JE.themer.getThemeVariables();
         const primaryAccentColor = themeVars.primaryAccent;
-        const theme = {
+        return {
             panelBgColor: themeVars.panelBg,
             headerFooterBg: themeVars.secondaryBg,
             detailsBackground: themeVars.secondaryBg,
@@ -187,12 +235,18 @@ export function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)):
             releaseNotesBg: primaryAccentColor,
             checkUpdatesBorder: `1px solid ${primaryAccentColor}`,
             releaseNotesTextColor: themeVars.textColor,
-            logoUrl: themeVars.logo
+            logoUrl: themeVars.logo,
+            blur: themeVars.blur
         };
-        const panelBlurValue = themeVars.blur;
+    }
 
+    /** The panel, built from the loaded settings: whole, but on the screen only once `show` of what this returns is called. */
+    function showEnhancedPanel(): ShownPanel {
+        const { blur, ...theme } = readTheme();
+        /** Whether the session it was opened for is still the one signed in, on the same page. */
+        let sameOpeningIdentity = () => false;
         // Focus goes back here when the panel closes (the menu button that opened it).
-        const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+        let opener: HTMLElement | null = null;
         const help = document.createElement('div');
         help.id = PANEL_ID;
         help.setAttribute('role', 'dialog');
@@ -210,7 +264,7 @@ export function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)):
             borderRadius: '16px',
             zIndex: 999999,
             fontSize: '14px',
-            backdropFilter: `blur(${panelBlurValue})`,
+            backdropFilter: `blur(${blur})`,
             // Two-column (nav rail + one open section) layout needs a stable
             // canvas, so the panel takes a fixed size instead of hugging its
             // content. The <=760px media query in the panel stylesheet drops
@@ -225,12 +279,10 @@ export function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)):
             // The dialog clips its rounded frame but must never become an
             // extra scroll container when a focused control is re-presented.
             overflow: 'clip',
-            display: 'flex',
+            display: 'none', // until it is shown
             fontFamily: 'inherit',
             flexDirection: 'column'
         });
-
-        const pluginShortcuts = pluginShortcutList(JE.pluginConfig.Shortcuts);
 
         // Ensure activeShortcuts is initialized before building the panel
         if (!JE.state.activeShortcuts || Object.keys(JE.state.activeShortcuts).length === 0) {
@@ -246,98 +298,65 @@ export function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)):
         let autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
         let isMouseInside = false;
         // Listeners bound outside the panel element (matchMedia and friends) and
-        // section teardowns (ctx.onClose) that removing the panel would otherwise
-        // leak; drained on every close path.
+        // section teardowns (ctx.onClose) that dropping the panel would otherwise leak.
         const panelMediaCleanups: Array<() => void> = [];
         const runPanelCleanups = () => {
+            if (shown === self) shown = null; // Nothing holds it any more: it gives its memory back.
             for (let cleanup = panelMediaCleanups.pop(); cleanup; cleanup = panelMediaCleanups.pop()) cleanup();
         };
 
-        // --- The page behind is inert while the dialog is open ---------
-        // Native inert retargets background clicks to body; newly appended
-        // controls also belong to the background. Guard by dialog containment,
-        // rather than membership in the list of nodes made inert at opening.
-        /** Body children this panel made inert. */
-        const inertBackground: HTMLElement[] = [];
-        /** The last control focused inside the dialog. */
-        let lastFocusInside: HTMLElement | null = null;
-        const isInside = (target: EventTarget | null) => target instanceof Node && help.contains(target);
-        /** Restore focus after an outside press, script focus or destinationless blur. */
-        const restoreFocus = () => {
-            if (!help.isConnected || isInside(document.activeElement)) return;
-            const back = lastFocusInside && lastFocusInside.isConnected
-                && help.contains(lastFocusInside) && !lastFocusInside.matches(':disabled')
-                && !lastFocusInside.closest('[inert], [hidden]')
-                ? lastFocusInside : help;
-            back.focus({ preventScroll: true });
-            // A control disabled since it last had focus cannot take focus again.
-            if (!isInside(document.activeElement)) help.focus({ preventScroll: true });
+        const page = createPageHold(help, 'jePanelSheet');
+        /** On the screen. */
+        let open = false;
+        /** A list in it could not be loaded. */
+        let incomplete = false;
+        const hiding: Array<() => void> = [], showingAgain: Array<() => void> = [];
+        /** What each section asks for once somebody goes for it, and the sections somebody went for in this opening. */
+        const wishes = new Map<string, Array<() => void>>(), wantedPanes = new Set<string>();
+        const wanted = (slug: string) => {
+            if (!open || wantedPanes.has(slug)) return;
+            wantedPanes.add(slug);
+            wishes.get(slug)?.forEach(fn => fn());
         };
-        /** Remember the most recent control inside the active dialog. */
-        const trackFocusInside = (e: FocusEvent) => {
-            if (e.target instanceof HTMLElement) lastFocusInside = e.target;
-        };
-        /** Reject focus into any element outside the dialog, including late additions. */
-        const guardFocus = (e: FocusEvent) => {
-            if (!isInside(e.target)) restoreFocus();
-        };
-        /** A blur to body need not emit focusin; wait for the browser's focus move to finish. */
-        const guardBlur = (e: FocusEvent) => {
-            if (!isInside(e.relatedTarget)) queueMicrotask(restoreFocus);
-        };
-        /** Prevent outside activation and the default pointer action that blurs to body. */
-        const guardPointer = (e: Event) => {
-            if (isInside(e.target)) return;
-            e.preventDefault();
-            e.stopPropagation();
-            restoreFocus();
-        };
-        /** Hold the page and install the active dialog's focus/pointer boundary. */
-        const holdBackground = () => {
-            for (const node of Array.from(document.body.children)) {
-                if (node === help || !(node instanceof HTMLElement) || node.hasAttribute('inert')) continue;
-                node.setAttribute('inert', '');
-                inertBackground.push(node);
-            }
-            help.addEventListener('focusin', trackFocusInside);
-            help.addEventListener('focusout', guardBlur);
-            document.addEventListener('focusin', guardFocus, true);
-            for (const type of POINTER_EVENTS) document.addEventListener(type, guardPointer, true);
-        };
-        /** Release only nodes held by this dialog and remove every boundary listener. */
-        const releaseBackground = () => {
-            for (let node = inertBackground.pop(); node; node = inertBackground.pop()) node.removeAttribute('inert');
-            help.removeEventListener('focusin', trackFocusInside);
-            help.removeEventListener('focusout', guardBlur);
-            document.removeEventListener('focusin', guardFocus, true);
-            for (const type of POINTER_EVENTS) document.removeEventListener(type, guardPointer, true);
-        };
-
-        let closed = false;
+        const saveWhenLeft = () => { if (document.visibilityState === 'hidden') saveNow(); };
+        /** Take the panel down for good. */
+        const dispose = () => { closePanel(false); runPanelCleanups(); };
         /**
          * Close this panel: every close path (Escape/?, the close button,
          * auto-close, navigation, the toggle) goes through here.
+         * @param keepIt Whether the next opening may show it again.
          */
-        const closePanel = () => {
-            if (closed) return;
-            closed = true;
+        const closePanel = (keepIt = true) => {
+            if (!open) return;
+            // One that somebody has typed in without taking it over shows what is not set: the next one is built anew.
+            // So does one whose settings were replaced as a whole, whose Media Tags are still on their way, or with a
+            // save on its way: what a section shows after the answer would pass a closed panel by.
+            const asSet = keepIt && !!JE.live && !use.inUse() && !help.querySelector('[aria-modal="true"]') && !mediaTagsMissing()
+                && !JE.getSettingsSaveState?.().pending && !incomplete && Date.now() - builtAt < OLDEST_MS;
+            open = false;
             if (autoCloseTimer) clearTimeout(autoCloseTimer);
             if (closeOpenPanel === closePanel) closeOpenPanel = null;
+            for (const fn of hiding) fn();
+            if (keepIt) saveNow();
+            stopNavigation?.();
             help.remove();
-            runPanelCleanups();
-            // Before giving focus back: an inert opener can't take it.
-            releaseBackground();
+            // Before giving focus back: the listeners would keep it, and the opener must not be hidden when it takes it.
+            page.release();
             if (opener && opener.isConnected) opener.focus({ preventScroll: true });
             document.removeEventListener('keydown', closeHelp);
             document.removeEventListener('mousemove', handleMouseMove);
             document.removeEventListener('mouseup', handleMouseUp);
-            if (!JE.pluginConfig.DisableAllShortcuts) {
-                document.addEventListener('keydown', JE.keyListener, true);
-            }
+            document.removeEventListener('visibilitychange', saveWhenLeft);
+            use.stop();
+            document.addEventListener('keydown', JE.keyListener, true);
+            // The loaded settings are another user's: so is this panel.
+            const markup = asSet && JE.getSettingsSaveState?.().current ? markupNow() : '';
+            if (markup && asStored(markup)) keep(self, self.shows(markup));
+            else if (keepIt) runPanelCleanups();
         };
 
         const resetAutoCloseTimer = () => {
-            if (closed) return;
+            if (!open) return;
             if (autoCloseTimer) clearTimeout(autoCloseTimer);
             // setTimeout coerces the configured delay exactly like Number().
             autoCloseTimer = setTimeout(() => {
@@ -381,8 +400,6 @@ export function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)):
         };
 
         help.addEventListener('mousedown', handleMouseDown);
-        document.addEventListener('mousemove', handleMouseMove);
-        document.addEventListener('mouseup', handleMouseUp);
         // Reset the auto-close timer when the mouse enters or leaves the panel.
         help.addEventListener('mouseenter', () => { isMouseInside = true; if (autoCloseTimer) clearTimeout(autoCloseTimer); });
         help.addEventListener('mouseleave', () => { isMouseInside = false; resetAutoCloseTimer(); });
@@ -391,25 +408,20 @@ export function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)):
         // Keyboard, TV-remote and touch use sends no mouse events: it restarts the timer too.
         for (const type of ['keydown', 'focusin', 'touchstart'] as const) help.addEventListener(type, resetAutoCloseTimer, { capture: true, passive: true });
 
-        /**
-         * Settings search providers: each section that wants its controls
-         * found by name registers { search(query) → [{ label, path, run }] }.
-         */
         const searchProviders: SearchProvider[] = [];
-
-        const createToast = (featureKey: string, isEnabled: boolean) => {
-            const feature = JE.t(featureKey);
-            const status = JE.t(isEnabled ? 'status_enabled' : 'status_disabled');
-            return JE.t('toast_feature_status', { feature, status });
-        };
 
         // Shared context handed to the split panel modules
         // (ui-panel-template.ts and the ui-panel-*.ts wiring files).
         const ctx: PanelContext = {
             help,
-            pluginShortcuts,
+            pluginShortcuts: pluginShortcutList(JE.pluginConfig.Shortcuts),
             resetAutoCloseTimer,
             onClose: (fn) => { panelMediaCleanups.push(fn); },
+            onHide: (fn) => { hiding.push(fn); },
+            onShowAgain: (fn) => { showingAgain.push(fn); },
+            whenWanted: (pane, fn) => { wishes.set(pane, [...wishes.get(pane) ?? [], fn]); },
+            saveLater: () => { unsaved = true; },
+            incomplete: () => { incomplete = true; if (kept?.panel === self) dropKept(); },
             closePanel: () => closePanel(),
             /**
              * Let the settings search find a section's controls. Choosing a
@@ -422,23 +434,44 @@ export function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)):
             },
             /** Show a pane by its data-pane slug (set by the section nav below). */
             openPane: () => false,
-            createToast,
+            /** Search again after a section arrived late (set by the section nav below). */
+            refreshSearch: () => {},
+            mediaTagsPending: mediaTags.pending(),
             ...theme
         };
 
-        help.innerHTML = internal.buildPanelHtml ? internal.buildPanelHtml(ctx) : '';
+        const placeholder = ctx.mediaTagsPending;
+        /** What the panel's markup is made from, as it is now. */
+        const partsNow = (colours: PanelTheme = theme): PanelContext => ({ ...ctx, ...colours, pluginShortcuts: pluginShortcutList(JE.pluginConfig.Shortcuts), mediaTagsPending: placeholder });
+        const builtHtml = internal.buildPanelHtml?.(partsNow()) ?? '', builtSettings = JSON.stringify(JE.currentSettings);
+        help.innerHTML = builtHtml;
+        const coloursNow = (): PanelTheme => { const { blur: _, ...now } = readTheme(); return now; };
+        const markupNow = () => internal.buildPanelHtml?.(partsNow(coloursNow())) ?? '';
         // The theme's box and toggle colours as custom properties, for markup that names them instead of writing the
         // values into its style text (the Subtitle Sync toggle's box).
         help.style.setProperty('--je-panel-box', ctx.presetBoxBackground ?? null);
         help.style.setProperty('--je-panel-toggle-accent', ctx.toggleAccentColor ?? null);
 
         document.body.appendChild(help);
-        closeOpenPanel = closePanel;
-        holdBackground();
-        const stopNavigation = JE.core?.navigation?.onNavigate(closePanel);
-        if (stopNavigation) panelMediaCleanups.push(stopNavigation);
-        // The dialog itself takes focus first (no ring: it is not a control).
-        help.focus({ preventScroll: true });
+        let stopNavigation: (() => void) | undefined;
+        const builtAt = Date.now();
+        /** What the sections go by from their wiring on: another client, sign-in or document leaves their controls dead. */
+        const wiredTo = () => [apiClient(), apiClient().accessToken?.(), JE.userConfig, JE.currentSettings];
+        const wired = wiredTo();
+        const words = (markup: string) => markup.replace(/<[^>]*>/g, ''), builtWords = words(builtHtml);
+        /**
+         * Whether it says what a panel built now would, and every switch stands, and can be used, as in that one. What
+         * Hidden Content and Spoiler Guard show is not in the settings: another device may have changed it, or a save may
+         * not be answered yet.
+         */
+        const asStored = (markup: string) => {
+            const tags = markup.match(/<input type="checkbox"[^>]*>/g) ?? [];
+            const now = new Map(tags.map(tag => [/ id="([^"]+)"/.exec(tag)?.[1], tag]));
+            return words(markup) === builtWords && queryElements(help, 'input[type="checkbox"][id]').every(box => {
+                const tag = now.get(box.id);
+                return !tag || !(box instanceof HTMLInputElement) || (box.checked === / checked\b/.test(tag) && box.disabled === / disabled\b/.test(tag));
+            });
+        };
 
         // Keep Tab inside the dialog: past the last control it wraps to the
         // first, and Shift+Tab before the first wraps to the last. Hidden and
@@ -468,248 +501,125 @@ export function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)):
 
         internal.wirePanelResize?.(ctx);
         internal.wireShortcutEditor?.(ctx);
-        resetAutoCloseTimer();
 
         // --- Section navigation (adaptive settings view) ---
-        // The nav rail is built FROM the panes, so nav and content can never
-        // drift: every .je-pane's title becomes a nav item (icon included).
-        (function buildSectionNav() {
-            const navHost = queryElement(help, '.je-panel-nav-items');
-            const body = queryElement(help, '.je-panel-body');
-            const panes = queryElements(help, '.je-pane');
-            if (!navHost || !body || panes.length === 0) return;
-
-            const items: HTMLButtonElement[] = [];
-
-            // Phone-mode focus ownership: the list and the detail pane are stacked
-            // layers, so exactly one of them may own focus at a time. `inert`
-            // removes the hidden layer from the tab order and the a11y tree;
-            // desktop shows both columns side by side, so neither is inert there.
-            const navColumn = queryElement(help, '.je-panel-nav');
-            const mainColumn = queryElement(help, '.je-panel-main');
-            const phoneMedia = window.matchMedia('(max-width: 760px)');
-            const dock = queryElement(help, '.je-panel-dock');
-            const sectionSelect = querySelect(help, '#jePanelSection');
-            const searchInput = queryInput(help, '#jePanelSearch');
-            const searchResults = queryElement(help, '#jePanelSearchResults');
-            const syncLayerFocus = (moveFocus: boolean) => {
-                if (!navColumn || !mainColumn) return;
-                if (dock && searchInput && searchResults) {
-                    if (phoneMedia.matches) dock.append(searchInput, searchResults);
-                    else navColumn.prepend(searchInput, searchResults);
-                }
-                if (phoneMedia.matches) {
-                    const detailOpen = body.classList.contains('je-pane-open');
-                    navColumn.inert = detailOpen;
-                    mainColumn.inert = !detailOpen;
-                    if (moveFocus) {
-                        const target = detailOpen
-                            ? queryElement(help, '#jePanelBack')
-                            : (items.find(b => b.classList.contains('active')) || items[0]);
-                        if (target) target.focus();
-                    }
-                } else {
-                    navColumn.inert = false;
-                    mainColumn.inert = false;
-                }
-            };
-            const handlePhoneMediaChange = () => syncLayerFocus(false);
-            phoneMedia.addEventListener('change', handlePhoneMediaChange);
-
-            const activate = (pane: HTMLElement, persist: boolean) => {
-                panes.forEach(p => p.classList.toggle('active', p === pane));
-                items.forEach(b => b.classList.toggle('active', b.dataset.tab === pane.dataset.pane));
-                if (sectionSelect) sectionSelect.value = pane.dataset.pane ?? '';
-                body.classList.add('je-pane-open');
-                syncLayerFocus(persist);
-                if (persist) {
-                    JE.currentSettings.lastOpenedTab = pane.dataset.pane;
-                    JE.saveUserSettings('settings.json', JE.currentSettings);
-                }
-                resetAutoCloseTimer();
-            };
-
-            panes.forEach((pane, index) => {
-                const title = pane.querySelector('.je-pane-title');
-                const label = (pane.dataset.paneLabel || (title && title.textContent) || '').trim();
-                if (!pane.dataset.pane) pane.dataset.pane = paneSlug(label) || `pane-${index}`;
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.className = 'tab-button';
-                button.dataset.tab = pane.dataset.pane;
-                // Title markup is template-authored (same document, already rendered),
-                // duplicated verbatim so the nav item carries the pane heading's icon;
-                // the fallback label is plain text.
-                if (title) {
-                    button.innerHTML = title.innerHTML;
-                } else {
-                    button.textContent = label;
-                }
-                button.addEventListener('click', () => activate(pane, true));
-                navHost.appendChild(button);
-                items.push(button);
-                if (sectionSelect) {
-                    const option = document.createElement('option');
-                    option.value = pane.dataset.pane;
-                    option.textContent = label;
-                    sectionSelect.appendChild(option);
-                }
-            });
-
-            sectionSelect?.addEventListener('change', () => ctx.openPane(sectionSelect.value));
-            ctx.openPane = (slug) => {
-                const pane = panes.find(p => p.dataset.pane === slug);
-                if (pane) activate(pane, true);
-                return !!pane;
-            };
-            // "Open Media Tags" (and any other pointer) buttons in a pane.
-            help.addEventListener('click', (e) => {
-                const pointer = closestTarget(e, '[data-je-open-pane]');
-                if (!pointer) return;
-                const slug = pointer.dataset.jeOpenPane ?? '';
-                ctx.openPane(slug);
-                const pane = panes.find(p => p.dataset.pane === slug);
-                const heading = (pane && (queryElement(pane, '[role="tab"][aria-selected="true"]') || queryElement(pane, '.je-pane-title'))) || null;
-                if (heading) {
-                    if (!heading.matches('button')) heading.tabIndex = -1;
-                    heading.focus();
-                }
-            });
-
-            // Mobile back button returns to the section list.
-            const backButton = help.querySelector('#jePanelBack');
-            if (backButton) {
-                backButton.addEventListener('click', () => {
-                    body.classList.remove('je-pane-open');
-                    syncLayerFocus(true);
-                    resetAutoCloseTimer();
-                });
-            }
-
-            // Search filters the section list by each pane's full text, and
-            // lists the controls registered sections match by name: choosing
-            // one opens its pane and lets the section reveal and focus it.
-            const search = searchInput;
-            const results = searchResults;
-            const renderResults = (query: string) => {
-                if (!results) return;
-                const found: Array<SearchHit & { pane: string }> = [];
-                if (query) {
-                    for (const provider of searchProviders) {
-                        try {
-                            for (const hit of provider.search(query) || []) found.push({ label: hit.label, path: hit.path, run: () => hit.run(), pane: provider.pane });
-                        } catch (err) {
-                            console.warn('🪼 Jellyfin Enhanced: settings search provider failed', err);
-                        }
-                    }
-                }
-                const shown = found.slice(0, MAX_RESULTS);
-                results.replaceChildren(...shown.map((hit) => {
-                    const li = document.createElement('li');
-                    const button = document.createElement('button');
-                    button.type = 'button';
-                    button.className = 'je-panel-search-result';
-                    button.textContent = hit.label;
-                    const where = document.createElement('span');
-                    where.textContent = hit.path;
-                    button.appendChild(where);
-                    button.addEventListener('click', () => {
-                        if (hit.pane) ctx.openPane(hit.pane);
-                        hit.run();
-                        resetAutoCloseTimer();
-                    });
-                    li.appendChild(button);
-                    return li;
-                }));
-                results.hidden = shown.length === 0;
-            };
-            if (search) {
-                search.addEventListener('input', () => {
-                    const query = search.value.trim().toLowerCase();
-                    items.forEach((button) => {
-                        const pane = panes.find(p => p.dataset.pane === button.dataset.tab);
-                        const hit = !query || (!!pane && (pane.textContent || '').toLowerCase().includes(query));
-                        button.style.display = hit ? '' : 'none';
-                    });
-                    renderResults(query);
-                    resetAutoCloseTimer();
-                });
-                // Enter runs the first match; Down moves into the list.
-                search.addEventListener('keydown', (e) => {
-                    const first = results ? queryButton(results, 'button') : null;
-                    if (!first) return;
-                    if (e.key === 'Enter') { e.preventDefault(); first.click(); }
-                    else if (e.key === 'ArrowDown') { e.preventDefault(); first.focus(); }
-                });
-                results?.addEventListener('keydown', (e) => {
-                    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-                    const buttons = queryElements(results, 'button');
-                    const at = buttons.findIndex(button => button === document.activeElement);
-                    if (at < 0) return;
-                    e.preventDefault();
-                    const next = at + (e.key === 'ArrowDown' ? 1 : -1);
-                    (next < 0 ? search : buttons[Math.min(next, buttons.length - 1)])?.focus();
-                });
-            }
-
-            // Initial view: desktop restores the last-open section; a phone-sized
-            // viewport starts on the section list (nothing pre-opened).
-            const lastTab = JE.currentSettings.lastOpenedTab;
-            const initial = panes.find(p => p.dataset.pane === lastTab) || panes[0];
-            if (phoneMedia.matches) {
-                panes.forEach(p => p.classList.remove('active'));
-                syncLayerFocus(false);
-            } else if (initial) {
-                activate(initial, false);
-            }
-
-            // The panel is destroyed by removal, so the media listener has to be
-            // dropped alongside it or it outlives every closed panel.
-            panelMediaCleanups.push(() => phoneMedia.removeEventListener('change', handlePhoneMediaChange));
-        })();
+        const nav = buildSectionNav({
+            ctx, providers: searchProviders, wanted,
+            // Remembered for the next opening.
+            remember(slug) { JE.currentSettings.lastOpenedTab = slug; unsaved = true; },
+        });
+        if (nav) panelMediaCleanups.push(nav.dispose);
 
         // --- Event Handlers for Settings Panel ---
         // '?' is a close shortcut, so it must not fire while the caret sits in the
         // section search box (or any other panel text field) — otherwise typing a
         // question mark dismisses the panel mid-search.
-        const isEditableKeyboardTarget = (target: EventTarget | null) => target instanceof HTMLElement
-            && isTextEntryType(target.tagName, target instanceof HTMLInputElement ? target.type : '', target.isContentEditable);
         const closeHelp = (ev: Event) => {
             const keyboardClose = ev instanceof KeyboardEvent && ev.type === 'keydown'
-                && (ev.key === 'Escape' || (ev.key === '?' && !isEditableKeyboardTarget(ev.target)));
+                && (ev.key === 'Escape' || (isQuestionMark(ev.key) && !isEditableKeyboardTarget(ev.target)));
             if (keyboardClose || (ev.type === 'click' && ev.target instanceof Element && ev.target.id === 'closeSettingsPanel')) {
                 ev.stopPropagation();
                 closePanel();
             }
         };
 
-        document.addEventListener('keydown', closeHelp);
         // Typed characters and Space stay inside the panel: otherwise jellyfin-web's player
         // handlers on document run too (K/J/L/Space pause and seek while typing in search).
         // Escape, Tab, Enter and arrows still bubble; '?' only outside text fields (closeHelp).
         help.addEventListener('keydown', (ev) => {
             if (ev.key.length !== 1) return;
-            if (ev.key === '?' && !isEditableKeyboardTarget(ev.target)) return;
+            if (isQuestionMark(ev.key) && !isEditableKeyboardTarget(ev.target)) return;
             ev.stopPropagation();
         });
         const closeButton = document.getElementById('closeSettingsPanel');
         if (!closeButton) throw new TypeError('Missing panel control #closeSettingsPanel');
         closeButton.addEventListener('click', closeHelp);
 
-        if (!JE.pluginConfig.DisableAllShortcuts) {
-            document.removeEventListener('keydown', JE.keyListener, true);
-        }
-
         internal.wireSettingsListeners?.(ctx);
-        internal.wireTagLooks?.(ctx);
+        if (!ctx.mediaTagsPending) internal.wireTagLooks?.(ctx);
         internal.wireHiddenContentListeners?.(ctx);
         featureCtx.peer('spoilerBlur')?.wireSettings?.(ctx);
         internal.wireMiscSettingsControls?.(ctx);
-        internal.wireTagGroupEditor?.(ctx);
+        if (!ctx.mediaTagsPending) internal.wireTagGroupEditor?.(ctx);
         internal.wireLanguageControls?.(ctx);
         // Last: the hub drives the tag sections wired above (tab switches, search).
-        internal.wireMediaTagsHub?.(ctx);
-    };
+        let mediaTagsMissing = () => false;
+        if (ctx.mediaTagsPending) mediaTagsMissing = mediaTags.buildWhenWanted(ctx, () => open && help.isConnected && sameOpeningIdentity());
+        else internal.wireMediaTagsHub?.(ctx);
+
+        const search = () => queryInput(help, '#jePanelSearch');
+        const use = watchUse(help, search, !!JE.userConfig.shortcuts);
+        const main = () => queryElement(help, '.je-panel-main');
+        /** Be where somebody was in the panel before it was built anew. */
+        const goTo = (at: PanelPlace) => {
+            const box = search();
+            if (box && at.query) { box.value = at.query; box.focus(); box.dispatchEvent(new Event('input', { bubbles: true })); }
+            const column = main();
+            if (column) column.scrollTop = at.scroll;
+            focusAgain(help, at.focused);
+        };
+        // Whole, and wired by its controls' ids: it leaves the page until it is shown.
+        help.remove();
+        let shownBefore = false;
+        const self: ShownPanel = {
+            isOpen: () => open && help.isConnected,
+            shows: (markup = markupNow()) =>
+                [currentUserKey(), wiredTo().every((part, i) => part === wired[i]), JSON.stringify(coloursNow()), JSON.stringify(JE.currentSettings), markup].join('\n'),
+            show(same, at) {
+                sameOpeningIdentity = same;
+                opener = at?.opener ?? (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null);
+                open = true;
+                isMouseInside = at?.mouseInside ?? false;
+                closeOpenPanel = closePanel;
+                wantedPanes.clear();
+                nav?.clearSearch();
+                Object.assign(help.style, { top: '50%', left: '50%', transform: 'translate(-50%, -50%)' }, at?.moved && { ...at.moved, transform: 'none' });
+                help.style.display = 'flex';
+                document.body.appendChild(help);
+                stopNavigation = JE.core?.navigation?.onNavigate(() => closePanel());
+                document.addEventListener('mousemove', handleMouseMove);
+                document.addEventListener('mouseup', handleMouseUp);
+                document.addEventListener('keydown', closeHelp);
+                document.addEventListener('visibilitychange', saveWhenLeft);
+                use.watch();
+                document.removeEventListener('keydown', JE.keyListener, true);
+                if (shownBefore) for (const fn of showingAgain) fn();
+                shownBefore = true;
+                // Desktop restores the last-open section; a phone starts on the list of sections.
+                nav?.start(at?.pane ?? JE.currentSettings.lastOpenedTab, !!at?.paneOpen);
+                resetAutoCloseTimer();
+                // Last: these style the panel and lay it out, which is then done once, for the section that is open.
+                const column = main();
+                if (column?.scrollTop) column.scrollTop = 0;
+                page.hold();
+                if (at) goTo(at);
+            },
+            dispose,
+            inUse: () => open && help.isConnected && (!!JE.getSettingsSaveState?.().pending || use.inUse()),
+            outdated: ({ config, settings, documents, words }) => words || documents.size > 0
+                || ([...settings].some(name => name !== 'lastOpenedTab') && builtSettings !== JSON.stringify(JE.currentSettings))
+                || (config.size > 0 && (!ctx.mediaTagsPending || builtHtml !== internal.buildPanelHtml?.(partsNow()))),
+            again() {
+                const place = this.place();
+                dispose();
+                openPanel(sameOpeningIdentity, place);
+            },
+            // (A change on its way is no reason to wait: it is saved over what has arrived.)
+            renew() {
+                if (!use.inUse()) { this.again(); return; }
+                incomplete = true; // Closed before that, it is not shown again.
+                const look = setInterval(() => { if (!use.inUse()) this.again(); }, IN_USE_PAUSE_MS);
+                panelMediaCleanups.push(() => { clearInterval(look); });
+            },
+            place: () => ({
+                pane: queryElement(help, '.je-pane.active')?.dataset.pane,
+                paneOpen: !!queryElement(help, '.je-panel-body')?.classList.contains('je-pane-open'),
+                query: search()?.value ?? '', scroll: main()?.scrollTop ?? 0, focused: focusedControl(help), opener,
+                moved: help.style.transform === 'none' ? { left: help.style.left, top: help.style.top } : null, mouseInside: isMouseInside,
+            }),
+        };
+        return self;
+    }
 }
 
 installUiPanel(panelHost());

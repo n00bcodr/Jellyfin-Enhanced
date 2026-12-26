@@ -1,3 +1,4 @@
+using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Mvc;
 using System.Text.Json;
 using System.Security.Cryptography;
@@ -8,6 +9,7 @@ using MediaBrowser.Common.Plugins;
 using MediaBrowser.Model.Plugins;
 using MediaBrowser.Model;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using static Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr.SeerrCaches;
@@ -32,6 +34,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         private readonly ActiveSessionsService _activeSessionsService;
         private readonly HiddenContentDocumentService _hiddenContentDocumentService;
         private readonly Shared.SpoilerGuard.SpoilerSeerrRedactor _spoilerSeerrRedactor;
+        private readonly PluginSecretFile _pluginSecret;
+
+        /// <summary>For fetching one avatar from Seerr, from the request to the last byte.</summary>
+        private static readonly TimeSpan AvatarTimeout = TimeSpan.FromSeconds(10);
+
+        /// <summary>The clock the avatar's time limit runs on (tests have their own).</summary>
+        internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
         public JePlatformController(
             IHttpClientFactory httpClientFactory,
@@ -45,7 +54,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             Shared.Analytics.UsageEventCounterService usageEventCounterService,
             Features.Platform.Services.AnalyticsReportingService analyticsReportingService,
             IPluginManager pluginManager,
-            Shared.SpoilerGuard.SpoilerSeerrRedactor spoilerSeerrRedactor)
+            Shared.SpoilerGuard.SpoilerSeerrRedactor spoilerSeerrRedactor,
+            PluginSecretFile pluginSecret)
             : base(userManager, logger, userConfigurationManager)
         {
             _httpClientFactory = httpClientFactory;
@@ -55,11 +65,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             _usageEventCounterService = usageEventCounterService;
             _analyticsReportingService = analyticsReportingService;
             _pluginManager = pluginManager;
-            _userDisplayResolver = new UserDisplayResolver(userManager);
+            _userDisplayResolver = new UserDisplayResolver(_requestUsers);
             _arrInstanceClient = new ArrInstanceClient(httpClientFactory, logger);
             _activeSessionsService = new ActiveSessionsService(sessionManager);
-            _hiddenContentDocumentService = new HiddenContentDocumentService(userConfigurationManager, logger, _userDisplayResolver);
+            _hiddenContentDocumentService = new HiddenContentDocumentService(userConfigurationManager);
             _spoilerSeerrRedactor = spoilerSeerrRedactor;
+            _pluginSecret = pluginSecret;
         }
 
         // [AllowAnonymous]: version is loaded by translations.js cache-buster pre-login.
@@ -81,15 +92,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         }
 
         /// <summary>
-        /// Award wins/nominations for a title or a person, keyed by TMDB id.
-        /// "movie"/"tv" return awards the title itself (or a cast/crew member,
-        /// "for" that title) received; "person" returns that person's own
-        /// full award history across their career. Backed by
-        /// WikidataAwardsService's disk cache — Wikidata's public SPARQL endpoint
-        /// needs no API key, so this is gated only on the ShowAwards toggle, not
-        /// TMDB_API_KEY (that key is unrelated to this lookup).
-        /// </summary>
-        /// <summary>
         /// Bumps one feature-usage counter (e.g. "seerr.request_submitted") for the
         /// current analytics reporting period. No-ops silently (not an error)
         /// unless analytics AND the usage-counts category are both enabled, so a
@@ -99,6 +101,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         /// </summary>
         [HttpPost("usage/track")]
         [Authorize]
+        [RequestSizeLimit(BodyLimits.Event)]
         public IActionResult TrackUsage([FromBody] JsonElement requestBody)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
@@ -138,7 +141,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
 
         /// <summary>Names of the settings the usage report carries; the config page marks them with an icon.</summary>
         [HttpGet("usage/fields")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public IActionResult GetUsageReportedFields() =>
             IsAdminUser() ? new JsonResult(Services.AnalyticsReportingService.GetReportedSettingNames()) : Forbid();
 
@@ -160,7 +163,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         /// task) ever registers.
         /// </summary>
         [HttpPost("usage/preview")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public IActionResult PreviewUsageReport([FromBody] JsonElement requestBody)
         {
             if (!IsAdminUser())
@@ -207,54 +210,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             });
         }
 
-        // Tag-cache + tag-data both load the user's spoiler state. Strict-read so
-        // corruption is detected (rate-limited warn), then fall back to null so the
-        // strip silently no-ops rather than 503-ing the unrelated tag-cache request —
-        // the user's own /spoiler-blur/series endpoint will 503 next call. See
-        // IsMovieInSpoilerScope for scope semantics (direct or via opted-in BoxSet).
-
+        // Somebody's picture, for signed-in people only: their browser may keep it, a cache that others share may not.
+        private const string AvatarCacheControl = "private, max-age=3600";
 
         [HttpGet("proxy/avatar")]
         [Authorize]
         public async Task<IActionResult> ProxyAvatar([FromQuery] string path)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
-            if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(path))
+            if (config == null || !config.JellyseerrEnabled || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(path))
             {
                 return NotFound();
             }
 
-            var jellyseerrUrl = config.JellyseerrUrls
-                .Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries)[0]
-                .Trim().TrimEnd('/');
+            var jellyseerrUrl = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.LinesAndCommas).FirstOrDefault();
+            if (jellyseerrUrl == null) return NotFound();
 
-            // Strip query string (?v=timestamp) and fragment — only the path is needed.
-            var avatarPath = path.Trim();
-            var q = avatarPath.IndexOf('?');
-            if (q >= 0) avatarPath = avatarPath[..q];
-            var f = avatarPath.IndexOf('#');
-            if (f >= 0) avatarPath = avatarPath[..f];
-
-            if (!avatarPath.StartsWith('/'))
-                avatarPath = $"/{avatarPath}";
-
-            // Block path traversal, scheme injection, and request smuggling.
-            if (avatarPath.Contains("..") || avatarPath.Contains("://") || avatarPath.Contains("@")
-                || avatarPath.Contains("\r") || avatarPath.Contains("\n")
-                || avatarPath.Contains("%0d", StringComparison.OrdinalIgnoreCase)
-                || avatarPath.Contains("%0a", StringComparison.OrdinalIgnoreCase)
-                || avatarPath.Contains("%00"))
+            var asked = path.Trim();
+            var avatarPath = Shared.Seerr.SeerrAvatarPath.Of(asked.StartsWith('/') ? asked : $"/{asked}");
+            if (avatarPath == null)
             {
-                _logger.Warning("ProxyAvatar: unsafe characters in path blocked");
-                return BadRequest("Invalid avatar path");
-            }
-
-            // SSRF guard: only allow known Jellyseerr avatar path prefixes.
-            if (!avatarPath.StartsWith("/avatar/", StringComparison.OrdinalIgnoreCase)
-                && !avatarPath.StartsWith("/avatarproxy/", StringComparison.OrdinalIgnoreCase)
-                && !avatarPath.StartsWith("/api/v1/avatar/", StringComparison.OrdinalIgnoreCase))
-            {
-                _logger.Warning($"ProxyAvatar: path not in allowed list '{avatarPath}'");
+                _logger.Warning("ProxyAvatar: refused a path that is not one of Seerr's pictures");
                 return BadRequest("Invalid avatar path");
             }
 
@@ -274,18 +250,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                     // Serve 304 if client already has this version
                     if (Shared.Tmdb.TmdbResponseCache.IfNoneMatchMatches(Request.Headers["If-None-Match"], cached.ETag))
                     {
-                        Response.Headers["Cache-Control"] = "public, max-age=3600";
+                        Response.Headers["Cache-Control"] = AvatarCacheControl;
                         Response.Headers["ETag"] = cached.ETag;
                         return StatusCode(304);
                     }
 
-                    Response.Headers["Cache-Control"] = "public, max-age=3600";
+                    Response.Headers["Cache-Control"] = AvatarCacheControl;
                     Response.Headers["ETag"] = cached.ETag;
                     return File(cached.Content, cached.ContentType);
                 }
 
                 var client = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
-                client.Timeout = TimeSpan.FromSeconds(10);
+                // One limit over the headers and the picture: HttpClient.Timeout ends with the headers of a streamed answer.
+                client.Timeout = Timeout.InfiniteTimeSpan;
+                using var deadline = new CancellationTokenSource(AvatarTimeout, Clock);
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(HttpContext.RequestAborted, deadline.Token);
 
                 using var avatarRequest = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"{jellyseerrUrl}{avatarPath}");
                 // explicit User-Agent + Accept so Cloudflare's bot
@@ -293,10 +272,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 // serve as an image.
                 avatarRequest.Headers.UserAgent.ParseAdd(Shared.Seerr.SeerrHttpHelper.UserAgent);
                 avatarRequest.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("image/*"));
-                using var response = await client.SendAsync(avatarRequest, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+                using var response = await client.SendAsync(avatarRequest, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, limit.Token);
                 if (!response.IsSuccessStatusCode)
                 {
-                    return NotFound();
+                    // "Not there" keeps the page from asking for ten minutes: only Seerr itself can say so, not an outage.
+                    return response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone ? NotFound() : StatusCode(502);
                 }
 
                 // Closed-set MIME whitelist. previously
@@ -316,7 +296,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                     return NotFound();
                 }
 
-                var content = await Features.Platform.Services.CdnAssetService.ReadCappedAsync(response, MaxAvatarBytes, CancellationToken.None);
+                var content = await Features.Platform.Services.CdnAssetService.ReadCappedAsync(response, MaxAvatarBytes, limit.Token);
                 if (content == null)
                 {
                     _logger.Debug($"ProxyAvatar rejected an avatar over {MaxAvatarBytes} bytes");
@@ -342,20 +322,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 // Serve 304 if client already has this version
                 if (Shared.Tmdb.TmdbResponseCache.IfNoneMatchMatches(Request.Headers["If-None-Match"], etag))
                 {
-                    Response.Headers["Cache-Control"] = "public, max-age=3600";
+                    Response.Headers["Cache-Control"] = AvatarCacheControl;
                     Response.Headers["ETag"] = etag;
                     return StatusCode(304);
                 }
 
-                Response.Headers["Cache-Control"] = "public, max-age=3600";
+                Response.Headers["Cache-Control"] = AvatarCacheControl;
                 Response.Headers["ETag"] = etag;
 
                 return File(content, contentType);
             }
+            catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                return StatusCode(499); // browser went away; nothing was cached
+            }
             catch (Exception ex)
             {
                 _logger.Warning($"ProxyAvatar exception: {ex.Message}");
-                return NotFound();
+                return StatusCode(ex is OperationCanceledException ? 504 : 502);
             }
         }
 

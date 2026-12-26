@@ -1,5 +1,5 @@
-export type RatingSourceId = typeof IDS[number];
-export const IDS = ['community', 'critic', 'imdb', 'tmdb', 'rtCritic', 'rtAudience', 'metacritic', 'letterboxd', 'trakt', 'myAnimeList', 'metacriticUser', 'rogerEbert', 'mdblist'] as const;
+import { RATING_SOURCE_IDS as IDS, type RatingSourceId } from '../../../shared/rating-settings';
+export { IDS, type RatingSourceId };
 export const NAMES: Readonly<Partial<Record<RatingSourceId, string>>> = { "imdb": "IMDb", "tmdb": "TMDb", "metacritic": "Metacritic", "letterboxd": "Letterboxd", "trakt": "Trakt", "myAnimeList": "MyAnimeList", "metacriticUser": "Metacritic user", "rogerEbert": "Roger Ebert", "mdblist": "MDBList" };
 export const NAME_KEYS: Readonly<Partial<Record<RatingSourceId, string>>> = { community: 'rating_source_community', critic: 'rating_source_critic', rtCritic: 'rating_source_rtCritic', rtAudience: 'rating_source_rtAudience' };
 export const COLORS: Readonly<Partial<Record<RatingSourceId, string>>> = { community: '#ffc107', critic: '#ef4135', imdb: '#f5c518', tmdb: '#01b4a4', rtCritic: '#ef4135', rtAudience: '#ffeab0', metacritic: '#ffcc33', letterboxd: '#00e054', trakt: '#ed1c24', myAnimeList: '#2e51a2', metacriticUser: '#00ce7a', rogerEbert: '#e8a33d', mdblist: '#4aa3df' };

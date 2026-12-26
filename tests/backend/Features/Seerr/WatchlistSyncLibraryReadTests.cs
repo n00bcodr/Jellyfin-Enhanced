@@ -42,11 +42,13 @@ public class WatchlistSyncLibraryReadTests
             .ToArray();
         var libraryReads = 0;
         var libraryManager = new Mock<ILibraryManager>();
-        libraryManager.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>()))
+        libraryManager.Holds(library);
+        libraryManager.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>()))
             .Callback(() => libraryReads++)
-            .Returns((InternalItemsQuery q) => library.Where(i => q.IncludeItemTypes.Contains(i.GetBaseItemKind())).ToArray());
+            .Returns((InternalItemsQuery q) => library.Where(i => q.IncludeItemTypes.Contains(i.GetBaseItemKind())).Select(i => i.Id).ToArray());
         var data = new Mock<IUserDataManager>();
         data.Setup(d => d.GetUserData(It.IsAny<User>(), It.IsAny<BaseItem>())).Returns(() => new UserItemData { Key = "fixture", Likes = false });
+        data.AnswersBatches();
         var watchlist = JsonSerializer.Serialize(new
         {
             page = 1,

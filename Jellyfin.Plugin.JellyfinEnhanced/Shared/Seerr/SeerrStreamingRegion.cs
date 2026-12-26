@@ -1,7 +1,5 @@
 using System;
-using System.IO;
 using System.Net.Http;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,68 +11,89 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
     /// </summary>
     public static class SeerrStreamingRegion
     {
+        // By Seerr and its account.
+        private static readonly Arr.SharedRead<Known> LastKnown = new(512);
+
+        private sealed record Known(string Region, string Source);
+
+        /// <summary>Seerr did not say what region the account has. The server's will do for whoever waits, and is not kept as theirs.</summary>
+        private sealed class OwnUnknownException(Known server) : HttpRequestException("Seerr did not say which streaming region the account has.")
+        {
+            public Known Server { get; } = server;
+        }
+
         /// <summary>
         /// The user's Seerr "Streaming Region": their own (<paramref name="seerrUserId"/>), else Seerr's global one, else US
-        /// (what Seerr itself falls back to). Both values are null when no configured Seerr URL can be read. Throws
-        /// <see cref="OperationCanceledException"/> only when <paramref name="aborted"/> is cancelled.
+        /// (what Seerr itself falls back to). Kept for as long as Seerr's other answers. Both values are null when no
+        /// configured Seerr URL can be read. Throws <see cref="OperationCanceledException"/> only when
+        /// <paramref name="aborted"/> is cancelled.
         /// </summary>
+        /// <param name="config">The Seerr addresses and API key.</param>
+        /// <param name="httpClient">The Seerr client.</param>
+        /// <param name="seerrUserId">The Seerr account, or null for somebody without one.</param>
+        /// <param name="last">What was last read will do, however old: the caller asks again at once.</param>
+        /// <param name="logger">The plugin's log.</param>
+        /// <param name="aborted">Stops waiting.</param>
         /// <returns>The region and where it came from: <c>user</c>, <c>seerr</c> or <c>default</c>.</returns>
-        public static async Task<(string? Region, string? Source)> ReadAsync(
-            Configuration.PluginConfiguration config, HttpClient httpClient, int? seerrUserId, Logger logger, CancellationToken aborted)
+        internal static async Task<(string? Region, string? Source)> ReadAsync(
+            Configuration.PluginConfiguration config, HttpClient httpClient, int? seerrUserId, bool last, Logger logger, CancellationToken aborted)
         {
-            // (reachable, region): region is null when Seerr answered but has none set.
-            async Task<(bool Ok, string? Region)> ReadRegionAsync(string baseUrl, string path)
+            var keepFor = SeerrMainSettings.KeepFor(config);
+            try
             {
-                var requestUri = $"{baseUrl.TrimEnd('/')}{path}";
-                using var request = SeerrHttpHelper.BuildRequest(HttpMethod.Get, requestUri, config.JellyseerrApiKey);
-                using var response = await httpClient.SendAsync(request, aborted).ConfigureAwait(false);
-                var (body, error) = await SeerrHttpHelper.ReadResponseAsync(response, requestUri).ConfigureAwait(false);
-                if (error != null || body == null)
-                {
-                    return (false, null);
-                }
-
-                using var doc = JsonDocument.Parse(body);
-                if (doc.RootElement.ValueKind == JsonValueKind.Object
-                    && doc.RootElement.TryGetProperty("streamingRegion", out var el) && el.ValueKind == JsonValueKind.String)
-                {
-                    var code = el.GetString()?.Trim().ToUpperInvariant();
-                    return (true, Tmdb.WatchProvidersBatch.IsValidRegion(code) ? code : null);
-                }
-
-                return (true, null);
+                var (known, _) = await LastKnown.GetOrLastAsync(
+                    FormattableString.Invariant($"{SeerrCaches.SourceOf(config.JellyseerrUrls, config.JellyseerrApiKey)}:{seerrUserId}"),
+                    _ => keepFor,
+                    last ? _ => TimeSpan.MaxValue : null,
+                    () => AskAsync(config, httpClient, seerrUserId, logger),
+                    aborted).ConfigureAwait(false);
+                return (known.Region, known.Source);
             }
-
-            foreach (var url in (config.JellyseerrUrls ?? string.Empty).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            catch (OwnUnknownException unknown)
             {
+                return (unknown.Server.Region, unknown.Server.Source);
+            }
+            catch (HttpRequestException)
+            {
+                return (null, null); // each address has said why in the log
+            }
+        }
+
+        /// <summary>Forgets every region: the Seerr settings were saved.</summary>
+        internal static void Forget() => LastKnown.Clear();
+
+        private static async Task<Known> AskAsync(Configuration.PluginConfiguration config, HttpClient httpClient, int? seerrUserId, Logger logger)
+        {
+            foreach (var url in SeerrAddresses.Parse(config.JellyseerrUrls, SeerrAddressSeparators.Lines))
+            {
+                Known server;
+                var ownUnknown = false;
                 try
                 {
-                    var trimmed = url.Trim();
                     if (seerrUserId != null)
                     {
-                        var own = await ReadRegionAsync(trimmed, $"/api/v1/user/{seerrUserId}/settings/main").ConfigureAwait(false);
-                        if (own.Region != null)
-                        {
-                            return (own.Region, "user");
-                        }
+                        var (own, error) = await SeerrMainSettings.GetAsync(httpClient, FormattableString.Invariant($"{url}/api/v1/user/{seerrUserId}/settings/main"), config.JellyseerrApiKey, "username").ConfigureAwait(false);
+                        if (own != null && SeerrMainSettings.RegionOf(own) is { } region) return new Known(region, "user");
+                        // An account Seerr does not have has no region of its own. A 404 that is not Seerr's is a proxy's, and says nothing.
+                        ownUnknown = own == null && error is not { Code: SeerrErrorCode.UpstreamError, HttpStatus: 404 };
                     }
 
-                    var global = await ReadRegionAsync(trimmed, "/api/v1/settings/main").ConfigureAwait(false);
-                    if (!global.Ok)
-                    {
-                        continue;
-                    }
+                    // Not the settings kept for the dialogs: a region made from them would grow twice as old, and a Seerr that is away would seem to answer.
+                    var global = (await SeerrMainSettings.ReadAsync(httpClient, url, config, CancellationToken.None, anew: true).ConfigureAwait(false)).StreamingRegion;
 
                     // Seerr itself shows US when neither the user nor the server sets one.
-                    return global.Region != null ? (global.Region, "seerr") : ("US", "default");
+                    server = global != null ? new Known(global, "seerr") : new Known("US", "default");
                 }
-                catch (Exception ex) when (!aborted.IsCancellationRequested)
+                catch (Exception ex)
                 {
                     logger.Warning($"Could not read the Seerr streaming region from a Seerr URL: {ex.Message}");
+                    continue;
                 }
+
+                return ownUnknown ? throw new OwnUnknownException(server) : server;
             }
 
-            return (null, null);
+            throw new HttpRequestException("No configured Seerr address could be read.");
         }
     }
 }

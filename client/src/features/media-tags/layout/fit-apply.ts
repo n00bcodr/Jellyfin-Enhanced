@@ -17,6 +17,12 @@ import { childrenOf, type FitPlan, INDICATOR_BEFORE, type LayoutFns, type Layout
 const GENRE_NAME_GAP = 4;
 const GENRE_NAME_MIN = 24;
 const GENRE_NAME_SHARE = 0.6;
+/** A card is revealed once the pointer has been still on it for this long (or focus has stayed on it), … */
+const REVEAL_AFTER_MS = 100;
+/** … and at the latest when it has been on the card for this long, moving about or with something on the page scrolling (a carousel may never stop). */
+const REVEAL_AT_LATEST_MS = 600;
+/** A card that was tapped or clicked belongs to a page that is being left: it is revealed only if it is still there after this long. */
+const REVEAL_LEFT_PAGE_MS = 1500;
 // ── Hidden chip names ──────────────────────────────────────────────
 // A "+N" chip takes no pointer events and no focus (on the poster it
 // would take clicks from the card and Jellyfin's buttons). The names it
@@ -62,7 +68,7 @@ export function createFitApply(s: LayoutState, JE: LayoutHost, deps: LayoutFns) 
                 const slot = row.slot.dataset.jeSlot;
                 if (!['tc', 'bc'].includes(slot || ''))
                     continue;
-                const last = Math.max(0, ...row.chips.map((chip, i) => row.shown[i] ? row.fittedRows?.[i] || 0 : 0), row.shown.includes(false) && row.more ? row.fittedMoreRow || 0 : 0);
+                const last = Math.max(0, ...row.chips.map((_chip, i) => row.shown[i] ? row.fittedRows?.[i] || 0 : 0), row.shown.includes(false) && row.more ? row.fittedMoreRow || 0 : 0);
                 row.chips.forEach((chip, i) => {
                     chip.toggleAttribute('data-je-flush-top', slot === 'tc' && !row.slot.hasAttribute('data-je-flush-detached') && row.shown[i] && row.fittedRows?.[i] === 1);
                     chip.toggleAttribute('data-je-flush-bottom', slot === 'bc' && row.shown[i] && row.fittedRows?.[i] === last);
@@ -80,6 +86,8 @@ export function createFitApply(s: LayoutState, JE: LayoutHost, deps: LayoutFns) 
             });
         }
         const names = applyChipRows(plan.rows);
+        // (For the stylesheet: the summaries stay when the reveal had no room for a row.)
+        ctrl.host.toggleAttribute('data-je-reveal-full', !!ctrl.host.querySelector(':scope > .je-tag-slot[data-je-slot="hover"][data-je-overflow]'));
         describeHidden(ctrl, names);
         // A poster-stack group left with no chip takes no gap in the column either.
         for (const slot of deps.posterStack(ctrl)) {
@@ -106,7 +114,7 @@ export function createFitApply(s: LayoutState, JE: LayoutHost, deps: LayoutFns) 
             const more = deps.moreChipOf(slot);
             if (!more)
                 continue;
-            const hidden = chips.filter((chip, i) => !shown[i]);
+            const hidden = chips.filter((_chip, i) => !shown[i]);
             for (const chip of hidden)
                 chip.setAttribute('data-je-overflow', '');
             names.push(...hidden.map(deps.chipLabel).filter(Boolean));
@@ -298,6 +306,39 @@ export function createFitApply(s: LayoutState, JE: LayoutHost, deps: LayoutFns) 
         // still bounds it.
         if (pointer && deps.hidesOnHover(host))
             return;
+        revealIfStays(card);
+    }
+
+    /**
+     * A card is revealed once the pointer or focus has stayed on it. One that is only crossed on the way to another,
+     * that a scroll carries past a still pointer, or that a swipe begins on, was laid out twice and its names faded
+     * in and out for nothing: every card on the way cost the page some frames.
+     */
+    function revealIfStays(card: HTMLElement) {
+        if (s.arriving?.card === card) return;
+        s.arriving?.stop();
+        const since = performance.now(), listening = new AbortController(), { signal } = listening, { href } = window.location;
+        let movedAt = -Infinity, timer: ReturnType<typeof setTimeout>;
+        const stop = () => { clearTimeout(timer); listening.abort(); s.arriving = null; };
+        const look = () => {
+            const now = performance.now(), isLeaving = window.location.href !== href;
+            if (isLeaving ? now - since < REVEAL_LEFT_PAGE_MS : now - since < REVEAL_AT_LATEST_MS && (JE.core.ui?.isScrolling() || now - movedAt < REVEAL_AFTER_MS)) {
+                timer = setTimeout(look, REVEAL_AFTER_MS);
+                return;
+            }
+            stop();
+            if (card.isConnected && (card.matches(':hover') || card.matches(':focus-within'))) reveal(card);
+        };
+        document.addEventListener('pointermove', () => { movedAt = performance.now(); }, { passive: true, signal });
+        // A finger that began on a card scrolls the page: the card still counts as hovered, but nobody looks at it.
+        document.addEventListener('pointercancel', stop, { passive: true, signal });
+        s.arriving = { card, stop };
+        timer = setTimeout(look, REVEAL_AFTER_MS);
+    }
+
+    /** Lays a card out positioned and bounds its names, once for as long as the pointer or focus stays on it. */
+    function reveal(card: HTMLElement) {
+        const host = card.querySelector<HTMLElement>('.je-tag-host');
         // A card the pointer is on or that holds focus is laid out positioned, as it always was: its genre names can
         // float from their icons, and CSS written for a hovered or focused card finds what it was written against.
         // Flow is for cards at rest (live.ts).
@@ -312,6 +353,17 @@ export function createFitApply(s: LayoutState, JE: LayoutHost, deps: LayoutFns) 
             // Whatever the bound did, the names must not stay held at their starting opacity.
             if (live && host) deps.showNames(host);
         }
+    }
+
+    /**
+     * A card's tags were drawn, or drawn anew: when it is the revealed one, its names are bounded once they are laid
+     * out. A pointer or focus that rests on the card says nothing more, and unbounded names stay invisible.
+     */
+    function revealDrawn(ctrl: CardController) {
+        if (!s.revealedCard?.contains(ctrl.host)) return;
+        deps.afterPaint(() => {
+            if (s.controllers.get(ctrl.host) === ctrl && s.revealedCard?.contains(ctrl.host) && isRevealed(ctrl.host)) fitReveal(ctrl.host);
+        });
     }
 
     if (typeof document !== 'undefined' && document.addEventListener) {
@@ -338,7 +390,7 @@ export function createFitApply(s: LayoutState, JE: LayoutHost, deps: LayoutFns) 
 
     function cardLinkOf(host: HTMLElement) {
         const card = host.closest<HTMLElement>('.card, .listItem');
-        const image = card?.querySelector<HTMLElement>(`.cardImageContainer:is(${FOCUSABLE})`);
+        const image = card && Array.from(card.querySelectorAll<HTMLElement>('.cardImageContainer')).find(el => el.matches(FOCUSABLE));
         if (image)
             return (image);
         const around = host.parentElement?.closest<HTMLElement>(FOCUSABLE);
@@ -389,5 +441,5 @@ export function createFitApply(s: LayoutState, JE: LayoutHost, deps: LayoutFns) 
         }
     }
 
-    return { applyFit, applyChipRows, isRevealed, fitReveal, cardLinkOf, describeHidden };
+    return { applyFit, applyChipRows, isRevealed, fitReveal, revealDrawn, cardLinkOf, describeHidden };
 }

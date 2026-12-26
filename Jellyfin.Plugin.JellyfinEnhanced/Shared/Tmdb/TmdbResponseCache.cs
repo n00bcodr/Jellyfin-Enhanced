@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -33,7 +35,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
     /// was allowed to fetch that exact upstream URL anyway.
     ///
     /// Only JSON bodies are stored: 2xx for the path's TTL, 404 briefly (a missing
-    /// id stays missing). Anything else (401, 429, 5xx, non-JSON) is returned to
+    /// id stays missing). Anything else (401, 429, 5xx, a body that is not JSON
+    /// or broke off) is returned to
     /// the callers already waiting on that upstream call and then forgotten.
     /// Concurrent identical misses share ONE upstream call.
     /// That call runs on its own timeout, not on any caller's abort token, so one
@@ -73,7 +76,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
         private const long MaxCacheBytes = 24L * 1024 * 1024;
         private const long EntryOverheadBytes = 200;
         // Upstream bodies larger than this fail the request (exception path).
-        private const long MaxResponseBytes = 8L * 1024 * 1024;
+        private const int MaxResponseBytes = 8 * 1024 * 1024;
         private static readonly TimeSpan UpstreamTimeout = TimeSpan.FromSeconds(30);
         // TMDB's soft limit is about 50 requests/s; a lookup takes ~0.3 s once
         // the connection is warm, so 20 in flight is comfortably below it.
@@ -99,7 +102,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
         // A title lookup or one of the sub-resources the details page fetches
         // alongside it. Group 3 is empty for the title itself.
         private static readonly Regex BundleMemberPattern = new(
-            @"^(movie|tv)/([0-9]{1,9})(?:/(release_dates|watch/providers|reviews))?$",
+            @"^(movie|tv)/([0-9]{1,9})(?:/(release_dates|watch/providers|reviews))?\z",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
         private static readonly string[] MovieBundleMembers = { "release_dates", "watch/providers", "reviews" };
         private static readonly string[] TvBundleMembers = { "watch/providers", "reviews" };
@@ -110,7 +113,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
         /// </summary>
         public sealed record TmdbResponse(int StatusCode, string Content, string ETag)
         {
+            // A caller names the parts; more than these are read each time.
+            private const int MostParts = 8;
+
+            // Beside the answer and gone with it. Not a field: two answers are the same by what TMDB said.
+            private static readonly ConditionalWeakTable<TmdbResponse, ConcurrentDictionary<string, object>> Parts = new();
+
             public bool IsSuccess => StatusCode >= 200 && StatusCode <= 299;
+
+            /// <summary>
+            /// What <paramref name="read"/> takes out of the body, read once while this answer is kept: a page of cards needs
+            /// a few words of each of a hundred bodies, and asks again on the next page. A body that cannot be read is tried
+            /// again each time.
+            /// </summary>
+            /// <param name="part">Which part it is; the same name always means the same <paramref name="read"/>.</param>
+            /// <param name="read">Takes it out of the body. The result is shared, so nobody may change it.</param>
+            /// <typeparam name="T">The part.</typeparam>
+            internal T? Part<T>(string part, Func<string, T?> read) where T : class
+            {
+                var parts = Parts.GetOrCreateValue(this);
+                if (parts.TryGetValue(part, out var known)) return (T)known;
+                var value = read(Content);
+                if (value != null && parts.Count < MostParts) parts[part] = value;
+                return value;
+            }
         }
 
         private sealed record Entry(string Key, TmdbResponse Response, DateTimeOffset ExpiresAt, long Size);
@@ -177,8 +203,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
         /// <summary>
         /// Returns the TMDB response for <c>https://api.themoviedb.org/3/{apiPath}{query}</c>,
         /// from cache when fresh. <paramref name="query"/> is "" or starts with '?'
-        /// and must not contain the API key (it is appended here). apiPath may
-        /// itself carry a '?' (Kestrel decodes %3F), so the key is the whole URL.
+        /// and must not contain the API key (it is appended here). A path that
+        /// comes from a caller must be plain (<see cref="TmdbApiPath"/>).
         /// <paramref name="cancellationToken"/> only stops this caller waiting.
         /// With <paramref name="bundle"/>, a cold title lookup or one of its
         /// details-page sub-resources fetches the whole set in one upstream call
@@ -297,7 +323,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
         private static string AppendApiKey(string upstreamUrl, string apiKey)
         {
             var separator = upstreamUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?";
-            return $"{upstreamUrl}{separator}api_key={Uri.EscapeDataString(apiKey)}";
+            // A space pasted with the key is no part of it.
+            return $"{upstreamUrl}{separator}api_key={Uri.EscapeDataString(apiKey.Trim())}";
         }
 
         /// <summary>The title (null) followed by the sub-resources bundled with it for this media type.</summary>
@@ -608,8 +635,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
             await _upstreamSlots.WaitAsync(timeout.Token).ConfigureAwait(false);
             try
             {
-                var httpClient = _httpClientFactory.CreateClient();
-                httpClient.MaxResponseContentBufferSize = MaxResponseBytes;
+                using var httpClient = Shared.Arr.PublicServiceHttp.CreateClient(_httpClientFactory, Timeout.InfiniteTimeSpan, MaxResponseBytes);
                 using var request = new HttpRequestMessage(HttpMethod.Get, requestUri)
                 {
                     // TMDB speaks HTTP/2; parallel lookups then share one
@@ -622,7 +648,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
                 var mediaType = response.Content.Headers.ContentType?.MediaType;
                 var isJson = mediaType != null
                     && (mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase)
-                        || mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase));
+                        || mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase))
+                    && IsTmdbJson(content);
                 return (new TmdbResponse((int)response.StatusCode, content, ComputeETag(content)), isJson);
             }
             finally
@@ -636,6 +663,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
         {
             StoreLocked(key, response, _timeProvider.GetUtcNow() + ttl);
             ScheduleDebouncedSave();
+        }
+
+        /// <summary>Whether a body can be TMDB's: a whole object or list. One that broke off, an empty one or null is not.</summary>
+        private static bool IsTmdbJson(string content)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(content);
+                return document.RootElement.ValueKind is JsonValueKind.Object or JsonValueKind.Array;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
         }
 
         // Caller holds _lock.
@@ -677,6 +718,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
             var segments = (q >= 0 ? apiPath[..q] : apiPath).Split('/', StringSplitOptions.RemoveEmptyEntries);
             return segments.Length == 0 || QueryRoots.Contains(segments[0]) || QueryLists.Contains(segments[^1]);
         }
+
+        /// <summary>What somebody searched for: kept in memory for the half hour a search is good for, never written to the disk.</summary>
+        private static bool IsSearch(string key) => key.Contains(UpstreamUrl("search/", string.Empty), StringComparison.OrdinalIgnoreCase);
 
         internal static TimeSpan GetTtl(string apiPath) => IsQueryPath(apiPath) ? QueryTtl : LookupTtl;
 
@@ -805,7 +849,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
                     {
                         foreach (var entry in _lru)
                         {
-                            if (entry.ExpiresAt > now)
+                            if (entry.ExpiresAt > now && !IsSearch(entry.Key))
                             {
                                 data.Entries.Add(new DiskEntry { K = entry.Key, S = entry.Response.StatusCode, C = entry.Response.Content, E = entry.ExpiresAt.ToUnixTimeMilliseconds() });
                             }

@@ -1,12 +1,18 @@
+using Jellyfin.Database.Implementations;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Text;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
 {
@@ -17,17 +23,39 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
         private readonly ILibraryManager _libraryManager;
         private readonly UserDisplayResolver _userDisplayResolver;
         private readonly HiddenContentDocumentService _hiddenContentDocumentService;
+        private readonly SpoilerSeerrRedactor _spoilerSeerrRedactor;
+        private readonly IDbContextFactory<JellyfinDbContext> _databases;
 
         public JeHiddenContentController(
             Logger logger,
             IUserManager userManager,
             ILibraryManager libraryManager,
-            UserConfigurationManager userConfigurationManager)
+            UserConfigurationManager userConfigurationManager,
+            SpoilerSeerrRedactor spoilerSeerrRedactor,
+            IDbContextFactory<JellyfinDbContext> databases)
             : base(userManager, logger, userConfigurationManager)
         {
             _libraryManager = libraryManager;
-            _userDisplayResolver = new UserDisplayResolver(userManager);
-            _hiddenContentDocumentService = new HiddenContentDocumentService(userConfigurationManager, logger, _userDisplayResolver);
+            _userDisplayResolver = new UserDisplayResolver(_requestUsers);
+            _hiddenContentDocumentService = new HiddenContentDocumentService(userConfigurationManager);
+            _spoilerSeerrRedactor = spoilerSeerrRedactor;
+            _databases = databases;
+        }
+
+        // What the caller, not the list's owner, guards: the list is about to be shown to them.
+        private SpoilerSeerrRedactor.GuardedRows? CallerGuards()
+            => _spoilerSeerrRedactor.LoadRowsForRequest(HttpContext, _requestUsers);
+
+        /// <summary>
+        /// Who may read or replace a user's list: the user, and an administrator only while HiddenContentAdmin lets
+        /// administrators see other users' lists, as on the admin routes below.
+        /// </summary>
+        private IActionResult? AuthorizeListAccess(string userId, out string authorizedUserId)
+        {
+            var refused = AuthorizeUserConfigAccess(userId, out authorizedUserId);
+            if (refused != null) return refused;
+            var own = string.Equals(authorizedUserId, UserHelper.GetCurrentUserId(User)?.ToString("N"), StringComparison.Ordinal);
+            return own || JellyfinEnhanced.Instance?.Configuration?.HiddenContentAdmin == true ? null : Forbid();
         }
 
         [HttpGet("user-settings/{userId}/hidden-content.json")]
@@ -36,7 +64,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
         [Produces("application/json")]
         public IActionResult GetUserHiddenContent(string userId)
         {
-            var authorizationResult = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
+            var authorizationResult = AuthorizeListAccess(userId, out var authorizedUserId);
             if (authorizationResult != null)
             {
                 return authorizationResult;
@@ -44,7 +72,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
 
             try
             {
-                return Ok(_hiddenContentDocumentService.LoadUserHiddenContentDocument(authorizedUserId));
+                return Ok(_hiddenContentDocumentService.LoadUserHiddenContentDocument(authorizedUserId, CallerGuards));
             }
             catch (Exception)
             {
@@ -56,9 +84,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
         [HttpPost("user-settings/{userId}/hidden-content.json")]
         [Authorize]
         [Produces("application/json")]
+        [RequestSizeLimit(BodyLimits.UserDocument)]
         public IActionResult SaveUserHiddenContent(string userId, [FromBody] UserHiddenContent userConfiguration)
         {
-            var authorizationResult = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
+            var authorizationResult = AuthorizeListAccess(userId, out var authorizedUserId);
             if (authorizationResult != null)
             {
                 return authorizationResult;
@@ -76,8 +105,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                     // Pre-write strict read so a corrupt existing file 503s + backs up instead of being overwritten.
                     try
                     {
-                        _userConfigurationManager.GetUserConfigurationStrict<UserHiddenContent>(
-                            authorizedUserId, "hidden-content.json");
+                        HiddenContentNames.KeepStored(userConfiguration, _userConfigurationManager.GetUserConfigurationStrict<UserHiddenContent>(
+                            authorizedUserId, "hidden-content.json"));
                     }
                     catch (Exception strictEx) when (strictEx is InvalidDataException
                                                   || strictEx is Newtonsoft.Json.JsonException)
@@ -97,7 +126,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 _logger.Info($"Saved hidden content for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to hidden-content.json");
                 return Ok(new { success = true, file = "hidden-content.json" });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
                 _logger.Error($"Failed to save hidden content for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save hidden content." });
@@ -121,7 +150,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
         /// Fine for typical user counts; revisit (cache counts / pre-filter on file size) if it grows.
         /// </remarks>
         [HttpGet("admin/hidden-content-users")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult GetHiddenContentUsers()
         {
@@ -136,12 +165,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
             // so omit them here to avoid a confusing duplicate entry.
             var currentUserIdN = UserHelper.GetCurrentUserId(User)?.ToString("N");
 
-            // Enumerate only users that already have a config directory (GetAllUserIds), rather than
+            // Enumerate only users that already have a config directory (TryGetAllUserIds), rather than
             // every Jellyfin user, so a pure read here never creates empty per-user folders as a side
             // effect. Anyone with hidden content necessarily already has a directory. This mirrors the
             // reset-all-users admin endpoint.
-            var users = new List<(string UserId, string UserName, int Count)>();
-            foreach (var userIdN in _userConfigurationManager.GetAllUserIds())
+            var users = new List<(string UserId, string UserName, int Count, bool Unreadable)>();
+            if (!_userConfigurationManager.TryGetAllUserIds(out var folders))
+                return StatusCode(500, new { success = false, message = "The users' settings folder could not be read. Please retry." });
+            var accounts = UserRow.Read(_databases, folders.Select(id => Guid.TryParseExact(id, "N", out var guid) ? guid : Guid.Empty));
+            foreach (var userIdN in folders)
             {
                 if (string.Equals(userIdN, currentUserIdN, StringComparison.OrdinalIgnoreCase))
                     continue;
@@ -149,21 +181,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 try
                 {
                     // Skip stale directories left by deleted users — only surface current accounts.
-                    if (!Guid.TryParseExact(userIdN, "N", out var userGuid))
-                        continue;
-                    var user = _userManager.GetUserById(userGuid);
-                    if (user == null)
+                    if (!Guid.TryParseExact(userIdN, "N", out var userGuid) || !accounts.TryGetValue(userGuid, out var user))
                         continue;
 
-                    // GetUserConfiguration returns an empty default when the file is missing or
-                    // unreadable, so a user who never hid anything simply reports a count of 0.
-                    var cfg = _userConfigurationManager
-                        .GetUserConfiguration<UserHiddenContent>(userIdN, "hidden-content.json");
-                    var count = cfg?.Items?.Count ?? 0;
+                    int count;
+                    try
+                    {
+                        count = _userConfigurationManager.ReadUserConfiguration<UserHiddenContent>(userIdN, "hidden-content.json").Items.Count;
+                    }
+                    catch (Exception)
+                    {
+                        // The read has logged why. Listed as unreadable: leaving the user out would say that they hid nothing.
+                        users.Add((userIdN, user.Name, 0, true));
+                        continue;
+                    }
+
                     if (count == 0)
                         continue;
 
-                    users.Add((userIdN, user.Username, count));
+                    users.Add((userIdN, user.Name, count, false));
                 }
                 catch (Exception ex)
                 {
@@ -174,7 +210,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
 
             var result = users
                 .OrderBy(u => u.UserName, StringComparer.OrdinalIgnoreCase)
-                .Select(u => new { userId = u.UserId, userName = u.UserName, count = u.Count })
+                .Select(u => new { userId = u.UserId, userName = u.UserName, count = u.Count, unreadable = u.Unreadable })
                 .ToList();
 
             return Ok(new { users = result });
@@ -185,7 +221,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
         /// what that user has hidden. Validates the id format and never writes.
         /// </summary>
         [HttpGet("admin/hidden-content/{userId}")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult GetUserHiddenContentForAdmin(string userId)
         {
@@ -209,10 +245,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
 
             try
             {
-                // Read-only: GetUserConfiguration yields an empty default for a missing/corrupt
-                // file, so this never throws for a valid-but-empty user.
-                var config = _userConfigurationManager
-                    .GetUserConfiguration<UserHiddenContent>(userId, "hidden-content.json");
+                // Read-only: an empty default for a missing file; an unreadable one throws and stays where it is.
+                var config = _userConfigurationManager.ReadUserConfiguration<UserHiddenContent>(userId, "hidden-content.json");
+                HiddenContentNames.HideGuarded(config.Items.Values, CallerGuards);
 
                 return Ok(new { userId, userName = user.Username, hiddenContent = config });
             }
@@ -230,8 +265,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
         /// the user themselves. Returns how many items were actually removed.
         /// </summary>
         [HttpPost("admin/hidden-content/{userId}/unhide")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
+        [RequestSizeLimit(BodyLimits.List)]
         public IActionResult AdminUnhideForUser(string userId, [FromBody] List<string> keys)
         {
             if (!IsAdminUser())
@@ -297,12 +333,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
         /// <summary>
         /// Admin-only: hides one or more items on behalf of another user (admin adding).
         /// The body is a list of hidden-content items (the same shape the client stores). Each is keyed
-        /// by its item id (or tmdb-{id}) and RMW-merged into the user's hidden-content.json without
-        /// overwriting an item the user already hid. Returns how many were newly added.
+        /// by its item id (or its TMDB id, see <see cref="HiddenContentTitles.Key"/>) and RMW-merged into the user's hidden-content.json. A
+        /// title the user already hid keeps its entry; only its scope is widened when the new hide covers more. Returns
+        /// how many entries were added or widened.
         /// </summary>
         [HttpPost("admin/hidden-content/{userId}/hide")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
+        [RequestSizeLimit(BodyLimits.List)]
         public IActionResult AdminHideForUser(string userId, [FromBody] List<HiddenContentItem> items)
         {
             if (!IsAdminUser())
@@ -336,15 +374,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 _userConfigurationManager.RmwUserConfiguration<UserHiddenContent>(userIdN, "hidden-content.json", cfg =>
                 {
                     var count = 0;
+                    // As for the user's own first removal below: a hide in a new list must take effect, also when
+                    // Hidden Content is off by default. A list the user already has keeps its switch.
+                    if (_hiddenContentDocumentService.StartFromDefaults(userIdN, cfg)) cfg.Settings.Enabled = true;
                     foreach (var it in items)
                     {
                         if (it == null) continue;
-                        // Mirror the client's key scheme: item id, else tmdb-{id}.
-                        var key = !string.IsNullOrEmpty(it.ItemId)
-                            ? it.ItemId
-                            : (!string.IsNullOrEmpty(it.TmdbId) ? $"tmdb-{it.TmdbId}" : null);
+                        var key = HiddenContentTitles.Key(cfg.Items, it);
                         if (string.IsNullOrEmpty(key) || key.Length > 256) continue;
-                        if (cfg.Items.ContainsKey(key)) continue; // never clobber the user's own hide
                         // Cross-user write path: bound the admin-supplied free-text fields and constrain
                         // HideScope to the known set, so a compromised admin token can't persist multi-MB
                         // strings or an unrecognised scope into another user's store.
@@ -356,7 +393,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                         it.TmdbId = Clamp(it.TmdbId, 32);
                         it.HiddenAt = string.IsNullOrEmpty(it.HiddenAt) ? DateTime.UtcNow.ToString("o") : Clamp(it.HiddenAt, 64);
                         it.HideScope = it.HideScope is "global" or "continuewatching" or "nextup" or "homesections" ? it.HideScope : "global";
-                        cfg.Items[key] = it;
+                        // Never clobber the user's own hide of the title: at most it comes to cover more places.
+                        var stored = HiddenContentTitles.Find(cfg.Items, key, it);
+                        if (stored != null)
+                        {
+                            var scope = HiddenContentTitles.ScopeOf(stored);
+                            var wider = WiderScope(scope, it.HideScope);
+                            if (wider == null || string.Equals(wider, scope, StringComparison.OrdinalIgnoreCase)) continue;
+                            stored.HideScope = wider;
+                        }
+                        else
+                        {
+                            cfg.Items[key] = it;
+                        }
                         count++;
                     }
                     added = count;
@@ -373,12 +422,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 _logger.Warning($"hidden-content.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userIdN)} during admin hide (backed up): {ex.Message}");
                 return StatusCode(503, new { success = false, message = "Hidden-content store is corrupt; backed up. Please retry." });
             }
-            catch (IOException ioEx)
+            catch (IOException ioEx) when (ioEx is not UserDocumentTooLargeException)
             {
                 _logger.Warning($"hidden-content.json temporarily unreadable for {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ioEx.Message}");
                 return StatusCode(500, new { success = false, message = "Hidden-content store is temporarily unavailable. Please retry." });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
                 _logger.Error($"Admin hide failed for {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to update hidden content." });
@@ -428,6 +477,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
             return "homesections";
         }
 
+        /// <summary>
+        /// Fills what <paramref name="entry"/> does not know itself from the stored entry it replaces: a Seerr row is
+        /// matched by the TMDB id, which only the hide that stored it may have known.
+        /// </summary>
+        private static void KeepStoredDetails(HiddenContentItem entry, HiddenContentItem? stored)
+        {
+            if (stored == null) return;
+            if (string.IsNullOrEmpty(entry.TmdbId)) entry.TmdbId = stored.TmdbId ?? string.Empty;
+            if (string.IsNullOrEmpty(entry.PosterPath)) entry.PosterPath = stored.PosterPath ?? string.Empty;
+            if (string.IsNullOrEmpty(entry.SeriesId)) entry.SeriesId = stored.SeriesId ?? string.Empty;
+            if (string.IsNullOrEmpty(entry.SeriesName)) entry.SeriesName = stored.SeriesName ?? string.Empty;
+            entry.SeasonNumber ??= stored.SeasonNumber;
+            entry.EpisodeNumber ??= stored.EpisodeNumber;
+        }
+
         [HttpPost("continue-watching/hide/{itemId}")]
         [Authorize]
         [Produces("application/json")]
@@ -455,7 +519,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
             var user = _userManager.GetUserById(userId);
             if (user == null) return Forbid();
 
-            var jfItem = _libraryManager.GetItemById<MediaBrowser.Controller.Entities.BaseItem>(itemGuid, user);
+            var jfItem = _libraryManager.FindItem(itemGuid, user);
             if (jfItem == null)
             {
                 return NotFound(new { success = false, message = "Item not found or not accessible." });
@@ -496,16 +560,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
             try
             {
                 var keyN = itemGuid.ToString("N");
-                // Seed Settings from admin defaults if this RMW creates the file (Remove-from-CW before any HC UI was opened).
-                var preExistedHc = _userConfigurationManager.UserConfigurationExists(authorizedUserId, "hidden-content.json");
-                var hcDefaults = JellyfinEnhanced.Instance?.Configuration;
-
                 _userConfigurationManager.RmwUserConfiguration<UserHiddenContent>(
                     authorizedUserId, "hidden-content.json", h =>
                     {
-                        if (!preExistedHc && hcDefaults != null && h.Items.Count == 0)
+                        if (_hiddenContentDocumentService.StartFromDefaults(authorizedUserId, h))
                         {
-                            h.Settings = HiddenContentDefaults.BuildHcDefaultSettings(hcDefaults);
                             // The user just performed a hide via the Remove feature, so filtering
                             // must be active for it to take effect — even if the admin's HC default
                             // is disabled. (Existing files keep whatever the user chose.)
@@ -534,18 +593,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                             entry.HiddenAt = existingHiddenAt;
                         }
 
+                        KeepStoredDetails(entry, hyphenEntry);
+                        KeepStoredDetails(entry, nEntry);
+                        // Never an episode's own id: the ids are matched against films and series.
+                        if (string.IsNullOrEmpty(entry.TmdbId) && jfItem is MediaBrowser.Controller.Entities.Movies.Movie or MediaBrowser.Controller.Entities.TV.Series)
+                        {
+                            entry.TmdbId = jfItem.GetProviderId(MediaBrowser.Model.Entities.MetadataProvider.Tmdb) ?? string.Empty;
+                        }
+
                         h.Items.Remove(keyN);
                         h.Items[key] = entry;
                         return 1;
                     });
                 HiddenContentResponseFilter.InvalidateUser(authorizedUserId);
+                HiddenContentNames.HideGuarded([entry], CallerGuards);
                 return Ok(new { success = true, key, entry });
             }
             catch (Exception ex) when (ex is InvalidDataException || ex is Newtonsoft.Json.JsonException)
             {
                 return StatusCode(503, new { success = false, message = "Hidden-content store is corrupt; backed up. Please retry." });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
                 _logger.Error($"Failed to add {targetScope} hide for user {userId}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to hide item." });

@@ -1,8 +1,9 @@
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
-import { lease } from './host';
-import { record, decodeLibraryItem, decodeSeerrItem, decodeSeerrSearch, type HiddenItem, type ListedItem } from './model';
-import type { PageState, Group, SearchResult, PageSurface } from './page-model';
-import { host, registry, type HiddenHost } from './host';
+import { installOnce, selectionLease } from './host';
+import { newestFirst, normalizeId, type ListedItem } from './model';
+import { drawnCards, growList } from '../shared/grow-list';
+import { errorStateHtml, pageHeader } from '../shared/page-chrome';
+import { asGuardedNow, offeredUsers, type Group, type PageState, type PageSurface } from './page-model';
+import { host, registry } from './host';
 /**
  * @file Hidden Content Page — full page render: header, toolbar (search,
  * scoped filter, admin controls), section rendering, and the read-only
@@ -15,32 +16,14 @@ import { host, registry, type HiddenHost } from './host';
 
   const JE = host.JellyfinEnhanced;
   const internal = registry(JE, 'hiddenContentPage');
+  const hiddenList = registry(JE, 'hiddenContent');
 
   const { state, scopeBadgeText, showUnhideConfirmation,
     handleUnhide, handleUnhideMany, maybeInitAdminFilter, onAdminUserChange,
     toOpaqueColor, applyAdminThemeVars, isCssColor, createAdminViewingBadge,
-    openAdminAddModal, createGroupCard, createSection } = internal;
+    openAdminAddModal, createGroupCard, setGroupOpen, createSection } = internal;
   // Late-bound cross-module reference (defined in hidden-content-page-nav.js).
   const createPageContainer = (...args: Parameters<PageSurface["createPageContainer"]>) => internal.createPageContainer(...args);
-
-  /**
-   * Creates the page header with title and item count.
-   * @param {number} totalCount Total number of hidden items.
-   * @returns {HTMLElement} The header element.
-   */
-  function createPageHeader(totalCount: number) {
-    const header = document.createElement("div");
-    header.className = "je-hidden-content-header";
-    const title = document.createElement("h1");
-    title.className = "je-hidden-content-title";
-    title.textContent = JE.t('hidden_content_manage_title');
-    const countSpan = document.createElement("span");
-    countSpan.className = "je-hidden-content-count";
-    countSpan.textContent = `(${totalCount})`;
-    title.appendChild(countSpan);
-    header.appendChild(title);
-    return header;
-  }
 
   /**
    * Creates the toolbar with search, scoped filter toggle, and unhide-all button.
@@ -62,67 +45,89 @@ import { host, registry, type HiddenHost } from './host';
     scopedToggle.textContent = JE.t('hidden_content_scope_filter_button');
     toolbar.appendChild(scopedToggle);
 
-    // Admin-only user filter: pick another user to view (and, in edit mode, edit)
-    // their hidden content. Only rendered once admin status is confirmed and there is at least one
-    // other user with hidden items; the server still gates the underlying data.
-    let adminUserSelect = null;
-    let adminEditToggle = null;
-    let adminAddBtn = null;
-    const adminAllowed = !(JE.pluginConfig && JE.pluginConfig.HiddenContentAdmin === false);
-    if (adminAllowed && state.adminIsAdmin === true && Array.isArray(state.adminUsers) && state.adminUsers.length > 0) {
-      // A plain native <select> styled to match the page's own toolbar controls (search / scoped
-      // toggle), so it follows the dark theme instead of the browser default. The option pop-up is
-      // themed too — options must be OPAQUE because a translucent colour lets the OS white show through.
-      adminUserSelect = document.createElement("select");
-      adminUserSelect.className = "je-hidden-admin-user-filter";
-      adminUserSelect.setAttribute('aria-label', JE.t('hidden_content_admin_select_user'));
-
-      const tv = (JE.themer && JE.themer.getThemeVariables) ? JE.themer.getThemeVariables() : {};
-      const optColor = isCssColor(tv.textColor) ? tv.textColor : '#ffffff';
-      const optBg = toOpaqueColor(tv.secondaryBg) || toOpaqueColor(tv.panelBg) || '#1f1f23';
-      const styleOption = (opt: HTMLOptionElement) => { opt.style.backgroundColor = optBg; opt.style.color = optColor; };
-
-      const ownOption = document.createElement("option");
-      ownOption.value = '';
-      ownOption.textContent = JE.t('hidden_content_admin_view_own');
-      styleOption(ownOption);
-      adminUserSelect.appendChild(ownOption);
-
-      for (const u of state.adminUsers) {
-        const opt = document.createElement("option");
-        opt.value = u.userId;
-        opt.textContent = `${u.userName} (${u.count})`;
-        if (u.userId === state.selectedAdminUserId) opt.selected = true;
-        styleOption(opt);
-        adminUserSelect.appendChild(opt);
-      }
-      toolbar.appendChild(adminUserSelect);
-
-      // Edit toggle: only while viewing another user (admin access is already allowed at this point).
-      if (state.selectedAdminUserId) {
-        adminEditToggle = document.createElement("button");
-        adminEditToggle.className = 'je-hidden-admin-edit-toggle' + (state.adminEditMode ? ' active' : '');
-        adminEditToggle.textContent = state.adminEditMode
-          ? JE.t('hidden_content_admin_done')
-          : JE.t('hidden_content_admin_edit');
-        toolbar.appendChild(adminEditToggle);
-
-        // Add-items button — only while actively editing this user's hidden content.
-        if (state.adminEditMode) {
-          adminAddBtn = document.createElement("button");
-          adminAddBtn.className = 'je-hidden-admin-add-btn';
-          adminAddBtn.textContent = JE.t('hidden_content_admin_add');
-          toolbar.appendChild(adminAddBtn);
-        }
-      }
-    }
-
     const unhideAllBtn = document.createElement("button");
     unhideAllBtn.className = "je-hidden-content-page-unhide-all";
     unhideAllBtn.textContent = JE.t('hidden_content_clear_all');
     toolbar.appendChild(unhideAllBtn);
+    placeAdminControls(toolbar);
 
-    return { element: toolbar, searchInput, scopedToggle, unhideAllBtn, adminUserSelect, adminEditToggle, adminAddBtn };
+    return { element: toolbar, searchInput, scopedToggle, unhideAllBtn };
+  }
+
+  /**
+   * Admin-only user filter: pick another user to view (and, in edit mode, edit) their hidden content. Only there once admin
+   * status is confirmed and there is at least one other user with hidden items; the server still gates the underlying data.
+   */
+  function placeAdminControls(toolbar: Element) {
+    toolbar.querySelectorAll('.je-hidden-admin-user-filter, .je-hidden-admin-edit-toggle, .je-hidden-admin-add-btn').forEach(control => { control.remove(); });
+    if (JE.pluginConfig?.HiddenContentAdmin === false || state.adminIsAdmin !== true || !offeredUsers(state).length) return;
+    const selection = selectionLease(JE), controls: HTMLElement[] = [];
+    // A plain native <select> styled to match the page's own toolbar controls (search / scoped
+    // toggle), so it follows the dark theme instead of the browser default.
+    const users = document.createElement("select");
+    users.className = "je-hidden-admin-user-filter";
+    users.setAttribute('aria-label', JE.t('hidden_content_admin_select_user'));
+    users.replaceChildren(...userOptions());
+    // IMPORTANT (Android): onAdminUserChange() re-renders, which rebuilds the toolbar and removes
+    // this very <select>. Doing that synchronously inside the 'change' handler — while the native
+    // picker is still dismissing — crashes the Jellyfin Android app's webview. Blur the control and
+    // defer to the next tick so the native picker fully tears down before the element is replaced.
+    users.addEventListener('change', () => {
+      const { value } = users;
+      try { users.blur(); } catch (_) {}
+      setTimeout(() => { if (selection.current()) onAdminUserChange(value); }, 0);
+    });
+    controls.push(users);
+
+    // Edit toggle: only while viewing another user (admin access is already allowed at this point).
+    if (state.selectedAdminUserId) {
+      const edit = document.createElement("button");
+      edit.className = 'je-hidden-admin-edit-toggle' + (state.adminEditMode ? ' active' : '');
+      edit.textContent = JE.t(state.adminEditMode ? 'hidden_content_admin_done' : 'hidden_content_admin_edit');
+      edit.addEventListener('click', () => {
+        state.adminEditMode = !state.adminEditMode;
+        renderPage();
+      });
+      controls.push(edit);
+      // Add-items button — only while actively editing this user's hidden content: opens the library-search modal.
+      if (state.adminEditMode) {
+        const add = document.createElement("button");
+        add.className = 'je-hidden-admin-add-btn';
+        add.textContent = JE.t('hidden_content_admin_add');
+        add.addEventListener('click', () => openAdminAddModal());
+        controls.push(add);
+      }
+    }
+    toolbar.querySelector('.je-hidden-content-page-unhide-all')?.before(...controls);
+  }
+
+  /** The option pop-up is themed too: options must be OPAQUE, because a translucent colour lets the OS white show through. */
+  function userOptions(): HTMLOptionElement[] {
+    const tv = JE.themer?.getThemeVariables() ?? {};
+    const color = isCssColor(tv.textColor) ? tv.textColor : '#ffffff', background = toOpaqueColor(tv.secondaryBg) || toOpaqueColor(tv.panelBg) || '#1f1f23';
+    const option = (value: string, text: string) => {
+      const made = document.createElement("option");
+      made.value = value;
+      made.textContent = text;
+      made.selected = value === (state.selectedAdminUserId ?? '');
+      Object.assign(made.style, { backgroundColor: background, color });
+      return made;
+    };
+    return [option('', JE.t('hidden_content_admin_view_own')),
+      ...offeredUsers(state).map(user => option(user.userId, `${user.userName} (${user.unreadable ? '?' : user.count})`))];
+  }
+
+  function offerUsers() {
+    const container = shown?.container;
+    // Not on the page as it is now (a redraw is due, or another user's list): that is drawn as a whole.
+    if (!shown || !container?.isConnected || state.selectedAdminUserId || shown.list !== ownList()) { renderPage(); return; }
+    shown.users = state.adminUsers;
+    const toolbar = container.querySelector('.je-hidden-content-toolbar'), users = toolbar?.querySelector<HTMLSelectElement>('.je-hidden-admin-user-filter');
+    // (Somebody is choosing: the list they have open stays as it is.)
+    if (!toolbar || users && document.activeElement === users) return;
+    if (!users || !offeredUsers(state).length) { placeAdminControls(toolbar); return; }
+    const said = [...users.options].map(each => each.text).join('\n'), now = userOptions();
+    if (now.map(each => each.text).join('\n') !== said) users.replaceChildren(...now);
   }
 
   /**
@@ -152,18 +157,53 @@ import { host, registry, type HiddenHost } from './host';
   }
 
   /**
-   * Renders the movies section (global + scoped combined, scoped get badges).
-   * @param {Array} movies Global movie items.
-   * @param {Array} scopedMovies Scoped movie items.
-   * @param {HTMLElement} container The parent container to append to.
+   * The list as it is drawn: its cards stay when the search or the list changes, so what is still listed keeps its
+   * element and picture. They belong to one view: `view` names whose list it is, whether it may be edited, and since when
+   * the Spoiler Guard is as it is (the pictures of before may be clear).
    */
-  function renderMoviesSection(movies: ListedItem[], scopedMovies: ListedItem[], container: HTMLElement) {
-    const allMovies = [...movies, ...scopedMovies];
-    if (allMovies.length === 0) return;
+  let cards = { view: '', made: new Map<string, HTMLElement>() };
+  /** Ends the drawing of further cards as the user scrolls down. */
+  let stopGrids: (() => void)[] = [];
+  const isReadOnly = () => !!state.selectedAdminUserId && !state.adminEditMode;
 
+  /**
+   * The card for a key that holds everything it shows: the one there is, or a new one.
+   * Read-only invariant: while viewing another user WITHOUT edit mode, no surface
+   * may expose an unhide control. Movie/cast cards and the series group cards each build their
+   * own buttons — strip every known variant here as the single enforced backstop. In edit mode
+   * the buttons stay and route through handleUnhide() to the admin endpoint.
+   */
+  function cardFor(key: string, make: () => HTMLElement): HTMLElement {
+    let card = cards.made.get(key);
+    if (!card) {
+      card = make();
+      if (isReadOnly()) stripUnhideControls(card);
+      if (state.guardChangedAt) for (const poster of card.querySelectorAll<HTMLImageElement>('img[src*="/Items/"]')) poster.src = asGuardedNow(poster.src, state.guardChangedAt);
+      cards.made.set(key, card);
+    }
+    // It was fading out, itself or an entry in it, and is still listed: it could not be unhidden.
+    card.classList.remove('je-hidden-item-removing');
+    for (const part of [card, ...card.querySelectorAll<HTMLElement>('.je-hidden-group-item')]) part.style.opacity = '';
+    return card;
+  }
+  const itemKey = (item: ListedItem) => JSON.stringify(item);
+
+  /** Adds a section with a card for each entry; only those near the screen are made (grow-list.ts). */
+  function addSection<T>(list: HTMLElement, name: string, entries: T[], make: (entry: T) => HTMLElement, atLeast: number,
+    expandAll?: Parameters<PageSurface['createSection']>[2]) {
+    if (entries.length === 0) return;
     const grid = document.createElement('div');
     grid.className = 'je-hidden-content-page-grid';
-    for (const item of allMovies) {
+    const section = createSection(name, grid, expandAll);
+    section.dataset.section = name;
+    // Below a screen full of cards nobody sees more than its first ones yet.
+    const above = list.querySelectorAll('.je-hidden-content-page-grid > :not([aria-hidden="true"])').length;
+    list.appendChild(section);
+    stopGrids.push(growList(grid, entries, make, { step: 24, first: above < 24 ? 24 : 6, atLeast }));
+  }
+
+  /** A card of the movies section (global + scoped combined, scoped get badges). */
+  function createMovieCard(item: ListedItem) {
       const card = JE.hiddenContent.createItemCard(item);
       if (item.hideScope && item.hideScope !== 'global') {
         const infoDiv = card.querySelector('.je-hidden-item-meta');
@@ -176,63 +216,84 @@ import { host, registry, type HiddenHost } from './host';
         }
       }
       attachUnhideHandler(card, item);
-      grid.appendChild(card);
-    }
-    container.appendChild(createSection('hidden_content_group_movies', grid));
+      return card;
   }
 
   /**
-   * Renders the series section with grouped cards.
-   * @param {Array} seriesRelated Array of series-related items.
-   * @param {HTMLElement} container The parent container to append to.
+   * Which entries belong to one show: by the show's Jellyfin id in either spelling, else by its TMDB id, else by name.
    */
-  function renderSeriesSection(seriesRelated: ListedItem[], container: HTMLElement) {
-    const showGroups: Record<string, Group> = {};
+  function showKey(item: ListedItem): string {
+    const isSeries = item.type === 'Series';
+    const id = normalizeId(isSeries ? item.itemId : item.seriesId);
+    if (id) return `id:${id}`;
+    if (isSeries && item.tmdbId) return `tmdb:${item.tmdbId}`;
+    return `name:${(isSeries ? '' : item.seriesName) || item.name || ''}`;
+  }
+
+  /** Groups the entries of each show, in the order of its first one. */
+  function groupByShow(seriesRelated: ListedItem[]): [string, Group][] {
+    const showGroups = new Map<string, Group>();
     for (const item of seriesRelated) {
-      let key, groupName, groupId;
-      if (item.type === 'Series') {
-        key = item.itemId || item.name || 'unknown';
-        groupName = item.name || JE.t('hidden_content_unknown_show');
-        groupId = item.itemId || '';
-      } else {
-        key = item.seriesId || item.seriesName || item.name || 'unknown';
-        groupName = item.seriesName || item.name || JE.t('hidden_content_unknown_show');
-        groupId = item.seriesId || '';
+      const key = showKey(item), isSeries = item.type === 'Series';
+      let group = showGroups.get(key);
+      if (!group) {
+        group = { seriesName: (isSeries ? '' : item.seriesName) || item.name || JE.t('hidden_content_unknown_show'),
+          seriesId: (isSeries ? item.itemId : item.seriesId) || '', items: [] };
+        showGroups.set(key, group);
       }
-
-      if (!showGroups[key]) {
-        showGroups[key] = { seriesName: groupName, seriesId: groupId, items: [] };
-      }
-      showGroups[key]!.items.push(item);
+      group.items.push(item);
     }
 
-    const groupKeys = Object.keys(showGroups);
-    if (groupKeys.length === 0) return;
-
-    const grid = document.createElement('div');
-    grid.className = 'je-hidden-content-page-grid';
-    for (const key of groupKeys) {
-      grid.appendChild(createGroupCard(showGroups[key]!));
-    }
-    container.appendChild(createSection('hidden_content_group_series', grid, { expandable: true }));
+    return [...showGroups];
   }
 
-  /**
-   * Renders the cast/actors section with individual cards.
-   * @param {Array} castActors Array of Person-type hidden items.
-   * @param {HTMLElement} container The parent container to append to.
-   */
-  function renderCastSection(castActors: ListedItem[], container: HTMLElement) {
-    if (castActors.length === 0) return;
+  /** Adds the shows, whose cards list their entries on demand. */
+  function addShows(list: HTMLElement, seriesRelated: ListedItem[], atLeast: number) {
+    const isOpen = (key: string) => state.openGroups.get(key) ?? state.groupsOpen;
+    const drawn = new Map<string, HTMLElement>();
+    addSection(list, 'hidden_content_group_series', groupByShow(seriesRelated), ([key, group]) => {
+      const card = cardFor(JSON.stringify(group), () => createGroupCard(group, {
+        open: isOpen(key),
+        onToggle: open => { state.openGroups.set(key, open); },
+        finish: rows => { if (isReadOnly()) stripUnhideControls(rows); },
+      }));
+      setGroupOpen(card, isOpen(key));
+      drawn.set(key, card);
+      return card;
+    }, atLeast, {
+      open: state.groupsOpen,
+      toggle: open => {
+        state.groupsOpen = open;
+        state.openGroups.clear();
+        for (const card of drawn.values()) setGroupOpen(card, open);
+      },
+    });
+  }
 
-    const grid = document.createElement('div');
-    grid.className = 'je-hidden-content-page-grid';
-    for (const item of castActors) {
-      const card = JE.hiddenContent.createItemCard(item);
-      attachUnhideHandler(card, item);
-      grid.appendChild(card);
-    }
-    container.appendChild(createSection('hidden_content_group_cast', grid));
+  /** What a container shows of the user's own list: everything a card of it depends on. Each change of the list makes a new one. */
+  let shown: { container: HTMLElement; list: object; users: PageState['adminUsers']; token: number } | null = null;
+  const ownList = () => hiddenList.getHiddenData().items;
+
+  function showsNow(container: HTMLElement): boolean {
+    return !!JE.hiddenContent && !!shown && shown.container === container && container.firstChild !== null && !state.selectedAdminUserId
+      && JE.hiddenContent.isLoadOk() && shown.users === state.adminUsers && shown.token === state.adminLoadToken && shown.list === ownList();
+  }
+
+  /** The read of the user's list under way: showing the page twice asks once. */
+  let asking: Promise<boolean> | null = null;
+  /**
+   * The user's list did not come with the start-up answers (a server that was busy or away): asks for it now. When it
+   * comes the page draws itself (je-hidden-content-changed); when it does not, the page says so and a press asks again.
+   */
+  function loadList(container: HTMLElement): void {
+    const selection = selectionLease(JE);
+    container.replaceChildren(JE.core.ui.skeletonGrid(4, { minWidth: '100%', height: '3em', label: JE.t('hidden_content_admin_loading') }));
+    asking ??= JE.hiddenContent.refresh().finally(() => { asking = null; });
+    void asking.then(() => {
+      if (!selection.current() || JE.hiddenContent.isLoadOk()) return;
+      container.innerHTML = errorStateHtml(JE.t('hidden_content_admin_load_error'), JE.t('discovery_retry'));
+      container.querySelector('button')?.addEventListener('click', () => { loadList(container); });
+    });
   }
 
   /**
@@ -242,8 +303,7 @@ import { host, registry, type HiddenHost } from './host';
    *   (used by custom-tab mode to avoid duplicate-ID conflicts).
    */
   function renderPage(targetContainer?: HTMLElement) {
-    const selection=selectionLease(JE);
-    let container;
+    let container: HTMLElement | null;
     if (targetContainer) {
       state._customTabContainer = targetContainer;
       container = targetContainer;
@@ -258,7 +318,10 @@ import { host, registry, type HiddenHost } from './host';
       if (!page || !container) return;
     }
 
-    if(!state.selectedAdminUserId && !JE.hiddenContent.isLoadOk()){container.textContent=JE.t('hidden_content_admin_load_error');return;}
+    shown = null;
+    // The administrator switched Hidden Content off: there is no list.
+    if (!JE.hiddenContent) { container.replaceChildren(); return; }
+    if(!state.selectedAdminUserId && !JE.hiddenContent.isLoadOk()){loadList(container);return;}
 
     // Publish theme colours so the admin controls follow the active theme (Purple Haze, etc.).
     applyAdminThemeVars(container);
@@ -298,80 +361,60 @@ import { host, registry, type HiddenHost } from './host';
     const allItems = viewingOther
       ? (adminReady ? (state.adminItems || []) : [])
       : JE.hiddenContent.getAllHiddenItems();
-    const searchQuery = state.searchQuery.toLowerCase();
+    const newest = newestFirst([...allItems]);
+    const view = JSON.stringify([JE.session?.getEpoch(), state.selectedAdminUserId, state.adminEditMode, state.adminLoadToken, state.guardChangedAt]);
+    if (cards.view !== view) cards = { view, made: new Map() };
 
-    let filtered = searchQuery
-      ? allItems.filter((i) => {
-          const nameMatch = i.name?.toLowerCase().includes(searchQuery);
-          const seriesMatch = i.seriesName?.toLowerCase().includes(searchQuery);
-          return nameMatch || seriesMatch;
-        })
-      : [...allItems];
+    // The redraw replaces the search box: someone typing in it keeps the focus and the cursor, and nobody else gets them.
+    const typing = container.querySelector<HTMLInputElement>('.je-hidden-content-page-search');
+    const selected = typing && document.activeElement === typing ? [typing.selectionStart, typing.selectionEnd] as const : null;
 
-    filtered.sort((a, b) => {
-      const da = a.hiddenAt ? new Date(a.hiddenAt).getTime() : 0;
-      const db = b.hiddenAt ? new Date(b.hiddenAt).getTime() : 0;
-      return db - da;
-    });
+    // Someone on another control keeps their place: the same control, or what stands there now that a card has gone.
+    const CONTROLS = 'button, a[href]', place = [...container.querySelectorAll(CONTROLS)].findIndex(control => control === document.activeElement);
 
+    // As many cards as there were, so the page keeps its height and the user their place.
+    const had = new Map([...container.querySelectorAll<HTMLElement>('[data-section]')]
+      .map(section => [section.dataset.section, drawnCards(section.querySelector('.je-hidden-content-page-grid'))]));
     container.replaceChildren();
 
-    const header = createPageHeader(allItems.length);
-    // Show whose list is displayed as a chip INSIDE the header (not a separate banner), so toggling
-    // admin view doesn't push the toolbar/grid up and down — the header is always present.
-    if (viewingOther) {
-      header.appendChild(createAdminViewingBadge());
-    }
-    container.appendChild(header);
+    // Whose list is displayed is a chip INSIDE the title row (not a separate banner), so toggling
+    // admin view doesn't push the toolbar/grid up and down — the title row is always present.
+    container.appendChild(pageHeader({ title: JE.t('hidden_content_manage_title'), icon: 'visibility_off', count: allItems.length },
+      ...(viewingOther ? [createAdminViewingBadge()] : [])));
 
     const toolbar = createToolbar();
     container.appendChild(toolbar.element);
 
-    // Wire the admin user-filter dropdown.
-    // IMPORTANT (Android): onAdminUserChange() re-renders, which rebuilds the toolbar and removes
-    // this very <select>. Doing that synchronously inside the 'change' handler — while the native
-    // picker is still dismissing — crashes the Jellyfin Android app's webview. Blur the control and
-    // defer to the next tick so the native picker fully tears down before the element is replaced.
-    if (toolbar.adminUserSelect) {
-      toolbar.adminUserSelect.addEventListener('change', (e) => {
-        const value = toolbar.adminUserSelect?.value || "";
-        try { toolbar.adminUserSelect?.blur(); } catch (_) {}
-        setTimeout(function () { if(selection.current())onAdminUserChange(value); }, 0);
-      });
-    }
+    const list = document.createElement('div');
+    container.appendChild(list);
 
-    // Wire the admin edit-mode toggle: flips read-only ↔ editable for the viewed user.
-    if (toolbar.adminEditToggle) {
-      toolbar.adminEditToggle.addEventListener('click', () => {
-        state.adminEditMode = !state.adminEditMode;
-        renderPage();
-      });
-    }
+    let listed: ListedItem[] | null = null;
+    /** Draws the entries that match the search and the scoped filter; the rest of the page stays. */
+    const drawList = (atLeast: ReadonlyMap<string | undefined, number> = new Map()) => {
+      const searchQuery = state.searchQuery.toLowerCase();
+      const filtered = newest.filter(i =>
+        (!searchQuery || i.name?.toLowerCase().includes(searchQuery) || i.seriesName?.toLowerCase().includes(searchQuery))
+        // Scoped filter — only show items hidden from Next Up / CW
+        && (!state.scopedOnly || i.hideScope && i.hideScope !== 'global'));
+      // Another letter of the same name: what matches is on the page.
+      if (listed?.length === filtered.length && filtered.every((item, index) => item === listed?.[index])) return;
+      listed = filtered;
+      stopGrids.forEach(stop => stop());
+      stopGrids = [];
+      list.replaceChildren();
 
-    // Wire the admin "add items" button: opens the library-search modal.
-    if (toolbar.adminAddBtn) {
-      toolbar.adminAddBtn.addEventListener('click', () => openAdminAddModal());
-    }
-
-    // Apply scoped filter — only show items hidden from Next Up / CW
-    if (state.scopedOnly) {
-      const scopedItems = (searchQuery
-        ? allItems.filter((i) => {
-            const nameMatch = i.name?.toLowerCase().includes(searchQuery);
-            const seriesMatch = i.seriesName?.toLowerCase().includes(searchQuery);
-            return nameMatch || seriesMatch;
-          })
-        : [...allItems]
-      ).filter(i => i.hideScope && i.hideScope !== 'global');
-      scopedItems.sort((a, b) => {
-        const da = a.hiddenAt ? new Date(a.hiddenAt).getTime() : 0;
-        const db = b.hiddenAt ? new Date(b.hiddenAt).getTime() : 0;
-        return db - da;
-      });
-      filtered = scopedItems;
-    }
-
-    if (filtered.length === 0) {
+      if (filtered.length > 0) {
+        const { movies, seriesRelated, scopedMovies, castActors } = partitionItems(filtered);
+        const room = (name: string) => atLeast.get(name) ?? 0;
+        addSection(list, 'hidden_content_group_movies', [...movies, ...scopedMovies], item => cardFor(itemKey(item), () => createMovieCard(item)), room('hidden_content_group_movies'));
+        addShows(list, seriesRelated, room('hidden_content_group_series'));
+        addSection(list, 'hidden_content_group_cast', castActors, item => cardFor(itemKey(item), () => {
+          const card = JE.hiddenContent.createItemCard(item);
+          attachUnhideHandler(card, item);
+          return card;
+        }), room('hidden_content_group_cast'));
+        return;
+      }
       const emptyDiv = document.createElement("div");
       emptyDiv.className = "je-hidden-content-page-empty";
       if (viewingOther && state.adminLoadError) {
@@ -381,52 +424,41 @@ import { host, registry, type HiddenHost } from './host';
         emptyDiv.addEventListener('click', () => onAdminUserChange(state.selectedAdminUserId));
       } else if (viewingOther && !adminReady) {
         // Another user's items are still loading — show a loading hint rather than "empty".
-        emptyDiv.innerHTML = JE.core.ui.skeletonGridHtml(4, { minWidth: '100%', height: '3em', label: JE.t('hidden_content_admin_loading') });
+        emptyDiv.append(JE.core.ui.skeletonGrid(4, { minWidth: '100%', height: '3em', label: JE.t('hidden_content_admin_loading') }));
       } else {
         emptyDiv.textContent = JE.t('hidden_content_manage_empty');
       }
-      container.appendChild(emptyDiv);
-    } else {
-      const { movies, seriesRelated, scopedMovies, castActors } = partitionItems(filtered);
-      renderMoviesSection(movies, scopedMovies, container);
-      renderSeriesSection(seriesRelated, container);
-      renderCastSection(castActors, container);
-      // Read-only invariant: while viewing another user WITHOUT edit mode, no surface
-      // may expose an unhide control. Movie/cast cards and the series group cards each build their
-      // own buttons — strip every known variant here as the single enforced backstop. In edit mode
-      // the buttons stay and route through handleUnhide() to the admin endpoint.
-      if (viewingOther && !state.adminEditMode) {
-        stripUnhideControls(container);
-      }
-    }
+      list.appendChild(emptyDiv);
+    };
+    drawList(had);
 
     // Attach search handler
+    let typed = 0;
     toolbar.searchInput.addEventListener('input', () => {
       state.searchQuery = toolbar.searchInput.value;
-      renderPage();
+      // The letter itself is painted first. A list for letters that are followed by others already is not drawn.
+      const letter = ++typed, draw = () => { if (letter === typed && list.isConnected) drawList(); };
+      if (JE.core.dom) JE.core.dom.afterNextPaint(draw); else draw();
     });
 
     // Restore focus after re-render
-    if (state.searchQuery) {
+    if (selected) {
       toolbar.searchInput.focus();
-      toolbar.searchInput.setSelectionRange(toolbar.searchInput.value.length, toolbar.searchInput.value.length);
+      toolbar.searchInput.setSelectionRange(...selected);
+    } else if (place >= 0) {
+      const controls = container.querySelectorAll<HTMLElement>(CONTROLS);
+      controls[Math.min(place, controls.length - 1)]?.focus({ preventScroll: true });
     }
 
     // Attach scoped filter toggle
     toolbar.scopedToggle.addEventListener('click', () => {
       state.scopedOnly = !state.scopedOnly;
-      renderPage();
-
-      if (state.scopedOnly) {
-        const expandBtns = container.querySelectorAll<HTMLElement>('.je-hidden-group-expand');
-        expandBtns.forEach((btn) => {
-          if (!btn.classList.contains('expanded')) btn.click();
-        });
-        const expandAllBtn = container.querySelector('.je-hidden-expand-all-btn');
-        if (expandAllBtn) {
-          expandAllBtn.textContent = JE.t('hidden_content_collapse_all');
-        }
-      }
+      toolbar.scopedToggle.classList.toggle('active', state.scopedOnly);
+      // What is hidden from some rows only is mostly episodes: they are listed.
+      state.groupsOpen = state.scopedOnly;
+      state.openGroups.clear();
+      listed = null;
+      drawList();
     });
 
     // Unhide-all handler. Own list → clear own; admin edit mode → clear the viewed user's list via
@@ -444,6 +476,7 @@ import { host, registry, type HiddenHost } from './host';
         });
       });
     }
+    if (!viewingOther) shown = { container, list: ownList(), users: state.adminUsers, token: state.adminLoadToken };
   }
 
   /**
@@ -473,16 +506,20 @@ import { host, registry, type HiddenHost } from './host';
     if (unhideBtn) {
       unhideBtn.addEventListener('click', () => {
         showUnhideConfirmation(JE.t('hidden_content_unhide_confirm') || 'Unhide this item?', () => {
+          if (!selection.current())return;
           card.classList.add('je-hidden-item-removing');
-          setTimeout(() => {
-            if (!selection.current())return;
-            handleUnhide(item._key || item.itemId || "");
-          }, 300);
-        }, item.name || 'this item');
+          handleUnhide(item._key || item.itemId || "");
+        }, item.name || JE.t('hidden_content_item'));
       });
     }
   }
 
-  Object.assign(internal, { renderPage });
+  /** Another language: whatever holds the page is drawn anew, seen or not. The cards are too, they have words and dates. */
+  function sayAgain(container: HTMLElement | null) {
+    cards = { view: '', made: new Map() };
+    if (container?.hasChildNodes()) renderPage(container);
+  }
+
+  Object.assign(internal, { renderPage, offerUsers, showsNow, sayAgain });
 
 })();

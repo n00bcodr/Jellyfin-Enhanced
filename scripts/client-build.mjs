@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import * as nodeModule from 'node:module';   // as a whole: an old Node has no enableCompileCache, and loadTools says what is wrong
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkTagData } from './tag-data.mjs';
@@ -9,12 +9,17 @@ import { runTscRs } from './typecheck-tool.mjs';
 export const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 const pluginDirectory = 'Jellyfin.Plugin.JellyfinEnhanced';
 const ledgerPath = 'client/generated-manifest.json';
-/** Minified twins of the component scripts, read only by the served bundle (ClientScriptBundle.cs). */
+/** Minified twins: of the component scripts, read by the served bundle (ClientScriptBundle.cs), and of the start scripts, served in their place. */
 export const minDirectory = 'min';
+/**
+ * What every page loads by its own address before the bundle, in front of Jellyfin's first view. The server sends the
+ * twin of these (JePlatformController.Assets.cs `GetScriptResource`), except in dev mode.
+ */
+export const startScripts = ['js/plugin.js', 'js/contracts/bootstrap.js', 'js/enhanced/translations.js', 'js/others/splashscreen.js', 'js/extras/login-image.js'];
 // TypeScript 6 is only a parser here (entry manifests, the source policy, typed HTML pages, shared modules); the type
 // check is tsc-rs's (scripts/typecheck-tool.mjs).
 const versions = { typescript: '6.0.3', esbuild: '0.28.2' };
-const require = createRequire(import.meta.url);
+const require = nodeModule.createRequire(import.meta.url);
 
 /** Fail locally, without ever downloading tools during a build. */
 function loadTools() {
@@ -25,6 +30,8 @@ function loadTools() {
       const installed = require(`${name}/package.json`).version;
       if (installed !== version) throw new Error(`${name}: expected ${version}, found ${installed}`);
     }
+    // esbuild is a Go program that lives for seconds: collecting its garbage less often saves a seventh of the build's work.
+    process.env.GOGC ??= '400';
     return { ts: require('typescript'), esbuild: require('esbuild') };
   } catch (error) {
     throw new Error(`Frontend prerequisites unavailable. Install Node >=22.12 and run npm ci at the repository root, then npm run client:build. ${error.message}`);
@@ -144,13 +151,40 @@ function checkTypes(root, entries) {
 }
 
 
+/**
+ * What a source must contain to break the policy, so that the others need no parsing: the word `any`, a \u escape (an
+ * identifier or keyword may be spelled with one), or a directive's `@ts-`, whose case TypeScript ignores for @ts-nocheck.
+ */
+const policyWord = /\bany\b|\\u|@[tT][sS]-/;
+
+/**
+ * Whether what `text` has at `at` certainly stands in a comment, where "any" is mostly prose: in a `//` line, or in a
+ * block comment that begins a line. Both can also stand in a template, which only ` and ${ lead out of, so none of them
+ * may come in between; nor may the end of a comment. Everything else is for the parser.
+ */
+function inComment(text, at) {
+  const line = text.slice(text.lastIndexOf('\n', at) + 1, at), open = text.lastIndexOf('/*', at);
+  return (/^\s*\/\//.test(line) && !/\*\/|`|\$\{|[\r\u2028\u2029]/.test(line))
+    || (open >= 0 && !text.slice(text.lastIndexOf('\n', open) + 1, open).trim() && !/\*\/|`|\$\{/.test(text.slice(open + 2, at)));
+}
+
+/** Whether a source needs the parser to say that it keeps the policy. */
+function mayBreakPolicy(text) {
+  if (/@[tT][sS]-/.test(text) || /\\\r?\n/.test(text)) return policyWord.test(text);   // a directive is a comment; a string may go on in the next line
+  for (const { index } of text.matchAll(new RegExp(policyWord, 'g'))) if (!inComment(text, index)) return true;
+  return false;
+}
+
 /** Enforce the narrow migration policy using TypeScript's own syntax/comment parser. */
 export function checkSourcePolicy(root = repositoryRoot) {
   const { ts } = loadTools();
   const failures = [];
   for (const path of ts.sys.readDirectory(join(root, 'client/src'), ['.ts'], undefined, ['**/*']).sort()) {
     const name = relative(root, path).split(sep).join('/');
-    const source = ts.createSourceFile(name, readFileSync(safePath(root, name), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const text = readFileSync(safePath(root, name), 'utf8');
+    if (!mayBreakPolicy(text)) continue;
+    // (Doc comments hold no code; the directives in them are found either way.)
+    const source = ts.createSourceFile(name, text, { languageVersion: ts.ScriptTarget.Latest, jsDocParsingMode: ts.JSDocParsingMode.ParseNone }, false, ts.ScriptKind.TS);
     const fail = (position, message) => {
       const { line, character } = source.getLineAndCharacterOfPosition(position);
       failures.push(`${name}:${line + 1}:${character + 1}: ${message}`);
@@ -226,6 +260,18 @@ async function bundle(esbuild, root, options, generated = () => false) {
   return result;
 }
 
+/** Stylesheets go into the served bundle without their comments, 1.5% of it. js/** keeps each file byte for byte. */
+const withoutCssComments = ({ plugins = [], ...options }) => ({
+  ...options,
+  plugins: [...plugins, {
+    name: 'css-without-comments',
+    setup(build) {
+      build.onLoad({ filter: /\.css$/ }, ({ path }) =>
+        ({ loader: 'text', contents: readFileSync(path, 'utf8').replace(/[ \t]*\/\*[\s\S]*?\*\//g, '') }));
+    },
+  }],
+});
+
 /**
  * canopy K1b: client/shared-modules.json. Checks each shared module's runtime import closure for state (statefulTopLevel)
  * before anything is built, gives each component-script build its plugin and inject (shared.options), records which
@@ -286,7 +332,7 @@ async function prepareSharedModules(ts, esbuild, root, entries, componentScripts
  * never ran another. `loads(output, provider)` says whether every page that runs `output` has run `provider` first:
  * the provider is in core, or in output's group or a group it is (transitively) after. Without a groups file every
  * script runs on every page, in manifest order. The client resolves the file the same way
- * (client/src/bootstrap/loader/groups.ts); a malformed file fails the build here rather than in the browser.
+ * (resolveComponentGroups in client/src/bootstrap/loader/group-loader.ts); a malformed file fails the build here rather than in the browser.
  */
 function groupLoads(root, componentScripts) {
   const path = `${pluginDirectory}/js/component-groups.json`;
@@ -340,15 +386,23 @@ export async function buildClient({ root = repositoryRoot, check = false, typech
     sourcemap: 'linked',
     ...shared.options(entry.output),
   }, shared.generated)));
-  const twinEntries = entries.filter(entry => componentScripts.includes(entry.output));
+  const twinEntries = entries.filter(entry => componentScripts.includes(entry.output) || startScripts.includes(entry.output));
   const twins = started(twinEntries.map(entry => bundle(esbuild, root, {
     entryPoints: [entry.source],
     outfile: `${pluginDirectory}/${entry.output}`,
-    charset: 'utf8',
+    // ASCII, so browsers keep the bundle's source text (for the life of the page) at one byte per character: one
+    // character above U+00FF anywhere in a script doubles that. esbuild writes the escapes itself, so the map's
+    // columns stay right. It copies a regular expression literal as written, so the sources write such a character
+    // there as an escape or use new RegExp('...') (tests/frontend/bootstrap/bootstrap-manifest.test.mjs checks).
+    charset: 'ascii',
     minify: true,
     sourcemap: 'external',
-    sourcesContent: false,
-    ...shared.options(entry.output),
+    // A start script goes out as it is, so it names its map itself, and the map is complete: /JellyfinEnhanced/script
+    // is not in js/, the others are beside theirs.
+    ...(startScripts.includes(entry.output)
+      ? { footer: { js: `})();\n//# sourceMappingURL=${entry.output === 'js/plugin.js' ? entry.output : entry.output.split('/').at(-1)}.map` } }
+      : { sourcesContent: false }),
+    ...withoutCssComments(shared.options(entry.output)),
   }, shared.generated)));
   for (const [index, entry] of entries.entries()) {
     const result = await readable[index];
@@ -362,8 +416,8 @@ export async function buildClient({ root = repositoryRoot, check = false, typech
     }
   }
   // The served bundle (/JellyfinEnhanced/bundle.js, ClientScriptBundle.cs) concatenates the component scripts. Each
-  // gets a minified twin under min/ that only the bundle reads; js/** stays readable for tests, the per-file
-  // loader and debugging (canopy K1). Same source, same wrapper, plus `minify`; built at the readable output's own
+  // gets a minified twin under min/ that only the bundle reads, and each start script one that is served in its place;
+  // js/** stays readable for tests, the per-file loader and debugging (canopy K1). Same source, same wrapper, plus `minify`; built at the readable output's own
   // path so the external map's `sources` match the readable map's (the server copies sourcesContent from that map).
   for (const [index, entry] of twinEntries.entries()) {
     const result = await twins[index];
@@ -396,10 +450,14 @@ export async function buildClient({ root = repositoryRoot, check = false, typech
       const code = result.outputFiles.find(output => output.path.endsWith('.js'));
       const map = result.outputFiles.find(output => output.path.endsWith('.js.map'));
       const inputs = Object.keys(result.metafile.inputs).sort();
+      const inline = htmlSupport.inlineScript({ ts, code: code.text, map: map.text, file: `${page.output}#${marker.name}` });
+      const mapFile = htmlSupport.mapPath(page.output, marker.name);
+      safePath(root, mapFile);
+      artifacts.set(mapFile, Buffer.from(inline.map));
       scripts.push({
         name: marker.name,
         source,
-        text: htmlSupport.inlineScript({ ts, code: code.text, map: map.text, file: `${page.output}#${marker.name}` }),
+        text: inline.text,
         inputs: Object.fromEntries(inputs.map(input => [input, htmlSupport.htmlHash(readFileSync(safePath(root, input)))])),
       });
     }
@@ -445,6 +503,10 @@ export async function buildClient({ root = repositoryRoot, check = false, typech
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
+    // V8's code of TypeScript, esbuild's API and jsdom. Not in the frontend tests' folder: they load an edited jsdom, and
+    // Node keeps one version of each file. Without node_modules there is nothing to keep, and it must not come to exist.
+    const packages = join(repositoryRoot, 'node_modules');
+    if (process.env.JE_NODE_COMPILE_CACHE !== '0' && existsSync(packages)) nodeModule.enableCompileCache?.(process.env.NODE_COMPILE_CACHE || join(packages, '.cache/client-build-compile-cache'));
     const args = process.argv.slice(2);
     if (args.length > 1 || args.some(arg => !['--check', '--typecheck'].includes(arg))) throw new Error('Usage: node scripts/client-build.mjs [--check | --typecheck]');
     const result = await buildClient({ check: args.includes('--check'), typecheckOnly: args.includes('--typecheck') });

@@ -4,18 +4,18 @@ import {createHarness,deferred,plain} from '../helpers/harness.mjs';
 function setup(t,{api=async()=>({}),ajax=async()=>({results:[]}),config={},html='',globals={}}={}){
   let epoch=0,changed;const notices=[],calls=[];
   const h=createHarness({html,globals,JE:{pluginConfig:{JellyseerrEnabled:true,DownloadsPageShowIssues:true,DownloadsShowHistory:true,...config},helpers:{},t:key=>key,toast:message=>notices.push(message),session:{getEpoch:()=>epoch,isCurrent:value=>value===epoch,onUserChange:(_key,fn)=>{changed=fn;}},core:{api:{plugin:async(...args)=>{calls.push(args);return api(...args);}}}},apiClient:{ajax,getUrl:(path,params)=>'http://jellyfin.test'+path+(params?'?'+new URLSearchParams(params):'')}});
-  t.after(()=>h.close());h.load('arr/requests/requests-page-data.js');const P=h.JE.internals.requestsPage;const rendered=[];P.renderPage=()=>rendered.push(P.state.isLoading);
+  t.after(()=>h.close());h.load('arr/requests/requests-page-data.js');const P=h.JE.internals.requestsPage;const rendered=[];P.renderPage=P.renderSection=()=>rendered.push(P.state.isLoading);
   return {...h,P,notices,calls,rendered,switchUser:()=>{epoch++;changed();}};
 }
 // Pages hold whole grid rows: with three live columns that is four rows of 12 cards.
 const grids='<div class="je-requests-grid"></div><div class="je-issues-grid"></div><div class="je-history-grid"></div>';
 test('downloads page loads queue, whole-row requests/issues/history pages while exposing loading lifecycle',async t=>{
   let columns='1fr 1fr 1fr';const ajaxUrls=[];
-  const h=setup(t,{html:grids,globals:{getComputedStyle:()=>({gridTemplateColumns:columns})},ajax:async options=>{ajaxUrls.push(new URL(options.url));return {results:[]};},
-    api:async path=>path==='/arr/queue'?{items:[{id:'download'}]}:path.startsWith('/arr/requests')?{requests:[{id:'request'}],totalPages:4,canApproveRequests:true}:{items:[{id:'history'}],visible:true,totalPages:3}});
+  const h=setup(t,{html:grids,globals:{getComputedStyle:()=>({gridTemplateColumns:columns})},ajax:async options=>{ajaxUrls.push(new URL(options.url));return {results:[],pageInfo:{pages:3}};},
+    api:async path=>path.startsWith('/arr/queue')?{items:[{id:'download'}]}:path.startsWith('/arr/requests')?{requests:[{id:'request'}],totalPages:4,canApproveRequests:true}:{items:[{id:'history'}],visible:true,totalPages:3}});
   const page=(prefix,from=0)=>new URL(h.calls.slice(from).find(([p])=>p.startsWith(prefix))[0],'http://test').searchParams;
   Object.assign(h.P.state,{requestsPageSize:12,issuesPageSize:12,historyPageSize:12,requestsPage:2,requestsFilter:'pending',issuesPage:3,historyPage:3});
-  await h.P.loadAllData();assert.deepEqual(h.rendered,[true,false]);assert.equal(h.P.state.downloads[0].id,'download');assert.equal(h.P.state.requests[0].id,'request');assert.equal(h.P.state.history[0].id,'history');assert.equal(h.P.state.canApproveRequests,true);
+  await h.P.loadAllData();assert.deepEqual(h.rendered,[true,true,true,true,true],'placeholders, then each of the four answers as it arrives');assert.equal(h.P.state.isLoading,false);assert.equal(h.P.state.downloads[0].id,'download');assert.equal(h.P.state.requests[0].id,'request');assert.equal(h.P.state.history[0].id,'history');assert.equal(h.P.state.canApproveRequests,true);
   assert.deepEqual([page('/arr/requests').get('skip'),page('/arr/requests').get('take'),page('/arr/requests').get('filter')],['12','12','pending']);
   assert.deepEqual([ajaxUrls[0].searchParams.get('skip'),ajaxUrls[0].searchParams.get('take')],['24','12']);
   assert.deepEqual([page('/arr/history').get('skip'),page('/arr/history').get('take')],['24','12']);
@@ -60,12 +60,12 @@ test('downloads issue media details resolving after an account switch do not fil
   assert.deepEqual(plain(h.P.state.issues).map(issue=>issue.media.title),['New 42','New 43']);
 });
 test('downloads issue permission denial is sticky for current user and resets on account switch',async t=>{
-  let count=0;const h=setup(t,{ajax:async()=>{count++;throw {status:403};}});h.expectConsoleError('Requests Page: Failed to fetch issues:');
-  await h.P.fetchIssues();await h.P.fetchIssues();assert.equal(count,1);assert.equal(h.notices.length,1);assert.equal(h.P.state.issuesPermissionDenied,true);
-  h.switchUser();await h.P.fetchIssues();assert.equal(count,2);assert.equal(h.notices.length,2);
+  let count=0;const h=setup(t,{ajax:async()=>{count++;throw {status:403};}});
+  await h.P.fetchIssues();await h.P.fetchIssues();assert.equal(count,1);assert.equal(h.notices.length,0);assert.equal(h.P.state.issuesPermissionDenied,true);
+  h.switchUser();await h.P.fetchIssues();assert.equal(count,2);assert.equal(h.notices.length,0);
 });
 test('downloads stale issue denial does not deny the new account',async t=>{
-  const pending=deferred();const h=setup(t,{ajax:()=>pending.promise});h.expectConsoleError('Requests Page: Failed to fetch issues:');
+  const pending=deferred();const h=setup(t,{ajax:()=>pending.promise});
   const run=h.P.fetchIssues();h.switchUser();pending.reject({status:403});await run;assert.equal(h.P.state.issuesPermissionDenied,false);assert.equal(h.notices.length,0);
 });
 test('downloads issues hydrate alternate metadata shapes and reuse cache only within account',async t=>{
@@ -87,7 +87,7 @@ for(const enabled of [false,true]){
 }
 test('downloads approval uses a single non-retried mutation then refreshes permission and data',async t=>{
   let first=true;const h=setup(t,{api:async()=>{if(first){first=false;return {requests:[{id:17,requestStatus:1}],canApproveRequests:true};}return {requests:[],canApproveRequests:false};}});await h.P.fetchRequests();h.calls.length=0;h.document.body.innerHTML='<button data-request-id="17"><span class="material-icons">check</span></button>';
-  await h.P.handleRequestAction(h.document.querySelector('button'),'approve');assert.equal(h.calls[0][0],'/arr/requests/17/approve');assert.deepEqual(plain(h.calls[0][1]),{method:'POST',skipRetry:true});assert.equal(h.calls.length,2);assert.equal(h.P.state.canApproveRequests,false);
+  h.P.handleRequestAction(h.document.querySelector('button'),'approve');await new Promise(resolve=>setImmediate(resolve));assert.equal(h.calls[0][0],'/arr/requests/17/approve');assert.deepEqual(plain(h.calls[0][1]),{method:'POST',skipRetry:true,timeoutMs:90_000});assert.equal(h.calls.length,2);assert.equal(h.P.state.canApproveRequests,false);
 });
 // BUG-010: a failed issue-media lookup is not cached as "no media"; the next load asks again and shows it.
 test('downloads issue media that failed to load is looked up again on the next load instead of staying blank',async t=>{
@@ -106,7 +106,7 @@ test('downloads issue media that failed to load is looked up again on the next l
 // Upstream 87c20b8c: a list that failed to load says so with Try again; a failed approve or decline is toasted; the
 // poll interval is held to the server's range.
 test('a failed downloads, requests or history load is flagged for the page and cleared by the next good load',async t=>{
-  let fail=true;const h=setup(t,{api:async path=>{if(fail)throw new Error('offline');return path==='/arr/queue'?{items:[]}:path.startsWith('/arr/requests')?{requests:[]}:{items:[],visible:true};}});
+  let fail=true;const h=setup(t,{api:async path=>{if(fail)throw new Error('offline');return path.startsWith('/arr/queue')?{items:[]}:path.startsWith('/arr/requests')?{requests:[]}:{items:[],visible:true};}});
   for(const source of ['downloads','requests','history'])h.expectConsoleError(`Requests Page: Failed to fetch ${source}:`);
   await h.P.loadAllData();
   assert.deepEqual([h.P.state.downloadsError,h.P.state.requestsError,h.P.state.historyError],[true,true,true]);
@@ -118,11 +118,11 @@ test('a failed approve or decline tells the user',async t=>{
   const notices=[];
   for(const action of ['approve','decline']){
     let loaded=false;
-    const h=setup(t,{api:async()=>{if(!loaded){loaded=true;return {requests:[{id:17,requestStatus:1}],canApproveRequests:true};}throw new Error('offline');}});h.JE.escapeHtml=text=>text;
+    const h=setup(t,{api:async()=>{if(!loaded){loaded=true;return {requests:[{id:17,requestStatus:1}],canApproveRequests:true};}throw Object.assign(new Error('HTTP 403'),{status:403});}});h.JE.escapeHtml=text=>text;
     await h.P.fetchRequests();
     h.expectConsoleError(`Requests Page: Failed to ${action} request 17:`);
     h.document.body.innerHTML='<button data-request-id="17"><span class="material-icons">check</span></button>';
-    await h.P.handleRequestAction(h.document.querySelector('button'),action);
+    h.P.handleRequestAction(h.document.querySelector('button'),action);await new Promise(resolve=>setImmediate(resolve));
     notices.push(...h.notices);
   }
   assert.deepEqual(notices,['requests_approve_failed','requests_decline_failed']);
@@ -137,4 +137,11 @@ test('the poll interval is held to 5..300 seconds, with 30 for a missing or bad 
     h.P.state.pageVisible=true;h.JE.downloadsPage.startPolling();
     assert.deepEqual(delays,[expected*1000],String(value));
   }
+});
+
+test('downloads filter and search belong to the account that chose them', async t => {
+  const h = setup(t);
+  Object.assign(h.P.state, { downloadsActiveTab: 'completed', downloadsSearchQuery: 'abc', downloadsSearchVisible: true });
+  h.switchUser();
+  assert.deepEqual([h.P.state.downloadsActiveTab, h.P.state.downloadsSearchQuery, h.P.state.downloadsSearchVisible], ['all', '', false]);
 });

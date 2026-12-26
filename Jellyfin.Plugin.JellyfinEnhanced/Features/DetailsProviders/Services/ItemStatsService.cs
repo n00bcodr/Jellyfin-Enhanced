@@ -2,12 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations;
+using Jellyfin.Extensions.Json;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using Microsoft.EntityFrameworkCore;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 {
@@ -23,8 +28,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
     /// tree walk this never materialises a media source per episode: the
     /// size and runtime a media source reports are the item's own
     /// <see cref="BaseItem.Size"/> and <see cref="BaseItem.RunTimeTicks"/>,
-    /// so a series is one items query, one alternate-version check and one
-    /// user-data batch instead of ~3 database round trips per episode.
+    /// so a series is a handful of questions to the database, however many
+    /// episodes it has, and the series of a collection are read together.
+    /// An episode is read with the few columns the sums need
+    /// (<see cref="ShortEpisode"/>), not as the whole item.
     /// Only videos that actually have alternate versions still go through
     /// <see cref="BaseItem.GetMediaSources"/>, because their size is the sum
     /// of every version (and a mediaSourceId may select just one).
@@ -33,12 +40,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
     {
         private readonly ILibraryManager _libraryManager;
         private readonly IUserDataManager _userDataManager;
+        private readonly IDbContextFactory<JellyfinDbContext> _database;
 
-        public ItemStatsService(ILibraryManager libraryManager, IUserDataManager userDataManager)
+        // Series read together: at 50 episodes each, 10,000 ids in one statement.
+        private const int SeriesPageSize = 200;
+
+        // Jellyfin stores an item's kind as the name of its class.
+        private static readonly string SeasonType = typeof(Season).FullName!;
+        private static readonly string EpisodeType = typeof(Episode).FullName!;
+
+        public ItemStatsService(ILibraryManager libraryManager, IUserDataManager userDataManager, IDbContextFactory<JellyfinDbContext> database)
         {
             _libraryManager = libraryManager;
             _userDataManager = userDataManager;
+            _database = database;
         }
+
+        /// <summary>What a series holds for the user: its seasons as Jellyfin lists them, and all its episodes.</summary>
+        private readonly record struct SeriesContent(IReadOnlyList<BaseItem> Seasons, IReadOnlyList<ShortEpisode> Episodes);
+
+        /// <summary>
+        /// An episode with what the sums and Jellyfin's rule for the episodes of a season need, and nothing else. It never
+        /// leaves this class: Jellyfin would take the rest of it for empty.
+        /// </summary>
+        private sealed class ShortEpisode : Episode;
 
         /// <summary>Result of <see cref="Compute"/>: the same numbers the two legacy endpoints returned.</summary>
         /// <param name="Size">Summed size in bytes of every media source (or the selected one).</param>
@@ -74,19 +99,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             }
 
             long totalPlaybackTicks = 0;
-            // One query for the whole batch (Jellyfin 12 API).
-            var userData = _userDataManager.GetUserDataBatch(leaves, user);
+            var states = ReadWatchStates(leaves, user);
             foreach (var leaf in leaves)
             {
-                if (!userData.TryGetValue(leaf.Id, out var data) || data is null)
+                if (!states.TryGetValue(leaf.Id, out var state))
                 {
                     continue;
                 }
 
-                totalPlaybackTicks += data.Played
-                    // PlaybackPositionTicks is 0 once an item is marked watched.
+                totalPlaybackTicks += state.Played
+                    // The position is 0 once an item is marked watched.
                     ? leaf.RunTimeTicks ?? 0
-                    : data.PlaybackPositionTicks;
+                    : state.Position;
             }
 
             var progress = totalRuntimeTicks == 0 ? 0 : (double)totalPlaybackTicks / totalRuntimeTicks * 100;
@@ -111,11 +135,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             return leaves;
         }
 
-        private void Collect(JUser user, BaseItem item, List<BaseItem> leaves, HashSet<Guid> seen, HashSet<Guid> visitedFolders)
+        private void Collect(JUser user, BaseItem item, List<BaseItem> leaves, HashSet<Guid> seen, HashSet<Guid> visitedFolders, SeriesContent? read = null)
         {
-            // Lightweight DTO options: no images, no extra fields — only the
-            // columns already on the entity are read.
-            var options = new DtoOptions(false);
             switch (item)
             {
                 case Series series:
@@ -124,21 +145,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                         return;
                     }
 
-                    // The series' seasons exactly as Series.GetChildren lists
-                    // them for this user (missing seasons only when the user
-                    // displays missing episodes), and each season's episodes as
-                    // Season.GetChildren returns them (missing included). The
-                    // series' episodes are read in ONE query and Jellyfin's own
-                    // GetSeasonEpisodes assigns them to seasons in memory: left
-                    // to itself, each season re-queries the whole series (with
-                    // specials shown within seasons), seasons x episodes rows.
-                    var seasons = ((Folder)series).GetChildren(user, true);
                     if (series.SourceType == SourceType.Channel)
                     {
                         // Channel series load their episodes through the channel
                         // (Season.GetEpisodes does), not from the library: keep
                         // Jellyfin's own per-season path for them.
-                        foreach (var child in seasons)
+                        foreach (var child in ((Folder)series).GetChildren(user, true))
                         {
                             Collect(user, child, leaves, seen, visitedFolders);
                         }
@@ -146,25 +158,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                         return;
                     }
 
-                    var seriesEpisodes = _libraryManager.GetItemList(new InternalItemsQuery(user)
+                    // The series' seasons exactly as Series.GetChildren lists
+                    // them for this user (missing seasons only when the user
+                    // displays missing episodes), and each season's episodes as
+                    // Season.GetChildren returns them (missing included). The
+                    // series' episodes are read together and Jellyfin's own rule
+                    // assigns them to seasons in memory: left to itself, each
+                    // season re-queries the whole series (with specials shown
+                    // within seasons), seasons x episodes rows.
+                    var content = read ?? ReadTogether(user, [series])[series.Id];
+                    foreach (var listed in content.Seasons.OfType<Season>())
                     {
-                        AncestorWithPresentationUniqueKey = null,
-                        SeriesPresentationUniqueKey = series.GetPresentationUniqueKey(),
-                        IncludeItemTypes = new[] { BaseItemKind.Episode },
-                        DtoOptions = options,
-                    });
-                    foreach (var child in seasons)
-                    {
-                        if (child is Season childSeason)
+                        if (visitedFolders.Add(listed.Id))
                         {
-                            if (visitedFolders.Add(childSeason.Id))
-                            {
-                                AddLeaves(series.GetSeasonEpisodes(childSeason, user, seriesEpisodes, options, true), leaves, seen);
-                            }
-                        }
-                        else
-                        {
-                            Collect(user, child, leaves, seen, visitedFolders);
+                            AddLeaves(Series.FilterEpisodesBySeason(content.Episodes.AsEnumerable<BaseItem>(), listed, SpecialsWithinSeasons), leaves, seen);
                         }
                     }
 
@@ -177,8 +184,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                     }
 
                     // What Season.GetChildren returns: every episode the user
-                    // can see, missing ones included.
-                    AddLeaves(season.GetEpisodes(user, options, shouldIncludeMissingEpisodes: true), leaves, seen);
+                    // can see, missing ones included. With specials shown within
+                    // seasons Jellyfin looks for them in the whole series.
+                    if (SpecialsWithinSeasons && season.Series is { } parent && parent.SourceType != SourceType.Channel)
+                    {
+                        AddLeaves(Series.FilterEpisodesBySeason(ReadTogether(user, [parent], withSeasons: false)[parent.Id].Episodes.AsEnumerable<BaseItem>(), season, true), leaves, seen);
+                        return;
+                    }
+
+                    AddLeaves(season.GetEpisodes(user, LibraryReads.StoredColumns, shouldIncludeMissingEpisodes: true), leaves, seen);
                     return;
 
                 case Folder folder:
@@ -190,9 +204,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                         return;
                     }
 
-                    foreach (var child in folder.GetChildren(user, true))
+                    var children = folder.GetChildren(user, true);
+                    var contents = ReadTogether(user, children.OfType<Series>().Where(child => child.SourceType != SourceType.Channel && !visitedFolders.Contains(child.Id)).ToList());
+                    foreach (var child in children)
                     {
-                        if (child is Folder)
+                        if (child is Series together && contents.TryGetValue(together.Id, out var held))
+                        {
+                            Collect(user, child, leaves, seen, visitedFolders, held);
+                        }
+                        else if (child is Folder)
                         {
                             Collect(user, child, leaves, seen, visitedFolders);
                         }
@@ -208,6 +228,148 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                     AddLeaf(item, leaves, seen);
                     return;
             }
+        }
+
+        private static bool SpecialsWithinSeasons => BaseItem.ConfigurationManager.Configuration.DisplaySpecialsWithinSeasons;
+
+        /// <summary>
+        /// What each of these series holds for the user, by series id. What JE reads itself is a few columns of all their
+        /// seasons and episodes; which of them the user gets to see is Jellyfin's answer to the same ids.
+        /// </summary>
+        private Dictionary<Guid, SeriesContent> ReadTogether(JUser user, IReadOnlyCollection<Series> series, bool withSeasons = true)
+        {
+            var contents = new Dictionary<Guid, SeriesContent>();
+            foreach (var page in series.Chunk(SeriesPageSize))
+            {
+                var keys = page.Select(show => show.GetPresentationUniqueKey()).Distinct().ToArray();
+                var seasonKeys = new Dictionary<Guid, string>();
+                var episodes = new Dictionary<Guid, (string Key, ShortEpisode Episode)>();
+                using (var db = _database.CreateDbContext())
+                {
+                    var held = db.BaseItems
+                        .Where(item => (item.Type == SeasonType || item.Type == EpisodeType) && EF.Parameter(keys).Contains(item.SeriesPresentationUniqueKey))
+                        .Select(item => new
+                        {
+                            item.Id,
+                            item.Type,
+                            Key = item.SeriesPresentationUniqueKey!,
+                            item.ParentId,
+                            item.SeriesId,
+                            item.SeasonId,
+                            item.ChannelId,
+                            item.PrimaryVersionId,
+                            item.ParentIndexNumber,
+                            item.IndexNumber,
+                            item.RunTimeTicks,
+                            item.Size,
+                            // Jellyfin keeps the season a special aired in among the facts without a column, and only when there is one.
+                            Aired = item.Data != null && item.Data.Contains("SeasonNumber\"") ? item.Data : null,
+                        });
+                    foreach (var item in held)
+                    {
+                        if (item.Type == SeasonType)
+                        {
+                            seasonKeys[item.Id] = item.Key;
+                            continue;
+                        }
+
+                        var aired = AiredIn(item.Aired);
+                        episodes[item.Id] = (item.Key, new ShortEpisode
+                        {
+                            Id = item.Id,
+                            ParentId = item.ParentId ?? Guid.Empty,
+                            SeriesId = item.SeriesId ?? Guid.Empty,
+                            SeasonId = item.SeasonId ?? Guid.Empty,
+                            ChannelId = item.ChannelId ?? Guid.Empty,
+                            PrimaryVersionId = item.PrimaryVersionId,
+                            ParentIndexNumber = item.ParentIndexNumber,
+                            IndexNumber = item.IndexNumber,
+                            RunTimeTicks = item.RunTimeTicks,
+                            Size = item.Size,
+                            AirsBeforeSeasonNumber = aired.AirsBeforeSeasonNumber,
+                            AirsAfterSeasonNumber = aired.AirsAfterSeasonNumber,
+                        });
+                    }
+                }
+
+                var seasons = (!withSeasons || seasonKeys.Count == 0 ? [] : _libraryManager.GetItemList(Asked(BaseItemKind.Season, seasonKeys.Keys, user.DisplayMissingEpisodes ? null : false)))
+                    .ToLookup(season => seasonKeys[season.Id]);
+                var visible = (episodes.Count == 0 ? [] : _libraryManager.GetItemIds(Asked(BaseItemKind.Episode, episodes.Keys, null)))
+                    .Select(id => episodes[id]).ToLookup(episode => episode.Key, episode => episode.Episode);
+                foreach (var show in page)
+                {
+                    var key = show.GetPresentationUniqueKey();
+                    contents[show.Id] = new SeriesContent(seasons[key].ToList(), visible[key].ToList());
+                }
+            }
+
+            return contents;
+
+            InternalItemsQuery Asked(BaseItemKind kind, IEnumerable<Guid> ids, bool? missing) => new(user)
+            {
+                ItemIds = ids.ToArray(),
+                IncludeItemTypes = new[] { kind },
+                IsMissing = missing,
+                DtoOptions = LibraryReads.StoredColumns,
+            };
+        }
+
+        /// <summary>Read as Jellyfin reads it: text that is damaged says nothing.</summary>
+        private static AiredFacts AiredIn(string? facts)
+        {
+            try
+            {
+                return (facts == null ? null : JsonSerializer.Deserialize<AiredFacts>(facts, JsonDefaults.Options)) ?? AiredFacts.None;
+            }
+            catch (JsonException)
+            {
+                return AiredFacts.None;
+            }
+        }
+
+        private sealed record AiredFacts(int? AirsBeforeSeasonNumber, int? AirsAfterSeasonNumber)
+        {
+            public static readonly AiredFacts None = new(null, null);
+        }
+
+        /// <summary>
+        /// What the user has watched of the leaves. An episode's marks are read as two columns. Jellyfin keeps one mark for
+        /// each number a title is known by; should they contradict each other, Jellyfin says which one counts.
+        /// </summary>
+        private Dictionary<Guid, (bool Played, long Position)> ReadWatchStates(List<BaseItem> leaves, JUser user)
+        {
+            var states = new Dictionary<Guid, (bool Played, long Position)>(leaves.Count);
+            var whole = leaves.Where(leaf => leaf is not ShortEpisode).ToList();
+            var ids = leaves.OfType<ShortEpisode>().Select(episode => episode.Id).ToArray();
+            if (ids.Length > 0)
+            {
+                using var db = _database.CreateDbContext();
+                var userId = user.Id;
+                var marks = db.UserData
+                    .Where(mark => mark.UserId == userId && EF.Parameter(ids).Contains(mark.ItemId))
+                    .Select(mark => new { mark.ItemId, mark.Played, mark.PlaybackPositionTicks })
+                    .Distinct()
+                    .ToList();
+                foreach (var title in marks.GroupBy(mark => mark.ItemId))
+                {
+                    if (title.Skip(1).Any())
+                    {
+                        if (_libraryManager.FindItem(title.Key) is { } item) whole.Add(item);
+                        continue;
+                    }
+
+                    states[title.Key] = (title.First().Played, title.First().PlaybackPositionTicks);
+                }
+            }
+
+            if (whole.Count == 0) return states;
+            // One query for the whole batch (Jellyfin 12 API).
+            foreach (var (id, data) in _userDataManager.GetUserDataBatch(whole, user))
+            {
+                if (data != null) states[id] = (data.Played, data.PlaybackPositionTicks);
+            }
+
+            return states;
         }
 
         private static void AddLeaves(IEnumerable<BaseItem> items, List<BaseItem> leaves, HashSet<Guid> seen)
@@ -285,7 +447,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             {
                 if (ids.Contains(leaf.Id))
                 {
-                    result[leaf.Id] = leaf.GetMediaSources(false).ToList();
+                    var whole = leaf is ShortEpisode ? _libraryManager.FindItem(leaf.Id) : leaf;
+                    result[leaf.Id] = whole?.GetMediaSources(false).ToList() ?? [];
                 }
             }
 

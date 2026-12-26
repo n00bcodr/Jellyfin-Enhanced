@@ -1,39 +1,16 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { createHarness } from '../../helpers/harness.mjs';
+import { qualityTags } from '../../helpers/quality-tags.mjs';
 
 // The harness signs in user 'a' on server 's'.
 const SRC_KEY = 'je-quality-source:s:a';
 
-/** Real renderer, streams and summary, with only pipeline discovery stubbed. */
-function setup(t, policy = 'representative', density = 'full', stored = null) {
-  const renderers = new Map();
-  const h = createHarness({ html: '<div class="card"><div class="cardBox"><div class="cardScalable"><div class="cardImageContainer"></div></div><div class="cardText">Show</div></div></div>',
-    JE: { t: key => ({ series_quality_mixed: 'Mixed', series_quality_mixed_compact: '±', quality_edition_extended: 'Extended' }[key] || key),
-      currentSettings: { qualityTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none', seriesQualityAggregation: policy,
-        tagLabelDensity: density, tagLayoutSettingsVersion: 1, tagLayout: 'corners' },
-      pluginConfig: { TagCacheServerMode: true },
-      session: { getUserId: () => 'a', getServerId: () => 's', onUserChange() {} },
-      _cacheManager: { register() {}, markDirty() {} },
-      tagPipeline: { tagStripRevision: () => 'none', registerRenderer: (key, renderer) => renderers.set(key, { ...renderer, render: (el, item, extras = {}) => renderer.render(el, item, { stripRevision: 'none', ...extras }) }), clearProcessed() {}, scheduleScan() {} } } });
-  t.after(() => h.close());
-  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/qualitytags.js']) h.load(file);
-  if (stored) {
-    h.window.localStorage.setItem('JellyfinEnhanced-qualityTagsCache:identity-owner', 's:a');
-    h.window.localStorage.setItem('JellyfinEnhanced-qualityTagsCache', JSON.stringify(stored));
-    h.JE.pluginConfig.EnableTagsLocalStorageFallback = true;
-  }
-  h.JE.initializeQualityTags();
-  const card = h.document.querySelector('.cardImageContainer');
-  const render = (entry, id = 'series') => {
-    h.JE.core.tagLayout.clearCard(card);
-    delete h.document.querySelector('.card').dataset.jeQualityTagged;
-    renderers.get('quality').renderFromServerCache(card, entry, id);
-    return [...h.document.querySelectorAll('.quality-overlay-label')].map(el => el.textContent);
-  };
-  return { ...h, renderers, card, render };
-}
+const page = qualityTags({ t: key => ({ series_quality_mixed: 'Mixed', series_quality_mixed_compact: '±', quality_edition_extended: 'Extended' }[key] || key) });
+const setup = (t, policy = 'representative', density = 'full', options = {}) => page(t, { ...options,
+  settings: { seriesQualityAggregation: policy, tagLabelDensity: density, tagLayoutSettingsVersion: 1, tagLayout: 'corners' } });
+/** Newly loaded modules, for what they remember while the page lives (version picks, preference watchers). */
+const setupOwn = (t, policy, density) => setup(t, policy, density, { own: true });
 
 const streams = () => [
   { Type: 'Video', Height: 1080, Codec: 'h264', VideoRangeType: 'SDR' },
@@ -107,10 +84,7 @@ for (const [name, language, preferred, labelledLanguage, expected] of [
     assert.deepEqual(h.render(entry), labels, 'server-cached distinct facts');
     delete entry.StreamData.DistinctQualities;
     assert.deepEqual(h.render(entry), labels, 'uncached stream facts');
-    h.JE.core.tagLayout.clearCard(h.card);
-    delete h.document.querySelector('.card').dataset.jeQualityTagged;
-    h.renderers.get('quality').render(h.card, { Id: 'batch-language', Type: 'Movie', MediaStreams: raw, MediaSources: [] });
-    assert.deepEqual([...h.document.querySelectorAll('.quality-overlay-label')].map(el => el.textContent), labels, 'batch fallback');
+    assert.deepEqual(h.renderBatch({ Id: 'batch-language', Type: 'Movie', MediaStreams: raw, MediaSources: [] }), labels, 'batch fallback');
   });
 }
 
@@ -130,7 +104,7 @@ test('per-category inheritance, compact labels and group caps count extra distin
   Object.assign(h.JE.currentSettings, { tagGroupCaps: { quality: 2 } });
   h.render(movie());
   assert.equal(h.document.querySelectorAll('.quality-overlay-label').length, 2);
-  assert.deepEqual([...h.document.querySelectorAll('.quality-overlay-label')].map(el => el.textContent), ['H264', 'ATMOS']);
+  assert.deepEqual(h.labels(), ['H264', 'ATMOS']);
   // Caps apply before the layout fitter; no overflow chip represents deliberately capped values.
   assert.equal(h.document.querySelector('.je-tag-more'), null);
 });
@@ -145,13 +119,13 @@ for (const [policy, expected] of [['representative', ['H264']], ['latest', ['AV1
 }
 
 test('batch fallback and mode changes cannot reuse a computed Highest-only cache', t => {
-  const h = setup(t); const renderer = h.renderers.get('quality');
+  const h = setup(t); const renderer = h.renderer;
   const item = { Id: 'batch', Type: 'Movie', MediaStreams: streams(), MediaSources: [] };
   renderer.render(h.card, item);
   assert.ok(h.document.querySelector('[data-quality="ATMOS"]'));
   assert.ok(!h.document.querySelector('[data-quality="DTS"]'));
   Object.assign(h.JE.currentSettings, all);
-  h.JE.core.tagLayout.clearCard(h.card); delete h.document.querySelector('.card').dataset.jeQualityTagged;
+  h.clear();
   assert.equal(renderer.renderFromCache(h.card, 'batch'), false);
   renderer.render(h.card, item);
   assert.ok(h.document.querySelector('[data-quality="DTS"]'));
@@ -160,7 +134,7 @@ test('batch fallback and mode changes cannot reuse a computed Highest-only cache
 
 
 test('Bands overflow counts every eligible extra stream value after compact presentation', t => {
-  const h = setup(t, 'representative', 'compact');
+  const h = setupOwn(t, 'representative', 'compact');
   Object.assign(h.JE.currentSettings, all, { tagLayout: 'bands' });
   h.render(movie());
   const proto = h.window.HTMLElement.prototype;
@@ -180,9 +154,7 @@ for (const [width, height, expected] of [[1920, 800, '1080p'], [2560, 1080, '108
   test(`cropped dimensions ${width}x${height} agree in cached and batch quality paths`, t => {
     const h = setup(t), raw = [{ Type: 'Video', Width: width, Height: height }];
     assert.deepEqual(h.render({ Type: 'Movie', StreamData: { Streams: raw } }), [expected]);
-    h.JE.core.tagLayout.clearCard(h.card); delete h.document.querySelector('.card').dataset.jeQualityTagged;
-    h.renderers.get('quality').render(h.card, { Id: 'batch', Type: 'Movie', MediaStreams: raw });
-    assert.deepEqual([...h.document.querySelectorAll('.quality-overlay-label')].map(el => el.textContent), [expected]);
+    assert.deepEqual(h.renderBatch({ Id: 'batch', Type: 'Movie', MediaStreams: raw }), [expected]);
   });
 }
 
@@ -208,7 +180,7 @@ const mergedMovie = () => ({ Type: 'Movie', StreamData: {
 } });
 
 for (const cachedFacts of [true, false]) test(`merged selection filters every category together (${cachedFacts ? 'cached' : 'derived'} All facts)`, t => {
-  const h = setup(t); Object.assign(h.JE.currentSettings, all, { showSourceTag: true, showEditionTag: true });
+  const h = setupOwn(t); Object.assign(h.JE.currentSettings, all, { showSourceTag: true, showEditionTag: true });
   const entry = mergedMovie(); if (!cachedFacts) delete entry.StreamData.DistinctQualities;
   assert.deepEqual(h.render(entry, movieId), ['1080p', 'WEB', 'SDR', 'H264', 'DTS 5.1']);
   h.window.localStorage.setItem(SRC_KEY, JSON.stringify({ [movieId]: 'second' }));
@@ -218,17 +190,17 @@ for (const cachedFacts of [true, false]) test(`merged selection filters every ca
 });
 
 test('batch hot and persistent caches miss on version changes and recompute using nested source streams', t => {
-  const h = setup(t); Object.assign(h.JE.currentSettings, all);
+  const h = setupOwn(t); Object.assign(h.JE.currentSettings, all);
   const entry = mergedMovie();
   const item = { Id: movieId, Type: 'Movie', MediaStreams: entry.StreamData.Streams,
     MediaSources: entry.StreamData.Sources.map(s => ({ ...s, MediaStreams: entry.StreamData.Streams.filter(st => st.SourceId === s.Id) })) };
-  const renderer = h.renderers.get('quality'), clear = () => { h.JE.core.tagLayout.clearCard(h.card); delete h.document.querySelector('.card').dataset.jeQualityTagged; };
+  const renderer = h.renderer, clear = h.clear;
   renderer.render(h.card, item);
   assert.ok(h.document.querySelector('[data-quality="H264"]'));
   clear(); h.window.localStorage.setItem(SRC_KEY, JSON.stringify({ [movieId]: 'second' }));
   assert.equal(renderer.renderFromCache(h.card, movieId), false);
   renderer.render(h.card, item);
-  assert.deepEqual([...h.document.querySelectorAll('.quality-overlay-label')].map(el => el.textContent), ['4K', 'REMUX', 'HDR10', 'IMAX', 'HEVC', 'ATMOS 7.1', 'Extended']);
+  assert.deepEqual(h.labels(), ['4K', 'REMUX', 'HDR10', 'IMAX', 'HEVC', 'ATMOS 7.1', 'Extended']);
   clear(); renderer.renderFromCache(h.card, movieId);
   assert.ok(h.document.querySelector('[data-quality="HEVC"]'));
   clear(); h.window.localStorage.setItem(SRC_KEY, JSON.stringify({ [movieId]: 'first' }));
@@ -239,21 +211,34 @@ test('batch hot and persistent caches miss on version changes and recompute usin
 });
 
 test('version picker changes are normalized, remembered, and idempotently watched', t => {
-  const h = setup(t); h.window.location.hash = `#/details?id=${dashedMovieId}`;
+  const h = setupOwn(t); h.window.location.hash = `#/details?id=${dashedMovieId}`;
   h.document.body.insertAdjacentHTML('beforeend', '<select class="selectSource"><option value="first">First</option><option value="second">Second</option></select>');
   const select = h.document.querySelector('.selectSource');
   h.JE.initializeQualityTags(); select.value = 'second'; select.dispatchEvent(new h.window.Event('change', { bubbles: true }));
   assert.deepEqual(JSON.parse(h.window.localStorage.getItem(SRC_KEY)), { [movieId]: 'second' });
   assert.ok(h.render(mergedMovie(), movieId).includes('HEVC'));
-  const reloaded = setup(t);
+  const reloaded = setupOwn(t);
   reloaded.window.localStorage.setItem(SRC_KEY, h.window.localStorage.getItem(SRC_KEY));
   assert.ok(reloaded.render(mergedMovie(), dashedMovieId).includes('HEVC'), 'the JSON object survives a fresh module load');
   select.value = 'first'; select.dispatchEvent(new h.window.Event('change', { bubbles: true }));
   assert.ok(h.render(mergedMovie(), movieId).includes('H264'));
 });
 
+test('the remembered versions are taken apart once, not for every poster, and again when another tab stored something else', t => {
+  const h = setupOwn(t);
+  h.window.localStorage.setItem(SRC_KEY, JSON.stringify({ [movieId]: 'second' }));
+  const parse = h.window.JSON.parse, taken = [];
+  h.window.JSON.parse = function (text, ...rest) { if (String(text).includes(movieId)) taken.push(text); return parse.call(this, text, ...rest); };
+  for (let i = 0; i < 100; i++) assert.equal(h.JE.selectedMediaSource(i % 2 ? movieId : `${i}`.padStart(32, '0')), i % 2 ? 'second' : '');
+  assert.equal(taken.length, 1);
+  h.window.localStorage.setItem(SRC_KEY, JSON.stringify({ [movieId]: 'first' }));
+  assert.equal(h.JE.selectedMediaSource(movieId), 'first');
+  h.window.localStorage.removeItem(SRC_KEY);
+  assert.equal(h.JE.selectedMediaSource(movieId), '');
+});
+
 test('an unprobed first version gives way to the first probed one, and a release group never claims IMAX', t => {
-  const h = setup(t); Object.assign(h.JE.currentSettings, all, { showSourceTag: true });
+  const h = setupOwn(t); Object.assign(h.JE.currentSettings, all, { showSourceTag: true });
   const entry = { Type: 'Movie', StreamData: {
     Streams: [{ Type: 'Video', SourceId: 'second', Width: 3840, Height: 2160, Codec: 'hevc', VideoRangeType: 'HDR10' }],
     Sources: [{ Id: 'first', Source: 'WEB', Path: 'Film.2020.WEB.H264-IMAX.mkv' }, { Id: 'second', Source: 'REMUX', Path: 'Film.2020.2160p.Remux.HEVC-IMAX.mkv' }],
@@ -268,7 +253,7 @@ test('an unprobed first version gives way to the first probed one, and a release
 });
 
 test('a remembered version belongs to its server and user and never reaches another account', t => {
-  const h = setup(t); Object.assign(h.JE.currentSettings, all);
+  const h = setupOwn(t); Object.assign(h.JE.currentSettings, all);
   // A pick stored under the earlier browser-wide key belongs to no one: it is retired, not inherited.
   h.window.localStorage.setItem('je-quality-source', JSON.stringify({ [movieId]: 'second' }));
   assert.ok(h.render(mergedMovie(), movieId).includes('H264'));
@@ -291,7 +276,7 @@ test('a remembered version belongs to its server and user and never reaches anot
 });
 
 test('stored source preferences ignore hostile keys and non-string values while keeping valid picks', t => {
-  const h = setup(t);
+  const h = setupOwn(t);
   const stored = JSON.parse('{"__proto__":"second","constructor":"second","prototype":"second","":"second"}');
   Object.assign(stored, { [movieId]: 'second', a1: null, a2: 42, a3: true, a4: {}, a5: ['second'] });
   h.window.localStorage.setItem(SRC_KEY, JSON.stringify(stored));
@@ -306,7 +291,7 @@ test('stored source preferences ignore hostile keys and non-string values while 
 });
 
 test('item ids with no hexadecimal characters neither select nor remember a source', t => {
-  const h = setup(t);
+  const h = setupOwn(t);
   const stored = '{"":"second"}';
   h.window.localStorage.setItem(SRC_KEY, stored);
   for (const id of ['', 'XYZ-!_']) assert.ok(h.render(mergedMovie(), id).includes('H264'));
@@ -317,7 +302,7 @@ test('item ids with no hexadecimal characters neither select nor remember a sour
 });
 
 test('source preferences trim the oldest pick and keep a refreshed pick among the newest 500', t => {
-  const h = setup(t);
+  const h = setupOwn(t);
   const ids = Array.from({ length: 501 }, (_, n) => `a${n.toString(16).padStart(31, '0')}`);
   h.window.localStorage.setItem(SRC_KEY, JSON.stringify(Object.fromEntries(ids.slice(0, 500).map(id => [id, 'first']))));
   h.document.body.insertAdjacentHTML('beforeend', '<select class="selectSource"><option value="second">Second</option></select>');
@@ -335,12 +320,12 @@ test('source preferences trim the oldest pick and keep a refreshed pick among th
 });
 
 for (const stored of ['null', '[]', '42', '"invalid"', '{broken']) test(`invalid version preference document ${stored} falls back safely`, t => {
-  const h = setup(t); h.window.localStorage.setItem(SRC_KEY, stored);
+  const h = setupOwn(t); h.window.localStorage.setItem(SRC_KEY, stored);
   assert.ok(h.render(mergedMovie(), movieId).includes('H264'));
 });
 
 test('an unavailable preference write retains the chosen version in memory', t => {
-  const h = setup(t); h.window.location.hash = `#/details?id=${movieId}`;
+  const h = setupOwn(t); h.window.location.hash = `#/details?id=${movieId}`;
   h.window.Storage.prototype.setItem = () => { throw new Error('quota'); };
   h.document.body.insertAdjacentHTML('beforeend', '<select class="selectSource"><option value="second">Second</option></select>');
   h.document.querySelector('.selectSource').dispatchEvent(new h.window.Event('change', { bubbles: true }));
@@ -348,7 +333,7 @@ test('an unavailable preference write retains the chosen version in memory', t =
 });
 
 test('returning to details restores the remembered picker option and cancels an obsolete page restore', async t => {
-  const h = setup(t); h.window.location.hash = `#/details?id=${movieId}`;
+  const h = setupOwn(t); h.window.location.hash = `#/details?id=${movieId}`;
   h.window.localStorage.setItem(SRC_KEY, JSON.stringify({ [movieId]: 'second' }));
   h.document.body.insertAdjacentHTML('beforeend', '<div id="itemDetailPage"><select class="selectSource"><option value="first">First</option><option value="second">Second</option></select></div>');
   h.document.dispatchEvent(new h.window.Event('viewshow'));
@@ -362,7 +347,7 @@ test('returning to details restores the remembered picker option and cancels an 
 });
 
 test('a refresh of the item page that refills the picker goes back to the remembered pick, and a pick made meanwhile stays', async t => {
-  const h = setup(t); h.window.location.hash = `#/details?id=${movieId}`;
+  const h = setupOwn(t); h.window.location.hash = `#/details?id=${movieId}`;
   h.window.localStorage.setItem(SRC_KEY, JSON.stringify({ [movieId]: 'second' }));
   // jellyfin-web's renderTrackSelections: the options again, the first source selected, no change event.
   const OPTIONS = '<option value="first" selected>First</option><option value="second">Second</option>';
@@ -398,10 +383,7 @@ for (const row of audioCases) for (const density of ['full', 'compact']) {
       Object.assign(h.JE.currentSettings, { qualityAudioDisplayMode });
       const entry = { Type: 'Movie', StreamData: { Streams: [row.stream], Sources: [] } };
       assert.deepEqual(h.render(entry), [row[density]], qualityAudioDisplayMode);
-      h.JE.core.tagLayout.clearCard(h.card);
-      delete h.document.querySelector('.card').dataset.jeQualityTagged;
-      h.renderers.get('quality').render(h.card, { Id: 'batch-audio', Type: 'Movie', MediaStreams: [row.stream] });
-      assert.deepEqual([...h.document.querySelectorAll('.quality-overlay-label')].map(el => el.textContent), [row[density]], 'batch path');
+      assert.deepEqual(h.renderBatch({ Id: 'batch-audio', Type: 'Movie', MediaStreams: [row.stream] }), [row[density]], 'batch path');
     }
   });
 }
@@ -423,13 +405,13 @@ for (const row of legacyDocuments) test(`audio gate follows resolved layout vers
 });
 
 for (const density of [undefined, 'full', 'compact']) test(`version transition invalidates hot and server computed audio (${density ?? 'missing'})`, t => {
-  const h = setup(t), renderer = h.renderers.get('quality');
+  const h = setup(t), renderer = h.renderer;
   Object.assign(h.JE.currentSettings, { tagLayoutSettingsVersion: 0, tagLabelDensity: density });
   const track = { Type: 'Audio', Codec: 'ac3', Channels: 6 }, item = { Id: 'transition', Type: 'Movie', MediaStreams: [track] };
   const entry = { Type: 'Movie', StreamData: { Streams: [track] } };
   renderer.render(h.card, item);
   h.render(entry);
-  const clear = () => { h.JE.core.tagLayout.clearCard(h.card); delete h.document.querySelector('.card').dataset.jeQualityTagged; };
+  const clear = h.clear;
   Object.assign(h.JE.currentSettings, { tagLayoutSettingsVersion: 1, tagLabelDensity: 'full' });
   clear();
   assert.equal(renderer.renderFromCache(h.card, item.Id), false, 'legacy hot labels cannot become normalized labels');
@@ -443,42 +425,41 @@ for (const density of [undefined, 'full', 'compact']) test(`version transition i
 for (const namingVersion of [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]) test(`persisted naming-version ${namingVersion} matches only the current identity`, t => {
   const payload = { namingVersion, legacyAudio: false, displayModeKey: '000', audioLang: '', srcId: '',
     qualities: ['Dolby Digital 5.1'], type: 'Movie', aggregationPolicy: 'representative', timestamp: Date.now() };
-  const h = setup(t, 'representative', 'full', { old: { v: 1, stripRevision: 'none', payload, timestamp: Date.now() } });
-  assert.equal(h.renderers.get('quality').renderFromCache(h.card, 'old'), namingVersion === 27);
+  const h = setup(t, 'representative', 'full', { stored: { old: { v: 1, stripRevision: 'none', payload, timestamp: Date.now() } } });
+  assert.equal(h.renderer.renderFromCache(h.card, 'old'), namingVersion === 27);
   assert.equal(h.document.querySelectorAll('.quality-overlay-label').length, namingVersion === 27 ? 1 : 0);
 });
 
 test('persisted current naming labels are still invalidated by a legacy-version transition', t => {
   const payload = { namingVersion: 27, legacyAudio: true, displayModeKey: '000', audioLang: '', srcId: '',
     qualities: ['5.1'], type: 'Movie', aggregationPolicy: 'representative', timestamp: Date.now() };
-  const h = setup(t, 'representative', 'compact', { saved: { v: 1, stripRevision: 'none', payload, timestamp: Date.now() } });
+  const h = setup(t, 'representative', 'compact', { stored: { saved: { v: 1, stripRevision: 'none', payload, timestamp: Date.now() } } });
   h.JE.currentSettings.tagLayoutSettingsVersion = 0;
-  const renderer = h.renderers.get('quality');
+  const renderer = h.renderer;
   assert.equal(renderer.renderFromCache(h.card, 'saved'), true);
-  h.JE.core.tagLayout.clearCard(h.card); delete h.document.querySelector('.card').dataset.jeQualityTagged;
+  h.clear();
   Object.assign(h.JE.currentSettings, { tagLayoutSettingsVersion: 1, tagLabelDensity: 'full' });
   assert.equal(renderer.renderFromCache(h.card, 'saved'), false);
 });
 
 const audioAliases = JSON.parse(readFileSync(new URL('../../../fixtures/audio-alias-labels.json', import.meta.url)));
-for (const row of audioAliases) for (const density of ['full', 'compact']) {
-  test(`TRaSH stream alias ${row.alias} (${row.format}) → ${density}`, t => {
-    const h = setup(t, 'representative', density);
-    const variants = row.stream ? [row.stream] : [
-      { DisplayTitle: row.alias }, { Codec: row.alias }, { Profile: row.alias },
-      { Codec: row.codec, DisplayTitle: row.alias }, { Codec: row.codec, Profile: row.alias },
-    ];
-    for (const fields of variants) for (const mode of ['highest', 'all']) {
-      h.JE.currentSettings.qualityAudioDisplayMode = mode;
-      const track = { Type: 'Audio', Channels: 6, ...fields };
-      const entry = { Type: 'Movie', StreamData: { Streams: [track] } };
-      assert.deepEqual(h.render(entry), [row[density]], JSON.stringify({ fields, mode }));
-      h.JE.core.tagLayout.clearCard(h.card); delete h.document.querySelector('.card').dataset.jeQualityTagged;
-      h.renderers.get('quality').render(h.card, { Id: 'batch-alias', Type: 'Movie', MediaStreams: [track] });
-      assert.deepEqual([...h.document.querySelectorAll('.quality-overlay-label')].map(e => e.textContent), [row[density]], 'batch ' + JSON.stringify({ fields, mode }));
-    }
-  });
-}
+// A track's spelling becomes a label in one place (trackAudioLabel), whatever the display mode, the path and the density.
+for (const row of audioAliases) test(`TRaSH stream alias ${row.alias} (${row.format})`, async t => {
+  const h = setup(t);
+  const tracks = (row.stream ? [row.stream] : [
+    { DisplayTitle: row.alias }, { Codec: row.alias }, { Profile: row.alias },
+    { Codec: row.codec, DisplayTitle: row.alias }, { Codec: row.codec, Profile: row.alias },
+  ]).map(fields => ({ Type: 'Audio', Channels: 6, ...fields }));
+  const entry = Streams => ({ Type: 'Movie', StreamData: { Streams } });
+  for (const track of tracks) assert.deepEqual(h.render(entry([track])), [row.full], JSON.stringify(track));
+  // All reads every track for itself: a spelling it read differently would be a second chip.
+  h.JE.currentSettings.qualityAudioDisplayMode = 'all';
+  assert.deepEqual(h.render(entry(tracks)), [row.full], 'All');
+  assert.deepEqual(h.renderBatch({ Id: 'batch-alias', Type: 'Movie', MediaStreams: tracks }), [row.full], 'All, batch path');
+  h.JE.currentSettings.tagLabelDensity = 'compact';
+  await h.JE.reinitializeTagLayout();
+  assert.deepEqual(h.labels(), [row.compact], 'compact');
+});
 
 test('the Versions chip counts an item\'s versions; series and seasons never show one', t => {
   const h = setup(t);
@@ -521,7 +502,7 @@ test("Jellyfin's own 3D format marks a version 3D without release words in its n
 test('the quality stylesheet writes the chip box once and one colour rule per quality', t => {
   const h = setup(t);
   // The tag pipeline injects a renderer's stylesheet when the renderer registers.
-  h.renderers.get('quality').injectCss();
+  h.renderer.injectCss();
   const css = h.document.getElementById('quality-tag-enhanced-style')?.textContent || '';
   assert.ok(css.includes('.quality-overlay-container {'), 'the stylesheet is injected');
   // The chip box (padding, font size, media queries) is the same for every colour: once, not once per quality.

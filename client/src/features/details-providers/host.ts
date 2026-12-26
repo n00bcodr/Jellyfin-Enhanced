@@ -1,5 +1,9 @@
+import type { FocusUi } from '../shared/modal-focus';
 import { featureContext, type FeatureContext, type SaveOptions } from '../../host/context';
 import type { BootstrapArrInstance, BootstrapPrivateConfig, BootstrapPublicConfig, ElsewhereSettings } from '../../contracts/generated';
+import type { CoreApi } from '../../core/api/api';
+import type { Live } from '../../core/live';
+import type { HeaderButtons } from '../shared/header-button';
 import type { SeerrApiFacade } from '../seerr/public-api';
 
 /**
@@ -31,20 +35,24 @@ export type ExternalLinkFactory = (url: string, options?: ExternalLinkOptions) =
 export interface BodyObserverHelper {
     createObserver(name: string, callback: (records: MutationRecord[]) => void, target: Node, config: MutationObserverInit): ObserverHandleLike | undefined | void;
 }
+/** What `onDetailsRedrawn` listens with. */
+export interface RedrawHelper {
+    onBodyMutation(name: string, callback: (records: MutationRecord[]) => void, options: { outsideCards: boolean }): { unsubscribe(): void } | undefined | void;
+    onNavigate(callback: () => void): Unregister | undefined | void;
+}
 export interface ViewPageHelper { onViewPage(callback: ViewHook, options?: ViewHookOptions): Unregister | undefined | void }
 export interface Debounced { (): void }
 export interface DebounceHelper { debounce(callback: () => void, wait: number, options?: { maxWait?: number }): Debounced }
 export interface CdnUrls { url(source: string, path: string): string }
 export interface SelfhstCdn { selfhst(path: string): string }
 export interface RequestOptions {
-    method?: string; body?: unknown; signal?: AbortSignal; cacheKey?: string; skipRetry?: boolean;
+    method?: string; body?: unknown; signal?: AbortSignal; cacheKey?: string; skipCache?: boolean; skipRetry?: boolean; givesWay?: boolean;
 }
 export interface PluginApi { plugin(path: string, options?: RequestOptions): Promise<unknown> }
 export interface FetchApi { fetch(url: string, options?: RequestOptions): Promise<unknown> }
 export interface CacheManager { clearCacheMatching(pattern: string): void }
-export interface ConcurrencyManager { withConcurrencyLimit?<T>(fn: () => Promise<T>, options: { signal: AbortSignal }): Promise<T> }
 export interface DetailsNavigation {
-    onViewPage(callback: ViewHook): unknown;
+    onViewPage: ViewPageHelper['onViewPage'];
     onNavigate(callback: () => void): unknown;
 }
 
@@ -61,12 +69,14 @@ export interface DetailsApiClient {
     serverId(): string | null | undefined;
     accessToken(): string;
     serverAddress?(): string;
+    /** Jellyfin's own server messages (jellyfin-web 12); returns what ends the subscription. */
+    subscribe?(types: string[], callback: () => void): unknown;
     getCurrentUser?(): Promise<unknown>;
 }
 interface DashboardHost {
     navigate?(url: string): unknown;
     confirm?(text: string, title: string, callback: (confirmed: boolean) => void): unknown;
-    alert?(options: { title: string; message: string }): unknown;
+    alert?(options: { title: string; message: string; callback?: () => void }): unknown;
 }
 interface EmbyHost { Page?: { show?(path: string): unknown } }
 export interface BrowserTranslator { translate(text: string): Promise<string>; destroy?(): void }
@@ -89,10 +99,6 @@ export function bridge<T extends object>(feature: string): T {
     const JE = host.JellyfinEnhanced;
     if (!JE) throw new Error(`${feature} loaded before Jellyfin Enhanced`);
     return JE;
-}
-export function optionalBridge<T extends object>(): T | undefined {
-    const host: Window & { JellyfinEnhanced?: T } = window;
-    return host.JellyfinEnhanced;
 }
 /** The active Jellyfin client, read for every call. */
 export function api(): DetailsApiClient {
@@ -122,13 +128,14 @@ export interface RandomSettings {
     randomButtonEnabled?: boolean; randomIncludeMovies?: boolean; randomIncludeShows?: boolean;
     randomScopeCurrentContainer?: boolean; randomSourceId?: string | null; randomUnwatchedOnly?: boolean;
 }
-export interface RandomBridge {
+export interface RandomBridge extends HeaderButtons {
     currentSettings: RandomSettings;
     helpers: ItemCacheHelper & { getHeaderButtonTray(): Element | null };
     session?: DetailsSession;
-    t: Translate; toast(html: string, duration?: number): void;
+    t: Translate; toast(html: string, duration?: number, options?: { failed?: boolean }): void;
     icon(name: string): string; IconName: { ERROR: string };
     escapeHtml(value: string): string;
+    live?: Live;
     addRandomButton?: () => void;
 }
 
@@ -144,19 +151,23 @@ export interface DisplaySettings {
     reviewsExpandedByDefault?: boolean;
     contentWarningsExpanded?: boolean;
 }
-/** Visit handles are opaque to the chip modules: they only compare identity. */
-export type VisitHandle = object;
-export interface ChipSelection { watchProgress: boolean; fileSize: boolean }
 export interface DetailsFeatures {
     displayWatchProgress?(itemId: string, container: HTMLElement, mediaSourceId?: string | null): Promise<void>;
     displayItemSize?(itemId: string, container: HTMLElement, mediaSourceId?: string | null): Promise<void>;
     displayItemBitrate?(itemId: string, container: HTMLElement, mediaSourceId?: string | null): Promise<void>;
     displayAudioLanguages?(itemId: string, container: HTMLElement, mediaSourceId?: string | null): Promise<void>;
-    prefetchItemStats?(itemId: string, mediaSourceId: string | null, chips: ChipSelection, visit: VisitHandle): void;
-    discardItemStatsPrefetch?(visit: VisitHandle): void;
     displayReleaseDate?(itemId: string, container: HTMLElement): Promise<void>;
-    prefetchReleaseDate?(itemId: string, item: unknown, visit: VisitHandle): void;
-    discardReleasePrefetch?(visit: VisitHandle): void;
+    /** Asks for the release dates on screen again: another country counts, or TMDB answers now. */
+    refreshReleaseDates?(): void;
+    /** Draws the links of the audio languages again as the settings are now. */
+    refreshLanguageLinks?(): void;
+    /** The names of the audio languages are kept in the interface's language: it is another one now. */
+    forgetLanguageNames?(): void;
+    /**
+     * What the answer for the item asked for ahead says besides the parts' own answers: audio language codes by version id, and
+     * of all versions under '', or the TMDB id of a season's or an episode's series. Null when it has to be asked elsewhere.
+     */
+    knownAhead?(itemId: string, name: 'languages' | 'seriesTmdb'): Promise<unknown>;
 }
 export interface PeopleTagsInternals {
     prefetch?(itemId: string, item: unknown, view: Element, epoch: number): void;
@@ -168,7 +179,7 @@ export interface MediaInfoBridge {
     currentSettings?: DisplaySettings;
     saveUserSettings?(file: 'settings.json', settings: DisplaySettings): unknown;
     t: Translate;
-    core?: { api?: Partial<PluginApi>; mediaLanguage?: MediaLanguage };
+    core?: { api?: Partial<PluginApi>; mediaLanguage?: MediaLanguage; navigation?: Pick<DetailsNavigation, 'onNavigate'> };
     pluginConfig?: Pub<'AudioLanguageTagSyncEnabled' | 'AudioLanguageTagShowAsLinks'>;
     helpers?: ItemCacheHelper;
 }
@@ -179,44 +190,68 @@ export interface ReleaseBridge {
     /** The user's saved Elsewhere choices (`Region`: their country). */
     userConfig?: { elsewhere?: unknown };
     helpers?: ItemCacheHelper & { addCSS?(id: string, css: string): void };
-    core?: { api?: { manager?: ConcurrencyManager } };
+    core: { api: FetchApi; lifecycle?: { register(name: string): { addListener(target: EventTarget, type: string, listener: () => void): void } } };
     t: Translate;
+}
+/** The item asked for ahead of its page (item-ahead.ts). */
+export interface ItemAheadBridge {
+    initialized?: boolean;
+    currentSettings?: DisplaySettings;
+    /** The user's settings, for a page opened before the boot has put them on `currentSettings`. */
+    loadSettings?(): DisplaySettings;
+    pluginConfig?: Pub<'ShowReviews' | 'ShowUserReviews' | 'ShowAwards' | 'MdblistRatingsEnabled' | 'DoesTheDogDieEnabled' | 'ElsewhereEnabled' | 'ShowReleaseDates'>;
+    session?: DetailsSession;
+    helpers: { getItemCached(itemId: string, options: { userId: string; forceRefresh?: boolean }): Promise<unknown> };
+    core: {
+        api: Pick<CoreApi, 'authHeaders' | 'plugin'> & { manager: Pick<CoreApi['manager'], 'CONFIG' | 'fetchWithRetry' | 'getCached' | 'usePrepared'> };
+        navigation: Pick<DetailsNavigation, 'onNavigate'>;
+        lifecycle: { register(name: string): { addListener(target: EventTarget, type: string, listener: (event: Event) => void, options?: AddEventListenerOptions): void } };
+    };
+    live?: Live;
+    loader?: {
+        /** The groups a page at this address needs. */
+        needed(address: string): string[];
+        ensure(ids: readonly string[], options: { pace: 'background'; prefetch: boolean }): Promise<unknown>;
+        settled(): Promise<void>;
+    };
 }
 
 export interface HiddenItemData {
     itemId: string; name: string; type: string; tmdbId: string; posterPath?: string;
     seriesId?: string; seriesName?: string; seasonNumber?: number | null; episodeNumber?: number | null;
 }
-export interface HiddenContentSettings { enabled?: boolean; showHideButtons?: boolean; showButtonCast?: boolean; showButtonDetails?: boolean }
+export interface HiddenContentSettings { enabled?: boolean; filterLibrary?: boolean; showHideButtons?: boolean; showButtonCast?: boolean; showButtonDetails?: boolean }
 export interface HiddenContentFacade {
     getSettings(): HiddenContentSettings;
     isHidden(itemId: string): boolean;
-    unhideItem(itemId: string): void;
+    unhideTitle(title: { itemId: string }): void;
     hideItem(item: HiddenItemData): void;
     confirmAndHide(item: HiddenItemData, onHidden?: () => void, options?: { showEpisodeChoice?: boolean; onChooseShow?(): void | Promise<void> }): void;
 }
 export interface DetailsPageBridge {
     /** Its own `features` slot goes through the context. */
     internals?: DetailsInternals;
-    helpers: ItemCacheHelper & DebounceHelper & BodyObserverHelper & ViewPageHelper;
+    helpers: ItemCacheHelper & DebounceHelper & RedrawHelper & ViewPageHelper;
     core: { navigation: DetailsNavigation };
     session?: DetailsSession;
     currentSettings?: DisplaySettings;
     pluginConfig?: Pub<'ShowReleaseDates' | 'TmdbEnabled'>;
     t: Translate;
+    live?: Live;
 }
 
 export interface ElsewhereBridge {
     pluginConfig: Pub<'ElsewhereEnabled' | 'TmdbEnabled' | 'DEFAULT_REGION' | 'DEFAULT_PROVIDERS' | 'IGNORE_PROVIDERS'
         | 'ElsewhereCustomBrandingText' | 'ElsewhereCustomBrandingImageUrl' | 'ElsewhereCustomBrandingIconVersion' | 'ElsewhereSeasonProviders'
         | 'ElsewhereUseSeerrRegion' | 'JellyseerrEnabled'>;
-    helpers: ItemCacheHelper & BodyObserverHelper & ViewPageHelper & Partial<DebounceHelper> & { createExternalLink?: ExternalLinkFactory };
+    helpers: ItemCacheHelper & RedrawHelper & ViewPageHelper & Partial<DebounceHelper> & { createExternalLink?: ExternalLinkFactory; isAdmin?(): boolean | null | undefined };
     cdn: CdnUrls;
     t: Translate;
     session?: DetailsSession;
     userConfig: { elsewhere?: Partial<ElsewhereSettings> | null };
     saveUserSettings(file: 'elsewhere.json', settings: ElsewhereSettings, options?: SaveOptions): unknown;
-    core: { api: FetchApi };
+    core: { api: FetchApi; ui?: FocusUi };
+    live?: Live;
     initializeElsewhereScript?: () => void;
 }
 
@@ -232,14 +267,16 @@ export interface ReviewsBridge {
         | 'SpoilerStripReviews' | 'ReviewTranslationEnabled' | 'ReviewTranslationServer'>;
     core: { api: PluginApi & FetchApi };
     helpers: ItemCacheHelper & ViewPageHelper & { createExternalLink: ExternalLinkFactory };
+    loader?: { ensure?(groups: string[]): Promise<unknown> };
     session?: DetailsSession;
     escapeHtml(value: string): string;
-    t: Translate; toast(html: string, duration?: number): void;
+    t: Translate; toast(html: string, duration?: number, options?: { failed?: boolean }): void;
     icon(name: string): string; IconName: { STAR: string };
     cdn: CdnUrls;
     currentSettings?: DisplaySettings;
     loadSettings?(): DisplaySettings;
     saveUserSettings?(file: 'settings.json', settings: DisplaySettings): unknown;
+    live?: Live;
     initializeReviewsScript?: () => void;
 }
 
@@ -248,7 +285,7 @@ export type DetailsOwn = Pick<DetailsInternals, 'features'>;
 /** Other features' facades details-providers reads, read at call time (their owners may load later). */
 export interface DetailsPeers {
     hiddenContent: HiddenContentFacade;
-    spoilerBlur: SpoilerStateProbe & SpoilerGuardProbe & { addSpoilerBlurButton?(itemId: string, page: Element, itemType: string): void };
+    spoilerBlur: SpoilerStateProbe & SpoilerGuardProbe & { addSpoilerBlurButton?(itemId: string, page: Element, itemType: string, versionIds: readonly string[]): void };
     invalidateUserReviewTagCache(tmdbKey: string): void;
     /** media-tags' people tags, for the details page's visits (step C4). */
     peopleTags: PeopleTagsInternals;
@@ -267,68 +304,71 @@ export function detailsContext<Core extends object>(JE: Core): DetailsContext<Co
 
 export interface AwardsBridge {
     pluginConfig?: Pub<'ShowAwards'>;
-    escapeHtml?(value: string): string;
     core: { api: PluginApi & { manager: CacheManager } };
     cdn: CdnUrls;
     t: Translate;
     session?: DetailsSession;
     helpers: ItemCacheHelper & ViewPageHelper;
+    live?: Live;
     initializeAwardsScript?: () => void;
 }
 export interface MdblistBridge {
     pluginConfig?: Pub<'MdblistRatingsEnabled' | 'MdblistRatingsShowOnItemDetails' | 'MdblistRatingsSources' | 'MdblistRatingsShowPercentSymbol' | 'MdblistRatingsScale' | 'MdblistRatingsSourceScales'>;
-    escapeHtml?(value: string): string;
     core: { api: PluginApi & { manager: CacheManager } };
     cdn: CdnUrls;
     t: Translate;
     session?: DetailsSession;
     helpers: ItemCacheHelper & ViewPageHelper & { createExternalLink?: ExternalLinkFactory };
+    live?: Live;
     initializeMdblistRatingsScript?: () => void;
 }
 export interface DddBridge {
     pluginConfig?: Pub<'DoesTheDogDieEnabled'>;
-    core: { api: PluginApi & { manager: CacheManager }; ui: { skeletonGridHtml(count: number, options: { minWidth: string; height: string; label: string }): string } };
+    core: { api: PluginApi & { manager: CacheManager }; ui: FocusUi & { skeletonGridHtml(count: number, options: { minWidth: string; height: string; label: string }): string } };
     t: Translate;
     session?: DetailsSession;
     helpers: ItemCacheHelper & ViewPageHelper & { createExternalLink?: ExternalLinkFactory };
     currentSettings?: DisplaySettings;
     saveUserSettings(file: 'ddd-triggers.json', settings: { Triggers: number[] }, options?: SaveOptions): unknown;
     saveUserSettings(file: 'settings.json', settings: DisplaySettings): unknown;
+    live?: Live;
     initializeDoesTheDogDieScript?: () => void;
 }
 
 export type ArrInstanceConfig = Partial<BootstrapArrInstance> | null;
 export interface ArrLinksBridge {
+    t: Translate;
     pluginConfig: Pub<'ArrLinksEnabled' | 'ArrLinksShowStatusSingle' | 'ShowArrLinksAsText'>
         & Priv<'SonarrInstancesCorrupt' | 'RadarrInstancesCorrupt' | 'SonarrUrl' | 'SonarrUrlMappings'
             | 'RadarrUrl' | 'RadarrUrlMappings' | 'BazarrUrl' | 'BazarrUrlMappings'>
         & { SonarrInstances?: ArrInstanceConfig[]; RadarrInstances?: ArrInstanceConfig[] };
     session?: DetailsSession;
-    helpers: ItemCacheHelper & BodyObserverHelper & {
+    helpers: ItemCacheHelper & RedrawHelper & ViewPageHelper & {
         isAdmin(): boolean | null | undefined; createExternalLink?: ExternalLinkFactory;
-        escHtml?(value: unknown): string; getExternalLinkIconSize(): number;
     };
-    toast?(html: string, duration?: number): void;
+    toast?(html: string, duration?: number, options?: { failed?: boolean }): void;
     cdn: SelfhstCdn;
     core: { api: PluginApi };
-    themer?: { getThemeVariables?(): { secondaryBg?: string; textColor?: string } };
-    _arrDropdownCloserInstalled?: boolean;
-    _arrLinksObserver?: ObserverHandleLike | null;
-    initializeArrLinksScript?: () => Promise<void>;
+    themer?: { activeTheme?: { key?: string } | null; getThemeVariables?(): { secondaryBg?: string; textColor?: string } };
+    live?: Live;
+    initializeArrLinksScript?: () => void;
 }
-export interface LifecycleRegistration { track<T>(resource: T): T }
 export interface ArrTagLinksBridge {
     pluginConfig?: Pub<'ArrTagsShowAsLinks' | 'ArrTagsPrefix' | 'ArrTagsLinksFilter' | 'ArrTagsLinksHideFilter'>;
     session?: DetailsSession;
-    helpers: ItemCacheHelper & BodyObserverHelper & DebounceHelper;
-    core: { lifecycle: { register(name: string): LifecycleRegistration }; navigation: DetailsNavigation };
+    helpers: ItemCacheHelper & RedrawHelper & DebounceHelper;
+    core: { navigation: DetailsNavigation };
+    t: Translate;
     icon(name: string): string; IconName: { TAG: string };
-    initializeArrTagLinksScript?: () => Promise<void>;
+    live?: Live;
+    initializeArrTagLinksScript?: () => void;
 }
 export interface ColoredRatingsBridge {
+    t: Translate;
     cdn: CdnUrls;
     pluginConfig?: Pub<'ColoredRatingsEnabled'>;
-    helpers?: Partial<BodyObserverHelper & ViewPageHelper> & { onNavigate?(callback: () => void): Unregister | undefined | void };
+    helpers?: Partial<RedrawHelper & ViewPageHelper>;
+    live?: Live;
     initializeColoredRatings?: () => void;
     normalizeOfficialRating?: (rating: string) => string;
     pauseRatingsPolling?: () => void;
@@ -338,8 +378,9 @@ export interface LetterboxdBridge {
     pluginConfig?: Pub<'LetterboxdEnabled' | 'ShowLetterboxdLinkAsText'>;
     cdn: SelfhstCdn;
     session?: DetailsSession;
-    helpers: ItemCacheHelper & BodyObserverHelper & ViewPageHelper & {
-        createExternalLink?: ExternalLinkFactory; getExternalLinkIconSize(): number;
+    helpers: ItemCacheHelper & RedrawHelper & ViewPageHelper & {
+        createExternalLink?: ExternalLinkFactory;
     };
-    initializeLetterboxdLinksScript?: () => Promise<void>;
+    live?: Live;
+    initializeLetterboxdLinksScript?: () => void;
 }

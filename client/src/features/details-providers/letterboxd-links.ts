@@ -1,8 +1,13 @@
 /** Letterboxd links for movies (via IMDb id) and people (via name slug) on item details. */
 import { bridge } from './host';
-import type { LetterboxdBridge, ObserverHandleLike } from './host';
+import type { LetterboxdBridge } from './host';
 import { hashItemId, lookupItem, sessionLease, visibleDetailPage } from './page';
-import { externalLink, pathSegment } from './links';
+import { onDetailsDrawn, onDetailsRedrawn } from '../shared/details-drawn';
+import type { Undo } from '../../core/live';
+import { externalLinkIconSize } from '../shared/external-link-size';
+import { flatLink } from '../shared/flat-link';
+import { liveFeature } from '../shared/live-feature';
+import { externalLink, pathSegment, removeLinks } from './links';
 import { decodeDetailsItem } from './wire';
 
 const JE = bridge<LetterboxdBridge>('Letterboxd links');
@@ -11,23 +16,18 @@ const JE = bridge<LetterboxdBridge>('Letterboxd links');
  * Letterboxd has no IMDb/TMDB lookup for people, only a name-based slug
  * (e.g. https://letterboxd.com/actor/tommy-lee-jones/), derived as Letterboxd does.
  */
-export function personSlug(name: string | undefined): string | null {
+function personSlug(name: string | undefined): string | null {
     if (!name) return null;
     const slug = name.toLowerCase()
-        .normalize('NFD').replace(/[̀-ͯ]/g, '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '');
     return slug || null;
 }
 
-JE.initializeLetterboxdLinksScript = async function initializeLetterboxdLinksScript() {
+function startLetterboxdLinks(undo: Undo): void {
     const logPrefix = '🪼 Jellyfin Enhanced: Letterboxd Links:';
-    if (!JE.pluginConfig?.LetterboxdEnabled) {
-        console.log(`${logPrefix} Integration disabled in plugin settings.`);
-        return;
-    }
-    console.log(`${logPrefix} Initializing...`);
-
+    let stopped = false;
     let isAddingLinks = false; // Lock to prevent concurrent runs
     let rescan = false; // a scan dropped by the lock runs once the lookup finishes
     // Only "unsupported" verdicts (wrong type, no IMDb id), never success:
@@ -35,10 +35,10 @@ JE.initializeLetterboxdLinksScript = async function initializeLetterboxdLinksScr
     // item, and the DOM check owns that case.
     const processedItemIds = new Set<string>();
     let lastVisibleItemId: string | null = null;
-    JE.session?.onUserChange('letterboxd-links', () => {
+    undo(JE.session?.onUserChange('letterboxd-links', () => {
         processedItemIds.clear();
         lastVisibleItemId = null;
-    });
+    }));
 
     const LETTERBOXD_ICON_URL = JE.cdn.selfhst('svg/letterboxd.svg');
     const styleId = 'letterboxd-links-styles';
@@ -57,8 +57,11 @@ JE.initializeLetterboxdLinksScript = async function initializeLetterboxdLinksScr
                     vertical-align: middle;
                     margin-right: 5px;
                 }
+                ${flatLink('.letterboxd-link-icon')}
+                [data-je-metadata-icons] .itemExternalLinks > .letterboxd-link-icon::before { margin-right: 0; }
             `;
         document.head.appendChild(style);
+        undo(() => { style.remove(); });
     }
 
     function createLinkButton(label: string, url: string): HTMLAnchorElement {
@@ -68,7 +71,7 @@ JE.initializeLetterboxdLinksScript = async function initializeLetterboxdLinksScr
             button.className = 'button-link emby-button letterboxd-link';
         } else {
             button.className = 'button-link emby-button letterboxd-link letterboxd-link-icon';
-            button.style.setProperty('--je-icon-size', `${JE.helpers.getExternalLinkIconSize()}px`);
+            button.style.setProperty('--je-icon-size', `${externalLinkIconSize()}px`);
         }
         return button;
     }
@@ -89,10 +92,7 @@ JE.initializeLetterboxdLinksScript = async function initializeLetterboxdLinksScr
 
         const anchorElement = visiblePage.querySelector('.itemExternalLinks');
         // Clean up stale links on non-visible pages to prevent conflicts
-        document.querySelectorAll('#itemDetailPage.hide .letterboxd-link').forEach(staleLink => {
-            if (staleLink.previousSibling?.nodeType === Node.TEXT_NODE) staleLink.previousSibling.remove();
-            staleLink.remove();
-        });
+        removeLinks('#itemDetailPage.hide .letterboxd-link');
         if (!anchorElement || anchorElement.querySelector('.letterboxd-link')) return;
 
         isAddingLinks = true;
@@ -101,7 +101,7 @@ JE.initializeLetterboxdLinksScript = async function initializeLetterboxdLinksScr
             const item = decodeDetailsItem(await lookupItem(JE.helpers, itemId, false));
             // The SPA can reuse this detail DOM while the lookup is pending:
             // never attach the previous item's link to the new route/page.
-            if (hashItemId() !== itemId || !anchorElement.isConnected || visibleDetailPage() !== visiblePage || !session()) return;
+            if (stopped || hashItemId() !== itemId || !anchorElement.isConnected || visibleDetailPage() !== visiblePage || !session()) return;
             // A cancelled shared lookup returns null. Absence is not an
             // authoritative unsupported-type verdict; a later scan can retry.
             if (!item?.Type) return;
@@ -143,30 +143,27 @@ JE.initializeLetterboxdLinksScript = async function initializeLetterboxdLinksScr
     }
 
     let processingLetterboxd = false;
-    let letterboxdObserver: ObserverHandleLike | undefined | void;
+    // Jellyfin can draw the row of links again in place.
     function scheduleLetterboxdLinks(): void {
-        if (!JE.pluginConfig?.LetterboxdEnabled) {
-            letterboxdObserver?.disconnect();
-            console.log(`${logPrefix} Stopped - feature disabled`);
-            return;
-        }
-        if (processingLetterboxd) return;
+        if (processingLetterboxd || stopped) return;
         processingLetterboxd = true;
         const run = () => {
-            void addLetterboxdLinks();
             processingLetterboxd = false;
+            if (!stopped) void addLetterboxdLinks();
         };
         if (typeof requestIdleCallback !== 'undefined') requestIdleCallback(run, { timeout: 500 });
         else setTimeout(run, 100);
     }
-    // childList-only routes this through the shared body observer; a cached
-    // detail page re-shown by a class toggle is covered by the view-show hook.
-    letterboxdObserver = JE.helpers.createObserver('letterboxd-links', scheduleLetterboxdLinks, document.body, { childList: true, subtree: true });
-    JE.helpers.onViewPage(scheduleLetterboxdLinks);
+    undo(onDetailsRedrawn(JE.helpers, 'letterboxd-links', scheduleLetterboxdLinks));
+    undo(onDetailsDrawn(JE.helpers, () => { void addLetterboxdLinks(); }));
+    undo(() => {
+        stopped = true;
+        removeLinks('.letterboxd-link');
+    });
+}
 
-    // Initial check
-    // (The callback returns the scan's promise, as before, for callers that await it.)
-    if (typeof requestIdleCallback !== 'undefined') requestIdleCallback(() => addLetterboxdLinks(), { timeout: 1000 });
-    else setTimeout(() => addLetterboxdLinks(), 500);
-    console.log(`${logPrefix} Letterboxd links integration initialized successfully.`);
-};
+JE.initializeLetterboxdLinksScript = liveFeature(JE, {
+    name: 'letterboxd-links', config: ['LetterboxdEnabled', 'ShowLetterboxdLinkAsText'],
+    enabled: () => !!JE.pluginConfig?.LetterboxdEnabled,
+    start: startLetterboxdLinks
+});

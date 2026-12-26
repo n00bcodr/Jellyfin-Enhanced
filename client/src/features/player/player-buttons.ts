@@ -1,5 +1,6 @@
 import type { PlayerContext } from './context';
 import { createCustomElement } from '../shared/dom';
+import { osdElement } from '../shared/osd-playback';
 
 /**
  * Optional Picture-in-Picture and Jump to Last Position buttons in the player controls (upstream e9f24edd, #1127):
@@ -25,7 +26,7 @@ export function installPlayerButtons(context: PlayerContext) {
                 const video = getVideo();
                 // jellyfin-web has its own button on some devices; never show two.
                 return !!video && document.pictureInPictureEnabled && !video.disablePictureInPicture
-                    && !document.querySelector('.videoOsdBottom .btnPip:not(.hide)');
+                    && !osdElement('.videoOsdBottom .btnPip:not(.hide)');
             },
             press: () => {
                 const request = document.pictureInPictureElement
@@ -47,7 +48,7 @@ export function installPlayerButtons(context: PlayerContext) {
      * Called on every video-page DOM update.
      */
     JE.addPlayerButtons = () => {
-        const settingsButton = document.querySelector('.videoOsdBottom .btnVideoOsdSettings');
+        const settingsButton = osdElement('.videoOsdBottom .btnVideoOsdSettings');
         // Touch devices only: a mouse and keyboard already have the shortcut and the browser's PiP.
         const touch = window.matchMedia?.('(pointer: coarse)').matches === true;
         for (const spec of PLAYER_BUTTONS) {
@@ -76,4 +77,11 @@ export function installPlayerButtons(context: PlayerContext) {
             settingsButton.insertAdjacentElement('beforebegin', button);
         }
     };
+    JE.live?.feature({
+        name: 'player-buttons', settings: ['pipButtonEnabled', 'jumpBackButtonEnabled'], words: true,
+        apply({ words }) {
+            if (words) for (const spec of PLAYER_BUTTONS) document.getElementById(spec.id)?.remove();
+            JE.addPlayerButtons();
+        }
+    });
 }

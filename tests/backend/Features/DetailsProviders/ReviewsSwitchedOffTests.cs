@@ -37,10 +37,10 @@ public class ReviewsSwitchedOffTests
             var itemId = Guid.NewGuid();
             var library = new Mock<ILibraryManager>();
             library.Setup(x => x.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns(new List<Guid> { itemId });
-            library.Setup(x => x.GetItemById(itemId)).Returns(new Movie { Id = itemId, Name = "Reviewed film" });
+            library.Setup(x => x.GetItemById(itemId)).Returns(new Movie { Id = itemId, Name = "Reviewed film", ProviderIds = new() { ["Tmdb"] = "603" } });
             var repository = new Mock<IItemRepository>();
             repository.Setup(x => x.GetItemIdsList(It.IsAny<InternalItemsQuery>())).Returns(new List<Guid> { itemId });
-            services = [Plugin.Core.Manager, users.Object, library.Object, repository.Object];
+            services = [Plugin.Core.Manager, users.Object, library.Object, repository.Object, new UserTable(Viewer).Titles((itemId, "603"))];
         }
 
         public T Controller<T>(bool admin = false) where T : ControllerBase

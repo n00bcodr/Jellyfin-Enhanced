@@ -31,7 +31,8 @@
   // client/src/features/spoiler-guard/ownership.ts
   var ownership_exports = {};
   __export(ownership_exports, {
-    own: () => own
+    own: () => own,
+    whenListReady: () => whenListReady
   });
   function own(JE2, name, navigation = true) {
     let controller = new AbortController();
@@ -85,6 +86,44 @@
       reset();
       unregister?.();
     } };
+  }
+  function whenListReady(JE2, internal2, owner2, alive, ready, settled) {
+    const token = owner2.lease();
+    let stopped = false, unlisten = null;
+    const stop = () => {
+      stopped = true;
+      unlisten?.();
+      unlisten = null;
+    };
+    const active = () => !stopped && token.current() && JE2.pluginConfig?.SpoilerBlurEnabled === true && alive();
+    const wait = () => {
+      if (!active()) {
+        stop();
+        return;
+      }
+      settled?.();
+      unlisten ?? (unlisten = owner2.listen(window, "je:spoiler-state-changed", () => {
+        if (!active()) {
+          stop();
+          return;
+        }
+        if (internal2.isLoadOk()) {
+          stop();
+          ready();
+        }
+      }));
+    };
+    void internal2.whenLoaded().then(() => {
+      if (!active()) {
+        stop();
+        return;
+      }
+      if (internal2.isLoadOk()) {
+        stop();
+        ready();
+      } else wait();
+    }, wait);
+    return stop;
   }
 
   // client/generated-shared/publish/js/enhanced/spoilerguard/state.js.ts
@@ -145,8 +184,21 @@
       if (typeof input.removed !== "boolean") throw new Error("Invalid removed verdict");
       result.removed = input.removed;
     }
+    if (input.movieIds !== void 0) {
+      if (!Array.isArray(input.movieIds)) throw new Error("Invalid removed versions");
+      result.movieIds = input.movieIds.map((id) => {
+        if (typeof id !== "string") throw new Error("Invalid removed version");
+        return id;
+      });
+    }
     if (input.prefs !== void 0) result.prefs = decodePrefs(input.prefs);
     return result;
+  }
+
+  // client/src/core/live.ts
+  var KEEP_MS = 36 * 36e5;
+  function doubtKept(live) {
+    if (live) live.kept = { owner: "", since: Infinity };
   }
 
   // client/generated-shared/stub/client/src/features/spoiler-guard/host.ts
@@ -159,6 +211,9 @@
   var logPrefix = "🪼 Jellyfin Enhanced [SpoilerGuard]:";
   var enabledSeries = /* @__PURE__ */ new Set();
   var enabledMovies = /* @__PURE__ */ new Set();
+  var movieVersions = /* @__PURE__ */ new Map();
+  var versionsOf = (id) => movieVersions.get(normalizeId(id)) ?? [normalizeId(id)];
+  var forgetMovie = (id, removed = []) => [...versionsOf(id), ...removed.map(normalizeId)].forEach((version) => enabledMovies.delete(version));
   var enabledCollections = /* @__PURE__ */ new Set();
   var enabledPendingTmdb = /* @__PURE__ */ new Set();
   var tmdbToJellyfin = /* @__PURE__ */ new Map();
@@ -166,51 +221,170 @@
   var loaded = false;
   var loadOk = false;
   var statePromise = null;
+  var reading = false;
+  var reads = 0;
   var retryDelay = 0;
   function invalidateGuardedResponses() {
     const manager = JE.core.api.manager;
-    ["jellyseerr", "tmdb", "mdblist-ratings"].forEach((pattern) => manager?.clearCacheMatching?.(pattern));
+    ["jellyseerr", "tmdb", "mdblist-ratings", "/arr/"].forEach((pattern) => manager?.clearCacheMatching?.(pattern));
     window.dispatchEvent(new CustomEvent("je:spoiler-state-changed"));
+  }
+  var NO_TAG_STRIP = "none";
+  function tagStrip() {
+    const config = JE.pluginConfig;
+    const guarded2 = [...enabledSeries].map((id) => `s:${id}`).concat([...enabledMovies].map((id) => `m:${id}`), [...enabledCollections].map((id) => `c:${id}`)).sort();
+    const genres = config?.SpoilerStripTags !== false && userPrefs.HideTags !== false;
+    const ratings = config?.SpoilerStripRatings !== false && userPrefs.HideRatings !== false;
+    const titles2 = config?.SpoilerReplaceTitle !== false && userPrefs.ReplaceEpisodeTitles !== false || config?.SpoilerStripOverview !== false && userPrefs.HideEpisodeDescriptions !== false;
+    if (config?.SpoilerBlurEnabled !== true || !guarded2.length || !(genres || ratings || titles2)) return NO_TAG_STRIP;
+    return `${genres}|${ratings}|${titles2}|${guarded2.join(",")}`;
+  }
+  var readUnder = null;
+  var unanswered = /* @__PURE__ */ new Set();
+  var changes = 0;
+  function reloadStrippedTags() {
+    if (unanswered.size > 0 || tagStrip() === (readUnder ?? NO_TAG_STRIP)) return;
+    readUnder = tagStrip();
+    readTagsAgain();
+  }
+  function readTagsAgain() {
+    try {
+      void ctx.peer("tagPipeline")?.invalidateServerCache?.();
+    } catch (e) {
+      console.warn(`${logPrefix} tag cache invalidation failed:`, e);
+    }
   }
   function request(path, options) {
     const token = owner.lease();
     token.check();
     const response = JE.core.api.plugin(path, { ...options, signal: token.signal });
     if (!options?.method || options.method === "GET") return response;
-    return response.then(function(result) {
-      if (token.current()) invalidateGuardedResponses();
+    changes++;
+    const change = response.then(function(result) {
+      if (token.current()) {
+        doubtKept(JE.live);
+        invalidateGuardedResponses();
+      }
       return result;
+    }).finally(() => {
+      unanswered.delete(change);
+      owner.later(() => {
+        reloadStrippedTags();
+        followOnPage();
+      }, 0);
     });
+    unanswered.add(change);
+    return JE.live?.wrote(change) ?? change;
+  }
+  var known = () => JSON.stringify([
+    ...[enabledSeries, enabledMovies, enabledCollections, enabledPendingTmdb].map((ids) => [...ids].sort()),
+    Object.entries(userPrefs).map(String).sort()
+  ]);
+  var titles = () => new Set([...enabledSeries].map((id) => `s:${id}`).concat([...enabledMovies].map((id) => `m:${id}`), [...enabledCollections].map((id) => `c:${id}`)));
+  var wishes = () => JSON.stringify(Object.entries(userPrefs).filter(([key]) => key !== "SkipDisableConfirm").map(String).sort());
+  var onPage = null;
+  var rulesDue = false;
+  function followOnPage(rules = false) {
+    rulesDue || (rulesDue = rules);
+    if (unanswered.size > 0) return;
+    const before = onPage, now = onPage = { wishes: wishes(), titles: titles() }, all = rulesDue || before?.wishes !== now.wishes;
+    rulesDue = false;
+    if (!before) return;
+    const changed = new Set([...before.titles].filter((id) => !now.titles.has(id)).concat([...now.titles].filter((id) => !before.titles.has(id))));
+    if (changed.size || all) internal.followOnPage(changed, all);
+  }
+  var guarded = false;
+  internal.everGuarded = () => guarded || (guarded = internal.hasAnyState());
+  function put(data) {
+    const value = decodeState(data), had = known();
+    internal.everGuarded();
+    enabledSeries.clear();
+    enabledMovies.clear();
+    enabledCollections.clear();
+    enabledPendingTmdb.clear();
+    Object.keys(value.Series || {}).forEach((key) => enabledSeries.add(normalizeId(key)));
+    Object.keys(value.Movies || {}).forEach((key) => enabledMovies.add(normalizeId(key)));
+    Object.keys(value.Collections || {}).forEach((key) => enabledCollections.add(normalizeId(key)));
+    Object.keys(value.PendingTmdb || {}).forEach((key) => enabledPendingTmdb.add(String(key).toLowerCase()));
+    userPrefs = value.Prefs || {};
+    reading = false;
+    loaded = true;
+    loadOk = true;
+    retryDelay = 0;
+    return known() !== had;
+  }
+  internal.takeState = function(stored) {
+    const again = loaded && loadOk;
+    if (!stored) {
+      void readAgain();
+      return;
+    }
+    reads++;
+    statePromise = Promise.resolve();
+    if (!put(stored) && again) return;
+    reloadStrippedTags();
+    invalidateGuardedResponses();
+    followOnPage();
+    rescanTags("list change");
+  };
+  internal.rulesChanged = function() {
+    reloadStrippedTags();
+    if (!internal.hasAnyState()) return;
+    invalidateGuardedResponses();
+    followOnPage(true);
+  };
+  internal.startState = function(open) {
+    resetState();
+    if (open) {
+      readUnder = NO_TAG_STRIP;
+      invalidateGuardedResponses();
+    }
+    return internal.loadState();
+  };
+  internal.endState = function() {
+    const guarded2 = titles(), stripped = (readUnder ?? NO_TAG_STRIP) !== NO_TAG_STRIP;
+    owner.reset();
+    resetState();
+    loaded = loadOk = true;
+    invalidateGuardedResponses();
+    if (stripped) readTagsAgain();
+    internal.followOnPage(guarded2, false);
+  };
+  function rescanTags(when) {
+    try {
+      ctx.peer("tagPipeline")?.clearProcessed?.();
+      ctx.peer("tagPipeline")?.scheduleScan?.();
+    } catch (e) {
+      console.warn(`${logPrefix} ${when} tag rescan failed:`, e);
+    }
   }
   internal.loadState = function() {
     if (statePromise) return statePromise;
     const requestToken = owner.lease();
     const prefetchedState = JE.takePrefetched?.("SpoilerBlurSeries");
+    const wasLoaded = loaded;
+    const again = loaded && loadOk;
+    const before = changes;
+    const read = ++reads;
+    reading = true;
     statePromise = (prefetchedState ? Promise.resolve(prefetchedState) : request("/spoiler-blur/series")).then(function(data) {
       if (!requestToken.current()) return;
-      const value = decodeState(data);
-      enabledSeries.clear();
-      enabledMovies.clear();
-      enabledCollections.clear();
-      enabledPendingTmdb.clear();
-      tmdbToJellyfin.clear();
-      Object.keys(value.Series || {}).forEach((key) => enabledSeries.add(normalizeId(key)));
-      Object.keys(value.Movies || {}).forEach((key) => enabledMovies.add(normalizeId(key)));
-      Object.keys(value.Collections || {}).forEach((key) => enabledCollections.add(normalizeId(key)));
-      Object.keys(value.PendingTmdb || {}).forEach((key) => enabledPendingTmdb.add(String(key).toLowerCase()));
-      userPrefs = value.Prefs || {};
-      loaded = true;
-      loadOk = true;
-      retryDelay = 0;
-      try {
-        ctx.peer("tagPipeline")?.clearProcessed?.();
-        ctx.peer("tagPipeline")?.scheduleScan?.();
-      } catch (e) {
-        console.warn(`${logPrefix} post-load tag rescan failed:`, e);
+      if (read !== reads) return statePromise ?? void 0;
+      if (changes !== before || unanswered.size > 0) {
+        return Promise.allSettled(unanswered).then(() => requestToken.current() ? readAgain() : void 0);
       }
+      const different = put(data);
+      if (again && !different) return;
+      readUnder ?? (readUnder = tagStrip());
+      reloadStrippedTags();
+      if (wasLoaded) invalidateGuardedResponses();
+      followOnPage();
+      rescanTags("post-load");
     }).catch(function(err) {
       if (!requestToken.current()) return;
+      if (read !== reads) return statePromise ?? void 0;
       console.error(`${logPrefix} state load failed; downstream consumers will fail closed:`, err);
+      reading = false;
       loaded = true;
       loadOk = false;
       statePromise = null;
@@ -218,19 +392,18 @@
       owner.later(() => {
         if (!statePromise) void internal.loadState();
       }, retryDelay);
-      try {
-        ctx.peer("tagPipeline")?.clearProcessed?.();
-        ctx.peer("tagPipeline")?.scheduleScan?.();
-      } catch (e) {
-        console.warn(`${logPrefix} post-failure tag rescan failed:`, e);
-      }
+      rescanTags("post-failure");
     });
     return statePromise;
   };
+  function readAgain() {
+    statePromise = null;
+    return internal.loadState();
+  }
   internal.whenLoaded = function() {
     if (JE.pluginConfig?.SpoilerBlurEnabled !== true) return Promise.resolve();
-    if (loaded) return Promise.resolve();
-    return statePromise || internal.loadState();
+    if (loaded && (!loadOk || enabledPendingTmdb.size === 0)) return Promise.resolve();
+    return loaded && !reading ? readAgain() : internal.loadState();
   };
   internal.isStateLoaded = function() {
     return loaded;
@@ -241,14 +414,22 @@
   internal.isLoaded = function() {
     return loaded;
   };
+  internal.guardKey = function(kind, id) {
+    return `guard:${kind}:${kind === "movie" ? [...versionsOf(id)].sort()[0] : kind === "tmdb" ? String(id) : normalizeId(id)}`;
+  };
+  var goesOn = (kind, id) => JE.core?.answerFirst?.unconfirmed(internal.guardKey(kind, id)) === true;
   internal.isEnabledFor = function(id) {
-    return enabledSeries.has(normalizeId(id));
+    return enabledSeries.has(normalizeId(id)) || goesOn("series", id);
   };
   internal.isMovieEnabledFor = function(id) {
-    return enabledMovies.has(normalizeId(id));
+    return versionsOf(id).some((version) => enabledMovies.has(version)) || goesOn("movie", id);
+  };
+  internal.noteMovieVersions = function(ids) {
+    const versions = ids.map(normalizeId);
+    versions.forEach((version) => movieVersions.set(version, versions));
   };
   internal.isCollectionEnabledFor = function(id) {
-    return enabledCollections.has(normalizeId(id));
+    return enabledCollections.has(normalizeId(id)) || goesOn("collection", id);
   };
   internal.isMovieInScope = async function(id) {
     const scopeToken = owner.lease();
@@ -256,7 +437,7 @@
     scopeToken.check();
     if (!internal.isLoadOk()) throw new Error("Spoiler Guard state unavailable");
     if (internal.isMovieEnabledFor(id)) return true;
-    if (enabledCollections.size === 0) return false;
+    if (enabledCollections.size === 0 && (enabledMovies.size === 0 || movieVersions.has(normalizeId(id)))) return false;
     const token = owner.lease();
     const result = await request(`/spoiler-blur/movies/${encodeURIComponent(normalizeId(id))}/in-scope`);
     token.check();
@@ -303,9 +484,11 @@
   internal.disableForMovie = function(id) {
     const requestToken = owner.lease();
     const normalized = normalizeId(id);
-    return request(`/spoiler-blur/movies/${encodeURIComponent(normalized)}`, { method: "DELETE", skipRetry: true }).then(function() {
+    return request(`/spoiler-blur/movies/${encodeURIComponent(normalized)}`, { method: "DELETE", skipRetry: true }).then(function(raw) {
       if (!requestToken.current()) return;
-      enabledMovies.delete(normalized);
+      const { movieIds, removed } = decodeMutation(raw);
+      forgetMovie(normalized, movieIds);
+      if (removed && !movieIds) void readAgain();
     });
   };
   internal.enableForCollection = function(id, name) {
@@ -334,7 +517,7 @@
   };
   internal.isTmdbEnabled = function(mediaType, tmdbId, jellyfinMediaId) {
     const key = pendingKey(mediaType, tmdbId);
-    if (key && enabledPendingTmdb.has(key)) return true;
+    if (key && (enabledPendingTmdb.has(key) || goesOn("tmdb", key))) return true;
     const jellyfinId = jellyfinMediaId || (key ? tmdbToJellyfin.get(key) : null);
     if (!jellyfinId) return false;
     if (mediaType === "movie") return internal.isMovieEnabledFor(jellyfinId);
@@ -387,7 +570,8 @@
       if (response?.removedFrom === "series" && response.jellyfinId) {
         enabledSeries.delete(normalizeId(response.jellyfinId));
       } else if (response?.removedFrom === "movie" && response.jellyfinId) {
-        enabledMovies.delete(normalizeId(response.jellyfinId));
+        forgetMovie(response.jellyfinId, response.movieIds);
+        if (!response.movieIds) void readAgain();
       }
       return response;
     });
@@ -410,15 +594,22 @@
   };
   function resetState() {
     statePromise = null;
+    reading = false;
+    unanswered.clear();
     retryDelay = 0;
     loaded = false;
     loadOk = false;
     enabledSeries.clear();
     enabledMovies.clear();
+    movieVersions.clear();
     enabledCollections.clear();
     enabledPendingTmdb.clear();
     tmdbToJellyfin.clear();
     userPrefs = {};
+    guarded = false;
+    readUnder = null;
+    onPage = null;
+    rulesDue = false;
   }
   JE.session?.onUserChange("spoilerguard-state", resetState);
   JE.core?.lifecycle?.register("spoiler-guard-state").onTeardown(resetState);

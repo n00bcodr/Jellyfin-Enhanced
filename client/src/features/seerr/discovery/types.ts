@@ -1,7 +1,8 @@
 /** Shared contracts of the Seerr discovery sections and their public facades. */
+import type { LiveChange } from '../../../core/live';
+import type { AppendSliceOptions } from '../details/scroll/card-batches';
 export type FilterMode = 'mixed' | 'movies' | 'tv';
 export type FeedKind = 'tv' | 'movie';
-export type DiscoveryMode = 'dual-feed' | 'client-paged' | 'one-shot';
 
 /**
  * One Seerr search-result row. The object is handed unchanged to the shared card
@@ -50,7 +51,24 @@ export interface GenreSliderEntry { readonly id: number; readonly name: string; 
 export interface NamedTmdbInfo { readonly name: string; readonly tmdbId?: string | null }
 export interface FeedIds { tv: number | null; movie: number | null }
 
-export interface ManagedFetchOptions { readonly signal?: AbortSignal | undefined }
+export interface ManagedFetchOptions<T = unknown> {
+    readonly signal?: AbortSignal | undefined;
+    /**
+     * Given by a page that corrects what it shows: a first page the server still has from the evening before is then the
+     * answer, at once, and Seerr's own is asked for right after it and comes here if it reads differently.
+     */
+    readonly onFresh?: ((answer: T) => void) | undefined;
+    /**
+     * With `onFresh`: the answer is also what the next page load opens with, before the server is asked (core/kept-pages.ts, which the page has loaded). When
+     * it is then refused to this user, `onRefused` is told: what is shown must go. When Seerr's own answer cannot be had,
+     * `onAway` is told: what is shown stays.
+     */
+    readonly kept?: boolean | undefined;
+    readonly onRefused?: ((error: unknown) => void) | undefined;
+    readonly onAway?: (() => void) | undefined;
+    /** Throws for an answer that can't be read. The request has then failed and nothing is kept, so a retry asks again. */
+    readonly check?: ((answer: unknown) => unknown) | undefined;
+}
 
 export interface SessionScope<T> {
     has(key: string | number): boolean;
@@ -74,15 +92,22 @@ export interface ScrollState {
     activeScrollObserver: IntersectionObserver | null;
     fill?: (() => void) | null;
 }
-export interface ScrollOptions { horizontal?: boolean; trackSelector?: string; scrollerSelector?: string }
-
-export interface AppendSliceOptions {
-    readonly syncCount?: number;
-    readonly isCurrent?: (() => boolean) | undefined;
+export interface ScrollOptions {
+    horizontal?: boolean;
+    trackSelector?: string;
+    scrollerSelector?: string;
+    /** The retries are used up: the retry row shows next. */
+    onGiveUp?: () => void;
 }
+
 export interface AppendCardsOptions {
     readonly cardClass?: string;
     readonly isCurrent?: (() => boolean) | undefined;
+}
+export interface CorrectCardsOptions {
+    readonly cardClass?: string;
+    /** The answer is everything the container shows: titles it does not have go, and its order is the cards' order. */
+    readonly whole?: boolean;
 }
 export interface PageReadyOptions {
     readonly type?: 'list' | 'detail';
@@ -161,6 +186,8 @@ export interface DiscoveryMenuFacade {
     openMenu(options: MenuOptions): () => void;
     menuRow(name: string, iconName: string, iconHidden: boolean): MenuRow;
     groupedMenuRoom(groupCount: number): number;
+    /** Closes the open menu when the button it hangs from has left the page. */
+    closeOrphan(): void;
 }
 
 // ---- A list being replaced (busy.ts), the role line (roles.ts) -----------------------------------
@@ -169,6 +196,7 @@ export interface DiscoveryBusyFacade {
     hold(control: Element | null | undefined): void;
     release(list: HTMLElement | null | undefined): void;
     mark(section: Element | null | undefined): void;
+    show(): void;
     heldAt(section: HTMLElement, header: HTMLElement): number;
     readonly HOLD_LIST_MS: number;
 }
@@ -345,6 +373,28 @@ export interface DiscoveryAddressFacade {
     go(hash: string, options?: { readonly push?: boolean; readonly state?: unknown }): void;
 }
 
+/** What a navigation record holds (navigation-record.ts). */
+export interface NavigationState {
+    /** The page visible when the navigation started, and what its list held: it stays visible for a moment (stale). */
+    readonly visibleAtNavigation: Element | null;
+    readonly visibleContentAtNavigation: string;
+    /** The address that navigation was to. */
+    readonly snapshotHash: string | null;
+    /** The page the router showed, and the address it was shown for. */
+    readonly shownView: HTMLElement | null;
+    readonly shownViewHash: string | null;
+}
+/** Public `JE.discoveryEntry` surface: what the sections need before their own modules load. */
+export interface DiscoveryEntryFacade {
+    idFromDetailUrl(): string | null;
+    idFromListParam(param: string): () => string | null;
+    listSignature(page: Element | null): string;
+    navigationState(): NavigationState;
+    isSectionPage(): boolean;
+    fetchWithManagedRequest(path: string, cachePrefix: string, options?: ManagedFetchOptions): Promise<unknown>;
+    fetchTmdbGenreList(mediaType: FeedKind, options?: ManagedFetchOptions): Promise<GenreListEntry[]>;
+}
+
 /** Public `JE.discoveryFilter` surface; it is read at call time by every consumer. */
 export interface DiscoveryFilterFacade {
     MODES: { readonly MIXED: 'mixed'; readonly MOVIES: 'movies'; readonly TV: 'tv' };
@@ -380,6 +430,7 @@ export interface DiscoveryFilterFacade {
     createSessionCache<T>(name: string, isValid: (value: unknown) => value is T): SessionCache<T>;
     createCardsFragment(results: SeerrResult[], options?: { readonly cardClass?: string }): DocumentFragment;
     appendCards(container: HTMLElement, results: SeerrResult[], options?: AppendCardsOptions): Promise<number>;
+    correctCards(container: HTMLElement, results: SeerrResult[], options?: CorrectCardsOptions): void;
     appendInSlices<T>(container: HTMLElement, items: readonly T[], createCard: (item: T) => HTMLElement | null,
         options?: AppendSliceOptions): Promise<number>;
     cardsInView(container: HTMLElement, options?: { readonly horizontal?: boolean }): number;
@@ -435,7 +486,10 @@ export type DiscoveryConfigKey = 'JellyseerrShowNetworkDiscovery' | 'JellyseerrS
     'JellyseerrShowGenreDiscovery' | 'JellyseerrShowTagDiscovery' | 'JellyseerrShowCollectionDiscovery';
 
 export interface DiscoveryController {
+    readonly configKey: DiscoveryConfigKey;
     initialize(): void;
+    /** Brings what is shown up to date after a change of the settings, in place. */
+    follow(change: LiveChange): Promise<void>;
     cleanup(): void;
     render(): Promise<void>;
     handlePageNavigation(view?: unknown, element?: unknown): void;

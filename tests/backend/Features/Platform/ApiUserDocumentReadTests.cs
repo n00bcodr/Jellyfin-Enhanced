@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Settings;
@@ -114,7 +115,7 @@ public class ApiUserDocumentReadTests
         try
         {
             reader.Start();
-            Assert.True(SpinWait.SpinUntil(() => (reader.ThreadState & ThreadState.WaitSleepJoin) != 0, TimeSpan.FromSeconds(10)));
+            Assert.True(SpinWait.SpinUntil(() => (reader.ThreadState & ThreadState.WaitSleepJoin) != 0, Until.Hang));
             // Meanwhile the file holds a good list again, and something holds it open (an antivirus scan).
             File.WriteAllText(path, Kept);
             held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
@@ -125,7 +126,7 @@ public class ApiUserDocumentReadTests
         }
         try
         {
-            Assert.True(reader.Join(TimeSpan.FromSeconds(10)));
+            Assert.True(reader.Join(Until.Hang));
         }
         finally
         {
@@ -152,10 +153,11 @@ public class ApiUserDocumentReadTests
         lock (f.Core.Manager.GetUserFileLock(c.User, "shortcuts.json"))
         {
             saver.Start();
-            Assert.False(saver.Join(TimeSpan.FromMilliseconds(500)), "the save waits while the lock is held");
+            Until.BlockedOrEnded(saver);
+            Assert.True(saver.IsAlive, "the save waits while the lock is held");
             Assert.False(File.Exists(Path.Combine(f.Core.ConfigRoot, c.User, "shortcuts.json")));
         }
-        Assert.True(saver.Join(TimeSpan.FromSeconds(10)));
+        Assert.True(saver.Join(Until.Hang));
         Assert.IsType<OkObjectResult>(answer);
         Assert.Contains("\"Q\"", File.ReadAllText(Path.Combine(f.Core.ConfigRoot, c.User, "shortcuts.json")), StringComparison.Ordinal);
     }
@@ -189,7 +191,7 @@ public class ApiUserDocumentReadTests
     }
 
     [Fact]
-    public void NewUserStillGetsSeededDefaults()
+    public void ANewUserGetsTheDefaultsAndNothingIsStoredByReadingThem()
     {
         using var f = new ApiPluginFixture();
         f.Plugin.Configuration.HiddenContentDefaultFilterSearch = true;
@@ -198,7 +200,30 @@ public class ApiUserDocumentReadTests
         var hidden = Assert.IsType<UserHiddenContent>(Assert.IsType<OkObjectResult>(c.Hidden.GetUserHiddenContent(c.User)).Value);
         Assert.Empty(hidden.Items);
         Assert.True(hidden.Settings.FilterSearch);
+        Assert.True(UserSettings(c).GetProperty("HiddenContent").GetProperty("Settings").GetProperty("FilterSearch").GetBoolean());
+        // The first hide creates the file, and only then can it be told from a file whose owner switched filtering off.
+        Assert.False(File.Exists(Path.Combine(f.Core.ConfigRoot, c.User, "hidden-content.json")));
         var shortcuts = Assert.IsType<UserShortcuts>(Assert.IsType<OkObjectResult>(c.Settings.GetUserSettingsShortcuts(c.User)).Value);
         Assert.Empty(shortcuts.Shortcuts);
+    }
+
+    // Shown as empty, a damaged file looked like nothing had ever been saved. These two reads change nothing on disk.
+    [Fact]
+    public void UnreadableElsewhereSettingsAndBookmarksAreNotAnsweredAsEmpty()
+    {
+        using var f = new ApiPluginFixture();
+        var user = Guid.NewGuid();
+        var c = Build(f, user);
+        var bookmarks = ApiAssetTests.Sibling<JeBookmarksController>(c.Platform, f.Core, f.Core.Manager);
+        Assert.NotEqual(JsonValueKind.Null, UserSettings(c).GetProperty("Elsewhere").ValueKind);
+        Assert.IsType<OkObjectResult>(bookmarks.GetUserBookmark(c.User));
+
+        var elsewhere = Store(f, user, "elsewhere.json", "{\"Region\":");
+        var bookmark = Store(f, user, "bookmark.json", "{\"Bookmarks\":{");
+        Assert.Equal(JsonValueKind.Null, UserSettings(c).GetProperty("Elsewhere").ValueKind);
+        Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(bookmarks.GetUserBookmark(c.User)).StatusCode);
+        Assert.Equal("{\"Region\":", File.ReadAllText(elsewhere));
+        Assert.Equal("{\"Bookmarks\":{", File.ReadAllText(bookmark));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(elsewhere)!, "*.corrupt-*"));
     }
 }

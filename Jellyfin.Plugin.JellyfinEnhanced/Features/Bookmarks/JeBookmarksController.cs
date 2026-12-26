@@ -20,7 +20,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks
             UserConfigurationManager userConfigurationManager)
             : base(userManager, logger, userConfigurationManager)
         {
-            _userDisplayResolver = new UserDisplayResolver(userManager);
+            _userDisplayResolver = new UserDisplayResolver(_requestUsers);
         }
 
         [HttpGet("user-settings/{userId}/bookmark-document")]
@@ -37,6 +37,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks
 
         [HttpPost("user-settings/{userId}/bookmark-document")]
         [Authorize]
+        [RequestSizeLimit(BodyLimits.UserDocument)]
         public IActionResult MutateBookmarkDocument(string userId, [FromBody] BookmarkMutationRequest request)
         {
             var denied = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
@@ -45,11 +46,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks
             try
             {
                 if (!new Features.Bookmarks.Services.BookmarkDocumentService(_userConfigurationManager).TryMutate(authorizedUserId, request, out var receipt))
-                    return Conflict(new { message = "Bookmarks changed in another tab or on the server. Reload before saving again." });
+                    return Conflict(new { message = "Bookmarks changed in another tab or on the server. Read them again, then save." });
                 return TransportJson.Create(receipt);
             }
             catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-            catch (Exception ex) when (ex is System.IO.IOException || ex is System.IO.InvalidDataException || ex is Newtonsoft.Json.JsonException)
+            catch (Exception ex) when (ex is not UserDocumentTooLargeException && (ex is System.IO.IOException || ex is System.IO.InvalidDataException || ex is Newtonsoft.Json.JsonException))
             { return StatusCode(500, new { message = "Bookmarks could not be saved. The stored document has been preserved." }); }
         }
 
@@ -65,13 +66,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks
                 return authorizationResult;
             }
 
-            var userConfig = _userConfigurationManager.GetUserConfiguration<UserBookmark>(authorizedUserId, "bookmark.json");
-            return Ok(userConfig);
+            try
+            {
+                return Ok(_userConfigurationManager.ReadUserConfiguration<UserBookmark>(authorizedUserId, "bookmark.json"));
+            }
+            catch (Exception)
+            {
+                // The read has logged why.
+                return StatusCode(500, new { success = false, message = "Bookmarks could not be read. Please retry." });
+            }
         }
 
         [HttpPost("user-settings/{userId}/bookmark.json")]
         [Authorize]
         [Produces("application/json")]
+        [RequestSizeLimit(BodyLimits.UserDocument)]
         public IActionResult SaveUserBookmark(string userId, [FromBody] UserBookmark userConfiguration)
         {
             var authorizationResult = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
@@ -82,11 +91,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks
 
             try
             {
-                _userConfigurationManager.SaveUserConfiguration(authorizedUserId, "bookmark.json", userConfiguration);
+                _userConfigurationManager.ReplaceUserConfiguration(authorizedUserId, "bookmark.json", userConfiguration);
                 _logger.Info($"Saved enhanced bookmarks for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to bookmark.json");
                 return Ok(new { success = true, file = "bookmark.json" });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
                 _logger.Error($"Failed to save enhanced bookmarks for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save enhanced bookmarks." });
@@ -123,6 +132,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks
                 return BadRequest(new { success = false, message = "ItemId is required." });
             }
 
+            if (Newtonsoft.Json.JsonConvert.SerializeObject(payload).Length > Services.BookmarkDocumentService.MaxRecordChars)
+            {
+                return BadRequest(new { success = false, message = "This bookmark is too large." });
+            }
+
             var now = DateTime.UtcNow.ToString("o");
             var bookmarkId = $"Bm_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N").Substring(0, 9)}";
 
@@ -150,7 +164,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks
                 _logger.Info($"Added bookmark {bookmarkId} for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}");
                 return Ok(new { success = true, id = bookmarkId });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
                 _logger.Error($"Failed to add bookmark for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to add bookmark." });

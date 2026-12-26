@@ -225,34 +225,61 @@ export function createFlow(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         return kinds;
     }
 
-    /** Hosts waiting for an image of theirs to load before they are asked about (awaitImages). */
-    const awaitingImages = new WeakSet<HTMLElement>();
+    /** The images each card is waiting for, and how its wait ends (awaitImages, endImageWait). */
+    const imageWaits = new WeakMap<CardController, { waiting: Set<HTMLImageElement>; stop: () => void }>();
+    /** Images whose load or failure was heard: one of them without a size has none, and is there. */
+    const settledImages = new WeakSet<EventTarget>();
 
     /**
      * Whether a slot holds an image that has not finished loading (a flag, a logo): its chips do not have the boxes
-     * they will have, and two layouts of empty boxes prove nothing.
+     * they will have, and two layouts of empty boxes prove nothing. One the fit left out has no box either way, and
+     * may never load: a browser puts off a lazy image that is not shown.
      */
     function imagesLoading(slot: Element): boolean {
-        for (const img of slot.querySelectorAll('img')) if (!img.complete) return true;
+        for (const img of slot.querySelectorAll('img')) if (!img.complete && !img.closest('[data-je-overflow]')) return true;
         return false;
     }
 
-    /** Decide a card's layout again when one of its images has loaded or failed (neither event bubbles: heard on the way down to it). */
+    /**
+     * Decide a card's layout again when one of its images has loaded or failed (neither event bubbles: heard on the way
+     * down to it), each of them: a failed image is `complete` before its event, which takes its chip away. So one without
+     * a size is waited for too, though it can also be a loaded SVG that has none: once, until its event has been heard.
+     * The listeners are the card's, and go with it (endImageWait): a host is reused for other cards.
+     */
     function awaitImages(ctrl: CardController): void {
         const host = ctrl.host;
-        if (awaitingImages.has(host)) return;
-        awaitingImages.add(host);
-        const settled = () => {
-            host.removeEventListener('load', settled, true);
-            host.removeEventListener('error', settled, true);
-            awaitingImages.delete(host);
-            if (!host.isConnected || s.controllers.get(host) !== ctrl || !ctrl.layout) return;
+        const unsettled = Array.from(host.querySelectorAll('img')).filter((img) => !img.complete || (img.naturalWidth === 0 && !settledImages.has(img)));
+        if (!unsettled.length) return;
+        const known = imageWaits.get(ctrl);
+        if (known) {
+            for (const img of unsettled) known.waiting.add(img);
+            return;
+        }
+        const waiting = new Set(unsettled);
+        const settled = (event: Event) => {
+            if (event.target) settledImages.add(event.target);
+            for (const img of waiting) if (img === event.target || !host.contains(img)) waiting.delete(img);
+            if (!waiting.size) endImageWait(ctrl);
+            if (!host.isConnected || !ctrl.layout) return;
             syncFlow(ctrl, deps.resolveLayout(ctrl));
-            // Its container has another size: where the whole-pixel pass put it no longer holds.
-            deps.snapAgain(ctrl);
+            // Its container has another size: the rows it was given room for, and where the whole-pixel pass put it, no longer hold.
+            deps.refitCard(ctrl);
         };
         host.addEventListener('load', settled, true);
         host.addEventListener('error', settled, true);
+        imageWaits.set(ctrl, {
+            waiting,
+            stop: () => {
+                host.removeEventListener('load', settled, true);
+                host.removeEventListener('error', settled, true);
+            },
+        });
+    }
+
+    /** End a card's wait for images: they are all there, or the card is given up (groups.ts forget). */
+    function endImageWait(ctrl: CardController): void {
+        imageWaits.get(ctrl)?.stop();
+        imageWaits.delete(ctrl);
     }
 
     /** The kinds of slot of a card that can be asked about now; a card with a slot whose images are still loading is asked about that slot later. */
@@ -484,7 +511,7 @@ export function createFlow(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
     }
 
     return {
-        forgetPageCss, flowFor, syncFlow, decideFlow, markFlow, layeredFlow, measurableKinds, awaitSize, awaitImages,
+        afterPaint, forgetPageCss, flowFor, syncFlow, decideFlow, markFlow, layeredFlow, measurableKinds, awaitSize, awaitImages, endImageWait,
         imagesLoading, queueReprobe, inspectLater,
     };
 }

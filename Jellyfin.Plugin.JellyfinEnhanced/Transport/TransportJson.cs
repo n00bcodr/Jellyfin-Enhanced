@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
@@ -24,4 +25,12 @@ internal static class TransportJson
     }
 
     internal static JsonResult Create(object value) => new(value, Options);
+
+    /// <summary>The digest of a part of an answer as it is sent, for comparing it. Made as it is written: a long list is not in memory a second time.</summary>
+    internal static string DigestOf(object value)
+    {
+        using var digest = SHA256.Create();
+        using (var into = new CryptoStream(Stream.Null, digest, CryptoStreamMode.Write)) JsonSerializer.Serialize(into, value, Options);
+        return Convert.ToHexStringLower(digest.Hash!);
+    }
 }

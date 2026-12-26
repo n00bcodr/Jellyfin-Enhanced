@@ -5,21 +5,29 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { createHarness, plain, jsRoot } from '../../../helpers/harness.mjs';
 import { bootGenerated, HARNESS_CACHE_KEY, settle } from '../../../helpers/admin-config-page.mjs';
-import { setup, OLD_FORM, POSITION_GROUPS, ALSO_WRITES, PAGE_FIELDS } from '../../../helpers/admin-tags-page.mjs';
+import { sharedAdminPage, OLD_FORM, POSITION_GROUPS, ALSO_WRITES, PAGE_FIELDS } from '../../../helpers/admin-tags-page.mjs';
 
 const require = createRequire(import.meta.url);
+
+const { setup } = sharedAdminPage();
+const PREVIEW = 'enhanced/settingspanel/ui-panel-tag-preview.js';
+const { setup: setupWithPreview } = sharedAdminPage({ sections: ['layout-display'], modules: [PREVIEW] });
 
 test('every old-form control writes exactly its own field (oracle from the old form, payload delta per control)', async t => {
   const declared = new Map();
   const driven = [];
   const displayOnly = [];
-  // Two starting points, so every control is enabled in one: server cache on, then off.
-  for (const serverMode of [true, false]) {
-    const h = setup(t, { config: { NativePosterTagsEnabled: true, TagStylesEnabled: true, TagCacheServerMode: serverMode, StatusTagsEnabled: true } });
+  const { allSections } = setup(t, { sections: ['layout-display'] });
+  for (const s of allSections) for (const f of s.fields || []) declared.set(f.id, f.key);
+  for (const [id, key] of Object.entries(OLD_FORM.fields)) assert.equal(declared.get(id), key, `${id} is declared for ${key}, as on the old form`);
+  // Two starting points, so every control is enabled in one: server cache on, then off. Each section is driven on a page
+  // of its own; "every declared field" (page-groups) changes the same controls with every section on one page.
+  for (const serverMode of [true, false]) for (const section of allSections) {
+    const own = Object.entries(OLD_FORM.fields).filter(([id]) => (section.fields || []).some((f) => f.id === id));
+    if (own.every(([id]) => driven.includes(id))) continue;
+    const h = setup(t, { sections: [section.id], config: { NativePosterTagsEnabled: true, TagStylesEnabled: true, TagCacheServerMode: serverMode, StatusTagsEnabled: true } });
     await h.settle(); await h.settle();
-    for (const s of h.A.sections) for (const f of s.fields || []) declared.set(f.id, f.key);
-    for (const [id, key] of Object.entries(OLD_FORM.fields)) {
-      assert.equal(declared.get(id), key, `${id} is declared for ${key}, as on the old form`);
+    for (const [id, key] of own) {
       if (driven.includes(id)) continue;
       const before = structuredClone(h.server);
       const count = h.patches.length;
@@ -57,6 +65,7 @@ test('every old-form control writes exactly its own field (oracle from the old f
       const el = h.$(`[data-je-setting-id="${id}"]`);
       if (el?.type === 'checkbox' && /(?:TagsEnabled|CacheServerMode|PosterTagsEnabled|StylesEnabled)$/.test(key)) { h.change(el, !expected); await h.ctx.flush(); }
     }
+    h.ctx.dispose();
   }
   for (const id of Object.keys(OLD_FORM.fields)) if (!driven.includes(id)) displayOnly.push(id);
   // Shown but not editable on its own: the browser cache follows the server cache switch.
@@ -78,11 +87,16 @@ test('the page writes only the fields its sections declare, the list the server 
   await h.save();
   assert.deepEqual(h.patches.map((p) => p.Changes), [{ TagsHideOnHover: true }]);
   assert.equal(h.server.TMDB_API_KEY, 'key');
+  // No section answers a change of a position or the custom rules (custom controls, driven above) with a write of its own.
+  const custom = { ...Object.fromEntries(Object.keys(POSITION_GROUPS).map((id) => [OLD_FORM.fields[id], 'bottom-center'])), CustomTagRules: [{ Match: 'tag', Value: 'Remaster', Label: 'Remaster', Icon: null }] };
+  h.ctx.setMany(custom);
+  await h.save();
+  assert.deepEqual(plain(h.patches.slice(1).map((p) => p.Changes)), [custom]);
 });
 
 
 test('tabs follow the WAI pattern and deep links open a tab and a group', async t => {
-  const h = setup(t, { url: 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=groups&group=rating' });
+  const h = setup(t, { sections: ['group-rating', 'group-quality', 'group-status', 'badges-families'], url: 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=groups&group=rating' });
   assert.equal(h.root.dataset.tab, 'groups');
   assert.equal(h.$('.je-ta-grow[data-group="rating"]').dataset.open, 'true');
   assert.equal(h.$('#jeTaGroup-rating').hidden, false);
@@ -112,7 +126,7 @@ test('tabs follow the WAI pattern and deep links open a tab and a group', async 
 });
 
 test('the address names the Media Tags section: the tab\'s own address, the old page\'s, once per address, and links built for it', async t => {
-  const h = setup(t, { url: 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=colours' });
+  const h = setup(t, { sections: ['layout-display'], url: 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=colours' });
   const target = () => plain(h.A.requestedTarget());
   assert.deepEqual(target(), { tab: 'colours', group: null });
   // The old page's address (its redirect lands here; a link that skips it still works).
@@ -141,7 +155,7 @@ test('the address names the Media Tags section: the tab\'s own address, the old 
 });
 
 test('Overview shows the defaults, the cache state, and rebuilds after a confirmation', async t => {
-  const h = setup(t, { config: { TagLookRules: [{ Enabled: true, When: [{ Field: 'type', Value: 'Episode' }], Layout: 'bands', Density: 'compact' }] } });
+  const h = setup(t, { sections: ['overview', 'group-rating'], config: { TagLookRules: [{ Enabled: true, When: [{ Field: 'type', Value: 'Episode' }], Layout: 'bands', Density: 'compact' }] } });
   await h.settle();
   const groups = h.$$('.je-ta-ov-group');
   assert.deepEqual(groups.map((b) => [b.dataset.group, b.dataset.on]), [['quality', 'true'], ['genre', 'false'], ['language', 'true'], ['rating', 'true'], ['ageRating', 'false'], ['status', 'true'], ['awards', 'false'], ['logos', 'false'], ['custom', 'false'], ['people', 'false']]);
@@ -158,7 +172,7 @@ test('Overview shows the defaults, the cache state, and rebuilds after a confirm
 });
 
 test('Layout defaults: tiles, density, order, limits, nine anchors and per-layout slots write the old fields', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['layout-look', 'layout-groups'] });
   h.change(h.$('input[name="jeTaLayout"][value="bands"]'), true);
   await h.save();
   assert.equal(h.server.TagLayout, 'bands');
@@ -197,7 +211,7 @@ test('Layout defaults: tiles, density, order, limits, nine anchors and per-layou
 
 test('Layout defaults: card shapes write the recommended look, keep a custom one and inherit with null', async t => {
   const custom = { Layout: 'summary', Density: 'full', Slots: [{ Group: 'rating', Slot: 'pill' }], Caps: { Rating: 1 } };
-  const h = setup(t, { config: { TagShapeOverrides: { Landscape: custom, List: null } } });
+  const h = setup(t, { sections: ['layout-shapes'], config: { TagShapeOverrides: { Landscape: custom, List: null } } });
   const L = h.JE.core.tagLayout;
   assert.equal(h.$('#tagShapeLandscapeDefault').value, 'custom');
   assert.equal(h.$('#tagShapeListDefault').value, 'inherit');
@@ -215,7 +229,7 @@ test('Layout defaults: card shapes write the recommended look, keep a custom one
 
 test('Layout defaults: each card shape has its own editor, saving only that shape', async t => {
   const list = { Layout: 'corners', Density: 'compact', Slots: [{ group: 'quality', slot: 'tl' }], Caps: null };
-  const h = setup(t, { config: { TagShapeOverrides: { Landscape: null, List: list } } });
+  const h = setup(t, { sections: ['layout-shapes'], config: { TagShapeOverrides: { Landscape: null, List: list } } });
   const L = h.JE.core.tagLayout;
   const look = (shape) => plain(L.readShapeOverrides(h.server.TagShapeOverrides)[shape]);
   const editor = () => h.$('[data-shape-editor="landscape"]');
@@ -258,13 +272,22 @@ test('Layout defaults: each card shape has its own editor, saving only that shap
 });
 
 test('Overview: Apply defaults to all users saves first, then asks the server to copy them', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['overview', 'layout-display'] });
   h.change(h.$('#tagsHideOnHover'), true);
   h.$('#jeTaApplyAll').click();
   await h.settle(); await h.settle(); await h.settle();
   assert.deepEqual(h.confirms, ['Apply defaults to all users']);
   assert.equal(h.server.TagsHideOnHover, true, 'pending changes are saved before the copy');
   assert.deepEqual(h.posts, ['/JellyfinEnhanced/reset-all-users-settings']);
+});
+
+test('Overview: applying the defaults says how many users could not be updated', async t => {
+  const h = setup(t, { sections: ['overview'], apiClient: { ajax: async request => (/reset-all-users-settings$/.test(request.url)
+    ? { success: true, userCount: 2, totalUsers: 3, skippedSettingsUserIds: ['a'], skippedHcUserIds: ['a', 'b'], skippedSpoilerGuardUserIds: [] } : null) } });
+  h.$('#jeTaApplyAll').click();
+  await h.settle(); await h.settle(); await h.settle();
+  assert.match(h.$('.je-ta-snack').textContent, /could be updated for 2 users/);
+  assert.doesNotMatch(h.$('.je-ta-snack').textContent, /apply to every user/);
 });
 
 
@@ -292,10 +315,9 @@ test('a new user\'s preview document carries every tag setting the server seeds 
 });
 
 test('the hub preview draws a supplied document and hands the signed-in user\'s settings back', t => {
-  const h = setup(t, { config: { GenreTagsEnabled: false } });
+  const h = setupWithPreview(t, { config: { GenreTagsEnabled: false } });
   const own = h.JE.currentSettings;
   const plugin = h.JE.pluginConfig;
-  h.load('enhanced/settingspanel/ui-panel-tag-preview.js');
   const mount = h.document.createElement('div');
   h.root.appendChild(mount);
   const seed = { ...h.A.seedUser(h.ctx.config), qualityTagsEnabled: true };
@@ -357,7 +379,7 @@ test('What\'s New on the main page lists new Media Tags settings with a link to 
   page.show();
   await settle(page.window, 100);
   const chips = [...page.document.querySelectorAll('.je-whats-new-chip')];
-  assert.deepEqual(chips.map(chip => chip.textContent).sort(), ['Display > UI Preferences', 'Media Tags > Groups › Rating', 'Media Tags > Layout defaults'].sort());
+  assert.deepEqual(chips.map(chip => chip.getAttribute('aria-label')).sort(), ['Display: UI Preferences', 'Media Tags: Groups › Rating', 'Media Tags: Layout defaults'].sort());
   assert.equal(page.document.querySelector('#media-tags .je-new-badge'), null, 'the tab keeps no badge of the main page');
   assert.ok(page.document.getElementById('showFileSizes').closest('fieldset').querySelector('.je-new-badge'), 'a main-page setting keeps its badge');
   // Following the chip's link would fire hashchange and add a history entry. The page opens the tab in place instead,
@@ -376,7 +398,7 @@ test('What\'s New on the main page lists new Media Tags settings with a link to 
 
 
 for (const maximum of [1, 2]) test(`admin layout and Groups omit single-chip steppers with maximum ${maximum}`, async t => {
-  const h = setup(t, { config: { LogoTagsMaxLogos: maximum } });
+  const h = setup(t, { sections: ['layout-groups'], config: { LogoTagsMaxLogos: maximum } });
   await h.settle();
   for (const group of ['status', 'ageRating', 'logos', 'quality', 'genre', 'language', 'rating', 'awards', 'custom']) {
     const fixed = ['status', 'ageRating'].includes(group) || (group === 'logos' && maximum === 1);
@@ -386,7 +408,7 @@ for (const maximum of [1, 2]) test(`admin layout and Groups omit single-chip ste
 
 
 test('editing Genre cap carries stored single-chip limits through the admin layout editor', async t => {
-  const h = setup(t, { config: { TagGroupCaps: { Status: 9, AgeRating: 0, Genre: 2 } } });
+  const h = setup(t, { sections: ['layout-groups'], config: { TagGroupCaps: { Status: 9, AgeRating: 0, Genre: 2 } } });
   h.$('.je-ta-lrow[data-group="genre"] [data-act="cap"][data-dir="1"]').click();
   await h.save();
   assert.deepEqual(plain(h.server.TagGroupCaps), { Status: 9, AgeRating: 0, Genre: 3 });
@@ -394,7 +416,7 @@ test('editing Genre cap carries stored single-chip limits through the admin layo
 
 test('Layout defaults: a click saves only the field it changed, whatever shape the server sent the others in', async t => {
   // As the API sends them: no order is [], null members are omitted, caps come in the server's key order.
-  const h = setup(t, { config: { TagGroupOrder: [], TagGroupCaps: { Quality: 2, Status: 1 }, TagLayouts: { Bands: { Groups: [{ Group: 'quality', Slot: 'top' }] } } } });
+  const h = setup(t, { sections: ['layout-look', 'layout-groups'], config: { TagGroupOrder: [], TagGroupCaps: { Quality: 2, Status: 1 }, TagLayouts: { Bands: { Groups: [{ Group: 'quality', Slot: 'top' }] } } } });
   await h.settle();
   h.$('#tagGroupAdminRows .je-ta-lrow[data-group="quality"] [data-slot="tr"]').click();
   await h.save();
@@ -422,7 +444,7 @@ test('Layout defaults: a click saves only the field it changed, whatever shape t
 });
 
 test('Layout defaults: a move refused because another administrator reordered is a real conflict', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['layout-groups'] });
   await h.settle();
   h.server.TagGroupOrder = ['genre', 'status', 'quality', 'rating', 'ageRating', 'language', 'awards', 'logos', 'custom'];
   h.$('#tagGroupAdminRows .je-ta-lrow[data-group="quality"] [data-act="move"][data-dir="-1"]').click();
@@ -432,7 +454,7 @@ test('Layout defaults: a move refused because another administrator reordered is
 });
 
 test('Layout defaults: the limit stepper says the new limit to screen readers and keeps focus', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['layout-groups'] });
   await h.settle();
   const live = h.$('.je-ta-live');
   h.$('#tagGroupAdminRows .je-ta-lrow[data-group="genre"] [data-act="cap"][data-dir="1"]').click();
@@ -445,7 +467,7 @@ test('Layout defaults: the limit stepper says the new limit to screen readers an
 });
 
 test('Layout defaults: each group row reads as a summary and opens one row\'s position and limit at a time', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['layout-groups'] });
   const row = (g) => h.$(`.je-ta-lrow[data-group="${g}"]`);
   assert.ok(h.$$('.je-ta-lrow-detail').every((d) => d.hidden), 'rows start collapsed');
   assert.match(row('genre').querySelector('.je-ta-lrow-sum').textContent, /Top right · up to 3/);
@@ -460,7 +482,7 @@ test('Layout defaults: each group row reads as a summary and opens one row\'s po
 });
 
 test('the native poster line names the look new users\' native posters get: Corners and Bands as set, the others as Corners with full labels', async t => {
-  const h = setup(t, { config: { NativePosterTagsEnabled: true, TagLayout: 'bands', TagLabelDensity: 'compact' } });
+  const h = setup(t, { sections: ['server-native', 'layout-look'], config: { NativePosterTagsEnabled: true, TagLayout: 'bands', TagLabelDensity: 'compact' } });
   await h.settle();
   const line = () => h.$('#jeTaNative').textContent;
   assert.match(line(), /on, .*as Bands · Compact\./);

@@ -16,6 +16,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Globalization;
+using MediaBrowser.Model.Querying;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -56,20 +57,14 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
     /// <summary>A loopback Maintainerr (and *arr) that records every request and answers per path.</summary>
     private sealed class Server : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
         public string Url { get; }
         public List<(string Method, string Path, string Body)> Seen { get; } = new();
         public Func<string, string, string, (int Status, string Body)> Answer { get; set; } = (_, _, _) => (404, "{}");
 
         public Server()
         {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            Url = $"http://127.0.0.1:{port}";
-            _listener.Prefixes.Add(Url + "/");
-            _listener.Start();
+            (_listener, Url) = Loopback.Listen();
             _ = Task.Run(async () =>
             {
                 while (true)
@@ -141,12 +136,17 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
         Assert.Equal(2, (await Match(season, LibShows, all)).Collection!.Id);
     }
 
-    [Fact]
-    public async Task Marking_a_season_asks_the_Sonarr_servers_by_its_series_and_adds_the_season()
+    [Theory]
+    [InlineData(false)]
+    // Outside any series: Jellyfin 12 refuses to look up its empty series id, so the season's own TVDB id is asked about.
+    [InlineData(true)]
+    public async Task Marking_a_season_asks_the_Sonarr_servers_by_its_series_and_adds_the_season(bool orphan)
     {
+        _library.Setup(l => l.GetItemById(Guid.Empty)).Throws(new ArgumentException("Guid can't be empty", "id"));
         var series = new Series { Id = Guid.NewGuid(), Name = "Show" };
         series.SetProviderId(MetadataProvider.Tvdb, "372577");
-        var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", SeriesId = series.Id };
+        var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", SeriesId = orphan ? Guid.Empty : series.Id };
+        if (orphan) season.SetProviderId(MetadataProvider.Tvdb, "372577");
         _items.AddRange(new BaseItem[] { series, season });
         // Maintainerr, which is also the first Sonarr; the second Sonarr does not have the series.
         using var server = new Server();
@@ -311,15 +311,15 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
         }
     }
 
-    private (MaintainerrActions Actions, LeavingSoonService Leaving, TagCacheService Cache) Services(Server server)
+    private (MaintainerrActions Actions, LeavingSoonService Leaving, TagCacheService Cache) Services(Server server, UnansweredRequests? slow = null)
     {
         _f.Plugin.Configuration.TagCacheServerMode = true;
         _f.Plugin.Configuration.LeavingSoonMaintainerrUrl = server.Url;
         _f.Plugin.Configuration.LeavingSoonMaintainerrApiKey = "secret-key";
-        var clients = Clients();
-        var leaving = new LeavingSoonService(clients, Path.Combine(_f.Core.Root, "leaving-soon.json"), _library.Object, _f.Core.Logger) { Timeout = TimeSpan.FromSeconds(5) };
+        var clients = slow?.Clients ?? Clients();
+        var leaving = new LeavingSoonService(clients, Path.Combine(_f.Core.Root, "leaving-soon.json"), _library.Object, _f.Core.Logger) { Timeout = Until.Hang };
         var cache = new TagCacheService(_library.Object, _f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), _f.Core.Logger, new MatroskaLanguageCache(_f.Core.Paths.Object, _f.Core.Logger), leavingSoonService: leaving);
-        var actions = new MaintainerrActions(clients, _library.Object, leaving, cache, _f.Core.Logger) { Timeout = TimeSpan.FromSeconds(5) };
+        var actions = new MaintainerrActions(clients, _library.Object, leaving, cache, _f.Core.Logger) { Timeout = Until.Hang };
         return (actions, leaving, cache);
     }
 
@@ -341,9 +341,9 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
 
         async Task StartOnce()
         {
-            using var refresh = new LeavingSoonStartupRefresh(cache, _f.Core.Logger) { StartDelay = TimeSpan.Zero };
+            using var refresh = new LeavingSoonStartupRefresh(new ServiceCollection().AddSingleton(cache).BuildServiceProvider(), _f.Core.Logger) { StartDelay = TimeSpan.Zero };
             await refresh.StartAsync(CancellationToken.None);
-            await refresh.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+            await refresh.ExecuteTask!.WaitAsync(Until.Hang);
             await refresh.StopAsync(CancellationToken.None);
         }
 
@@ -428,12 +428,14 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
         server.Answer = (_, path, _) =>
         {
             if (path == "/api/collections") return (200, "[{\"id\":2,\"title\":\"Manual\",\"libraryId\":\"" + LibShows + "\",\"type\":\"show\",\"isActive\":true,\"manualCollection\":false,\"arrAction\":1,\"media\":[]}]");
-            if (path == "/api/rules") { Thread.Sleep(3000); return (200, "[]"); }
             if (path.Contains("/content/")) return (200, "{\"items\":[],\"totalSize\":0}");
             return (404, "{}");
         };
-        var (actions, _, cache) = Services(server);
-        actions.Timeout = TimeSpan.FromMilliseconds(800);
+        static string Path(HttpRequestMessage request) => request.RequestUri!.AbsolutePath;
+        var slow = new UnansweredRequests { Unanswered = request => Path(request) == "/api/rules" };
+        var (actions, _, cache) = Services(server, slow);
+        // Only the rules read, which follows the collections, runs into a timeout.
+        slow.Sending = request => actions.Timeout = Path(request) == "/api/collections" ? TimeSpan.FromMilliseconds(1) : Until.Hang;
         using (cache)
         {
             // Slow rules read: the action still ends with the listed collections and the reason, not a bare timeout.
@@ -442,9 +444,12 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
             Assert.Empty(server.Posts);
 
             // Keep and Postpone never read the rules.
-            lock (server.Seen) server.Seen.Clear();
+            var asked = new List<string>();
+            slow.Sending = request => asked.Add(Path(request));
+            actions.Timeout = Until.Hang;
             await Assert.ThrowsAsync<MaintainerrActions.ActionException>(() => actions.UnmarkAsync(show, _f.Plugin.Configuration, CancellationToken.None));
-            Assert.DoesNotContain(server.Seen, s => s.Path == "/api/rules");
+            Assert.NotEmpty(asked);
+            Assert.DoesNotContain("/api/rules", asked);
         }
     }
 
@@ -591,7 +596,7 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
     }
 
     [Fact]
-    public void The_home_row_lists_visible_movies_and_series_soonest_first_once_each_within_the_limit()
+    public void The_home_row_lists_visible_movies_and_series_in_the_lists_order_once_each_within_the_limit()
     {
         var series = new Series { Id = Guid.NewGuid(), Name = "Show" };
         var season = new Season { Id = Guid.NewGuid(), Name = "S1", SeriesId = series.Id };
@@ -604,14 +609,14 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
         var hidden = new Movie { Id = Guid.NewGuid(), Name = "Hidden" };
         var broken = new Movie { Id = Guid.NewGuid(), Name = "Broken" };
         _items.AddRange(new[] { hidden, broken });
-        var members = new List<(Guid, long?)> { (later.Id, 20L), (undated.Id, null), (episode.Id, 5L), (soon.Id, 1L), (season.Id, 7L), (gone, 2L), (hidden.Id, 3L), (broken.Id, 4L) };
+        var titles = new[] { soon.Id, gone, hidden.Id, broken.Id, episode.Id, season.Id, later.Id, undated.Id }.Select(id => new LeavingTitle(id, null, false, null));
         bool Visible(BaseItem item) => item == broken ? throw new InvalidOperationException("no live tv manager") : item != hidden;
-        var ordered = LeavingSoonSectionResults.Order(members, id => _items.SingleOrDefault(i => i.Id == id), Visible);
+        var ordered = LeavingSoonSectionResults.Pick(titles, id => _items.SingleOrDefault(i => i.Id == id), Visible);
         Assert.Equal(new[] { "Soon", "Show", "Later", "Undated" }, ordered.Select(i => i.Name));
 
         var many = Enumerable.Range(0, LeavingSoonHomeSection.Limit + 5).Select(i => new Movie { Id = Guid.NewGuid(), Name = "M" + i }).ToList();
         _items.AddRange(many);
-        Assert.Equal(LeavingSoonHomeSection.Limit, LeavingSoonSectionResults.Order(many.Select(m => (m.Id, (long?)1L)).ToList(), id => _items.SingleOrDefault(i => i.Id == id), _ => true).Count);
+        Assert.Equal(LeavingSoonHomeSection.Limit, LeavingSoonSectionResults.Pick(many.Select(m => new LeavingTitle(m.Id, 1, false, null)), id => _items.SingleOrDefault(i => i.Id == id), _ => true).Count);
     }
 
     private sealed class HiddenSeries : Series
@@ -665,6 +670,57 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
             Assert.IsType<ForbidResult>(controller.GetLeavingSoonItems(leaving, dto.Object, null).Result);
             _f.Plugin.Configuration.LeavingSoonMaintainerrUrl = string.Empty;
             Assert.IsType<NotFoundResult>(controller.GetLeavingSoonItems(leaving, dto.Object, null).Result);
+        }
+    }
+
+    // upstream 8328c6d4: Wholphin cannot decode some 4K track lists (VideoRangeType DOVIWithHDR10Plus), so its requests
+    // get every field but MediaSources and MediaStreams; every other client still gets the full items.
+    [Fact]
+    public async Task The_item_list_leaves_the_track_lists_out_for_Wholphin_only()
+    {
+        var show = new Series { Id = Guid.NewGuid(), Name = "Show" };
+        _items.Add(show);
+        var media = new[] { (show.Id.ToString("N"), DateTimeOffset.UtcNow.Date.AddDays(-1).ToString("yyyy-MM-dd HH:mm:ss")) };
+        using var server = new Server();
+        server.Answer = (method, path, body) => path == "/api/collections" ? (200, Collections((2, "Leaving Soon (Shows)", LibShows, "show", null, 1, true, media)))
+            : path.Contains("/content/") ? (200, "{\"items\":[],\"totalSize\":0}") : (404, "{}");
+        var (_, leaving, cache) = Services(server);
+        using (cache)
+        {
+            Assert.True(await leaving.RefreshAsync(_f.Plugin.Configuration, force: true, CancellationToken.None));
+            var viewer = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+            var users = new Mock<IUserManager>();
+            users.Setup(u => u.GetUserById(viewer.Id)).Returns(viewer);
+            var asked = new List<DtoOptions>();
+            var dto = new Mock<IDtoService>();
+            dto.Setup(d => d.GetBaseItemDtos(It.IsAny<IReadOnlyList<BaseItem>>(), It.IsAny<DtoOptions>(), It.IsAny<User?>(), It.IsAny<BaseItem?>()))
+                .Returns(new InvocationFunc(call =>
+                {
+                    asked.Add((DtoOptions)call.Arguments[1]);
+                    return ((IReadOnlyList<BaseItem>)call.Arguments[0]).Select(i => new BaseItemDto { Id = i.Id, Name = i.Name }).ToList();
+                }));
+            var controller = (JeMediaTagsController)ApiAssetTests.Controller(typeof(JeMediaTagsController), _f.Core, users.Object, _library.Object, cache);
+            IReadOnlyList<ItemFields> Fields(string? client)
+            {
+                var claims = new List<System.Security.Claims.Claim> { new("Jellyfin-UserId", viewer.Id.ToString()) };
+                if (client != null) claims.Add(new("Jellyfin-Client", client));
+                controller.HttpContext.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(claims, "Test"));
+                Assert.Equal(new[] { "Show" }, controller.GetLeavingSoonItems(leaving, dto.Object, null).Value!.Items.Select(i => i.Name));
+                return asked[^1].Fields;
+            }
+
+            var full = new DtoOptions().Fields;
+            Assert.Contains(ItemFields.MediaSources, full);
+            Assert.Equal(full, Fields(null));
+            Assert.Equal(full, Fields("Jellyfin Web"));
+            Assert.Equal(full, Fields("Wholphin Remote"));
+            foreach (var wholphin in new[] { "Wholphin", "wholphin" })
+            {
+                var fields = Fields(wholphin);
+                Assert.DoesNotContain(ItemFields.MediaSources, fields);
+                Assert.DoesNotContain(ItemFields.MediaStreams, fields);
+                Assert.Equal(full.Where(f => f != ItemFields.MediaSources && f != ItemFields.MediaStreams), fields);
+            }
         }
     }
 

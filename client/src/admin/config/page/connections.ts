@@ -7,6 +7,34 @@ export type ConnectionsDeps = Pick<PageModules, 'context' | 'misc' | 'whatsNew'>
 export function createConnections(m: ConnectionsDeps) {
     const { Dashboard } = m.context;
 
+        // A result outlives the visit in this browser, which others may use too: it is kept without the service's address
+        // (a short fingerprint, which very many addresses share, tells the instances apart) and without what the service answered.
+        const PERSISTED_TEST = 'je_conn_test_';
+        function persistedTestKey(key: string) : string {
+            const colon = key.indexOf(':');
+            if (colon < 0) return PERSISTED_TEST + key;
+            let print = 0x811c9dc5;
+            for (let i = colon + 1; i < key.length; i++) print = Math.imul(print ^ key.charCodeAt(i), 0x01000193);
+            return `${PERSISTED_TEST}${key.slice(0, colon)}#${(print >>> 20).toString(36)}`;
+        }
+        function persistTestResult(key: string, status: ConnectionStatus, at: number) : void {
+            try { localStorage.setItem(persistedTestKey(key), JSON.stringify({ status, at })); } catch { /* persistence is best-effort */ }
+        }
+        /** Results an older version kept with both: they stay, without them. */
+        (function forgetAddresses() : void {
+            try {
+                for (const stored of Object.keys(localStorage)) {
+                    if (!stored.startsWith(PERSISTED_TEST)) continue;
+                    const raw = localStorage.getItem(stored) || '';
+                    if (!stored.includes(':') && !raw.includes('"detail"')) continue;
+                    localStorage.removeItem(stored);
+                    let result: Partial<ConnectionTestResult> | null = null;
+                    try { result = JSON.parse(raw); } catch { /* not a result: it goes */ }
+                    if (result?.status && typeof result.at === 'number') persistTestResult(stored.slice(PERSISTED_TEST.length), result.status, result.at);
+                }
+            } catch { /* no storage: nothing was kept */ }
+        })();
+
         // ==============================================================
         // Connection-test cache + Integration Health checklist (phase 4).
         // The checklist on Overview is a live health view of every
@@ -88,13 +116,7 @@ export function createConnections(m: ConnectionsDeps) {
             // to "Configured — not yet verified" as if nothing was ever
             // checked. Wrapped in try/catch because localStorage is
             // best-effort (private mode, quota, disabled storage, etc.).
-            try {
-                localStorage.setItem('je_conn_test_' + key, JSON.stringify({
-                    status: status,
-                    detail: detail || '',
-                    at: now
-                }));
-            } catch (e) { /* persistence is best-effort */ }
+            persistTestResult(key, status, now);
             try { m.whatsNew.renderChecklist(); } catch (e) {
                 console.warn('[JE] renderChecklist threw after setConnectionTestResult:', e);
             }
@@ -108,7 +130,7 @@ export function createConnections(m: ConnectionsDeps) {
          * date of the most recent verification, however long ago it was.
          */
         function getPersistedTestResult(key: string) : ConnectionTestResult | null {
-            var storageKey = 'je_conn_test_' + key;
+            var storageKey = persistedTestKey(key);
             try {
                 var raw = localStorage.getItem(storageKey);
                 if (!raw) return null;
@@ -119,7 +141,7 @@ export function createConnections(m: ConnectionsDeps) {
                     try { localStorage.removeItem(storageKey); } catch (e) {}
                     return null;
                 }
-                return rec;
+                return { status: rec.status, detail: '', at: rec.at };
             } catch (e) {
                 // Parse error → treat as corrupt and remove.
                 try { localStorage.removeItem(storageKey); } catch (rmErr) {}
@@ -185,7 +207,7 @@ export function createConnections(m: ConnectionsDeps) {
                 var doomed = [];
                 for (var i = 0; i < localStorage.length; i++) {
                     var k = localStorage.key(i);
-                    if (k && k.indexOf('je_conn_test_') === 0) doomed.push(k);
+                    if (k && k.indexOf(PERSISTED_TEST) === 0) doomed.push(k);
                 }
                 doomed.forEach(function(k) { localStorage.removeItem(k); });
             } catch (e) { /* private mode / quota — best-effort */ }
@@ -201,7 +223,7 @@ export function createConnections(m: ConnectionsDeps) {
          * worked. Wired up in the load/change handlers for the relevant inputs.
          */
         function invalidatePersistedTest(key: string) : void {
-            try { localStorage.removeItem('je_conn_test_' + key); } catch (e) {}
+            try { localStorage.removeItem(persistedTestKey(key)); } catch (e) {}
             // Clear in-memory copy too so the row immediately drops to pending.
             _jeConnectionTestCache.delete(key);
             try { m.whatsNew.renderChecklist(); } catch (e) {}
@@ -216,13 +238,7 @@ export function createConnections(m: ConnectionsDeps) {
             return (url || '').trim().toLowerCase().replace(/\/+$/, '');
         }
 
-    /** Runs this module's start-up work, in the page's original order. */
-    function wire(): void {
-
-    }
-
     return {
-        wire,
         _jeNormalizeArrUrl,
         get _jeSuppressTestAlerts() { return _jeSuppressTestAlerts; },
         set _jeSuppressTestAlerts(value) { _jeSuppressTestAlerts = value; },

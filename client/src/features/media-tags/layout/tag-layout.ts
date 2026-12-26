@@ -11,6 +11,8 @@ import { DEFAULT_CAPS, DEFAULT_ORDER, DEFAULT_PROFILES, EDGE_SPACINGS, LAYOUT_SL
 import type { LayoutHost } from './layout-runtime-types';
 import { createLive } from './live';
 import { createLooks } from './looks';
+import { createMovedCards } from './moved-cards';
+import { createPresentLater } from './present-later';
 import { createPresent } from './present';
 import { createSnap } from './snap';
 import { createSnapBands } from './snap-bands';
@@ -38,7 +40,8 @@ export function createTagLayout(JE: LayoutHost) {
     const flow = createFlow(s, JE, deps);
     const idle = createFlowIdle(s, JE, deps);
     const snap = createSnap(s, JE, deps);
-    Object.assign(deps, flow, idle, createLive(s, JE, deps), snap, createSnapBands(s, JE, deps), createFontsRefit(s, JE, deps));
+    const moved = createMovedCards(s, JE, deps);
+    Object.assign(deps, createPresentLater(s, deps), flow, idle, createLive(s, JE, deps), snap, createSnapBands(s, JE, deps), createFontsRefit(s, JE, deps));
 
     // A user switch: forget the outgoing user's settings and every fact their
     // cards hold (they may be spoiler-stripped differently for the incoming
@@ -259,7 +262,12 @@ export function createTagLayout(JE: LayoutHost) {
         awaitCardContext: deps.awaitCardContext,
         releaseCardContext: deps.releaseCardContext,
         resumePresentation: deps.resumePresentation,
+        resumeDue: deps.resumeDue,
         ensureHost: deps.ensureHost,
+        placeTogether: deps.placeTogether,
+        /** Take a finished card's host along to the next card of its item (moved-cards.ts; the tag pipeline's kept-cards.ts). */
+        lift: moved.lift,
+        land: moved.land,
         commitGroup: deps.commitGroup,
         removeGroup: deps.removeGroup,
         hasGroup: deps.hasGroup,

@@ -8,15 +8,15 @@ const toggles = ['autoPauseToggle', 'autoResumeToggle', 'autoPipToggle', 'autoSk
   'languageTagsToggle', 'ratingTagsToggle', 'ageRatingTagsToggle', 'statusTagsToggle', 'logoTagsToggle', 'customTagsToggle', 'peopleTagsToggle', 'tagsHideOnHoverToggle',
   'disableCustomSubtitleStyles', 'longPress2xEnabled', 'pipButtonEnabled', 'jumpBackButtonEnabled', 'subtitleSyncButtonEnabled', 'nativePosterTagsToggle'];
 function setup(t, config = {}) {
-  const writes = [], toasts = [];
+  const writes = [], toasts = [], delays = [];
   const h = createHarness({ html: toggles.map(id => `<input type="checkbox" id="${id}">`).join('') + '<input id="pauseScreenDelayInput"><div id="statusTagsSubToggles">' + ['statusTagsSchedule', 'statusTagsMilestones', 'statusTagsSeriesStatus'].map(key => `<div class="je-quality-cat-row" data-cat-key="${key}"><input id="${key}Toggle" type="checkbox"></div>`).join('') + '</div>',
     JE: { pluginConfig: config, userConfig: { settings: {}, shortcuts: { Shortcuts: [] } }, currentSettings: {},
-      t: key => key, toast: message => toasts.push(message), pauseScreenInstance: {} }, apiClient: { ajax: async request => { writes.push(request); } } });
+      t: (key, params) => params?.feature ? `${params.feature}:${params.status}` : key, toast: message => toasts.push(message), initializePauseScreen: () => delays.push(h.JE.currentSettings.pauseScreenDelaySeconds) }, apiClient: { ajax: async request => { writes.push(request); } } });
   t.after(() => h.close());
   h.load('tags/rating-sources.js'); h.load('enhanced/config.js'); h.JE.currentSettings = h.JE.loadSettings();
   h.load('enhanced/settingspanel/ui-panel-settings.js');
-  h.JE.internals.enhancedUi.wireSettingsListeners({ createToast: (key, enabled) => `${key}:${enabled}`, resetAutoCloseTimer() {} });
-  return { ...h, writes, toasts, async change(id, value) {
+  h.JE.internals.enhancedUi.wireSettingsListeners({ resetAutoCloseTimer() {} });
+  return { ...h, writes, toasts, delays, async change(id, value) {
     const input = h.document.getElementById(id);
     if (input.type === 'checkbox') input.checked = value; else input.value = value;
     input.dispatchEvent(new h.window.Event('change', { bubbles: true }));
@@ -27,7 +27,7 @@ function setup(t, config = {}) {
 for (const [input, expected] of [['0', 5], ['-3', 1], ['200', 60], ['12', 12], ['invalid', 5]]) {
   test(`pause delay ${input} persists clamped value ${expected} to the real settings endpoint`, async t => {
     const h = setup(t); await h.change('pauseScreenDelayInput', input);
-    assert.equal(h.JE.pauseScreenInstance.pauseScreenDelayMs, expected * 1000);
+    assert.deepEqual(h.delays, [expected], 'the open player has it');
     assert.equal(h.writes.length, 1);
     assert.ok(h.writes[0].url.endsWith('/user-a/settings-document'));
     assert.equal(JSON.parse(h.writes[0].data).Settings.pauseScreenDelaySeconds, expected);
@@ -60,7 +60,7 @@ test('subtitle sync button setting starts from the admin default, keeps a person
   await h.change('subtitleSyncButtonEnabled', true);
   assert.equal(JSON.parse(h.writes.at(-1).data).Settings.subtitleSyncButtonEnabled, true);
   assert.equal(updates, 1);
-  assert.deepEqual(h.toasts, ['feature_subtitle_sync_button:true']);
+  assert.deepEqual(h.toasts, ['feature_subtitle_sync_button:status_enabled']);
 });
 
 test('quality toggle initializes on enable and removes overlays on disable while persisting each choice', async t => {

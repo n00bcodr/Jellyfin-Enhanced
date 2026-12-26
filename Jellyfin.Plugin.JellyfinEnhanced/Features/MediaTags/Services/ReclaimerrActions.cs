@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -82,7 +83,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private readonly LeavingSoonService _leaving;
         private readonly TagCacheService _cache;
         private readonly Logger _logger;
-        private readonly object _sync = new();
 
         internal TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
         /// <summary>How long the Leaving soon page waits for the deletion requests (both lists and the grace period).</summary>
@@ -202,13 +202,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         public async Task<(MaintainerrItemState State, string? Existing)> RequestRemovalAsync(BaseItem item, Guid userId, string userName, string? reason, PluginConfiguration config, CancellationToken token)
         {
-            var type = MediaType(item) ?? throw new MaintainerrActions.ActionException("Only movies, series and seasons can be requested for removal.");
-            if (!RequestsEnabled(config)) throw new MaintainerrActions.ActionException("Removal requests are off.");
-            if (_leaving.CollectionOf(item.Id, config) != null) throw new MaintainerrActions.ActionException("This item is already marked for removal.");
+            var type = MediaType(item) ?? throw new MaintainerrActions.ActionException("Only movies, series and seasons can be requested for removal.") { ForEveryone = true };
+            if (!RequestsEnabled(config)) throw new MaintainerrActions.ActionException("Removal requests are off.") { ForEveryone = true };
+            if (_leaving.CollectionOf(item.Id, config) != null) throw new MaintainerrActions.ActionException("This item is already marked for removal.") { ForEveryone = true };
             var (mediaId, requested) = await ResolveMediaAsync(item, type, config, token).ConfigureAwait(false);
             // A removal request cannot name one copy, so asking for a series kept twice would be about both: an administrator picks the copy.
-            if (type == "series" && ReadCopies(requested) is { Count: > 1 } kept)
-                throw new MaintainerrActions.ActionException($"This is kept in {string.Join(" and ", kept.Select(c => c.Name))}. A request cannot name one copy, so ask an administrator to remove the copy you mean.");
+            // That there are copies is not said: one may be in a library this user does not have.
+            if (type == "series" && ReadCopies(requested) is { Count: > 1 })
+                throw new MaintainerrActions.ActionException("This show cannot be requested for removal from here. Ask an administrator to remove it.") { ForEveryone = true };
             var season = item as Season;
             // Reclaimerr 0.6.25 and newer file it through the token API for the linked Jellyfin user (no trusted-proxy sign-in), for a whole
             // movie or series. A season still needs the sign-in, because only Reclaimerr's web API lists a series' seasons, and so does a
@@ -250,7 +251,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             {
                 throw new MaintainerrActions.ActionException(e.Reason?.Contains("several", StringComparison.OrdinalIgnoreCase) == true
                     ? "Your Jellyfin account is linked to several Reclaimerr accounts. Ask an administrator to unlink the extra ones."
-                    : "Your Jellyfin account has no Reclaimerr account yet. Ask an administrator to import Jellyfin users into Reclaimerr.");
+                    : "Your Jellyfin account has no Reclaimerr account yet. Ask an administrator to import Jellyfin users into Reclaimerr.") { ForEveryone = true };
             }
             catch (MaintainerrHttp.MaintainerrException e) when (viaToken && e.Status == 409)
             {
@@ -271,7 +272,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             {
                 // A protected title or one already requested: Reclaimerr changed or may have, so the lists are read again.
                 ForgetLists();
-                throw new MaintainerrActions.ActionException(string.IsNullOrWhiteSpace(e.Reason) ? "Reclaimerr refused the request (the title is protected or already requested)." : $"Reclaimerr refused the request: {e.Reason}");
+                throw new MaintainerrActions.ActionException(string.IsNullOrWhiteSpace(e.Reason) ? "Reclaimerr refused the request (the title is protected or already requested)." : $"Reclaimerr refused the request: {e.Reason}") { TitleRefused = true };
             }
             catch (MaintainerrHttp.MaintainerrException e) when (!viaToken && e.Status == 401 && RefusedForAccountOnly(e.Reason))
             {
@@ -302,7 +303,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>The active Reclaimerr account linked to the Jellyfin user, or an error that says to have one imported.</summary>
         private async Task<string> LinkedAccountAsync(PluginConfiguration config, Guid userId, CancellationToken token)
             => await ReclaimerrUserAsync(config, userId, token).ConfigureAwait(false)
-                ?? throw new MaintainerrActions.ActionException("Your Jellyfin account has no Reclaimerr account yet. Ask an administrator to import Jellyfin users into Reclaimerr.");
+                ?? throw new MaintainerrActions.ActionException("Your Jellyfin account has no Reclaimerr account yet. Ask an administrator to import Jellyfin users into Reclaimerr.") { ForEveryone = true };
 
         /// <summary>
         /// "mine" when this user already has a pending deletion request for the whole title, "other" when someone else does,
@@ -314,7 +315,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             try
             {
                 string? found = null;
-                foreach (var r in Parse(await ListAllAsync(config, "/api/v1/delete-requests?status=pending", token).ConfigureAwait(false), null))
+                foreach (var r in Parse(await ListAllAsync(config, PendingRequests, token).ConfigureAwait(false), null))
                 {
                     if (r.MediaId != mediaId || r.MediaType != type || r.Status != "pending") continue;
                     // A request for a season is its own target: only the same season counts, and a request for the whole series does not.
@@ -342,7 +343,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private static int? VersionId(BaseItem item, string? mediaSourceId, JsonElement movie)
         {
             if (!movie.TryGetProperty("versions", out var versions) || versions.ValueKind != JsonValueKind.Array) throw Unsure();
-            var held = versions.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Object && v.TryGetProperty("id", out var i) && i.TryGetInt32(out _)).ToList();
+            var held = versions.EnumerateArray().Where(v => RemovalToolJson.Int(v, "id") != null).ToList();
             var source = MaintainerrActions.FindVersion(item, mediaSourceId);
             var picked = string.IsNullOrWhiteSpace(mediaSourceId) ? null : mediaSourceId;
             var wanted = source?.Id ?? picked ?? item.Id.ToString("N");
@@ -363,9 +364,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             }
 
             var copies = JellyfinCopies(item);
-            if (match is { } found) return held.Count == 1 && copies == 1 ? null : found;
+            // A version whose id cannot be read is still a copy a deletion of the whole movie would take.
+            var single = versions.GetArrayLength() == 1 && held.Count == 1 && copies == 1;
+            if (match is { } found) return single ? null : found;
             // One copy here and one in Reclaimerr (its ids from another server): the same file, so the whole movie.
-            if (held.Count == 1 && copies == 1) return null;
+            if (single) return null;
             throw Unsure();
         }
 
@@ -400,10 +403,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 if (mine)
                 {
                     if (userId == Guid.Empty) return (Array.Empty<ReclaimerrRequestRow>(), null);
-                    return (Parse(await ListAllAsync(config, "/api/v1/delete-requests", token).ConfigureAwait(false), r => r.RequesterIds?.Contains(userId) == true), null);
+                    return (Parse(await ListAllAsync(config, AllRequests, token).ConfigureAwait(false), r => IsOf(r, userId)), null);
                 }
 
-                all = Parse(await ListAllAsync(config, "/api/v1/delete-requests?status=pending", token).ConfigureAwait(false), null);
+                all = Parse(await ListAllAsync(config, PendingRequests, token).ConfigureAwait(false), null);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -414,9 +417,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
             try
             {
-                // Approved requests whose deletion failed or is held back by playback would otherwise vanish from the page: keep them in view.
-                all.AddRange(Parse(await ListAllAsync(config, "/api/v1/delete-requests?status=approved", token).ConfigureAwait(false),
-                    r => !string.IsNullOrEmpty(r.ExecutionError) || r.Deferred || r.ScheduleState is "failed" or "blocked"));
+                all.AddRange(Parse(await ListAllAsync(config, ApprovedRequests, token).ConfigureAwait(false), Unfinished));
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
             {
@@ -425,6 +426,39 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
             return (all, null);
         }
+
+        /// <summary>
+        /// What <see cref="RequestsAsync"/> last read, without asking Reclaimerr: for a page that opens, which shows it until the current
+        /// answer is there. Null when it was not read since the last change made from here, or longer ago than <see cref="SharedReads.ShownNextDay"/>.
+        /// </summary>
+        /// <returns>The requests, and whether they are young enough to be the current ones.</returns>
+        public (IReadOnlyList<ReclaimerrRequestRow>? Rows, bool Current) LastRequests(PluginConfiguration config, Guid userId, bool mine)
+        {
+            (List<JsonElement> Items, bool Current)? Last(string path)
+            {
+                lock (_lists)
+                {
+                    if (!_lists.TryGetValue(ListKey(config, path), out var kept) || Now() - kept.At >= SharedReads.ShownNextDay) return null;
+                    return (kept.Items, Now() - kept.At < ListTtl);
+                }
+            }
+
+            if (mine) return Last(AllRequests) is { } all ? (Parse(all.Items, r => IsOf(r, userId)), all.Current) : (null, false);
+            if (Last(PendingRequests) is not { } pending) return (null, false);
+            var approved = Last(ApprovedRequests);
+            return ([.. Parse(pending.Items, null), .. Parse(approved?.Items ?? [], Unfinished)], pending.Current && approved is { Current: true });
+        }
+
+        private const string AllRequests = "/api/v1/delete-requests";
+        private const string PendingRequests = AllRequests + "?status=pending";
+        private const string ApprovedRequests = AllRequests + "?status=approved";
+
+        private static bool IsOf(ReclaimerrRequestRow request, Guid userId) => userId != Guid.Empty && request.RequesterIds?.Contains(userId) == true;
+
+        /// <summary>An approved request whose deletion failed or is held back by playback: it would otherwise vanish from the page.</summary>
+        private static bool Unfinished(ReclaimerrRequestRow r) => !string.IsNullOrEmpty(r.ExecutionError) || r.Deferred || r.ScheduleState is "failed" or "blocked";
+
+        private static string ListKey(PluginConfiguration config, string path) => ReclaimerrApi.BaseUrl(config) + "\n" + path;
 
         private readonly Dictionary<string, (DateTimeOffset At, List<JsonElement> Items)> _lists = new(StringComparer.Ordinal);
         private long _listsGeneration;
@@ -438,7 +472,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         private async Task<List<JsonElement>> ListAllAsync(PluginConfiguration config, string path, CancellationToken token)
         {
-            var key = ReclaimerrApi.BaseUrl(config) + "\n" + path;
+            var key = ListKey(config, path);
             long generation;
             lock (_lists)
             {
@@ -471,16 +505,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         {
             var rows = new List<ReclaimerrRequestRow>();
             static string? Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-            static int? Num(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : null;
             static IReadOnlyList<Guid> Ids(JsonElement e, string name, string idName) => e.TryGetProperty(name, out var v) ? ReclaimerrApi.JellyfinIds(v, idName) : Array.Empty<Guid>();
             foreach (var r in list)
             {
-                if (r.ValueKind != JsonValueKind.Object || Num(r, "id") is not { } n) continue;
+                if (r.ValueKind != JsonValueKind.Object || RemovalToolJson.Int(r, "id") is not { } n) continue;
                 long? size = r.TryGetProperty("version_size", out var vs) && vs.ValueKind == JsonValueKind.Number && vs.TryGetInt64(out var vsz) ? vsz : null;
                 var deferred = r.TryGetProperty("playback_deferral", out var pd) && pd.ValueKind == JsonValueKind.Object;
-                var row = new ReclaimerrRequestRow(n, Str(r, "media_title") ?? "?", Num(r, "media_year"), Str(r, "media_type") ?? "movie", Str(r, "requested_by_username"), Str(r, "reason"), Str(r, "status") ?? "pending", Str(r, "created_at"), Str(r, "reviewed_by_username") ?? Str(r, "reviewed_by_api_token_name"),
-                    Num(r, "media_id") ?? 0, Str(r, "poster_url"),
-                    Str(r, "target_scope") ?? (Str(r, "media_type") == "series" ? "series" : "movie"), Num(r, "season_number"), Num(r, "episode_number"), Str(r, "version_resolution"), size,
+                var row = new ReclaimerrRequestRow(n, Str(r, "media_title") ?? "?", RemovalToolJson.Int(r, "media_year"), Str(r, "media_type") ?? "movie", Str(r, "requested_by_username"), Str(r, "reason"), Str(r, "status") ?? "pending", Str(r, "created_at"), Str(r, "reviewed_by_username") ?? Str(r, "reviewed_by_api_token_name"),
+                    RemovalToolJson.Int(r, "media_id") ?? 0, Str(r, "poster_url"),
+                    Str(r, "target_scope") ?? (Str(r, "media_type") == "series" ? "series" : "movie"), RemovalToolJson.Int(r, "season_number"), RemovalToolJson.Int(r, "episode_number"), Str(r, "version_resolution"), size,
                     Str(r, "admin_notes"), Str(r, "execution_error"), deferred && string.IsNullOrEmpty(Str(r, "executed_at")), Str(r, "scheduled_at"), Str(r, "schedule_state"),
                     Ids(r, "media_server_items", "source_item_id"), Ids(r, "requested_by_media_identities", "source_user_id"));
                 if (keep == null || keep(row)) rows.Add(row);
@@ -538,7 +571,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             object body = !approve || timing == ApprovalTiming.GracePeriod ? new { admin_notes = text } : new { admin_notes = text, scheduled_at = when };
             try
             {
-                using (await ActingTokenAsync(config, actingUserId, HttpMethod.Post, $"/api/v1/delete-requests/{requestId}/{(approve ? "approve" : "deny")}", body, token).ConfigureAwait(false)) { }
+                using var answer = await ActingTokenAsync(config, actingUserId, HttpMethod.Post, $"/api/v1/delete-requests/{requestId}/{(approve ? "approve" : "deny")}", body, token).ConfigureAwait(false);
+                // Its file may be gone in a moment, and is then not one that stays when another one of the film is on the list. (A series has numbers of its own: then a film is read once more.)
+                if (approve && RemovalToolJson.Int(answer.RootElement, "media_id") is { } film) _leaving.Films.Forget(config, film, Now());
             }
             finally
             {
@@ -585,7 +620,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     foreach (var p in doc.RootElement.EnumerateArray())
                     {
                         if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("service_type", out var t) && t.ValueKind == JsonValueKind.String && string.Equals(t.GetString(), "jellyfin", StringComparison.OrdinalIgnoreCase)
-                            && p.TryGetProperty("service_config_id", out var id) && id.TryGetInt32(out var n)) servers.Add(n);
+                            && RemovalToolJson.Int(p, "service_config_id") is { } n) servers.Add(n);
                     }
                 }
             }
@@ -883,7 +918,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                         unclear = true;
                         unclearReason = e.Reason;
                     }
-                    catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                    catch (Exception ex) when (!token.IsCancellationRequested && (ex is OperationCanceledException || Infrastructure.Http.SilentServiceHandler.SaysNothing(ex)))
                     {
                         // Reclaimerr stopped answering: waiting out the timeout for every other user would hold the page for minutes.
                         silent = account;
@@ -910,7 +945,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                             serverReason = said;
                             refusedPlainly = !taken && string.Equals(said, PlainRefusal, StringComparison.Ordinal) && string.Equals(unclearReason, PlainRefusal, StringComparison.Ordinal);
                         }
-                        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                        catch (Exception ex) when (!token.IsCancellationRequested && (ex is OperationCanceledException || Infrastructure.Http.SilentServiceHandler.SaysNothing(ex)))
                         {
                             // Reclaimerr answered the account and then went quiet on the question about the server: the check stops, and
                             // what is said is that, not that the account got no answer.
@@ -1058,7 +1093,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             for (var offset = 0; offset < 20 * limit; offset += limit)
             {
                 using var doc = await TokenAsync(config, HttpMethod.Get, $"/api/v1/users?limit={limit}&offset={offset.ToString(CultureInfo.InvariantCulture)}", null, token).ConfigureAwait(false);
-                if (doc.RootElement.ValueKind != JsonValueKind.Array) throw new FormatException("Not a Reclaimerr user list.");
+                if (doc.RootElement.ValueKind != JsonValueKind.Array) throw new NotToolAnswerException(config);
                 foreach (var u in doc.RootElement.EnumerateArray())
                 {
                     if (u.ValueKind != JsonValueKind.Object || !u.TryGetProperty("username", out var name) || name.ValueKind != JsonValueKind.String || name.GetString() is not { Length: > 0 } username) continue;

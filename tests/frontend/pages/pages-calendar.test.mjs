@@ -110,12 +110,14 @@ test('a failed calendar load is flagged for the page and cleared by the next goo
 });
 
 for (const outcome of ['resolve','reject']) {
-  test(`calendar user-data ${outcome==='resolve'?'responses':'failures'} arriving after account switch keep the new account map`, async t => {
-    const pending=deferred(); const h=setup(t,{core:{api:{plugin:()=>pending.promise}}});
-    h.P.state.settings.highlightFavorites=true; h.P.state.events=[{id:'old',title:'Old'}];
-    const run=h.P.fetchUserData(); h.switchUser();
+  test(`a calendar month ${outcome==='resolve'?'with the marks of':'that failed for'} the user before keeps the new account map`, async t => {
+    const pending=deferred(); const h=setup(t);
+    h.JE.core.api.plugin=()=>pending.promise;
+    if (outcome==='reject') h.expectConsoleError('Calendar Page: Failed to fetch calendar events: Error: offline');
+    h.P.state.settings.highlightFavorites=true;
+    const run=h.P.fetchCalendarEvents(new Date('2026-02-01'),new Date('2026-02-28')); await new Promise(resolve=>setImmediate(resolve)); h.switchUser();
     h.P.state.userDataMap.set('new',{isFavorite:true});
-    if (outcome==='resolve') pending.resolve({results:[{id:'old',isFavorite:true}]}); else pending.reject(new Error('offline'));
+    if (outcome==='resolve') pending.resolve({events:[{id:'old',title:'Old',releaseDate:'2026-02-02'}],userData:[{id:'old',isFavorite:true}]}); else pending.reject(new Error('offline'));
     await run;
     assert.deepEqual([...h.P.state.userDataMap.keys()],['new']);
   });
@@ -134,6 +136,18 @@ test('calendar requests paginate, normalize type, deduplicate and load only once
   h.switchUser();
   assert.equal(h.P.state.requestedItems.size,0); assert.equal(h.P.state.requestedLoaded,false);
   await h.P.ensureRequestData(); assert.equal(calls.length,4);
+});
+
+test('calendar asks only for the keys of its own requests on every page', async t => {
+  const calls=[];
+  const h=setup(t,{pluginConfig:{JellyseerrEnabled:true},core:{api:{plugin:async path=>{
+    calls.push(new URL(path,'http://test')); return {totalPages:2,requests:[{type:'movie',tmdbId:calls.length}]};
+  }}}});
+  await h.P.ensureRequestData();
+  assert.deepEqual(calls.map(u=>u.pathname),['/arr/requests','/arr/requests']);
+  assert.deepEqual(calls.map(u=>u.searchParams.get('fields')),['keys','keys']);
+  assert.deepEqual(calls.map(u=>u.searchParams.get('filter')),[null,null]);
+  assert.deepEqual([...h.P.state.requestedItems],['movie:1','movie:2']);
 });
 
 test('calendar pending requests cannot install previous account state', async t => {
@@ -182,6 +196,18 @@ test('calendar load failures and instance errors are shown from the translations
   await h.P.fetchCalendarEvents(new Date('2026-11-01'), new Date('2026-11-30'));
   assert.equal(h.P.state.error, 'calendar_sources_failed');
   assert.deepEqual(h.notices, ['calendar_instance_failed{"source":"Sonarr","name":"Main","reason":"HTTP 500"}']);
+  // Titles hidden only because nobody could check them are no failed source, and get their own sentence.
+  answer = () => ({events: [], errors: [{source: 'Seerr', instanceName: 'Seerr', reason: 'some titles could not be checked', code: 'titles_unchecked'}]});
+  await h.P.fetchCalendarEvents(new Date('2026-11-01'), new Date('2026-11-30'));
+  assert.equal(h.P.state.error, 'titles_unchecked');
+  assert.equal(h.notices.at(-1), 'titles_unchecked');
+  // The server tells nobody but an administrator which source failed and why: one sentence for the rest, on the page and once as a notice.
+  h.notices.length = 0;
+  answer = () => ({events: [], errors: [{reason: 'not for you', code: 'sources_unavailable'}, {source: 'Seerr', instanceName: 'Seerr', reason: 'some titles could not be checked', code: 'titles_unchecked'}]});
+  await h.P.fetchCalendarEvents(new Date('2026-11-01'), new Date('2026-11-30'));
+  await h.P.fetchCalendarEvents(new Date('2026-11-01'), new Date('2026-11-30'));
+  assert.equal(h.P.state.error, 'calendar_unavailable');
+  assert.deepEqual(h.notices, ['calendar_unavailable']);
 });
 
 function rendering(t) {
@@ -205,6 +231,62 @@ test('calendar Shoko cards escape metadata, map public URLs, and use Jellyfin po
   assert.equal(h.document.querySelector('.je-calendar-shoko-link').href,'https://public.test/shoko/webui/collection/series/42');
   assert.match(h.document.body.innerHTML,/Items\/safe-id\/Images\/Primary/);
   assert.equal(h.document.querySelector('.je-arr-badge').textContent,'<b>anime</b>, Other');
+});
+test('calendar Shoko links use the mapped address, else the configured one, and only http(s) addresses',t=>{
+  const h=rendering(t);const event={id:'1',title:'Show',source:'Shoko',type:'Series',releaseType:'Anime',releaseDate:'2026-02-01',shokoSeriesId:42};
+  const link=(url,mappings='')=>{
+    Object.assign(h.JE.pluginConfig,{ShokoUrl:url,ShokoUrlMappings:mappings});
+    h.document.body.innerHTML=h.P.renderCardItems([event]);
+    return h.document.querySelector('.je-calendar-shoko-link')?.getAttribute('href')??null;
+  };
+  const path='/webui/collection/series/42';
+  assert.equal(link('http://shoko.lan:8111/'),'http://shoko.lan:8111'+path);
+  assert.equal(link('http://shoko.lan:8111/','http://other|https://other.example'),'http://shoko.lan:8111'+path);
+  assert.equal(link('http://shoko.lan:8111/','http://jellyfin.test|https://a.example|https://b.example'),'http://shoko.lan:8111'+path);
+  assert.equal(link('http://shoko.lan:8111','HTTP://Jellyfin.test/|https://public.example/shoko/'),'https://public.example/shoko'+path);
+  assert.equal(link(''),null);
+  for(const bad of ['javascript:alert(1)//','JavaScript:alert(1)//','java\nscript:alert(1)//',' data:text/html,x','vbscript:x','ftp://shoko.lan']) {
+    assert.equal(link(bad),null,JSON.stringify(bad));
+    if(!bad.includes('\n'))assert.equal(link('http://shoko.lan:8111','http://jellyfin.test|'+bad),null,'mapped to '+bad);
+  }
+  assert.ok(h.document.querySelector('.je-calendar-card img[alt="Series"]'),'the type icon stays without its link');
+});
+
+const eventOf=extra=>({id:'e',title:'Film',type:'Movie',releaseType:'DigitalRelease',releaseDate:'2026-02-01',source:'Radarr',...extra});
+/** The backdrop style of an event's row, as the browser reads it from the attribute. */
+function backdropOf(h,imageUrl){
+  h.P.state.settings.displayMode='backdrop';
+  h.document.body.innerHTML=h.P.renderEvent(eventOf({backdropUrl:imageUrl}));
+  return h.document.querySelector('.je-calendar-event').getAttribute('style');
+}
+test('a calendar image address cannot leave its url(), and one that is encoded already is not encoded twice',t=>{
+  const h=rendering(t);
+  for(const quote of ["'",'&#39;']){
+    const hostile=`https://x.test/a${quote});position:fixed;inset:0;background:url(${quote}https://evil.test/b`;
+    const style=backdropOf(h,hostile);
+    assert.equal(style.match(/'/g).length,2,`${quote}: only the url()'s own quotes: ${style}`);
+    h.document.body.innerHTML=h.P.renderCardItems([eventOf({posterUrl:hostile})]);
+    assert.equal(h.document.querySelectorAll('.je-calendar-card-image').length,1);
+  }
+  assert.match(backdropOf(h,'https://x.test/foo%20bar.jpg?a=1&b=2'),/url\('https:\/\/x\.test\/foo%20bar\.jpg\?a=1&b=2'\)/);
+  h.document.body.innerHTML=h.P.renderCardItems([eventOf({posterUrl:'https://x.test/foo%20bar.jpg?a=1&b=2'})]);
+  assert.equal(h.document.querySelector('.je-calendar-card-image').getAttribute('src'),'https://x.test/foo%20bar.jpg?a=1&b=2');
+  assert.doesNotMatch(backdropOf(h,'javascript:alert(1)'),/url\(/,'not an image address: the plain colour');
+});
+test('an event without a picture has no image and keeps the plain colour',t=>{
+  const h=rendering(t);
+  h.document.body.innerHTML=h.P.renderCardItems([eventOf({posterUrl:''})]);
+  assert.equal(h.document.querySelector('.je-calendar-card-image'),null);
+  assert.doesNotMatch(backdropOf(h,''),/url\(/);
+});
+test('the Shoko icon links only to a web address',t=>{
+  const h=rendering(t);const event=eventOf({type:'Series',releaseType:'Anime',source:'Shoko',shokoSeriesId:42});
+  for(const [target,href] of [['https://public.test/shoko','https://public.test/shoko/webui/collection/series/42'],['javascript:alert(1)//',null],['shoko.local:8111',null],['shoko.local',null]]){
+    h.JE.pluginConfig.ShokoUrlMappings=`http://jellyfin.test | ${target}`;
+    h.document.body.innerHTML=h.P.renderCardItems([event]);
+    assert.equal(h.document.querySelector('.je-calendar-shoko-link')?.getAttribute('href')??null,href,target);
+    assert.ok(h.document.querySelector('.je-calendar-card img'),'the icon itself stays');
+  }
 });
 
 function actions(t){
@@ -230,4 +312,18 @@ test('calendar card navigates to series while play button targets episode and un
   h.document.querySelector('.je-calendar-card').click();assert.equal(h.window.location.hash,'#/details?id=series-id');
   h.document.querySelector('button').click();assert.equal(h.window.location.hash,'#/details?id=episode-id');
   h.document.querySelector('[data-event-id="movie"]').click();assert.equal(h.window.location.hash,'#/details?id=episode-id');
+  // Through Jellyfin's router: an address that changes by itself is Back to it, and Back shows the page as it was left.
+  const shown=[];h.window.Emby={Page:{show:path=>shown.push(path)}};h.document.querySelector('.je-calendar-card').click();
+  assert.deepEqual([shown,h.window.location.hash],[['#/details?id=series-id'],'#/details?id=episode-id']);
+});
+test('a title opened from the calendar once more is loaded anew, also when Jellyfin’s router still stands at it',t=>{
+  const h=actions(t);h.P.state.events=[{id:'movie',type:'Movie',hasFile:true,itemId:'movie-id'}];
+  h.document.body.innerHTML='<div class="je-calendar-card" data-event-id="movie"></div>';
+  h.document.body.addEventListener('click',h.P.handleEventClick);
+  // Firefox: the calendar kept the step back to its own address from the router, which is still at the film and would load nothing.
+  const shown=[];h.window.Emby={Page:{show:path=>shown.push(path),lastPath:'/details?id=movie-id'}};
+  h.document.querySelector('.je-calendar-card').click();
+  assert.deepEqual([shown,h.window.location.hash],[[],'#!/details?id=movie-id'],'Jellyfin sends this address on and loads the page');
+  h.window.Emby.Page.lastPath='/details?id=other';h.document.querySelector('.je-calendar-card').click();
+  assert.deepEqual(shown,['#/details?id=movie-id']);
 });

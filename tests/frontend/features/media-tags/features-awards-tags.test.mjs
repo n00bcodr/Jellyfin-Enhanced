@@ -14,7 +14,8 @@ function setup(t, settings = {}, plugin = {}) {
     for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/awardstags.js', 'tags/tag-styles.js']) h.load(file);
     h.JE.initializeAwardsTags();
     const host = h.document.querySelector('.je-tag-host');
-    return { ...h, host, render: facts => renderers.get('awards').renderFromServerCache(host, { Awards: facts }, 'item'),
+    // A card that has its chips keeps them: the pipeline takes the old ones away before it draws a changed look.
+    return { ...h, host, render: facts => { renderers.get('awards').undraw(host, true); renderers.get('awards').renderFromServerCache(host, { Awards: facts }, 'item'); },
         batch: facts => renderers.get('awards').render(host, { Id: 'item', Type: 'Movie', Awards: facts }, {}),
         chips: () => [...h.document.querySelectorAll('.awards-tag')] };
 }

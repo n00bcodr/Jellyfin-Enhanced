@@ -1,3 +1,4 @@
+import type { LiveChange } from '../../../core/live';
 import type { YieldStats } from '../discovery/domain';
 import type {
     FeedKind, FeedPage, GenreSliderEntry, ManagedFetchOptions, ScrollHint, ScrollResult, ScrollState, SeerrResult
@@ -20,7 +21,17 @@ export interface CatalogEntry {
 /** A category's feed; `kind`: the kind the page's filters are asked for (none for Trending, which takes none: its titles are checked as they come). */
 export interface CategorySource { readonly path: string; readonly mediaType?: FeedKind; readonly kind?: FeedKind }
 export interface ResolvedCategory { readonly title: string; readonly feeds: CategorySource[] }
-export interface RowResult { readonly row: RowDefinition; readonly results: SeerrResult[]; readonly failed: boolean }
+export interface RowResult {
+    readonly row: RowDefinition;
+    readonly results: SeerrResult[];
+    readonly failed: boolean;
+    /** Refused: the user has no Seerr account. */
+    readonly noAccount?: boolean;
+    /** When it was asked for (ms). */
+    readonly at: number;
+    /** Why the read failed. Not given when what the page shows was refused: that does not stay. */
+    readonly error?: unknown;
+}
 
 /** One feed of a category. page: last committed (0 = page 1 still owed); failing: re-ask one page at a time. */
 export interface CategoryFeed {
@@ -33,6 +44,8 @@ export interface CategoryFeed {
     readonly serverSorted: boolean;
     /** A sorted feed's rows still waiting for their place beside the other feed's (a merged studio or network page). */
     readonly buffer: SeerrResult[];
+    /** Requests made since `buffer` was read (core/movie-requests.ts). */
+    bufferedFrom?: (<T>(answer: T) => T) | undefined;
     page: number;
     totalPages: number;
     hasMore: boolean;
@@ -49,7 +62,7 @@ export interface CategoryState extends ScrollState {
     readonly controller: AbortController | null;
     readonly yieldStats: YieldStats;
     /** What this state shows, so TMDB's overlapping pages render once. */
-    readonly shown: Set<string>;
+    readonly shown: Map<string, SeerrResult>;
 }
 /** What one rendered container owns: its requests, row observers and sticky tracking. */
 export interface RenderOwner {
@@ -71,7 +84,6 @@ export interface RecommendationsState {
 }
 export interface RecommendationsInternals {
     logPrefix: string;
-    pluginPagesExists: boolean;
     state: RecommendationsState;
     ROWS: RowDefinition[];
     STUDIOS: CatalogEntry[];
@@ -87,7 +99,7 @@ export interface RecommendationsInternals {
     isTrendingPath(path: string): boolean;
     feedRequest(path: string, page: number, filterQuery: string, today: string): string;
     /** One page of a feed under the page's filters, asked as the feed's kind takes them, in `sort`'s order. */
-    feedPage(path: string, kind: FeedKind | null | undefined, page: number, options?: ManagedFetchOptions, sort?: string): Promise<FeedPage>;
+    feedPage(path: string, kind: FeedKind | null | undefined, page: number, options?: ManagedFetchOptions<FeedPage>, sort?: string): Promise<FeedPage>;
     /** The `&sortBy=` pair a feed's request takes for `sort` ('' where the feed takes none: Trending, a plain upcoming feed). */
     sortQuery(path: string, kind: FeedKind | null | undefined, sort: string): string;
     /** Titles of a feed that takes no filters, kept by the filters; null when one is set they can't be checked against. */
@@ -104,8 +116,13 @@ export interface RecommendationsInternals {
     syncFilters(): void;
     /** Follows the address after a navigation, as far as it is a category's on Home: true when it did. */
     followUrl(): boolean;
-    fetchAllRows(signal: AbortSignal): Promise<RowResult[]>;
-    fetchGenreSlider(mediaType: FeedKind): Promise<GenreSliderEntry[]>;
+    fetchAllRows(signal: AbortSignal, onRow?: (result: RowResult) => void, onAway?: ManagedFetchOptions['onAway']): Promise<RowResult[]>;
+    /** One row's titles; rejects when they could not be read. The last three: see ManagedFetchOptions. */
+    fetchRowResults(row: RowDefinition, signal: AbortSignal, later?: Pick<ManagedFetchOptions<SeerrResult[]>, 'onFresh' | 'onRefused' | 'onAway'>): Promise<SeerrResult[]>;
+    /** A kind's genres, null when they could not be read; `again` asks anew after a failure. */
+    fetchGenreSlider(mediaType: FeedKind, again?: boolean): Promise<GenreSliderEntry[] | null>;
+    /** The genres are asked for again: Seerr's answers are others. */
+    forgetGenres(): void;
     disposeRender(container: HTMLElement): void;
     sweepRenders(): void;
     trackStickyBar(bar: HTMLElement): () => void;
@@ -113,10 +130,18 @@ export interface RecommendationsInternals {
     createTileRow(title: string, items: readonly CatalogEntry[], kind: 'studio' | 'network', owner?: RenderOwner): HTMLElement;
     createGenreTileRow(title: string, genres: readonly GenreSliderEntry[], mediaType: FeedKind, owner?: RenderOwner): HTMLElement;
     renderInto(container: HTMLElement): Promise<void>;
+    /** Brings back a page that kept its rows behind a category. */
+    showRows(container: HTMLElement): Promise<void>;
+    /** Keeps the rows of a rendered page as they are, for `showRows`; false when there are none. What has no answer yet is not waited for. */
+    holdRows(container: HTMLElement): boolean;
+    /** Brings every rendered page up to date after a change of the settings, its rows where they are. */
+    renewRows(change: LiveChange): void;
     renderForCustomTab(element: HTMLElement | null): void;
     createPageContainer(): HTMLElement;
     showPage(): void;
-    hidePage(): void;
+    hidePage(keepRows?: boolean): void;
+    /** Empties a page that kept its rows behind a category and does not come back from it. */
+    dropRows(): void;
     createCategoryPageContainer(): HTMLElement;
     loadMoreCategoryItems(st: CategoryState, container: HTMLElement, hint?: ScrollHint,
         isStale?: () => boolean): Promise<ScrollResult>;
@@ -127,8 +152,8 @@ export interface RecommendationsInternals {
     categoryOnOwnEntry(): boolean;
     handleNavigation(): void;
     handleViewShow(event: Event): void;
-    injectNavigation(): void;
-    setupNavigationWatcher(): void;
+    /** The page's own stylesheet, after the Seerr group's (recommendations-styles.ts). */
+    injectTileStyles(): void;
 }
 /** Filled entry by entry in the component order, so a module may only assume what loaded before it. */
-export type RecommendationsStage = { sidebar?: Element | null } & Partial<RecommendationsInternals>;
+export type RecommendationsStage = Partial<RecommendationsInternals>;

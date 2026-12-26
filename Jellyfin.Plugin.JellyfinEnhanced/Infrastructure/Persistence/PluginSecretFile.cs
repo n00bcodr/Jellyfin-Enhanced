@@ -9,9 +9,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence
     // The plugin's server secret: 32 random bytes in the plugin's data directory,
     // created atomically with owner-only permissions on first use (instances
     // sharing the directory serialize creation through "<key file>.lock").
-    // Native poster tag tokens and Spoiler Guard's per-user image markers are
-    // HMACs under it. Losing it only changes those image URLs; it grants
-    // nothing else.
+    // Native poster tag tokens, Spoiler Guard's per-user image markers and the
+    // mark of the rows JE's pages keep in the browser (LiveState.Kept, made for
+    // every page load) are HMACs under it. Losing it only changes those image
+    // URLs, and the kept rows are not shown once; it grants nothing else.
     public sealed class PluginSecretFile
     {
         /// <summary>The key file. Native poster tags created it first, so installs already hold their secret under this name.</summary>
@@ -80,7 +81,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence
             catch (Exception ex)
             {
                 // Unwritable config dir: keep working with a process-lifetime
-                // secret. Poster URLs then change on every restart, nothing else.
+                // secret. Poster URLs then change on every restart, and the rows
+                // kept in the browser are not shown after one; nothing else.
                 _warn($"Native poster tags: could not persist the token secret ({ex.Message}); using an in-memory secret until restart.");
                 return RandomNumberGenerator.GetBytes(SecretLength);
             }
@@ -92,7 +94,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence
             if (!File.Exists(_secretPath)) return null;
             var existing = File.ReadAllBytes(_secretPath);
             if (existing.Length != SecretLength) return null;
-            TightenPermissions(_secretPath);
+            OwnerOnlyFile.Tighten(_secretPath, problem => _warn($"Native poster tags: could not restrict permissions of {SecretFileName}: {problem}"));
             return existing;
         }
 
@@ -102,17 +104,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence
         private FileStream AcquireCreateLock()
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_secretPath)!);
-            var options = new FileStreamOptions { Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite, Share = FileShare.None };
-            if (!OperatingSystem.IsWindows())
-            {
-                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            }
-
             for (var attempt = 0; ; attempt++)
             {
                 try
                 {
-                    return new FileStream(_secretPath + ".lock", options);
+                    return OwnerOnlyFile.Open(_secretPath + ".lock", FileMode.OpenOrCreate);
                 }
                 catch (IOException) when (attempt < 200)
                 {
@@ -129,13 +125,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence
             var temp = _secretPath + ".tmp." + Guid.NewGuid().ToString("N");
             try
             {
-                var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-                if (!OperatingSystem.IsWindows())
-                {
-                    options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-                }
-
-                using (var stream = new FileStream(temp, options))
+                using (var stream = OwnerOnlyFile.Open(temp, FileMode.CreateNew))
                 {
                     stream.Write(secret, 0, secret.Length);
                     stream.Flush(true);
@@ -147,23 +137,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence
             {
                 try { if (File.Exists(temp)) File.Delete(temp); }
                 catch (Exception) { /* best effort */ }
-            }
-        }
-
-        private void TightenPermissions(string path)
-        {
-            if (OperatingSystem.IsWindows()) return;
-            try
-            {
-                const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-                if ((File.GetUnixFileMode(path) & ~ownerOnly) != 0)
-                {
-                    File.SetUnixFileMode(path, ownerOnly);
-                }
-            }
-            catch (Exception ex)
-            {
-                _warn($"Native poster tags: could not restrict permissions of {SecretFileName}: {ex.Message}");
             }
         }
     }

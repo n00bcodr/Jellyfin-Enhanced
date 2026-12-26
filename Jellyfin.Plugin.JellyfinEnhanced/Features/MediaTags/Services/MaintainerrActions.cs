@@ -292,8 +292,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             {
                 if (group.ValueKind != JsonValueKind.Object) continue;
                 if (!group.TryGetProperty("useRules", out var use) || use.ValueKind != JsonValueKind.False) continue;
-                var id = Int(group, "collectionId");
-                if (id == null && group.TryGetProperty("collection", out var inline) && inline.ValueKind == JsonValueKind.Object) id = Int(inline, "id");
+                var id = RemovalToolJson.Int(group, "collectionId");
+                if (id == null && group.TryGetProperty("collection", out var inline) && inline.ValueKind == JsonValueKind.Object) id = RemovalToolJson.Int(inline, "id");
                 if (id is { } found) manualIds.Add(found);
             }
 
@@ -317,7 +317,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var result = new List<MaintainerrCollection>();
             foreach (var c in list.EnumerateArray())
             {
-                if (c.ValueKind != JsonValueKind.Object || !c.TryGetProperty("id", out var idProp) || !idProp.TryGetInt32(out var id)) continue;
+                if (RemovalToolJson.Int(c, "id") is not { } id) continue;
                 var type = c.TryGetProperty("type", out var t) ? t.ValueKind == JsonValueKind.String ? (t.GetString() ?? "").Trim().ToLowerInvariant() : t.ValueKind == JsonValueKind.Number && t.TryGetInt32(out var n) ? n switch { 1 => "movie", 2 => "show", 3 => "season", 4 => "episode", _ => "unknown" } : "unknown" : "unknown";
                 result.Add(new MaintainerrCollection(
                     id,
@@ -327,15 +327,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     !(c.TryGetProperty("isActive", out var active) && active.ValueKind == JsonValueKind.False),
                     c.TryGetProperty("manualCollection", out var manual) && manual.ValueKind == JsonValueKind.True,
                     c.TryGetProperty("deleteAfterDays", out var days) && days.ValueKind == JsonValueKind.Number && days.TryGetInt32(out var dd) ? dd : null,
-                    Int(c, "radarrSettingsId"),
-                    Int(c, "sonarrSettingsId"),
+                    RemovalToolJson.Int(c, "radarrSettingsId"),
+                    RemovalToolJson.Int(c, "sonarrSettingsId"),
                     LeavingSoonService.Deletes(c)));
             }
 
             return result;
         }
-
-        private static int? Int(JsonElement obj, string name) => obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : null;
 
         private async Task<IReadOnlyList<MaintainerrArrServer>> GetArrServersAsync(PluginConfiguration config, string kind, CancellationToken token)
         {
@@ -346,7 +344,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 var servers = new List<MaintainerrArrServer>();
                 foreach (var s in doc.RootElement.EnumerateArray())
                 {
-                    if (s.ValueKind != JsonValueKind.Object || Int(s, "id") is not { } id) continue;
+                    if (s.ValueKind != JsonValueKind.Object || RemovalToolJson.Int(s, "id") is not { } id) continue;
                     var url = s.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() ?? "" : "";
                     var key = s.TryGetProperty("apiKey", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() ?? "" : "";
                     var name = s.TryGetProperty("serverName", out var sn) && sn.ValueKind == JsonValueKind.String ? sn.GetString() ?? kind : kind;
@@ -371,7 +369,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         private async Task<bool?> ProbeArrAsync(MaintainerrArrServer server, string kind, BaseItem item, MediaSourceInfo? version, CancellationToken token)
         {
-            var source = item is Season season ? _library.GetItemById(season.SeriesId) ?? item : item;
+            var source = item is Season season ? _library.FindItem(season.SeriesId) ?? item : item;
             var providerId = kind == "movie" ? source.GetProviderId(MetadataProvider.Tmdb) : source.GetProviderId(MetadataProvider.Tvdb);
             if (string.IsNullOrWhiteSpace(providerId) || !providerId.All(char.IsAsciiDigit) || server.Url.Length == 0) return null;
             var url = server.Url + (kind == "movie" ? "/api/v3/movie?tmdbId=" : "/api/v3/series?tvdbId=") + providerId;
@@ -386,7 +384,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 if (server.ApiKey.Length > 0) request.Headers.TryAddWithoutValidation("X-Api-Key", server.ApiKey);
                 using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode) return null;
-                using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(limit.Token).ConfigureAwait(false));
+                using var doc = JsonDocument.Parse(await MaintainerrHttp.ReadAsync(response, limit.Token).ConfigureAwait(false));
                 var held = doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement.EnumerateArray().ToList() : doc.RootElement.ValueKind == JsonValueKind.Object ? new List<JsonElement> { doc.RootElement } : new List<JsonElement>();
                 return version == null || kind != "movie" ? held.Count > 0 : held.Any(m => FileMatchesVersion(m, version));
             }
@@ -438,6 +436,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             public ActionException(string message) : base(message)
             {
             }
+
+            /// <summary>Whether anyone may read the reason: it is about what they asked for or their own account, not about how the tool is set up or failed.</summary>
+            public bool ForEveryone { get; init; }
+
+            /// <summary>Whether the tool turned the title down (it is protected or already asked for), rather than failed.</summary>
+            public bool TitleRefused { get; init; }
         }
     }
 }

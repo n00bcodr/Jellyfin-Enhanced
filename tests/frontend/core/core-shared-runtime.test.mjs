@@ -36,6 +36,28 @@ test('item cache validates unknown responses and an older rejection cannot evict
  const retry=h.JE.helpers.getItemCached('bad');pending[3].resolve({Id:'bad'});await retry;
 });
 
+// Every item page opened leaves its whole payload here; nothing took one out again until the user changed.
+test('item cache lets go of answers past their time, and holds a bounded number of fresh ones', async t => {
+ const pending=new Map();
+ const h=setup(t,{apiClient:{getItem:(_user,id)=>{const d=deferred();pending.set(id,d);return d.promise;}}});
+ // The cache is the one map whose values are requests or items with the time they came.
+ let cache=null;const set=h.window.Map.prototype.set;
+ h.window.Map.prototype.set=function(key,value){if(value&&typeof value==='object'&&'promise' in value&&'ts' in value)cache=this;return set.call(this,key,value);};
+ let now=1_000_000;h.window.Date.now=()=>now;
+ h.loadShared('helpers');
+ const read=async id=>{const answer=h.JE.helpers.getItemCached(id);pending.get(id).resolve({Id:id});return answer;};
+ await read('a');await read('b');
+ const slow=h.JE.helpers.getItemCached('slow');
+ now+=31_000;await read('c');
+ const ids=()=>[...cache.keys()].map(key=>JSON.parse(key)[2]);
+ assert.deepEqual(ids(),['slow','c'],'a and b are past their 30 seconds; a request still on its way is kept');
+ for(let i=0;i<300;i++)await read(`n${i}`);
+ assert.ok(cache.size<=201,`${cache.size} items held at once`);
+ assert.ok(ids().includes('n299')&&!ids().includes('n0'),'the oldest go first');
+ const joined=h.JE.helpers.getItemCached('slow');pending.get('slow').resolve({Id:'slow',Name:'Slow'});
+ assert.equal((await slow).Name,'Slow');assert.equal(await joined,await slow,'and it is still shared');
+});
+
 test('helper owner survives repeated entry evaluation and session A-B-A revokes old work', async t => {
  const d=deferred();let user='a';const h=setup(t,{apiClient:{getCurrentUserId:()=>user,getItem:()=>d.promise}});core(h);h.loadShared('helpers');
  const owner=h.JE.helpers;h.loadShared('helpers');assert.equal(h.JE.helpers,owner);
@@ -50,6 +72,16 @@ test('cleared avatar promises cannot repopulate cache or delete newer in-flight 
  pending[0].resolve(new Response('old'));assert.equal(await old,'');assert.equal(created,0);
  const joined=h.JE.helpers.resolveProtectedAvatarUrl(path);await Promise.resolve();assert.equal(pending.length,2);
  pending[1].resolve(new Response('fresh'));assert.deepEqual(await Promise.all([fresh,joined]),['blob:1','blob:1']);
+});
+
+test('a page the viewer stays on keeps the pictures it shows', async t => {
+ const h=setup(t,{fetch:async()=>new Response('picture')});h.loadShared('helpers');
+ const revoked=[];h.window.URL.createObjectURL=()=>'blob:shown';h.window.URL.revokeObjectURL=url=>revoked.push(url);
+ const path='/JellyfinEnhanced/proxy/avatar?path=one';
+ assert.equal(await h.JE.helpers.resolveProtectedAvatarUrl(path),'blob:shown');
+ // "Stay on this page": the browser asks before the viewer decides.
+ h.window.dispatchEvent(new h.window.Event('beforeunload',{cancelable:true}));
+ assert.deepEqual(revoked,[]);
 });
 
 test('avatar hydration rejects a recycled image source', async t => {

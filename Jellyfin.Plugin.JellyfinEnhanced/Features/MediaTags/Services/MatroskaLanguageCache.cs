@@ -105,9 +105,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <param name="path">Local Matroska/WebM file path.</param>
         /// <param name="languages">Audio languages in track order. Entries may be null.</param>
         /// <returns>True when the file's Tracks element was (or, cached, had been) parsed.</returns>
-        public bool TryGetAudioLanguages(string? path, out IReadOnlyList<string?> languages)
+        public bool TryGetAudioLanguages(string? path, out IReadOnlyList<string?> languages) => TryGetAudioLanguages(path, out languages, out _);
+
+        /// <inheritdoc cref="TryGetAudioLanguages(string?, out IReadOnlyList{string?})"/>
+        /// <param name="path">Local Matroska/WebM file path.</param>
+        /// <param name="languages">Audio languages in track order. Entries may be null.</param>
+        /// <param name="unread">True when the file had to be read and could not be: the answer is the one remembered
+        /// for its path from before, if any, and reading it again later may give another.</param>
+        public bool TryGetAudioLanguages(string? path, out IReadOnlyList<string?> languages, out bool unread)
         {
             languages = Array.Empty<string?>();
+            unread = false;
 
             if (!MatroskaLanguageReader.IsSupportedPath(path))
             {
@@ -124,7 +132,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 // (a mount that is not up yet) and must be read then.
                 if (!info.Exists)
                 {
-                    return false;
+                    return TryGetRemembered(path!, out languages);
                 }
 
                 size = info.Length;
@@ -132,7 +140,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                return false;
+                return TryGetRemembered(path!, out languages);
             }
 
             EnsureLoaded();
@@ -154,8 +162,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     return cachedParsed;
                 }
 
-                return ReadAndStore(path!, size, modifiedTicks, generation, out languages);
+                return ReadAndStore(path!, size, modifiedTicks, generation, out languages, out unread);
             }
+        }
+
+        /// <summary>
+        /// The remembered answer for a file that cannot be looked at now (its mount is down) or opened: Jellyfin still
+        /// lists the item, so its languages are the last ones read. Stamps the entry, so a sweep started meanwhile keeps it.
+        /// </summary>
+        private bool TryGetRemembered(string path, out IReadOnlyList<string?> languages)
+        {
+            languages = Array.Empty<string?>();
+            EnsureLoaded();
+            if (!_files.TryGetValue(path, out var cached)) return false;
+            return TryGetCached(path, cached.Size, cached.Modified, Interlocked.Read(ref _generation), out languages, out var parsed) && parsed;
         }
 
         private bool TryGetCached(string path, long size, long modifiedTicks, long generation, out IReadOnlyList<string?> languages, out bool parsed)
@@ -186,21 +206,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         // so a test can hold the first read while other callers queue up on it.
         internal Action? BeforeRead;
 
-        private bool ReadAndStore(string path, long size, long modifiedTicks, long generation, out IReadOnlyList<string?> languages)
+        private bool ReadAndStore(string path, long size, long modifiedTicks, long generation, out IReadOnlyList<string?> languages, out bool unread)
         {
             languages = Array.Empty<string?>();
             BeforeRead?.Invoke();
-            var parsed = MatroskaLanguageReader.TryReadAudioLanguages(path, out var read, out var transientFailure);
+            var parsed = MatroskaLanguageReader.TryReadAudioLanguages(path, out var read, out unread);
             Interlocked.Increment(ref _reads);
 
             // An I/O or permission failure (a mount hiccup, a file vanishing
             // mid-read) says nothing about the file's contents, so it is not
-            // remembered. A file that opened fine but has no parseable Tracks is:
+            // remembered and what was read from the path before stands. A file that opened fine but has no parseable Tracks is:
             // its answer won't change until the file does, and reopening it on
             // every rebuild is exactly the cost this cache exists to avoid.
-            if (transientFailure)
+            if (unread)
             {
-                return false;
+                return TryGetRemembered(path, out languages);
             }
 
             var entry = new FileEntry
@@ -237,8 +257,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>
         /// Removes entries not looked up since <see cref="BeginSweep"/> whose file
         /// no longer exists, at one stat per such entry; entries for files that
-        /// still exist are kept even when the pass did not visit them. Call only
-        /// when the sweeping pass ran to completion.
+        /// still exist, or whose library is out of reach (<see cref="IsUnreachable"/>),
+        /// are kept even when the pass did not visit them. Call only when the
+        /// sweeping pass ran to completion.
         /// </summary>
         public void EndSweep()
         {
@@ -270,13 +291,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         {
             try
             {
-                return File.Exists(path);
+                return File.Exists(path) || IsUnreachable(path);
             }
             catch (Exception)
             {
                 // Unknown is not gone: keep the entry rather than re-read the file.
                 return true;
             }
+        }
+
+        /// <summary>
+        /// Whether a missing file is behind a mount that is down rather than deleted: the nearest folder of its path
+        /// that still exists is empty, as an unmounted mount point is.
+        /// </summary>
+        private static bool IsUnreachable(string path)
+        {
+            var folder = Path.GetDirectoryName(path);
+            while (!string.IsNullOrEmpty(folder) && !Directory.Exists(folder)) folder = Path.GetDirectoryName(folder);
+            return string.IsNullOrEmpty(folder) || !Directory.EnumerateFileSystemEntries(folder).Any();
         }
 
         /// <summary>Writes unsaved changes synchronously.</summary>

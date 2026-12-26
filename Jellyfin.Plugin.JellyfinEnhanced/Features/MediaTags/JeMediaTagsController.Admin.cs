@@ -1,3 +1,4 @@
+using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Mvc;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
@@ -17,9 +18,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <returns>The catalog.</returns>
         [HttpGet("tag-styles/catalog")]
         [Authorize]
-        public ActionResult GetTagStyleCatalog()
+        public ActionResult GetTagStyleCatalog() => new JsonResult(StyleCatalog.Value);
+
+        // Shipped labels and palettes contain no user or administrator configuration: the same until JE is updated.
+        private static readonly Lazy<object> StyleCatalog = new(() =>
         {
-            // Shipped labels and palettes contain no user or administrator configuration.
             static object Web(TagColors c) => new { background = c.Background, border = c.Border, color = c.Text };
             var groups = TagStyleKeys.Groups.ToDictionary(
                 g => g,
@@ -34,10 +37,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     .Append((Key: TagStyleKeys.Custom + ":" + TagStyleKeys.AnyLabel, Colors: TagStylePalettes.Concrete(p, TagStyleKeys.Custom, TagStyleKeys.AnyLabel)))
                     .ToDictionary(e => e.Key, e => Web(e.Colors), StringComparer.Ordinal),
                 StringComparer.Ordinal);
-            return new JsonResult(new
+            return new
             {
-                quality = TagStyleCatalog.Quality.Select(q => new { label = q.Label, background = q.Background, color = q.Text }),
-                age = TagStyleCatalog.AgeGroups.Select(g => new { id = g.Id, background = g.Background, border = g.Border, color = g.Text, ratings = g.Ratings, sample = g.Sample }),
+                quality = TagStyleCatalog.Quality.Select(q => new { label = q.Label, background = q.Background, color = q.Text }).ToList(),
+                age = TagStyleCatalog.AgeGroups.Select(g => new { id = g.Id, background = g.Background, border = g.Border, color = g.Text, ratings = g.Ratings, sample = g.Sample }).ToList(),
                 presets = TagStyleKeys.Presets,
                 groups,
                 palettes,
@@ -46,8 +49,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 poster = new { worstContrast = Math.Round(PosterColour.WorstCaseContrast, 2), example = Web(PosterColour.Example) },
                 // The glyph each genre label's tile shows (Other: the default one).
                 genreIcons = TagStyleCatalog.Labels(TagStyleKeys.Genre).ToDictionary(l => l.Key, l => TagStyleCatalog.GenreIcon(l.Key), StringComparer.Ordinal),
-            });
-        }
+            };
+        });
 
         /// <summary>
         /// Admin-triggered full tag cache rebuild (config page button). Unlike the
@@ -59,7 +62,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// the on-disk file is atomically replaced.
         /// </summary>
         [HttpPost("tag-cache/rebuild")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public IActionResult RebuildTagCache()
         {
             if (!IsAdminUser()) return Forbid();
@@ -80,10 +83,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <summary>
         /// Server tag cache state for the Media Tags admin page's Overview: whether
         /// the cache is on, how many items it holds, when it last changed (Unix ms,
-        /// 0 = never) and whether a full build is running. Admin only.
+        /// 0 = never), whether a full build is running and whether the cache is
+        /// idle (on, but not loaded because nothing shows poster tags). Admin only.
         /// </summary>
         [HttpGet("tag-cache/summary")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult GetTagCacheSummary()
         {
@@ -93,6 +97,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             return Ok(new
             {
                 enabled,
+                // On, but not loaded: nothing reads it (see TagCacheService.IsIdle).
+                idle = enabled && _tagCacheService.IsIdle,
                 entries = enabled ? _tagCacheService.Count : 0,
                 lastModified = enabled ? _tagCacheService.LastModified : 0,
                 rebuilding = enabled && _tagCacheService.IsRebuilding,
@@ -106,7 +112,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="leavingSoon">The Leaving soon service.</param>
         /// <returns>The status.</returns>
         [HttpGet("admin/leaving-soon")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult GetLeavingSoonStatus([FromServices] Services.LeavingSoonService leavingSoon)
         {
@@ -119,7 +125,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="cancellationToken">The request's cancellation.</param>
         /// <returns>The status after the refresh.</returns>
         [HttpPost("admin/leaving-soon/refresh")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public async Task<IActionResult> RefreshLeavingSoon([FromServices] Services.LeavingSoonService leavingSoon, CancellationToken cancellationToken)
         {
@@ -135,7 +141,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// </summary>
         /// <returns>The document.</returns>
         [HttpGet("admin/media-tags/export")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [Produces("application/json")]
         public IActionResult ExportAdminMediaTags()
@@ -154,7 +160,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="document">The document.</param>
         /// <returns>200 <c>{kind, v, imported, changes, skipped}</c>; 400 <c>{error}</c> for a document refused as a whole.</returns>
         [HttpPost("admin/media-tags/preview")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [RequestSizeLimit(PluginConfigurationPatch.MaxRequestBytes)]
         [Produces("application/json")]
         public IActionResult PreviewAdminMediaTags([FromBody] JsonElement document)

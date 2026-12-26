@@ -56,8 +56,9 @@ async function buildPage() {
   put('client/html-entries/pages.json', JSON.stringify({ [output]: { template: 'client/html/pages/page.html', scripts: { main: 'client/src/page.ts' } } }));
   await buildClient({ root });
   const html = readFileSync(join(root, plugin, output), 'utf8');
+  const map = JSON.parse(readFileSync(join(root, `client/html-maps/${output}.main.js.map`), 'utf8'));
   rmSync(root, { recursive: true, force: true });
-  return html;
+  return { html, map };
 }
 
 /** jellyfin-web's translateHtml and parseHtml, then jQuery appending the view. */
@@ -81,9 +82,7 @@ const hostLoader = `
 `;
 
 /** Resolves a stack frame on the given generated line back to TypeScript. */
-function resolveFrame(text, stack, frameUrl, lineOffset) {
-  const prefix = '//# sourceMappingURL=data:application/json;charset=utf-8;base64,';
-  const map = JSON.parse(Buffer.from(text.split('\n').at(-2).slice(prefix.length), 'base64').toString('utf8'));
+function resolveFrame(map, stack, frameUrl, lineOffset) {
   const frame = stack.split('\n').map(line => frameUrl.exec(line)).find(Boolean);
   assert.ok(frame, `no frame in ${stack}`);
   const entry = new SourceMap(map).findEntry(Number(frame[1]) - 1 - lineOffset, Number(frame[2]) - 1);
@@ -91,7 +90,7 @@ function resolveFrame(text, stack, frameUrl, lineOffset) {
 }
 
 async function journey(name, type) {
-  const html = await buildPage();
+  const { html, map } = await buildPage();
   const browser = await type.launch();
   const page = await browser.newPage();
   const errors = [];
@@ -128,15 +127,15 @@ async function journey(name, type) {
   // The host path evaluates the text alone, so stack positions are relative to it.
   const hostFrame = /(\d+):(\d+)\)?$/;
   const hostStack = viaHost.je.error;
-  const hostResolved = resolveFrame(direct.text, hostStack, hostFrame, 0);
+  const hostResolved = resolveFrame(map, hostStack, hostFrame, 0);
   assert.deepEqual([hostResolved.source, hostResolved.line], ['client/src/page.ts', typescriptLine]);
 
   // Only a document parse offsets positions, by whole lines: the leading newline keeps columns.
   const directLine = html.slice(0, html.indexOf('<script>\n(')).split('\n').length - 1;
-  const directResolved = resolveFrame(direct.text, direct.je.error, /(\d+):(\d+)\)?$/, directLine);
+  const directResolved = resolveFrame(map, direct.je.error, /(\d+):(\d+)\)?$/, directLine);
   assert.deepEqual([directResolved.source, directResolved.line], ['client/src/page.ts', typescriptLine]);
 
-  let sourceMapUrl = 'not checked';
+  let debuggerStartLine = 'not checked';
   if (type === chromium) {
     const session = await page.context().newCDPSession(page);
     const parsed = [];
@@ -146,13 +145,14 @@ async function journey(name, type) {
     await page.evaluate(() => window.loadView('/page.html'));
     await page.waitForFunction(() => window.je.runs > 0);
     // Debugger.enable replays the previous document's scripts first, so take the newest.
-    const generated = parsed.filter(event => event.sourceMapURL?.startsWith('data:application/json')).at(-1);
-    assert.ok(generated, 'Chromium read the inline source map');
+    const generated = parsed.filter(event => event.length === direct.text.length).at(-1);
+    assert.ok(generated, 'Chromium ran the script the page holds');
+    assert.equal(generated.sourceMapURL, '', 'nothing served names a source map');
     assert.equal(generated.startLine, 0, 'the host path evaluates script text, so map lines are text-relative');
-    sourceMapUrl = 'data:application/json read by V8; startLine 0';
+    debuggerStartLine = generated.startLine;
   }
   await browser.close();
-  results.push({ browser: name, hostRuns: viaHost.je.runs, directRuns: direct.je.runs, values, hostResolved, directResolved, sourceMapUrl, pageErrors: errors });
+  results.push({ browser: name, hostRuns: viaHost.je.runs, directRuns: direct.je.runs, values, hostResolved, directResolved, debuggerStartLine, pageErrors: errors });
   console.log(`${name}: ok`);
 }
 

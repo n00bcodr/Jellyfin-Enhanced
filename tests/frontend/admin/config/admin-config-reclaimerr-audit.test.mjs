@@ -5,39 +5,48 @@
 // client/src/admin/config (page/service-status.ts draws the audit) and its harness is helpers/admin-config-page.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bootGenerated, settle } from '../../helpers/admin-config-page.mjs';
+import { bootGenerated, settle, sharePage } from '../../helpers/admin-config-page.mjs';
+import { until } from '../../helpers/runtime/clock.mjs';
 
 const REFUSED = 'Reclaimerr answered an account and a name no account can have the same way (HTTP 401: Not authenticated). It does that for every name while its trusted-proxy sign-in is off, so no user\'s Request permission was checked and Request removal fails for everyone, whatever their account.';
 
 /** One user of the audit's answer, as the plugin gives it. */
 const user = (name, account, extra = {}) => ({ jellyfinUsername: name, jellyfinUserId: name.toLowerCase(), admin: false, linked: true, reclaimerrUsername: account, issues: [], checked: true, ...extra });
 
+const STATUS = { Configured: true, Maintainerr: true, Provider: 'reclaimerr', HomeRow: 'off', Items: 0, Dated: 0 };
+/** The page asks for the removal tool's status when it starts. */
+const shown = sharePage({ ajax: (request) => (request.url.includes('/admin/leaving-soon') ? STATUS : undefined) });
+/** A new page, for the test that drops its view. */
+async function newPage(t, options) {
+  const h = bootGenerated(options);
+  t.after(() => h.close());
+  await h.ready();
+  h.show();
+  await settle(h.window);
+  return h;
+}
+
 /**
  * The configuration page with Reclaimerr on and the audit answering `audit`.
  * @param {import('node:test').TestContext} t
  * @param {object|Function} audit The body of GET JellyfinEnhanced/reclaimerr/user-audit, or a function that gives a promise of it.
  */
-async function boot(t, audit) {
+async function boot(t, audit, page = shown) {
   const asked = [];
-  const h = bootGenerated({
+  const h = await page(t, {
     saved: { ReclaimerrEnabled: true, LeavingSoonMaintainerrEnabled: false, ReclaimerrUrl: 'http://reclaimerr.test', ReclaimerrToken: 'rcl_token', ReclaimerrUserRequests: true },
     ajax: (request) => {
-      if (request.url.includes('/admin/leaving-soon')) return { Configured: true, Maintainerr: true, Provider: 'reclaimerr', HomeRow: 'off', Items: 0, Dated: 0 };
+      if (request.url.includes('/admin/leaving-soon')) return STATUS;
       if (request.url.includes('/reclaimerr/user-audit')) { asked.push(request.type); return typeof audit === 'function' ? audit() : structuredClone(audit); }
       return undefined;
     },
   });
-  t.after(() => h.close());
-  await h.ready();
-  h.show();
-  await settle(h.window);
   /** Press Run Audit and wait for the result to be drawn. */
   const run = async () => {
     const button = h.document.getElementById('reclaimerrAuditBtn');
     assert.ok(button, 'the audit button is on the page');
     button.click();
-    for (let i = 0; i < 200 && button.textContent !== 'Run Audit'; i++) await new Promise((r) => setTimeout(r, 5));
-    assert.equal(button.textContent, 'Run Audit', 'the audit finished');
+    await until(() => button.textContent === 'Run Audit', 'the audit finished');
     return h.document.getElementById('reclaimerrAuditResult');
   };
   return { ...h, asked, run };
@@ -110,7 +119,7 @@ test('a clean audit without administrators, and one with nobody but administrato
 // Upstream checks a redrawn page by swapping the button; here the view is dropped (viewdestroy) while Reclaimerr is asked.
 test('an answer that arrives after the page was dropped is not drawn', async (t) => {
   let answer;
-  const h = await boot(t, () => new Promise((resolve) => { answer = resolve; }));
+  const h = await boot(t, () => new Promise((resolve) => { answer = resolve; }), newPage);
   const button = h.document.getElementById('reclaimerrAuditBtn');
   const out = h.document.getElementById('reclaimerrAuditResult');
   button.click();

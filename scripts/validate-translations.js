@@ -25,7 +25,6 @@ const fs = require('fs');
 const path = require('path');
 
 const LOCALES_DIR = path.join(__dirname, '../Jellyfin.Plugin.JellyfinEnhanced/js/locales');
-const JS_DIR = path.join(__dirname, '../Jellyfin.Plugin.JellyfinEnhanced/js');
 const BASE_LANG = 'en';
 const WEBLATE_URL = 'https://hosted.weblate.org/projects/jellyfinenhanced/';
 
@@ -203,112 +202,50 @@ function validateTranslation(lang, verbose = false) {
     return { valid, errors, warnings };
 }
 
+/** What names translation keys: the client's TypeScript and page templates, and the plugin's C# and stylesheets. Not what is built from them. */
+const SOURCES = [['client/src', /\.(ts|css)$/], ['client/html', /\.html$/], ['Jellyfin.Plugin.JellyfinEnhanced', /\.cs$/]];
+/** The plural forms JE.t() adds to a key itself (client/src/bootstrap/loader/translate.ts). */
+const PLURALS = ['_zero', '_one', '_two', '_few', '_many', '_other'];
+
 /**
- * Find translation keys that are not used in the codebase
+ * The keys that no text in `sources` names. A key is used when it stands there as a whole word, also in a table or a
+ * comment, or when a template (`tag_${kind}_label`, `${key}_days`) or 'prefix_' + name can give it. When in doubt it is used.
  */
+function unusedKeys(keys, sources) {
+    const text = sources.join('\n');
+    const words = new Set(text.match(/[A-Za-z0-9_]+/g));
+    const starts = [...text.matchAll(/['"]([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]*)['"]\s*\+/g)].map(match => match[1]);
+    const templates = [...text.matchAll(/`((?:[A-Za-z0-9_]|\$\{[^{}`]*\})+)`/g)].map(match => match[1].split(/\$\{[^{}`]*\}/)).filter(parts => parts.length > 1);
+    const patterns = templates.filter(parts => /[A-Za-z].*_/.test(parts[0])).map(parts => new RegExp(`^${parts.join('\\w+')}$`));
+    const endings = [...PLURALS, ...templates.filter(parts => parts.length === 2 && parts[0] === '' && parts[1].startsWith('_')).map(parts => parts[1])];
+    const used = key => words.has(key) || starts.some(start => key.startsWith(start)) || patterns.some(pattern => pattern.test(key))
+        || endings.some(ending => key.length > ending.length && key.endsWith(ending) && used(key.slice(0, -ending.length)));
+    return keys.filter(key => !used(key));
+}
+
+function readSources() {
+    const root = path.join(__dirname, '..');
+    return SOURCES.flatMap(([folder, kind]) => fs.readdirSync(path.join(root, folder), { recursive: true, withFileTypes: true })
+        .filter(entry => entry.isFile() && kind.test(entry.name) && !/[\\/](bin|obj)([\\/]|$)/.test(entry.parentPath))
+        .map(entry => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')));
+}
+
+/** Lists the keys of en.json that nothing in the sources can name; whether there are none. */
 function findUnusedKeys() {
     const baseTranslation = loadTranslation(BASE_LANG);
     if (!baseTranslation) {
         logError('Base translation file not found!');
-        return;
+        return false;
     }
-
-    const allKeys = Object.keys(baseTranslation);
-    const usedKeys = new Set();
-
-    // Recursively search for translation key usage in JavaScript files
-    function searchDirectory(dir) {
-        const entries = fs.readdirSync(dir, { withFileTypes: true });
-        entries.forEach(entry => {
-            const filePath = path.join(dir, entry.name);
-
-            if (entry.isDirectory() && entry.name !== 'locales' && entry.name !== 'node_modules') {
-                searchDirectory(filePath);
-            } else if (entry.isFile() && entry.name.endsWith('.js')) {
-                const content = fs.readFileSync(filePath, 'utf8');
-
-                const tMatches = content.matchAll(/(?:JE|window\.JellyfinEnhanced)\.t\s*(?:\?\.)?\s*\(\s*['"]([^'"]+)['"]/g);
-                for (const match of tMatches) {
-                    usedKeys.add(match[1]);
-                }
-
-                // Match shortcut_ keys used in shortcuts configuration and comparisons
-                // e.g., activeShortcuts.OpenSearch, combo === activeShortcuts.GoToHome
-                const shortcutMatches = content.matchAll(/activeShortcuts\.([A-Z][a-zA-Z]+)/g);
-                for (const match of shortcutMatches) {
-                    usedKeys.add(`shortcut_${match[1]}`);
-                }
-
-                // Match feature_ and status_ keys used in dynamic translation patterns
-                // e.g., JE.t('feature_' + name) or JE.t(`feature_${name}`)
-                // Also catch literal strings like 'feature_auto_pause', 'status_enabled'
-                const dynamicMatches = content.matchAll(/['"`]((?:feature_|status_|jellyseerr_|elsewhere_)[a-z_]+)['"`]/g);
-                for (const match of dynamicMatches) {
-                    usedKeys.add(match[1]);
-                }
-
-                // Match template literal patterns: `${prefix}_${variable}`
-                // This catches cases where keys are built dynamically
-                const templateMatches = content.matchAll(/JE\.t\s*\(\s*`([^`]*)\$\{[^}]+\}([^`]*)`/g);
-                for (const match of templateMatches) {
-                    // Mark keys with dynamic parts as used if they match known patterns
-                    const prefix = match[1];
-                    if (prefix.match(/^(feature|status|jellyseerr|elsewhere|shortcut)_?$/)) {
-                        // Find all keys in translations that start with this prefix
-                        allKeys.forEach(key => {
-                            if (key.startsWith(prefix)) {
-                                usedKeys.add(key);
-                            }
-                        });
-                    }
-                }
-
-                // Match keys passed as function parameters
-                // e.g., addSettingToggleListener('id', 'setting', 'translation_key')
-                const functionParamMatches = content.matchAll(/addSettingToggleListener\s*\([^,]+,\s*[^,]+,\s*['"]([^'"]+)['"]/g);
-                for (const match of functionParamMatches) {
-                    usedKeys.add(match[1]);
-                }
-
-                // Match title/tooltip attributes that use translation keys
-                // e.g., title = JE.t('key') or .title = JE.t('key')
-                const titleMatches = content.matchAll(/\.title\s*=\s*JE\.t\s*(?:\?\.)?\s*\(\s*['"]([^'"]+)['"]/g);
-                for (const match of titleMatches) {
-                    usedKeys.add(match[1]);
-                }
-
-                // Match textContent assignments
-                const textContentMatches = content.matchAll(/\.textContent\s*=\s*JE\.t\s*(?:\?\.)?\s*\(\s*['"]([^'"]+)['"]/g);
-                for (const match of textContentMatches) {
-                    usedKeys.add(match[1]);
-                }
-            }
-        });
-    }
-
-    searchDirectory(JS_DIR);
-
-    const unusedKeys = allKeys.filter(key => !usedKeys.has(key));
-
-    console.log();
-    log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`, 'gray');
-    log(`Translation Usage Analysis`, 'bold');
-    log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`, 'gray');
-    logInfo(`Total translation keys: ${allKeys.length}`);
-    logSuccess(`Used in code: ${usedKeys.size}`);
-
-    if (unusedKeys.length > 0) {
-        logWarning(`Potentially unused keys: ${unusedKeys.length}`);
-        console.log();
-        log(`Keys not found in code (may be dynamically generated):`, 'yellow');
-        unusedKeys.forEach(key => {
-            console.log(colors.gray + `  - ${key}` + colors.reset);
-        });
-        console.log();
-        logInfo('Note: Some keys might be used dynamically or in templates.');
-    } else {
+    const keys = Object.keys(baseTranslation), unused = unusedKeys(keys, readSources());
+    logInfo(`Total translation keys: ${keys.length}`);
+    if (!unused.length) {
         logSuccess('All translation keys are used in the code!');
+        return true;
     }
+    logError(`${unused.length} key(s) that nothing in the sources names:`);
+    unused.forEach(key => console.log(`  - ${key}`));
+    return false;
 }
 
 /**
@@ -430,7 +367,7 @@ ${colors.cyan}Commands:${colors.reset}
         node scripts/validate-translations.js validate es
 
   ${colors.green}find-unused${colors.reset}
-      Find translation keys that are not referenced in the JavaScript code
+      Find translation keys that no source names; exits 1 when there are any
       Example:
         node scripts/validate-translations.js find-unused
 
@@ -512,7 +449,7 @@ function main() {
         }
 
         case 'find-unused':
-            findUnusedKeys();
+            if (!findUnusedKeys()) process.exitCode = 1;
             break;
 
         case 'create':
@@ -543,6 +480,7 @@ if (require.main === module) {
 module.exports = {
     validateTranslation,
     findUnusedKeys,
+    unusedKeys,
     createTranslationTemplate,
     showStats
 };

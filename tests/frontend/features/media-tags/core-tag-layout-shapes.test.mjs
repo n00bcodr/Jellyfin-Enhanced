@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness, plain } from '../../helpers/harness.mjs';
+import { plain } from '../../helpers/harness.mjs';
+import { tagRenderers } from '../../helpers/tag-renderers.mjs';
 
 // Per-shape looks: landscape cards (episode thumbnails, backdrop cards) and
 // large list rows can have their own layout, density, slots and caps.
@@ -36,41 +37,27 @@ const RECOMMENDED = {
   list: { layout: 'corners', density: 'compact', slots: [{ group: 'quality', slot: 'tl' }, { group: 'status', slot: 'tr' }, { group: 'rating', slot: 'br' }, { group: 'ageRating', slot: 'off' }, { group: 'language', slot: 'off' }, { group: 'genre', slot: 'off' }, { group: 'custom', slot: 'off' }], caps: { quality: 2, status: 2, rating: 2 } },
 };
 
+const page = tagRenderers({
+  files: ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js', 'tags/tag-layout-styles.js',
+    'tags/rating-sources.js', 'tags/qualitytags.js', 'tags/genretags.js', 'tags/languagetags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js', 'tags/status-vocabulary.js', 'tags/statustags.js'],
+  start: ['Quality', 'Genre', 'Rating', 'AgeRating', 'Status', 'Language'],
+  html: () => poster() + thumb() + listRow(),
+  settings: { qualityTagsEnabled: true, genreTagsEnabled: true, languageTagsEnabled: true, ratingTagsEnabled: true,
+    ageRatingTagsEnabled: true, statusTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none' },
+  now: Date.UTC(2026, 9, 30),
+});
+
 /** The real renderers, layout controller and tag look module over one page of cards. */
-function setup(t, { html = poster() + thumb() + listRow(), settings = {}, plugin = {} } = {}) {
-  const renderers = new Map();
-  const h = createHarness({
-    html,
-    JE: {
-      currentSettings: {
-        qualityTagsEnabled: true, genreTagsEnabled: true, languageTagsEnabled: true, ratingTagsEnabled: true,
-        ageRatingTagsEnabled: true, statusTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none', ...settings,
-      },
-      pluginConfig: { TagCacheServerMode: true, ...plugin },
-      t: key => key,
-      cdn: { flagSvg: code => `http://jellyfin.test/flags/${code}.svg` },
-      session: { getUserId: () => 'a', getServerId: () => 's', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
-      _cacheManager: { register() {}, markDirty() {} },
-      tagPipeline: {
-        registerRenderer: (name, r) => renderers.set(name, r), getRenderer: name => renderers.get(name), clearProcessed() {}, scheduleScan() {},
-        peekReviewRatings: () => null, getReviewRatingsRequestedAt: () => 1, getReviewRatings: async () => null, onReviewRatingsChanged() {},
-      },
-    },
-  });
-  t.after(() => h.close());
-  h.window.Date.now = () => Date.UTC(2026, 9, 30);
-  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js', 'tags/tag-layout-styles.js',
-    'tags/rating-sources.js', 'tags/qualitytags.js', 'tags/genretags.js', 'tags/languagetags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js', 'tags/status-vocabulary.js', 'tags/statustags.js']) h.load(file);
-  const JE = h.JE;
-  JE.initializeQualityTags(); JE.initializeGenreTags(); JE.initializeRatingTags(); JE.initializeAgeRatingTags(); JE.initializeStatusTags(); JE.initializeLanguageTags();
-  const layout = JE.core.tagLayout;
+function setup(t, options) {
+  const h = page(t, options), { renderers } = h;
   /** The render target of the card holding an id. */
   const target = id => {
     const holder = h.document.querySelector(`[data-id="${id}"]`);
     return holder.querySelector('.je-tag-host') || holder.querySelector('.listItemImage');
   };
-  return Object.assign(h, {
-    layout, target,
+  return {
+    ...h,
+    target,
     /** Render an entry into the card with this id through every enabled renderer. */
     render(id, e = entry()) {
       const el = target(id);
@@ -84,8 +71,7 @@ function setup(t, { html = poster() + thumb() + listRow(), settings = {}, plugin
       const el = h.document.querySelector(`[data-id="${id}"] .je-tag-host > .je-tag-slot[data-je-slot="${name}"]`);
       return el ? Array.from(el.children, c => c.dataset.jeGroup || c.className) : null;
     },
-    async apply(changes) { Object.assign(JE.currentSettings, changes); await JE.reinitializeTagLayout(); },
-  });
+  };
 }
 
 /** Give elements a rendered size for the duration of fn (jsdom lays nothing out). */

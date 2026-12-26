@@ -48,11 +48,12 @@ export interface Themer {
 }
 export interface ThemeBridge {cdn: {url(source: string, path: string): string}; themer?: Themer}
 export interface TranslationsBridge {
- cdn: ThemeBridge['cdn']; session?: Session;
+ session?: Session;
  pluginVersion?: string;
  translationsLang?: string;
+ translationsFor?: string;
  translationsFromEnglish?: Set<string> | null;
- loadTranslations?: () => Promise<Record<string,string>>;
+ loadTranslations?: { (): Promise<Record<string,string>>; prefetch?(host: SharedClient): void };
 }
 export function bridge<T>(): T {
  // Each entry supplies its own finite facade contract; no aggregate global bag.

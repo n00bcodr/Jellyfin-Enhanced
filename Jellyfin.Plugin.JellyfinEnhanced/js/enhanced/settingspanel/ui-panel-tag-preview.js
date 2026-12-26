@@ -226,6 +226,8 @@
             if (label) chip.dataset.jeGenre = label;
             const glyph = document.createElement("span");
             glyph.className = "je-msym-outlined";
+            glyph.setAttribute("aria-hidden", "true");
+            glyph.setAttribute("translate", "no");
             glyph.textContent = icon;
             chip.appendChild(glyph);
             const text = document.createElement("span");
@@ -332,9 +334,9 @@
     function chipTexts(card, first) {
       const lead = [];
       const rest = [];
-      const chips = card.querySelectorAll('.je-tag-slot:not([data-je-slot="hover"]) :is(.quality-overlay-label, .rating-tag, .age-rating-tag, .language-flag, .language-chip, .genre-tag, .status-tag, .awards-tag, .je-logo-chip, .custom-tag, .je-tag-pill-fact, .je-tag-more)');
+      const chips = card.querySelectorAll(".quality-overlay-label, .rating-tag, .age-rating-tag, .language-flag, .language-chip, .genre-tag, .status-tag, .awards-tag, .je-logo-chip, .custom-tag, .je-tag-pill-fact, .je-tag-more");
       for (const el of Array.from(chips)) {
-        if (!(el instanceof HTMLElement)) continue;
+        if (!(el instanceof HTMLElement) || !el.closest('.je-tag-slot:not([data-je-slot="hover"])')) continue;
         if (el.parentElement?.classList.contains("language-subtitle")) continue;
         let text;
         if (el.classList.contains("language-flag")) text = String(el.dataset.lang || "").toUpperCase();
@@ -491,17 +493,12 @@
       grid.append(...figures);
       const foot = document.createElement("div");
       foot.className = "je-mtp-foot";
-      const note = document.createElement("p");
-      note.className = "je-mtp-note";
-      note.hidden = true;
-      note.textContent = JE.t("panel_media_tags_preview_hover_hidden");
+      const note = Object.assign(document.createElement("p"), { className: "je-mtp-note", hidden: true, textContent: JE.t("panel_media_tags_preview_hover_hidden") });
       root.append(head, grid, foot, note);
       root.setAttribute("aria-labelledby", title.id);
       mount.replaceChildren(root);
-      let disposed = false;
-      let suspended = false;
+      let disposed = false, suspended = false, queued = false;
       const styleOwner = {};
-      let queued = false;
       let followKey = "movie";
       const cardOf = (figure) => {
         const card = queryElement(figure, ".je-mtp-card");
@@ -514,15 +511,12 @@
           return;
         }
         const saved = [JE.currentSettings, JE.pluginConfig];
-        const { settings, plugin } = options.source();
-        JE.currentSettings = settings;
-        JE.pluginConfig = plugin;
+        ({ settings: JE.currentSettings, plugin: JE.pluginConfig } = options.source());
         L.invalidateSettings();
         try {
           fn();
         } finally {
-          JE.currentSettings = saved[0];
-          JE.pluginConfig = saved[1];
+          [JE.currentSettings, JE.pluginConfig] = saved;
           L.invalidateSettings();
         }
       };
@@ -533,6 +527,11 @@
         touch: options.touch
       });
       const drawn = /* @__PURE__ */ new Map();
+      let unfolding = null;
+      const folded = () => !!unfolding && getComputedStyle(mount).display === "none";
+      if (options.strip && typeof ResizeObserver === "function") unfolding = new ResizeObserver(() => {
+        if (drawn.size < SAMPLES.length && !folded()) refresh();
+      });
       const outcome = (layoutId, density) => JE.t("tag_looks_outcome", {
         layout: t(L.VOCABULARY_KEYS.layout[layoutId]),
         density: JE.t(density === "compact" ? "panel_settings_ui_tag_density_compact" : "panel_settings_ui_tag_density_full")
@@ -543,23 +542,24 @@
         JE.core.tagRenderer?.ensureStyles?.(JE.currentSettings, styleOwner);
         L.invalidateSettings();
         root.dataset.jeHideOnHover = String(!!JE.currentSettings?.tagsHideOnHover);
-        SAMPLES.forEach((sample, i) => {
-          const figure = figures[i];
-          if (!figure) return;
-          const card = cardOf(figure);
-          const target = queryElement(card, ".je-mtp-scalable");
-          if (!target) return;
-          const { id, type, entry } = sampleFacts(sample);
-          card.dataset.id = id;
-          card.dataset.type = type;
-          const host = L.ensureHost(target);
+        drawn.clear();
+        const alone = folded() ? followKey : null;
+        const cards = SAMPLES.flatMap((sample, i) => {
+          const figure = figures[i], target = figure && queryElement(figure, ".je-mtp-scalable");
+          if (!figure || !target || alone && sample.key !== alone) return [];
+          const { id, type, entry } = sampleFacts(sample), card = cardOf(figure);
+          Object.assign(card.dataset, { id, type });
+          return [{ sample, figure, card, target, id, type, entry, host: L.ensureHost(target) }];
+        });
+        L.placeTogether(() => cards.forEach(({ sample, card, target, id, entry }) => {
           L.setCardContext(target, entry, id);
           for (const group of GROUP_IDS) {
             const wrap = JE.currentSettings?.[ENABLED[group]] && !JE.core.tagScopes?.excludes?.(group, card) ? sampleGroup(sample, group) : null;
             if (wrap) L.commitGroup(target, group, wrap);
             else L.removeGroup(target, group);
           }
-          L.refreshPresentation(target);
+        }));
+        cards.forEach(({ sample, figure, card, target, host, type }) => {
           const conf = L.resolveLayout(host);
           const source = L.lookSource(host);
           const look = outcome(conf.layout, conf.density);
@@ -641,16 +641,28 @@
       const refresh = () => {
         if (queued || disposed || suspended) return;
         queued = true;
-        Promise.resolve().then(() => {
-          queued = false;
-          draw();
+        const redraw = async () => {
+          try {
+            await internal.drawWaitingTags?.();
+          } finally {
+            queued = false;
+            draw();
+          }
+        };
+        if (typeof JE.core.dom?.afterNextPaint === "function") JE.core.dom.afterNextPaint(() => {
+          void redraw();
+        });
+        else queueMicrotask(() => {
+          void redraw();
         });
       };
       document.addEventListener("je:tag-layout-changed", refresh);
       draw();
+      unfolding?.observe(mount);
       const dispose = () => {
         if (disposed) return;
         disposed = true;
+        unfolding?.disconnect();
         interaction.dispose();
         JE.core.tagRenderer?.releaseStyles?.(styleOwner);
         document.removeEventListener("je:tag-layout-changed", refresh);
@@ -684,7 +696,8 @@
         follow(key) {
           if (!SAMPLES.some((s) => s.key === key) || key === followKey) return;
           followKey = key;
-          drawStrip();
+          if (drawn.has(key)) drawStrip();
+          else refresh();
         },
         dispose
       };

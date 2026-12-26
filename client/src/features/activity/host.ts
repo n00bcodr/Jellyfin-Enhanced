@@ -1,23 +1,25 @@
+import type { ObserveTabContainers } from '../shared/tab-container';
 import { featureContext, type FeatureContext } from '../../host/context';
+import type { Live } from '../../core/live';
 export interface SocialSession {
  getEpoch(): number; isCurrent(epoch: number): boolean;
  onUserChange(name: string, callback: () => void): (() => void) | void;
 }
-export interface RequestOptions { skipCache?: boolean; skipRetry?: boolean; method?: string; body?: unknown }
+export interface RequestOptions { skipCache?: boolean; skipRetry?: boolean; method?: string; body?: unknown; timeoutMs?: number }
 export interface ActivityHost {
- pluginConfig?: { ActivityFeedEnabled?: boolean; ActivityFeedUseCustomTabs?: boolean; ActivityFeedUseNativeTab?: boolean;
+ pluginConfig?: { ColoredActivityIconsEnabled?: boolean; ActivityFeedEnabled?: boolean; ActivityFeedUseCustomTabs?: boolean; ActivityFeedUseNativeTab?: boolean;
  ActiveStreamsEnabled?: boolean; ActivityFeedShowActiveStreams?: boolean; ActivityFeedShowWatched?: boolean; ActivityFeedShowFavorited?: boolean; ActivityFeedShowReviewed?: boolean };
- session?: SocialSession;
+ session?: SocialSession; live?: Live;
  t(key: string): string;
  themer?: {getThemeVariables(): {primaryAccent?: string}};
  core: {api: {plugin(path: string, options?: RequestOptions): Promise<unknown>};
  ui: {skeletonGridHtml(count: number, options: {minWidth: string; height: string}): string};
  lifecycle: {register(name: string): {track(dispose: unknown): void; teardown(): void}};
  navigation: {onNavigate(callback: () => void): unknown}};
- helpers: {isActiveTabContainer(node: HTMLElement): boolean; observeTabContainers(name: string, selector: string, callback: () => void): unknown;
+ helpers: {isActiveTabContainer(node: HTMLElement): boolean; observeTabContainers: ObserveTabContainers<unknown>;
  onBodyMutation?(name: string, callback: (records: MutationRecord[]) => void): {unsubscribe(): void}};
  nativeTabs: {register(id: string, title: string, mount: (panel: HTMLElement) => void, icon: string): void};
- activityPage?: {injectStyles(): void; renderForCustomTab(host: HTMLElement): Promise<void>; stopPolling(): void};
+ activityPage?: {injectStyles(): void; prepare(): void; renderForCustomTab(host: HTMLElement, again?: boolean): Promise<void>; /** Off screen for now: what it drew stays. */ pause(): void; /** Left for good: it is emptied. */ stopPolling(): void};
  initializeActivityIcons?(): void; stopActivityIconsMonitoring?(): void;
 }
 export interface SocialApi {getCurrentUserId(): string; getUrl(path: string, query?: Record<string, string | number>): string;

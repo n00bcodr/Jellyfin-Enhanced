@@ -66,6 +66,38 @@ public class SeriesQualityAggregationTests
     }
 
     [Fact]
+    public void ASeriesReadsEachKindOfTrackOnceWhateverItsEpisodesAndLanguages()
+    {
+        // Titles no other test has: what is remembered outlives a test.
+        var name = Guid.NewGuid().ToString("N");
+        TagMediaStream Track(string language, string codec) => new() { Type = "Audio", Language = language, Codec = codec, Channels = 6, DisplayTitle = $"{name} {codec}" };
+        var episodes = Enumerable.Range(0, 60).Select(i => new SeriesQualityAggregation.Episode(i.ToString(System.Globalization.CultureInfo.InvariantCulture), i, new TagStreamData
+        {
+            Streams = [new() { Type = "Video", Height = 1080, Codec = "hevc" }, Track("eng", "eac3"), Track("deu", "ac3"), Track("fre", "ac3"), Track("jpn", "flac")],
+        })).ToList();
+        var before = QualityTagRules.TrackAudioLabelsRead;
+        var summary = SeriesQualityAggregation.Build(episodes, 100);
+
+        // Three codecs, each in the present and the earlier vocabulary; 60 episodes in 4 languages are 480 tracks.
+        Assert.Equal(6, QualityTagRules.TrackAudioLabelsRead - before);
+        Assert.Equal(["de", "en", "fr", "ja"], summary.AudioByLanguage.Keys.Order());
+        Assert.NotEqual(summary.AudioByLanguage["en"].Best, summary.AudioByLanguage["ja"].Best);
+        Assert.True(summary.AudioByLanguage["de"].AllAgree);
+    }
+
+    [Fact]
+    public void WhatIsRememberedStaysBounded()
+    {
+        var memo = new PureMemo<int, string>(10, key => "v" + key);
+        for (var round = 0; round < 3; round++) Assert.Equal("v1", memo.Get(1));
+
+        Assert.Equal(1, memo.Computed);
+        for (var key = 0; key < 100; key++) Assert.Equal("v" + key, memo.Get(key));
+        Assert.Equal("v1", memo.Get(1)); // dropped with the rest once ten were held, and computed again
+        Assert.InRange(memo.Computed, 101, 111);
+    }
+
+    [Fact]
     public void DistinctValuesStayBoundedAndUnknownMetadataPreventsAgreement()
     {
         var episodes = new[] { 480, 576, 720, 1080, 1440, 2160, 4320 }.Select((height, i) => Fact(height, i)).ToList();
@@ -302,7 +334,7 @@ public class SeriesQualityAggregationTests
         Assert.Equal("1080p", restricted.QualitySummary.Categories["resolution"].Best);
         Assert.True(restricted.QualitySummary.Categories["resolution"].AllAgree);
         Assert.Equal("4K", original.QualitySummary.Categories["resolution"].Best);
-        Assert.Equal("1080p", cache.GetQualitySummaryForUser(series, user)!.Categories["resolution"].Best);
+        Assert.Equal("1080p", cache.GetContainerTagsForUser(series, user)!.QualitySummary!.Categories["resolution"].Best);
         Assert.Equal(1, high.Reads); // user filtering and batch reuse do not reopen episodes
         high.StreamHeight = 4320;
         cache.EnqueueUpdate(high.Id); cache.EnqueueUpdate(series.Id); cache.EnqueueUpdate(season.Id);
@@ -314,7 +346,7 @@ public class SeriesQualityAggregationTests
         }
         Assert.Equal(1, low.Reads); Assert.Equal(2, high.Reads);
         var snapshot = JsonDocument.Parse(File.ReadAllText(Path.Combine(f.Core.ConfigRoot, "tag-cache.json")));
-        Assert.Equal(TagCacheService.CurrentCacheSchemaVersion, snapshot.RootElement.GetProperty("SchemaVersion").GetInt32());
+        Assert.Equal(TagCacheService.SnapshotSchemaVersion, snapshot.RootElement.GetProperty("SchemaVersion").GetInt32());
     }
 
     [Theory]

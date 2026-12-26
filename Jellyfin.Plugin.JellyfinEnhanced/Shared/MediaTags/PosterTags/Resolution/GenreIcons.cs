@@ -20,8 +20,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
         /// <summary>Icon for genres missing from the map.</summary>
         public const string DefaultIcon = "theaters";
 
-        // js/tags/genre-icons.json, the table genretags.js is generated from. The web looks keys up by
-        // genreName.toLowerCase(), so the mixed-case key "НФ и Фэнтези" can never match; it is kept as-is for parity.
+        // js/tags/genre-icons.json, the table genretags.js is generated from. Both look a genre up in lower case, so its keys are too.
         private static readonly Table Data = Load();
 
         private static FrozenDictionary<string, string> Map => Data.Map;

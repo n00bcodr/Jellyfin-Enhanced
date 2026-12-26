@@ -1,8 +1,8 @@
 /** Details-page media-info chips: watch progress, file size, bitrate and audio languages. */
 import { api, bridge, currentUserId, detailsContext, serverId } from './host';
-import type { ChipSelection, DetailsFeatures, MediaInfoBridge, MediaLanguage, VisitHandle } from './host';
+import type { DetailsFeatures, MediaInfoBridge, MediaLanguage } from './host';
 import { lookupItem } from './page';
-import { decodeDetailsItem, field, isRecord, list, num, str } from './wire';
+import { decodeDetailsItem, field, isRecord, list, num, str, stringList } from './wire';
 import type { DetailsItem, MediaStream } from './wire';
 import { BITRATE_MODES, formatBitrate, formatSize, nextWatchProgressMode, progressIconSvg, resolveWatchProgressMode, watchProgressText } from './media-info-domain';
 import type { BitrateMode, ItemStats, WatchProgress } from './media-info-domain';
@@ -24,28 +24,73 @@ interface CachedLanguages { languages: Language[]; unavailable: boolean; ts: num
 const watchProgressCache = new Map<string, CachedProgress>();
 const fileSizeCache = new Map<string, CachedSize>();
 const audioLanguageCache = new Map<string, CachedLanguages>();
-/**
- * The watch-progress and file-size chips of one page share a single
- * /item-stats request. `prefetched` marks a details-visit prefetch; `visit`
- * and `ctl` are only kept until a chip takes it over (the entry outlives the
- * visit, which holds its view and item).
- */
-interface StatsEntry { promise: Promise<unknown>; ts: number; prefetched: boolean; visit: VisitHandle | null; ctl: AbortController | null }
+/** The watch-progress and file-size chips of one page share a single /item-stats request. */
+interface StatsEntry { promise: Promise<unknown>; ts: number }
 const itemStatsRequests = new Map<string, StatsEntry>();
 
 const epochNow = () => JE.session ? JE.session.getEpoch() : 0;
 const isEpochCurrent = (epoch: number) => !JE.session || JE.session.isCurrent(epoch);
 
+/** How to draw each watch-progress chip again: with the server's present numbers (`ask`), or as the settings are now (`show`). */
+const progressChips = new WeakMap<Element, { ask(): void; show(): void }>();
+/** The same for the chips whose look follows a setting of their own. */
+const bitrateChips = new WeakMap<Element, () => void>();
+const languageChips = new WeakMap<Element, () => void>();
+/** Rises with every change of the watched state: an answer asked for before it is neither shown nor kept. */
+let progressRevision = 0;
+
+/**
+ * Something was played or marked. One item's change moves the numbers of its season, series and every collection and
+ * playlist it is in, so all progress is dropped; file sizes stay. A chip on the page shown is drawn again, one on a page
+ * Jellyfin keeps hidden is removed, so that page asks when it is shown.
+ */
+function forgetWatchProgress(): void {
+    progressRevision++;
+    watchProgressCache.clear();
+    itemStatsRequests.clear();
+    for (const chip of document.querySelectorAll('.mediaInfoItem-watchProgress')) {
+        const redraw = progressChips.get(chip);
+        if (redraw && !chip.closest('.hide')) redraw.ask();
+        else chip.remove();
+    }
+}
+
+// Jellyfin tells its clients about a changed watched state (not about progress while playing).
+let userData: { client: object; stop: unknown } | null = null;
+function stopUserData(): void {
+    const ending = userData;
+    userData = null;
+    if (typeof ending?.stop !== 'function') return;
+    try { ending.stop(); } catch { /* the client is gone */ }
+}
+function watchUserData(): void {
+    const client = api();
+    if (!client.subscribe || userData?.client === client) return;
+    stopUserData();
+    try {
+        userData = { client, stop: client.subscribe(['UserDataChanged'], forgetWatchProgress) };
+    } catch (error) {
+        console.warn('🪼 Jellyfin Enhanced: no user data messages; watch progress is read again after the player closes:', error);
+        userData = { client, stop: null };
+    }
+}
+// Those messages need a WebSocket, which some proxies do not pass on: leaving the player counts too.
+const inPlayer = () => /^#!?\/video/.test(window.location.hash);
+let wasInPlayer = inPlayer();
+JE.core?.navigation?.onNavigate(() => {
+    const left = wasInPlayer && !inPlayer();
+    wasInPlayer = inPlayer();
+    if (left) forgetWatchProgress();
+});
+
 // Watch progress is per-user (and item metadata is fetched with the signed-in
 // user's access): never carry it across a user switch.
 JE.session?.onUserChange('details-media-info', () => {
+    stopUserData();
+    progressRevision++;
     watchProgressCache.clear();
     fileSizeCache.clear();
     audioLanguageCache.clear();
-    // A prefetch no chip has taken over belongs to the previous user.
-    for (const entry of itemStatsRequests.values()) {
-        if (entry.visit) entry.ctl?.abort();
-    }
     itemStatsRequests.clear();
 });
 
@@ -63,36 +108,19 @@ function decodeStats(value: unknown): ItemStats {
  * shared by every caller asking for the same item and media source.
  * Rejects on a failed request.
  */
-function fetchItemStats(itemId: string, mediaSourceId: string | null, prefetchVisit: VisitHandle | null = null): Promise<unknown> {
+function fetchItemStats(itemId: string, mediaSourceId: string | null): Promise<unknown> {
     const key = `${itemId}|${mediaSourceId || ''}`;
     const now = Date.now();
     const existing = itemStatsRequests.get(key);
-    if (existing && (now - existing.ts) < ITEMSTATS_CACHE_TTL) {
-        if (existing.prefetched && !prefetchVisit) {
-            // A chip takes over a details-visit prefetch. A failed prefetch is
-            // never shown: the chip asks again (not after a user switch, where
-            // the chip discards the answer anyway).
-            existing.visit = null;
-            existing.ctl = null;
-            const claimEpoch = epochNow();
-            return existing.promise.catch((error: unknown) => {
-                if (!isEpochCurrent(claimEpoch)) throw error;
-                return fetchItemStats(itemId, mediaSourceId);
-            });
-        }
-        return existing.promise;
-    }
+    if (existing && (now - existing.ts) < ITEMSTATS_CACHE_TTL) return existing.promise;
 
     const path = `/item-stats/${currentUserId()}/${itemId}${mediaSourceId ? `?mediaSourceId=${encodeURIComponent(mediaSourceId)}` : ''}`;
-    // Through JE's request limiter, which keeps sockets free for jellyfin-web's
-    // own requests. A prefetch can be aborted, so one still queued when its
-    // visit ends is never sent.
-    const ctl = prefetchVisit ? new AbortController() : null;
+    // Through JE's request limiter, which keeps sockets free for jellyfin-web's own requests.
     const plugin = JE.core?.api?.plugin;
     const promise = plugin
-        ? plugin(path, ctl ? { skipRetry: true, signal: ctl.signal } : { skipRetry: true })
+        ? plugin(path, { skipRetry: true })
         : api().ajax({ type: 'GET', url: api().getUrl(`/JellyfinEnhanced${path}`), dataType: 'json' });
-    const entry: StatsEntry = { promise, ts: now, prefetched: !!prefetchVisit, visit: prefetchVisit, ctl };
+    const entry: StatsEntry = { promise, ts: now };
     itemStatsRequests.set(key, entry);
     // A failed request is not kept: the next visit may try again.
     promise.catch(() => {
@@ -101,32 +129,7 @@ function fetchItemStats(itemId: string, mediaSourceId: string | null, prefetchVi
     return promise;
 }
 
-/** Starts a visit's item-stats request when an enabled chip would request. */
-function prefetchItemStats(itemId: string, mediaSourceId: string | null, { watchProgress, fileSize }: ChipSelection, visit: VisitHandle): void {
-    if (!JE.core?.api?.plugin) return;
-    const now = Date.now();
-    const progress = watchProgressCache.get(itemId);
-    const size = fileSizeCache.get(`${itemId}|${mediaSourceId || ''}`);
-    const needed = (watchProgress && !(progress && (now - progress.ts) < WATCHPROGRESS_CACHE_TTL))
-        || (fileSize && !(size && (now - size.ts) < FILESIZE_CACHE_TTL));
-    if (needed) fetchItemStats(itemId, mediaSourceId, visit).catch(() => {});
-}
-
-/** Drops (and aborts, while queued) a visit's prefetches no chip took over. */
-function discardItemStatsPrefetch(visit: VisitHandle): void {
-    for (const [key, entry] of itemStatsRequests) {
-        if (entry.visit !== visit) continue;
-        entry.ctl?.abort();
-        itemStatsRequests.delete(key);
-    }
-}
-
-/** Resolves in the next animation frame, so a chip's small write lands with its layout pass. */
-function nextFrame(): Promise<void> {
-    return new Promise(resolve => requestAnimationFrame(() => resolve()));
-}
-
-const LOADING_HTML = `<span class="material-icons" style="font-size: inherit; margin-right: 0.3em;">hourglass_empty</span> ...`;
+const LOADING_HTML = `<span class="material-icons" aria-hidden="true" style="font-size: inherit; margin-right: 0.3em;">hourglass_empty</span> ...`;
 const timeFormat = () => JE.currentSettings?.watchProgressTimeFormat || 'hours';
 
 function persistWatchProgressMode(mode: string): void {
@@ -137,12 +140,16 @@ function persistWatchProgressMode(mode: string): void {
 
 /** Total watch progress (in %) of an item and its children. */
 async function displayWatchProgress(itemId: string, container: HTMLElement, mediaSourceId: string | null = null): Promise<void> {
+    watchUserData();
     // show itemMiscInfo if hidden like on season pages
     if (container.classList.contains('hide')) container.classList.remove('hide');
 
     const existing = container.querySelector<HTMLElement>('.mediaInfoItem-watchProgress');
     if (existing) {
-        if (existing.dataset.itemId === itemId) return;
+        if (existing.dataset.itemId === itemId) {
+            progressChips.get(existing)?.show();
+            return;
+        }
         existing.remove();
     }
 
@@ -150,25 +157,33 @@ async function displayWatchProgress(itemId: string, container: HTMLElement, medi
     const cached = watchProgressCache.get(itemId);
 
     const placeholder = document.createElement('div');
-    placeholder.className = 'mediaInfoItem mediaInfoItem-watchProgress';
+    placeholder.className = 'mediaInfoItem mediaInfoItem-watchProgress focusable';
     placeholder.dataset.itemId = itemId;
     placeholder.title = JE.t('watch_progress_tooltip');
     placeholder.style.display = 'flex';
     placeholder.style.verticalAlign = 'middle';
     placeholder.style.alignItems = 'center';
-    placeholder.style.margin = '0 1em 0 0 !important';
     placeholder.style.cursor = 'pointer';
 
     // Cycles percentage → time → remaining on this chip (not another view's).
-    placeholder.addEventListener('click', () => {
+    const cycle = () => {
         const watchProgress = watchProgressCache.get(itemId);
         if (!watchProgress) return;
         const div = placeholder.querySelector<HTMLElement>('.mediaInfoItem-watchProgress-value');
         if (!div) return;
         const newMode = nextWatchProgressMode(div.dataset.type || 'percentage');
         div.dataset.type = newMode;
+        div.dataset.format = timeFormat();
         div.innerHTML = watchProgressText(watchProgress, newMode, timeFormat());
         persistWatchProgressMode(newMode);
+    };
+    placeholder.addEventListener('click', cycle);
+    placeholder.setAttribute('role', 'button');
+    placeholder.tabIndex = 0;
+    placeholder.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        cycle();
     });
     placeholder.innerHTML = LOADING_HTML;
     // Insert first so subsequent observer runs dedupe against it.
@@ -179,22 +194,24 @@ async function displayWatchProgress(itemId: string, container: HTMLElement, medi
         valueDiv.className = 'mediaInfoItem-watchProgress-value';
         const mode = resolveWatchProgressMode(JE.currentSettings?.watchProgressMode);
         valueDiv.dataset.type = mode;
+        valueDiv.dataset.format = timeFormat();
         valueDiv.innerHTML = watchProgressText(watchProgress, mode, timeFormat());
         return valueDiv;
     };
+    let drawn: WatchProgress | null = null; // a chip that could not be drawn again keeps its last numbers
     const render = (watchProgress: WatchProgress) => {
+        drawn = watchProgress;
         placeholder.innerHTML = progressIconSvg(watchProgress.progress);
         placeholder.appendChild(valueElement(watchProgress));
     };
     const renderUnavailable = () => render({ progress: 0, totalPlaybackTicks: 0, totalRuntimeTicks: 0 });
 
-    // The request starts right away; only the tiny DOM write waits for a frame.
     const useCached = !!(cached && (now - cached.ts) < WATCHPROGRESS_CACHE_TTL);
     const statsPromise = useCached ? null : fetchItemStats(itemId, mediaSourceId);
     // Handled below; keeps an early failure from being reported as unhandled.
     statsPromise?.catch(() => {});
-    const performFetch = async () => {
-        if (cached && useCached) {
+    const performFetch = async (answer: Promise<unknown> | null, redrawn = false) => {
+        if (cached && useCached && !redrawn) {
             // Known value: fill it in straight away, so a re-placed chip never flashes "...".
             if (!cached.progress) {
                 renderUnavailable();
@@ -204,27 +221,40 @@ async function displayWatchProgress(itemId: string, container: HTMLElement, medi
             return;
         }
         // A response resolving after a user switch must not repopulate the reset cache.
-        const requestEpoch = epochNow();
+        const requestEpoch = epochNow(), revision = progressRevision;
         try {
-            const stats = decodeStats(await statsPromise);
-            await nextFrame();
+            const stats = decodeStats(await answer);
             const watchProgress: CachedProgress = {
-                progress: stats.progress, totalPlaybackTicks: stats.totalPlaybackTicks, totalRuntimeTicks: stats.totalRuntimeTicks, ts: now
+                progress: stats.progress, totalPlaybackTicks: stats.totalPlaybackTicks, totalRuntimeTicks: stats.totalRuntimeTicks, ts: Date.now()
             };
-            if (!isEpochCurrent(requestEpoch)) return;
+            // After a change of the watched state the chip was drawn again, or its page asks when it is shown.
+            if (!isEpochCurrent(requestEpoch) || revision !== progressRevision) return;
             render(watchProgress);
             watchProgressCache.set(itemId, watchProgress);
         } catch (error) {
             console.error('🪼 Jellyfin Enhanced: Error fetching watch progress for ID %s:', itemId, error);
-            if (!isEpochCurrent(requestEpoch)) return;
+            if (!isEpochCurrent(requestEpoch) || revision !== progressRevision || (redrawn && drawn)) return;
             // The placeholder stays so this page does not ask again; a failure is not cached, the next visit does.
             renderUnavailable();
         }
     };
-    void performFetch();
+    progressChips.set(placeholder, {
+        ask() {
+            const again = fetchItemStats(itemId, mediaSourceId);
+            again.catch(() => {});
+            void performFetch(again, true);
+        },
+        // Another way to show it was chosen in the panel, on another device or by the administrator.
+        show() {
+            const value = placeholder.querySelector<HTMLElement>('.mediaInfoItem-watchProgress-value');
+            if (drawn && value && (value.dataset.type !== resolveWatchProgressMode(JE.currentSettings?.watchProgressMode)
+                || value.dataset.format !== timeFormat())) value.replaceWith(valueElement(drawn));
+        }
+    });
+    void performFetch(statsPromise);
 }
 
-const SAVE_ICON = `<span class="material-icons" style="font-size: inherit; margin-right: 0.3em;">save</span>`;
+const SAVE_ICON = `<span class="material-icons" aria-hidden="true" style="font-size: inherit; margin-right: 0.3em;">save</span>`;
 
 /** Total file size of an item (for the selected media source) on its details page. */
 async function displayItemSize(itemId: string, container: HTMLElement, mediaSourceId: string | null = null): Promise<void> {
@@ -247,7 +277,6 @@ async function displayItemSize(itemId: string, container: HTMLElement, mediaSour
     placeholder.title = JE.t('file_size_tooltip');
     placeholder.style.display = 'flex';
     placeholder.style.alignItems = 'center';
-    placeholder.style.margin = '0 1em 0 0 !important';
     placeholder.innerHTML = LOADING_HTML;
     container.appendChild(placeholder);
 
@@ -271,7 +300,6 @@ async function displayItemSize(itemId: string, container: HTMLElement, mediaSour
         }
         try {
             const stats = decodeStats(await statsPromise);
-            await nextFrame();
             if (!isCurrent()) return;
             if (stats.size > 0) {
                 renderSize(stats.size);
@@ -297,7 +325,10 @@ async function displayItemBitrate(itemId: string, container: HTMLElement, mediaS
     const sourceKey = mediaSourceId || '';
     const existing = container.querySelector<HTMLElement>('.mediaInfoItem-bitrate');
     if (existing) {
-        if (existing.dataset.itemId === itemId && existing.dataset.sourceId === sourceKey) return;
+        if (existing.dataset.itemId === itemId && existing.dataset.sourceId === sourceKey) {
+            bitrateChips.get(existing)?.();
+            return;
+        }
         existing.remove();
     }
 
@@ -317,7 +348,6 @@ async function displayItemBitrate(itemId: string, container: HTMLElement, mediaS
     } catch (error) {
         console.error('🪼 Jellyfin Enhanced: Error fetching bitrate for ID %s:', itemId, error);
     }
-    await nextFrame();
     if (!isEpochCurrent(requestEpoch)) return;
 
     const sources = item?.MediaSources || [];
@@ -338,13 +368,15 @@ async function displayItemBitrate(itemId: string, container: HTMLElement, mediaS
         chip.title = JE.t(title);
         const glyph = document.createElement('span');
         glyph.className = 'material-icons';
+        glyph.setAttribute('aria-hidden', 'true');
         glyph.style.cssText = 'font-size: inherit; margin-right: 0.3em;';
         glyph.textContent = icon;
         chip.replaceChildren(glyph, values[mode] ?? '');
     };
-    const saved = modes.find(mode => mode === JE.currentSettings?.itemBitrateMode);
-    render(saved ?? modes[0] ?? 'video');
+    const chosen = (): BitrateMode => modes.find(mode => mode === JE.currentSettings?.itemBitrateMode) ?? modes[0] ?? 'video';
+    render(chosen());
     if (modes.length < 2) return;
+    bitrateChips.set(chip, () => { if (chip.dataset.type !== chosen()) render(chosen()); });
     chip.style.cursor = 'pointer';
     chip.addEventListener('click', () => {
         const next = modes[(modes.indexOf(chip.dataset.type as BitrateMode) + 1) % modes.length] ?? 'video';
@@ -368,7 +400,9 @@ async function fetchTagDataItem(userId: string | null, itemId: string, mediaSour
         const client = api();
         const response = await client.ajax({
             type: 'POST',
-            url: client.getUrl(`/JellyfinEnhanced/tag-data/${userId}`, mediaSourceId ? { mediaSourceId } : {}),
+            // Without the Series/Season quality summary, which these chips never read and which walks every
+            // episode's media when the server tag cache holds no entry for the container (cache off or idle).
+            url: client.getUrl(`/JellyfinEnhanced/tag-data/${userId}`, { qualitySummary: false, ...(mediaSourceId ? { mediaSourceId } : {}) }),
             data: JSON.stringify([itemId]),
             contentType: 'application/json',
             dataType: 'json'
@@ -392,7 +426,7 @@ async function fetchFirstEpisodeForLanguage(userId: string | null, parentId: str
         type: 'GET',
         url: client.getUrl('/Items', {
             ParentId: parentId, IncludeItemTypes: 'Episode', IsVirtualItem: false, Recursive: true,
-            SortBy: 'PremiereDate', SortOrder: 'Ascending', Limit: 1, Fields: 'MediaStreams,MediaSources', userId: userId ?? ''
+            SortBy: 'PremiereDate', SortOrder: 'Ascending', Limit: 1, EnableTotalRecordCount: false, Fields: 'MediaStreams,MediaSources', userId: userId ?? ''
         }),
         dataType: 'json'
     });
@@ -504,7 +538,6 @@ async function displayAudioLanguages(itemId: string, container: HTMLElement, med
     placeholder.style.display = 'flex';
     placeholder.style.verticalAlign = 'middle';
     placeholder.style.alignItems = 'center';
-    placeholder.style.margin = '0 1em 0 0 !important';
     placeholder.innerHTML = LOADING_HTML;
     container.appendChild(placeholder);
 
@@ -522,7 +555,7 @@ async function displayAudioLanguages(itemId: string, container: HTMLElement, med
     };
     const renderUnavailable = () => {
         applyLangStyles(placeholder);
-        placeholder.innerHTML = `<span class="material-icons" style="font-size: inherit; margin-right: 0.3em;">translate</span> -`;
+        placeholder.innerHTML = `<span class="material-icons" aria-hidden="true" style="font-size: inherit; margin-right: 0.3em;">translate</span> -`;
     };
     const renderLanguages = (languages: Language[], tagMap: Map<string, string> = new Map()) => {
         placeholder.innerHTML = '';
@@ -533,6 +566,7 @@ async function displayAudioLanguages(itemId: string, container: HTMLElement, med
 
         const icon = document.createElement('span');
         icon.className = 'material-icons';
+        icon.setAttribute('aria-hidden', 'true');
         icon.style.fontSize = 'inherit';
         icon.style.flexShrink = '0';
         icon.textContent = 'translate';
@@ -589,7 +623,7 @@ async function displayAudioLanguages(itemId: string, container: HTMLElement, med
             if (countryCode) {
                 const flag = document.createElement('img');
                 flag.src = mediaLanguage().flagSrc(countryCode);
-                flag.alt = `${language.name} flag`;
+                flag.alt = ''; // The language's name stands beside it.
                 flag.style.width = '18px';
                 flag.style.marginRight = '0.3em';
                 flag.style.borderRadius = '2px';
@@ -619,14 +653,25 @@ async function displayAudioLanguages(itemId: string, container: HTMLElement, med
         placeholder.appendChild(scrollContainer);
     };
 
-    // The lookups start right away; the chip is built in the next animation frame.
-    const renderUnavailableInFrame = () => nextFrame().then(() => { if (isCurrent() && placeholder.isConnected) renderUnavailable(); });
-    const renderLanguagesInFrame = async (languages: Language[]) => {
+    /** The languages at once; the links to their tags take the names' place when they are known. */
+    const showLanguages = async (languages: Language[]) => {
+        renderLanguages(languages);
         const tagMap = await loadLanguageTagMap(itemId, languages);
-        await nextFrame();
-        if (isCurrent() && placeholder.isConnected) renderLanguages(languages, tagMap);
+        if (tagMap.size && isCurrent() && placeholder.isConnected) renderLanguages(languages, tagMap);
     };
-    const cacheUnavailable = () => audioLanguageCache.set(cacheKey, { languages: [], unavailable: true, ts: Date.now() });
+    // The links come and go with their settings, the names stay as they are.
+    languageChips.set(placeholder, () => {
+        const languages = audioLanguageCache.get(cacheKey)?.languages;
+        if (languages?.length) void loadLanguageTagMap(itemId, languages).then(tagMap => {
+            if (isCurrent() && placeholder.isConnected) renderLanguages(languages, tagMap);
+        });
+    });
+    const keep = (languages: Language[]) => {
+        audioLanguageCache.set(cacheKey, { languages, unavailable: !languages.length, ts: Date.now() });
+        if (!placeholder.isConnected) return;
+        if (languages.length) void showLanguages(languages);
+        else renderUnavailable();
+    };
     const performFetch = async () => {
         const now = Date.now();
         const cached = audioLanguageCache.get(cacheKey);
@@ -635,11 +680,16 @@ async function displayAudioLanguages(itemId: string, container: HTMLElement, med
                 renderUnavailable();
                 return;
             }
-            const tagMap = await loadLanguageTagMap(itemId, cached.languages);
-            if (isCurrent() && placeholder.isConnected) renderLanguages(cached.languages, tagMap);
+            void showLanguages(cached.languages);
             return;
         }
         try {
+            const ahead = field(await internal.knownAhead?.(itemId, 'languages'), mediaSourceId || '');
+            if (!isCurrent()) return;
+            if (ahead) {
+                keep(collectLanguages([stringList(ahead).map(Language => ({ Type: 'Audio', Language }))]));
+                return;
+            }
             const userId = currentUserId();
             // Always prefer Enhanced's region-aware projection, including for a
             // selected version: native MediaStreams can reduce en-US to eng. The
@@ -655,9 +705,7 @@ async function displayAudioLanguages(itemId: string, container: HTMLElement, med
                 const episode = item.Id ? await fetchFirstEpisodeForLanguage(userId, item.Id, item.FirstEpisodeId ?? null) : null;
                 if (!isCurrent()) return;
                 if (!episode) {
-                    await renderUnavailableInFrame();
-                    if (!isCurrent()) return;
-                    cacheUnavailable();
+                    keep([]);
                     return;
                 }
                 sourceItem = episode;
@@ -675,28 +723,26 @@ async function displayAudioLanguages(itemId: string, container: HTMLElement, med
                 ? collectLanguages([selectedSource.MediaStreams ?? sourceItem.MediaStreams])
                 : collectLanguages([sourceItem.MediaStreams, ...(mediaSources ?? []).map(source => source.MediaStreams)]);
 
-            if (languages.length > 0) {
-                await renderLanguagesInFrame(languages);
-                if (!isCurrent()) return;
-                audioLanguageCache.set(cacheKey, { languages, unavailable: false, ts: Date.now() });
-            } else {
-                await renderUnavailableInFrame();
-                if (!isCurrent()) return;
-                cacheUnavailable();
-            }
+            keep(languages);
         } catch (error) {
             if (!isCurrent()) return;
             console.error('🪼 Jellyfin Enhanced: Error fetching audio languages for %s:', itemId, error);
-            await renderUnavailableInFrame();
+            if (placeholder.isConnected) renderUnavailable();
         }
     };
     void performFetch();
 }
 
+/** The language chips' links as the settings are now. The tags' names may have changed with the prefix, which pages are not told. */
+function refreshLanguageLinks(): void {
+    languageTagNameCache.clear();
+    for (const chip of document.querySelectorAll('.mediaInfoItem-audioLanguage')) languageChips.get(chip)?.();
+}
+
 // Shared with the details-page dispatcher (features-details-page.js).
+internal.refreshLanguageLinks = refreshLanguageLinks;
+internal.forgetLanguageNames = () => { audioLanguageCache.clear(); };
 internal.displayWatchProgress = displayWatchProgress;
 internal.displayItemSize = displayItemSize;
 internal.displayItemBitrate = displayItemBitrate;
 internal.displayAudioLanguages = displayAudioLanguages;
-internal.prefetchItemStats = prefetchItemStats;
-internal.discardItemStatsPrefetch = discardItemStatsPrefetch;

@@ -20,23 +20,61 @@ export interface OsdItem {
     duration: number;
 }
 
+/**
+ * The `<video>` of the player; null for a player without one. Jellyfin's player has its own container, so a video of
+ * another page (a trailer on the hidden Home) is not taken for it. A player that brings another container (Jellyfin's for
+ * YouTube, which has no video) or none is the first video that belongs to no page.
+ */
+export function playerVideo(): HTMLVideoElement | null {
+    const container = document.querySelector('.videoPlayerContainer');
+    if (container) return container.querySelector('video');
+    return Array.from(document.querySelectorAll('video')).find(video => !video.closest('.page')) ?? null;
+}
+
 /** The video OSD page that is showing; jellyfin-web keeps hidden copies of earlier views. */
 function activeOsdPage(): HTMLElement | null {
     return Array.from(document.querySelectorAll<HTMLElement>('#videoOsdPage')).find(page => !page.classList.contains('hide')) || null;
 }
 
-/** An element of the showing OSD page. */
-function osdElement<T extends HTMLElement = HTMLElement>(selector: string): T | null {
+/**
+ * An element of the showing OSD page. Never read the OSD with a document-wide query: a hidden OSD of an earlier
+ * playback, whose rating button still names that playback's item, can come first in the document.
+ * A document without OSD pages is searched as a whole.
+ */
+export function osdElement<T extends HTMLElement = HTMLElement>(selector: string): T | null {
     const page = activeOsdPage();
-    return page ? page.querySelector<T>(selector) : null;
+    if (page) return page.querySelector<T>(selector);
+    return document.getElementById('videoOsdPage') ? null : document.querySelector<T>(selector);
 }
+
+/**
+ * Whether the player's controls have just been added to the page. What JE adds to them goes in at that moment, before
+ * they are painted: later it would push Jellyfin's buttons aside under the pointer. Only then: a button put back on
+ * every change could take turns with another script for ever.
+ */
+export function addsControls(records: MutationRecord[]): boolean {
+    const settings = '.btnVideoOsdSettings';
+    return records.some(record => Array.from(record.addedNodes).some(node =>
+        node instanceof Element && (node.matches(settings) || !!node.querySelector(settings))));
+}
+
+/** The id of the item the showing OSD's rating button names; it can lag briefly when the next item starts. */
+export const osdItemId = (): string | null => osdElement('.videoOsdBottom .btnUserRating[data-id]')?.dataset.id || null;
+
+/** Jellyfin writes a running time in the digits of the language (Persian, Bengali...). Each script has its ten in a row. */
+const latinDigits = (text: string): string => text.replace(/\p{Nd}/gu, (digit) => {
+    const code = digit.codePointAt(0) ?? 0;
+    let first = code;
+    while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) first--;
+    return String((code - first) % 10);
+});
 
 /**
  * Parses jellyfin-web's running time ("1:02:03", "2:03", "-21:48") into seconds.
  * @returns Seconds (negative for a leading '-'), or null if it is not a time.
  */
 function parseRunningTime(text: unknown): number | null {
-    const s = String(text == null ? '' : text).replace(/\s+/g, '');
+    const s = latinDigits(String(text == null ? '' : text)).replace(/\s+/g, '');
     const match = /^(-)?(\d+(?::\d{1,2}){1,2})$/.exec(s);
     if (!match || !match[2]) return null;
     const seconds = match[2].split(':').reduce((total, part) => total * 60 + Number(part), 0);

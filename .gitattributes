@@ -12,3 +12,4 @@ client/src/admin/config/per-user-props.ts linguist-generated=true
 client/generated-manifest.json linguist-generated=true
 docs/upstream-sync.md linguist-generated=true
 Jellyfin.Plugin.JellyfinEnhanced/js/**/*.js.map linguist-generated=true
+client/html-maps/**/*.js.map linguist-generated=true

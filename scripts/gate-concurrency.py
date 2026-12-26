@@ -62,6 +62,7 @@ def level(k, trees, gate, min_mem, logdir, env_extra, max_stall=40.0):
     env = dict(os.environ, UseSharedCompilation='false', MSBUILDDISABLENODEREUSE='1', DOTNET_CLI_USE_MSBUILD_SERVER='0',
                DOTNET_CLI_TELEMETRY_OPTOUT='1', **env_extra)
     env.pop('JE_UPDATE_SNAPSHOTS', None)
+    env['JE_GATE_SIDE_BY_SIDE'] = '1'   # without it heavy gates take turns (restructure-gates.sh), and nothing here is measured
     procs = []
     b0, t0 = busy()
     start = time.time()

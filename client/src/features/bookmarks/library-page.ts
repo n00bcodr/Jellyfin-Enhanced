@@ -1,10 +1,11 @@
 import { bookmarksHost, type BookmarkHost } from './host';
 import { createLifetime } from './lifetime';
 import type { Library } from './types';
-import { createCustomElement } from '../shared/dom';
-const { ctx, host, getApi } = bookmarksHost();
+import { opensAtAddress, restoreView, shownView, viewBehind } from '../shared/standalone-page';
+import { libraryStandalone } from './library-standalone';
+const { ctx } = bookmarksHost();
 /**
- * Bookmarks Library View — standalone page + sidebar navigation.
+ * Bookmarks Library View — standalone page (library-entry.ts has the sidebar link and the address).
  * Typed entry retaining the established library DOM and public bridge.
  */
 function install(JE: BookmarkHost) {
@@ -19,8 +20,6 @@ function install(JE: BookmarkHost) {
   // Late-bound cross-module reference (defined in bookmarks-library-render.js).
   const renderIfSectionExists = (...args: Parameters<Library["renderIfSectionExists"]>) => { const fn = internal.renderIfSectionExists; if (!fn) throw new Error("Missing bookmark module: renderIfSectionExists"); return fn(...args); };
 
-  const logPrefix = '🪼 Jellyfin Enhanced: Bookmarks Library:';
-
   // Sidebar navigation state
   /** Polling interval for detecting pushState navigations. */
   const LOCATION_WATCH_INTERVAL_MS = 150;
@@ -32,13 +31,7 @@ function install(JE: BookmarkHost) {
     locationTimer: null,
   };
 
-  /** Re-evaluated each call so it stays correct even when the sidebar renders late. */
-  function isPluginPagesActive() {
-    const config = JE?.pluginConfig || {};
-    if (!config.BookmarksUsePluginPages) return false;
-    const sb = document.querySelector<HTMLElement>('.mainDrawer-scrollContainer');
-    return !!sb?.querySelector<HTMLElement>('a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.BookmarksPage"]');
-  }
+  const address = libraryStandalone(JE);
 
   // ============================================================
   // Standalone page (sidebar navigation, no Plugin Pages / Custom Tabs)
@@ -87,9 +80,7 @@ function install(JE: BookmarkHost) {
    */
   function showPage() {
     if (pageState.pageVisible) return;
-    if (isPluginPagesActive()) return;
-    if (JE?.pluginConfig?.BookmarksUseCustomTabs) return;
-    if (JE?.pluginConfig?.BookmarksUseNativeTab) return;
+    if (!opensAtAddress(address)) return;
 
     pageState.pageVisible = true;
     startLocationWatcher();
@@ -100,9 +91,9 @@ function install(JE: BookmarkHost) {
       history.pushState({ page: 'bookmarks' }, 'Bookmarks', expectedHash);
     }
 
-    const activePage = document.querySelector<HTMLElement>('.mainAnimatedPage:not(.hide):not(#je-bookmarks-standalone-page)');
+    const activePage = shownView('je-bookmarks-standalone-page');
     if (activePage) {
-      pageState.previousPage = activePage;
+      pageState.previousPage = viewBehind(page, activePage);
       activePage.classList.add('hide');
       activePage.dispatchEvent(
         new CustomEvent('viewhide', {
@@ -153,14 +144,8 @@ function install(JE: BookmarkHost) {
       );
     }
 
-    if (pageState.previousPage && !document.querySelector<HTMLElement>('.mainAnimatedPage:not(.hide):not(#je-bookmarks-standalone-page)')) {
-      pageState.previousPage.classList.remove('hide');
-      pageState.previousPage.dispatchEvent(
-        new CustomEvent('viewshow', {
-          bubbles: true,
-          detail: { type: 'interior', isRestored: true },
-        }),
-      );
+    if (pageState.previousPage && !shownView('je-bookmarks-standalone-page')) {
+      restoreView(pageState.previousPage, page);
     }
 
     pageState.pageVisible = false;
@@ -208,22 +193,6 @@ function install(JE: BookmarkHost) {
   }
 
   /**
-   * Intercepts hash/popstate changes for the bookmarks route before
-   * Jellyfin's native router can handle them.
-   * @param {HashChangeEvent|PopStateEvent} e The navigation event.
-   */
-  function interceptNavigation(e: Event) {
-    const url = 'newURL' in e && typeof e.newURL === 'string' ? new URL(e.newURL) : window.location;
-    const hash = url.hash;
-    const path = url.pathname;
-    if (hash.startsWith('#/bookmarks') || path === '/bookmarks') {
-      if (e?.stopImmediatePropagation) e.stopImmediatePropagation();
-      if (e?.preventDefault) e.preventDefault();
-      showPage();
-    }
-  }
-
-  /**
    * Handles viewshow events from Jellyfin's page system.
    * Hides our page when Jellyfin shows a different page.
    * @param {CustomEvent} e The viewshow event.
@@ -250,84 +219,10 @@ function install(JE: BookmarkHost) {
     }
   }
 
-  /**
-   * Injects the Bookmarks navigation item into the sidebar.
-   */
-  function injectNavigation() {
-    if (!JE?.pluginConfig?.BookmarksEnabled) return;
-    if (isPluginPagesActive()) return;
-    if (JE?.pluginConfig?.BookmarksUseCustomTabs) return;
-    if (JE?.pluginConfig?.BookmarksUseNativeTab) return;
-
-    // Hide plugin page link if it exists
-    const sb = document.querySelector<HTMLElement>('.mainDrawer-scrollContainer');
-    const pluginPageItem = sb?.querySelector<HTMLElement>(
-      'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.BookmarksPage"]'
-    );
-    if (pluginPageItem) {
-      pluginPageItem.style.setProperty('display', 'none', 'important');
-    }
-
-    if (document.querySelector<HTMLElement>('.je-nav-bookmarks-item')) return;
-
-    const jellyfinEnhancedSection = document.querySelector<HTMLElement>('.jellyfinEnhancedSection');
-    if (jellyfinEnhancedSection) {
-      const navItem = createCustomElement('a', 'emby-linkbutton');
-      navItem.className = 'navMenuOption lnkMediaFolder emby-button je-nav-bookmarks-item';
-      navItem.href = '#';
-
-      const iconSpan = document.createElement('span');
-      iconSpan.className = 'navMenuOptionIcon material-icons';
-      iconSpan.textContent = 'bookmarks';
-      navItem.appendChild(iconSpan);
-
-      const textSpan = document.createElement('span');
-      textSpan.className = 'sectionName navMenuOptionText';
-      textSpan.textContent = JE.t('bookmarks_library_title');
-      navItem.appendChild(textSpan);
-
-      navItem.addEventListener('click', (e) => {
-        e.preventDefault();
-        showPage();
-      });
-
-      // Insert after hidden-content, or after calendar, or at end
-      const hiddenNav = jellyfinEnhancedSection.querySelector<HTMLElement>('.je-nav-hidden-content-item');
-      const calendarNav = jellyfinEnhancedSection.querySelector<HTMLElement>('.je-nav-calendar-item');
-      const insertAfter = hiddenNav || calendarNav;
-      if (insertAfter && insertAfter.nextSibling) {
-        jellyfinEnhancedSection.insertBefore(navItem, insertAfter.nextSibling);
-      } else {
-        jellyfinEnhancedSection.appendChild(navItem);
-      }
-      console.log(`${logPrefix} Navigation item injected`);
-    }
-  }
-
-  /**
-   * Re-injects the sidebar nav item when Jellyfin rebuilds the drawer.
-   */
-  function setupNavigationWatcher() {
-    if (!JE?.pluginConfig?.BookmarksEnabled) return;
-    if (isPluginPagesActive()) return;
-    if (JE?.pluginConfig?.BookmarksUseCustomTabs) return;
-    if (JE?.pluginConfig?.BookmarksUseNativeTab) return;
-
-    // Shared watcher (helpers.onSidebarRebuilt): runs only when the link is
-    // gone and the section exists, instead of a document-wide observer.
-    lifetime.keep(JE.helpers.onSidebarRebuilt('bookmarks', '.je-nav-bookmarks-item', () => {
-      if (isPluginPagesActive()) return;
-      injectNavigation();
-    }));
-  }
-
   Object.assign(internal, {
-    isPluginPagesActive,
     showPage,
-    injectNavigation,
-    setupNavigationWatcher,
+    hidePage,
     handleNavigation,
-    interceptNavigation,
     handleViewShow,
     handleNavClick,
   });

@@ -24,15 +24,16 @@
   var owner = export0(JE, "identity", false);
   var logPrefix = "🪼 Jellyfin Enhanced [SpoilerGuard]:";
   var primed = false;
+  var attributes = `path=/; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
   function writeIdentityCookie(userId) {
     if (!userId) {
-      document.cookie = "je-spoiler-uid=; path=/; SameSite=Lax; Max-Age=0";
+      document.cookie = `je-spoiler-uid=; ${attributes}; Max-Age=0`;
       return;
     }
-    const signedFor = /(?:^|;\s*)je-spoiler-uid=([^;.]*)\./.exec(document.cookie)?.[1];
+    const [, signed = "", signedFor = ""] = /(?:^|;\s*)je-spoiler-uid=(([^;.]*)\.[^;]*)/.exec(document.cookie) ?? [];
     const plain = (id) => decodeURIComponent(id).replace(/-/g, "").toLowerCase();
-    if (signedFor !== void 0 && plain(signedFor) === plain(userId)) return;
-    document.cookie = `je-spoiler-uid=${encodeURIComponent(userId)}; path=/; SameSite=Lax`;
+    const value = signed && plain(signedFor) === plain(userId) ? signed : encodeURIComponent(userId);
+    document.cookie = `je-spoiler-uid=${value}; ${attributes}`;
   }
   internal.setIdentityCookie = function() {
     try {

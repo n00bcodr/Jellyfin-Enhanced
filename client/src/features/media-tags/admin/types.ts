@@ -7,6 +7,7 @@
 import type { JsonValue } from '../../../contracts/generated';
 import type { TagPreview } from '../settings/ui-panel-tag-preview';
 import type { AdminTagLayout } from './host';
+import type { Colours } from './tag-styles-model';
 import type { Fmt, FmtParams, WordTables } from './format';
 import type { Config } from './values';
 
@@ -106,12 +107,20 @@ export type StoreState = 'saved' | 'saving' | 'error' | 'conflict';
 export interface SetOptions {
     /** false keeps the controls as they are. */
     redraw?: boolean | undefined;
+    /** The control is being dragged: saved as ever, but the caller refreshes the page once it rests. */
+    live?: boolean | undefined;
     /** Per-entry intent (TagLookItemOverrides); otherwise a replacement. */
     itemEdit?: boolean | undefined;
     /** What the server held for these fields (an import preview's from), compared and sent as Expected. */
     base?: Config | undefined;
 }
-export interface OpenTabOptions { group?: string | null | undefined; focus?: boolean | undefined; focusTab?: boolean | undefined }
+export interface OpenTabOptions {
+    group?: string | null | undefined;
+    focus?: boolean | undefined;
+    focusTab?: boolean | undefined;
+    /** The page opens with this tab. */
+    first?: boolean | undefined;
+}
 
 /** The page context every section draws with. */
 export interface PageContext {
@@ -158,7 +167,7 @@ export interface PageOptions {
     target?: Target | undefined;
 }
 
-/** The Tag Styles editor (tag-styles-editor.ts). */
+/** The Tag Styles editor (tag-styles-editor.ts). It says `je-tag-colours` on the page once the presets' colours are there. */
 export interface TagStylesEditor {
     load(json: JsonValue | undefined, preset: JsonValue | undefined): void;
     serialize(): string;
@@ -167,6 +176,8 @@ export interface TagStylesEditor {
     refreshLabels(): void;
     /** Redraw after the hidden lists changed elsewhere (another administrator, an import, Undo). */
     refreshHidden(): void;
+    /** The colours a label's chip has now: its own, its group's, else the preset's (once the tag list is there). */
+    coloursOf(group: string, label: string): Colours;
     /** Say, beside the colour rows, that tag colours are off; `focusSwitch` takes the user to the switch. */
     setColoursOffNote(off: boolean, focusSwitch?: () => void): void;
     /** Open a group with its tag list (the Groups tab's pointers). */
@@ -233,9 +244,12 @@ export interface AdminTagsCore {
     fieldValue(f: FieldDef, config: Config): JsonValue | undefined;
     controlValue(f: FieldDef, el: Element, config: Config): JsonValue;
     createPage(root: HTMLElement, config: Config, options?: PageOptions): PageContext;
+    loadSections(version?: string): Promise<void>;
     mountTab(tab: HTMLElement, version?: string): Promise<PageContext | null>;
     activate(page: HTMLElement): Promise<PageContext | null>;
     holdSaves<T>(fn: (scope: HeldSaveScope) => Promise<T>): Promise<T>;
+    /** The configuration as the server holds it, with what was saved while the read was on its way. */
+    readConfiguration(): Promise<Config | null>;
     current(): PageContext | null;
     requestedTarget(): Target;
     pendingState(): { state: StoreState; fields: string[]; failed: string[] };

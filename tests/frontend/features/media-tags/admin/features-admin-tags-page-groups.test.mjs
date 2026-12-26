@@ -1,12 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-
+import { readFileSync } from 'node:fs';
 
 import { plain } from '../../../helpers/harness.mjs';
-import { setup } from '../../../helpers/admin-tags-page.mjs';
+import { sharedAdminPage } from '../../../helpers/admin-tags-page.mjs';
+import settingsMatrix from '../../../helpers/settings-matrix.cjs';
+
+const { setup } = sharedAdminPage();
+
+// JE.core.tagSettingsMatrix (core/tag-renderer-base.js) declares once which common controls every tag group has on each
+// settings surface, and the reason shown where one does not apply. Genre, People and Status once had an "Edit" that held
+// only a description and a link.
+test('the whole page: every group offers what the settings matrix declares, Edit only with settings inside, no dead link or empty disclosure', async t => {
+  const h = setup(t);
+  await h.settle();
+  const matrix = h.JE.core.tagSettingsMatrix;
+  // This page has its own English texts; the reasons are the ones the translations have.
+  const english = JSON.parse(readFileSync(new URL('../../../../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json', import.meta.url), 'utf8'));
+  const failures = [...settingsMatrix.emptyDisclosures(h.document), ...settingsMatrix.deadLinks(h.document, 'admin')];
+  const rows = h.$$('.je-ta-grow[data-group]');
+  assert.deepEqual(rows.map(row => row.dataset.group).sort(), [...matrix.groups].sort());
+  assert.ok(h.$$('[data-je-goto]').length > rows.length, 'the links are on the page');
+  for (const row of rows) {
+    const { group } = row.dataset;
+    const offer = control => { const value = matrix.offers('admin', group, control); return value === true || english[value]; };
+    if (offer('enable') === true && !row.querySelector('.je-ta-grow-head input[type="checkbox"]')) failures.push(`${group}: no on/off switch`);
+    // The admin page sets position and limit on Layout defaults: a group row links there.
+    const placement = row.querySelector(`[data-je-goto="layout:placement-${group}"]`);
+    for (const control of ['position', 'limit']) {
+      if (offer(control) === true ? !placement : !(placement || row.textContent.includes(offer(control)))) failures.push(`${group}: ${control} ${offer(control) === true ? 'link' : 'reason'} missing`);
+    }
+    const scopes = row.querySelectorAll(`[data-je-scope-block="${group}"] input[type="checkbox"]`).length;
+    if (offer('scopes') === true ? scopes !== 6 : !row.textContent.includes(offer('scopes'))) failures.push(`${group}: Where to show ${offer('scopes') === true ? `has ${scopes} switches` : 'reason missing'}`);
+    const inside = row.querySelector('.je-ta-grow-body')?.querySelectorAll('input, select, textarea, button').length || 0;
+    if (Boolean(row.querySelector('.je-ta-expand')) !== inside > 0) failures.push(`${group}: Edit ${inside ? 'missing although it has settings' : 'opens no setting'}`);
+  }
+  assert.deepEqual(failures, []);
+});
 
 test('Groups › Quality: reordering writes every order key, and the saved audio language survives the culture list', async t => {
-  const h = setup(t, { config: { QualityTagsPreferredAudioLanguage: 'pt-BR', ShowEditionTag: false } });
+  const h = setup(t, { sections: ['group-quality'], config: { QualityTagsPreferredAudioLanguage: 'pt-BR', ShowEditionTag: false } });
   await h.settle(); await h.settle();
   const select = h.$('#qualityTagsPreferredAudioLanguage');
   assert.equal(select.value, 'pt-BR', 'a code the list does not offer stays selected');
@@ -24,7 +57,7 @@ test('Groups › Quality: reordering writes every order key, and the saved audio
 });
 
 test('Groups › Rating: the four further MDBList sources are offered after the first nine and save in the order chosen', async t => {
-  const h = setup(t, { config: { RatingTagsSources: ['imdb'] } });
+  const h = setup(t, { sections: ['group-rating'], config: { RatingTagsSources: ['imdb'] } });
   const rows = () => h.$$('#ratingTagsSourceRows [data-source]');
   const added = ['myAnimeList', 'metacriticUser', 'rogerEbert', 'mdblist'];
   assert.deepEqual(rows().map((r) => r.dataset.source), ['imdb', 'community', 'critic', 'tmdb', 'rtCritic', 'rtAudience', 'metacritic', 'letterboxd', 'trakt', ...added]);
@@ -33,13 +66,13 @@ test('Groups › Rating: the four further MDBList sources are offered after the 
   assert.deepEqual(plain(h.server.RatingTagsSources), ['imdb', 'rogerEbert', 'mdblist']);
   // A saved list that leads with one of them is read back as chosen, in its order; AniList (MDBList has no such
   // rating) is dropped like an unknown id.
-  const stored = setup(t, { config: { RatingTagsSources: ['aniList', 'bogus', 'myAnimeList'] } });
+  const stored = setup(t, { sections: ['group-rating'], config: { RatingTagsSources: ['aniList', 'bogus', 'myAnimeList'] } });
   const chosen = stored.$$('#ratingTagsSourceRows [data-source]').filter((r) => r.querySelector('input').checked).map((r) => r.dataset.source);
   assert.deepEqual(chosen, ['myAnimeList']);
 });
 
 test('Groups › Rating: sources keep their order and an empty choice, legacy switches seed the list, MDBList state shows', async t => {
-  const h = setup(t, { config: { RatingTagsShowCritic: false, MdblistRatingsEnabled: true } });
+  const h = setup(t, { sections: ['group-rating'], config: { RatingTagsShowCritic: false, MdblistRatingsEnabled: true } });
   const rows = () => h.$$('#ratingTagsSourceRows [data-source]');
   assert.deepEqual(rows().filter((r) => r.querySelector('input').checked).map((r) => r.dataset.source), ['community']);
   h.change(rows().find((r) => r.dataset.source === 'imdb').querySelector('input'), true);
@@ -60,7 +93,7 @@ test('Groups › Rating: sources keep their order and an empty choice, legacy sw
 });
 
 test('Groups › Language, Genre, Age rating, Status and People write their switches and fields', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['group-genre', 'group-age-rating', 'group-people', 'group-status', 'group-language'] });
   for (const [id, key] of [['genreTagsEnabled', 'GenreTagsEnabled'], ['ageRatingTagsEnabled', 'AgeRatingTagsEnabled'], ['peopleTagsEnabled', 'PeopleTagsEnabled'], ['statusTagsEnabled', 'StatusTagsEnabled']]) {
     const before = h.server[key];
     h.change(h.$(`#${id}`));
@@ -98,9 +131,13 @@ test('every declared field reads its configuration field and saves the new value
       } else if (f.type === 'number') h.change(el, String((f.min || 0) + 2));
       else if (f.type === 'text' || f.type === 'textarea') h.change(el, '  changed  ');
       else h.change(el);
+      const count = h.patches.length;
       const expected = f.secret ? 'changed' : h.A.controlValue(f, el, h.ctx.config);
       await h.save();
       assert.deepEqual(plain(h.server[f.key]), plain(expected), `${f.id} saved ${f.key}`);
+      // Nothing else on the page follows with a write of its own.
+      const written = h.patches.slice(count).flatMap((p) => Object.keys(p.Changes));
+      assert.deepEqual(written.sort(), [f.key, ...Object.keys(f.onChange?.(expected, h.ctx.config) || {})].sort(), `${f.id} writes only ${f.key}`);
       checked.push(f.id);
     }
   }
@@ -110,7 +147,7 @@ test('every declared field reads its configuration field and saves the new value
 });
 
 test('Groups › Logos: both mode selects name Off with the translated track_off, like the page\'s other selects', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['group-logos'] });
   await h.settle();
   for (const id of ['#logoTagsMovieMode', '#logoTagsSeriesMode']) {
     const off = h.$(`${id} option[value="off"]`);
@@ -120,4 +157,25 @@ test('Groups › Logos: both mode selects name Off with the translated track_off
   h.change(h.$('#logoTagsMovieMode'), 'off');
   await h.save();
   assert.equal(h.server.LogoTagsMovieMode, 'off');
+});
+
+test('Groups › People has nothing of its own to open: the Overview\'s button goes to its switch, and an address naming it builds the page', async t => {
+  const h = setup(t);
+  h.$('.je-ta-ov-group[data-group="people"]').click();
+  assert.equal(h.root.dataset.tab, 'groups');
+  assert.equal(h.document.activeElement, h.$('#peopleTagsEnabled'), 'keyboard focus follows to the group\'s switch');
+  assert.equal(h.$('.je-ta-grow[data-group="people"]').dataset.open, 'false');
+  // The section shown is marked in the configuration page's sidebar once the tab has opened.
+  const shown = [];
+  h.root.addEventListener('je-media-tags-section', (e) => shown.push(e.detail.section));
+  h.ctx.openTab('groups', { group: 'people' });
+  assert.deepEqual(shown, ['groups']);
+});
+
+test('an address naming the People group, or one that is no group at all, still builds the page', async t => {
+  for (const group of ['people', 'x"]']) {
+    const h = setup(t, { sections: ['groups'], url: `http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=groups&group=${encodeURIComponent(group)}` });
+    assert.equal(h.root.dataset.tab, 'groups');
+    assert.equal(h.$('#jeTaPanel-groups').hidden, false);
+  }
 });

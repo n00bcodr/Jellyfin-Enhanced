@@ -19,6 +19,7 @@
       const previousController = controller;
       controller = deps.createAbortController();
       previousController.abort();
+      if (change.userId || change.previousUserId) deps.forgetOthers(change.userId);
       if (silent || epoch !== change.epoch) return;
       for (const [name, entry] of [...handlers]) {
         if (epoch !== change.epoch) break;
@@ -54,6 +55,10 @@
         };
       },
       checkNow,
+      booted() {
+        if (identity.userId === null) checkNow("boot");
+        adopted = true;
+      },
       createLease() {
         const capturedEpoch = epoch;
         let signal = controller.signal;
@@ -120,6 +125,15 @@
   }
 
   // client/src/host/session-host.ts
+  function forgetOthers(userId) {
+    for (const toast of document.querySelectorAll(".jellyfin-enhanced-toast")) toast.remove();
+    try {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith("je-discovery-resolution") && !(userId && key.includes(`:${userId}:`))) sessionStorage.removeItem(key);
+      }
+    } catch {
+    }
+  }
   function installSession() {
     const host = coreHost();
     const je = host.JellyfinEnhanced;
@@ -127,6 +141,7 @@
     const runtime = createSession({
       readIdentity: () => readIdentity(host.ApiClient),
       createAbortController: () => new AbortController(),
+      forgetOthers,
       announce: (change) => document.dispatchEvent(new CustomEvent("je:user-changed", { detail: change })),
       report: (context, error) => console.error(`🪼 Jellyfin Enhanced: Session: ${context}:`, error)
     });

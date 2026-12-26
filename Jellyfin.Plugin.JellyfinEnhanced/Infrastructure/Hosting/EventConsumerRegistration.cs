@@ -7,6 +7,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Events;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.Events;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Events;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Events;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Events;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Events;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Hosting
@@ -28,11 +29,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Hosting
             serviceCollection.AddScoped<IEventConsumer<PlaybackStartEventArgs>, SpoilerAutoEnableOnFirstPlayConsumer>();
             serviceCollection.AddScoped<IEventConsumer<Jellyfin.Data.Events.Users.UserCreatedEventArgs>, UserCreatedIdentityInvalidator>();
             serviceCollection.AddScoped<IEventConsumer<Jellyfin.Data.Events.Users.UserDeletedEventArgs>, UserDeletedIdentityInvalidator>();
+            serviceCollection.AddScoped<IEventConsumer<Jellyfin.Data.Events.Users.UserDeletedEventArgs>, UserIdentityCacheInvalidator>();
             serviceCollection.AddScoped<IEventConsumer<Jellyfin.Data.Events.Users.UserUpdatedEventArgs>, ReviewAuthorCacheInvalidator>();
             serviceCollection.AddScoped<IEventConsumer<Jellyfin.Data.Events.Users.UserDeletedEventArgs>, ReviewAuthorCacheInvalidator>();
             serviceCollection.AddScoped<IEventConsumer<Jellyfin.Data.Events.Users.UserLockedOutEventArgs>, ReviewAuthorCacheInvalidator>();
             serviceCollection.AddScoped<IEventConsumer<Jellyfin.Data.Events.Users.UserUpdatedEventArgs>, TagCacheAccessInvalidator>();
             serviceCollection.AddScoped<IEventConsumer<Jellyfin.Data.Events.Users.UserDeletedEventArgs>, TagCacheAccessInvalidator>();
+            // After the caches above are gone: a page told of the change asks at once.
+            serviceCollection.AddScoped<IEventConsumer<Jellyfin.Data.Events.Users.UserUpdatedEventArgs>, LiveAccountChanges>();
             return serviceCollection;
         }
     }

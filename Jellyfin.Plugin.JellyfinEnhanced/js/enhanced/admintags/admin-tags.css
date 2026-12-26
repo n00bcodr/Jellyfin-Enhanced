@@ -16,7 +16,7 @@
     /* Borders of controls (tiles, pills, selects, buttons): at least 3:1 against the page and cards. */
     --je-ta-control-border: rgba(255, 255, 255, 0.46);
     --je-ta-input: rgba(255, 255, 255, 0.05);
-    /* The page's floating Save dock (jeAdmin.css .je-save-dock). */
+    /* The page's floating changes bar (admin/autosave.css). */
     --je-ta-dock: rgba(25, 25, 25, 0.9);
     --je-ta-good: #66bb6a;
     --je-ta-warn: #ffd166;
@@ -114,7 +114,7 @@ body.je-hide-descriptions .je-tag-admin :is(.je-ta-switch-desc, .je-ta-panel > .
 body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 
 /* ── Save status: a quiet line beside the section heading while all is saved; a change that is not saved
-   (refused, or changed elsewhere) floats where the page's Save dock does, with both values and real buttons. ── */
+   (refused, or changed elsewhere) floats at the bottom of the page, with both values and real buttons. ── */
 .je-ta-panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
 .je-ta-panel-head > h2 { margin: 0 0 4px; font-size: 1.3em; font-weight: 650; letter-spacing: 0.2px; }
 .je-ta-panel-head > h2:focus { outline: none; }
@@ -150,8 +150,8 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-sections > .je-ta-saved:not([data-state="error"]):not([data-state="conflict"]) { align-self: center; margin-left: auto; padding: 0 4px; }
 .je-ta-sections > .je-ta-saved:not([data-state="error"]):not([data-state="conflict"]) .je-ta-saved-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .je-ta-sections > .je-ta-saved:not([data-state="error"]):not([data-state="conflict"]) .je-ta-saved-short { display: inline; }
-/* The page's own Save dock shows on this tab while another tab has unsaved changes: sit above it. */
-#JellyfinEnhancedPage:has(.je-save-dock.je-dirty) .je-ta-saved:is([data-state="error"], [data-state="conflict"]) { bottom: 100px; }
+/* The page's changes bar floats here too: sit above it. */
+#JellyfinEnhancedPage:has(#jeChangesBar:not([hidden]), #jeHeld:not([hidden])) .je-ta-saved:is([data-state="error"], [data-state="conflict"]) { bottom: 100px; }
 
 /* ── Sections: the sidebar is the navigation (desktop); on a phone the page lists a tab's sections as chips ── */
 .je-ta-sections { display: flex; flex-wrap: wrap; gap: 12px 8px; margin: 0 0 16px; }
@@ -327,8 +327,6 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-tile-art[data-layout="minimal"] i:nth-child(1) { display: block; right: 2px; top: 2px; width: 8px; background: #ef5350; }
 .je-ta-tile-art[data-layout="minimal"] i:nth-child(2) { display: block; left: 3px; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; background: #42a5f5; }
 .je-ta-tile-art[data-layout="minimal"] i:nth-child(3) { display: block; left: 9px; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; background: #66bb6a; }
-.je-ta-density { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 12px; }
-.je-ta-density .je-ta-hint { flex: 1 1 220px; margin: 0; }
 
 /* Group rows (Layout defaults: order, limit, position). */
 .je-ta-lrows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -414,10 +412,6 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-ov-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 4px 0 0; font-size: 13px; }
 .je-ta-ov-dl dt { color: var(--je-ta-muted); }
 .je-ta-ov-dl dd { margin: 0; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-.je-ta-quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 8px; }
-/* A long label wraps inside its button instead of running past it. */
-.je-ta-quick .je-ta-button { justify-content: flex-start; min-height: 44px; min-width: 0; padding-block: 6px; white-space: normal; text-align: start; line-height: 1.25; overflow-wrap: anywhere; }
-.je-ta-quick .je-ta-button .material-icons { flex-shrink: 0; }
 
 /* Rules. */
 .je-ta-rules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -478,16 +472,15 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-offered-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* Undo snackbar and the not-ready notice. */
-.je-ta-snack { position: fixed; left: 50%; bottom: 24px; z-index: 1000; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; max-width: calc(100vw - 32px); padding: 10px 12px 10px 16px; border-radius: 8px; background: #2b2f36; color: #fff; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); font-size: 14px; }
-.je-ta-snack .je-ta-button { min-height: 32px; color: #7fd3ff; border-color: transparent; background: transparent; }
+.je-ta-snack { position: fixed; left: 50%; bottom: 24px; z-index: 1000; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; max-width: calc(100vw - 32px); padding: 10px 12px 10px 16px; border-radius: 12px; background: var(--jea-panel, #2b2f36); color: var(--jea-panel-text, #fff); border: 1px solid var(--je-border, rgba(255, 255, 255, 0.14)); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); font-size: 14px; }
+.je-ta-snack .je-ta-button { min-height: 32px; color: var(--je-ta-accent-text, #7fd3ff); border-color: transparent; background: transparent; }
 .je-ta-wait { padding: 40px 0; color: var(--je-ta-muted); }
 .je-ta-load-error p { margin: 0 0 12px; color: var(--je-ta-text); }
 .je-ta-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ── The Tag Styles editor (moved from the main configuration page) ── */
 .je-tag-admin .je-ts-editor { margin: 0; padding: 0; background: none; border: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.je-tag-admin .je-ts-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.je-tag-admin .je-ts-row-label, .je-tag-admin .je-ts-section-label { font-weight: 600; font-size: 13px; }
+.je-tag-admin .je-ts-section-label { font-weight: 600; font-size: 13px; }
 .je-tag-admin .je-ts-section-label { margin-top: 8px; font-size: 13px; font-weight: 600; letter-spacing: 0.1px; color: var(--je-ta-muted); }
 .je-tag-admin .je-ts-editing-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .je-tag-admin .je-ts-editing-head .je-ts-section-label { margin-top: 0; }
@@ -512,7 +505,7 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-tag-admin .je-ts-preview[hidden] { display: none; }
 .je-ta-light .je-pt-file:focus-within { outline: 2px solid #111; outline-offset: 2px; }
 .je-ta-light .je-ts-target:focus-visible, .je-ta-light .je-ts-sample :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.je-tag-admin .je-ts-pills, .je-tag-admin .je-ts-opacity { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.je-tag-admin .je-ts-opacity { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .je-tag-admin .je-ts-pill { min-height: 32px; padding: 4px 12px; border: 1px solid var(--je-ta-control-border); border-radius: 16px; background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 13px; }
 .je-tag-admin .je-ts-pill.active { background: var(--je-ta-selected-bg); border-color: var(--je-ta-selected-bg); color: var(--je-ta-selected-text); font-weight: 600; }
 .je-tag-admin .je-ts-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
@@ -610,7 +603,6 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-tag-admin .je-ts-art .je-ts-q { padding: 1px 7px; }
 .je-tag-admin .je-ts-art .je-ts-genre { width: 24px; height: 24px; }
 .je-tag-admin .je-ts-card-title { font-size: 13px; opacity: 0.8; }
-.je-tag-admin .je-ts-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 
 /* ── Narrow (phone, or a small window) ──
    The tab shares the window with Jellyfin's drawer and the settings sidebar: from 840px of its own width (a
@@ -984,8 +976,7 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 /* The preview's explanation inside "How looks are chosen". */
 .je-ta-preview-why .je-mtp-foot { margin: 10px 0 0; font-size: 13px; }
 .je-ta-preview-why .je-ta-native { margin-top: 10px; }
-/* A group row without settings of its own: its note and links sit in the row (no Edit). */
-.je-ta-grow-note { display: block; margin-top: 2px; font-size: 13px; color: var(--je-ta-muted); }
+/* A group row without settings of its own: its links sit in the row (no Edit). */
 .je-ta-grow[data-je-static] .je-ta-crosslink { margin-top: 4px; }
 /* "Where to show": the same switches on every group. */
 .je-ta-scopes { margin: 12px 0 0; padding: 0; border: 0; min-width: 0; }
@@ -1074,6 +1065,7 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-qti-preview { display: flex; align-items: center; justify-content: center; height: 44px; border-radius: 8px; background: var(--je-ta-sunken); overflow: hidden; }
 .je-qti-preview img { display: block; height: 28px; width: auto; max-width: 100%; object-fit: contain; }
 .je-qti-text { font-weight: 700; font-size: 12px; font-variant-caps: small-caps; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--je-ta-border-strong); color: var(--je-ta-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.je-qti-text--hidden { opacity: 0.45; text-decoration: line-through; }
 .je-qti-name { font-weight: 600; font-size: 14px; color: var(--je-ta-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .je-qti-size { font-size: 12px; color: var(--je-ta-muted); }
 .je-qti-actions { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createHarness } from '../../helpers/harness.mjs';
 import { repositoryRoot } from '../../helpers/discovery.mjs';
+import { rules, selectors } from '../../helpers/css-rules.mjs';
+import { tagRenderers } from '../../helpers/tag-renderers.mjs';
 
 // Per-tag-kind opacity and size (Media Tags request: "let me set the transparency and the size of each tag
 // independently"). A kind is a quality category (resolution, HDR, sound, edition, source, …) or one of the other
@@ -23,36 +24,24 @@ const entry = () => ({
   },
 });
 
+const page = tagRenderers({
+  files: ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js',
+    'tags/rating-sources.js', 'tags/qualitytags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js'],
+  start: ['Quality', 'Rating', 'AgeRating'],
+  html: () => card(),
+  settings: { qualityTagsEnabled: true, ratingTagsEnabled: true, ageRatingTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none' },
+});
+
 /** The real renderers and layout controller over one card. */
-function setup(t, { settings = {}, plugin = {} } = {}) {
-  const renderers = new Map();
-  const h = createHarness({
-    html: card(),
-    JE: {
-      currentSettings: { qualityTagsEnabled: true, ratingTagsEnabled: true, ageRatingTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none', ...settings },
-      pluginConfig: { TagCacheServerMode: true, ...plugin },
-      t: key => key,
-      cdn: { flagSvg: code => `http://jellyfin.test/flags/${code}.svg` },
-      session: { getUserId: () => 'a', getServerId: () => 's', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
-      _cacheManager: { register() {}, markDirty() {} },
-      tagPipeline: {
-        registerRenderer: (name, r) => renderers.set(name, r), getRenderer: name => renderers.get(name), clearProcessed() {}, scheduleScan() {},
-        peekReviewRatings: () => null, getReviewRatingsRequestedAt: () => 1, getReviewRatings: async () => null, onReviewRatingsChanged() {},
-      },
-    },
-  });
-  t.after(() => h.close());
-  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js',
-    'tags/rating-sources.js', 'tags/qualitytags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js']) h.load(file);
-  const JE = h.JE;
-  JE.initializeQualityTags(); JE.initializeRatingTags(); JE.initializeAgeRatingTags();
+function setup(t, options) {
+  const h = page(t, options), { renderers } = h;
   const host = () => h.document.querySelector('.je-tag-host');
-  return Object.assign(h, {
-    JE, layout: JE.core.tagLayout, host,
+  return {
+    ...h,
+    host,
     render() { for (const [, r] of renderers) if (r.isEnabled() && r.renderFromServerCache) r.renderFromServerCache(host(), entry(), ID); },
-    async apply(changes) { Object.assign(JE.currentSettings, changes); await JE.reinitializeTagLayout(); },
     sheet: () => h.document.getElementById('je-tag-kind-looks')?.textContent || '',
-  });
+  };
 }
 
 /** The quality category keys, read from the quality module's own table (not from the code under test). */
@@ -72,6 +61,9 @@ function ruleFor(css, selectorPart) {
   return rule ? rule.slice(rule.indexOf('{') + 1, rule.lastIndexOf('}')).trim() : null;
 }
 
+/** The chip each group holds. */
+const CHIP_OF = { status: 'status-tag', rating: 'rating-tag', ageRating: 'age-rating-tag', language: 'language-flag', genre: 'genre-tag', awards: 'awards-tag', logos: 'je-logo-chip', custom: 'custom-tag' };
+
 test('every tag kind is covered by construction: each quality category and every other card tag group', t => {
   const h = setup(t);
   const kinds = h.layout.TAG_KINDS.map(k => k.id);
@@ -88,9 +80,11 @@ test('every tag kind is covered by construction: each quality category and every
   assert.equal(Object.keys(conf.kindLooks).length, kinds.length);
   const css = h.layout.kindLooksCss(conf.kindLooks, '7');
   for (const kind of h.layout.TAG_KINDS) {
-    const part = kind.group === 'quality' ? `[data-je-tag-kind="${kind.id}"]` : `[data-je-group="${kind.group}"] > *`;
+    const part = kind.group === 'quality' ? `[data-je-tag-kind="${kind.id}"]` : `[data-je-group="${kind.group}"] > .${CHIP_OF[kind.group]}`;
     assert.equal(ruleFor(css, part), 'filter: opacity(0.5); --je-tag-scale: calc(var(--je-tag-base-scale, 1) * 1.5);', kind.id);
   }
+  // A browser before Chrome 88 (televisions) knows neither, and drops a rule that has one anywhere in its list.
+  assert.deepEqual(rules(css).flatMap(([, list]) => selectors(list)).filter(one => /^\.je-tag/.test(one) && /:(?:is|where)\(/.test(one)), []);
 });
 
 test('defaults reproduce today\'s output: no marker, no stylesheet, the same chips', async t => {
@@ -124,10 +118,10 @@ test('one kind\'s values never change another kind: independent rules per kind a
   assert.match(id, /^\d+$/);
   assert.equal(ruleFor(css, `[data-je-kind-looks="${id}"] > .je-tag-slot > [data-je-group="quality"] > [data-je-tag-kind="resolution"]`),
     '--je-tag-scale: calc(var(--je-tag-base-scale, 1) * 1.5);');
-  assert.equal(ruleFor(css, `[data-je-kind-looks="${id}"] > .je-tag-slot > [data-je-group="language"] > *`),
+  assert.equal(ruleFor(css, `[data-je-kind-looks="${id}"] > .je-tag-slot > [data-je-group="language"] > .language-flag`),
     'filter: opacity(0.5); --je-tag-scale: calc(var(--je-tag-base-scale, 1) * 0.8);');
   for (const other of ['videoCodec', 'audio', 'dynamicRange', 'edition', 'source']) assert.equal(ruleFor(css, `[data-je-tag-kind="${other}"]`), null, other);
-  for (const other of ['rating', 'ageRating', 'genre', 'status', 'awards', 'logos', 'custom']) assert.equal(ruleFor(css, `[data-je-group="${other}"] > *`), null, other);
+  for (const other of ['rating', 'ageRating', 'genre', 'status', 'awards', 'logos', 'custom']) assert.equal(ruleFor(css, `[data-je-group="${other}"] > .${CHIP_OF[other]}`), null, other);
 
   // Changing genre leaves the resolution and language rules exactly as they were.
   const resolutionRule = ruleFor(css, '[data-je-tag-kind="resolution"]');
@@ -136,7 +130,7 @@ test('one kind\'s values never change another kind: independent rules per kind a
   const nextId = h.host().dataset.jeKindLooks;
   assert.notEqual(nextId, id);
   assert.equal(ruleFor(next, `[data-je-kind-looks="${nextId}"] > .je-tag-slot > [data-je-group="quality"] > [data-je-tag-kind="resolution"]`), resolutionRule);
-  assert.equal(ruleFor(next, `[data-je-kind-looks="${nextId}"] > .je-tag-slot > [data-je-group="genre"] > *`), 'filter: opacity(0.3);');
+  assert.equal(ruleFor(next, `[data-je-kind-looks="${nextId}"] > .je-tag-slot > [data-je-group="genre"] > .genre-tag`), 'filter: opacity(0.3);');
   // Opacity alone leaves the size alone, and the other way round.
   const conf = h.layout.normalizeSettings();
   assert.deepEqual(data(conf.kindLooks.resolution), { opacity: 100, scale: 150 });
@@ -180,7 +174,7 @@ test('values are numbers clamped to their range; anything else is ignored and ne
   assert.deepEqual(data(h.layout.readKindLooks({ resolution: { opacity: 50 } })), {});
   const conf = h.layout.normalizeSettings({ tagLayoutSettingsVersion: 1, tagKindLooks: [{ kind: 'x"] { color: red } [y', opacity: 50 }, { kind: 'genre', opacity: 1e9, scale: 1e9 }] }, {});
   const css = h.layout.kindLooksCss(conf.kindLooks, '1');
-  assert.equal(ruleFor(css, '[data-je-group="genre"] > *'), '--je-tag-scale: calc(var(--je-tag-base-scale, 1) * 2);');
+  assert.equal(ruleFor(css, '[data-je-group="genre"] > .genre-tag'), '--je-tag-scale: calc(var(--je-tag-base-scale, 1) * 2);');
   assert.doesNotMatch(css, /color: red|1e9|1000000000/);
   assert.match(css, /^[\w\s.:#>*()\[\]="',;{}-]+$/, 'only selectors of known kinds and numbers');
   // The ids the layout hands out are plain numbers; a hand-made id is refused.

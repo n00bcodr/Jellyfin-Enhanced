@@ -1,6 +1,9 @@
 using System.Threading.Tasks;
 using Jellyfin.Data.Events.Users;
 using MediaBrowser.Controller.Events;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
@@ -49,6 +52,35 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
         {
             _identity.InvalidateUserTopology();
             _markers.InvalidateMap();
+
+            // What is kept for each account goes with it, or it would stay for as long as the server runs.
+            var id = eventArgs.Argument.Id;
+            HiddenContentResponseFilter.ForgetUser(id);
+            SpoilerUserResolver.ForgetUser(id);
+            LiveState.Current.ForgetUser(id);
+            SeerrCaches.ForgetUser(id);
+            return Task.CompletedTask;
+        }
+    }
+
+    // UserIdentityCache keeps users that exist across requests
+    // (identity only: Spoiler Guard's image filter hands them to GetUserData).
+    // Deleting a user drops them all, so from the next image request on the user
+    // table is read again and a deleted user is treated as missing. Jellyfin
+    // publishes this right after the deletion commits; the marker map and IP
+    // sessions that name the viewer are cleared by the same event.
+    public sealed class UserIdentityCacheInvalidator : IEventConsumer<UserDeletedEventArgs>
+    {
+        private readonly UserIdentityCache _identities;
+
+        public UserIdentityCacheInvalidator(UserIdentityCache identities)
+        {
+            _identities = identities;
+        }
+
+        public Task OnEvent(UserDeletedEventArgs eventArgs)
+        {
+            _identities.Invalidate();
             return Task.CompletedTask;
         }
     }

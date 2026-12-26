@@ -19,10 +19,11 @@ that the rewrite, or real-host validation of it, is complete. Baseline:
 | `tags/ratingtags.js`, `tags/ageratingtags.js` | `types/ratings/ratingtags.ts`, `types/age-rating/ageratingtags.ts` |
 | `tags/awardstags.js` | `types/awards/awardstags.ts`, `types/awards/awards-data.ts` |
 | `tags/tag-direct-play.js` | `types/direct-play/tag-direct-play.ts`, `types/direct-play/device-profile.ts` |
-| `tags/statustags.js` | `types/status/statustags.ts`, `types/status/status-facts.ts` |
+| `tags/statustags.js` | `types/status/statustags.ts` (live data and drawing), `types/status/status-badge.ts` (the rules), `types/status/status-facts.ts`, `types/status/status-cache.ts`, `types/status/status-styles.ts` |
 | `tags/logotags.js`, `tags/customtags.js` | `types/logo/logotags.ts`, `types/custom/customtags.ts` |
 | `tags/tag-styles.js`, `tags/userreviewtags.js` | `layout/tag-styles.ts`, `types/ratings/userreviewtags.ts` |
-| `tags/tag-item-editor.js`, `tags/tag-item-menu.js` | `editor/tag-item-editor.ts`, `editor/tag-item-menu.ts` |
+| `tags/tag-item-editor.js`, `tags/tag-item-menu.js` | `editor/tag-item-editor.ts`, `editor/tag-item-menu.ts`, `editor/maintainerr-item-menu.ts` |
+| `extras/leavingsoon-page.js`, `extras/leavingsoon-custom-tab.js` | `leaving-soon/leaving-soon-page.ts` with `leaving-soon-list.ts`, `leaving-soon-cards.ts`, `leaving-soon-changes.ts`, `leaving-soon-popups.ts`, `leaving-soon-unread.ts` and `leaving-soon-overview.ts`; `leaving-soon/leaving-soon-custom-tab.ts` |
 
 Each output has a one-line `*-entry.ts` that runs its factory against the legacy global.
 
@@ -54,13 +55,13 @@ member retained. `features-tag-runtime-consumers.test.mjs` pins those surfaces a
 both the baseline JavaScript and these bundles (its hostile-document case is the one exception, see
 TAG-RUNTIME-009 below).
 
-Everything the pipeline guarantees is unchanged: one scan, one batch and one load at a time;
-shared first-episode and parent lookups; cache generation, session epoch and store-gate checks
-after every await; `servedAt` ordering and owner tokens in IndexedDB; paged and streamed full loads
-bounded by `MEMORY_SOFT_CAP`; and `stillShows`/identity checks for recycled cards. Stored data is
-untouched: localStorage key names, the `identity-owner` sentinels, the fallback envelope and the
-IndexedDB database, versions, stores and key formats all keep their baseline shapes, plus the
-additions below.
+The pipeline no longer keeps a copy of the library's tag entries (December 2026): it asks for those of the cards on
+and near the screen, holds the answers for the session and the last visit's in `localStorage`. What it guarantees
+stands: one scan, one batch and one lookup of an item at a time; shared first-episode and parent lookups; generation and
+session epoch checks after every await; and `stillShows`/identity checks for recycled cards. Other stored data is
+untouched: localStorage key names, the `identity-owner` sentinels, the fallback envelope and the IndexedDB database with
+its poster colour and direct-play stores keep their baseline shapes, plus the additions below. Version 4 of that database
+drops the two stores of the old copy.
 
 Stylesheets are byte-identical to the baseline. The hash of the device profile, part of every
 direct-play cache key, is too, so stored answers stay addressable.
@@ -77,7 +78,6 @@ All are defects in the baseline, except where noted.
 - TAG-RUNTIME-004: a persist timer armed before a reset re-arms instead of discarding the next
   session's unsaved answers.
 - TAG-RUNTIME-005: a review batch that settles after a user switch resolves to "nothing to draw".
-- TAG-RUNTIME-006: a stored copy stays unconfirmed unless its replacement download succeeded.
 - TAG-RUNTIME-007: a cached card under pending Spoiler Guard state draws nothing, so the post-load
   rescan can still draw its rating.
 - TAG-RUNTIME-008: a native shell profile without `CodecProfiles` no longer throws in host settings.
@@ -127,7 +127,7 @@ bad members really are ignored. The status media key keeps null members in, sinc
 `tests/frontend/features/media-tags/features-tag-runtime-regressions.test.mjs`, `features-tag-runtime-consumers.test.mjs`,
 `features-tag-runtime-lifecycle.test.mjs` and `features-tag-runtime-malformed.test.mjs` drive the emitted scripts;
 `features-tag-runtime-generators.test.mjs` holds the source boundary above;
-`tests/browser/tag-runtime-journey.spec.cjs` covers real IndexedDB and a library page across a user
+`tests/browser/tag-runtime-journey.spec.cjs` covers real browser storage and a library page across a user
 switch. Commands, hashes, the seeded differential against the baseline and remaining limits are in
 `artifacts/rewrite-tag-runtime/`. Combined gate, independent review and real-host validation
 belong to the parent.

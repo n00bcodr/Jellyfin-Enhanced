@@ -42,7 +42,7 @@ define({
                   desc: '<ul class="je-desc-list"><li>Shows community-voted content warnings (a dog dies, gore, flashing lights and more) on movie and show pages</li><li>Each user picks the triggers they care about with the gear icon on the section</li><li>Requires a free API key from doesthedogdie.com. The free tier is for non-commercial use and allows 1,000 requests a month for the whole server (some keys get more, and the Overview tab shows yours). Results are cached for weeks, so only titles nobody has opened yet cost requests</li></ul>' },
                 { id: 'doesTheDogDieApiKey', prop: 'DoesTheDogDieApiKey', type: 'text', label: 'DoesTheDogDie API Key',
                   toConfig: (v) => String(v || '').trim(), fromConfig: (v) => (typeof v === 'string' ? v : ''),
-                  desc: 'Your API key from your <a class="sectionTitle" href="https://www.doesthedogdie.com/profile" target="_blank">doesthedogdie.com</a> profile page.' }
+                  desc: 'Your API key from your <a class="sectionTitle" href="https://www.doesthedogdie.com/profile" target="_blank" rel="noopener noreferrer">doesthedogdie.com</a> profile page.' }
             ]
         },
         'awards': {
@@ -71,7 +71,7 @@ define({
             title: 'Audio Language Tags', icon: 'translate',
             fields: [
                 { id: 'audioLanguageTagSyncEnabled', prop: 'AudioLanguageTagSyncEnabled', type: 'toggle', main: true, label: 'Enable Audio Language Tags Sync', descClass: 'je-field-desc-xl',
-                  desc: 'Adds each movie\'s and series\' audio languages as Jellyfin tags. A regional track such as en-US gets a base tag ("JE Language: English") and a regional tag ("JE Language: English (United States)").<br/><br/>Existing items are tagged by the "Sync Audio Language Tags to Jellyfin" scheduled task. New and changed items are tagged after a library scan when the Server-Side Tag Cache is enabled.' },
+                  desc: 'Adds each movie\'s and series\' audio languages as Jellyfin tags. A regional track such as en-US gets a base tag ("JE Language: English") and a regional tag ("JE Language: English (United States)").<br/><br/>Existing items are tagged once by themselves after you save, and after that by the "Sync Audio Language Tags to Jellyfin" scheduled task. New and changed items are tagged after a library scan when the Server-Side Tag Cache is enabled.' },
                 { id: 'audioLanguageTagPrefix', prop: 'AudioLanguageTagPrefix', type: 'text', label: 'Tag Prefix', placeholder: 'JE Language: ', default: 'JE Language: ',
                   desc: 'Prefix added before each language, e.g. "JE Language: English".' },
                 { id: 'audioLanguageTagShowAsLinks', prop: 'AudioLanguageTagShowAsLinks', type: 'toggle', default: true, label: 'Link audio languages to their tag page', descClass: 'je-field-desc-xl',
@@ -112,22 +112,6 @@ define({
                 + '</div>' }]
         },
 
-        // Media Tags settings (quality, genre, language, rating and the other tag groups, layout, rules, colours, the tag
-        // cache and native poster tags) live on the Media Tags tab (#media-tags, outside this page's form, saved one field
-        // at a time). This card has no fields, so this page's load, Save and apply-to-users never read or write any of
-        // them; its links open that tab in place (configPage.html handles links to this page itself).
-        'media-tags': {
-            title: 'Media Tags', icon: 'sell', id: 'mediaTagsCard',
-            items: [{ type: 'custom', html: '<div class="je-media-tags-card"><div class="je-media-tags-card-text">'
-                + '<div class="fieldDescription">Poster tags (quality, genre, language, rating, age rating, status, people), their default layout, rules and colours, the tag cache and Native Poster Tags have their own tab, Media Tags, which saves each change as you make it.</div>'
-                + '<dl class="je-media-tags-card-facts" id="jeMediaTagsCardFacts" aria-live="polite"></dl></div>'
-                + '<a class="jea-btn jea-btn-primary je-media-tags-open" href="#/configurationpage?name=Jellyfin%20Enhanced&amp;jeSection=media-tags"><i class="material-icons" aria-hidden="true">sell</i><span>Open Media Tags</span></a>'
-                + '<div class="je-media-tags-card-links">'
-                + [['layout', 'Layout defaults'], ['groups', 'Groups'], ['rules', 'Rules'], ['colours', 'Colours and text'], ['badges', 'Status badges'], ['server', 'Tag cache &amp; native posters']]
-                    .map(([section, label]) => '<a class="je-media-tags-card-link" href="#/configurationpage?name=Jellyfin%20Enhanced&amp;jeSection=media-tags&amp;tab=' + section + '">' + label + '</a>').join('')
-                + '</div></div>' }]
-        },
-
         'spoiler-guard': {
             title: 'Spoiler Guard', icon: 'blur_on',
             items: [
@@ -142,7 +126,6 @@ define({
                 tog('spoilerKeepSeasonPosters', 'Keep season posters visible', 'When on, season posters of a protected show are shown normally, even for seasons you have not started. Descriptions and ratings stay hidden, and episode thumbnails have their own setting. Off by default because later-season artwork can give plot away; while off, users can still choose to see them in their own settings.'),
                 tog('spoilerKeepEpisodeThumbnails', 'Keep episode thumbnails visible', 'When on, the thumbnails of unwatched episodes on a protected show are shown normally. Descriptions, titles and ratings still follow the settings below, and chapter images and seek previews stay protected.'),
                 tog('spoilerBlurTrickplay', 'Hide trickplay seek previews', 'Protects the scrubbing thumbnails the player shows while you seek through an unwatched protected episode or movie. Sheets that end before your saved progress are still shown. Turn this off to always show seek previews. Users can also turn it off for themselves in their Spoiler Guard settings.'),
-                tog('spoilerBlurStrictRefresh', 'Strict refresh mode (full page reload after toggle)', 'After a user flips Spoiler Guard on or off, card images update on the page instantly. By default, on-page text (description, episode titles, ratings) only refreshes when they navigate next. Turn this on to also reload the whole page after a toggle so the text updates straight away, at the cost of a brief page flash. Most users prefer it off for the smoother feel.'),
                 { type: 'group', title: 'Auto-enable', open: true, items: [
                     tog('spoilerAutoEnableOnFirstPlay', 'Auto-enable Spoiler Guard on first play of a new show', 'When on, Spoiler Guard turns itself on for a series the moment a user starts Season 1 Episode 1 of a show they\'ve never watched. They don\'t have to remember to flip the toggle before pressing play. Rewatches and jumping in at later episodes are ignored; only a fresh first-play counts.'),
                     tog('spoilerAutoEnableOnSeerrRequest', 'Auto-enable Spoiler Guard on Seerr request', 'When on, requesting something through Seerr also pre-arms Spoiler Guard for that title: when the show or movie lands in the library, protection is already on for the user who requested it. Users can also pre-arm titles manually with the "Enable Spoiler Guard" button in the Seerr details popup (always available regardless of this toggle), handy when someone else requested the title first.'),
@@ -202,7 +185,7 @@ define({
                     + '<div class="je-api-row"><input id="mdblistApiKey" type="text" autocomplete="off" class="je-api-input jea-input"/><span id="mdblistStatusIndicator" class="material-icons"></span>'
                     + '<button type="button" id="checkMdblistStatusBtn" class="jea-btn">Check</button></div>'
                     + '<div id="mdblistStatusLine" class="jea-hint">&nbsp;</div></div>'
-                    + '<div class="je-setting-description" data-desc-for="mdblistApiKey"><div class="fieldDescription">Your API key from <a class="sectionTitle" href="https://mdblist.com/preferences/#api" target="_blank">mdblist.com</a>.</div></div>' },
+                    + '<div class="je-setting-description" data-desc-for="mdblistApiKey"><div class="fieldDescription">Your API key from <a class="sectionTitle" href="https://mdblist.com/preferences/#api" target="_blank" rel="noopener noreferrer">mdblist.com</a>.</div></div>' },
                 tog('mdblistRatingsShowOnItemDetails', 'Show Ratings Row on Item Details', 'Displays the MDBList ratings row on item-details pages.'),
                 tog('mdblistRatingsShowPercentSymbol', 'Show % Symbol', 'Appends "%" after each rating badge\'s number.'),
                 sel('mdblistRatingsScale', 'Rating Scale', [['100', '0-100 (MDBList score)'], ['10', '0-10'], ['5', '0-5'], ['source', 'Each source\'s own scale']], 'Scale of the numbers on the item-details ratings row. Each source\'s own scale shows IMDb, Metacritic User and MAL out of 10, Letterboxd out of 5 and the rest out of 100. Numbers out of 10 or 5 show one decimal (e.g. 6.4) and no % symbol. Default 0-100.'),

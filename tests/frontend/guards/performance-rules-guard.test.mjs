@@ -1,6 +1,7 @@
 // R3, R5, R6: no new body-wide MutationObserver, no setInterval DOM detection, no runtime load of a remote asset
 // (perf.mjs). Ratcheted by performance-rules-guard-baseline.json. Adapted from Jellyfin Canopy's
 // scripts/check-performance-rules.js and CONTRIBUTING.md "Performance rules" (GPL-3.0).
+// je-test: with client-sources
 import test from 'node:test';
 import { guard } from './guards.mjs';
 import { clientProject } from './lib.mjs';

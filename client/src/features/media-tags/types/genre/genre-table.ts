@@ -65,7 +65,7 @@ const tables = (() => {
         "криминал": "local_police", "документальный": "article", "драма": "theater_comedy",
         "семейный": "family_restroom", "фэнтези": "auto_awesome", "история": "history_edu", "ужасы": "skull",
         "музыка": "music_note", "детектив": "psychology_alt", "мелодрама": "favorite", "фантастика": "science",
-        "НФ и Фэнтези": "science", "телевизионный фильм": "tv", "триллер": "psychology", "военный": "military_tech",
+        "нф и фэнтези": "science", "телевизионный фильм": "tv", "триллер": "psychology", "военный": "military_tech",
         "вестерн": "landscape", "реалити-шоу": "live_tv",
 
         // Dutch (nl)

@@ -3,6 +3,7 @@ import { mountPluginPage } from './page-mount';
 
 mountPluginPage<NonNullable<PagesBridge['bookmarks']>>({
     name: 'Bookmarks',
+    flag: 'BookmarksEnabled',
     pageSelector: '.je-bookmarks-page',
     containerSelector: '.sections.bookmarks',
     createContainer: () => Object.assign(document.createElement('div'), { className: 'sections bookmarks' }),

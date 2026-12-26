@@ -161,6 +161,7 @@ export function createChecker(project, vocab) {
     const name = calleeName(call);
     const receiver = receiverOf(call);
     if (name && (vocab.safeCalls(call, name) || vocab.producers?.has(name))) return [];
+    if (name && vocab.unsafeCalls?.has(name)) return [call];
     if (name && !receiver && NUMERIC_CALLS.has(name)) return [];
     if (name && receiver && ts.isIdentifier(receiver) && NUMERIC_NAMESPACES.has(receiver.text)
       && !['from', 'keys', 'values', 'entries', 'assign', 'fromEntries'].includes(name)) return [];

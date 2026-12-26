@@ -16,7 +16,7 @@
     let ctx = coreContexts.get(JE2);
     if (!ctx) {
       ctx = featureContext("seerr", JE2, {
-        internalSlots: ["jellyseerrUi"],
+        internalSlots: ["jellyseerrUi", "seerrAsked"],
         internalsObject: () => JE2.internals || (JE2.internals = {})
       });
       coreContexts.set(JE2, ctx);
@@ -44,13 +44,302 @@
   }
 
   // client/src/features/seerr/core/ui/main.css
-  var main_default = "\n            /* LAYOUT & ICONS */\n            .jellyseerr-section { margin-bottom: 1em; }\n            .jellyseerr-section .itemsContainer { }\n            /* Hides the native (React-owned) no-results message while the plugin\n               shows its own replacement — the native element must never be\n               mutated directly or React's reconciler crashes (NotFoundError). */\n            #searchPage:not(.je-search-library) .jellyseerr-native-message-hidden { display: none !important; }\n            /* Seerr-only search: drop Jellyfin's rows and messages */\n            .je-search-seerr .verticalSection:not(.jellyseerr-section), .je-search-seerr .noItemsMessage { display: none !important; }\n            /* Library-only search: drop the Seerr row and give the native message back */\n            .je-search-library .jellyseerr-section, .je-search-library .jellyseerr-no-results-message { display: none !important; }\n            #jellyseerr-search-icon { position: absolute; right: 10px; top: 68%; transform: translateY(-50%); user-select: none; z-index: 10; transition: filter .2s, opacity .2s, transform .2s; }\n            .inputContainer { position: relative !important; }\n            .jellyseerr-icon { width: 30px; height: 50px; filter: drop-shadow(2px 2px 6px #000); }\n            #jellyseerr-search-icon.is-active { filter: drop-shadow(2px 2px 6px #000); opacity: 1; }\n            #jellyseerr-search-icon.is-disabled { filter: grayscale(1); opacity: .8; }\n            #jellyseerr-search-icon.is-no-user { filter: hue-rotate(125deg) brightness(100%); }\n            #jellyseerr-search-icon.is-filter-active { filter: drop-shadow(2px 2px 6px #3b82f6) brightness(1.2); transform: translateY(-50%) scale(1.1); }\n            #jellyseerr-search-icon:hover { transform: translateY(-50%) scale(1.05); transition: transform 0.2s ease; }\n            /* CARDS & BADGES */\n            .jellyseerr-card { position: relative; }\n            .jellyseerr-card .cardScalable { contain: paint; }\n            .jellyseerr-icon-on-card { width: 1.2em !important; height: 1.2em !important; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.6)); flex-shrink: 0; }\n            /* Scales with the card; round() snaps to whole pixels */\n            .jellyseerr-status-badge { position: absolute; top: clamp(6px, 4cqw, 10px); right: clamp(6px, 4cqw, 10px); z-index: 100; box-sizing: border-box; width: clamp(1.5rem, 11cqw, 1.8rem); height: clamp(1.5rem, 11cqw, 1.8rem); width: round(clamp(1.5rem, 11cqw, 1.8rem), 2px); height: round(clamp(1.5rem, 11cqw, 1.8rem), 2px); border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,0.3); box-shadow: 0 0 1px rgba(255,255,255,0.4) inset, 0 4px 12px rgba(0,0,0,0.6); }\n            .jellyseerr-status-badge svg { width: 100%; height: 100%; filter: drop-shadow(0 0 2px rgba(0,0,0,0.5)); }\n            .jellyseerr-status-badge.status-available { background-color: rgba(34, 197, 94, 0.7); border-color: rgba(34, 197, 94, 0.3); }\n            .jellyseerr-status-badge.status-processing { background-color: rgba(99, 102, 241, 0.7); border-color: rgba(99, 102, 241, 0.3); }\n            .jellyseerr-status-badge.status-requested { background-color: rgba(136, 61, 206, 0.7); border-color: rgba(147, 51, 234, 0.3); }\n            .jellyseerr-status-badge.status-pending { background-color: rgba(251, 146, 60, 0.7); border-color: rgba(251, 146, 60, 0.3); }\n            .jellyseerr-status-badge.status-partially-available { background-color: rgba(34, 197, 94, 0.7); border-color: rgba(34, 197, 94, 0.3); }\n            .jellyseerr-status-badge.status-blocklisted { background-color: rgba(120, 53, 15, 0.7); border-color: rgba(120, 53, 15, 0.3); }\n            .jellyseerr-status-badge.status-deleted { background-color: rgba(220, 38, 38, 0.78); border-color: rgba(248, 113, 113, 0.6); }\n            @keyframes jellyseerr-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }\n            .jellyseerr-status-badge.status-processing svg { animation: jellyseerr-spin 1s linear infinite; }\n            /* Type badge: sizes with the card (container query units) so it stays proportionate from phone to desktop */\n            .jellyseerr-card .cardScalable { container-type: inline-size; }\n            .jellyseerr-media-badge { position: absolute; top: clamp(6px, 4cqw, 10px); left: clamp(6px, 4cqw, 10px); z-index: 100; color: #fff; padding: 0.26em 0.7em; border-radius: 999px; border: 1px solid rgba(255,255,255,0.28); font-size: clamp(0.7rem, 6.4cqw, 1rem); font-weight: 700; line-height: 1.2; text-transform: uppercase; letter-spacing: 0.08em; white-space: nowrap; max-width: calc(100cqw - 2 * clamp(6px, 4cqw, 10px) - 40px); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); box-shadow: 0 2px 6px rgba(0,0,0,0.45); }\n            .jellyseerr-media-badge-movie { background-color: #3b6fe0; }\n            .jellyseerr-media-badge-series { background-color: #d92cb8; }\n            .jellyseerr-media-badge-collection { background-color: #0f9f6e; }\n            .jellyseerr-collection-badge { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); z-index: 1000; color: #fff; padding: 6px 16px; border-radius: 999px; border: 1px solid rgba(0,0,0,0.2); font-size: 0.8em; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px; text-transform: none; letter-spacing: .25px; text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.8); background-color: rgba(16, 185, 129, .85); box-shadow: 0 0 0 1px rgba(16,185,129,.35), 0 8px 24px rgba(16,185,129,.25); cursor: pointer; transition: all 0.2s ease; max-width: 85%; pointer-events: auto; }\n            /* Sits lower while the card shows no provider icons. The class mirrors .has-icons on the\n               card's icon strip (ui-badges.js); a :has() rule here made every icon or badge change\n               anywhere re-match every .cardImageContainer on the page. Same specificity as before.\n               Only where :has() is supported: elsewhere (older TV browsers) the :has() rule was\n               dropped and the badge stayed at bottom: 40px, so it still does. */\n            @supports selector(:has(a)) {\n                .cardImageContainer.jellyseerr-poster-image:not(.jellyseerr-has-provider-icons) .jellyseerr-collection-badge { bottom: 10px; }\n            }\n            .jellyseerr-collection-badge:hover { transform: translateX(-50%) translateY(-2px); box-shadow: 0 0 0 1px rgba(16,185,129,.5), 0 12px 32px rgba(16,185,129,.35); }\n            .jellyseerr-collection-badge .material-icons { font-size: 1.1em; flex-shrink: 0; }\n            .jellyseerr-collection-badge span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n            .jellyseerr-overview { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(0,0,0,.78) 75%, rgba(0,0,0,.92) 100%); color: #e5e7eb; padding: 12px 12px 14px; line-height: 1.5; opacity: 1; pointer-events: auto; transform: translateY(0); transition: opacity .18s ease, transform .18s ease; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 10px; backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }\n            .jellyseerr-overview .content { width: 100%; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }\n            /* SHOW OVERVIEW: When card has 'is-touch' class (mobile/click) */\n            .jellyseerr-card.is-touch .jellyseerr-overview { opacity: 1; pointer-events: auto; }\n            .jellyseerr-card .cardScalable:focus-within .jellyseerr-overview { opacity: 1; pointer-events: auto; }\n\n            /* SHOW OVERVIEW: Desktop Hover (Media Query Handles Desktop vs Touch separation properly) */\n            @media (hover: hover) {\n                .jellyseerr-card .cardScalable:hover .jellyseerr-overview { opacity: 1; pointer-events: auto; }\n            }\n\n            .jellyseerr-overview .title { font-weight: 600; display: block; margin-bottom: .35em; }\n            .jellyseerr-elsewhere-icons { display: none; position: absolute; bottom: 0; left:0; right:0; z-index: 3; justify-content: center; gap: 0.6em; pointer-events: none; background: rgba(0,0,0,0.8); border-top-left-radius: 1.5em; border-top-right-radius: 1.5em; padding: 0.5em 0 0.2em 0; }\n            .jellyseerr-elsewhere-icons.has-icons {display: flex; animation: jellyseerr-icons-fade-in .25s ease-out;}\n            /* Keyframes rather than a transition: the strip goes from display:none to flex, which a transition cannot animate. */\n            @keyframes jellyseerr-icons-fade-in { from { opacity: 0; } to { opacity: 1; } }\n            @media (prefers-reduced-motion: reduce) {\n                .jellyseerr-elsewhere-icons.has-icons { animation: none; }\n                .jellyseerr-collection-badge { transition: none; }\n            }\n            .jellyseerr-elsewhere-icons img { width: 1.8em; height: auto; border-radius: 0.7em; background-color: rgba(255,255,255,0.5); padding: 2px;}\n            .jellyseerr-meta { display: flex; justify-content: center; align-items: center; gap: 1em; padding: 0 .75em; min-height: 24px; }\n            .jellyseerr-rating { display: flex; align-items: center; gap: .3em; color: #bdbdbd; }\n            .cardText-first > a.jellyseerr-more-info-link { padding: 0 !important; margin: 0 !important; color: inherit; text-decoration: none; }\n            /* REQUEST BUTTONS */\n            .jellyseerr-request-button { display: flex; justify-content: center; align-items: center; gap: 0.5em; white-space: normal; text-align: center; padding: 0.6em 1.2em; line-height: 1.2; font-size: 0.9em; transition: background .2s, border-color .2s, color .2s, transform .2s; border-radius: 8px; border: none; font-weight: 600; cursor: pointer; position: relative; z-index: 10; }\n            .jellyseerr-card .jellyseerr-button-collection { white-space: nowrap; padding: 0.6em 0.9em; font-size: 0.85em; gap: 0.4em; }\n            @media (max-width: 600px) { .jellyseerr-card .jellyseerr-button-collection svg { display: none; } }\n            .jellyseerr-request-button svg { width: 1.2em; height: 1.2em; flex-shrink: 0; vertical-align: middle; }\n            .layout-mobile .jellyseerr-request-button svg { width: 1em; height: 1em; }\n            .layout-mobile .jellyseerr-request-button span:not(.material-icons) { font-size: 0.8em !important; }\n            .jellyseerr-request-button.jellyseerr-button-offline, .jellyseerr-request-button.jellyseerr-button-no-user { opacity: .6; cursor: not-allowed; }\n            .jellyseerr-request-button.jellyseerr-button-request { background-color: #5a3fb8 !important; color: #fff !important; }\n            .jellyseerr-request-button.jellyseerr-button-request:hover:not(:disabled) { background-color: #6b4bb5 !important; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(90, 63, 184, 0.4); }\n            .jellyseerr-request-button.jellyseerr-button-pending { background-color: #b45309 !important; color: #fff !important; }\n            .jellyseerr-request-button.jellyseerr-button-pending:hover:not(:disabled) { background-color: #d97706 !important; transform: translateY(-2px); }\n            .jellyseerr-request-button.jellyseerr-button-processing { background-color: #581c87 !important; color: #fff !important; }\n            .jellyseerr-request-button.jellyseerr-button-blocklisted { background-color: #78350f !important; color: #fff !important; }\n            .jellyseerr-request-button.jellyseerr-button-deleted { background-color: #dc2626 !important; color: #fff !important; }\n            .jellyseerr-request-button.jellyseerr-button-partially-available { background-color: #4ca46c !important; color: #fff !important; }\n            .jellyseerr-request-button.jellyseerr-button-partially-available:hover:not(:disabled) { background-color: #5bb876 !important; transform: translateY(-2px); }\n            .jellyseerr-request-button.jellyseerr-button-available { background-color: #16a34a !important; color: #fff !important; }\n            .jellyseerr-request-button.jellyseerr-button-available-updating { background-color: #0d6d30ff !important; color: #fff !important; }\n            .jellyseerr-request-button.jellyseerr-button-error { background: #dc3545 !important; color: #fff !important; }\n            .jellyseerr-request-button.jellyseerr-button-tv:not(.jellyseerr-button-available):not(.jellyseerr-button-offline):not(.jellyseerr-button-no-user):not(.jellyseerr-button-error)::after { content: '▼'; margin-left: 6px; font-size: 0.7em; opacity: 0.8; }\n            .jellyseerr-season-summary { font-size: 0.85em; opacity: 0.9; display: block; margin-top: 2px; }\n            /* SPLIT BUTTON FOR 4K */\n            /* Allow button group and popup to overflow card footer */\n            .jellyseerr-card .cardFooter {\n                overflow: visible !important;\n            }\n            .jellyseerr-card .cardBox { overflow: visible !important; }\n            .jellyseerr-section .vertical-wrap { overflow: visible !important; }\n\n            /* Library item styling */\n            .jellyseerr-card-in-library .cardText-first a {\n                color: #00d084;\n                font-weight: 500;\n            }\n            /* SPLIT BUTTON FOR 4K */\n            .jellyseerr-button-group {\n                display: inline-flex;\n                width: auto;\n                position: relative;\n                gap: 0;\n                align-items: stretch;\n                border-radius: 8px;\n                overflow: hidden;\n            }\n            .jellyseerr-button-group .jellyseerr-split-main {\n                border-top-right-radius: 0px !important;\n                border-bottom-right-radius: 0px !important;\n                margin: 0 !important;\n                flex: 1;\n            }\n            button.jellyseerr-split-arrow {\n                border-top-left-radius: 0px !important;\n                border-bottom-left-radius: 0px !important;\n                cursor: pointer;\n                color: #fff !important;\n                display: inline-flex;\n                align-items: center;\n                justify-content: center;\n                transition: background .2s, opacity .2s;\n                flex-shrink: 0;\n                position: relative;\n                z-index: 1;\n                margin: 0 !important;\n                padding: 0.6em 0.4em !important;\n                border-left: 2px solid rgba(0, 0, 0, 0.4);\n                border-bottom-width: 0px;\n                border-top-width: 0px;\n                border-right-width: 0px;\n            }\n            /* Match arrow button color to main button */\n            .jellyseerr-button-group .jellyseerr-button-request ~ .jellyseerr-split-arrow {\n                background-color: #5a3fb8 !important;\n            }\n            .jellyseerr-button-group .jellyseerr-button-pending ~ .jellyseerr-split-arrow {\n                background-color: #b45309 !important;\n            }\n            .jellyseerr-button-group .jellyseerr-button-available ~ .jellyseerr-split-arrow {\n                background-color: #16a34a !important;\n            }\n            .jellyseerr-button-group .jellyseerr-button-available-updating ~ .jellyseerr-split-arrow {\n                background-color: #16a34a !important;\n            }\n            .jellyseerr-button-group .jellyseerr-button-processing ~ .jellyseerr-split-arrow {\n                background-color: #581c87 !important;\n            }\n            .jellyseerr-button-group .jellyseerr-button-blocklisted ~ .jellyseerr-split-arrow {\n                background-color: #78350f !important;\n            }\n            .jellyseerr-button-group .jellyseerr-button-deleted ~ .jellyseerr-split-arrow {\n                background-color: #dc2626 !important;\n            }\n            .jellyseerr-button-group .jellyseerr-button-partially-available ~ .jellyseerr-split-arrow {\n                background-color: #4ca46c !important;\n            }\n            /* Override for 4K specific states */\n            .jellyseerr-split-arrow.jellyseerr-4k-available {\n                background-color: #16a34a !important;\n            }\n            .jellyseerr-split-arrow.jellyseerr-4k-pending {\n                background-color: #b45309 !important;\n            }\n            .jellyseerr-split-arrow svg {\n                width: 1em;\n                height: 1em;\n            }\n            .jellyseerr-split-arrow:hover:not(:disabled) { filter: brightness(1.2); }\n            .jellyseerr-split-arrow:active:not(:disabled) { filter: brightness(0.9); }\n            .jellyseerr-split-arrow:disabled,\n            .jellyseerr-split-arrow.jellyseerr-split-arrow-disabled {\n                opacity: 0.5;\n                cursor: default;\n            }\n\n            /* 4K POPUP MENU */\n            .jellyseerr-4k-popup {\n                position: absolute;\n                top: 100%;\n                left: 0;\n                right: 0;\n                background: rgba(0, 0, 0, 0.5);\n                border: 1px solid rgba(148, 163, 184, 0.2);\n                border-radius: 8px;\n                box-shadow: 0 10px 30px rgba(0,0,0,0.45);\n                z-index: 10000;\n                opacity: 0;\n                pointer-events: none;\n                transition: opacity 0.2s ease;\n                margin-top: 4px;\n                overflow: visible;\n            }\n            .jellyseerr-4k-popup.show {\n                opacity: 1;\n                pointer-events: all;\n                width: fit-content;\n            }\n            .jellyseerr-4k-popup-item {\n                width: 100%;\n                border: none;\n                background: transparent;\n                color: #f8fafc;\n                text-align: left;\n                cursor: pointer;\n                transition: background 0.2s;\n                font-size: 0.95rem;\n                display: flex;\n                align-items: center;\n                justify-content: center;\n                border-radius: 8px;\n                white-space: nowrap;\n                padding: 0.5em 0.75em;\n                min-height: 2.5em;\n            }\n            .jellyseerr-4k-popup-item:not(:disabled):hover {\n                background: rgba(59, 130, 246, 0.5);\n            }\n            .jellyseerr-4k-popup-item:not(:disabled):active {\n                background: rgba(59, 130, 246, 0.3);\n            }\n            .jellyseerr-4k-popup-item:disabled {\n                opacity: 0.8;\n                cursor: default;\n                color: #07e659;\n            }\n            .jellyseerr-4k-popup-item.jellyseerr-4k-available {\n                color: #16a34a;\n            }\n            /* Status-based popup colors matching button styles */\n            .jellyseerr-4k-popup.show { background: #5a3fb8 !important; }\n            .jellyseerr-4k-popup.show .jellyseerr-4k-popup-item { color: #fff !important; }\n            .jellyseerr-4k-popup-item.chip-requested { background-color: #5a3fb8 !important; color: #fff !important; }\n            .jellyseerr-4k-popup-item.chip-pending { background-color: #b45309 !important; color: #fff !important; }\n            .jellyseerr-4k-popup-item.chip-processing { background-color: #581c87 !important; color: #fff !important; }\n            .jellyseerr-4k-popup-item.chip-available { background-color: #16a34a !important; color: #fff !important; }\n            .jellyseerr-4k-popup-item svg {\n                flex-shrink: 0;\n                width: 18px;\n                height: 18px;\n            }\n            /* Narrow cards (~150px): fill the card width and shrink the split button\n               and 4K popup so they fit instead of overflowing. */\n            @media (max-width: 600px) {\n                .jellyseerr-card .jellyseerr-button-group { width: 100%; }\n                .jellyseerr-card .jellyseerr-request-button { padding: 0.6em 0.5em; font-size: 0.8em; gap: 0.35em; }\n                .jellyseerr-card button.jellyseerr-split-arrow { padding: 0.6em 0.4em !important; }\n                .jellyseerr-4k-popup-item { font-size: 0.8rem; white-space: normal; min-height: 2.25em; padding: 0.4em 0.5em; }\n            }\n            /* SPINNERS & LOADERS */\n            .jellyseerr-spinner, .jellyseerr-loading-spinner, .jellyseerr-button-spinner { display: inline-block; border-radius: 50%; animation: jellyseerr-spin 1s linear infinite; }\n            .jellyseerr-loading-spinner { width: 20px; height: 20px; border: 3px solid rgba(255,255,255,.3); border-top-color: #fff; margin-left: 10px; vertical-align: middle; }\n            .jellyseerr-button-spinner { width: 1em; height: 1em; border: 2px solid currentColor; border-right-color: transparent; margin-left: .5em; flex-shrink: 0; }\n            /* HOVER POPOVER STYLES */\n            .jellyseerr-hover-popover { position: fixed; min-width: 260px; max-width: 340px; padding: 10px 12px; background: #1f2937; color: #e5e7eb; border-radius: 10px; z-index: 9999; box-shadow: 0 10px 30px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,252, .06); opacity: 0; pointer-events: none; transition: opacity .12s ease, transform .12s ease; }\n            .jellyseerr-hover-popover.show { opacity: 1; }\n            .jellyseerr-popover-item { margin-bottom: 10px; }\n            .jellyseerr-popover-item:last-child { margin-bottom: 0; }\n            .jellyseerr-popover-item:not(:last-child) { padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,.08); }\n            .jellyseerr-hover-popover .title { font-weight: 600; font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 8px; }\n            .jellyseerr-hover-popover .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }\n            .jellyseerr-hover-popover .status { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: .75rem; font-weight: 600; background: #4f46e5; color: #fff; }\n            .jellyseerr-hover-popover .jellyseerr-hover-progress { height: 7px; width: 100%; background: rgba(255,255,255,.12); border-radius: 999px; overflow: hidden; }\n            .jellyseerr-hover-popover .jellyseerr-hover-progress .bar { height: 100%; background: linear-gradient(90deg, #3b82f6, #8b5cf6); transition: width .2s ease; }\n            .jellyseerr-hover-popover .eta { margin-left: auto; font-size: .75rem; color: #cbd5e1; opacity: .9; white-space: nowrap; }\n            /* UTILITY CLASSES */\n            @keyframes jellyseerr-spin { to { transform: rotate(360deg) } }\n        ";
+  var main_default = `
+            /* LAYOUT & ICONS */
+            .jellyseerr-section { margin-bottom: 1em; }
+            .jellyseerr-section .itemsContainer { }
+            /* The last search's row until the new one is here (a quick answer replaces it before it fades) */
+            .jellyseerr-row-waiting > .emby-scroller { opacity: .5; transition: opacity .2s ease .3s; }
+            /* Hides the native (React-owned) no-results message while the plugin
+               shows its own replacement — the native element must never be
+               mutated directly or React's reconciler crashes (NotFoundError). */
+            #searchPage:not(.je-search-library) .jellyseerr-native-message-hidden { display: none !important; }
+            /* Seerr-only search: drop Jellyfin's rows and messages */
+            .je-search-seerr .verticalSection:not(.jellyseerr-section), .je-search-seerr .noItemsMessage { display: none !important; }
+            /* Library-only search: drop the Seerr row and give the native message back */
+            .je-search-library .jellyseerr-section, .je-search-library .jellyseerr-no-results-message { display: none !important; }
+            #jellyseerr-search-icon { position: absolute; right: 10px; top: 68%; transform: translateY(-50%); user-select: none; z-index: 10; transition: filter .2s, opacity .2s, transform .2s; }
+            .inputContainer { position: relative !important; }
+            .jellyseerr-icon { width: 30px; height: 50px; filter: drop-shadow(2px 2px 6px #000); }
+            #jellyseerr-search-icon.is-active { filter: drop-shadow(2px 2px 6px #000); opacity: 1; }
+            #jellyseerr-search-icon.is-disabled { filter: grayscale(1); opacity: .8; }
+            #jellyseerr-search-icon.is-no-user { filter: hue-rotate(125deg) brightness(100%); }
+            #jellyseerr-search-icon.is-filter-active { filter: drop-shadow(2px 2px 6px #3b82f6) brightness(1.2); transform: translateY(-50%) scale(1.1); }
+            #jellyseerr-search-icon:focus-visible { outline: 2px solid var(--primary-accent-color, #00a4dc); outline-offset: 2px; border-radius: 4px; }
+            #jellyseerr-search-icon:hover { transform: translateY(-50%) scale(1.05); transition: transform 0.2s ease; }
+            /* A TV remote's left and right stay in the search field: above it the icon is one press of "up" away. */
+            .layout-tv .searchFields .inputContainer { display: flex; flex-direction: column; }
+            .layout-tv #jellyseerr-search-icon { position: static; order: -1; align-self: flex-end; transform: none; }
+            /* CARDS & BADGES */
+            .jellyseerr-card { position: relative; }
+            .jellyseerr-card .cardScalable { contain: paint; }
+            /* Jellyfin's hover shade without its fade: while the page scrolls under a resting pointer every card that passes
+               started and ended one, and each made the browser sort all the page's cards into layers again. */
+            .jellyseerr-card .cardOverlayContainer { transition: none; }
+            .jellyseerr-icon-on-card { width: 1.2em !important; height: 1.2em !important; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.6)); flex-shrink: 0; }
+            /* Scales with the card; round() snaps to whole pixels */
+            .jellyseerr-status-badge { position: absolute; top: clamp(6px, 4cqw, 10px); right: clamp(6px, 4cqw, 10px); z-index: 100; box-sizing: border-box; width: clamp(1.5rem, 11cqw, 1.8rem); height: clamp(1.5rem, 11cqw, 1.8rem); width: round(clamp(1.5rem, 11cqw, 1.8rem), 2px); height: round(clamp(1.5rem, 11cqw, 1.8rem), 2px); border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,0.3); box-shadow: 0 0 1px rgba(255,255,255,0.4) inset, 0 4px 12px rgba(0,0,0,0.6); }
+            .jellyseerr-status-badge svg { width: 100%; height: 100%; filter: drop-shadow(0 0 2px rgba(0,0,0,0.5)); }
+            .jellyseerr-status-badge.status-available { background-color: rgba(34, 197, 94, 0.7); border-color: rgba(34, 197, 94, 0.3); }
+            .jellyseerr-status-badge.status-processing { background-color: rgba(99, 102, 241, 0.7); border-color: rgba(99, 102, 241, 0.3); }
+            .jellyseerr-status-badge.status-requested { background-color: rgba(136, 61, 206, 0.7); border-color: rgba(147, 51, 234, 0.3); }
+            .jellyseerr-status-badge.status-pending { background-color: rgba(251, 146, 60, 0.7); border-color: rgba(251, 146, 60, 0.3); }
+            .jellyseerr-status-badge.status-partially-available { background-color: rgba(34, 197, 94, 0.7); border-color: rgba(34, 197, 94, 0.3); }
+            .jellyseerr-status-badge.status-blocklisted { background-color: rgba(120, 53, 15, 0.7); border-color: rgba(120, 53, 15, 0.3); }
+            .jellyseerr-status-badge.status-deleted { background-color: rgba(220, 38, 38, 0.78); border-color: rgba(248, 113, 113, 0.6); }
+            @keyframes jellyseerr-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+            .jellyseerr-status-badge.status-processing svg { animation: jellyseerr-spin 1s linear infinite; }
+            /* Type badge: sizes with the card (container query units) so it stays proportionate from phone to desktop */
+            .jellyseerr-card .cardScalable { container-type: inline-size; }
+            .jellyseerr-media-badge { position: absolute; top: clamp(6px, 4cqw, 10px); left: clamp(6px, 4cqw, 10px); z-index: 100; color: #fff; padding: 0.26em 0.7em; border-radius: 999px; border: 1px solid rgba(255,255,255,0.28); font-size: clamp(0.7rem, 6.4cqw, 1rem); font-weight: 700; line-height: 1.2; text-transform: uppercase; letter-spacing: 0.08em; white-space: nowrap; max-width: calc(100cqw - 2 * clamp(6px, 4cqw, 10px) - 40px); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); box-shadow: 0 2px 6px rgba(0,0,0,0.45); }
+            .jellyseerr-media-badge-movie { background-color: #3b6fe0; }
+            .jellyseerr-media-badge-series { background-color: #d92cb8; }
+            .jellyseerr-media-badge-collection { background-color: #0f9f6e; }
+            .jellyseerr-collection-badge { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); z-index: 1000; color: #fff; padding: 6px 16px; border-radius: 999px; border: 1px solid rgba(0,0,0,0.2); font-size: 0.8em; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px; text-transform: none; letter-spacing: .25px; text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.8); background-color: rgba(16, 185, 129, .85); box-shadow: 0 0 0 1px rgba(16,185,129,.35), 0 8px 24px rgba(16,185,129,.25); cursor: pointer; transition: all 0.2s ease; max-width: 85%; pointer-events: auto; }
+            /* Sits lower while the card shows no provider icons. The class mirrors .has-icons on the
+               card's icon strip (ui-badges.js); a :has() rule here made every icon or badge change
+               anywhere re-match every .cardImageContainer on the page. Same specificity as before.
+               Only where :has() is supported: elsewhere (older TV browsers) the :has() rule was
+               dropped and the badge stayed at bottom: 40px, so it still does. */
+            @supports selector(:has(a)) {
+                .cardImageContainer.jellyseerr-poster-image:not(.jellyseerr-has-provider-icons) .jellyseerr-collection-badge { bottom: 10px; }
+            }
+            .jellyseerr-collection-badge:hover { transform: translateX(-50%) translateY(-2px); box-shadow: 0 0 0 1px rgba(16,185,129,.5), 0 12px 32px rgba(16,185,129,.35); }
+            .jellyseerr-collection-badge .material-icons { font-size: 1.1em; flex-shrink: 0; }
+            .jellyseerr-collection-badge span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .jellyseerr-overview { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(0,0,0,.78) 75%, rgba(0,0,0,.92) 100%); color: #e5e7eb; padding: 12px 12px 14px; line-height: 1.5; opacity: 1; pointer-events: auto; transform: translateY(0); transition: opacity .18s ease, transform .18s ease; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 10px; backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+            .jellyseerr-overview .content { width: 100%; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
+            /* SHOW OVERVIEW: When card has 'is-touch' class (mobile/click) */
+            .jellyseerr-card.is-touch .jellyseerr-overview { opacity: 1; pointer-events: auto; }
+            .jellyseerr-card .cardScalable:focus-within .jellyseerr-overview { opacity: 1; pointer-events: auto; }
+
+            /* SHOW OVERVIEW: Desktop Hover (Media Query Handles Desktop vs Touch separation properly) */
+            @media (hover: hover) {
+                .jellyseerr-card .cardScalable:hover .jellyseerr-overview { opacity: 1; pointer-events: auto; }
+            }
+
+            .jellyseerr-overview .title { font-weight: 600; display: block; margin-bottom: .35em; }
+            .jellyseerr-elsewhere-icons { display: none; position: absolute; bottom: 0; left:0; right:0; z-index: 3; justify-content: center; gap: 0.6em; pointer-events: none; background: rgba(0,0,0,0.8); border-top-left-radius: 1.5em; border-top-right-radius: 1.5em; padding: 0.5em 0 0.2em 0; }
+            .jellyseerr-elsewhere-icons.has-icons {display: flex; animation: jellyseerr-icons-fade-in .25s ease-out;}
+            /* Keyframes rather than a transition: the strip goes from display:none to flex, which a transition cannot animate. */
+            @keyframes jellyseerr-icons-fade-in { from { opacity: 0; } to { opacity: 1; } }
+            @media (prefers-reduced-motion: reduce) {
+                .jellyseerr-elsewhere-icons.has-icons { animation: none; }
+                .jellyseerr-collection-badge { transition: none; }
+            }
+            .jellyseerr-elsewhere-icons img { width: 1.8em; height: auto; border-radius: 0.7em; background-color: rgba(255,255,255,0.5); padding: 2px;}
+            .jellyseerr-meta { display: flex; justify-content: center; align-items: center; gap: 1em; padding: 0 .75em; min-height: 24px; }
+            .jellyseerr-rating { display: flex; align-items: center; gap: .3em; color: rgba(var(--jf-palette-text-primaryChannel, 255 255 255) / .72); }
+            .cardText-first > a.jellyseerr-more-info-link { padding: 0 !important; margin: 0 !important; color: inherit; text-decoration: none; }
+            /* REQUEST BUTTONS */
+            .jellyseerr-request-button { display: flex; justify-content: center; align-items: center; gap: 0.5em; white-space: normal; text-align: center; padding: 0.6em 1.2em; line-height: 1.2; font-size: 0.9em; transition: background .2s, border-color .2s, color .2s, transform .2s; border-radius: 8px; border: none; font-weight: 600; cursor: pointer; position: relative; z-index: 10; }
+            .jellyseerr-card .jellyseerr-button-collection { white-space: nowrap; padding: 0.6em 0.9em; font-size: 0.85em; gap: 0.4em; }
+            @media (max-width: 600px) { .jellyseerr-card .jellyseerr-button-collection svg { display: none; } }
+            .jellyseerr-request-button svg { width: 1.2em; height: 1.2em; flex-shrink: 0; vertical-align: middle; }
+            .layout-mobile .jellyseerr-request-button svg { width: 1em; height: 1em; }
+            .layout-mobile .jellyseerr-request-button span:not(.material-icons) { font-size: 0.8em !important; }
+            .jellyseerr-request-button.jellyseerr-button-offline, .jellyseerr-request-button.jellyseerr-button-no-user { opacity: .6; cursor: not-allowed; }
+            .jellyseerr-request-button.jellyseerr-button-request { background-color: #5a3fb8 !important; color: #fff !important; }
+            .jellyseerr-request-button.jellyseerr-button-request:hover:not(:disabled) { background-color: #6b4bb5 !important; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(90, 63, 184, 0.4); }
+            .jellyseerr-request-button.jellyseerr-button-pending { background-color: #b45309 !important; color: #fff !important; }
+            .jellyseerr-request-button.jellyseerr-button-pending:hover:not(:disabled) { background-color: #d97706 !important; transform: translateY(-2px); }
+            .jellyseerr-request-button.jellyseerr-button-processing { background-color: #581c87 !important; color: #fff !important; }
+            .jellyseerr-request-button.jellyseerr-button-blocklisted { background-color: #78350f !important; color: #fff !important; }
+            .jellyseerr-request-button.jellyseerr-button-partially-available { background-color: #4ca46c !important; color: #fff !important; }
+            .jellyseerr-request-button.jellyseerr-button-partially-available:hover:not(:disabled) { background-color: #5bb876 !important; transform: translateY(-2px); }
+            .jellyseerr-request-button.jellyseerr-button-available { background-color: #16a34a !important; color: #fff !important; }
+            .jellyseerr-request-button.jellyseerr-button-available-updating { background-color: #0d6d30ff !important; color: #fff !important; }
+            .jellyseerr-request-button.jellyseerr-button-error { background: #dc3545 !important; color: #fff !important; }
+            .jellyseerr-request-button.jellyseerr-button-tv:not(.jellyseerr-button-available):not(.jellyseerr-button-offline):not(.jellyseerr-button-no-user):not(.jellyseerr-button-error)::after { content: '▼'; font-family: sans-serif; margin-left: 6px; font-size: 0.7em; opacity: 0.8; }
+            .jellyseerr-season-summary { font-size: 0.85em; opacity: 0.9; display: block; margin-top: 2px; }
+            /* SPLIT BUTTON FOR 4K */
+            /* Allow button group and popup to overflow card footer */
+            .jellyseerr-card .cardFooter {
+                overflow: visible !important;
+            }
+            .jellyseerr-card .cardBox { overflow: visible !important; }
+            .jellyseerr-section .vertical-wrap { overflow: visible !important; }
+
+            /* Library item styling */
+            .jellyseerr-card-in-library .cardText-first a {
+                color: #00d084;
+                font-weight: 500;
+            }
+            /* SPLIT BUTTON FOR 4K */
+            .jellyseerr-button-group {
+                display: inline-flex;
+                width: auto;
+                position: relative;
+                gap: 0;
+                align-items: stretch;
+                border-radius: 8px;
+                overflow: hidden;
+            }
+            .jellyseerr-button-group .jellyseerr-split-main {
+                border-top-right-radius: 0px !important;
+                border-bottom-right-radius: 0px !important;
+                margin: 0 !important;
+                flex: 1;
+            }
+            button.jellyseerr-split-arrow {
+                border-top-left-radius: 0px !important;
+                border-bottom-left-radius: 0px !important;
+                cursor: pointer;
+                color: #fff !important;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                transition: background .2s, opacity .2s;
+                flex-shrink: 0;
+                position: relative;
+                z-index: 1;
+                margin: 0 !important;
+                padding: 0.6em 0.4em !important;
+                border-left: 2px solid rgba(0, 0, 0, 0.4);
+                border-bottom-width: 0px;
+                border-top-width: 0px;
+                border-right-width: 0px;
+            }
+            /* Match arrow button color to main button */
+            .jellyseerr-button-group .jellyseerr-button-request ~ .jellyseerr-split-arrow {
+                background-color: #5a3fb8 !important;
+            }
+            .jellyseerr-button-group .jellyseerr-button-pending ~ .jellyseerr-split-arrow {
+                background-color: #b45309 !important;
+            }
+            .jellyseerr-button-group .jellyseerr-button-available ~ .jellyseerr-split-arrow {
+                background-color: #16a34a !important;
+            }
+            .jellyseerr-button-group .jellyseerr-button-available-updating ~ .jellyseerr-split-arrow {
+                background-color: #16a34a !important;
+            }
+            .jellyseerr-button-group .jellyseerr-button-processing ~ .jellyseerr-split-arrow {
+                background-color: #581c87 !important;
+            }
+            .jellyseerr-button-group .jellyseerr-button-blocklisted ~ .jellyseerr-split-arrow {
+                background-color: #78350f !important;
+            }
+            .jellyseerr-button-group .jellyseerr-button-partially-available ~ .jellyseerr-split-arrow {
+                background-color: #4ca46c !important;
+            }
+            /* Override for 4K specific states */
+            .jellyseerr-split-arrow.jellyseerr-4k-available {
+                background-color: #16a34a !important;
+            }
+            .jellyseerr-split-arrow.jellyseerr-4k-pending {
+                background-color: #b45309 !important;
+            }
+            .jellyseerr-split-arrow svg {
+                width: 1em;
+                height: 1em;
+            }
+            .jellyseerr-split-arrow:hover:not(:disabled) { filter: brightness(1.2); }
+            .jellyseerr-split-arrow:active:not(:disabled) { filter: brightness(0.9); }
+            .jellyseerr-split-arrow:disabled,
+            .jellyseerr-split-arrow.jellyseerr-split-arrow-disabled {
+                opacity: 0.5;
+                cursor: default;
+            }
+
+            /* 4K POPUP MENU */
+            .jellyseerr-4k-popup {
+                position: absolute;
+                top: 100%;
+                left: 0;
+                right: 0;
+                background: rgba(0, 0, 0, 0.5);
+                border: 1px solid rgba(148, 163, 184, 0.2);
+                border-radius: 8px;
+                box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+                z-index: 10000;
+                opacity: 0;
+                pointer-events: none;
+                transition: opacity 0.2s ease;
+                margin-top: 4px;
+                overflow: visible;
+            }
+            .jellyseerr-4k-popup.show {
+                opacity: 1;
+                pointer-events: all;
+                width: fit-content;
+            }
+            .jellyseerr-4k-popup-item {
+                width: 100%;
+                border: none;
+                background: transparent;
+                color: #f8fafc;
+                text-align: left;
+                cursor: pointer;
+                transition: background 0.2s;
+                font-size: 0.95rem;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                border-radius: 8px;
+                white-space: nowrap;
+                padding: 0.5em 0.75em;
+                min-height: 2.5em;
+            }
+            .jellyseerr-4k-popup-item:not(:disabled):hover {
+                background: rgba(59, 130, 246, 0.5);
+            }
+            .jellyseerr-4k-popup-item:not(:disabled):active {
+                background: rgba(59, 130, 246, 0.3);
+            }
+            .jellyseerr-4k-popup-item:disabled {
+                opacity: 0.8;
+                cursor: default;
+                color: #07e659;
+            }
+            .jellyseerr-4k-popup-item.jellyseerr-4k-available {
+                color: #16a34a;
+            }
+            /* Status-based popup colors matching button styles */
+            .jellyseerr-4k-popup.show { background: #5a3fb8 !important; }
+            .jellyseerr-4k-popup.show .jellyseerr-4k-popup-item { color: #fff !important; }
+            .jellyseerr-4k-popup-item.chip-requested { background-color: #5a3fb8 !important; color: #fff !important; }
+            .jellyseerr-4k-popup-item.chip-pending { background-color: #b45309 !important; color: #fff !important; }
+            .jellyseerr-4k-popup-item.chip-processing { background-color: #581c87 !important; color: #fff !important; }
+            .jellyseerr-4k-popup-item.chip-available { background-color: #16a34a !important; color: #fff !important; }
+            .jellyseerr-4k-popup-item svg {
+                flex-shrink: 0;
+                width: 18px;
+                height: 18px;
+            }
+            /* Narrow cards (~150px): fill the card width and shrink the split button
+               and 4K popup so they fit instead of overflowing. */
+            @media (max-width: 600px) {
+                .jellyseerr-card .jellyseerr-button-group { width: 100%; }
+                .jellyseerr-card .jellyseerr-request-button { padding: 0.6em 0.5em; font-size: 0.8em; gap: 0.35em; }
+                .jellyseerr-card button.jellyseerr-split-arrow { padding: 0.6em 0.4em !important; }
+                .jellyseerr-4k-popup-item { font-size: 0.8rem; white-space: normal; min-height: 2.25em; padding: 0.4em 0.5em; }
+            }
+            /* SPINNERS & LOADERS */
+            .jellyseerr-button-spinner { display: inline-block; border-radius: 50%; animation: jellyseerr-spin 1s linear infinite; }
+            .jellyseerr-button-spinner { width: 1em; height: 1em; border: 2px solid currentColor; border-right-color: transparent; margin-left: .5em; flex-shrink: 0; }
+            /* HOVER POPOVER STYLES */
+            .jellyseerr-hover-popover { position: fixed; min-width: 260px; max-width: 340px; padding: 10px 12px; background: #1f2937; color: #e5e7eb; border-radius: 10px; z-index: 9999; box-shadow: 0 10px 30px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,252, .06); opacity: 0; pointer-events: none; transition: opacity .12s ease, transform .12s ease; }
+            .jellyseerr-hover-popover.show { opacity: 1; }
+            .jellyseerr-popover-item { margin-bottom: 10px; }
+            .jellyseerr-popover-item:last-child { margin-bottom: 0; }
+            .jellyseerr-popover-item:not(:last-child) { padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,.08); }
+            .jellyseerr-hover-popover .title { font-weight: 600; font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 8px; }
+            .jellyseerr-hover-popover .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+            .jellyseerr-hover-popover .status { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: .75rem; font-weight: 600; background: #4f46e5; color: #fff; }
+            .jellyseerr-hover-popover .jellyseerr-hover-progress { height: 7px; width: 100%; background: rgba(255,255,255,.12); border-radius: 999px; overflow: hidden; }
+            .jellyseerr-hover-popover .jellyseerr-hover-progress .bar { height: 100%; background: linear-gradient(90deg, #3b82f6, #8b5cf6); transition: width .2s ease; }
+            .jellyseerr-hover-popover .eta { margin-left: auto; font-size: .75rem; color: #cbd5e1; opacity: .9; white-space: nowrap; }
+            /* UTILITY CLASSES */
+            @keyframes jellyseerr-spin { to { transform: rotate(360deg) } }
+        `;
 
   // client/src/features/seerr/core/ui/season-modal.css
   var season_modal_default = `
             /* MODAL STYLES */
             .jellyseerr-season-modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 10, 20, 0.85); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); z-index: 10000; display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: opacity 0.3s ease; }
-            .jellyseerr-season-modal.show { opacity: 1; pointer-events: all; }
+            .jellyseerr-season-modal.show { opacity: 1; pointer-events: all; transition-duration: 0.08s; }
+            .jellyseerr-modal-loading { height: 3.4em; margin-bottom: 0.6em; border-radius: 6px; background: linear-gradient(90deg, rgba(255,255,255,0.06) 25%, rgba(255,255,255,0.14) 37%, rgba(255,255,255,0.06) 63%); background-size: 400% 100%; animation: je-modal-loading 1.2s ease-in-out infinite; }
+            @keyframes je-modal-loading { from { background-position: 100% 0; } to { background-position: 0 0; } }
             body.jellyseerr-modal-is-open { overflow: hidden; }
             .jellyseerr-season-content { background: linear-gradient(145deg, #1e293b 0%, #0f172a 100%); border: 1px solid rgba(148, 163, 184, 0.1); border-radius: 16px; padding: 0; max-width: 700px; width: 90%; max-height: 80vh; overflow: hidden; box-shadow: 0 25px 80px rgba(0,0,0,0.8), 0 0 0 1px rgba(148, 163, 184, 0.05), inset 0 1px 0 rgba(148, 163, 184, 0.1); transform: scale(0.95); transition: transform 0.3s ease; display: flex; flex-direction: column; }
             .jellyseerr-season-modal.show .jellyseerr-season-content { transform: scale(1); }
@@ -60,17 +349,41 @@
             .jellyseerr-season-title { position: relative; font-size: 0.92rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 0.4rem; color: #8b9bff; text-shadow: 0 0 14px rgba(99, 102, 241, 0.55); }
             .jellyseerr-season-subtitle { position: relative; font-size: 1.65rem; line-height: 1.15; color: #fff; font-weight: 700; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6); }
             .jellyseerr-modal-body { padding: 24px; overflow-y: auto; }
+            .jellyseerr-auto-approve { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; font-size: 0.9rem; background: rgba(76, 175, 80, 0.14); border: 1px solid rgba(76, 175, 80, 0.4); color: #c8e6c9; }
+            .jellyseerr-auto-approve .material-icons { font-size: 20px; color: #4caf50; }
             .jellyseerr-advanced-options { margin-top: 1.25em; padding-top: 1.1em; border-top: 1px solid rgba(148, 163, 184, 0.14); }
             .jellyseerr-advanced-options h3 { margin: 0 0 0.9rem; font-size: 0.9rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #94a3b8; }
             .jellyseerr-form-row { display: flex; gap: 1em; margin-bottom: 1em; }
             .jellyseerr-advanced-options .jellyseerr-form-row { gap: 14px; margin-bottom: 14px; }
             .jellyseerr-advanced-options .jellyseerr-form-group label { margin-bottom: 0.45rem; font-size: 0.9rem; letter-spacing: 0.02em; color: #94a3b8; }
+            .jellyseerr-anime-notice { margin: 10px 0 0; font-size: 0.85rem; font-style: italic; color: #94a3b8; }
             .jellyseerr-advanced-options select[is="emby-select"] { min-height: 44px; box-sizing: border-box; border-radius: 10px !important; padding: 0 40px 0 14px !important; background-color: rgba(15, 23, 42, 0.6) !important; border: 1px solid rgba(71, 85, 105, 0.55) !important; color-scheme: dark; }
             .jellyseerr-advanced-options select[is="emby-select"]:hover { border-color: rgba(129, 140, 248, 0.55) !important; }
             .jellyseerr-advanced-options select[is="emby-select"]:focus { outline: none !important; border-color: #818cf8 !important; box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25) !important; }
             /* Option list: themes colour it differently (and often garishly), so pin it */
             .jellyseerr-advanced-options select[is="emby-select"] option { background-color: #111a2e !important; color: #e2e8f0 !important; padding: 10px 14px; }
             .jellyseerr-advanced-options select[is="emby-select"] option:checked { background-color: #4f46e5 !important; background-image: linear-gradient(135deg, #4f46e5, #7c3aed) !important; color: #fff !important; }
+            .jellyseerr-user-picker { width: 100%; }
+            .jellyseerr-user-toggle, .jellyseerr-user-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(71, 85, 105, 0.55); background: rgba(15, 23, 42, 0.6); color: #e2e8f0; font: inherit; text-align: left; cursor: pointer; }
+            .jellyseerr-user-toggle:hover, .jellyseerr-user-toggle:focus-visible { border-color: rgba(129, 140, 248, 0.55); outline: none; }
+            .jellyseerr-user-list { margin-top: 4px; max-height: 200px; overflow-y: auto; border-radius: 10px; background: #111a2e; border: 1px solid rgba(71, 85, 105, 0.55); box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
+            .jellyseerr-user-list[hidden] { display: none; }
+            .jellyseerr-user-item { border: none; border-radius: 0; background: transparent; }
+            .jellyseerr-user-item:hover, .jellyseerr-user-item:focus-visible { background: #4f46e5; outline: none; }
+            .jellyseerr-user-avatar { flex: none; width: 28px; height: 28px; border-radius: 50%; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: rgba(148, 163, 184, 0.3); font-size: 0.8rem; font-weight: 700; }
+            .jellyseerr-user-avatar img { width: 100%; height: 100%; object-fit: cover; }
+            .jellyseerr-advanced-options .jellyseerr-tags-group[hidden] { display: none; }
+            .jellyseerr-tag-picker { width: 100%; }
+            .jellyseerr-tag-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; box-sizing: border-box; padding: 5px 10px; border-radius: 10px; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(71, 85, 105, 0.55); cursor: text; }
+            .jellyseerr-tag-field:focus-within { border-color: #818cf8; box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25); }
+            .jellyseerr-tag-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px; font-size: 0.85rem; background: linear-gradient(135deg, #4f46e5, #7c3aed); color: #fff; }
+            .jellyseerr-tag-remove { border: none; background: transparent; color: inherit; font-size: 1.1rem; line-height: 1; width: 20px; height: 20px; border-radius: 50%; cursor: pointer; padding: 0; }
+            .jellyseerr-tag-remove:hover, .jellyseerr-tag-remove:focus-visible { background: rgba(255,255,255,0.25); outline: none; }
+            .jellyseerr-tag-input { flex: 1 1 120px; min-width: 80px; border: none !important; outline: none !important; box-shadow: none !important; background: transparent !important; color: #e2e8f0; font: inherit; padding: 4px 0 !important; }
+            .jellyseerr-tag-options { margin-top: 4px; max-height: 200px; overflow-y: auto; border-radius: 10px; background: #111a2e; border: 1px solid rgba(71, 85, 105, 0.55); box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
+            .jellyseerr-tag-options[hidden] { display: none; }
+            .jellyseerr-tag-option { padding: 10px 14px; cursor: pointer; color: #e2e8f0; }
+            .jellyseerr-tag-option:hover, .jellyseerr-tag-option.active { background: #4f46e5; }
             .jellyseerr-advanced-options select[is="emby-select"] option[value=""] { color: #94a3b8 !important; }
             .jellyseerr-form-group { flex: 1; }
             .jellyseerr-form-group label { display: block; margin-bottom: 0.5em; font-weight: 600; color: #e2e8f0; }
@@ -81,9 +394,6 @@
             .jellyseerr-form-group select[is="emby-select"] { background-color: rgba(30, 41, 59, 0.7) !important; color: #e2e8f0 !important; border: 1px solid rgba(51, 65, 85, 0.5) !important; border-radius: 8px !important; padding: 12px 16px !important; font-size: 0.95rem !important; -webkit-appearance: none; -moz-appearance: none; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%2394a3b8' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708z'/%3E%3C/svg%3E") !important; background-repeat: no-repeat !important; background-position: right 16px center !important; transition: border-color 0.2s ease, background-color 0.2s ease !important; }
             .jellyseerr-form-group select[is="emby-select"]:hover { border-color: rgba(59, 130, 246, 0.4) !important; background-color: rgba(30, 41, 59, 1) !important; }
             .jellyseerr-issue-form { padding: 0; }
-            .jellyseerr-issue-select { width: 100%; padding: 0.75em 0.875em; border-radius: 6px; border: 1px solid rgba(71, 85, 105, 0.5); background-color: rgba(30, 41, 59, 0.7); color: #e2e8f0; font-size: 0.95rem; transition: border-color 0.2s ease; }
-            .jellyseerr-issue-select:hover { border-color: rgba(59, 130, 246, 0.4); background-color: rgba(30, 41, 59, 1); }
-            .jellyseerr-issue-select:focus { outline: none; border-color: rgba(59, 130, 246, 0.8); box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1); }
             .jellyseerr-issue-textarea { width: 100%; padding: 0.75em 0.875em; border-radius: 6px; border: 1px solid rgba(71, 85, 105, 0.5); background-color: rgba(30, 41, 59, 0.7); color: #e2e8f0; font-size: 0.95rem; font-family: inherit; resize: vertical; transition: border-color 0.2s ease; }
             .jellyseerr-issue-textarea:hover { border-color: rgba(59, 130, 246, 0.4); background-color: rgba(30, 41, 59, 1); }
             .jellyseerr-issue-textarea:focus { outline: none; border-color: rgba(59, 130, 246, 0.8); background-color: rgba(30, 41, 59, 1); box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1); }
@@ -147,9 +457,9 @@
             .jellyseerr-tv-picker-option[aria-selected="true"] { border-color: rgba(129, 140, 248, 0.6); }
             .jellyseerr-tv-picker-option:focus { outline: none; background: #4f46e5; color: #fff; border-color: #fff; }
             .jellyseerr-modal-button { padding: 12px 24px; border-radius: 8px; border: none; cursor: pointer; font-weight: 600; font-size: 0.875rem; transition: all 0.2s ease; min-width: 120px; }
-            .jellyseerr-modal-button:disabled { opacity: 0.6; cursor: not-allowed; }
+            .jellyseerr-modal-button:disabled, .jellyseerr-modal-button[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
             .jellyseerr-modal-button-primary { background: linear-gradient(135deg, #4f46e5, #7c3aed); color: white; box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3); }
-            .jellyseerr-modal-button-primary:hover:not(:disabled) { background: linear-gradient(135deg, #4338ca, #6d28d9); transform: translateY(-1px); box-shadow: 0 6px 20px rgba(79, 70, 229, 0.4); }
+            .jellyseerr-modal-button-primary:hover:not(:disabled):not([aria-disabled="true"]) { background: linear-gradient(135deg, #4338ca, #6d28d9); transform: translateY(-1px); box-shadow: 0 6px 20px rgba(79, 70, 229, 0.4); }
             .jellyseerr-modal-button-secondary { background: rgba(71, 85, 105, 0.8); color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.2); }
             .jellyseerr-modal-button-secondary:hover { background: rgba(71, 85, 105, 1); border-color: rgba(148, 163, 184, 0.3); }
 
@@ -164,6 +474,11 @@
             .jellyseerr-tvdb-match-row.selected { background: rgba(79, 70, 229, 0.28); border-color: rgba(129, 140, 248, 0.9); box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.35); }
             .jellyseerr-tvdb-match-row:focus-visible { outline: 2px solid rgba(59, 130, 246, 0.8); outline-offset: 2px; }
             .layout-tv .jellyseerr-tvdb-match-row:focus { outline: 2px solid rgba(59, 130, 246, 0.8); outline-offset: 2px; }
+            @media (forced-colors: active) {
+                .jellyseerr-tag-option.active, .jellyseerr-tv-picker-option[aria-selected="true"], .jellyseerr-tvdb-match-row.selected { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+                .jellyseerr-tvdb-match-row.selected > * { color: inherit; }
+                .jellyseerr-tv-picker-option:focus { outline: 3px solid CanvasText; }
+            }
             .jellyseerr-tvdb-match-row img { width: 100%; height: 69px; object-fit: cover; border-radius: 4px; background: rgba(15, 23, 42, 0.6); }
             .jellyseerr-tvdb-match-row .title { font-weight: 600; color: #e2e8f0; font-size: 0.95rem; }
             .jellyseerr-tvdb-match-row .meta { font-size: 0.8rem; color: #94a3b8; }

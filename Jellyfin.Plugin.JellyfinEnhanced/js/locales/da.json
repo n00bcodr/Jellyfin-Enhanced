@@ -178,6 +178,7 @@
     "jellyseerr_modal_requesting": "Anmoder…",
     "jellyseerr_modal_toast_request_success": "{{icon:tv}} Anmodede om {count} sæson(er) af \"{title}\"",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} Kunne ikke anmode om sæsoner",
+    "jellyseerr_not_requested": "\"{title}\" blev ikke anmodet.",
     "jellyseerr_modal_title_movie": "Anmod om film",
     "jellyseerr_modal_requested_by": "Anmodet af",
     "jellyseerr_modal_overview": "Oversigt",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "Næste trailer",
     "tv_clip_auto_next": "Automatisk næste",
     "tv_clip_pause": "Pause",
-    "tv_clip_other": "Vælg en anden trailer"
+    "tv_clip_other": "Vælg en anden trailer",
+    "requests_pending_badge_label": "{count} afventende anmodninger",
+    "requests_pending_badge_label_one": "{count} afventende anmodning"
 }

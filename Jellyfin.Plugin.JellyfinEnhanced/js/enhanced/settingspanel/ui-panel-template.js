@@ -118,6 +118,12 @@
       }
       return result;
     }
+    function buildMediaTagsPlaceholderHtml() {
+      return `<section class="je-pane" data-pane="media-tags" aria-busy="true">
+                        <h3 class="je-pane-title">${JE.icon(JE.IconName.TAG)} ${escapeHtml(JE.t("common_media_tags"))}</h3>
+                        <p class="je-pane-loading" role="status">${escapeHtml(tWithFallback("panel_media_tags_loading", "Loading Media Tags…"))}</p>
+                    </section>`;
+    }
     internal.buildPanelHtml = function(ctx) {
       const {
         panelBgColor,
@@ -133,6 +139,8 @@
         releaseNotesTextColor,
         logoUrl
       } = ctx;
+      const modified = escapeHtml(JE.t("panel_shortcuts_modified")), previewPlugin = escapeHtml(JE.t("panel_shortcuts_episode_preview_requires"));
+      const textName = escapeHtml(JE.t("panel_settings_subtitles_color_text")), backgroundName = escapeHtml(JE.t("panel_settings_subtitles_color_background")), opacityName = escapeHtml(JE.t("tag_kind_looks_opacity"));
       const generatePresetHTML = (presets, type) => {
         let html = presets.map((preset, index) => {
           let previewStyle = "";
@@ -185,10 +193,18 @@
                 #jellyfin-enhanced-panel .tab-button:hover { background: rgba(255,255,255,0.06); color: #fff; }
                 #jellyfin-enhanced-panel .tab-button.active { background: rgba(255,255,255,0.08); color: #fff; }
                 #jellyfin-enhanced-panel .tab-button.active::before { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 3px; background: ${primaryAccentColor}; }
+                /* Windows high contrast takes every colour away: the open section gets the system's own mark, and a
+                   subtitle preset, which is nothing but its colours and its chosen border, keeps them. */
+                @media (forced-colors: active) {
+                    #jellyfin-enhanced-panel .tab-button.active { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+                    #jellyfin-enhanced-panel .preset-box, #subtitleColorPreview, #subtitlePositionPreview { forced-color-adjust: none; }
+                }
                 #jellyfin-enhanced-panel .je-panel-main { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 4px 20px 20px 20px; }
                 #jellyfin-enhanced-panel .je-pane { display: none; }
                 #jellyfin-enhanced-panel .je-pane.active { display: block; }
                 #jellyfin-enhanced-panel .je-pane-title { display: flex; align-items: center; gap: 8px; margin: 14px 0 12px 0; font-size: 17px; font-weight: 700; color: #fff; font-family: inherit; }
+                #jellyfin-enhanced-panel .je-pane-loading { margin: 0; font-size: 13px; color: rgba(255,255,255,0.68); }
+                #jellyfin-enhanced-panel .je-pane-loading-retry { margin-top: 12px; min-height: 36px; padding: 0 12px; border: 1px solid rgba(255,255,255,0.22); border-radius: 6px; background: rgba(255,255,255,0.08); color: #fff; font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
                 #jellyfin-enhanced-panel .je-pane-back { display: none; align-items: center; justify-content: center; margin: 12px 0 0 0; padding: 8px; border: none; border-radius: 50%; background: rgba(255,255,255,0.08); color: #fff; font-family: inherit; cursor: pointer; align-self: flex-start; }
                 #jellyfin-enhanced-panel .je-pane-back:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
                 #jellyfin-enhanced-panel .je-panel-dock { display: none; }
@@ -239,10 +255,10 @@
                                     <div style="display: flex; justify-content: space-between; align-items: center; ${isDisabled ? "opacity: 0.5;" : ""}">
                                         <div style="display: flex; align-items: center; gap: 6px;">
                                             <span class="shortcut-key" tabindex="0" data-action="${escapeHtml(action.Name)}" style="background:${kbdBackground}; padding:2px 8px; border-radius:3px; cursor:pointer; transition: all 0.2s;">${escapeHtml(isDisabled ? tWithFallback("panel_shortcuts_disabled", "Disabled") : JE.state.activeShortcuts[action.Name] || "")}</span>
-                                            <button class="shortcut-toggle" data-action="${escapeHtml(action.Name)}" style="background:transparent; border:none; color:rgba(255,255,255,0.5); cursor:pointer; padding:2px; display:flex; align-items:center;">${JE.icon(JE.IconName.NO_ENTRY)}</button>
+                                            <button class="shortcut-toggle" data-action="${escapeHtml(action.Name)}" aria-pressed="${isDisabled}" aria-label="${escapeHtml(`${tWithFallback("panel_shortcuts_disabled", "Disabled")}: ${tWithFallback("shortcut_" + action.Name, action.Label)}`)}" style="background:transparent; border:none; color:rgba(255,255,255,0.5); cursor:pointer; padding:2px; display:flex; align-items:center;">${JE.icon(JE.IconName.NO_ENTRY)}</button>
                                         </div>
                                         <div style="display: flex; align-items: center; gap: 8px;">
-                                            ${userShortcuts.has(action.Name) ? `<span title="Modified by user" class="modified-indicator" style="color:${primaryAccentColor}; font-size: 20px; line-height: 1;">•</span>` : ""}
+                                            ${userShortcuts.has(action.Name) ? `<span class="modified-indicator" role="img" aria-label="${modified}" title="${modified}" style="color:${primaryAccentColor}; font-size: 20px; line-height: 1;">•</span>` : ""}
                                             <span>${escapeHtml(tWithFallback("shortcut_" + action.Name, action.Label))}</span>
                                         </div>
                                     </div>
@@ -262,11 +278,11 @@
                                     <div style="display: flex; justify-content: space-between; align-items: center; ${isDisabled ? "opacity: 0.5;" : ""}">
                                         <div style="display: flex; align-items: center; gap: 6px;">
                                             <span class="shortcut-key" ${isReadonly ? 'data-readonly="1"' : 'tabindex="0"'} data-action="${escapeHtml(action)}" style="background:${kbdBackground}; padding:2px 8px; border-radius:3px; ${isReadonly ? "" : "cursor:pointer;"} transition: all 0.2s;">${escapeHtml(isDisabled ? tWithFallback("panel_shortcuts_disabled", "Disabled") : JE.state.activeShortcuts[action] || "")}</span>
-                                            <button class="shortcut-toggle" data-action="${escapeHtml(action)}" style="background:transparent; border:none; color:rgba(255,255,255,0.5); cursor:pointer; padding:2px; display:flex; align-items:center;">${JE.icon(JE.IconName.NO_ENTRY)}</button>
+                                            <button class="shortcut-toggle" data-action="${escapeHtml(action)}" aria-pressed="${isDisabled}" aria-label="${escapeHtml(`${tWithFallback("panel_shortcuts_disabled", "Disabled")}: ${tWithFallback("shortcut_" + action, fallbackLabel)}`)}" style="background:transparent; border:none; color:rgba(255,255,255,0.5); cursor:pointer; padding:2px; display:flex; align-items:center;">${JE.icon(JE.IconName.NO_ENTRY)}</button>
                                         </div>
                                         <div style="display: flex; align-items: center; gap: 8px;">
-                                            ${userShortcuts.has(action) ? `<span class="modified-indicator" title="Modified by user" style="color:${primaryAccentColor}; font-size: 20px; line-height: 1;">•</span>` : ""}
-                                            <span>${escapeHtml(tWithFallback("shortcut_" + action, fallbackLabel))}${action === "OpenEpisodePreview" ? ' <span style="font-size: 11px; opacity: 0.7;" title="Requires InPlayerEpisodePreview plugin from https://github.com/Namo2/InPlayerEpisodePreview/">' + JE.icons.wrapEmoji("ⓘ") + "</span>" : ""}</span>
+                                            ${userShortcuts.has(action) ? `<span class="modified-indicator" role="img" aria-label="${modified}" title="${modified}" style="color:${primaryAccentColor}; font-size: 20px; line-height: 1;">•</span>` : ""}
+                                            <span>${escapeHtml(tWithFallback("shortcut_" + action, fallbackLabel))}${action === "OpenEpisodePreview" ? ` <span role="img" aria-label="${previewPlugin}" style="font-size: 11px; opacity: 0.7;" title="${previewPlugin}">` + JE.icons.wrapEmoji("ⓘ") + "</span>" : ""}</span>
                                         </div>
                                     </div>
                                 `;
@@ -358,7 +374,7 @@
                                 </label>
                             </div>
                             <div id="je-subtitle-format-warning" style="display:none; margin-bottom: 16px; padding: 10px 12px; background: rgba(102,179,255,0.1); border: 1px solid rgba(102,179,255,0.3); border-radius: 6px; font-size: 12px; color: rgba(255,255,255,0.8); align-items: flex-start; gap: 8px;">
-                                <span class="material-icons" style="font-size:16px; line-height:1.4;">info</span>
+                                <span class="material-icons" aria-hidden="true" style="font-size:16px; line-height:1.4;">info</span>
                                 <span>${JE.t("panel_settings_subtitles_format_warning")}</span>
                             </div>
                             <div style="margin-bottom: 16px;"><div style="font-weight: 600; margin-bottom: 8px;">${JE.t("panel_settings_subtitles_style")}</div><div id="subtitle-style-presets-container" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px;">${generatePresetHTML(JE.subtitlePresets, "style")}</div></div>
@@ -367,17 +383,17 @@
                                 <div class="je-subtitle-color-layout" style="display: flex; gap: 12px;">
                                     <div class="je-subtitle-color-controls" style="flex: 1; display: flex; flex-direction: column; gap: 12px;">
                                         <div>
-                                            <div style="font-size: 13px; margin-bottom: 6px; color: rgba(255,255,255,0.8);">Text</div>
+                                            <div style="font-size: 13px; margin-bottom: 6px; color: rgba(255,255,255,0.8);">${textName}</div>
                                             <div class="je-subtitle-color-control-row" style="display: flex; gap: 8px; align-items: center;">
-                                                <input type="color" id="customSubtitleTextColorPicker" value="${decodedSubtitleText.swatch}" style="width: 50px; height: 36px; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; cursor: pointer; background: transparent;">
-                                                <input type="range" id="customSubtitleTextAlpha" min="0" max="255" value="${decodedSubtitleText.alphaValue}" style="flex: 1; accent-color: ${primaryAccentColor};">
+                                                <input type="color" id="customSubtitleTextColorPicker" aria-label="${textName}" value="${decodedSubtitleText.swatch}" style="width: 50px; height: 36px; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; cursor: pointer; background: transparent;">
+                                                <input type="range" id="customSubtitleTextAlpha" aria-label="${textName}: ${opacityName}" min="0" max="255" value="${decodedSubtitleText.alphaValue}" style="flex: 1; accent-color: ${primaryAccentColor};">
                                             </div>
                                         </div>
                                         <div>
-                                            <div style="font-size: 13px; margin-bottom: 6px; color: rgba(255,255,255,0.8);">Background</div>
+                                            <div style="font-size: 13px; margin-bottom: 6px; color: rgba(255,255,255,0.8);">${backgroundName}</div>
                                             <div class="je-subtitle-color-control-row" style="display: flex; gap: 8px; align-items: center;">
-                                                <input type="color" id="customSubtitleBgColorPicker" value="${decodedSubtitleBg.swatch}" style="width: 50px; height: 36px; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; cursor: pointer; background: transparent;">
-                                                <input type="range" id="customSubtitleBgAlpha" min="0" max="255" value="${decodedSubtitleBg.alphaValue}" style="flex: 1; accent-color: ${primaryAccentColor};">
+                                                <input type="color" id="customSubtitleBgColorPicker" aria-label="${backgroundName}" value="${decodedSubtitleBg.swatch}" style="width: 50px; height: 36px; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; cursor: pointer; background: transparent;">
+                                                <input type="range" id="customSubtitleBgAlpha" aria-label="${backgroundName}: ${opacityName}" min="0" max="255" value="${decodedSubtitleBg.alphaValue}" style="flex: 1; accent-color: ${primaryAccentColor};">
                                             </div>
                                         </div>
                                     </div>
@@ -390,7 +406,7 @@
                             <div style="padding: 12px; background: ${presetBoxBackground}; border-radius: 6px; border-left: 3px solid ${toggleAccentColor};">
                                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                                     <span style="font-weight: 600;">${JE.t("panel_settings_subtitles_position")}</span>
-                                    <button id="subtitlePositionReset" style="font-family:inherit; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.15); color:rgba(255,255,255,0.7); padding:3px 8px; border-radius:4px; font-size:11px; cursor:pointer; display:flex; align-items:center;"><span class="material-icons" style="font-size:16px;">restart_alt</span></button>
+                                    <button id="subtitlePositionReset" aria-label="${escapeHtml(JE.t("panel_settings_ui_tag_editor_reset"))}" style="font-family:inherit; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.15); color:rgba(255,255,255,0.7); padding:3px 8px; border-radius:4px; font-size:11px; cursor:pointer; display:flex; align-items:center;"><span class="material-icons" aria-hidden="true" style="font-size:16px;">restart_alt</span></button>
                                 </div>
                                 <div id="subtitlePositionGrid" style="position:relative; width:min(60vw,280px); height:min(34vw,158px); background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.15); border-radius:6px; cursor:crosshair; user-select:none; overflow:hidden; margin: 0 auto;">
                                     <!-- Crosshair guides -->
@@ -402,8 +418,8 @@
                                     <div id="subtitlePositionPreview" style="position:absolute; transform:translateX(-50%); pointer-events:none; white-space:nowrap; font-size:${posPreviewFontPx}px; font-family:${subtitleFontFamily}; font-weight:600; color:${subtitleTextColor}; background-color:${subtitleBgColor || "transparent"}; padding:2px 6px; border-radius:3px; text-shadow:${previewTextShadow}; left:${JE.currentSettings.subtitleHorizontalPosition ?? 50}%; bottom:${100 - numeric(JE.currentSettings.subtitleVerticalPosition, 95)}%; top:auto;">AaBbCcDd</div>
                                 </div>
                                 <div id="je-subtitle-position-note" style="display:none; margin-top:6px; font-size:11px; color:#ffcf5c; text-align:center; align-items:center; justify-content:center; gap:4px;">
-                                    <span class="material-icons" style="font-size:13px;">warning</span>
-                                    <span>${JE.t("panel_settings_subtitles_position_note") || "Requires Jellyfin subtitle style set to <b>Custom</b> in Subtitle settings"}</span>
+                                    <span class="material-icons" aria-hidden="true" style="font-size:13px;">warning</span>
+                                    <span>${JE.t("panel_settings_subtitles_position_note")}</span>
                                 </div>
                             </div>
                         </div>
@@ -427,7 +443,7 @@
                                 <div style="margin-top:12px;">
                                     <div style="font-size:12px; color:rgba(255,255,255,0.6); margin-bottom:6px;">${JE.t("panel_settings_random_button_source_desc")}</div>
                                     <!-- Playlists/collections are appended asynchronously in wireMiscSettingsControls -->
-                                    <select id="randomSourceSelect" style="width:100%; background:${detailsBackground}; color:#fff; border:1px solid rgba(255,255,255,0.2); border-radius:6px; padding:6px;"><option value="">${JE.t("panel_settings_random_button_source_library")}</option></select>
+                                    <select id="randomSourceSelect" aria-label="${escapeHtml(JE.t("panel_settings_random_button_source"))}" style="width:100%; background:${detailsBackground}; color:#fff; border:1px solid rgba(255,255,255,0.2); border-radius:6px; padding:6px;"><option value="">${JE.t("panel_settings_random_button_source_library")}</option></select>
                                 </div>
                             </div>
                         </div>
@@ -442,14 +458,14 @@
                                 </label>
                                 <div style="display:flex; gap:12px; margin-top:10px;">
                                     <div style="flex:1;">
-                                        <select id="watchProgressModeSelect" style="width:100%; background:${detailsBackground}; color:#fff; border:1px solid rgba(255,255,255,0.2); border-radius:6px; padding:6px;">
-                                            <option value="percentage" ${JE.currentSettings.watchProgressMode === "percentage" ? "selected" : ""}>Percentage</option>
-                                            <option value="time" ${JE.currentSettings.watchProgressMode === "time" ? "selected" : ""}>Time Watched</option>
-                                            <option value="remaining" ${JE.currentSettings.watchProgressMode === "remaining" ? "selected" : ""}>Time Remaining</option>
+                                        <select id="watchProgressModeSelect" aria-label="${escapeHtml(JE.t("panel_settings_ui_watch_progress_mode"))}" style="width:100%; background:${detailsBackground}; color:#fff; border:1px solid rgba(255,255,255,0.2); border-radius:6px; padding:6px;">
+                                            <option value="percentage" ${JE.currentSettings.watchProgressMode === "percentage" ? "selected" : ""}>${escapeHtml(JE.t("panel_settings_ui_watch_progress_percentage"))}</option>
+                                            <option value="time" ${JE.currentSettings.watchProgressMode === "time" ? "selected" : ""}>${escapeHtml(JE.t("panel_settings_ui_watch_progress_time"))}</option>
+                                            <option value="remaining" ${JE.currentSettings.watchProgressMode === "remaining" ? "selected" : ""}>${escapeHtml(JE.t("panel_settings_ui_watch_progress_remaining"))}</option>
                                         </select>
                                     </div>
                                     <div style="flex:1;">
-                                        <select id="watchProgressTimeFormatSelect" style="width:100%; background:${detailsBackground}; color:#fff; border:1px solid rgba(255,255,255,0.2); border-radius:6px; padding:6px;">
+                                        <select id="watchProgressTimeFormatSelect" aria-label="${escapeHtml(JE.t("panel_settings_ui_watch_progress_format"))}" style="width:100%; background:${detailsBackground}; color:#fff; border:1px solid rgba(255,255,255,0.2); border-radius:6px; padding:6px;">
                                             <option value="hours" ${JE.currentSettings.watchProgressTimeFormat === "hours" ? "selected" : ""}>h:m</option>
                                             <option value="full" ${JE.currentSettings.watchProgressTimeFormat === "full" ? "selected" : ""}>y:mo:d:h:m</option>
                                         </select>
@@ -474,6 +490,12 @@
                                     <div><div style="font-weight:500;">${JE.t("panel_settings_ui_audio_languages")}</div><div style="font-size:12px; color:rgba(255,255,255,0.6); margin-top:2px;">${JE.t("panel_settings_ui_audio_languages_desc")}</div></div>
                                 </label>
                             </div>
+                            ${JE.pluginConfig?.DownloadsPageEnabled && JE.pluginConfig.DownloadsStatusBadgeEnabled && (JE.pluginConfig.DownloadsUseNativeTab || JE.pluginConfig.DownloadsUseCustomTabs) ? `<div style="margin-bottom: 16px; padding: 12px; background: var(--je-panel-box); border-radius: 6px; border-left: 3px solid var(--je-panel-toggle-accent);">
+                                <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
+                                    <input type="checkbox" id="requestsStatusBadgeToggle" ${JE.currentSettings.requestsStatusBadgeEnabled !== false ? "checked" : ""} style="width:18px; height:18px; accent-color:var(--je-panel-toggle-accent); cursor:pointer;">
+                                    <div><div style="font-weight:500;">${escapeHtml(JE.t("panel_settings_ui_request_updates"))}</div><div style="font-size:12px; color:rgba(255,255,255,0.6); margin-top:2px;">${escapeHtml(JE.t("panel_settings_ui_request_updates_desc"))}</div></div>
+                                </label>
+                            </div>` : ""}
                             <div style="margin-bottom: 16px; padding: 12px; background: ${presetBoxBackground}; border-radius: 6px; border-left: 3px solid ${toggleAccentColor}; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;">
                                 <div><div style="font-weight:500;">${escapeHtml(JE.t("panel_media_tags_moved"))}</div><div style="font-size:12px; color:rgba(255,255,255,0.6); margin-top:2px;">${escapeHtml(JE.t("panel_media_tags_moved_desc"))}</div></div>
                                 <button type="button" id="jeOpenMediaTags" data-je-open-pane="media-tags" style="font-family:inherit; font-size:13px; font-weight:600; color:#fff; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.22); border-radius:6px; min-height:36px; padding:0 12px; cursor:pointer;">${escapeHtml(JE.t("common_open"))}</button>
@@ -488,7 +510,7 @@
                     </section>
                     ${/* Media Tags hub: layout, groups, status badges, rules and locks, colours, server pointers (ui-panel-media-tags.js) */
       ""}
-                    ${internal.buildMediaTagsHubHtml ? internal.buildMediaTagsHubHtml(ctx) : ""}
+                    ${ctx.mediaTagsPending ? buildMediaTagsPlaceholderHtml() : internal.buildMediaTagsHubHtml ? internal.buildMediaTagsHubHtml(ctx) : ""}
                     ${/* Hidden Content settings — only rendered when the module is initialized (controlled by HiddenContentEnabled config) */
       ""}
                     ${featureCtx.peer("hiddenContent") ? `<section class="je-pane" data-pane="hidden-content">
@@ -618,11 +640,11 @@
                         <div style="padding: 0 16px 16px 16px;">
                             <div style="margin-bottom: 16px;">
                                 <div style="font-weight: 600; margin-bottom: 8px;">${JE.t("panel_settings_language_display")}</div>
-                                <select id="displayLanguageSelect" style="width: 100%; padding: 12px; background: ${presetBoxBackground}; color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; font-size: 14px; cursor: pointer; font-family: inherit;">
-                                    <option value="" style="background: rgba(30,30,30,1); color: #fff;">Auto</option>
+                                <select id="displayLanguageSelect" aria-label="${escapeHtml(JE.t("panel_settings_language_display"))}" style="width: 100%; padding: 12px; background: ${presetBoxBackground}; color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; font-size: 14px; cursor: pointer; font-family: inherit;">
+                                    <option value="" style="background: rgba(30,30,30,1); color: #fff;">${escapeHtml(JE.t("aspect_ratio_auto"))}</option>
                                     <!-- Languages will be populated dynamically -->
                                 </select>
-                                <div style="font-size:12px; color:rgba(255,255,255,0.6); margin-top:8px;">${JE.t("panel_settings_language_display_desc")}</div>
+                                <div style="font-size:12px; color:rgba(255,255,255,0.6); margin-top:8px;">${JE.t("panel_settings_language_select_desc")}</div>
                             </div>
                             <div style="padding: 12px; background: ${presetBoxBackground}; border-radius: 6px; border-left: 3px solid ${toggleAccentColor};">
                                 <button id="clearTranslationCacheButton" style="width: 100%; padding: 12px; background: ${toggleAccentColor}; color: white; border: none; border-radius: 6px; font-size: 14px; font-weight: 600; cursor: pointer; font-family: inherit; transition: opacity 0.2s;" onmouseover="this.style.opacity='0.8'" onmouseout="this.style.opacity='1'">
@@ -644,9 +666,9 @@
                             </div>
                             <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
                                 <button id="releaseNotesBtn" style="font-family:inherit; background:${releaseNotesBg}; color:${releaseNotesTextColor}; border:${checkUpdatesBorder}; padding:8px 14px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; transition:all 0.2s; display:flex; align-items:center; gap:6px;">${JE.t("panel_footer_release_notes")}</button>
-                                <a href="https://github.com/${GITHUB_REPO}/" target="_blank" style="color:${primaryAccentColor}; text-decoration:none; display:flex; align-items:center; gap:6px; font-size:13px; padding:8px 12px; border-radius:8px; background:${githubButtonBg}; transition:background 0.2s;" onmouseover="this.style.background='rgba(102, 179, 255, 0.2)'" onmouseout="this.style.background='rgba(102, 179, 255, 0.1)'"><svg height="13" viewBox="0 0 24 24" width="13" fill="currentColor"><path d="M12 1C5.923 1 1 5.923 1 12c0 4.867 3.149 8.979 7.521 10.436.55.096.756-.233.756-.522 0-.262-.013-1.128-.013-2.049-2.764.509-3.479-.674-3.699-1.292-.124-.317-.66-1.293-1.127-1.554-.385-.207-.936-.715-.014-.729.866-.014 1.485.797 1.691 1.128.99 1.663 2.571 1.196 3.204.907.096-.715.385-1.196.701-1.471-2.448-.275-5.005-1.224-5.005-5.432 0-1.196.426-2.186 1.128-2.956-.111-.275-.496-1.402.11-2.915 0 0 .921-.288 3.024 1.128a10.193 10.193 0 0 1 2.75-.371c.936 0 1.871.123 2.75.371 2.104-1.43 3.025-1.128 3.025-1.128.605 1.513.221 2.64.111 2.915.701.77 1.127 1.747 1.127 2.956 0 4.222-2.571 5.157-5.019 5.432.399.344.743 1.004.743 2.035 0 1.471-.014 2.654-.014 3.025 0 .289.206.632.756.522C19.851 20.979 23 16.854 23 12c0-6.077-4.922-11-11-11Z"></path></svg> ${JE.t("panel_footer_contribute")}</a>
+                                <a href="https://github.com/${GITHUB_REPO}/" target="_blank" rel="noopener noreferrer" style="color:${primaryAccentColor}; text-decoration:none; display:flex; align-items:center; gap:6px; font-size:13px; padding:8px 12px; border-radius:8px; background:${githubButtonBg}; transition:background 0.2s;" onmouseover="this.style.background='rgba(102, 179, 255, 0.2)'" onmouseout="this.style.background='rgba(102, 179, 255, 0.1)'"><svg height="13" viewBox="0 0 24 24" width="13" fill="currentColor"><path d="M12 1C5.923 1 1 5.923 1 12c0 4.867 3.149 8.979 7.521 10.436.55.096.756-.233.756-.522 0-.262-.013-1.128-.013-2.049-2.764.509-3.479-.674-3.699-1.292-.124-.317-.66-1.293-1.127-1.554-.385-.207-.936-.715-.014-.729.866-.014 1.485.797 1.691 1.128.99 1.663 2.571 1.196 3.204.907.096-.715.385-1.196.701-1.471-2.448-.275-5.005-1.224-5.005-5.432 0-1.196.426-2.186 1.128-2.956-.111-.275-.496-1.402.11-2.915 0 0 .921-.288 3.024 1.128a10.193 10.193 0 0 1 2.75-.371c.936 0 1.871.123 2.75.371 2.104-1.43 3.025-1.128 3.025-1.128.605 1.513.221 2.64.111 2.915.701.77 1.127 1.747 1.127 2.956 0 4.222-2.571 5.157-5.019 5.432.399.344.743 1.004.743 2.035 0 1.471-.014 2.654-.014 3.025 0 .289.206.632.756.522C19.851 20.979 23 16.854 23 12c0-6.077-4.922-11-11-11Z"></path></svg> ${JE.t("panel_footer_contribute")}</a>
                             </div>
-                            ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" class="footer-logo" alt="Theme Logo" style="height: 40px; align-self: flex-start;">` : ""}
+                            ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" class="footer-logo" alt="" style="height: 40px; align-self: flex-start;">` : ""}
                         </div>
                     </section>
                 </div>

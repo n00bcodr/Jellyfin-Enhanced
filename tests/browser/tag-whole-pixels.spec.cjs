@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect, loadScripts, VIRTUAL_TIME } = require('./helpers/tag-page.cjs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
 
@@ -38,6 +38,7 @@ async function open(page, settings, css = '', sized = true, standards = false) {
     .custom-tag { display: inline-flex; padding: 2px 6.6px; border-radius: 4px; background: rgba(30, 60, 90, .8); color: #fff; font-size: 10.7px }
     ${css}
     </style><div class="row">${[1, 2, 3].map(card).join('')}</div>`);
+  await page.evaluate(VIRTUAL_TIME);
   await page.evaluate((settings) => {
     window.JellyfinEnhanced = {
       currentSettings: { qualityTagsEnabled: true, genreTagsEnabled: true, ratingTagsEnabled: true, ageRatingTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none', tagLayoutSettingsVersion: 1, ...settings },
@@ -49,8 +50,8 @@ async function open(page, settings, css = '', sized = true, standards = false) {
         peekReviewRatings: () => null, getReviewRatingsRequestedAt: () => 1, getReviewRatings: async () => null, onReviewRatingsChanged() {} },
     };
   }, settings);
-  for (const f of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/rating-sources.js',
-    'tags/qualitytags.js', 'tags/genretags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js']) await page.addScriptTag({ path: path.join(root, f) });
+  await loadScripts(page, ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/rating-sources.js',
+    'tags/qualitytags.js', 'tags/genretags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js']);
   await page.evaluate(() => {
     const JE = JellyfinEnhanced;
     JE.initializeQualityTags(); JE.initializeGenreTags(); JE.initializeRatingTags(); JE.initializeAgeRatingTags();
@@ -77,12 +78,12 @@ async function open(page, settings, css = '', sized = true, standards = false) {
  * `flow`: every card rests in flow (the default), or none does (the page's CSS makes something on the cards a layer).
  */
 async function settled(page, flow = true) {
-  await page.waitForFunction((flow) => {
+  const state = await page.evaluate(async () => {
+    await window.jeTest.rest();
     const L = JellyfinEnhanced.core.tagLayout;
-    const resting = document.querySelectorAll('.je-tag-host[data-je-flow]').length;
-    return resting === (flow ? document.querySelectorAll('.je-tag-host').length : 0) && L.snapStats().waiting === 0 && L.idleStats().waiting === 0;
-  }, flow, { timeout: 10000 });
-  await page.evaluate(() => new Promise(r => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 150))), 250)));
+    return { cards: document.querySelectorAll('.je-tag-host').length, resting: document.querySelectorAll('.je-tag-host[data-je-flow]').length, snap: L.snapStats().waiting, idle: L.idleStats().waiting };
+  });
+  expect(state).toEqual({ cards: 3, resting: flow ? 3 : 0, snap: 0, idle: 0 });
 }
 
 /** How far each contained container's corner is from a whole pixel of its image box's grid, for those that are off. */
@@ -100,6 +101,15 @@ const offGrid = page => page.evaluate((contained) => {
 
 const shot = page => page.screenshot({ clip: { x: 0, y: 0, width: 640, height: 300 }, animations: 'disabled', caret: 'hide' });
 
+/** The two pictures are the same, byte for byte (attached when they are not). */
+async function samePixels(info, now, was) {
+  if (!now.equals(was)) {
+    await info.attach('now.png', { body: now, contentType: 'image/png' });
+    await info.attach('contained.png', { body: was, contentType: 'image/png' });
+  }
+  expect(now.equals(was), 'the same pixels as with contained containers').toBe(true);
+}
+
 /** The card as it was painted before: every container contained, none nudged. */
 // (The sheet goes in before the cards are drawn again, so the layout controller asks the page's CSS with it, as it does
 // for a sheet that arrives before a card is placed. Contained containers are layers of the page's making, which keep
@@ -107,15 +117,16 @@ const shot = page => page.screenshot({ clip: { x: 0, y: 0, width: 640, height: 3
 // after the draw, whether the cards were asked again before the screenshot depended on timing, and under load they
 // were, so waiting for flow could not end.)
 async function contained(page, on) {
-  await page.evaluate(([on, rule]) => { document.getElementById('was')?.remove(); if (on) { const style = document.createElement('style'); style.id = 'was'; style.textContent = rule; document.head.appendChild(style); } },
-    [on, `.je-tag-host ${CONTAINED} { contain: layout style }`]);
-  await page.evaluate(() => { const L = JellyfinEnhanced.core.tagLayout; L.wholePixels = false; L.refreshPresentation(); window.draw(); });
+  await page.evaluate(([on, rule]) => {
+    document.getElementById('was')?.remove();
+    if (on) { const style = document.createElement('style'); style.id = 'was'; style.textContent = rule; document.head.appendChild(style); }
+    const L = JellyfinEnhanced.core.tagLayout; L.wholePixels = false; L.refreshPresentation(); window.draw();
+  }, [on, `.je-tag-host ${CONTAINED} { contain: layout style }`]);
   await settled(page, !on);
 }
 
 for (const [name, settings] of [['Corners', {}], ['Corners, Tight edge and larger tags', { tagEdgeSpacing: 'tight', tagScale: 'larger', tagGap: 'roomy' }], ['Bands', { tagLayout: 'bands' }], ['Caption', { tagLayout: 'caption' }]]) {
   test(`${name}: a card paints the pixels it painted when its group containers were contained`, async ({ page, browserName }, info) => {
-    test.setTimeout(60000);
     await open(page, settings);
     const chromium = browserName === 'chromium';
     const before = await offGrid(page);
@@ -133,9 +144,7 @@ for (const [name, settings] of [['Corners', {}], ['Corners, Tight edge and large
     await contained(page, true);
     if (chromium) expect((await offGrid(page)).filter(c => c.off > 0.001).length, 'the cards do sit between pixels').toBeGreaterThan(0);
     const was = await shot(page);
-    await info.attach('now.png', { body: now, contentType: 'image/png' });
-    await info.attach('contained.png', { body: was, contentType: 'image/png' });
-    expect(now.equals(was), 'the same pixels as with contained containers').toBe(true);
+    await samePixels(info, now, was);
     // And the nudge is what makes it so: neither contained nor nudged, Chromium paints the chips a fraction of a pixel off
     // (seen on the corner stacks, which are aligned to the right and bottom edges of a card of fractional size).
     if (chromium && info.project.name === 'chromium' && name.startsWith('Corners')) {
@@ -161,15 +170,12 @@ for (const [name, css] of [
 ]) {
   test(`a card whose pixel grid starts above a box moved by ${name} paints the pixels it painted contained`, async ({ page }, info) => {
     test.skip(info.project.name !== 'chromium', 'pixel for pixel at a device scale of 1; nothing is nudged outside Chromium\'s family');
-    test.setTimeout(60000);
     // (The moved box itself sits a fraction of a pixel into the card, so a grid started at it is not the card's.)
     await open(page, {}, `.cardScalable { contain: none } .cardBox { margin: 0.390625px 0 0 0.296875px } ${css}`);
     const now = await shot(page);
     await contained(page, true);
     const was = await shot(page);
-    await info.attach('now.png', { body: now, contentType: 'image/png' });
-    await info.attach('contained.png', { body: was, contentType: 'image/png' });
-    expect(now.equals(was), 'the same pixels as with contained containers').toBe(true);
+    await samePixels(info, now, was);
     await contained(page, false);
     expect((await shot(page)).equals(was), 'and the nudge is what makes it so').toBe(false);
   });
@@ -178,41 +184,32 @@ for (const [name, css] of [
 // A screen of more than one device pixel to a CSS pixel (and a zoomed page) lays out and snaps in device pixels:
 // the grid is finer than a CSS pixel, and a nudge is a fraction of a device pixel. A device scale the test
 // runner emulates does not do that (it snaps in CSS pixels, which the mobile project covers), so these launch a
-// browser with a real one.
-for (const [scale, name, settings] of [[1.25, 'Corners', {}], [1.25, 'Bands', { tagLayout: 'bands' }], [1.5, 'Bands', { tagLayout: 'bands' }], [1.5, 'Caption', { tagLayout: 'caption' }],
-  [2, 'Corners, Tight edge and larger tags', { tagEdgeSpacing: 'tight', tagScale: 'larger' }]]) {
-  test(`${name} at a real device scale of ${scale}: containers lie on whole device pixels and paint what they painted contained`, async ({ playwright }, info) => {
+// browser with real ones (scaledPage in helpers/tag-page.cjs).
+function paintsAtScale(scale, name, settings) {
+  test(`${name} at a real device scale of ${scale}: containers lie on whole device pixels and paint what they painted contained`, async ({ scaledPage }, info) => {
+    test.setTimeout(120000); // (A hang guard, as the shared page has.)
     test.skip(info.project.name !== 'chromium', 'one browser of Chromium\'s family is enough');
-    test.setTimeout(90000);
-    const browser = await playwright.chromium.launch({ ...info.project.use.launchOptions, args: [`--force-device-scale-factor=${scale}`, '--window-size=900,420'] });
-    try {
-      // (No viewport and no ratio of the runner's: either would be an emulated one.)
-      const page = await (await browser.newContext({ viewport: null, deviceScaleFactor: undefined })).newPage();
-      await open(page, settings, '', false);
-      expect(await page.evaluate(() => JellyfinEnhanced.core.tagLayout.snapStats().scale)).toBe(scale);
-      // Every card was measured, the second time as well (checked in flow, once the size observer had reported its
-      // box): on a dense screen a reported size and a measured box differ in the last digits, and that is no scale.
-      await page.evaluate(() => new Promise(r => setTimeout(r, 600)));
-      await settled(page);
-      expect(await page.evaluate(() => { const stats = JellyfinEnhanced.core.tagLayout.snapStats(); return [stats.deferred, stats.cards >= 6]; })).toEqual([0, true]);
-      const nudges = await page.evaluate(() => [...document.querySelectorAll('.je-tag-host [data-je-group]')].flatMap(el => ['--je-snap-x', '--je-snap-y'].map(name => parseFloat(el.style.getPropertyValue(name)) || 0)).filter(Boolean));
-      expect(nudges.length).toBeGreaterThan(0);
-      // Each is a whole number of layout units (64ths of a device pixel), and at most half a device pixel.
-      for (const value of nudges) {
-        expect(Math.abs(value * scale * 64 - Math.round(value * scale * 64))).toBeLessThan(1e-6);
-        expect(Math.abs(value * scale)).toBeLessThanOrEqual(0.5);
-      }
-      expect((await offGrid(page)).filter(c => c.off > 0.001)).toEqual([]);
-      const now = await shot(page);
-      await contained(page, true);
-      expect((await offGrid(page)).filter(c => c.off > 0.001).length, 'the cards do sit between device pixels').toBeGreaterThan(0);
-      const was = await shot(page);
-      await info.attach('now.png', { body: now, contentType: 'image/png' });
-      await info.attach('contained.png', { body: was, contentType: 'image/png' });
-      expect(now.equals(was), 'the same pixels as with contained containers').toBe(true);
-    } finally {
-      await browser.close();
+    const page = await scaledPage(scale, 1200, 900);
+    await open(page, settings, '', false);
+    // Every card was measured, the second time as well (checked in flow, once the size observer had reported its
+    // box): on a dense screen a reported size and a measured box differ in the last digits, and that is no scale.
+    const { stats, nudges } = await page.evaluate(() => ({ stats: JellyfinEnhanced.core.tagLayout.snapStats(),
+      nudges: [...document.querySelectorAll('.je-tag-host [data-je-group]')].flatMap(el => ['--je-snap-x', '--je-snap-y'].map(name => parseFloat(el.style.getPropertyValue(name)) || 0)).filter(Boolean) }));
+    expect(stats.scale).toBe(scale);
+    expect([stats.deferred, stats.cards >= 6]).toEqual([0, true]);
+    expect(nudges.length).toBeGreaterThan(0);
+    // Each is a whole number of layout units (64ths of a device pixel), and at most half a device pixel.
+    for (const value of nudges) {
+      expect(Math.abs(value * scale * 64 - Math.round(value * scale * 64))).toBeLessThan(1e-6);
+      expect(Math.abs(value * scale)).toBeLessThanOrEqual(0.5);
     }
+    expect((await offGrid(page)).filter(c => c.off > 0.001)).toEqual([]);
+    const now = await shot(page);
+    await contained(page, true);
+    expect((await offGrid(page)).filter(c => c.off > 0.001).length, 'the cards do sit between device pixels').toBeGreaterThan(0);
+    const was = await shot(page);
+    await samePixels(info, now, was);
+    await page.context().close();
   });
 }
 
@@ -221,7 +218,6 @@ for (const [scale, name, settings] of [[1.25, 'Corners', {}], [1.25, 'Bands', { 
 // when it is a hair larger than its own size and reads as not scaled.
 test('a card a theme zooms under the pointer is left alone while the pointer is about it, and is on its pixels once it is back', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium', 'a pointer over a desktop page; nothing is nudged outside Chromium\'s family');
-  test.setTimeout(60000);
   // (The way back is drawn out here: the card is within a tenth of a pixel of its size after 50 ms and stays there
   // for most of a second, which is when a card that only waited for the pointer to leave would be measured. So
   // close, it does not read as scaled.)
@@ -232,39 +228,82 @@ test('a card a theme zooms under the pointer is left alone while the pointer is 
     document.querySelectorAll('.cardScalable').forEach((box) => { for (let i = 0; i < 3; i++) { const button = document.createElement('button'); button.className = 'probe'; button.style.left = `${24 + i * 46}px`; box.appendChild(button); } });
   });
   await settled(page);
-  const stats = () => page.evaluate(() => JellyfinEnhanced.core.tagLayout.snapStats());
-  const card = page.locator('.card').first();
-  const at = async (locator) => { const box = await locator.boundingBox(); return [box.x + box.width / 2, box.y + box.height / 2]; };
-  const redraw = (text) => page.evaluate((text) => {
-    const el = document.createElement('div'); el.className = 'status-overlay-container'; el.innerHTML = `<div class="status-tag">${text}</div>`;
-    JellyfinEnhanced.core.tagLayout.commitGroup(document.querySelector('.je-tag-host'), 'status', el);
-  }, text);
+  const { centres, transitions } = await page.evaluate(() => {
+    window.first = () => document.querySelector('.card');
+    /** The card's zoom, held where the test wants it: the browser's own transition, running, with its end in the test's hands. */
+    window.zoom = () => {
+      const [transition, ...rest] = window.first().getAnimations({ subtree: true }).filter(a => a.transitionProperty === 'transform');
+      if (!transition || rest.length) throw new Error('the card has one zoom under way');
+      transition.updatePlaybackRate(1e-9);
+      return transition;
+    };
+    window.redraw = (text) => {
+      const el = document.createElement('div'); el.className = 'status-overlay-container'; el.innerHTML = `<div class="status-tag">${text}</div>`;
+      JellyfinEnhanced.core.tagLayout.commitGroup(document.querySelector('.je-tag-host'), 'status', el);
+    };
+    const middle = (el) => { const box = el.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; };
+    return { centres: [...window.first().querySelectorAll('.probe')].map(middle), transitions: window.first().getAnimations({ subtree: true }).length };
+  });
+  expect(transitions).toBe(0);
   const first = () => offGrid(page).then(list => list.slice(0, 5).filter(c => c.off > 0.001));
-  // The pointer comes onto the card, the card grows, and a tag is drawn again on it meanwhile: it cannot be measured now.
-  await page.mouse.move(...(await at(card.locator('.probe').first())));
-  await page.waitForTimeout(1300);
-  await redraw('Ended');
-  await page.waitForTimeout(700);
-  expect((await stats()).deferred, 'the zoomed card waits').toBeGreaterThan(0);
+  /** The pointer comes onto the card, the card grows to its hover size, and a tag is drawn again on it: it cannot be measured now. */
+  const zoomIn = async (text) => {
+    await page.mouse.move(...centres[0]);
+    return page.evaluate(async (text) => {
+      await window.jeTest.frame();
+      window.zoom().finish();
+      await window.jeTest.rest();
+      window.redraw(text);
+      await window.jeTest.rest();
+      const { width } = window.first().querySelector('.cardBox').getBoundingClientRect();
+      return { ...JellyfinEnhanced.core.tagLayout.snapStats(), grown: width / window.first().getBoundingClientRect().width };
+    }, text);
+  };
+  /** The pointer leaves; the card is held most of the way back (a hair larger than its own size), then let go. */
+  const zoomOut = async () => {
+    await page.mouse.move(820, 380);
+    return page.evaluate(async () => {
+      await window.jeTest.frame();
+      const zoom = window.zoom();
+      zoom.currentTime = 500;
+      await window.jeTest.rest();
+      const { width } = window.first().querySelector('.cardBox').getBoundingClientRect();
+      const back = { cards: JellyfinEnhanced.core.tagLayout.snapStats().cards, larger: width / window.first().getBoundingClientRect().width - 1 };
+      zoom.finish();
+      await window.jeTest.rest();
+      return { back, ...JellyfinEnhanced.core.tagLayout.snapStats() };
+    });
+  };
+  const zoomed = await zoomIn('Ended');
+  expect(zoomed.grown, 'the card has grown').toBeCloseTo(1.06, 3);
+  expect(zoomed.deferred, 'the zoomed card waits').toBeGreaterThan(0);
   // The pointer leaves at once: the card is measured when it is back at its size, not on its way there.
-  await page.mouse.move(820, 380);
-  await page.waitForTimeout(1600);
+  const left = await zoomOut();
+  expect(left.back.larger, 'on its way back the card is a hair larger than its size').toBeGreaterThan(0);
+  expect(left.back.larger).toBeLessThan(0.001);
+  expect(left.back.cards, 'no card measured on the way back').toBe(zoomed.cards);
+  expect(left.cards, 'measured once it is back').toBeGreaterThan(zoomed.cards);
   await settled(page);
   expect(await first(), 'every container of the card on its pixel once it is back').toEqual([]);
-  // Again, and this time the pointer goes from button to button on the card for a second and a half first.
-  await page.mouse.move(...(await at(card.locator('.probe').first())));
-  await page.waitForTimeout(1300);
-  await redraw('Returning');
-  await page.waitForTimeout(700);
-  const waiting = await stats();
-  for (let i = 1; i <= 24; i++) { await page.mouse.move(...(await at(card.locator('.probe').nth(i % 3))), { steps: 2 }); await page.waitForTimeout(50); }
-  await page.waitForTimeout(400);
-  const about = await stats();
+  // Again, and this time the pointer goes from button to button on the card first.
+  const waiting = await zoomIn('Returning');
+  const targets = await page.evaluate(() => {
+    window.entered = 0;
+    for (const probe of window.first().querySelectorAll('.probe')) probe.addEventListener('pointerenter', () => { window.entered++; });
+    return [...window.first().querySelectorAll('.probe')].map((el) => { const box = el.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; });
+  });
+  for (let i = 1; i <= 24; i++) {
+    await page.mouse.move(...targets[i % 3], { steps: 2 });
+    // (What a move had asked for would run now.)
+    if (i % 6 === 0) await page.evaluate(() => window.jeTest.rest());
+  }
+  const about = await page.evaluate(() => ({ ...JellyfinEnhanced.core.tagLayout.snapStats(), entered: window.entered }));
+  expect(about.entered, 'the pointer went from button to button').toBeGreaterThanOrEqual(24);
   expect([about.passes, about.deferred], 'nothing measured while the pointer was about the card').toEqual([waiting.passes, waiting.deferred]);
-  await page.mouse.move(820, 380);
-  await page.waitForTimeout(1600);
+  const gone = await zoomOut();
+  expect(gone.back.cards, 'nor on its way back').toBe(about.cards);
   await settled(page);
-  expect((await stats()).passes).toBeGreaterThan(about.passes);
+  expect(gone.passes).toBeGreaterThan(about.passes);
   expect((await offGrid(page)).filter(c => c.off > 0.001), 'every container on its pixel once the card is back').toEqual([]);
 });
 
@@ -284,6 +323,7 @@ async function bandsPage(page, groups, { rtl = false, slot = 'top', css = '' } =
     .je-tag-host { position: absolute !important; inset: 0; pointer-events: none }
     .status-tag, .plain-tag { display: inline-flex; padding: 2.3px 7.3px; border-radius: 999px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 11.3px; line-height: 1.3; white-space: nowrap }
     </style><div id="cards"></div></html>`);
+  await page.evaluate(VIRTUAL_TIME);
   await page.evaluate(([groups, slot]) => {
     window.JellyfinEnhanced = {
       currentSettings: { ageRatingTagsEnabled: true, tagLayoutSettingsVersion: 1, tagLayout: 'bands', tagLayouts: { bands: { groups: groups.map(group => ({ group, slot })) } } },
@@ -293,7 +333,7 @@ async function bandsPage(page, groups, { rtl = false, slot = 'top', css = '' } =
       tagPipeline: { renderers: {}, registerRenderer(name, renderer) { this.renderers[name] = renderer; }, getRenderer(name) { return this.renderers[name]; }, clearProcessed() {}, scheduleScan() {} },
     };
   }, [groups, slot]);
-  for (const f of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/ageratingtags.js']) await page.addScriptTag({ path: path.join(root, f) });
+  await loadScripts(page, ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/ageratingtags.js']);
   await page.evaluate(() => {
     const JE = JellyfinEnhanced;
     JE.initializeAgeRatingTags();
@@ -344,26 +384,47 @@ async function bandsPage(page, groups, { rtl = false, slot = 'top', css = '' } =
   });
 }
 
-/** Every pass of a Bands page has run and the frames after them are painted. */
-async function bandsRest(page) {
-  const idle = () => page.waitForFunction(() => { const L = JellyfinEnhanced.core.tagLayout; return document.querySelector('.je-tag-host') && L.snapStats().waiting === 0 && L.idleStats().waiting === 0; }, null, { timeout: 30000 });
-  await idle();
-  await page.evaluate(() => new Promise(r => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 500)));
-  await idle();
+/**
+ * Cards of the given widths drawn, fitted and left there: the bands as they are without a nudge. The whole-pixel pass
+ * comes with the page's next frames (bandsRest), so one drawing shows a band's lines before it and after it.
+ */
+async function drawBare(page, widths, groups) {
+  const { lines, moved } = await page.evaluate(([widths, groups]) => {
+    window.cards(widths, groups);
+    JellyfinEnhanced.core.tagLayout.flushFit();
+    return { lines: window.lines(), moved: document.querySelectorAll('.je-tag-host :is([style*="--je-snap"], [style*="--je-band"])').length };
+  }, [widths, groups]);
+  expect(moved, 'nothing is nudged yet').toBe(0);
+  return lines;
 }
 
-/** Watch a settled Bands page for a second and a half: a band that changes size, or a pass that runs, is a page that has not come to rest. */
-const bandsWatch = page => page.evaluate(() => new Promise((resolve) => {
+/** Every pass of a Bands page has run and the frames after them are painted. */
+async function bandsRest(page) {
+  expect(await page.evaluate(async () => {
+    await window.jeTest.rest();
+    const L = JellyfinEnhanced.core.tagLayout;
+    return [!!document.querySelector('.je-tag-host'), L.snapStats().waiting, L.idleStats().waiting];
+  })).toEqual([true, 0, 0]);
+}
+
+/**
+ * Watch a settled Bands page: nothing is queued on it, and a new watch of the bands' sizes hears of nothing but their
+ * first sizes. A band that changes size, or a pass that runs, is a page that has not come to rest.
+ */
+const bandsWatch = page => page.evaluate(async () => {
+  const L = JellyfinEnhanced.core.tagLayout;
+  const before = L.snapStats().passes;
+  const queued = window.jeTest.pending();
   let changes = -document.querySelectorAll('.je-tag-slot[data-je-slot="top"]').length;
   const watch = new ResizeObserver((entries) => { changes += entries.length; });
   document.querySelectorAll('.je-tag-slot[data-je-slot="top"]').forEach(slot => watch.observe(slot));
-  const L = JellyfinEnhanced.core.tagLayout;
-  const before = L.snapStats().passes;
-  setTimeout(() => { watch.disconnect(); resolve({ changes, passes: L.snapStats().passes - before, held: L.snapStats().held, lines: window.lines(), ...window.bands() }); }, 1500);
-}));
+  for (let i = 0; i < 6; i++) await window.jeTest.frame();
+  await window.jeTest.rest();
+  watch.disconnect();
+  return { changes: changes + queued, passes: L.snapStats().passes - before, held: L.snapStats().held, lines: window.lines(), ...window.bands() };
+});
 
 test('Bands: a group that only just wraps onto the band\'s second line stays there, and the page comes to rest', async ({ page, browserName }) => {
-  test.setTimeout(90000);
   await page.setViewportSize({ width: 1200, height: 900 });
   const groups = ['status', 'ageRating'];
   await bandsPage(page, groups);
@@ -378,13 +439,11 @@ test('Bands: a group that only just wraps onto the band\'s second line stays the
   expect(turn).toBeGreaterThan(141);
   expect(turn).toBeLessThan(219);
   const widths = Array.from({ length: 80 }, (_, k) => +(turn - 0.55 + k * 0.01).toFixed(3));
-  await page.evaluate(([widths, groups]) => window.cards(widths, groups), [widths, groups]);
-  await bandsRest(page);
-  const bare = await page.evaluate(() => window.lines());
+  await page.evaluate(() => { JellyfinEnhanced.core.tagLayout.wholePixels = true; });
+  const bare = await drawBare(page, widths, groups);
   expect(bare.filter(l => l === '01').length, 'cards whose age rating only just wraps').toBeGreaterThan(40);
   expect(bare.filter(l => l === '00').length, 'and cards where it only just fits').toBeGreaterThan(0);
   // With whole pixels on, every band has the lines it had, and nothing keeps being measured.
-  await page.evaluate(([widths, groups]) => { JellyfinEnhanced.core.tagLayout.wholePixels = true; window.cards(widths, groups); }, [widths, groups]);
   await bandsRest(page);
   const rest = await bandsWatch(page);
   expect(rest.lines).toEqual(bare);
@@ -400,40 +459,48 @@ test('Bands: a group that only just wraps onto the band\'s second line stays the
 
 // The same over the whole range of widths, with more groups (so three and four lines, a line that holds a group
 // that never was contained, a band's first group alone on its line), on dense screens and from right to left.
-for (const [scale, groups, rtl] of [[1, ['status', 'ageRating', 'quality', 'language', 'custom'], false], [1.5, ['status', 'ageRating', 'quality', 'language', 'custom'], false], [1.25, ['status', 'ageRating', 'quality', 'custom'], true]]) {
-  test(`Bands with ${groups.length} groups at a device scale of ${scale}${rtl ? ', right to left' : ''}: no nudge moves a group to another line`, async ({ playwright }, info) => {
+function linesAtScale(scale, groups, rtl) {
+  test(`Bands with ${groups.length} groups at a device scale of ${scale}${rtl ? ', right to left' : ''}: no nudge moves a group to another line`, async ({ scaledPage }, info) => {
+    test.setTimeout(120000); // (A hang guard, as the shared page has.)
     test.skip(info.project.name !== 'chromium', 'nothing is nudged outside Chromium\'s family; one browser of it is enough');
-    test.setTimeout(120000);
-    const browser = await playwright.chromium.launch({ ...info.project.use.launchOptions, args: [`--force-device-scale-factor=${scale}`, '--window-size=1200,900'] });
-    try {
-      const page = await (await browser.newContext({ viewport: null, deviceScaleFactor: undefined })).newPage();
-      await bandsPage(page, groups, { rtl });
-      const widths = Array.from({ length: 640 }, (_, k) => +(128 + k * 0.1771).toFixed(4));
-      await page.evaluate(([widths, groups]) => { JellyfinEnhanced.core.tagLayout.wholePixels = false; window.cards(widths, groups); }, [widths, groups]);
-      await bandsRest(page);
-      const bare = await page.evaluate(() => window.lines());
-      expect(new Set(bare).size, 'bands of two, three and more lines').toBeGreaterThan(2);
-      await page.evaluate(([widths, groups]) => { JellyfinEnhanced.core.tagLayout.wholePixels = true; window.cards(widths, groups); }, [widths, groups]);
-      await bandsRest(page);
-      // (The cards were measured a slice at a time, not all 640 in one go, and none was taken for scaled.)
-      expect(await page.evaluate(() => JellyfinEnhanced.core.tagLayout.snapStats().passes)).toBeGreaterThan(8);
-      expect(await page.evaluate(() => JellyfinEnhanced.core.tagLayout.snapStats().deferred)).toBe(0);
-      const rest = await bandsWatch(page);
-      expect(rest.lines).toEqual(bare);
-      expect([rest.changes, rest.passes, rest.held]).toEqual([0, 0, 0]);
-      // Bands with no room to spare on a line stay as they are across; the rest are on their pixels.
-      expect(rest.off).toBeLessThan(widths.length / 5);
-      expect(rest.across).toBeGreaterThan(widths.length / 2);
-    } finally {
-      await browser.close();
-    }
+    const page = await scaledPage(scale, 1200, 900);
+    await bandsPage(page, groups, { rtl });
+    const widths = Array.from({ length: 640 }, (_, k) => +(128 + k * 0.1771).toFixed(4));
+    const bare = await drawBare(page, widths, groups);
+    expect(new Set(bare).size, 'bands of two, three and more lines').toBeGreaterThan(2);
+    await bandsRest(page);
+    // (The cards were measured a slice at a time, not all 640 in one go, and none was taken for scaled.)
+    const stats = await page.evaluate(() => JellyfinEnhanced.core.tagLayout.snapStats());
+    expect(stats.scale).toBe(scale);
+    expect(stats.passes).toBeGreaterThan(8);
+    expect(stats.deferred).toBe(0);
+    const rest = await bandsWatch(page);
+    expect(rest.lines).toEqual(bare);
+    expect([rest.changes, rest.passes, rest.held]).toEqual([0, 0, 0]);
+    // Bands with no room to spare on a line stay as they are across; the rest are on their pixels.
+    expect(rest.off).toBeLessThan(widths.length / 5);
+    expect(rest.across).toBeGreaterThan(widths.length / 2);
+    await page.context().close();
   });
 }
+
+// One browser has a screen of each scale: these tests stay with one worker, one after another.
+const FIVE = ['status', 'ageRating', 'quality', 'language', 'custom'];
+test.describe(() => {
+  test.describe.configure({ mode: 'default' });
+  linesAtScale(1, FIVE, false);
+  paintsAtScale(1.25, 'Corners', {});
+  paintsAtScale(1.25, 'Bands', { tagLayout: 'bands' });
+  linesAtScale(1.25, ['status', 'ageRating', 'quality', 'custom'], true);
+  paintsAtScale(1.5, 'Bands', { tagLayout: 'bands' });
+  paintsAtScale(1.5, 'Caption', { tagLayout: 'caption' });
+  linesAtScale(1.5, FIVE, false);
+  paintsAtScale(2, 'Corners, Tight edge and larger tags', { tagEdgeSpacing: 'tight', tagScale: 'larger' });
+});
 
 // A tag drawn a moment after a pass gives its band another line. That is no doing of the band's margins: the
 // band is measured again like any band that changed, and ends on its pixels, as if it had been drawn whole.
 test('Bands: a group drawn just after the cards were measured leaves no band off its pixels', async ({ page, browserName }) => {
-  test.setTimeout(90000);
   await page.setViewportSize({ width: 1200, height: 900 });
   const groups = ['status', 'ageRating', 'quality'];
   await bandsPage(page, groups);
@@ -443,17 +510,23 @@ test('Bands: a group drawn just after the cards were measured leaves no band off
   await bandsRest(page);
   const whole = await page.evaluate(() => ({ lines: window.lines(), ...window.bands() }));
   // Drawn without the quality group, which comes a tenth of a second after the pass that measured the cards.
-  // The passes are counted in the same turn that draws the cards: a pass that ran before a later read would
-  // be counted as an old one, and the wait below would be for a pass that never comes.
-  const before = await page.evaluate(([widths, groups]) => {
-    const passes = JellyfinEnhanced.core.tagLayout.snapStats().passes;
+  const [before, after, nudged] = await page.evaluate(async ([widths, groups, nudges]) => {
+    const L = JellyfinEnhanced.core.tagLayout;
+    const before = L.snapStats().passes;
     window.cards(widths, groups);
-    return passes;
-  }, [widths, groups.slice(0, 2)]);
-  if (browserName === 'chromium') await page.waitForFunction((before) => JellyfinEnhanced.core.tagLayout.snapStats().passes > before && document.querySelector('.je-tag-host [style*="--je-snap"]'), before, { timeout: 15000 });
-  else await bandsRest(page);
-  await page.evaluate(() => new Promise(r => setTimeout(r, 100)));
-  await page.evaluate(() => { document.querySelectorAll('.je-tag-host').forEach(host => window.addGroup(host, 'quality')); });
+    // Up to the pass that moves the first containers (where whole pixels are done), and a tenth of a second on: not to
+    // the end of what the page has queued.
+    const measured = () => L.snapStats().passes > before && !!document.querySelector('.je-tag-host [style*="--je-snap"]');
+    await window.jeTest.rest({ until: () => nudges && measured() });
+    await window.jeTest.advance(100);
+    const state = [before, L.snapStats().passes, measured()];
+    document.querySelectorAll('.je-tag-host').forEach(host => window.addGroup(host, 'quality'));
+    return state;
+  }, [widths, groups.slice(0, 2), browserName === 'chromium']);
+  if (browserName === 'chromium') {
+    expect(after).toBeGreaterThan(before);
+    expect(nudged).toBe(true);
+  }
   await bandsRest(page);
   const late = await bandsWatch(page);
   expect(late.lines).toEqual(whole.lines);
@@ -465,12 +538,13 @@ test('Bands: a group drawn just after the cards were measured leaves no band off
 // An icon is a word until its font has come, several times as wide. Cards fitted before that hide chips there is
 // room for behind a "+N"; when the font has arrived they are fitted again, and end as cards drawn with the font.
 test('Bands: cards fitted before an icon font arrived are fitted again when it has', async ({ page }) => {
-  test.setTimeout(90000);
   await page.setViewportSize({ width: 1200, height: 900 });
   let served = 0;
+  let send;
+  const sent = new Promise((r) => { send = r; });
   await page.route('**/late-icons.woff2', async (route) => {
     served++;
-    await new Promise(r => setTimeout(r, 1200));
+    await sent;
     await route.fulfill({ path: path.join(root, 'fonts/materialsymbolsoutlined.woff2'), contentType: 'font/woff2', headers: { 'access-control-allow-origin': '*' } });
   });
   const groups = ['quality', 'rating'];
@@ -489,8 +563,9 @@ test('Bands: cards fitted before an icon font arrived are fitted again when it h
   // The font is still on its way: the icon is the word "favorite", and narrower cards hide the chip that holds it.
   expect(await page.evaluate(() => document.fonts.status)).toBe('loading');
   const early = await shown();
-  await page.evaluate(() => document.fonts.ready);
-  await page.evaluate(() => new Promise(r => setTimeout(r, 400)));
+  const arrived = page.evaluate(() => new Promise((r) => { document.fonts.addEventListener('loadingdone', () => r(document.fonts.check('13px "Late Icons"')), { once: true }); }));
+  send();
+  expect(await arrived).toBe(true);
   await bandsRest(page);
   const late = await shown();
   // The same cards drawn now, with the font there.

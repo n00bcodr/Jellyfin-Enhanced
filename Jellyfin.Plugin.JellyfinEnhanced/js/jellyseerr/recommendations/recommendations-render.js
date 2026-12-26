@@ -56,9 +56,7 @@
   // client/src/features/seerr/recommendations/stage.ts
   var LOG_PREFIX = "🪼 Jellyfin Enhanced: Recommendations:";
   var PAGE_ID = "je-recommendations-page";
-  var CATEGORY_PAGE_ID = "je-recommendations-category-page";
   var FILTER_MODULE = "recommendations";
-  var OTHER_PAGE = `.mainAnimatedPage:not(.hide):not(#${PAGE_ID}):not(#${CATEGORY_PAGE_ID})`;
   function recommendationsHost() {
     const { JE } = discoveryHost();
     const own = discoveryContext(JE).own;
@@ -76,6 +74,100 @@
     const element2 = create.call(document, tag, is);
     if (element2.getAttribute("is") !== is) element2.setAttribute("is", is);
     return element2;
+  }
+
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/features/shared/seerr-failure.ts
+  function property(value, key) {
+    if (typeof value !== "object" || value === null) return void 0;
+    const found = Reflect.get(value, key);
+    return found;
+  }
+  function errorStatus(error) {
+    const status = property(error, "status");
+    return typeof status === "number" ? status : null;
+  }
+
+  // client/src/features/shared/last-shown.ts
+  function isAway(error) {
+    const status = errorStatus(error);
+    return status === null || status === 408 || status === 429 || status >= 500;
+  }
+  function outlasts(kept, error, at) {
+    return at > 0 && isAway(error) && !(kept && at < kept.since);
+  }
+  var LINE = 'class="je-not-updated" role="status" style="margin: 0 0 1em; opacity: 0.8;"';
+  var notUpdatedHtml = (text, again = "") => text === null ? `<p ${LINE} hidden></p>` : `<p ${LINE}>${escapeHtml(text)} ${again}</p>`;
+  function notUpdatedLine(again) {
+    const holder = document.createElement("div");
+    holder.innerHTML = notUpdatedHtml(null);
+    const line = holder.firstElementChild, sentence = document.createElement("span");
+    line.append(sentence);
+    if (again) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "emby-button raised";
+      button.textContent = again.label;
+      button.addEventListener("click", again.press);
+      line.append(" ", button);
+    }
+    return { line, say(text) {
+      if (sentence.textContent !== (text ?? "")) sentence.textContent = text ?? "";
+      line.hidden = text === null;
+    } };
+  }
+
+  // client/src/features/shared/page-chrome.ts
+  var CSS_ID = "je-page-chrome-css";
+  var CSS = `
+.je-page-topbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 20px; }
+.je-page-title { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px; margin: 0; font-size: 32px; font-weight: 700; line-height: 1.25; letter-spacing: normal; }
+.je-page-title .material-icons.je-page-icon { font-size: 36px; opacity: 0.85; flex: none; }
+.je-page-title img.je-page-icon { height: 40px; width: auto; flex: none; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.4)); }
+.je-page-name { min-width: 0; overflow-wrap: anywhere; }
+.je-page-count { font-size: 17px; font-weight: 400; opacity: 0.6; }
+.je-page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; margin-inline-start: auto; }
+.je-page-refresh { background: none; border: 0; cursor: pointer; color: inherit; opacity: 0.75; padding: 8px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+.je-page-refresh:hover:not([aria-disabled="true"]), .je-page-refresh:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 10%, transparent); }
+.je-page-refresh[aria-disabled="true"] { cursor: default; }
+.je-page-refresh .material-icons { font-size: 22px; }
+.je-page-refresh.je-page-refresh-spin .material-icons { animation: je-page-spin 0.8s linear infinite; }
+@keyframes je-page-spin { to { transform: rotate(360deg); } }
+.je-page-state { text-align: center; padding: 32px 16px; font-size: 15px; opacity: 0.7; }
+.je-page-state button { margin-top: 12px; background: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 6px; padding: 6px 16px; cursor: pointer; font: inherit; }
+.je-page-state button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+@media (max-width: 600px) { .je-page-topbar { margin-bottom: 14px; } .je-page-title { font-size: 26px; min-height: 40px; } .je-page-title .material-icons.je-page-icon { font-size: 30px; } .je-page-title img.je-page-icon { height: 32px; } }
+@media (prefers-reduced-motion: reduce) { .je-page-refresh.je-page-refresh-spin .material-icons { animation: none; } }
+`;
+  function ensurePageChromeCss() {
+    if (document.getElementById(CSS_ID)) return;
+    const style = document.createElement("style");
+    style.id = CSS_ID;
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  }
+  function titleHtml({ title, icon, image, count }) {
+    ensurePageChromeCss();
+    const picture = image ? `<img class="je-page-icon" alt="" src="${escapeHtml(image)}">` : icon ? `<span class="material-icons je-page-icon" aria-hidden="true">${escapeHtml(icon)}</span>` : "";
+    const counted = count === void 0 ? "" : `<span class="je-page-count">${escapeHtml(count)}</span>`;
+    return `<h1 class="je-page-title">${picture}<span class="je-page-name">${escapeHtml(title)}</span>${counted}</h1>`;
+  }
+  function elementOf(markup) {
+    const template = document.createElement("template");
+    template.innerHTML = markup;
+    return template.content.firstElementChild;
+  }
+  var pageTitle = (title) => elementOf(titleHtml(title));
+
+  // client/src/core/tmdb-image.ts
+  var isSafeTmdbImagePath = (path) => typeof path === "string" && /^\/[\w.-]+\.(?:jpe?g|png|webp|avif|svg)$/i.test(path);
+  function tmdbImage(size, path) {
+    const file = isSafeTmdbImagePath(path) ? path : "";
+    return file && `https://image.tmdb.org/t/p/${size}${file}`;
   }
 
   // client/src/features/seerr/recommendations/recommendations-render.ts
@@ -109,6 +201,7 @@
     ["Western", "#b45309cc"]
   ]);
   var GENRE_COLOR_FALLBACK = "#4338ca";
+  var FOCUSABLE = 'a, button:not([tabindex="-1"])';
   function element(tag, className, parent) {
     const node = document.createElement(tag);
     node.className = className;
@@ -150,12 +243,23 @@
       bar.style.setProperty("--je-bleed-l", padding.paddingLeft);
       bar.style.setProperty("--je-bleed-r", padding.paddingRight);
       const stickyTop = parseFloat(getComputedStyle(bar).top) || 0;
-      bar.classList.toggle("je-stuck", bar.getBoundingClientRect().top <= stickyTop + 1);
+      if (!bar.closest(".hide")) bar.classList.toggle("je-stuck", bar.getBoundingClientRect().top <= stickyTop + 1);
     }
     document.addEventListener("scroll", schedule, { capture: true, passive: true });
     window.addEventListener("resize", schedule);
     measure();
     return stop;
+  }
+  var measuring = /* @__PURE__ */ new Set();
+  var measureFrame = 0;
+  function measureSoon(measure) {
+    measuring.add(measure);
+    measureFrame || (measureFrame = requestAnimationFrame(() => {
+      measureFrame = 0;
+      const changes = [...measuring].map((row) => row());
+      measuring.clear();
+      for (const change of changes) change();
+    }));
   }
   function enableRowScroll(section, scroller, owner) {
     const makeButton = (direction) => {
@@ -173,20 +277,21 @@
     };
     const left = makeButton("left");
     const right = makeButton("right");
-    const update = () => {
+    const measure = () => {
       const canLeft = scroller.scrollLeft > 4;
       const canRight = scroller.scrollLeft < scroller.scrollWidth - scroller.clientWidth - 4;
-      scroller.classList.toggle("je-fade-l", canLeft);
-      scroller.classList.toggle("je-fade-r", canRight);
-      left.classList.toggle("show", canLeft);
-      right.classList.toggle("show", canRight);
       const items = scroller.firstElementChild;
       const image = scroller.querySelector(".cardScalable");
-      if (items instanceof HTMLElement && image instanceof HTMLElement) {
-        const middle = scroller.offsetTop + items.offsetTop + image.offsetTop + image.offsetHeight / 2;
-        left.style.top = right.style.top = `${Math.round(middle - 22)}px`;
-      }
+      const middle = items instanceof HTMLElement && image instanceof HTMLElement ? scroller.offsetTop + items.offsetTop + image.offsetTop + image.offsetHeight / 2 : null;
+      return () => {
+        scroller.classList.toggle("je-fade-l", canLeft);
+        scroller.classList.toggle("je-fade-r", canRight);
+        left.classList.toggle("show", canLeft);
+        right.classList.toggle("show", canRight);
+        if (middle !== null) left.style.top = right.style.top = `${Math.round(middle - 22)}px`;
+      };
     };
+    const update = () => measureSoon(measure);
     scroller.addEventListener("scroll", update, { passive: true });
     if (typeof ResizeObserver !== "undefined") {
       const observer = new ResizeObserver(update);
@@ -194,8 +299,10 @@
       if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
       owner?.disposers.push(() => observer.disconnect());
     }
-    const frame = requestAnimationFrame(update);
-    owner?.disposers.push(() => cancelAnimationFrame(frame));
+    update();
+    owner?.disposers.push(() => {
+      measuring.delete(measure);
+    });
   }
   function createRowShell() {
     const section = element("div", "verticalSection emby-scroller-container je-recommendations-section");
@@ -259,9 +366,10 @@
     };
     function makeTileFocusable(image, open) {
       const tile = image.closest(".card");
-      if (!tile || !JE.core?.ui?.isTvLayout?.()) return;
-      tile.classList.add("focusable", "show-focus");
+      if (!tile) return;
+      if (JE.core?.ui?.isTvLayout?.()) tile.classList.add("focusable", "show-focus");
       tile.tabIndex = 0;
+      tile.setAttribute("role", "link");
       tile.addEventListener("keydown", (event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
@@ -302,7 +410,8 @@
         fallback.textContent = item.name;
         if (item.logo) {
           const logo = element("img", "je-tile-logo");
-          logo.src = `https://image.tmdb.org/t/p/w300${item.logo}`;
+          logo.referrerPolicy = "no-referrer";
+          logo.src = tmdbImage("w300", item.logo);
           logo.alt = item.name;
           logo.loading = "lazy";
           logo.style.cssText = "width: auto; height: auto; max-width: 90%; max-height: 90%; object-fit: contain;";
@@ -329,7 +438,8 @@
         makeTileFocusable(image, open);
         if (backdrop) {
           const img = element("img", "je-genre-tile-backdrop", image);
-          img.src = `https://image.tmdb.org/t/p/w500${backdrop}`;
+          img.referrerPolicy = "no-referrer";
+          img.src = tmdbImage("w500", backdrop);
           img.alt = "";
           img.loading = "lazy";
           img.onerror = () => img.remove();
@@ -362,28 +472,64 @@
     }
     function appendHeading(owner) {
       const bar = element("div", "je-recommendations-title je-reco-header je-pad-left je-pad-right", owner.container);
-      const heading = element("h1", "je-reco-heading", bar);
-      const logo = element("img", "je-reco-logo", heading);
-      logo.alt = "";
-      logo.src = JE.cdn?.selfhst("svg/seerr.svg") ?? "";
-      element("span", "", heading).textContent = text("recommendations_title");
+      bar.append(pageTitle({ title: text("recommendations_title"), image: JE.cdn?.selfhst("svg/seerr.svg") ?? "" }));
       const tools = element("div", "je-reco-tools", bar);
       owner.disposers.push(trackBar(bar));
       return { bar, tools };
     }
-    function appendRetry(owner, box) {
-      const row = element("div", "je-retry-row je-pad-left je-pad-right", box);
-      const button = element("button", "raised emby-button", row);
+    function appendRetry(box, signal, retry) {
+      const row = element("div", "je-retry-row jellyseerr-section-message je-pad-left je-pad-right", box);
+      const button = element("button", "raised emby-button jellyseerr-section-message-action", row);
       button.type = "button";
-      button.textContent = "⟳ Tap to retry";
-      button.addEventListener("click", () => {
-        void renderInto(owner.container);
-      }, { once: true, signal: owner.controller.signal });
+      button.textContent = text("discovery_retry");
+      button.addEventListener("click", retry, { signal });
+      return row;
+    }
+    const cameAs = /* @__PURE__ */ new WeakMap();
+    function failedRow(title, signal, load) {
+      const section = element("div", "verticalSection je-recommendations-section");
+      plainHeading(section, title);
+      let asking = false;
+      const retry = async () => {
+        if (asking) return;
+        asking = true;
+        section.setAttribute("aria-busy", "true");
+        const spinner = element("span", "jellyseerr-button-spinner", row.querySelector("button") ?? row);
+        try {
+          const loaded = await load();
+          if (signal.aborted) return;
+          const keyed = section.contains(document.activeElement);
+          const next = loaded ?? document.createComment("");
+          section.replaceWith(next);
+          cameAs.set(section, next);
+          if (keyed) loaded?.querySelector('a, button:not([tabindex="-1"]), .focusable')?.focus({ preventScroll: true });
+        } catch (error) {
+          if (signal.aborted) return;
+          console.warn(`${LOG_PREFIX} Failed to load a row again`, error);
+          if (JE.t) JE.toast?.(JE.t("discovery_load_failed"), 4e3, { failed: true });
+        } finally {
+          asking = false;
+          spinner.remove();
+          section.removeAttribute("aria-busy");
+        }
+      };
+      const row = appendRetry(section, signal, () => {
+        void retry();
+      });
+      row.setAttribute("role", "status");
+      const message = element("span", "");
+      message.textContent = text("discovery_load_failed");
+      row.prepend(message);
+      return section;
     }
     function appendEmpty(owner, box, rowResults) {
       const empty = element("div", "je-recommendations-empty je-pad-left je-pad-right", box);
-      empty.textContent = text("recommendations_empty");
-      if (rowResults.some((entry) => entry.failed)) appendRetry(owner, box);
+      const failed = rowResults.some((entry) => entry.failed);
+      const noAccount = rowResults.some((entry) => entry.noAccount);
+      empty.textContent = text(noAccount ? "jellyseerr_icon_no_user_tooltip" : failed ? "discovery_load_failed" : "recommendations_empty");
+      if (failed) appendRetry(box, owner.controller.signal, () => {
+        void renderInto(owner.container);
+      });
     }
     function appendNothingMatches(box, onClear) {
       const note = JE.discoverySection?.buildMessageRow?.({
@@ -395,61 +541,187 @@
       note.classList.add("je-recommendations-empty", "je-reco-filters-none", "je-pad-left", "je-pad-right");
       box.appendChild(note);
     }
-    function appendRows(owner, box, rowResults) {
-      const shows = (kind) => part(P, "shownForType")(kind, filterOf(JE).getFilterMode(FILTER_MODULE));
-      for (const { row, results } of rowResults) {
-        if (results.length > 0) box.appendChild(rows.createMediaRow(text(row.titleKey), results, row.key, owner));
-      }
-      const movieGenres = part(P, "MOVIE_GENRES");
-      const tvGenres = part(P, "TV_GENRES");
-      if (movieGenres.length && shows("movie")) box.appendChild(rows.createGenreTileRow(text("recommendations_movie_genres"), movieGenres, "movie", owner));
-      if (tvGenres.length && shows("tv")) box.appendChild(rows.createGenreTileRow(text("recommendations_tv_genres"), tvGenres, "tv", owner));
-      if (shows("movie")) box.appendChild(rows.createTileRow(text("recommendations_studios"), part(P, "STUDIOS"), "studio", owner));
-      if (shows("tv")) box.appendChild(rows.createTileRow(text("recommendations_networks"), part(P, "NETWORKS"), "network", owner));
+    function correctRow(section, results, anyway) {
+      const scroller = section.querySelector(".emby-scroller"), items = section.querySelector(".itemsContainer");
+      const keyed = section.contains(document.activeElement), inUse = keyed || section.matches(":hover") || (scroller?.scrollLeft ?? 0) > 0;
+      if (items) filterOf(JE).correctCards(items, results, { cardClass: "overflowPortraitCard", whole: anyway || !inUse });
+      if (keyed && !section.contains(document.activeElement)) section.querySelector(FOCUSABLE)?.focus({ preventScroll: true });
+      return section;
     }
-    async function fillRows(owner, box, signal, onClear, wasConnected) {
+    function drawRow({ row, results, failed }, signal, owner, onAgain) {
+      const title = text(row.titleKey);
+      const build = (titles) => titles.length > 0 ? rows.createMediaRow(title, titles, row.key, owner) : null;
+      return build(results) ?? (failed ? failedRow(title, signal, async () => {
+        const at = Date.now(), titles = await part(P, "fetchRowResults")(row, signal);
+        onAgain(titles, at);
+        return build(titles);
+      }) : null);
+    }
+    function drawGenres(kind, list, signal, owner, onAgain) {
+      const title = text(kind === "movie" ? "recommendations_movie_genres" : "recommendations_tv_genres");
+      const build = (genres) => genres.length > 0 ? rows.createGenreTileRow(title, genres, kind, owner) : null;
+      return list ? build(list) : failedRow(title, signal, async () => {
+        const again = await part(P, "fetchGenreSlider")(kind, true);
+        if (!again) throw new Error("The genres could not be read");
+        if (!signal.aborted) P[kind === "movie" ? "MOVIE_GENRES" : "TV_GENRES"] = again;
+        onAgain(again);
+        return build(again);
+      });
+    }
+    async function fillRows(owner, box, signal, onAsk, onClear, wasConnected) {
       const state = part(P, "state");
       const { container } = owner;
       const superseded = () => signal.aborted || state.renders.get(container) !== owner;
+      const gone = () => superseded() || wasConnected && !container.isConnected;
       JE.jellyseerrUI?.releasePosters?.(box);
       box.replaceChildren();
+      if (JE.pluginConfig?.JellyseerrEnabled === false) {
+        appendEmpty(owner, box, []);
+        return null;
+      }
+      const loading = element("div", "", box);
+      loading.setAttribute("role", "status");
+      loading.setAttribute("aria-label", text("recommendations_loading"));
+      let titled = false, refused = false;
+      const held = [];
+      let drawFrame = 0;
+      const draw = () => {
+        cancelAnimationFrame(drawFrame);
+        drawFrame = 0;
+        if ((titled || refused) && !gone()) for (const show of held.splice(0)) show();
+      };
+      const drawSoon = () => {
+        if (titled || refused) drawFrame || (drawFrame = requestAnimationFrame(draw));
+      };
+      const place = (title) => {
+        const spot = JE.core?.ui?.createSkeletonRows([title]) ?? element("div", "");
+        spot.className = "je-pad-left je-pad-right";
+        spot.removeAttribute("role");
+        box.appendChild(spot);
+        let there = spot;
+        return (build) => {
+          held.push(() => {
+            there = cameAs.get(there) ?? there;
+            let drawn = null;
+            try {
+              drawn = build(there instanceof HTMLElement && there !== spot ? there : null);
+            } catch (error) {
+              console.error(`${LOG_PREFIX} Failed to draw a row`, error);
+            }
+            const next = drawn ?? document.createComment("");
+            if (next !== there) there.replaceWith(next);
+            there = next;
+          });
+          drawSoon();
+        };
+      };
+      const notUpdated = notUpdatedLine({ label: text("discovery_retry"), press: () => {
+        const keyed = notUpdated.line.contains(document.activeElement);
+        pressed = round + 1;
+        void read(true, true);
+        if (keyed) box.querySelector(".je-recommendations-section")?.querySelector(FOCUSABLE)?.focus({ preventScroll: true });
+      } });
+      notUpdated.line.classList.add("je-pad-left", "je-pad-right");
+      box.appendChild(notUpdated.line);
       const shows = (kind) => part(P, "shownForType")(kind, filterOf(JE).getFilterMode(FILTER_MODULE));
-      const loading = JE.core?.ui?.createSkeletonRows([
-        ...part(P, "ROWS").filter((row) => part(P, "shownForType")(row.kind, filterOf(JE).getFilterMode(FILTER_MODULE))).map((row) => text(row.titleKey)),
-        ...shows("movie") ? [text("recommendations_movie_genres")] : [],
-        ...shows("tv") ? [text("recommendations_tv_genres")] : [],
-        ...shows("movie") ? [text("recommendations_studios")] : [],
-        ...shows("tv") ? [text("recommendations_networks")] : []
-      ]);
-      if (loading) {
-        loading.className = "je-pad-left je-pad-right";
-        loading.setAttribute("aria-label", text("recommendations_loading"));
-        box.appendChild(loading);
-      }
-      let rowResults = [];
-      let movieGenres = [];
-      let tvGenres = [];
-      try {
-        [rowResults, movieGenres, tvGenres] = await Promise.all([
-          part(P, "fetchAllRows")(signal),
-          part(P, "fetchGenreSlider")("movie"),
-          part(P, "fetchGenreSlider")("tv")
-        ]);
-      } catch (error) {
-        if (isAbortError(error)) return;
-        console.error(`${LOG_PREFIX} Failed to load rows`, error);
-      }
-      if (superseded()) return;
-      if (wasConnected && !container.isConnected) {
-        part(P, "disposeRender")(container);
-        return;
-      }
-      P.MOVIE_GENRES = movieGenres;
-      P.TV_GENRES = tvGenres;
-      loading?.remove();
-      if (rowResults.some((entry) => entry.results.length > 0)) appendRows(owner, box, rowResults);
-      else if (part(P, "isNarrowed")() && !rowResults.some((entry) => entry.failed)) appendNothingMatches(box, onClear);
-      else appendEmpty(owner, box, rowResults);
+      const places = new Map(part(P, "ROWS").filter((row) => shows(row.kind)).map((row) => [row, place(text(row.titleKey))]));
+      const kinds = ["movie", "tv"].filter(shows);
+      const genrePlaces = kinds.map((kind) => [kind, place(text(kind === "movie" ? "recommendations_movie_genres" : "recommendations_tv_genres"))]);
+      if (shows("movie")) place(text("recommendations_studios"))(() => rows.createTileRow(text("recommendations_studios"), part(P, "STUDIOS"), "studio", owner));
+      if (shows("tv")) place(text("recommendations_networks"))(() => rows.createTileRow(text("recommendations_networks"), part(P, "NETWORKS"), "network", owner));
+      const last = /* @__PURE__ */ new Map(), genresDrawn = /* @__PURE__ */ new Map();
+      let round = 0, renewing = false, unread = true;
+      let pressed = 0;
+      const sayAway = (asked) => {
+        if (!gone() && asked === round && titled) notUpdated.say(text("discovery_load_failed"));
+      };
+      const onRow = (result, asked = round) => {
+        if (gone() || asked !== round) return;
+        const before = last.get(result.row);
+        if (result.error && !renewing && before?.results.length && outlasts(JE.live?.kept, result.error, before.at)) {
+          titled = true;
+          sayAway(asked);
+          return drawSoon();
+        }
+        last.set(result.row, result);
+        refused || (refused = result.failed && !!before?.results.length);
+        if (result.noAccount && (titled || refused)) {
+          round++;
+          titled = false;
+          box.replaceChildren();
+          appendEmpty(owner, box, [result]);
+          return;
+        }
+        const anyway = renewing || asked === pressed;
+        places.get(result.row)?.((drawn) => drawn?.querySelector(".itemsContainer") && result.results.length > 0 ? correctRow(drawn, result.results, anyway) : drawRow(result, signal, owner, (results, at) => {
+          if (last.get(result.row) === result) last.set(result.row, { row: result.row, results, failed: false, at });
+        }));
+        titled || (titled = result.results.length > 0);
+        drawSoon();
+      };
+      const readGenres = async (kind, asked) => {
+        const list = await part(P, "fetchGenreSlider")(kind);
+        if (gone() || asked !== round) return;
+        P[kind === "movie" ? "MOVIE_GENRES" : "TV_GENRES"] = list ?? [];
+        const read2 = JSON.stringify(list), anyway = renewing;
+        genrePlaces.find(([of]) => of === kind)?.[1]((drawn) => {
+          if (genresDrawn.get(kind) === read2 || !anyway && drawn?.querySelector(".itemsContainer")) return drawn;
+          genresDrawn.set(kind, read2);
+          return drawGenres(kind, list, signal, owner, (again) => {
+            genresDrawn.set(kind, JSON.stringify(again));
+          });
+        });
+      };
+      const read = async (asks, quietly = false) => {
+        const mine = ++round;
+        renewing = mine > 1 && (renewing || !quietly);
+        titled = refused = false;
+        unread || (unread = asks);
+        if (asks) notUpdated.say(null);
+        try {
+          if (asks || unread) {
+            const reading = new AbortController(), end = () => {
+              reading.abort();
+            };
+            signal.addEventListener("abort", end, { once: true, signal: reading.signal });
+            onAsk(() => {
+              if (mine === round && !renewing) {
+                round++;
+                end();
+              }
+            });
+            await Promise.race([
+              new Promise((resolve) => {
+                reading.signal.addEventListener("abort", resolve, { once: true });
+              }),
+              Promise.all([part(P, "fetchAllRows")(reading.signal, (row) => onRow(row, mine), () => {
+                sayAway(mine);
+              }), readGenres("movie", mine), readGenres("tv", mine)])
+            ]);
+          } else for (const row of [...last.values()]) onRow(row);
+        } catch (error) {
+          if (isAbortError(error)) return false;
+          console.error(`${LOG_PREFIX} Failed to load rows`, error);
+        }
+        if (superseded()) return false;
+        if (mine !== round) return true;
+        renewing = unread = false;
+        if (gone()) {
+          part(P, "disposeRender")(container);
+          return false;
+        }
+        if (titled) {
+          draw();
+          loading.remove();
+          return true;
+        }
+        const rowResults = [...last.values()];
+        box.replaceChildren();
+        if (part(P, "isNarrowed")() && !rowResults.some((entry) => entry.failed)) appendNothingMatches(box, onClear);
+        else appendEmpty(owner, box, rowResults);
+        return false;
+      };
+      return await read(true) ? read : null;
     }
     function toolbarControls(bar, place, onChange, profiles) {
       const facade = filterOf(JE);
@@ -458,6 +730,14 @@
       return button ? [type, button] : [type];
     }
     const syncs = /* @__PURE__ */ new Map();
+    const renewals = /* @__PURE__ */ new Map();
+    const holds = /* @__PURE__ */ new Map();
+    function renewRows({ answers, words }) {
+      part(P, "sweepRenders")();
+      for (const [container, renew] of [...renewals]) {
+        (words ? renderInto(container) : renew(answers)).catch((error) => console.error(`${LOG_PREFIX} Failed to follow the settings`, error));
+      }
+    }
     function syncFilters() {
       for (const [container, sync] of [...syncs]) {
         if (container.isConnected) sync();
@@ -486,13 +766,34 @@
       });
       let filled = "";
       let rowsController = null;
-      const fill = () => {
-        filled = part(P, "filterSignature")();
+      let renewal = null, coming = false, endRead = () => {
+      };
+      const fill = async () => {
+        renewal = null;
+        coming = true;
         rowsController?.abort();
         const controller = rowsController = new AbortController();
         signal.addEventListener("abort", () => controller.abort(), { once: true, signal: controller.signal });
-        return fillRows(owner, rowsBox, controller.signal, clear, wasConnected);
+        const there = await fillRows(owner, rowsBox, controller.signal, (end) => {
+          filled = part(P, "filterSignature")();
+          endRead = end;
+        }, clear, wasConnected);
+        if (rowsController !== controller) return;
+        renewal = there;
+        coming = false;
       };
+      const stands = () => renewal !== null && !!rowsBox.querySelector(".je-recommendations-section");
+      holds.set(container, () => {
+        if (!rowsBox.querySelector(".je-recommendations-section .itemsContainer")) return false;
+        endRead();
+        return true;
+      });
+      renewals.set(container, async (asks, quietly) => {
+        const renew = renewal, controller = rowsController;
+        if (quietly && coming) return;
+        if (!renew || !stands() || JE.pluginConfig?.JellyseerrEnabled === false) return fill();
+        if (!await renew(asks, quietly) && rowsController === controller) renewal = null;
+      });
       const refill = () => {
         fill().catch((error) => console.error(`${LOG_PREFIX} Failed to filter`, error));
       };
@@ -526,17 +827,29 @@
       });
       owner.disposers.push(() => {
         syncs.delete(container);
+        renewals.delete(container);
+        holds.delete(container);
         rowsController?.abort();
       });
       paintTools();
       await fill();
+    }
+    async function showRows(container) {
+      const renew = renewals.get(container);
+      if (!renew) return renderInto(container);
+      if (part(P, "addressHoldsFilters")()) JE.discoveryAddress?.adopt(FILTER_MODULE, null, { withSort: false });
+      syncFilters();
+      await renew(true, true);
     }
     P.trackStickyBar = trackBar;
     P.createMediaRow = rows.createMediaRow;
     P.createTileRow = rows.createTileRow;
     P.createGenreTileRow = rows.createGenreTileRow;
     P.renderInto = renderInto;
+    P.showRows = showRows;
+    P.holdRows = (container) => holds.get(container)?.() ?? false;
     P.syncFilters = syncFilters;
+    P.renewRows = renewRows;
     P.renderForCustomTab = (element2) => {
       if (!element2) return;
       renderInto(element2).catch((error) => console.error(`${LOG_PREFIX} Failed to render`, error));

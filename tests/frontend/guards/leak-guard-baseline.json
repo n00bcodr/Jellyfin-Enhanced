@@ -3,9 +3,6 @@
   "client/src/admin/config/engine/index.ts": {
     "L1-unbounded-cache createEngine base": 1
   },
-  "client/src/admin/config/page/banners.ts": {
-    "L1-unbounded-cache createBanners _jeBannerGroups": 1
-  },
   "client/src/admin/config/page/bindings.ts": {
     "L3-observer createBindings.wire.wireRequestsBannerReactive": 1
   },
@@ -27,8 +24,7 @@
     "L2-global-listener createInitializer.initialize beforeunload": 1
   },
   "client/src/bootstrap/loader/early.ts": {
-    "L5-retry-uncapped loadLoginImageEarly": 1,
-    "L5-retry-uncapped loadSplashScreenEarly": 1
+    "L5-retry-uncapped loadLoginImageEarly": 1
   },
   "client/src/bootstrap/loader/maintenance.ts": {
     "L3-observer injectMaintenanceBanner": 1
@@ -41,12 +37,6 @@
   },
   "client/src/core/ui/runtime.ts": {
     "L2-global-listener createUi scroll": 1
-  },
-  "client/src/features/activity/activity-custom-tab.ts": {
-    "L2-global-listener watchForContainer hashchange": 1
-  },
-  "client/src/features/catchup/catchup-custom-tab.ts": {
-    "L2-global-listener watchForContainer hashchange": 1
   },
   "client/src/features/chrome/active-streams.ts": {
     "L2-global-listener createActiveStreams.bindSession je:user-data-loaded": 1
@@ -69,52 +59,28 @@
     "L2-global-listener createEvents.installVisibility visibilitychange": 1
   },
   "client/src/features/chrome/header-actions.ts": {
-    "L2-global-listener createHeaderActions.getTray hashchange": 1,
     "L2-global-listener createHeaderActions.getTray resize": 1,
     "L3-observer createHeaderActions": 1
   },
   "client/src/features/chrome/login-image.ts": {
-    "L1-unbounded-cache createLoginImage imageCache": 1,
-    "L2-global-listener createLoginImage.initializeLoginImage beforeunload": 1,
-    "L2-global-listener createLoginImage.watchRoutes hashchange": 1,
-    "L2-global-listener createLoginImage.watchRoutes popstate": 1,
-    "L2-global-listener createLoginImage.watchRoutes viewshow": 1
+    "L1-unbounded-cache createLoginImage imageCache": 1
   },
   "client/src/features/chrome/native-tabs.ts": {
     "L2-global-listener createNativeTabs.start keydown": 1,
     "L2-global-listener createNativeTabs.start pointerdown": 1,
     "L3-observer createNativeTabs.syncBackdrop": 1
   },
-  "client/src/features/chrome/theme-selector.ts": {
-    "L5-retry-uncapped createThemeSelector.initialize": 1
-  },
   "client/src/features/details-providers/arr-links.ts": {
-    "L2-global-listener (module) je:user-data-loaded": 1,
-    "L2-global-listener initializeArrLinksScript click": 1
+    "L2-global-listener (module) je:user-data-loaded": 1
   },
   "client/src/features/details-providers/colored-ratings.ts": {
-    "L2-global-listener (module) beforeunload": 1,
-    "L2-global-listener (module) visibilitychange": 1,
     "L3-observer setupMutationObserver": 1
-  },
-  "client/src/features/details-providers/elsewhere.ts": {
-    "L2-global-listener initializeElsewhereScript je:user-data-loaded": 1
-  },
-  "client/src/features/details-providers/media-info.ts": {
-    "L1-unbounded-cache (module) languageTagNameCache": 1
   },
   "client/src/features/details-providers/release-dates.ts": {
     "L2-global-listener (module) je:spoiler-state-changed": 1
   },
   "client/src/features/hidden-content/hidden-content-data.ts": {
     "L2-global-listener (module) je:user-data-loaded": 1
-  },
-  "client/src/features/hidden-content/hidden-content-page-init.ts": {
-    "L2-global-listener initialize click": 1,
-    "L2-global-listener initialize hashchange": 2,
-    "L2-global-listener initialize je-hidden-content-changed": 1,
-    "L2-global-listener initialize popstate": 2,
-    "L2-global-listener initialize viewshow": 1
   },
   "client/src/features/hidden-content/hidden-content-save.ts": {
     "L2-global-listener (module) pagehide": 1
@@ -126,7 +92,6 @@
     "L2-global-listener runtime viewhide": 1
   },
   "client/src/features/media-tags/admin/mount.ts": {
-    "L2-global-listener createLifecycle.mountTab beforeunload": 1,
     "L2-global-listener followToolbar resize": 1
   },
   "client/src/features/media-tags/admin/page.ts": {
@@ -200,20 +165,8 @@
   "client/src/features/player/native-track-menu.ts": {
     "L2-global-listener createTrackMenu closing": 1
   },
-  "client/src/features/player/playback-rating-badge.ts": {
-    "L2-global-listener initializePlaybackRatingBadge hashchange": 1,
-    "L2-global-listener initializePlaybackRatingBadge playing": 1
-  },
   "client/src/features/player/playback.ts": {
     "L1-unbounded-cache (module) _tFallbackWarned": 1
-  },
-  "client/src/features/seerr/core/search.ts": {
-    "L2-global-listener installSearch.start click": 2,
-    "L2-global-listener installSearch.start scroll": 1,
-    "L2-global-listener installSearch.start touchstart": 2,
-    "L2-global-listener installSearch.start.initializePageObserver hashchange": 1,
-    "L2-global-listener installSearch.start.initializePageObserver jellyseerr-manual-refresh": 1,
-    "L2-global-listener installSearch.start.initializePageObserver popstate": 1
   },
   "client/src/features/seerr/core/ui/badges.ts": {
     "L1-unbounded-cache installBadges badgeIconTemplates": 1
@@ -226,25 +179,17 @@
   "client/src/features/seerr/core/ui/results.ts": {
     "L2-global-listener installResults jellyseerr-media-requested": 1
   },
-  "client/src/features/seerr/details/details-page/item-details-entry.ts": {
-    "L2-global-listener (module) DOMContentLoaded": 1
-  },
   "client/src/features/seerr/details/hss-discovery-entry.ts": {
     "L2-global-listener (module) click": 1
-  },
-  "client/src/features/seerr/recommendations/recommendations-init.ts": {
-    "L2-global-listener init viewshow": 1
   },
   "client/src/features/settings-panel/ui-panel-template.ts": {
     "L1-unbounded-cache installUiPanelTemplate _tFallbackWarned": 1
   },
   "client/src/features/settings/save.ts": {
-    "L1-unbounded-cache installSave _lastSavedJson": 1,
     "L1-unbounded-cache installSave _saveChain": 1,
     "L2-global-listener installSave je:user-changed": 1
   },
   "client/src/features/shared/helpers.ts": {
-    "L2-global-listener createHelpers beforeunload": 1,
     "L2-global-listener createHelpers je:spoiler-state-changed": 1
   },
   "client/src/host/api-host.ts": {
@@ -252,7 +197,6 @@
     "L4-interval installApi": 1
   },
   "client/src/host/dom-host.ts": {
-    "L2-global-listener browserDomHost.onUnload beforeunload": 1,
     "L3-observer browserDomHost.createObserver": 1
   },
   "client/src/host/navigation-host.ts": {

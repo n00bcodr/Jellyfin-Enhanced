@@ -35,6 +35,9 @@ public class ApiItemInfoAccessTests
             // Jellyfin's user overload: library access and parental rules for that user.
             Library.Setup(m => m.GetItemById<BaseItem>(It.IsAny<Guid>(), It.IsAny<User?>()))
                 .Returns((Guid id, User? user) => user?.Id == Viewer.Id && visible.Contains(id) ? items.GetValueOrDefault(id) : null);
+            // Jellyfin 12 refuses the empty id.
+            Library.Setup(m => m.GetItemById(Guid.Empty)).Throws(new ArgumentException("Guid can't be empty", "id"));
+            Library.Setup(m => m.GetItemById<BaseItem>(Guid.Empty, It.IsAny<User?>())).Throws(new ArgumentException("Guid can't be empty", "id"));
         }
 
         public T Add<T>(T item, bool canSee) where T : BaseItem
@@ -92,6 +95,7 @@ public class ApiItemInfoAccessTests
         var missing = Describe(Call(controller, route, Guid.NewGuid()));
         Assert.StartsWith("404 ", missing);
         Assert.Equal(missing, Describe(Call(controller, route, hidden.Id)));
+        Assert.Equal(missing, Describe(Call(controller, route, Guid.Empty)));
         // An item the caller may see is still named.
         Assert.StartsWith("200 ", Describe(Call(controller, route, shown.Id)));
         Assert.Contains(shown.Name, Describe(Call(controller, route, shown.Id)));

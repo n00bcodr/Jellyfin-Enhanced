@@ -17,7 +17,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    source = SERVER.read_text().split('[] Ratios =', 1)[1].split('};', 1)[0]
+    source = SERVER.read_text(encoding='utf-8').split('[] Ratios =', 1)[1].split('};', 1)[0]
     ratios = []
     for value, tolerance, label in re.findall(r'\(([\d.d /]+),\s*([\d.]+),\s*"([^"]+)"\)', source):
         parts = [float(part.strip().removesuffix('d')) for part in value.split('/')]
@@ -26,7 +26,7 @@ def main():
     if not ratios:
         raise SystemExit('No server aspect ratios found')
     table = START + '    const ratios: readonly (readonly [number, number, string])[] = ' + json.dumps(ratios, separators=(',', ':')) + ';\n' + END
-    old = WEB.read_text()
+    old = WEB.read_text(encoding='utf-8')
     if old.count(START) != 1 or old.count(END) != 1:
         raise SystemExit('Missing or duplicate web aspect table markers')
     before, tail = old.split(START)
@@ -36,7 +36,7 @@ def main():
         if old != output:
             raise SystemExit('Technical ratios are stale: run scripts/generate_technical_ratios.py')
     else:
-        WEB.write_text(output)
+        WEB.write_text(output, encoding='utf-8', newline='\n')
 
 
 if __name__ == '__main__':

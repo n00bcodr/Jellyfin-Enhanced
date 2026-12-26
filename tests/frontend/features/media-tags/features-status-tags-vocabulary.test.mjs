@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../../helpers/harness.mjs';
+import { sessionStub, sharedWindow } from '../../helpers/shared-window.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 // Friday 30 October 2026, 00:00 UTC (the harness runs in UTC).
@@ -12,68 +13,89 @@ const en = JSON.parse(readFileSync(new URL('../../../../Jellyfin.Plugin.Jellyfin
 const translate = (key, params = {}) => Object.entries(params).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), en[key] || key);
 const card = id => `<div class="card" data-id="${id}"><div class="cardBox"><div class="cardScalable"><div class="cardImageContainer"></div><div class="je-tag-host"></div></div><div class="cardText">Title</div></div></div>`;
 
+let heldTimerId = -1;
+/** Timers of a second or more run by hand, from `timers`. Their ids are numbers no window hands out, so the window's own clearTimeout ignores them. */
+function captureLongTimers(window, timers) {
+  const set = window.setTimeout.bind(window);
+  const clear = window.clearTimeout.bind(window);
+  window.setTimeout = (fn, ms) => {
+    if (ms < 1000) return set(fn, ms);
+    const id = heldTimerId--; timers.set(id, { fn, ms }); return id;
+  };
+  window.clearTimeout = id => { if (!timers.delete(id)) clear(id); };
+}
+
+const page = layout => sharedWindow({
+  open() {
+    const renderers = new Map(), session = sessionStub('a', 's');
+    /** The series endpoint, the pipeline's series entry and the card observers of the test on the page. */
+    const live = { observers: [], autoIntersect: true, series: null, aggregate: null, laterAggregate: null };
+    class Observer {
+      constructor(callback) { this.callback = callback; this.targets = new Set(); live.observers.push(this); }
+      observe(target) { this.targets.add(target); if (live.autoIntersect) queueMicrotask(() => this.callback([{ target, isIntersecting: true }])); }
+      unobserve(target) { this.targets.delete(target); }
+      disconnect() { this.targets.clear(); }
+    }
+    const h = createHarness({
+      globals: { IntersectionObserver: Observer },
+      JE: {
+        currentSettings: {}, pluginConfig: {}, t: translate, session,
+        _cacheManager: { register() {}, markDirty() {} },
+        tagPipeline: { tagStripRevision: () => 'none', registerRenderer: (name, r) => renderers.set(name, { ...r, render: (el,item,extras={}) => r.render(el,item,{stripRevision:'none',...extras}) }), getRenderer: name => renderers.get(name), 
+          peekServerEntry: id => id === SERIES ? live.aggregate : null, peekItemFacts: id => id === SERIES ? live.aggregate : null, lookupItemFacts: async () => { live.aggregate ||= await live.laterAggregate; }, clearProcessed() {}, scheduleScan() {} }
+      },
+      apiClient: {
+        getUrl: (path, params) => (params ? `${path}?${new URLSearchParams(params)}` : path),
+        ajax: async ({ url }) => {
+          if (url.includes('status-tags/trending')) return { source: null, movies: {}, series: {} };
+          return live.series(new URLSearchParams(url.split('?')[1]).get('ids').split(','));
+        }
+      }
+    });
+    const files = layout
+      ? ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/status-vocabulary.js', 'tags/statustags.js']
+      : ['core/ui-kit.js', 'core/tag-renderer-base.js', 'tags/status-vocabulary.js', 'tags/statustags.js'];
+    for (const file of files) h.load(file);
+    return Object.assign(h, { renderers, live, userChange: session.listeners });
+  },
+  reset(h, { cards, settings, plugin, captureTimers, ...live }) {
+    const { JE } = h;
+    JE.session.signIn();
+    Object.assign(h.live, { observers: [], timers: new Map(), ...live });
+    JE.currentSettings = { statusTagsEnabled: true, statusTagsTrending: false, ...settings };
+    JE.pluginConfig = { StatusTagsEnabled: true, TmdbEnabled: true, TagCacheServerMode: true, ...plugin };
+    h.window.Date.now = () => NOW;
+    // Dates in English unless a test picks a language.
+    h.document.documentElement.setAttribute('lang', 'en-US');
+    h.document.body.innerHTML = Array.from({ length: cards }, (_, i) => card(`c${i}`)).join('');
+    if (captureTimers) captureLongTimers(h.window, h.live.timers);
+    JE.initializeStatusTags();
+  },
+});
+const plainPage = page(false), layoutPage = page(true);
+
 /**
  * Status Tags over the real tag-renderer factory (and, with `layout`, the
  * layout controller), a fixed clock, and a /status-tags/series endpoint that
  * answers from `series` (TMDB facts per series id) and records each request.
  */
-function setup(t, { settings = {}, plugin = {}, series = {}, cards = 2, layout = false, failSeries = false, autoIntersect = true, captureTimers = false, seriesAggregate = null, storedSeriesAggregate = null } = {}) {
-  const renderers = new Map();
+function setup(t, { settings = {}, plugin = {}, series = {}, cards = 2, layout = false, failSeries = false, autoIntersect = true, captureTimers = false, seriesAggregate = null, laterSeriesAggregate = null } = {}) {
   const seriesCalls = [];
-  const userChange = new Map();
-  const observers = [];
-  class Observer {
-    constructor(callback) { this.callback = callback; this.targets = new Set(); observers.push(this); }
-    observe(target) { this.targets.add(target); if (autoIntersect) queueMicrotask(() => this.callback([{ target, isIntersecting: true }])); }
-    unobserve(target) { this.targets.delete(target); }
-    disconnect() { this.targets.clear(); }
-  }
-  const h = createHarness({
-    html: Array.from({ length: cards }, (_, i) => card(`c${i}`)).join(''),
-    globals: { IntersectionObserver: Observer },
-    JE: {
-      currentSettings: { statusTagsEnabled: true, statusTagsTrending: false, ...settings },
-      pluginConfig: { StatusTagsEnabled: true, TmdbEnabled: true, TagCacheServerMode: true, ...plugin },
-      t: translate,
-      session: { getUserId: () => 'a', getServerId: () => 's', getEpoch: () => 0, isCurrent: () => true, onUserChange: (name, fn) => userChange.set(name, fn) },
-      _cacheManager: { register() {}, markDirty() {} },
-      tagPipeline: { tagStripRevision: () => 'none', registerRenderer: (name, r) => renderers.set(name, { ...r, render: (el,item,extras={}) => r.render(el,item,{stripRevision:'none',...extras}) }), getRenderer: name => renderers.get(name), peekServerEntry: id => id === SERIES ? seriesAggregate : null, lookupServerEntries: async () => { seriesAggregate ||= await storedSeriesAggregate; }, clearProcessed() {}, scheduleScan() {} }
+  const h = (layout ? layoutPage : plainPage)(t, {
+    cards, settings, plugin, autoIntersect,
+    series: async ids => {
+      seriesCalls.push(ids);
+      if (failSeries) throw new Error('down');
+      if (typeof series === 'function') return series(ids, seriesCalls.length);
+      return Object.fromEntries(ids.filter(id => series[id]).map(id => [id, series[id]]));
     },
-    apiClient: {
-      getUrl: (path, params) => (params ? `${path}?${new URLSearchParams(params)}` : path),
-      ajax: async ({ url }) => {
-        if (url.includes('status-tags/trending')) return { source: null, movies: {}, series: {} };
-        const ids = new URLSearchParams(url.split('?')[1]).get('ids').split(',');
-        seriesCalls.push(ids);
-        if (failSeries) throw new Error('down');
-        if (typeof series === 'function') return series(ids, seriesCalls.length);
-        return Object.fromEntries(ids.filter(id => series[id]).map(id => [id, series[id]]));
-      }
-    }
+    aggregate: seriesAggregate, laterAggregate: laterSeriesAggregate, captureTimers,
   });
-  t.after(() => h.close());
-  h.window.Date.now = () => NOW;
-  const timers = new Map();
-  if (captureTimers) {
-    const set = h.window.setTimeout.bind(h.window);
-    const clear = h.window.clearTimeout.bind(h.window);
-    h.window.setTimeout = (fn, ms) => {
-      if (ms < 1000) return set(fn, ms);
-      const id = Symbol(); timers.set(id, { fn, ms }); return id;
-    };
-    h.window.clearTimeout = id => { if (!timers.delete(id)) clear(id); };
-  }
-  // Dates in English unless a test picks a language.
-  h.document.documentElement.setAttribute('lang', 'en-US');
-  const files = layout
-    ? ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/status-vocabulary.js', 'tags/statustags.js']
-    : ['core/ui-kit.js', 'core/tag-renderer-base.js', 'tags/status-vocabulary.js', 'tags/statustags.js'];
-  for (const file of files) h.load(file);
-  h.JE.initializeStatusTags();
+  const { renderers, userChange, live: { observers, timers } } = h;
   const hosts = [...h.document.querySelectorAll('.je-tag-host')];
   const renderer = renderers.get('status');
-  return Object.assign(h, {
-    hosts, seriesCalls, userChange, renderer, observers, timers,
+  return {
+    ...h, hosts, seriesCalls, userChange, renderer, observers, timers,
     intersect(host, isIntersecting = true) { observers.forEach(o => o.callback([{ target: host, isIntersecting }])); },
     /** Render a server tag-cache entry into a card the way the pipeline does. */
     show(entry, host = hosts[0], id = 'item1') {
@@ -89,7 +111,7 @@ function setup(t, { settings = {}, plugin = {}, series = {}, cards = 2, layout =
      *  microtasks (the card's intersection callback, which queues the request) have run: started before them, a process
      *  descheduled for 30 ms in between reaches the end of the 60 ms first. */
     flush: async () => { await new Promise(resolve => setImmediate(resolve)); await new Promise(resolve => setTimeout(resolve, 60)); }
-  });
+  };
 }
 
 const movie = fields => ({ Type: 'Movie', TmdbId: '1', DateCreated: OLD, PremiereDate: OLD, ...fields });
@@ -266,7 +288,6 @@ test('compact density swaps in the short labels; full density keeps the long one
       await h.flush(); // the series facts Complete Season needs
       assert.equal(h.badge(), density === 'full' ? full : compact, `${density}: ${full}`);
     }
-    h.close();
   }
 });
 
@@ -349,7 +370,6 @@ test('no series lookups without a TMDB key, with Status Tags off for the server,
     h.show(show(), h.hosts[0], SERIES);
     await h.flush();
     assert.deepEqual(h.seriesCalls, [], JSON.stringify({ plugin, settings }));
-    h.close();
   }
 });
 
@@ -471,6 +491,25 @@ test('one schedule observer gates offscreen, detached and recycled cards, includ
 });
 
 
+test('the cards that wait for a schedule are looked at only when a card can have gone or become another', async t => {
+  const h = setup(t, { cards: 2, autoIntersect: false }), ids = ['1'.repeat(32), '2'.repeat(32)];
+  ids.forEach((id, i) => h.show(show(), h.hosts[i], id));
+  await h.flush();
+  let looks = 0;
+  const { get } = Object.getOwnPropertyDescriptor(h.window.Node.prototype, 'isConnected');
+  Object.defineProperty(h.hosts[0], 'isConnected', { get() { looks++; return get.call(this); } });
+  const change = async act => { looks = 0; act(); await h.flush(); return looks; };
+  const add = (html, parent = h.document.body) => { parent.insertAdjacentHTML('beforeend', html); return parent.lastElementChild; };
+  const panel = add('<div id="jellyfin-enhanced-panel"><p></p></div>'), tags = add('<div class="card"><div class="je-tag-host"><i></i></div></div>');
+  await h.flush();
+  assert.equal(await change(() => { add('<b></b>', panel); panel.querySelector('p').remove(); }), 0, 'the settings panel draws');
+  assert.equal(await change(() => tags.querySelector('i').remove()), 0, 'a tag is redrawn');
+  assert.equal(await change(() => add('<div class="card"></div>')), 0, 'more cards arrive');
+  assert.ok(await change(() => tags.remove()) > 0, 'a card is taken away');
+  assert.ok(await change(() => { h.hosts[0].closest('.card').dataset.id = 'recycled'; }) > 0, 'a card shows another item');
+});
+
+
 test('a per-id upstream retry marker preserves prior facts and schedules a five-minute retry', async t => {
   let now = NOW;
   const timers = new Map();
@@ -478,7 +517,7 @@ test('a per-id upstream retry marker preserves prior facts and schedules a five-
     ? facts({ nextAired: { date: '2026-10-31', season: 1, episode: 2 } }) : { retry: true }])) });
   const originalSetTimeout = h.window.setTimeout.bind(h.window);
   h.window.setTimeout = (fn, ms) => {
-    if (ms >= 5 * 60 * 1000 && ms <= 60 * 60 * 1000) { const id = Symbol(); timers.set(id, { fn, ms }); return id; }
+    if (ms >= 5 * 60 * 1000 && ms <= 60 * 60 * 1000) { const id = heldTimerId--; timers.set(id, { fn, ms }); return id; }
     return originalSetTimeout(fn, ms);
   };
   h.window.clearTimeout = id => timers.delete(id);
@@ -555,8 +594,8 @@ test('a recent special cannot freshen an old final regular episode', async t => 
   assert.equal(h.key(h.hosts[1]), null);
 });
 
-test('an episode-only page resolves its final regular episode from the confirmed stored parent aggregate', async t => {
-  const h = setup(t, { storedSeriesAggregate: Promise.resolve(show({
+test('an episode-only page resolves its final regular episode from the tag entry of its series, which it asks for', async t => {
+  const h = setup(t, { laterSeriesAggregate: Promise.resolve(show({
     LatestEpisodeIndex: { Season: 1, Episode: 10 }, LatestEpisodeAired: ago(2) })),
     series: { [SERIES]: facts({ status: 'Ended', lastAired: { date: '2026-10-29', season: 0, episode: 8 }, seasonEpisodes: { 1: 10 } }) } });
   h.show(episode({ SeasonNumber: 1, EpisodeNumber: 10, PremiereDate: ago(2) }));
@@ -775,8 +814,25 @@ test('pagehide drops late schedule answers and pageshow resumes with a fresh lif
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(h.timers.size, 0, 'late answer cannot restart timers');
-  h.window.dispatchEvent(new h.window.Event('pageshow'));
+  h.window.dispatchEvent(new h.window.PageTransitionEvent('pageshow', { persisted: true }));
   assert.equal(h.timers.size, 1, 'bfcache return rearms midnight');
+});
+
+// jellyfin-web dispatches a bubbling legacy `pageshow` on the view it shows at every in-app navigation, and a page's
+// first load ends in one of its own: neither is a return from the back/forward cache.
+test('an in-app navigation (jellyfin-web\'s view pageshow) and the page\'s first load do not redraw every status tag', async t => {
+  const h = setup(t);
+  let redrawn = 0;
+  const { reinitialize } = h.JE.core.tagRenderer;
+  h.JE.core.tagRenderer.reinitialize = (...args) => { redrawn++; return reinitialize(...args); };
+  t.after(() => { h.JE.core.tagRenderer.reinitialize = reinitialize; });
+  const view = h.document.body.appendChild(Object.assign(h.document.createElement('div'), { className: 'page' }));
+  view.dispatchEvent(new h.window.CustomEvent('pageshow', { bubbles: true }));
+  assert.equal(redrawn, 0, 'the view change leaves the tags as they are');
+  h.window.dispatchEvent(new h.window.PageTransitionEvent('pageshow', { persisted: false }));
+  assert.equal(redrawn, 0, 'so does the first load');
+  h.window.dispatchEvent(new h.window.PageTransitionEvent('pageshow', { persisted: true }));
+  assert.equal(redrawn, 1, 'a page back from the cache is redrawn');
 });
 
 // jellyfin-web dispatches a bubbling legacy `pagehide` on the view it leaves at every in-app navigation (window sees it

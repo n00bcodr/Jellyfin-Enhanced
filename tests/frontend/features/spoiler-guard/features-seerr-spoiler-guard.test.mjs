@@ -204,7 +204,8 @@ function spoilerState(t, plugin = async () => stateFixture(), JE = {}) {
 }
 
 test('a guard change drops every response the server shapes per title', async t => {
-  const expected = ['jellyseerr', 'tmdb', 'mdblist-ratings'];
+  // '/arr/': the calendar's next month and the next page of the requests, on their way when the guard changes.
+  const expected = ['jellyseerr', 'tmdb', 'mdblist-ratings', '/arr/'];
   for (const [name, change] of [
     ['series on', s => s.enableForSeries('AA-BB')], ['series off', s => s.disableForSeries('AA-BB')],
     ['movie on', s => s.enableForMovie('AA-BB', 'Film')], ['movie off', s => s.disableForMovie('AA-BB')],
@@ -260,12 +261,13 @@ test('the Seerr toggle only says pending for a title that has not arrived', asyn
   assert.match(waiting.button.textContent, /spoiler_blur_pending_button_on/);
 });
 
-test('changing the guard from More Info reopens it with what the server now sends', async t => {
+test('changing the guard from More Info leaves the window open: it is filled anew when the server tells of the change', async t => {
   const h = seerrToggle(t);
   assert.equal(h.button.getAttribute('aria-pressed'), 'false');
   h.button.click();
   await h.settle();
-  assert.deepEqual(h.opened, [[42, 'tv']]);
+  assert.equal(h.button.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(h.opened, []);
 });
 
 test('the toast only promises a later arrival for a title that has not arrived', async t => {
@@ -320,7 +322,7 @@ test('a guard the TMDB id cannot reach comes off through the items the server na
     await h.settle();
     assert.deepEqual(sent, [`/spoiler-blur/pending/${mediaType}/42`, `/spoiler-blur/${route}/aabb`, `/spoiler-blur/${route}/ccdd`]);
     assert.deepEqual(h.toasts, ['spoiler_blur_pending_disabled_toast']);
-    assert.deepEqual(h.opened, [[42, mediaType]]);
+    assert.equal(h.button.getAttribute('aria-pressed'), 'false');
   }
 });
 
@@ -351,7 +353,7 @@ test('a user change during a disable stops it touching the new user\'s guards', 
   }
 });
 
-test('a disable that partly fails says so, and the modal still shows what went through', async t => {
+test('a disable that partly fails says so, and the title still counts as guarded', async t => {
   const h = seerrToggle(t, {
     data: { id: 42, jeSpoilerGuard: true, jeSpoilerGuardItems: ['aabb'] },
     plugin: async (path, options) => {
@@ -363,7 +365,7 @@ test('a disable that partly fails says so, and the modal still shows what went t
   h.button.click();
   await h.settle();
   assert.deepEqual(h.toasts, ['spoiler_blur_pending_error_toast']);
-  assert.deepEqual(h.opened, [[42, 'tv']]);
+  assert.equal(h.button.getAttribute('aria-pressed'), 'true');
 });
 
 test('a disable where nothing went through leaves the modal alone', async t => {
@@ -394,6 +396,23 @@ test('a guard change that lands after the modal is gone does not bring it back',
   }
 });
 
+for (const works of [true, false]) test(`pressed before the list of guards is there, the Seerr toggle keeps a remote's highlight, ${works ? 'and guards once it is' : 'also when it cannot be read'}`, async t => {
+  let answer; const posts = [];
+  const h = seerrToggle(t, { plugin: (path, options) => {
+    if (options?.method) { posts.push(path); return Promise.resolve({ promoted: 'pending' }); }
+    return new Promise((resolve, reject) => { answer = () => { if (works) resolve(stateFixture()); else reject(new Error('offline')); }; });
+  } });
+  if (!works) h.expectConsoleError(/state load failed/);
+  const off = () => [h.button.disabled, h.button.getAttribute('aria-disabled')];
+  h.button.focus(); h.button.click(); h.button.click();
+  assert.deepEqual([off(), posts], [[false, 'true'], []]);
+  answer(); await h.settle();
+  assert.deepEqual([off(), h.document.activeElement === h.button, posts.length], [[false, works ? null : 'true'], true, works ? 1 : 0]);
+  if (works) return;
+  h.button.click(); await h.settle();
+  assert.deepEqual(posts, [], 'without the list nothing is changed');
+});
+
 test('a failed guard change keeps the open modal', async t => {
   const h = seerrToggle(t, { plugin: async (_path, options) => {
     if (options?.method) throw new Error('offline');
@@ -405,10 +424,48 @@ test('a failed guard change keeps the open modal', async t => {
   assert.equal(h.button.disabled, false);
 });
 
+test('OK held too long on the Seerr toggle changes the guard once; letting go or clicking works again at once', async t => {
+  const posts = [];
+  let asked = 0;
+  const h = seerrToggle(t, { plugin: async (path, options) => {
+    if (!options?.method) return stateFixture();
+    posts.push(`${options.method} ${path}`);
+    return options.method === 'DELETE' ? { success: true, removed: true } : { promoted: 'pending' };
+  } });
+  h.state.confirmDisableSpoiler = async () => { asked++; return true; };
+  await h.state.loadState();
+  await h.settle();
+  const press = (key, repeat = false) => {
+    const init = key === 195 ? { key: 'Unidentified', keyCode: 195 } : { key };
+    const event = new h.window.KeyboardEvent('keydown', { ...init, repeat, bubbles: true, cancelable: true });
+    h.button.dispatchEvent(event);
+    if (!event.defaultPrevented) h.button.click();
+    return event;
+  };
+  h.button.focus();
+  press('Enter');
+  assert.equal(press('Enter', true).defaultPrevented, true, 'held Enter does not toggle back');
+  assert.equal(press(' ', true).defaultPrevented, true, 'held Space does not toggle back');
+  assert.equal(press(195, true).defaultPrevented, true, 'held Xbox A does not toggle back');
+  await h.settle();
+  assert.deepEqual([posts, asked, h.button.getAttribute('aria-pressed')], [['POST /spoiler-blur/pending/tv/42'], 0, 'true']);
+  h.button.dispatchEvent(new h.window.KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+  press('Enter');
+  assert.equal(press('Enter', true).defaultPrevented, true, 'held Enter on disable does not turn it back on');
+  await h.settle();
+  assert.deepEqual([posts, asked, h.button.getAttribute('aria-pressed')], [['POST /spoiler-blur/pending/tv/42', 'DELETE /spoiler-blur/pending/tv/42'], 1, 'false']);
+  h.button.click();
+  await h.settle();
+  assert.equal(h.button.getAttribute('aria-pressed'), 'true');
+  h.button.click();
+  await h.settle();
+  assert.deepEqual([asked, h.button.getAttribute('aria-pressed')], [2, 'false']);
+});
+
 function requestRules(t, rules) {
   const h = createHarness({ JE: {
     pluginConfig: { JellyseerrEnabled: true }, t: key => key, session: { getEpoch: () => 0, isCurrent: () => true, onUserChange: () => {} },
-    core: { api: { fetch: async () => rules } },
+    core: { api: { fetch: async url => (/radarr|sonarr/.test(String(url)) ? [{ id: 0, isDefault: true, is4k: false }] : rules) } },
   } });
   t.after(() => h.close());
   h.load('jellyseerr/api.js');
@@ -416,11 +473,11 @@ function requestRules(t, rules) {
 }
 
 test('request override rules see a protected title\'s keywords under their new name', async t => {
-  const rule = { id: 1, sonarrServiceId: 0, keywords: 'anime', profileId: 7, rootFolder: '/anime' };
+  const rule = { id: 1, sonarrServiceId: 0, keywords: '210024', profileId: 7, rootFolder: '/anime' };
   const api = requestRules(t, [rule]);
-  const matched = await api.evaluateOverrideRules({ jeRuleKeywords: [{ name: 'Anime' }] }, 'tv');
-  const other = await api.evaluateOverrideRules({ jeRuleKeywords: [{ name: 'Western' }] }, 'tv');
-  const plain = await api.evaluateOverrideRules({ keywords: [{ name: 'Anime' }] }, 'tv');
+  const matched = await api.evaluateOverrideRules({ jeRuleKeywords: [{ id: 210024, name: 'anime' }] }, 'tv');
+  const other = await api.evaluateOverrideRules({ jeRuleKeywords: [{ id: 5, name: 'Western' }] }, 'tv');
+  const plain = await api.evaluateOverrideRules({ keywords: [{ id: 210024, name: 'anime' }] }, 'tv');
   assert.equal(plain?.profileId, 7);
   assert.equal(matched?.profileId, 7);
   assert.equal(other, null);
@@ -432,8 +489,8 @@ function releaseDates(t, responses, JE = {}) {
     html: '<div id="info"></div>',
     apiClient: { getItem: async () => ({ Type: 'Movie', ProviderIds: { Tmdb: '42' } }) },
     fetch: async () => jsonResponse(responses.shift()),
-    globals: { requestAnimationFrame: fn => { fn(); return 1; } },
-    JE: { pluginConfig: { DEFAULT_REGION: 'US' }, t: key => key, helpers: { addCSS: () => {} }, session: { getEpoch: () => 0, isCurrent: () => true, onUserChange: (key, fn) => listeners.set(key, fn) }, internals: {}, ...JE },
+    JE: { pluginConfig: { DEFAULT_REGION: 'US' }, t: key => key, helpers: { addCSS: () => {} }, session: { getEpoch: () => 0, isCurrent: () => true, onUserChange: (key, fn) => listeners.set(key, fn) }, internals: {},
+      core: { api: { fetch: async url => (await h.window.fetch(url)).json() } }, ...JE },
   });
   t.after(() => h.close());
   h.load('enhanced/itemdetails/features-release-dates.js');
@@ -629,6 +686,9 @@ test('Top Rated keeps a protected title where its hidden score puts it', async t
     card.dataset.id = String(item.id);
     return card;
   } };
+  // What the seerr group gives the sections (the slicing helpers, the address parsers) loads first.
+  h.load('jellyseerr/seamless-scroll.js');
+  h.load('jellyseerr/discovery/discovery-entry.js');
   h.load('jellyseerr/discovery/discovery-filter-utils.js');
   h.JE.discoveryFilter.waitForPageReady = async () => h.document.querySelector('#detail');
   h.JE.discoveryFilter.setupInfiniteScroll = () => {};
@@ -651,27 +711,39 @@ test('Top Rated keeps a protected title where its hidden score puts it', async t
   controller.cleanup();
 });
 
-// Upstream 412f7c72 replaced the inert TV links with phone links (QR codes) and a local trailer player. The rewrite
-// takes the phone links; the player waits for a decision on loading YouTube's iframe API (docs/upstream-sync.json),
-// so on TV a trailer stays an inert tile and upstream's "TV candidates" test waits with it.
-test('TV More Info offers validated phone links; trailers stay inert tiles', t => {
+test('TV More Info offers validated phone links and plays eligible trailers locally', t => {
   const { load, document, render } = moreInfo(t);
   load('core/ui-kit.js');
-  const movie = () => ({ ...fullMovie(), externalIds: { imdbId: 'tt1234567' }, relatedVideos:[{site:'YouTube',type:'Trailer',key:'ABCDEFGHIJK',url:'https://www.youtube.com/watch?v=ABCDEFGHIJK'}], ratings: { imdb: { criticsScore: 8.7, url: 'https://imdb.test' } }, mediaInfo: { status: 5, jellyfinMediaId: 'jf1' } });
+  const movie = () => ({ ...fullMovie(), relatedVideos:[{site:'YouTube',type:'Trailer',key:'ABCDEFGHIJK',url:'https://www.youtube.com/watch?v=ABCDEFGHIJK'}], ratings: { imdb: { criticsScore: 8.7, url: 'https://imdb.test' } }, mediaInfo: { status: 5, jellyfinMediaId: 'jf1' } });
   assert.ok(render(movie()).querySelector('a[target="_blank"][href="https://www.youtube.com/watch?v=ABCDEFGHIJK"]'));
   document.documentElement.classList.add('layout-tv');
   const modal = render(movie());
   assert.equal(modal.querySelector('a[target]'), null);
-  assert.equal(modal.querySelector('a[title="IMDb Rating"]'), null);
-  assert.equal(modal.querySelector('a.trailer-item').getAttribute('href'), '#');
+  assert.equal(modal.querySelector('.trailer-item[href], a[title="IMDb Rating"]'), null);
+  assert.ok(modal.querySelector('button.trailer-item'));
   assert.equal(modal.querySelector('[title="IMDb Rating"]').tagName, 'SPAN');
   const external = [...modal.querySelectorAll('a.je-more-info-rating-badge-item, a.je-more-info-fact:not(.jellyfin)')];
   assert.equal(external.length, 0);
   assert.ok(modal.querySelector('button.tmdb[data-qr]'));
-  assert.equal(modal.querySelector('button.imdb').dataset.qr, 'https://www.imdb.com/title/tt1234567');
   assert.equal(modal.querySelector('.je-more-info-fact.jellyfin').getAttribute('href'), '#!/details?id=jf1');
 });
 
+test('TV candidates are ordered, canonical, limited to six and need no library ID', t => {
+  const {load,document,render} = moreInfo(t);
+  load('core/ui-kit.js');
+  document.documentElement.classList.add('layout-tv');
+  const key='ABCDEFGHIJK', url=`https://www.youtube.com/watch?v=${key}`;
+  const clip={type:'Trailer',site:'YouTube',name:'<b>unsafe</b>',key,url};
+  const draw=entries=>render({...fullMovie(),mediaInfo:{},externalIds:{imdbId:'tt1234567'},relatedVideos:entries});
+  const movie=draw([null,{...clip,type:'Clip'},clip,{...clip,key:'12345678901',url:undefined,type:'Teaser'},...Array(6).fill(clip)]);
+  assert.equal(movie.querySelector('button.imdb').dataset.qr,'https://www.imdb.com/title/tt1234567');
+  assert.deepEqual([...movie.querySelectorAll('button.trailer-item')].map(b=>b.dataset.video),[key,'12345678901',key,key,key,key]);
+  assert.equal(movie.querySelector('.trailer-item b'),null);
+  for(const bad of [{site:'Vimeo'},{key:'too-short'},{key:'abcdefghij☃'},...[url+'&v='+key,url+'x',url+'#',url.replace('https','http'),url.replace('www.','user@www.'),url.replace('.com','.com:444'),url.replace('watch','embed'),'javascript:alert(1)','',null].map(url=>({url}))]){
+    assert.equal(draw([{...clip,...bad}]).querySelector('button.trailer-item,a.trailer-item'),null,JSON.stringify(bad));
+  }
+  assert.equal(draw([]).querySelector('.trailers-section'),null);
+});
 test('desktop trailers keep supplied safe URLs, order and six-slot limit without a player key', t => {
   const {render} = moreInfo(t);
   const urls = ['https://vimeo.com/123?x=1&y=2', 'https://youtu.be/ABCDEFGHIJK?t=10',

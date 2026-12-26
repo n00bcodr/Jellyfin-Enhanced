@@ -56,6 +56,36 @@ test('a re-evaluated bundle keeps one API owner and one set of user-change handl
   assert.equal(h.JE.jellyseerrAPI, first);
 });
 
+test('everything that asks for the Seerr account while it is being looked up shares one request', async t => {
+  const answers = [deferred(), deferred()]; let reads = 0;
+  const h = setup(t, { get: () => answers[reads++].promise });
+  const asked = [h.api.checkUserStatus(), h.api.checkUserStatus(), h.api.checkUserStatus()];
+  assert.equal(h.gets.length, 1);
+  // The next account never shares the former one's lookup.
+  h.switchUser();
+  const next = h.api.checkUserStatus();
+  assert.equal(h.gets.length, 2);
+  answers[0].resolve({ active: true, userFound: true, canRequestAdvanced: true });
+  for (const status of await Promise.all(asked)) assert.equal(status.canRequestAdvanced, true);
+  answers[1].resolve({ active: true, userFound: true, canRequestAdvanced: false });
+  assert.equal((await next).canRequestAdvanced, false);
+  assert.equal((await h.api.checkUserStatus()).canRequestAdvanced, false);
+  assert.equal(h.gets.length, 2);
+});
+
+test('a Seerr address becomes a link only as a web address, configured or mapped, with its sub-path kept', t => {
+  const base = config => setup(t, { config }).api.resolveJellyseerrBaseUrl();
+  assert.equal(base({ JellyseerrBaseUrl: 'https://seerr.example/requests/' }), 'https://seerr.example/requests');
+  assert.equal(base({ JellyseerrBaseUrl: '/seerr' }), '/seerr');
+  assert.equal(base({ JellyseerrBaseUrl: 'javascript:alert(1)//' }), '');
+  // Without a scheme it would be a page beside Jellyfin's own.
+  assert.equal(base({ JellyseerrBaseUrl: 'seerr.example:5055' }), '');
+  assert.equal(base({ JellyseerrBaseUrl: 'seerr.example' }), '');
+  const here = setup(t).window.location.origin;
+  assert.equal(base({ JellyseerrUrlMappings: `${here}|java\tscript:alert(1)`, JellyseerrBaseUrl: 'https://seerr.example' }), '');
+  assert.equal(base({ JellyseerrUrlMappings: `${here}|http://192.0.2.1:5055/` }), 'http://192.0.2.1:5055');
+});
+
 test('SEERR-CORE-08: malformed search results are dropped and a malformed page is a failure, not an empty answer', async t => {
   let answer = { page: 1, totalPages: 3, results: [
     { id: 1, mediaType: 'movie', title: 'Kept' }, { id: 2, mediaType: 'person', name: 'Person' },
@@ -69,6 +99,78 @@ test('SEERR-CORE-08: malformed search results are dropped and a malformed page i
   h.expectConsoleError(/Search failed/);
   assert.deepEqual(plain(await h.api.search('q', 1, { skipCache: true })), { results: [], totalResults: 0 });
   await assert.rejects(h.api.search('q', 2, { skipCache: true, throwOnError: true }), { name: 'SeerrDecodeError' });
+});
+
+test('an answer of Seerr that cannot be read is not kept: the next look asks again, and a good one is kept', async t => {
+  const kept = new Map(); let bad = true;
+  const good = { results: [{ id: 1, mediaType: 'movie', title: 'Kept' }], pageInfo: { pages: 1 } };
+  // As the core client keeps an answer: before anybody has read it.
+  const get = async (url, { cacheKey } = {}) => { if (!kept.has(cacheKey)) kept.set(cacheKey, bad ? { message: 'Login required' } : url.includes('/season/') ? { episodes: [] } : good); return kept.get(cacheKey); };
+  const h = setup(t, { get, JE: { requestManager: { clearCacheMatching: part => { for (const key of kept.keys()) if (key.includes(part)) kept.delete(key); } } } });
+  for (const said of [/Search failed/, /Failed to fetch similar movie/, /Failed to fetch recommendations tv/]) h.expectConsoleError(said);
+  const reads = [() => h.api.search('q'), () => h.api.fetchSimilarMovies(5), () => h.api.fetchRecommendedTvShows(5), () => h.api.fetchIssuesForMedia(5, 'movie').catch(() => ({ results: [] }))];
+  for (const read of reads) assert.deepEqual(plain((await read()).results), []);
+  assert.equal(kept.size, 0);
+  bad = false;
+  for (const read of reads.slice(0, 3)) assert.equal((await read()).results.length, 1);
+  await reads[3]();
+  const asked = kept.size;
+  for (const read of reads) await read();
+  assert.deepEqual([asked, kept.size], [4, 4]);
+  for (const answer of ['a page of a proxy', { message: 'Login required' }]) {
+    h.JE.core.api.fetch = async (_url, { cacheKey }) => { kept.set(cacheKey, answer); return answer; };
+    for (const name of ['fetchMovieDetails', 'fetchTvShowDetails', 'fetchCollectionDetails', 'fetchTvSeasonDetails', 'fetchIssueById', 'fetchMovieCollection', 'fetchUserQuota']) {
+      kept.clear();
+      assert.equal(await h.api[name](5, 1), null);
+      assert.equal(kept.size, 0, name);
+    }
+    // Failures of these reach the window that asked: it says so, instead of drawing empty lists.
+    for (const [name, asked] of [['fetchAdvancedRequestData', 'movie'], ['fetchSonarrLookup', 5]]) {
+      kept.clear();
+      await assert.rejects(h.api[name](asked), { name: 'SeerrDecodeError' });
+      assert.equal(kept.size, 0, name);
+    }
+    kept.clear();
+    assert.deepEqual(plain(await h.api.fetchOverrideRules()), []);
+    assert.equal(kept.size, 0, 'fetchOverrideRules');
+  }
+});
+
+test('the server options of a request: no server at all is an answer, a server that cannot be read is asked for again', async t => {
+  const kept = new Map(), answers = { '/radarr': [], '/radarr/1': { message: 'Login required' } };
+  const get = async (url, { cacheKey } = {}) => { if (!kept.has(cacheKey)) kept.set(cacheKey, answers[url.split('/jellyseerr')[1]] ?? []); return kept.get(cacheKey); };
+  const h = setup(t, { get, JE: { requestManager: { clearCacheMatching: part => { for (const key of kept.keys()) if (key.includes(part)) kept.delete(key); } } } });
+  assert.deepEqual(plain((await h.api.fetchAdvancedRequestData('movie')).servers), []);
+  assert.equal(kept.size, 1, 'an empty list is kept');
+  kept.clear(); answers['/radarr'] = [{ id: 1, name: 'Films', is4k: false, isDefault: true }, { id: 2, name: 'Films 4K', is4k: true, isDefault: true }];
+  const server = id => ({ server: { id }, profiles: [{ id: 4, name: 'HD' }], rootFolders: [], tags: [] });
+  answers['/radarr/2'] = server(2);
+  const servers = async () => plain((await h.api.fetchAdvancedRequestData('movie')).servers.map(({ unread, qualityProfiles }) => [!!unread, qualityProfiles.length]));
+  h.expectConsoleError(/Could not fetch details for radarr server ID 1/);
+  assert.deepEqual(await servers(), [[true, 0], [false, 1]], 'the window is told which one could not be read');
+  answers['/radarr/1'] = server(1);
+  assert.deepEqual(await servers(), [[false, 1], [false, 1]]);
+});
+
+test('what is read ahead for the request rules and the people of "Request as" is asked for again after a message instead of a list', async t => {
+  const kept = new Map(); let bad = true;
+  const good = { '/overrideRule': [{ id: 1, radarrServiceId: 1, profileId: 9 }], '/radarr': [{ id: 1, name: 'Films', is4k: false, isDefault: true }], '/radarr/1': { server: { id: 1 }, profiles: [] },
+    '/user?take=1000': { results: [{ id: 3, displayName: 'Ann' }] } };
+  const get = async (url, { cacheKey } = {}) => {
+    const path = url.split('/jellyseerr')[1];
+    if (!kept.has(cacheKey)) kept.set(cacheKey, bad && (path === '/radarr' || path.startsWith('/user?')) ? { message: 'Login required' } : good[path]);
+    return kept.get(cacheKey);
+  };
+  const h = setup(t, { get, JE: { helpers: { isAdmin: () => true, trackUsage() {} }, requestManager: { clearCacheMatching: part => { for (const key of kept.keys()) if (key.includes(part)) kept.delete(key); } } } });
+  h.api.readRequestDefaults('movie');
+  for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([...kept.values()].filter(answer => answer.message), [], 'the message is not kept');
+  bad = false;
+  assert.equal((await h.api.evaluateOverrideRules({ id: 5 }, 'movie'))?.profileId, 9, 'the first request has its rule');
+  bad = true; kept.clear();
+  await h.api.fetchAdvancedRequestData('movie').catch(() => undefined);
+  bad = false;
+  assert.deepEqual(plain((await h.api.fetchAdvancedRequestData('movie')).users.map(user => user.id)), [3]);
 });
 
 // Firefox with no configured locale reports navigator.language as the string "undefined"; Seerr then got language=undefined.
@@ -100,10 +202,34 @@ test('SEERR-CORE-08: a malformed status, quota or settings answer is not trusted
   assert.equal((await h.api.checkUserStatus()).active, true);
 });
 
+test('an account nobody could say anything about is asked again at once only for whoever asks for that', async t => {
+  let status = { active: false, userFound: false, reason: 'unreachable' };
+  const h = setup(t, { get: async () => status });
+  const reason = async options => (await h.api.checkUserStatus(options)).reason;
+  assert.equal(await reason(), 'unreachable');
+  status = { active: false, userFound: false, reason: 'unlinked' };
+  assert.equal(await reason(), 'unreachable', 'kept for a while');
+  // The page that follows goes by the new answer, also when it asks before it is there.
+  const again = h.api.checkUserStatus({ again: true });
+  assert.deepEqual([await reason(), (await again).reason, await reason()], ['unlinked', 'unlinked', 'unlinked']);
+  status = { active: true, userFound: true };
+  assert.equal(await reason({ again: true }), 'unlinked', 'that was an answer');
+});
+
+test('how Seerr takes requests is known once it was read, for that person only', async t => {
+  const h = setup(t, { get: async () => ({ partialRequestsEnabled: true }) });
+  assert.equal(h.api.knownRequestSettings(), null);
+  await h.api.fetchRequestSettings();
+  assert.deepEqual(plain(h.api.knownRequestSettings()), { partialRequestsEnabled: true, enableSpecialEpisodes: false });
+  h.switchUser();
+  assert.equal(h.api.knownRequestSettings(), null);
+});
+
 test('only the documented request settings are forwarded, and is4k inside them still requests 4K', async t => {
   const h = setup(t);
-  await h.api.requestMedia(42, 'movie', { serverId: 2, userId: 99, seasons: [1], is4k: true, rootFolder: '/m', tags: [1, 'x'] });
-  assert.deepEqual(h.calls[0][1].body, { mediaType: 'movie', mediaId: 42, serverId: 2, is4k: true, rootFolder: '/m', tags: [1] });
+  // userId is "Request as" (upstream a66d70c5); Seerr itself checks that the caller may request for someone else.
+  await h.api.requestMedia(42, 'movie', { serverId: 2, userId: 99, requestedBy: 5, seasons: [1], is4k: true, rootFolder: '/m', tags: [1, 'x'] });
+  assert.deepEqual(h.calls[0][1].body, { mediaType: 'movie', mediaId: 42, serverId: 2, is4k: true, rootFolder: '/m', tags: [1], userId: 99 });
 });
 
 test('an invalid request target or season list is never sent', async t => {
@@ -138,6 +264,20 @@ test('SEERR-CORE-03: an acknowledged answer for a previous account reaches its c
   assert.equal(h.JE.internals.jellyseerrUi.outcomes.at(-1).kind, 'acknowledged');
 });
 
+test('an accepted request is answered at once: the watchlist write that follows holds nothing up and cannot fail it', async t => {
+  for (const outcome of ['pending', 'refused']) {
+    const watchlist = deferred();
+    const h = setup(t, {
+      config: { JellyseerrEnabled: true, AddRequestedMediaToWatchlist: true },
+      post: async path => path.endsWith('/watchlist') ? watchlist.promise : { id: 9 }
+    });
+    if (outcome === 'refused') { h.expectConsoleError('Seerr watchlist'); watchlist.reject(new Error('down')); }
+    assert.equal((await h.api.requestMedia(42, 'movie')).id, 9);
+    assert.deepEqual(h.calls.map(([path]) => path), ['/jellyseerr/request', '/jellyseerr/watchlist']);
+    await flush();
+  }
+});
+
 test('SEERR-CORE-06: a request lost in transport is reported as unknown, re-enabled for an explicit retry, never retried', async t => {
   const lost = Object.assign(new Error('Mutation outcome is unknown'), { name: 'MutationUncertainError' });
   let fail = true;
@@ -146,7 +286,8 @@ test('SEERR-CORE-06: a request lost in transport is reported as unknown, re-enab
   h.JE.jellyseerrUI.configureRequestButton(button, { id: 42, mediaType: 'movie', title: 'Film' }, true, true);
   button.click(); await flush(); await flush();
   assert.equal(h.calls.length, 1); assert.equal(button.disabled, false);
-  assert.match(button.textContent, /Request status unknown/);
+  assert.equal(button.textContent.trim(), 'jellyseerr_btn_request');
+  assert.match(h.toasts.at(-1)[0], /^Film: Request status unknown/);
   assert.equal(h.JE.internals.jellyseerrUi.outcomes.at(-1).kind, 'uncertain');
   fail = false; button.click(); await flush(); await flush();
   assert.equal(h.calls.length, 2); assert.match(button.textContent, /jellyseerr_btn_requested/);
@@ -205,14 +346,19 @@ test('a collection batch sends each movie once, reports unknown outcomes apart f
   h.api.fetchCollectionDetails = async () => ({ parts });
   await h.JE.jellyseerrUI.showCollectionRequestModal(9, 'Saga');
   const button = h.document.createElement('button');
-  await current.o.onSave(current.el, button, () => {});
+  let closed = 0;
+  current.o.onSave(current.el, button, () => { closed++; });
+  assert.equal(closed, 1, 'the dialog closes with the press');
+  for (let i = 0; i < 5; i++) await flush();
   assert.deepEqual(h.calls.map(call => call[1].body.mediaId), [1, 2, 3]);
   // Definite failures and unknown outcomes are counted apart (the second has an English fallback until translated).
   assert.equal(h.toasts.at(-1)[0], 'jellyseerr_toast_collection_requested 1 of 3 jellyseerr_toast_movies jellyseerr_toast_collection_failed_count{"count":1} jellyseerr_toast_collection_uncertain_count{"count":1}');
   // An account change after the first movie: nothing more is sent and nothing is reported to the next account.
-  posts = 10; switchAfter = 11; const before = h.calls.length; const toasts = h.toasts.length;
+  posts = 10; switchAfter = 11; const before = h.calls.length;
   await h.JE.jellyseerrUI.showCollectionRequestModal(9, 'Saga');
-  await current.o.onSave(current.el, button, () => {});
+  current.o.onSave(current.el, button, () => {});
+  const toasts = h.toasts.length;
+  for (let i = 0; i < 5; i++) await flush();
   assert.equal(h.calls.length, before + 1); assert.equal(h.toasts.length, toasts);
 });
 
@@ -252,10 +398,9 @@ test('the season modal reports an unknown outcome instead of a failure', async t
     current = { el, o }; return { modalElement: el, show() {} }; } };
   await h.JE.jellyseerrUI.showSeasonSelectionModal(42, 'tv', 'Show');
   current.el.querySelector('.jellyseerr-season-checkbox[data-season-number="1"]').checked = true;
-  const requestBtn = h.document.createElement('button');
-  await current.o.onSave(current.el, requestBtn, () => {});
-  assert.equal(h.calls.length, 1); assert.equal(requestBtn.disabled, false);
-  assert.match(h.toasts.at(-1)[0], /Request status unknown/);
+  current.o.onSave(current.el, h.document.createElement('button'), () => {}); await flush();
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.toasts.map(([text]) => /^Show: Request status unknown/.test(text)), [true]);
 });
 
 test('SEERR-CORE-08: a malformed result builds no card instead of a broken one', async t => {
@@ -314,6 +459,8 @@ test('SEERR-CORE-09: initializing the search integration twice adds no second se
   h.JE.initializeJellyseerrScript(); const first = adds;
   h.JE.initializeJellyseerrScript();
   assert.equal(adds, first);
+  h.JE.jellyseerrUI.addSeasonModalStyles();
+  assert.deepEqual([...h.document.querySelectorAll('style[id^="jellyseerr"]')].map(style => style.id).sort(), ['jellyseerr-season-styles', 'jellyseerr-styles'], 'each stylesheet once');
 });
 
 test('SEERR-CORE-01: the search integration checks Seerr again for the next account', async t => {
@@ -337,9 +484,14 @@ test('SEERR-CORE-15: the Seerr-only filter keeps the section\'s refresh button',
   assert.ok(title.querySelector('.jellyseerr-refresh-btn'));
 });
 
-test('SEERR-CORE-17: an authentication failure is reported as an account problem, not an unreachable Seerr', async t => {
-  const h = setup(t, { get: async () => { throw { status: 401 }; } });
-  assert.equal((await h.api.checkUserStatus()).reason, 'no_user');
+test('SEERR-CORE-17: an ended sign-in to Jellyfin is neither an account Seerr does not know nor a Seerr that does not answer', async t => {
+  const read = async error => {
+    const h = setup(t, { get: async () => { throw error; } });
+    return [plain(await h.api.checkUserStatus()), h.toasts.map(([text]) => text)];
+  };
+  assert.deepEqual(await read({ status: 401 }), [{ active: false, userFound: false, reason: 'signed_out', message: 'error_signed_out' }, ['error_signed_out']]);
+  assert.equal((await read({ status: 401, responseJSON: { code: 'no_user' } }))[0].reason, 'no_user', 'what the server says of the account counts');
+  assert.equal((await read({ status: 503 }))[0].reason, 'unreachable');
 });
 
 test('SEERR-CORE-18: the last good request settings belong to the account (and server) that read them', async t => {
@@ -348,6 +500,39 @@ test('SEERR-CORE-18: the last good request settings belong to the account (and s
   assert.equal((await h.api.fetchRequestSettings()).partialRequestsEnabled, true);
   fail = true; assert.equal((await h.api.fetchRequestSettings()).partialRequestsEnabled, true, 'an outage keeps this account\'s answer');
   h.switchUser(); assert.equal((await h.api.fetchRequestSettings()).partialRequestsEnabled, false);
+});
+
+test('an untrusted modal subtitle is shown as text', t => {
+  const hostile = '<img src=x onerror="window.compromised=true"> & 日本語';
+  const h = setup(t, { files: ['modal.js'], JE: { core: { api: { fetch: async () => ({}), plugin: async () => ({}) }, ui: { isTvLayout: () => false } } } });
+  h.JE.jellyseerrModal.create({ title: 'T', subtitle: hostile, bodyHtml: '', onSave() {} }).show();
+  const subtitle = h.document.querySelector('.jellyseerr-season-subtitle');
+  assert.equal(subtitle.textContent.trim(), hostile);
+  assert.equal(subtitle.childElementCount, 0);
+});
+
+for (const is4k of [false, true]) test(`advanced request options select the matching ${is4k ? '4K' : 'regular'} default and follow the chosen server`, async t => {
+  const h = setup(t, { files: ['modal.js'], JE: { core: { api: { fetch: async () => ({}), plugin: async () => ({}) }, ui: { isTvLayout: () => false } } } });
+  const modal = h.JE.jellyseerrModal;
+  const { modalElement } = modal.create({ title: 'T', subtitle: 'S', bodyHtml: modal.createAdvancedOptionsHTML('movie'), onSave() {} });
+  modal.populateAdvancedOptions(modalElement, { servers: [
+    { id: 2, name: 'Zulu 4K', isDefault: true, is4k: true, activeProfileId: 20, activeDirectory: '/4k', qualityProfiles: [{ id: 20, name: 'Ultra HD' }], rootFolders: [{ path: '/4k', freeSpace: 1073741824 }] },
+    { id: 3, name: 'Yankee 4K', isDefault: false, is4k: true, activeProfileId: 30, activeDirectory: '/4k-b', qualityProfiles: [{ id: 30, name: 'Remux' }], rootFolders: [{ path: '/4k-b', freeSpace: 0 }] },
+    { id: 1, name: 'Alpha regular', isDefault: true, is4k: false, activeProfileId: 10, activeDirectory: '/movies', qualityProfiles: [{ id: 10, name: 'HD' }], rootFolders: [{ path: '/movies', freeSpace: 0 }] },
+    { id: 4, name: 'Bravo regular', isDefault: false, is4k: false, activeProfileId: 40, activeDirectory: '/movies-b', qualityProfiles: [{ id: 40, name: 'SD' }], rootFolders: [{ path: '/movies-b', freeSpace: 1073741824 }] }
+  ] }, 'movie', is4k);
+  await new Promise(resolve => h.window.setTimeout(resolve, 200)); // it looks for its fields at intervals
+  const field = name => modalElement.querySelector(`#movie-${name}`), options = name => [...field(name).options].map(option => option.textContent);
+  const choose = value => { field('server').value = value; field('server').dispatchEvent(new h.window.Event('change', { bubbles: true })); };
+  assert.deepEqual(['server', 'quality', 'folder'].map(name => field(name).value), is4k ? ['2', '20', '/4k'] : ['1', '10', '/movies']);
+  // Only servers whose 4K mode matches the request are listed (Seerr ignores any other one), alphabetically.
+  assert.deepEqual(options('server'), ['jellyseerr_server_placeholder', ...(is4k ? ['Yankee 4K', 'Zulu 4K'] : ['Alpha regular', 'Bravo regular'])]);
+  choose(is4k ? '3' : '4');
+  assert.deepEqual(options('quality'), ['jellyseerr_quality_placeholder', is4k ? 'Remux' : 'SD']);
+  assert.deepEqual(options('folder'), ['jellyseerr_folder_placeholder', is4k ? '/4k-b (0 Bytes)' : '/movies-b (1 GB)']);
+  choose('');
+  assert.equal(options('quality').length, 1);
+  assert.equal(options('folder').length, 1);
 });
 
 test('advanced options from any caller are validated before they reach the selects', async t => {
@@ -399,12 +584,26 @@ test('the Seerr streaming region is read once per user when the admin option is 
   answer = { region: 'FR', source: 'seerr' };
   assert.equal(await h.api.getStreamingRegion(), 'FR');
   assert.equal(regionCalls(h), 2);
-  // A failure is no region and is asked again; an answer that is not a country is no region.
-  h.switchUser(); answer = new Error('HTTP 503');
+  // A failure is no region, nor is an answer that is not a country or says that Seerr could not be read. Nobody waits for
+  // it a second time within the minute; then it is asked again.
+  const now = h.window.Date.now; let later = 0;
+  h.window.Date.now = () => now() + later;
+  h.switchUser();
+  for (const unread of [new Error('HTTP 503'), { region: 'de<script>', source: 'user' }, { region: null, source: null }]) {
+    const asked = regionCalls(h);
+    answer = unread;
+    assert.equal(await h.api.getStreamingRegion(), null);
+    answer = { region: 'AT', source: 'seerr' }; later += 59_000;
+    assert.equal(await h.api.getStreamingRegion(), null);
+    assert.equal(regionCalls(h), asked + 1);
+    later += 1_500;
+  }
+  assert.equal(await h.api.getStreamingRegion(), 'AT', 'Seerr is back');
+  // Another person, or saved settings, ask at once.
+  h.switchUser(); answer = { region: null, source: null };
   assert.equal(await h.api.getStreamingRegion(), null);
-  answer = { region: 'de<script>', source: 'user' };
-  assert.equal(await h.api.getStreamingRegion(), null);
-  assert.equal(regionCalls(h), 4);
+  h.switchUser(); answer = { region: 'CH', source: 'user' };
+  assert.equal(await h.api.getStreamingRegion(), 'CH');
   // An answer for the previous user never becomes the next user's region.
   h.switchUser(); answer = 'hold';
   const stale = h.api.getStreamingRegion(); await flush();
@@ -450,4 +649,24 @@ test('poster provider icons follow the user\'s Seerr streaming region when the a
   fallback.document.body.append(fallback.JE.jellyseerrUI.createJellyseerrCard({ id: 7, mediaType: 'movie', title: 'T' }, true, true));
   await iconsSettle();
   assert.deepEqual(fallback.asked, ['/watch-providers?items=movie:7&region=GB']);
+});
+
+test('the download popover says the state and the time left in the user\'s language, and in English only what has no text yet', async t => {
+  const words = { downloads_status_queued: 'In der Warteschlange', downloads_status_downloading: 'Lädt', jellyseerr_eta: 'Voraussichtlich {time}' };
+  const show = (extra, missing, lang = 'de') => {
+    const h = setup(t, { files: UI, JE: { translationsLang: lang, core: { api: { fetch: async () => ({}), plugin: async () => ({}) }, ui: { addTouchTapListener() {} }, mediaLanguage: { uiLocale: () => 'de', dateLocale: () => 'de' } }, ...extra } });
+    h.JE.t = (key, params) => (words[key] ?? key).replace('{time}', params?.time ?? '');
+    h.JE.translationsFromEnglish = missing;
+    const button = h.document.createElement('button'); h.document.body.append(button);
+    h.JE.jellyseerrUI.configureRequestButton(button, { id: 1, mediaType: 'movie', mediaInfo: { status: 3, downloadStatus: [
+      { title: 'A', size: 100, sizeLeft: 50, status: 'downloading', estimatedCompletionTime: new Date(Date.now() + 2 * 3600000).toISOString() },
+      { title: 'B', size: null, status: 'queued' }, { title: 'C', size: 10, sizeLeft: 5, status: 'stalled' }] } }, true, true);
+    button.dispatchEvent(new h.window.MouseEvent('mouseenter'));
+    const popover = h.document.querySelector('.jellyseerr-hover-popover');
+    return { status: [...popover.querySelectorAll('.status')].map(e => e.textContent), eta: popover.querySelector('.eta').textContent };
+  };
+  assert.deepEqual(show({}, null), { status: ['Lädt', 'In der Warteschlange', 'Stalled'], eta: 'Voraussichtlich in 2 Stunden' });
+  assert.equal(show({}, new Set(['jellyseerr_eta'])).eta, 'Voraussichtlich in 2 hours', 'the time is in the language of the sentence');
+  words.jellyseerr_eta = 'Estimated {time}';
+  for (const english of ['en', 'en-GB']) assert.equal(show({}, null, english).eta, 'Estimated in 2 hours', `${english}: also where all texts are English and only the dates are German`);
 });

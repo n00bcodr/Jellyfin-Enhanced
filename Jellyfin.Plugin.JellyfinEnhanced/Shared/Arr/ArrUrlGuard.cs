@@ -9,6 +9,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
 {
     public static class ArrUrlGuard
     {
+        /// <summary>What an instance's error says when the guard blocks its address.</summary>
+        internal const string Rejected = "URL rejected by SSRF guard";
+
         private static readonly HashSet<string> _blockedHosts = new(StringComparer.OrdinalIgnoreCase)
         {
             "metadata.google.internal",
@@ -36,6 +39,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
 
         private static bool? TrySyncChecks(string? url, out string host)
         {
+            Infrastructure.Logging.LogText.KeepSignInOut(url);
             host = string.Empty;
             if (string.IsNullOrWhiteSpace(url)) return false;
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
@@ -57,23 +61,40 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
 
         private static bool IsBlockedIp(IPAddress addr, bool allowLinkLocal)
         {
-            // normalize IPv6-mapped IPv4 (literal or DNS-resolved) so the block
-            // list still catches `[::ffff:169.254.169.254]`.
-            if (addr.IsIPv4MappedToIPv6)
-            {
-                addr = addr.MapToIPv4();
-            }
-            if (_blockedIPs.Contains(addr)) return true;
-            // 169.254.0.0/16 — AWS metadata + Windows APIPA + ECS metadata + custom probes
+            // An IPv4 address written as IPv6 is the IPv4 address: [::ffff:169.254.169.254], and what a NAT64 or 6to4
+            // gateway turns back into one.
+            if (EmbeddedIPv4(addr) is { } v4) return IsBlockedIp(v4, allowLinkLocal);
             var bytes = addr.GetAddressBytes();
-            if (bytes.Length == 4 && bytes[0] == 169 && bytes[1] == 254)
+            if (bytes.Length == 4)
             {
-                // 169.254.169.0/24 + 169.254.170.0/24 (IMDS, VPC DNS, ECS / EKS credentials)
-                // stay blocked even for container host aliases.
-                if (bytes[2] == 169 || bytes[2] == 170) return true;
-                return !allowLinkLocal;
+                // 169.254.0.0/16 — AWS metadata + Windows APIPA + ECS metadata + custom probes
+                if (bytes[0] == 169 && bytes[1] == 254)
+                {
+                    // 169.254.169.0/24 + 169.254.170.0/24 (IMDS, VPC DNS, ECS / EKS credentials)
+                    // stay blocked even for container host aliases.
+                    if (bytes[2] == 169 || bytes[2] == 170) return true;
+                    return !allowLinkLocal;
+                }
+
+                // "This network", multicast, broadcast and the reserved rest: no server has one of these.
+                return bytes[0] == 0 || bytes[0] >= 224 || _blockedIPs.Contains(addr);
             }
-            return false;
+
+            // The interface of a link-local address ("%eth0") is no part of it here.
+            addr = new IPAddress(bytes);
+            if (addr.IsIPv6LinkLocal) return !allowLinkLocal;
+            return addr.IsIPv6Multicast || _blockedIPs.Contains(addr);
+        }
+
+        // ::ffff:a.b.c.d (mapped), ::a.b.c.d (the old compatible form, not :: and ::1), 64:ff9b::a.b.c.d (NAT64), 2002:a.b.c.d:: (6to4).
+        private static IPAddress? EmbeddedIPv4(IPAddress addr)
+        {
+            if (addr.AddressFamily != AddressFamily.InterNetworkV6) return null;
+            if (addr.IsIPv4MappedToIPv6) return addr.MapToIPv4();
+            ReadOnlySpan<byte> bytes = addr.GetAddressBytes();
+            if (bytes[..2].SequenceEqual<byte>([0x20, 0x02])) return new IPAddress(bytes[2..6]);
+            var compatible = bytes[..12].IndexOfAnyExcept((byte)0) < 0 && bytes[12..].IndexOfAnyExcept<byte>([0, 1]) >= 0;
+            return compatible || bytes[..12].SequenceEqual<byte>([0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0]) ? new IPAddress(bytes[12..]) : null;
         }
 
         private static bool AreResolvedAddressesAllowed(string host, IPAddress[] addresses)
@@ -87,28 +108,62 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             return true;
         }
 
-        public static bool IsAllowedUrl(string? url)
+        // A computer in the house often answers to its name with its normal address and its IPv6 link-local one. The
+        // second is left out, never connected to, and the name works; a name with nothing else is refused.
+        internal static IPAddress[] WithoutLinkLocal(IPAddress[] addresses)
         {
-            var sync = TrySyncChecks(url, out var host);
-            if (sync.HasValue) return sync.Value;
+            var others = Array.FindAll(addresses, address => !address.IsIPv6LinkLocal);
+            return others.Length > 0 ? others : addresses;
+        }
+
+        /// <summary>Looks a host name up and checks every address it leads to.</summary>
+        /// <param name="host">The host name or a literal address.</param>
+        /// <param name="ct">Cancellation.</param>
+        /// <returns>The addresses to connect to, all allowed.</returns>
+        /// <exception cref="RefusedAddressException">The name, or one of its addresses, is blocked.</exception>
+        /// <exception cref="SocketException">The lookup failed: the host is unreachable, not blocked.</exception>
+        internal static async Task<IPAddress[]> ResolveAllowedAsync(string host, CancellationToken ct)
+        {
+            host = host.TrimEnd('.').ToLowerInvariant();
+            if (_blockedHosts.Contains(host)) throw new RefusedAddressException();
+
+            IPAddress[] addresses;
+            try { addresses = WithoutLinkLocal(await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false)); }
+            catch (ArgumentException) { throw new RefusedAddressException(); }
+
+            if (!AreResolvedAddressesAllowed(host, addresses))
+                throw new RefusedAddressException();
+            return addresses;
+        }
+
+        /// <summary>
+        /// Whether a search URL fails the guard only because its host name doesn't resolve (a DNS
+        /// failure, such as a stopped container or a typo), so the caller can report an unreachable
+        /// instance rather than a blocked address. Literal and blocked hosts are never "unresolved".
+        /// </summary>
+        /// <param name="url">The instance URL.</param>
+        /// <param name="ct">Cancellation.</param>
+        /// <returns>True when the name lookup itself failed.</returns>
+        internal static async Task<bool> IsSearchHostUnresolvedAsync(string url, CancellationToken ct)
+        {
+            if (TrySyncChecks(url, out var host) != null)
+                return false;
 
             try
             {
-                var addresses = Dns.GetHostAddresses(host);
-                if (!AreResolvedAddressesAllowed(host, addresses))
-                    return false;
-            }
-            catch (SocketException)
-            {
-                // DNS resolution failed — let the subsequent HTTP call surface its own error.
-                // Hostname alone passed the allow-list; let the request proceed.
-            }
-            catch (ArgumentException)
-            {
+                await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
                 return false;
             }
+            catch (SocketException) { return true; }
+            catch (ArgumentException) { return false; }
+        }
 
-            return true;
+        // The search client sends keys with writes too, so a name that is not found does not pass here either.
+        internal static async Task<bool> IsAllowedSearchUrlAsync(string url, CancellationToken ct)
+        {
+            if (TrySyncChecks(url, out var host) == false) return false;
+            try { return (await ResolveAllowedAsync(host, ct).ConfigureAwait(false)).Length > 0; }
+            catch (Exception ex) when (ex is RefusedAddressException or SocketException) { return false; }
         }
 
         public static async Task<bool> IsAllowedUrlAsync(string? url, CancellationToken ct = default)
@@ -118,42 +173,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
 
             try
             {
-                var addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
-                if (!AreResolvedAddressesAllowed(host, addresses))
-                    return false;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
+                await ResolveAllowedAsync(host, ct).ConfigureAwait(false);
+                return true;
             }
             catch (SocketException)
             {
-                // See sync variant — pass-through on resolver errors.
+                // Not known is not blocked: the request reports a failed lookup itself, and GuardedConnect looks again.
+                return true;
             }
-            catch (ArgumentException)
+            catch (RefusedAddressException)
             {
                 return false;
             }
-
-            return true;
         }
 
-        // Logging variants used by the controllers (restructure S2.0b, moved from JellyfinEnhancedController).
-        public static bool IsAllowedUrl(string url, Logger logger)
-        {
-            var allowed = Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr.ArrUrlGuard.IsAllowedUrl(url);
-            if (!allowed && !string.IsNullOrWhiteSpace(url))
-            {
-                // Log at Error so admins can diagnose "instance doesn't return data"
-                // issues caused by a URL that hits the block list (e.g. metadata endpoints, loopback).
-                logger.Error($"IsAllowedUrl rejected outbound URL: {url}");
-            }
-            return allowed;
-        }
-
-        // Async variant used by request-path fan-out helpers so the DNS resolution inside the
-        // shared guard doesn't block the request thread before the first await — otherwise N
-        // instances serialize their DNS lookups in the Select() prelude (Codex pass-3 P2).
+        // For the controllers: a refusal is logged. There is no version that blocks: a name lookup can take seconds,
+        // and N instances would look theirs up one after the other before the first request goes out.
         public static async Task<bool> IsAllowedUrlAsync(string url, Logger logger, CancellationToken ct)
         {
             var allowed = await Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr.ArrUrlGuard.IsAllowedUrlAsync(url, ct).ConfigureAwait(false);

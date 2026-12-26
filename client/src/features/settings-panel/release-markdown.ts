@@ -1,3 +1,5 @@
+import { parseHttpUrl } from '../../core/http-url';
+
 /** Callout icons, already rendered by the icon module. */
 export interface CalloutIcons { WARNING: string; NOTE: string; TIP: string; IMPORTANT: string }
 type Callout = keyof CalloutIcons;
@@ -69,11 +71,11 @@ export function decodeRelease(value: unknown, repository: string): ReleaseView {
         tagName: field('tag_name'),
         published: publishedAt === null ? new Date(0)
             : typeof publishedAt === 'string' || typeof publishedAt === 'number' ? new Date(publishedAt) : new Date(NaN),
-        htmlUrl: typeof url === 'string' && /^https?:\/\//i.test(url) ? url : `https://github.com/${repository}/releases/latest`,
+        htmlUrl: typeof url === 'string' && parseHttpUrl(url) ? url : `https://github.com/${repository}/releases/latest`,
     };
 }
 
-/** Release notes as shown: the body cut at 3000 characters, or a placeholder. */
-export function releaseNotesText(body: string | undefined): string {
-    return body ? (body.length > 3000 ? body.substring(0, 3000) + '...' : body) : 'No release notes available.';
+/** Release notes as shown: the body cut at 3000 characters, or what is said of a release without any. */
+export function releaseNotesText(body: string | undefined, none: string): string {
+    return body ? (body.length > 3000 ? body.substring(0, 3000) + '...' : body) : none;
 }

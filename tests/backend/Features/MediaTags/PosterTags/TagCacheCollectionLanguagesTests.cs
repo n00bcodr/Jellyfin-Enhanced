@@ -101,10 +101,13 @@ public class TagCacheCollectionLanguagesTests
         cache.TryGetEntry(item.Id, out var entry) ? entry.LastUpdated : throw new InvalidOperationException("no entry for " + item.Name);
 
     /// <summary>Runs <paramref name="body"/> with a fresh cache over <paramref name="library"/>.</summary>
-    private static void WithCache(Library library, Action<TagCacheService> body)
+    /// <param name="library">The library.</param>
+    /// <param name="body">What to do with the cache.</param>
+    /// <param name="serverMode">Whether the server keeps the cache; when it does not, every entry is built when asked for.</param>
+    private static void WithCache(Library library, Action<TagCacheService> body, bool serverMode = true)
     {
         using var f = new ApiPluginFixture();
-        f.Plugin.Configuration.TagCacheServerMode = true;
+        f.Plugin.Configuration.TagCacheServerMode = serverMode;
         var previous = BaseItem.LibraryManager;
         var previousLogger = BaseItem.Logger;
         BaseItem.LibraryManager = library.Mock.Object;
@@ -113,7 +116,7 @@ public class TagCacheCollectionLanguagesTests
         try
         {
             using var cache = new TagCacheService(library.Mock.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
-            cache.BuildFullCache(null, CancellationToken.None);
+            if (serverMode) cache.BuildFullCache(null, CancellationToken.None);
             body(cache);
         }
         finally
@@ -121,6 +124,96 @@ public class TagCacheCollectionLanguagesTests
             BaseItem.LibraryManager = previous;
             BaseItem.Logger = previousLogger;
         }
+    }
+
+    /// <summary>
+    /// A child whose rating limit hides one title of a collection got that title's languages in the collection's tags,
+    /// though Jellyfin does not list it for them: the tags name only what the members this user can see carry, and a
+    /// series counts with the episodes this user can see. Everyone who sees every member gets the whole union, and a
+    /// member hidden later reaches a copy the browser already holds.
+    /// </summary>
+    [Fact]
+    public void ACollectionNamesOnlyTheLanguagesOfTheMembersAUserCanSee()
+    {
+        var library = new Library();
+        var open = new Movie { Id = Guid.NewGuid(), Name = "Open", Sources = Tracks("eng") };
+        var secret = new Movie { Id = Guid.NewGuid(), Name = "Secret", Sources = Tracks("fre") };
+        var show = new Series { Id = Guid.NewGuid(), Name = "Show" };
+        Episode Make(int number, string audio) => new() { Id = Guid.NewGuid(), SeriesId = show.Id, ParentId = show.Id, ParentIndexNumber = 1, IndexNumber = number, Sources = Tracks(audio) };
+        var seen = Make(1, "jpn");
+        var late = Make(2, "kor");
+        LinkedChild Link(BaseItem item) => new() { ItemId = item.Id };
+        var box = new BoxSet { Id = Guid.NewGuid(), Name = "Box", LinkedChildren = [Link(open), Link(secret), Link(show)] };
+        library.Items.AddRange(new BaseItem[] { open, secret, show, seen, late, box });
+        var child = new Jellyfin.Database.Implementations.Entities.User("child", "default", "default") { Id = Guid.NewGuid(), MaxParentalRatingScore = 10 };
+        var adult = new Jellyfin.Database.Implementations.Entities.User("adult", "default", "default") { Id = Guid.NewGuid() };
+        var hidden = new List<BaseItem> { secret, late };
+        var all = library.Mock.Object.GetItemIds(new InternalItemsQuery());
+        library.Mock.Setup(l => l.GetItemIds(It.Is<InternalItemsQuery>(q => q.User == child)))
+            .Returns((InternalItemsQuery q) => all.Except(hidden.Select(item => item.Id)).Where(id => q.ItemIds.Length == 0 || q.ItemIds.Contains(id)).ToArray());
+
+        WithCache(library, cache =>
+        {
+            string[] Of(TagCacheEntry entry) => entry.AudioLanguages!.Order(StringComparer.Ordinal).ToArray();
+            string[] Whole(Jellyfin.Database.Implementations.Entities.User user) => Of(cache.GetCacheForUser(user, out _, out _)[box.Id.ToString("N")]);
+            string[] Asked(Jellyfin.Database.Implementations.Entities.User user) => Of(cache.GetEntriesForUser(user, [box.Id.ToString("N")], out _)[box.Id.ToString("N")]);
+            string[] Poster(Jellyfin.Database.Implementations.Entities.User user) => cache.TryGetEntry(box.Id, out var entry) ? Of(cache.FilterForUser(entry, box.Id, user, box)) : [];
+
+            Assert.Equal(["eng", "jpn"], Asked(child)); // before the whole access set is known
+            Assert.Equal(["eng", "jpn"], Whole(child));
+            Assert.Equal(["eng", "jpn"], Asked(child));
+            Assert.Equal(["eng", "jpn"], Poster(child));
+            foreach (var read in new[] { Whole, Asked, Poster }) Assert.Equal(["eng", "fre", "jpn", "kor"], read(adult));
+            // What the browser asks for card by card (/tag-data) says the same.
+            foreach (var viewer in new[] { child, adult })
+                Assert.Equal(Poster(viewer), cache.GetContainerTagsForUser(box, viewer)!.AudioLanguages!.Order(StringComparer.Ordinal));
+
+            // The movie is hidden too: the copy the browser holds is corrected by the next reconcile.
+            _ = cache.GetCacheForUser(child, out _, out var cursor);
+            hidden.Add(open);
+            cache.InvalidateUserAccess();
+            var delta = cache.GetReconcileForUser(child, cursor, null, false, out _, out _, out _, out _, out _);
+            Assert.Equal(["jpn"], Of(delta[box.Id.ToString("N")]));
+        });
+    }
+
+    // Native posters draw tags with the server's cache off too: then no member has an entry to read its languages from.
+    [Fact]
+    public void WithTheServerCacheOffACollectionPosterStillNamesWhatTheUserCanSee()
+    {
+        var library = new Library();
+        var open = new Movie { Id = Guid.NewGuid(), Name = "Open", Sources = Tracks("eng") };
+        var secret = new Movie { Id = Guid.NewGuid(), Name = "Secret", Sources = Tracks("fre") };
+        var show = new Series { Id = Guid.NewGuid(), Name = "Show" };
+        Episode Make(int number, string audio) => new() { Id = Guid.NewGuid(), SeriesId = show.Id, ParentId = show.Id, ParentIndexNumber = 1, IndexNumber = number, Sources = Tracks(audio) };
+        var seen = Make(1, "jpn");
+        var late = Make(2, "kor");
+        var box = new BoxSet { Id = Guid.NewGuid(), Name = "Box", LinkedChildren = [new() { ItemId = open.Id }, new() { ItemId = secret.Id }, new() { ItemId = show.Id }] };
+        library.Items.AddRange(new BaseItem[] { open, secret, show, seen, late, box });
+        var child = new Jellyfin.Database.Implementations.Entities.User("child", "default", "default") { Id = Guid.NewGuid(), MaxParentalRatingScore = 10 };
+        var adult = new Jellyfin.Database.Implementations.Entities.User("adult", "default", "default") { Id = Guid.NewGuid() };
+        var hidden = new List<BaseItem> { secret, late };
+        var (all, everything) = (library.Mock.Object.GetItemIds(new InternalItemsQuery()), new Func<InternalItemsQuery, IReadOnlyList<BaseItem>>(library.Mock.Object.GetItemList));
+        var plain = everything(new InternalItemsQuery { ParentId = show.Id, IncludeItemTypes = [Jellyfin.Data.Enums.BaseItemKind.Episode] });
+        library.Mock.Setup(l => l.GetItemIds(It.Is<InternalItemsQuery>(q => q.User == child)))
+            .Returns((InternalItemsQuery q) => all.Except(hidden.Select(item => item.Id)).Where(id => q.ItemIds.Length == 0 || q.ItemIds.Contains(id)).ToArray());
+        library.Mock.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.User == child)))
+            .Returns((InternalItemsQuery q) => plain.Except(hidden).Skip(q.StartIndex ?? 0).Take(q.Limit ?? int.MaxValue).ToArray());
+
+        WithCache(library, cache =>
+        {
+            Assert.False(cache.TryGetEntry(open.Id, out _));
+            string[] Poster(Jellyfin.Database.Implementations.Entities.User user) => cache.FilterForUser(cache.BuildEntryOnDemand(box)!, box.Id, user, box).AudioLanguages!.Order(StringComparer.Ordinal).ToArray();
+            Assert.Equal(["eng", "jpn"], Poster(child));
+            Assert.Equal(["eng", "fre", "jpn", "kor"], Poster(adult));
+            Assert.Null(cache.GetContainerTagsForUser(box, adult)); // a list of posters does not wait for every member's media
+
+            hidden.Remove(secret); // only an episode of the member is hidden
+            Assert.Equal(["eng", "fre", "jpn"], Poster(child));
+            // What cannot be read is left out, and the poster is still drawn.
+            library.Mock.Setup(l => l.GetItemById(show.Id)).Throws(new InvalidOperationException("fixture: database is locked"));
+            Assert.Equal(["eng", "fre"], Poster(child));
+        }, serverMode: false);
     }
 
     [Fact]
@@ -253,6 +346,155 @@ public class TagCacheCollectionLanguagesTests
             Assert.Equal(oldClip.Id.ToString("N"), nested.LatestEpisodeId);
             Assert.True(cache.TryGetEntry(folderBox.Id, out var folderBuilt));
             Assert.Equal(inFolder.Id.ToString("N"), folderBuilt.LatestEpisodeId);
+        });
+    }
+
+    /// <summary>A collection kept as a folder has its films as real children, not as links: they count as a linked film does.</summary>
+    [Fact]
+    public void ACollectionKeptAsAFolderNamesTheLanguagesOfItsFilms()
+    {
+        var library = new Library();
+        var linked = new Movie { Id = Guid.NewGuid(), Name = "Linked", Sources = Tracks("eng") };
+        var inFolder = new Movie { Id = Guid.NewGuid(), Name = "In folder", Sources = Tracks("ger") };
+        var box = new BoxSet { Id = Guid.NewGuid(), Name = "Folder box", RealChildren = [inFolder, linked], LinkedChildren = [new LinkedChild { ItemId = linked.Id }] };
+        library.Items.AddRange(new BaseItem[] { linked, inFolder, box });
+        WithCache(library, cache =>
+        {
+            Assert.Equal(["eng", "ger"], Audio(cache, box));
+            // A track that comes later reaches the collection, as from a linked film.
+            inFolder.Sources = Tracks("ger", "jpn");
+            cache.EnqueueUpdate(inFolder.Id);
+            FlushTwice(cache);
+            Assert.Equal(["eng", "ger", "jpn"], Audio(cache, box));
+        });
+    }
+
+    /// <summary>The version before stored no languages for such a collection, and Jellyfin does not save it again by itself.</summary>
+    [Fact]
+    public void AfterAnUpdateTheNightlyRefreshGivesAFolderCollectionItsLanguages()
+    {
+        var library = new Library();
+        var film = new Movie { Id = Guid.NewGuid(), Name = "In folder", Sources = Tracks("ger") };
+        var box = new BoxSet { Id = Guid.NewGuid(), Name = "Folder box", RealChildren = [film] };
+        library.Items.AddRange(new BaseItem[] { film, box });
+        WithCache(library, cache =>
+        {
+            cache.SaveToDisk();
+            var path = (string)typeof(TagCacheService).GetProperty("CacheFilePath", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!;
+            var saved = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            saved["SchemaVersion"] = TagCacheService.SnapshotSchemaVersion - TagCacheService.CurrentCacheSchemaVersion + 53;
+            var entry = saved["Items"]![box.Id.ToString("N")]!.AsObject();
+            entry.Remove("AudioLanguages");
+            entry["QualityEpisodeIds"] = new JsonArray();
+            File.WriteAllText(path, saved.ToJsonString());
+            cache.LoadFromDisk();
+            Assert.Empty(Audio(cache, box));
+
+            cache.ReconcileCache(null, CancellationToken.None);
+
+            Assert.Equal(["ger"], Audio(cache, box));
+        });
+    }
+
+    // A home video has streams like a movie (Jellyfin derives the kind from the class name).
+    private sealed class Video : MediaBrowser.Controller.Entities.Video
+    {
+        public override List<MediaSourceInfo> GetMediaSources(bool enablePathSubstitution) => Tracks("eng");
+    }
+
+    /// <summary>
+    /// A member that is no movie or series gives a collection its "Just Added" date too, so an edit of its Date
+    /// Added, or its removal, reaches the collection like a movie's. Jellyfin reports only the member.
+    /// </summary>
+    [Theory]
+    [InlineData("home video", false)]
+    [InlineData("episode", false)]
+    [InlineData("folder", false)]
+    [InlineData("home video", true)] // after a restart on a snapshot whose member index names movies and series only
+    public void ADateEditOrRemovalOfAnyDatedMemberReachesItsCollection(string member, bool olderSnapshot)
+    {
+        var now = new DateTime(2026, 10, 30, 12, 0, 0, DateTimeKind.Utc);
+        var library = new Library();
+        BaseItem edited = member == "episode"
+            ? new Episode { Id = Guid.NewGuid(), Name = "Edited", DateCreated = now.AddDays(-1), Sources = Tracks("eng"), IndexNumber = 1, ParentIndexNumber = 1 }
+            : new Video { Id = Guid.NewGuid(), Name = "Edited", DateCreated = now.AddDays(-1) };
+        var other = new Video { Id = Guid.NewGuid(), Name = "Other", DateCreated = now.AddYears(-2) };
+        var box = new BoxSet { Id = Guid.NewGuid(), Name = "Box", DateCreated = now.AddYears(-1) };
+        if (member == "folder") box.RealChildren = [edited, other];
+        else box.LinkedChildren = [new LinkedChild { ItemId = edited.Id }, new LinkedChild { ItemId = other.Id }];
+        library.Items.AddRange(new[] { edited, other, box });
+
+        WithCache(library, cache =>
+        {
+            string? Newest() => cache.TryGetEntry(box.Id, out var entry) ? entry.LatestEpisodeId : "no entry";
+            long? Added() => cache.TryGetEntry(box.Id, out var entry) ? entry.LatestEpisodeAdded : null;
+            Assert.Equal(edited.Id.ToString("N"), Newest());
+            if (olderSnapshot)
+            {
+                LoadAsOlderVersionSaved(cache, box);
+            }
+
+            edited.DateCreated = now.AddYears(-1);
+            cache.EnqueueUpdate(edited.Id);
+            FlushTwice(cache);
+            Assert.Equal((edited.Id.ToString("N"), TagCacheService.ToUnixMilliseconds(edited.DateCreated)), (Newest(), Added()));
+
+            // Saved again with nothing new: the collection is not rebuilt.
+            var stamp = Stamp(cache, box);
+            cache.EnqueueUpdate(edited.Id);
+            FlushTwice(cache);
+            Assert.Equal(stamp, Stamp(cache, box));
+
+            library.Items.Remove(edited);
+            box.RealChildren.Remove(edited);
+            cache.EnqueueRemoval(edited.Id);
+            FlushTwice(cache);
+            Assert.Equal(other.Id.ToString("N"), Newest());
+        });
+    }
+
+    /// <summary>Load the snapshot an older version would have saved: its member index names a collection's movies and series only.</summary>
+    private static void LoadAsOlderVersionSaved(TagCacheService cache, BaseItem box, params BaseItem[] moviesAndSeries)
+    {
+        cache.SaveToDisk();
+        var path = (string)typeof(TagCacheService).GetProperty("CacheFilePath", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!;
+        var saved = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        saved.Remove("DatedCollectionMembers");
+        saved["CollectionMembers"] = new JsonObject { [box.Id.ToString("N")] = new JsonArray(moviesAndSeries.Select(member => (JsonNode)member.Id.ToString("N")).ToArray()) };
+        File.WriteAllText(path, saved.ToJsonString());
+        cache.LoadFromDisk();
+        FlushTwice(cache);
+    }
+
+    /// <summary>
+    /// After an upgrade a collection whose newest member is a film, which the older version's index names, follows
+    /// its home videos too. The repair is done once: the next snapshot carries the whole index, under a name of its
+    /// own, so the older version finds none in it and repairs its own way.
+    /// </summary>
+    [Fact]
+    public void AfterAnUpgradeACollectionFollowsItsOlderHomeVideoToo()
+    {
+        var now = new DateTime(2026, 10, 30, 12, 0, 0, DateTimeKind.Utc);
+        var library = new Library();
+        var film = new Movie { Id = Guid.NewGuid(), Name = "Film", DateCreated = now.AddDays(-9), Sources = Tracks("eng") };
+        var clip = new Video { Id = Guid.NewGuid(), Name = "Clip", DateCreated = now.AddYears(-1) };
+        var box = new BoxSet { Id = Guid.NewGuid(), Name = "Box", LinkedChildren = [new LinkedChild { ItemId = film.Id }, new LinkedChild { ItemId = clip.Id }] };
+        library.Items.AddRange(new BaseItem[] { film, clip, box });
+        WithCache(library, cache =>
+        {
+            LoadAsOlderVersionSaved(cache, box, film);
+            clip.DateCreated = now;
+            cache.EnqueueUpdate(clip.Id);
+            FlushTwice(cache);
+            Assert.True(cache.TryGetEntry(box.Id, out var entry));
+            Assert.Equal(clip.Id.ToString("N"), entry.LatestEpisodeId);
+
+            cache.SaveToDisk();
+            var path = (string)typeof(TagCacheService).GetProperty("CacheFilePath", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!;
+            var saved = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            Assert.Equal(TagCacheService.SnapshotSchemaVersion, saved["SchemaVersion"]!.GetValue<int>());
+            Assert.False(saved.ContainsKey("CollectionMembers"));
+            Assert.Equal(new[] { film.Id.ToString("N"), clip.Id.ToString("N") }.Order(), saved["DatedCollectionMembers"]![box.Id.ToString("N")]!.AsArray().Select(id => id!.GetValue<string>()).Order());
         });
     }
 
@@ -509,6 +751,29 @@ public class TagCacheCollectionLanguagesTests
         });
     }
 
+    /// <summary>A film was put into a folder inside a collection that is a folder, while nothing listened; Jellyfin saves only the film.</summary>
+    [Fact]
+    public void AReconciliationQueuesTheCollectionANewFilmLiesIn()
+    {
+        var library = new Library();
+        var movie = new Movie { Id = Guid.NewGuid(), Name = "Movie", Sources = Tracks("eng") };
+        var box = new BoxSet { Id = Guid.NewGuid(), Name = "Box", RealChildren = [movie] };
+        library.Items.AddRange(new BaseItem[] { movie, box });
+        // Enough others that one new film is no reason to build everything again.
+        for (var i = 0; i < 40; i++) library.Items.Add(new Movie { Id = Guid.NewGuid(), Name = $"Other {i}", Sources = Tracks("eng") });
+        WithCache(library, cache =>
+        {
+            var group = new Folder { Id = Guid.NewGuid(), Name = "Phase 1", ParentId = box.Id };
+            var late = new Movie { Id = Guid.NewGuid(), Name = "Late", ParentId = group.Id, Sources = Tracks("jpn") };
+            (group.Children, box.RealChildren) = ([late], [movie, group]);
+            library.Items.AddRange(new BaseItem[] { group, late });
+            library.ReportSavedItems = false;
+            cache.ReconcileCache(null, CancellationToken.None);
+            Flush(cache);
+            Assert.Equal(new[] { "eng", "jpn" }, Audio(cache, box));
+        });
+    }
+
     [Fact]
     public void AnExcludedMemberResavedWithTheSameLanguagesQueuesNoCollection()
     {
@@ -570,6 +835,47 @@ public class TagCacheCollectionLanguagesTests
             BaseItem.LibraryManager = previous;
             BaseItem.Logger = previousLogger;
         }
+    }
+
+    /// <summary>
+    /// What a collection was built from is saved when it changed, and only then: after a restart a film added to it
+    /// since the last whole snapshot still brings it along. That film's own entry names no collection.
+    /// </summary>
+    [Fact]
+    public void AMemberAddedSinceTheLastWholeSnapshotStillReachesItsCollectionAfterARestart()
+    {
+        var library = new Library();
+        var (first, added) = (new Movie { Id = Guid.NewGuid(), Name = "First", Sources = Tracks("eng") }, new Movie { Id = Guid.NewGuid(), Name = "Added", Sources = Tracks("fre") });
+        var box = new BoxSet { Id = Guid.NewGuid(), Name = "Box", LinkedChildren = [new LinkedChild { ItemId = first.Id }] };
+        library.Items.AddRange(new BaseItem[] { first, added, box });
+        library.Items.AddRange(Enumerable.Range(0, 60).Select(i => new Movie { Id = Guid.NewGuid(), Name = "Other " + i, Sources = Tracks("eng") }));
+        WithCache(library, cache =>
+        {
+            var path = (string)typeof(TagCacheService).GetProperty("CacheFilePath", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!;
+            string[] Saves() => File.ReadAllLines(Path.Combine(Path.GetDirectoryName(path)!, "tag-cache-changes.jsonl"));
+            void Save(BaseItem item)
+            {
+                cache.EnqueueUpdate(item.Id);
+                FlushTwice(cache);
+                cache.SaveToDisk();
+            }
+
+            var whole = File.ReadAllBytes(path);
+            box.LinkedChildren = [new LinkedChild { ItemId = first.Id }, new LinkedChild { ItemId = added.Id }];
+            Save(box);
+            Assert.Contains(added.Id.ToString("N"), Assert.Single(Saves()));
+            library.Items[^1].Name = "Renamed";
+            Save(library.Items[^1]);
+            Assert.False(JsonNode.Parse(Saves()[1])!.AsObject().ContainsKey("DatedCollectionMembers"));
+            Assert.Equal(whole, File.ReadAllBytes(path));
+
+            cache.OnServerModeDisabled(); // the memory is gone, as after a stop
+            cache.LoadFromDisk();
+            added.Sources = Tracks("ita");
+            cache.EnqueueUpdate(added.Id);
+            FlushTwice(cache);
+            Assert.Equal(new[] { "eng", "ita" }, Audio(cache, box));
+        });
     }
 
     /// <summary>The excluded-member fixture with a second collection sharing that member.</summary>
@@ -778,7 +1084,7 @@ public class TagCacheCollectionLanguagesTests
             }
 
             var json = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
-            Assert.True(json.Remove("CollectionMembers"));
+            Assert.True(json.Remove("DatedCollectionMembers"));
             File.WriteAllText(file, json.ToJsonString());
 
             using var cache = Create();
@@ -822,7 +1128,7 @@ public class TagCacheCollectionLanguagesTests
             }
 
             var json = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
-            Assert.True(json.Remove("CollectionMembers"));
+            Assert.True(json.Remove("DatedCollectionMembers"));
             File.WriteAllText(file, json.ToJsonString());
 
             using var cache = Create();
@@ -834,8 +1140,8 @@ public class TagCacheCollectionLanguagesTests
             FlushTwice(cache);
             cache.SaveToDisk();
             var saved = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
-            Assert.True(saved.ContainsKey("CollectionMembers"));
-            Assert.NotNull(saved["CollectionMembers"]![kept.Id.ToString("N")]);
+            Assert.True(saved.ContainsKey("DatedCollectionMembers"));
+            Assert.NotNull(saved["DatedCollectionMembers"]![kept.Id.ToString("N")]);
         }
         finally
         {
@@ -871,7 +1177,7 @@ public class TagCacheCollectionLanguagesTests
             // A snapshot an earlier version wrote: no member index. Meanwhile the movie
             // lost its French track and its own entry followed, but the collection did not.
             var json = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
-            Assert.True(json.Remove("CollectionMembers"));
+            Assert.True(json.Remove("DatedCollectionMembers"));
             var movieKey = movie.Id.ToString("N");
             json["Items"]![movieKey]!["AudioLanguages"] = new JsonArray("eng");
             File.WriteAllText(file, json.ToJsonString());
@@ -882,14 +1188,14 @@ public class TagCacheCollectionLanguagesTests
             Assert.Equal(new[] { "eng", "fre" }, Audio(cache, box));
             // Saved before the repair ran (a crash now must not skip it): still no index.
             cache.SaveToDisk();
-            Assert.False(JsonNode.Parse(File.ReadAllText(file))!.AsObject().ContainsKey("CollectionMembers"));
+            Assert.False(JsonNode.Parse(File.ReadAllText(file))!.AsObject().ContainsKey("DatedCollectionMembers"));
             Flush(cache);
             Assert.Equal(new[] { "eng" }, Audio(cache, box));
 
             // The next snapshot carries the index, so a restart does not rebuild them again.
             cache.SaveToDisk();
             var saved = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
-            Assert.Equal(movieKey, saved["CollectionMembers"]![box.Id.ToString("N")]![0]!.GetValue<string>());
+            Assert.Equal(movieKey, saved["DatedCollectionMembers"]![box.Id.ToString("N")]![0]!.GetValue<string>());
         }
         finally
         {

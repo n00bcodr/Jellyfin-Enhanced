@@ -5,38 +5,22 @@
 // The watcher remounts whenever the home page DOM is rebuilt. A mount that is only hidden (another Home
 // tab, or the category page over #indexPage) keeps its rows, so coming back does not reload them; one
 // whose page is gone or left is disposed: it holds no requests, observers or cards after that.
+import { liveFeature } from '../../shared/live-feature';
 import { translate } from '../host-discovery';
+import { findActiveTabContainer } from '../../shared/tab-container';
 import { part, recommendationsHost } from './stage';
 
 const CONTAINER_SELECTOR = '.jellyfinenhanced.recommendations';
-const READY_POLL_MS = 100;
-const READY_MAX_POLLS = 300;
 
 (function () {
     'use strict';
     const { JE, P } = recommendationsHost();
-    const config = JE.pluginConfig;
-    if (!config?.RecommendationsPageEnabled) return;
-    if (!config.RecommendationsUseCustomTabs && !config.RecommendationsUseNativeTab) return;
-    if (config.RecommendationsUseNativeTab) {
-        JE.nativeTabs?.register('recommendations', translate(JE, 'recommendations_title'), panel => {
-            const marker = document.createElement('div');
-            marker.className = 'jellyfinenhanced recommendations';
-            panel.appendChild(marker);
-        }, 'auto_awesome');
-    }
-    const style = document.createElement('style');
-    style.textContent = [
-        '.backgroundContainer.withBackdrop:has(~ * #indexPage .tabContent.is-active .jellyfinenhanced.recommendations) {',
-        '  background: rgba(0, 0, 0, 0.7) !important;',
-        '  opacity: 1 !important;',
-        '}'
-    ].join('\n');
-    document.head.appendChild(style);
-
     /** The tab's wrapper and the child rendered into it, which is what the render owns. */
     let mounted: { readonly container: HTMLElement; readonly child: HTMLElement } | null = null;
+    /** The Spoiler Guard changed since the rows were drawn: they may show what it hides now. */
+    let outdated = false;
     function unmount(): void {
+        outdated = false;
         if (!mounted) return;
         part(P, 'disposeRender')(mounted.child);
         mounted.container.replaceChildren();
@@ -44,16 +28,12 @@ const READY_MAX_POLLS = 300;
     }
     // (Or only the filters' fragment after it: see discovery/address.ts.)
     const isOnHomePage = () => /^(?:#\/home(?:\.html)?(?:[?#].*)?)?$/.test(window.location.hash);
-    /** The container of the active tab of the active home page; never a stale cached copy. */
-    function findActiveContainer(): HTMLElement | null {
-        const all = [...document.querySelectorAll<HTMLElement>(CONTAINER_SELECTOR)];
-        return all.reverse().find(element => JE.helpers?.isActiveTabContainer?.(element)) ?? null;
-    }
-    function reconcile(): void {
+    /** @param matches The tab watcher's query of the placeholders; without it they are queried here. */
+    function reconcile(matches?: NodeListOf<Element>): void {
         if (!isOnHomePage()) { unmount(); return; }
-        const container = findActiveContainer();
+        const container = findActiveTabContainer(JE.helpers, CONTAINER_SELECTOR, matches);
         if (!container) {
-            if (!mounted?.container.isConnected) unmount();
+            if (outdated || !mounted?.container.isConnected) unmount();
             return;
         }
         if (container === mounted?.container && mounted.child.isConnected) return;
@@ -66,18 +46,47 @@ const READY_MAX_POLLS = 300;
         mounted = { container, child };
         JE.recommendationsPage?.renderForCustomTab(child);
     }
-    function watch(): void {
+    /** Mounts from now on; returns what ends that. */
+    function watch(): () => void {
         reconcile();
-        JE.helpers?.observeTabContainers?.('recommendations-custom-tab', CONTAINER_SELECTOR, reconcile);
+        const watcher = JE.helpers?.observeTabContainers?.('recommendations-custom-tab', CONTAINER_SELECTOR, reconcile, { passMatches: true });
+        // A mount made before the identity changed is not the new user's: remount on the next pass.
+        const stopListening = JE.session?.onUserChange('recommendations-custom-tab', unmount);
+        // Rows on screen stay until the tab is left: they are not taken away under the settings.
+        const guardChanged = () => { outdated = true; if (!findActiveTabContainer(JE.helpers, CONTAINER_SELECTOR)) unmount(); };
+        window.addEventListener('je:spoiler-state-changed', guardChanged);
+        return () => {
+            watcher?.teardown();
+            stopListening?.();
+            window.removeEventListener('je:spoiler-state-changed', guardChanged);
+            unmount();
+        };
     }
-    // A mount made before the identity changed is not the new user's: remount on the next pass.
-    JE.session?.onUserChange('recommendations-custom-tab', unmount);
-    if (JE.recommendationsPage) { watch(); return; }
-    let attempts = 0;
-    const waiting = setInterval(() => {
-        if (++attempts > READY_MAX_POLLS) { clearInterval(waiting); return; }
-        if (!JE.recommendationsPage) return;
-        clearInterval(waiting);
-        watch();
-    }, READY_POLL_MS);
+    liveFeature(JE, {
+        name: 'recommendations-tab', config: ['RecommendationsPageEnabled', 'RecommendationsUseCustomTabs', 'RecommendationsUseNativeTab'],
+        enabled: () => !!JE.pluginConfig?.RecommendationsPageEnabled && !!(JE.pluginConfig.RecommendationsUseCustomTabs || JE.pluginConfig.RecommendationsUseNativeTab),
+        start(undo) {
+            // The loader takes the tab away again (bootstrap/loader/group-triggers.ts).
+            if (JE.pluginConfig?.RecommendationsUseNativeTab) {
+                JE.nativeTabs?.register('recommendations', translate(JE, 'recommendations_title'), panel => {
+                    const marker = document.createElement('div');
+                    marker.className = 'jellyfinenhanced recommendations';
+                    panel.appendChild(marker);
+                }, 'auto_awesome');
+            }
+            const style = document.createElement('style');
+            style.textContent = [
+                '.backgroundContainer.withBackdrop:has(~ div #indexPage .tabContent.is-active .jellyfinenhanced.recommendations) {',
+                '  background: rgba(var(--jf-palette-common-backgroundChannel, 0 0 0) / 0.7) !important;',
+                '  opacity: 1 !important;',
+                '}'
+            ].join('\n');
+            document.head.appendChild(style);
+            undo(() => { style.remove(); });
+            // recommendations-init.ts, which publishes the page, runs before this module (js/component-groups.json).
+            undo(watch());
+            // Another of the two tabs: the page is drawn into whichever is on screen.
+            return () => undefined;
+        }
+    })();
 })();

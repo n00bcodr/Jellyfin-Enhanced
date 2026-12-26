@@ -24,7 +24,7 @@
     let ctx = coreContexts.get(JE2);
     if (!ctx) {
       ctx = featureContext("seerr", JE2, {
-        internalSlots: ["jellyseerrUi"],
+        internalSlots: ["jellyseerrUi", "seerrAsked"],
         internalsObject: () => JE2.internals || (JE2.internals = {})
       });
       coreContexts.set(JE2, ctx);

@@ -46,23 +46,12 @@
   // client/src/features/chrome/splashscreen.ts
   var SPLASH_TIMING = Object.freeze({
     progressUpdateInterval: 150,
-    fadeOutDuration: 400,
-    completionDuration: 300,
-    hardTimeout: 2e4,
-    removalInterval: 100,
-    removalDuration: 5e3
+    fadeOutDuration: 150,
+    hardTimeout: 2e4
   });
-  var READY_SELECTORS = [
-    ".manualLoginForm",
-    "#mainAnimatedPage",
-    ".homeSectionsContainer",
-    ".pageContainer",
-    ".slides-container",
-    ".backdrop-container",
-    // Baseline element-name selector; it matches nothing on 12.x but is kept verbatim.
-    "customTabButton_0",
-    ".editorsChoiceItemBanner"
-  ];
+  var READY_SELECTORS = [".manualLoginForm", ".homeSectionsContainer", ".pageContainer", ".slides-container", ".editorsChoiceItemBanner"];
+  var PAGES = ".page:not(.hide):not(#fallbackPage), .mainAnimatedPage:not(.hide):not(#fallbackPage)";
+  var CONTENT = "h1:not(:empty), h2:not(:empty), h3:not(:empty), a[href], button, input, select";
   var DEFAULT_IMAGE = "/web/assets/img/banner-light.png";
   function nextProgress(progress, lastIncrement, random) {
     if (progress >= 95) return { progress, lastIncrement };
@@ -73,11 +62,7 @@
     return element instanceof HTMLElement && element.offsetParent !== null;
   }
   function isUIReady() {
-    for (const selector of READY_SELECTORS) {
-      const element = document.querySelector(selector);
-      if (isElementShown(element) || element && selector === "#mainAnimatedPage") return true;
-    }
-    return false;
+    return READY_SELECTORS.some((selector) => isElementShown(document.querySelector(selector))) || [...document.querySelectorAll(PAGES)].some((page) => [...page.querySelectorAll(CONTENT)].some(isElementShown));
   }
   function createSplashScreen(readConfig) {
     let splashElement = null;
@@ -87,6 +72,7 @@
     let mediaBarBlocker = null;
     let progressTimer = null;
     let hardTimeout = null;
+    let readyFrame = null;
     let detachReadyListeners = null;
     let isHidden = false;
     let barLoadingElements = null;
@@ -177,29 +163,26 @@
       }
       detachReadyListeners?.();
       detachReadyListeners = null;
-      const progressBar = document.getElementById("je-progress-bar");
-      const unfilledBar = document.getElementById("je-unfilled-bar");
-      const completeRemoval = () => {
-        if (splashElement) splashElement.style.opacity = "0";
-        setTimeout(() => {
-          splashElement?.remove();
-          splashElement = null;
-          styleElement?.remove();
-          styleElement = null;
-          document.body.classList.remove("je-splash-active");
-          const removalInterval = setInterval(removeMediaBarSplash, SPLASH_TIMING.removalInterval);
-          setTimeout(() => clearInterval(removalInterval), SPLASH_TIMING.removalDuration);
-          if (reason) console.log(`🪼 Jellyfin Enhanced: Splash screen hidden → ${reason}`);
-        }, SPLASH_TIMING.fadeOutDuration);
-      };
-      if (progressBar && unfilledBar) {
-        progressBar.style.transition = "width 300ms ease-in-out";
-        progressBar.style.width = "100%";
-        unfilledBar.style.width = "0%";
-        setTimeout(completeRemoval, SPLASH_TIMING.completionDuration);
-      } else {
-        completeRemoval();
+      if (readyFrame !== null) {
+        cancelAnimationFrame(readyFrame);
+        readyFrame = null;
       }
+      const splash2 = splashElement, bar = document.getElementById("je-progress-bar"), rest = document.getElementById("je-unfilled-bar");
+      if (bar) bar.style.width = "100%";
+      if (rest) rest.style.width = "0%";
+      if (splash2) {
+        splash2.style.pointerEvents = "none";
+        splash2.style.opacity = "0";
+      }
+      removeMediaBarSplash();
+      setTimeout(() => {
+        splash2?.remove();
+        splashElement = null;
+        styleElement?.remove();
+        styleElement = null;
+        document.body.classList.remove("je-splash-active");
+        if (reason) console.log(`🪼 Jellyfin Enhanced: Splash screen hidden → ${reason}`);
+      }, SPLASH_TIMING.fadeOutDuration);
     }
     function startProgressAnimation() {
       const progressBar = document.getElementById("je-progress-bar");
@@ -220,11 +203,13 @@
         return;
       }
       readyObserver = new MutationObserver(() => {
-        removeMediaBarSplash();
-        if (document.querySelector(".bar-loading:not(.je-loading)")) document.body.classList.add("je-splash-active");
-        if (isUIReady()) hideSplashScreen("core UI detected");
+        readyFrame ?? (readyFrame = requestAnimationFrame(() => {
+          readyFrame = null;
+          removeMediaBarSplash();
+          if (isUIReady()) hideSplashScreen("core UI detected");
+        }));
       });
-      readyObserver.observe(document.body, { childList: true, subtree: true });
+      readyObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
       const onHash = () => {
         if (isUIReady()) hideSplashScreen("hashchange ready");
       };
@@ -273,7 +258,7 @@
                 align-items: center;
                 justify-content: center;
                 opacity: 1;
-                transition: opacity 0.4s ease-in-out;
+                transition: opacity ${SPLASH_TIMING.fadeOutDuration}ms ease-out;
                 overflow: hidden;
             }
             .je-loader-content {
@@ -363,16 +348,28 @@
       createSplash();
       console.log("🪼 Jellyfin Enhanced: Splash screen initialized");
     }
-    return { installPreemptiveStyles, initializeSplashScreen, hide: () => hideSplashScreen("requested by plugin.js") };
+    function follow() {
+      if (readConfig()?.EnableCustomSplashScreen) {
+        isHidden || (isHidden = !splashElement);
+        installPermanentBlock();
+        startMediaBarBlocker();
+      } else {
+        if (splashElement) hideSplashScreen("switched off");
+        cleanup();
+      }
+    }
+    return { installPreemptiveStyles, initializeSplashScreen, follow, hide: () => hideSplashScreen("requested by plugin.js") };
   }
 
   // client/src/features/chrome/splashscreen-entry.ts
   var JE = ensureBridge();
   var splash = createSplashScreen(() => optionalBridge()?.pluginConfig);
-  splash.installPreemptiveStyles();
+  if (JE.initialized) splash.follow();
+  else splash.installPreemptiveStyles();
   var own = preLoginChromeContext(JE, ["initializeSplashScreen", "hideSplashScreen"]).own;
   own.initializeSplashScreen = splash.initializeSplashScreen;
   own.hideSplashScreen = splash.hide;
+  JE.live?.feature({ name: "splash-screen", config: ["EnableCustomSplashScreen"], apply: splash.follow });
   console.log("🪼 Jellyfin Enhanced: Splash screen module loaded.");
 })();
 })();

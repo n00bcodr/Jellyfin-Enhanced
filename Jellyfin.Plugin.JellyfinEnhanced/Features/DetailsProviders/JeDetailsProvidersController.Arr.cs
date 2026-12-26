@@ -1,5 +1,9 @@
 using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
+using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -9,7 +13,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
     public partial class JeDetailsProvidersController
     {
         [HttpGet("arr/identify-url")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> IdentifyUrl([FromQuery] string url)
         {
             if (!IsAdminUser())
@@ -18,119 +22,105 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             if (string.IsNullOrWhiteSpace(url))
                 return BadRequest(new { reachable = false, service = "unknown" });
 
-            if (!ArrUrlGuard.IsAllowedUrl(url, _logger))
+            if (!await ArrUrlGuard.IsAllowedUrlAsync(url, _logger, HttpContext.RequestAborted))
                 return BadRequest(new { reachable = false, service = "unknown" });
 
-            var http = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
-            http.Timeout = TimeSpan.FromSeconds(5);
             var cleanUrl = url.TrimEnd('/');
 
-            // Try Sonarr/Radarr (/api/v3/system/status)
-            try
+            // Sonarr/Radarr. A login page in front of them would not answer in JSON.
+            if (await ProbeAsync($"{cleanUrl}/api/v3/system/status") is { IsJson: true } status)
             {
-                using var resp = await http.GetAsync($"{cleanUrl}/api/v3/system/status");
-                if (resp.IsSuccessStatusCode)
+                if (status.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                    return Ok(new { reachable = true, service = "arr" });
+                if (status.Succeeded && status.Body.Contains("appName", StringComparison.Ordinal))
                 {
-                    var ct = resp.Content.Headers.ContentType?.MediaType ?? "";
-                    if (ct.Contains("json"))
-                    {
-                        var json = await resp.Content.ReadAsStringAsync();
-                        if (json.Contains("appName", StringComparison.Ordinal))
-                        {
-                            if (json.Contains("Sonarr", StringComparison.OrdinalIgnoreCase))
-                                return Ok(new { reachable = true, service = "Sonarr" });
-                            if (json.Contains("Radarr", StringComparison.OrdinalIgnoreCase))
-                                return Ok(new { reachable = true, service = "Radarr" });
-                        }
-                    }
-                }
-                else if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized ||
-                         resp.StatusCode == System.Net.HttpStatusCode.Forbidden)
-                {
-                    var contentType = resp.Content.Headers.ContentType?.MediaType ?? "";
-                    if (contentType.Contains("json"))
-                        return Ok(new { reachable = true, service = "arr" });
+                    if (status.Body.Contains("Sonarr", StringComparison.OrdinalIgnoreCase))
+                        return Ok(new { reachable = true, service = "Sonarr" });
+                    if (status.Body.Contains("Radarr", StringComparison.OrdinalIgnoreCase))
+                        return Ok(new { reachable = true, service = "Radarr" });
                 }
             }
-            catch (HttpRequestException) { /* continue to next service probe */ }
-            catch (TaskCanceledException) { /* continue to next service probe */ }
 
-            // Try Jellyfin (/System/Info/Public — public endpoint, returns JSON)
-            try
+            // Jellyfin's public endpoint
+            if (await ProbeAsync($"{cleanUrl}/System/Info/Public") is { IsJson: true, Succeeded: true } info
+                && info.Body.Contains("ServerName", StringComparison.OrdinalIgnoreCase))
             {
-                using var resp = await http.GetAsync($"{cleanUrl}/System/Info/Public");
-                if (resp.IsSuccessStatusCode)
-                {
-                    var ct = resp.Content.Headers.ContentType?.MediaType ?? "";
-                    if (ct.Contains("json"))
-                    {
-                        var body = await resp.Content.ReadAsStringAsync();
-                        if (body.Contains("ServerName", StringComparison.OrdinalIgnoreCase))
-                            return Ok(new { reachable = true, service = "Jellyfin" });
-                    }
-                }
+                return Ok(new { reachable = true, service = "Jellyfin" });
             }
-            catch (HttpRequestException) { /* continue to next service probe */ }
-            catch (TaskCanceledException) { /* continue to next service probe */ }
 
-            // Try Jellyseerr (/api/v1/status — returns JSON)
-            try
-            {
-                using var resp = await http.GetAsync($"{cleanUrl}/api/v1/status");
-                if (resp.IsSuccessStatusCode)
-                {
-                    var ct = resp.Content.Headers.ContentType?.MediaType ?? "";
-                    if (ct.Contains("json"))
-                        return Ok(new { reachable = true, service = "Seerr" });
-                }
-            }
-            catch (HttpRequestException) { /* continue to next service probe */ }
-            catch (TaskCanceledException) { /* continue to next service probe */ }
+            // Jellyseerr/Overseerr/Seerr
+            if (await ProbeAsync($"{cleanUrl}/api/v1/status") is { IsJson: true, Succeeded: true })
+                return Ok(new { reachable = true, service = "Seerr" });
 
-            // Try generic reachability — also check HTML title for service name
+            // The start page: whether anything answers at all, and its title, which names the service.
+            var page = await ProbeAsync(cleanUrl);
+            return Ok(new { reachable = page != null, service = page is { Succeeded: true } ? ServiceInTitle(page.Body) : "unknown" });
+        }
+
+        /// <summary>What an address answered. <paramref name="Status"/> is null when it leads to another host, which is not asked.</summary>
+        private sealed record ProbeAnswer(HttpStatusCode? Status, bool IsJson, string Body)
+        {
+            public bool Succeeded => Status is >= HttpStatusCode.OK and < HttpStatusCode.MultipleChoices;
+        }
+
+        // A service names itself near the top of its answer.
+        private const int ProbeBodyBytes = 64 * 1024;
+        private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(5);
+
+        /// <summary>
+        /// One GET of <see cref="IdentifyUrl"/>, with one time limit for headers and body. The body is read to its end or
+        /// to <see cref="ProbeBodyBytes"/>; one that does not arrive is empty, for it still came from a server that answers.
+        /// </summary>
+        /// <returns>The answer, or null when there is none.</returns>
+        private async Task<ProbeAnswer?> ProbeAsync(string address)
+        {
+            using var deadline = new CancellationTokenSource(ProbeTimeout, Clock);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(HttpContext.RequestAborted, deadline.Token);
             try
             {
-                using var resp = await http.GetAsync(cleanUrl, HttpCompletionOption.ResponseHeadersRead);
-                if (resp.IsSuccessStatusCode)
-                {
-                    // Only read first 64KB — title tag is near the top of the HTML
-                    var buffer = new byte[65536];
-                    using var stream = await resp.Content.ReadAsStreamAsync();
-                    var bytesRead = await stream.ReadAsync(buffer, 0, buffer.Length);
-                    var body = System.Text.Encoding.UTF8.GetString(buffer, 0, bytesRead);
-                    // Check <title> tag for known service names (SPA root pages)
-                    var titleMatch = System.Text.RegularExpressions.Regex.Match(
-                        body, @"<title[^>]*>([^<]*)</title>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                    if (titleMatch.Success)
-                    {
-                        var title = titleMatch.Groups[1].Value;
-                        if (title.Contains("Sonarr", StringComparison.OrdinalIgnoreCase))
-                            return Ok(new { reachable = true, service = "Sonarr" });
-                        if (title.Contains("Radarr", StringComparison.OrdinalIgnoreCase))
-                            return Ok(new { reachable = true, service = "Radarr" });
-                        if (title.Contains("Bazarr", StringComparison.OrdinalIgnoreCase))
-                            return Ok(new { reachable = true, service = "Bazarr" });
-                        if (title.Contains("Jellyseerr", StringComparison.OrdinalIgnoreCase)
-                            || title.Contains("Overseerr", StringComparison.OrdinalIgnoreCase))
-                            return Ok(new { reachable = true, service = "Seerr" });
-                        if (title.Contains("Jellyfin", StringComparison.OrdinalIgnoreCase))
-                            return Ok(new { reachable = true, service = "Jellyfin" });
-                    }
-                }
-                return Ok(new { reachable = true, service = "unknown" });
+                using var response = await ConfiguredAddressHttp.SendAsync(_httpClientFactory, address,
+                    target => Infrastructure.Http.SilentServiceHandler.Checks(new HttpRequestMessage(HttpMethod.Get, target)), ProbeTimeout, limit.Token, HttpCompletionOption.ResponseHeadersRead);
+                var isJson = response.Content.Headers.ContentType?.MediaType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true;
+                return new ProbeAnswer(response.StatusCode, isJson, response.IsSuccessStatusCode ? await ReadStartAsync(response.Content, limit.Token) : string.Empty);
             }
-            catch (HttpRequestException)
+            catch (RedirectedElsewhereException)
             {
-                return Ok(new { reachable = false, service = "unknown" });
+                return new ProbeAnswer(null, false, string.Empty);
             }
-            catch (TaskCanceledException)
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
             {
-                return Ok(new { reachable = false, service = "unknown" });
+                return null;
             }
         }
 
+        private static async Task<string> ReadStartAsync(HttpContent content, CancellationToken ct)
+        {
+            try
+            {
+                var buffer = new byte[ProbeBodyBytes];
+                using var stream = await content.ReadAsStreamAsync(ct);
+                var read = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, ct);
+                return Encoding.UTF8.GetString(buffer, 0, read);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+            {
+                return string.Empty;
+            }
+        }
+
+        private static string ServiceInTitle(string page)
+        {
+            var title = Regex.Match(page, "<title[^>]*>([^<]*)</title>", RegexOptions.IgnoreCase).Groups[1].Value;
+            foreach (var (name, service) in new[] { ("Sonarr", "Sonarr"), ("Radarr", "Radarr"), ("Bazarr", "Bazarr"), ("Jellyseerr", "Seerr"), ("Overseerr", "Seerr"), ("Jellyfin", "Jellyfin") })
+            {
+                if (title.Contains(name, StringComparison.OrdinalIgnoreCase)) return service;
+            }
+
+            return "unknown";
+        }
+
         [HttpGet("arr/series-slug")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> GetSeriesSlug([FromQuery] int tvdbId)
         {
             if (!IsAdminUser())
@@ -167,7 +157,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         }
 
         [HttpGet("arr/series-slugs")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> GetSeriesSlugs([FromQuery] int tvdbId)
         {
             if (!IsAdminUser())
@@ -218,7 +208,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             {
                 if (outcomes[i].Match != null) matches.Add(outcomes[i].Match!);
                 if (outcomes[i].Error != null)
-                    errors.Add(new { instanceName = instances[i].Name, reason = outcomes[i].Error });
+                    errors.Add(new { instanceName = instances[i].Name, instanceUrl = instances[i].Url, reason = outcomes[i].Error });
             }
 
             return new { matches, errors };
@@ -252,7 +242,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         /// <param name="tmdbIds">Comma-separated positive TMDB movie ids (Radarr).</param>
         /// <param name="tvdbIds">Comma-separated positive TVDB series ids (Sonarr).</param>
         [HttpGet("arr/links")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> GetArrLinks([FromQuery] string? tmdbIds, [FromQuery] string? tvdbIds)
         {
             if (!IsAdminUser())
@@ -356,7 +346,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                         return new ArrFetchOutcome { Error = sticky };
 
                     var outcome = await fetch(instances[instanceIndex], id, ct).ConfigureAwait(false);
-                    if (outcome.Error != null && IsInstanceWideArrError(outcome.Error))
+                    if (outcome.Error != null && ArrInstanceClient.IsInstanceWide(outcome.Error))
                         Volatile.Write(ref failed[instanceIndex], outcome.Error);
                     return outcome;
                 }
@@ -376,15 +366,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             return result;
         }
 
-        // Errors from FetchAndMapAsync that describe the instance rather than the id looked up.
-        private static bool IsInstanceWideArrError(string error)
-            => error == "timeout"
-                || error == "network error"
-                || error == "URL rejected by SSRF guard"
-                || error.StartsWith("authentication failed", StringComparison.Ordinal);
-
         [HttpGet("arr/movie-instances")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> GetMovieInstances([FromQuery] int tmdbId)
         {
             if (!IsAdminUser())

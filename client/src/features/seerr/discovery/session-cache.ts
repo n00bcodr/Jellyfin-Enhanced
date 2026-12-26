@@ -6,11 +6,11 @@ import type { SessionCache, SessionScope } from './types';
 // page. Lookups therefore also live in sessionStorage so a reload in the tab resolves at once.
 // They are kept per server AND per user: the lookups run as the signed-in user (library access,
 // Seerr results filtered by the user's policy), so one user's resolution is never handed to the
-// next user signing in in the same tab.
+// next user signing in in the same tab. host/session-host.ts takes them out of the tab with their user, on every page.
 const STORAGE_PREFIX = 'je-discovery-resolution-v2:';
 /** Entries written per server only (before they were scoped by user): removed on first use. */
 const LEGACY_PREFIX = 'je-discovery-resolution:';
-export const STORAGE_TTL_MS = 30 * 60 * 1000;
+const STORAGE_TTL_MS = 30 * 60 * 1000;
 const MAX_ENTRIES = 200;
 /** Stands in for an unknown server id: those entries are never written to sessionStorage. */
 const MEMORY_ONLY_SERVER = '';
@@ -41,7 +41,7 @@ export function createSessionCacheFactory(deps: SessionCacheDependencies) {
     /**
      * A lookup cache whose entries are also kept in sessionStorage. `scope()` binds has/get/set
      * to the user signed in when it is called: a lookup takes its scope before it awaits, so a
-     * result landing after a user switch is stored for the user it was fetched for. While no
+     * result landing after a user switch never reaches the next user, and is not stored. While no
      * user is known nothing is cached; while the server is unknown entries stay in memory.
      */
     return function createSessionCache<T>(name: string, isValid: (value: unknown) => value is T): SessionCache<T> {
@@ -107,7 +107,7 @@ export function createSessionCacheFactory(deps: SessionCacheDependencies) {
                         if (entries.size <= MAX_ENTRIES) break;
                         entries.delete(oldest);
                     }
-                    if (!persisted(key) || !isValid(value)) return;
+                    if (!persisted(key) || !isValid(value) || key !== storageKey()) return;
                     try {
                         const stored = [...entries].filter(([, entry]) => isValid(entry.value));
                         deps.storage().setItem(key, JSON.stringify({ entries: Object.fromEntries(stored) }));

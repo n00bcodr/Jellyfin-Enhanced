@@ -6,11 +6,12 @@
 import { panelHost, registry, settingsPanelContext, type PanelBridge } from './host';
 import type { PanelContext } from './context';
 import { queryElement, queryElements } from '../shared/dom';
+import { isQuestionMark } from '../shared/latin-combo';
 import { overrideFor, rejectsBinding } from './shortcut-rules';
 
 type Deps = Pick<PanelBridge, 'internals' | 'pluginConfig' | 'userConfig' | 'state' | 't' | 'saveUserSettings' | 'keyCombo'>;
 
-export function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
+function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
     const internal = registry(JE);
 
     /**
@@ -29,10 +30,26 @@ export function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPane
         const addIndicator = (labelWrapper: Element) => {
             const indicator = document.createElement('span');
             indicator.className = 'modified-indicator';
-            indicator.title = 'Modified by user';
+            indicator.title = JE.t('panel_shortcuts_modified');
+            indicator.setAttribute('role', 'img');
+            indicator.setAttribute('aria-label', indicator.title);
             indicator.style.cssText = `color:${primaryAccentColor}; font-size: 20px; line-height: 1;`;
             indicator.textContent = '•';
             labelWrapper.prepend(indicator);
+        };
+
+        // Stored bindings may list their modifiers in any order ("Shift+Ctrl+S");
+        // compare them the way the key listener does (events.js).
+        const isTaken = (action: string, combo: string) =>
+            rejectsBinding(action, combo, JE.state.activeShortcuts, pluginShortcuts, featureCtx.peer('canonicalCombo') || ((value: string) => value));
+
+        const showRejected = (keyElement: HTMLElement) => {
+            keyElement.style.background = 'rgb(255 0 0 / 60%)';
+            keyElement.classList.add('shake-error');
+            setTimeout(() => {
+                keyElement.classList.remove('shake-error');
+                if (kbdBackground !== undefined) keyElement.style.background = kbdBackground;
+            }, 500);
         };
 
         const applyDisabledVisuals = (action: string) => {
@@ -41,9 +58,11 @@ export function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPane
             const isDisabled = JE.state.activeShortcuts[action] === '';
             const row = keyElement.closest('div[style*="justify-content: space-between"]');
             if (row instanceof HTMLElement) row.style.opacity = isDisabled ? '0.5' : '';
+            queryElement(help, `.shortcut-toggle[data-action="${action}"]`)?.setAttribute('aria-pressed', String(isDisabled));
         };
 
-        const setShortcutDisabled = (action: string, disabled: boolean) => {
+        /** Disable the action, or restore its default key; false when another action took that key meanwhile. */
+        const setShortcutDisabled = (action: string, disabled: boolean): boolean => {
             const userShortcuts = shortcuts.Shortcuts;
             const shortcutIndex = userShortcuts.findIndex(s => s.Name === action);
             const existing = userShortcuts[shortcutIndex];
@@ -58,6 +77,11 @@ export function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPane
             } else {
                 const defaultConfig = pluginShortcuts.find(s => s.Name === action);
                 const defaultKey = defaultConfig ? defaultConfig.Key : '';
+                if (defaultKey && isTaken(action, defaultKey)) {
+                    const keyElement = keyElementFor(action);
+                    if (keyElement) showRejected(keyElement);
+                    return false;
+                }
                 if (shortcutIndex > -1) {
                     userShortcuts.splice(shortcutIndex, 1);
                 }
@@ -80,6 +104,7 @@ export function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPane
             }
 
             applyDisabledVisuals(action);
+            return true;
         };
 
         queryElements(help, '.shortcut-key:not([data-readonly])').forEach(keyElement => {
@@ -108,14 +133,20 @@ export function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPane
             });
 
             keyElement.addEventListener('keydown', (e) => {
+                // Tab moves on; the panel wraps it at its ends (ui-panel.ts).
+                if (e.key === 'Tab') return;
                 e.preventDefault();
                 e.stopPropagation();
+
+                if (e.key === 'Escape') {
+                    leaveEditMode();
+                    return;
+                }
 
                 const action = keyElement.dataset.action ?? '';
 
                 if (e.key === 'Backspace') {
-                    setShortcutDisabled(action, false);
-                    leaveEditMode();
+                    if (setShortcutDisabled(action, false)) leaveEditMode();
                     return;
                 }
 
@@ -131,21 +162,10 @@ export function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPane
 
                 const labelWrapper = keyElement.parentElement?.nextElementSibling ?? null;
                 const combo = JE.keyCombo(e);
-                // Stored bindings may list their modifiers in any order ("Shift+Ctrl+S");
-                // compare them the way the key listener does (events.js).
-                const canonical = featureCtx.peer('canonicalCombo') || ((value: string) => value);
                 // '?' (with or without modifiers) opens this panel (events.ts), so it can never be bound.
-                const isPanelKey = e.key === '?';
-                if (isPanelKey || rejectsBinding(action, combo, JE.state.activeShortcuts, canonical)) {
-                    keyElement.style.background = 'rgb(255 0 0 / 60%)';
-                    keyElement.classList.add('shake-error');
-                    setTimeout(() => {
-                        keyElement.classList.remove('shake-error');
-                        if (document.activeElement === keyElement && kbdBackground !== undefined) {
-                            keyElement.style.background = kbdBackground;
-                        }
-                    }, 500);
-                    // Reject the new keybinding and stop the function
+                const isPanelKey = isQuestionMark(e.key);
+                if (isPanelKey || isTaken(action, combo)) {
+                    showRejected(keyElement);
                     return;
                 }
 

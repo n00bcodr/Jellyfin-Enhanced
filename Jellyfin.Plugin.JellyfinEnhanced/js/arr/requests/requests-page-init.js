@@ -19,17 +19,84 @@
   var shared2 = /* @__PURE__ */ sharedModule("features/downloads/runtime");
   var export02 = /* @__PURE__ */ sharedExport(shared2, "runtime");
 
-  // client/src/features/shared/dom.ts
-  function createCustomElement(tag, is) {
-    const create = document.createElement;
-    const element = create.call(document, tag, is);
-    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
-    return element;
+  // client/src/features/downloads/active-container.ts
+  var CONTAINER_ID = "je-downloads-container";
+  function standaloneContainer(state) {
+    if (!state.pageVisible) return null;
+    const page = document.getElementById("je-downloads-page");
+    return page && !page.classList.contains("hide") ? page.querySelector(`#${CONTAINER_ID}`) : null;
+  }
+  function tabContainer(state) {
+    const tab = state._customTabContainer;
+    return tab && document.contains(tab) && !window.location.hash.includes("userpluginsettings") ? tab : null;
+  }
+  function activeContainer(state) {
+    return standaloneContainer(state) ?? tabContainer(state) ?? document.getElementById(CONTAINER_ID);
+  }
+
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
+
+  // client/src/features/shared/standalone-page.ts
+  var BEHIND = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-behind");
+  var TITLE = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-title");
+  var pageHeading = () => document.querySelector(".headerLeft .pageTitle");
+  var showsTitle = (name, heading = pageHeading()) => !!name && document.title === name && (!heading || heading.textContent === name);
+  function shownView(...own) {
+    const shown = [":not(.hide)", ...own.map((id) => `:not(#${id})`)].join("");
+    return document.querySelector(`.mainAnimatedPage${shown}, #displayPreferencesPage${shown}`);
+  }
+  function viewBehind(page, covered) {
+    const behind = covered[BEHIND] ?? covered;
+    if (behind === covered) {
+      const heading = pageHeading();
+      behind[TITLE] = heading?.classList.contains("pageTitleWithLogo") ? null : heading?.textContent ?? "";
+    }
+    return page[BEHIND] = behind;
+  }
+  function restoreView(previous, closing, detail) {
+    previous.classList.remove("hide");
+    const saved = previous[TITLE];
+    if (saved !== void 0 && showsTitle(closing?.getAttribute("data-title"))) {
+      window.LibraryMenu?.setTitle(saved);
+    }
+    previous.dispatchEvent(new CustomEvent("viewshow", { bubbles: true, detail: { type: "interior", isRestored: true, ...detail } }));
+  }
+  var DRAWER = ".mainDrawer-scrollContainer";
+  var pluginPageLink = (page) => `a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.${page}"]`;
+  var findPluginPageLink = (pluginPage) => document.querySelector(DRAWER)?.querySelector(pluginPageLink(pluginPage)) ?? null;
+  var onPluginPages = (page) => page.forPluginPages() && !!findPluginPageLink(page.pluginPage);
+  var hasAddress = (page) => page.enabled() && (page.opensBesideTab === true || !page.tabbed());
+  var opensAtAddress = (page) => hasAddress(page) && !onPluginPages(page);
+
+  // client/src/features/downloads/standalone.ts
+  function downloadsStandalone(JE) {
+    const ownsAddress = (hash, path) => hash === "#/downloads" || path === "/downloads";
+    return {
+      group: "requests-page",
+      watcher: "downloads",
+      logPrefix: "🪼 Jellyfin Enhanced: Requests Page:",
+      pluginPage: "DownloadsPage",
+      link: { className: "je-nav-downloads-item", icon: "download", title: () => JE.t("requests_requests") || "Requests" },
+      enabled: () => !!JE.pluginConfig?.DownloadsPageEnabled,
+      tabbed: () => !!(JE.pluginConfig?.DownloadsUseCustomTabs || JE.pluginConfig?.DownloadsUseNativeTab),
+      forPluginPages: () => !!JE.pluginConfig?.DownloadsUsePluginPages,
+      opensBesideTab: true,
+      ownsAddress,
+      intercepts: ownsAddress
+    };
   }
 
   // client/src/features/downloads/init.ts
   function install(deps) {
-    const { JE, P, host, ctx, getApi } = deps;
+    const { JE, P, host, ctx } = deps;
     const life = export02(deps);
     if (life.installed.has("init")) return;
     life.installed.add("init");
@@ -38,19 +105,17 @@
     const createPageContainer = P.createPageContainer;
     const renderPage = P.renderPage;
     const loadAllData = P.loadAllData;
-    const clearAvatarObjectUrlCache = P.clearAvatarObjectUrlCache;
     const lifecycle = JE.core.lifecycle.register("arr-requests-page");
-    const sidebar = document.querySelector(".mainDrawer-scrollContainer");
-    const pluginPagesExists = !!sidebar?.querySelector(
-      'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.DownloadsPage"]'
-    );
+    const page = downloadsStandalone(JE);
+    const LINKS_AND_SEERR = ["ArrLinksEnabled", "JellyseerrEnabled", "JellyseerrShowDetailPageLink", "JellyseerrBaseUrl", "JellyseerrUrlMappings"];
     const logPrefix = "🪼 Jellyfin Enhanced: Requests Page:";
     function showPage() {
-      if (state.pageVisible) return;
+      if (state.pageVisible || !opensAtAddress(page)) return;
       state.pageVisible = true;
       startLocationWatcher();
-      const page = createPageContainer();
-      if (!page) {
+      injectStyles();
+      const view = createPageContainer();
+      if (!view) {
         console.error(`${logPrefix} Failed to create page container`);
         state.pageVisible = false;
         return;
@@ -58,11 +123,9 @@
       if (window.location.hash !== "#/downloads") {
         history.pushState({ page: "downloads" }, "Requests", "#/downloads");
       }
-      const activePage = document.querySelector(
-        ".mainAnimatedPage:not(.hide):not(#je-downloads-page)"
-      );
+      const activePage = shownView("je-downloads-page");
       if (activePage) {
-        state.previousPage = activePage;
+        state.previousPage = viewBehind(view, activePage);
         activePage.classList.add("hide");
         activePage.dispatchEvent(
           new CustomEvent("viewhide", {
@@ -71,8 +134,8 @@
           })
         );
       }
-      page.classList.remove("hide");
-      page.dispatchEvent(
+      view.classList.remove("hide");
+      view.dispatchEvent(
         new CustomEvent("viewshow", {
           bubbles: true,
           detail: {
@@ -82,7 +145,7 @@
           }
         })
       );
-      page.dispatchEvent(
+      view.dispatchEvent(
         new CustomEvent("pageshow", {
           bubbles: true,
           detail: {
@@ -92,40 +155,32 @@
         })
       );
       if (!state.isLoading) {
+        P.beginVisit();
         loadAllData();
         startPolling();
       }
     }
     function hidePage() {
       if (!state.pageVisible) return;
-      const page = document.getElementById("je-downloads-page");
-      if (page) {
-        page.classList.add("hide");
-        page.dispatchEvent(
+      const page2 = document.getElementById("je-downloads-page");
+      if (page2) {
+        page2.classList.add("hide");
+        page2.dispatchEvent(
           new CustomEvent("viewhide", {
             bubbles: true,
             detail: { type: "custom" }
           })
         );
       }
-      if (state.previousPage && !document.querySelector(
-        ".mainAnimatedPage:not(.hide):not(#je-downloads-page)"
-      )) {
-        state.previousPage.classList.remove("hide");
-        state.previousPage.dispatchEvent(
-          new CustomEvent("viewshow", {
-            bubbles: true,
-            detail: { type: "interior", isRestored: true }
-          })
-        );
+      if (state.previousPage && !shownView("je-downloads-page")) {
+        restoreView(state.previousPage, page2);
       }
       state.pageVisible = false;
       state.previousPage = null;
-      clearAvatarObjectUrlCache(true);
       stopPolling();
     }
     function viewIsVisible() {
-      const container = state._customTabMode ? state._customTabContainer : document.getElementById("je-downloads-container");
+      const container = activeContainer(state);
       if (!container?.isConnected || container.closest(".hide, [hidden]")) return false;
       const tab = container.closest(".tabContent");
       if (tab && !tab.classList.contains("is-active")) return false;
@@ -164,101 +219,62 @@
         state.pollTimer = null;
       }
     }
-    function injectNavigation() {
-      const config = JE.pluginConfig || {};
-      if (!config.DownloadsPageEnabled) return;
-      if (pluginPagesExists && config.DownloadsUsePluginPages) return;
-      if (config.DownloadsUseCustomTabs) return;
-      if (config.DownloadsUseNativeTab) return;
-      const pluginPageItem = sidebar?.querySelector(
-        'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.DownloadsPage"]'
-      );
-      if (pluginPageItem) {
-        pluginPageItem.style.setProperty("display", "none", "important");
-      }
-      if (document.querySelector(".je-nav-downloads-item")) {
-        return;
-      }
-      const jellyfinEnhancedSection = document.querySelector(".jellyfinEnhancedSection");
-      if (jellyfinEnhancedSection) {
-        const navItem = createCustomElement("a", "emby-linkbutton");
-        navItem.className = "navMenuOption lnkMediaFolder emby-button je-nav-downloads-item";
-        navItem.href = "#";
-        const labelRequests = JE.t && JE.t("requests_requests") || "Requests";
-        navItem.innerHTML = `
-        <span class="navMenuOptionIcon material-icons">download</span>
-        <span class="sectionName navMenuOptionText">${labelRequests}</span>
-      `;
-        navItem.addEventListener("click", (e) => {
-          e.preventDefault();
-          showPage();
-        });
-        jellyfinEnhancedSection.appendChild(navItem);
-        console.log(`${logPrefix} Navigation item injected`);
-      } else {
-        console.log(`${logPrefix} jellyfinEnhancedSection not found, will wait for it`);
-      }
-    }
-    function setupNavigationWatcher() {
-      const config = JE.pluginConfig || {};
-      if (!config.DownloadsPageEnabled) return;
-      if (pluginPagesExists && config.DownloadsUsePluginPages) return;
-      if (config.DownloadsUseCustomTabs) return;
-      if (config.DownloadsUseNativeTab) return;
-      const unsubscribe = JE.helpers.onSidebarRebuilt("downloads", ".je-nav-downloads-item", () => {
-        const currentConfig = JE.pluginConfig || {};
-        if (currentConfig.DownloadsUseCustomTabs) return;
-        if (currentConfig.DownloadsUseNativeTab) return;
-        if (pluginPagesExists && currentConfig.DownloadsUsePluginPages) return;
-        console.log(`${logPrefix} Sidebar rebuilt, re-injecting navigation`);
-        injectNavigation();
-      });
-      if (typeof unsubscribe === "function") life.cleanup(() => unsubscribe());
-    }
     function handleNavigation() {
       const hash = window.location.hash;
       const path = window.location.pathname;
       if (hash === "#/downloads" || path === "/downloads") {
         console.log(`${logPrefix} handleNavigation matched downloads (hash=${hash} path=${path})`);
         showPage();
-      } else if (state.pageVisible || state._pluginPageVisible) {
+      } else if (state.pageVisible) {
         console.log(`${logPrefix} handleNavigation hiding page (hash=${hash} path=${path})`);
         hidePage();
-        state._pluginPageVisible = false;
-        stopPolling();
       }
     }
-    let initialized = false;
-    function initialize() {
-      console.log(`${logPrefix} Initializing downloads page module`);
-      if (initialized) return;
-      const config = JE.pluginConfig || {};
-      if (!config.DownloadsPageEnabled) {
-        console.log(`${logPrefix} Downloads page is disabled`);
-        return;
-      }
-      initialized = true;
-      injectStyles();
-      const usingPluginPages = pluginPagesExists && config.DownloadsUsePluginPages;
-      if (usingPluginPages) {
-        console.log(`${logPrefix} Downloads page is injected via Plugin Pages`);
-        return;
-      }
+    const initialize = liveFeature(JE, {
+      name: "requests-page",
+      answers: true,
+      words: true,
+      config: [
+        "DownloadsPageEnabled",
+        "DownloadsPagePollingEnabled",
+        "DownloadsPollIntervalSeconds",
+        "DownloadsPageShowIssues",
+        "DownloadsShowHistory",
+        "DownloadsHistoryAdminOnly",
+        "DownloadsFilterByUserRequests",
+        "ShowDownloadsInRequests",
+        ...LINKS_AND_SEERR
+      ],
+      enabled: page.enabled,
+      start
+    });
+    function start(undo) {
+      const run = lifecycle.track(new AbortController());
+      undo(() => {
+        lifecycle.untrack(run);
+        run.abort();
+      });
+      const listen = (target, type, callback, capture = false) => {
+        target.addEventListener(type, callback, { capture, signal: run.signal });
+      };
+      undo(stopLocationWatcher);
+      undo(() => {
+        stopPolling();
+        P.forget();
+      });
+      undo(hidePage);
+      injectStyles(false);
       createPageContainer();
-      injectNavigation();
-      setupNavigationWatcher();
-      life.listen(window, "hashchange", interceptNavigation, true);
-      life.listen(window, "popstate", interceptNavigation, true);
-      life.listen(window, "hashchange", handleNavigation);
-      life.listen(window, "popstate", handleNavigation);
+      listen(window, "hashchange", handleNavigation);
+      listen(window, "popstate", handleNavigation);
       startLocationWatcher();
-      life.listen(document, "viewshow", (e) => {
+      listen(document, "viewshow", (e) => {
         const targetPage = e.target;
         if (!(targetPage instanceof Element) || targetPage.id === "je-downloads-page") return;
         if (state.pageVisible) hidePage();
         queueMicrotask(handleNavigation);
       });
-      life.listen(
+      listen(
         document,
         "click",
         (e) => {
@@ -276,11 +292,12 @@
           }
           const titleLink = e.target.closest(".je-request-title-link");
           if (titleLink) {
-            e.preventDefault();
-            e.stopPropagation();
-            e.stopImmediatePropagation();
+            if (titleLink.matches("a[href]") && e instanceof MouseEvent && (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) return;
             const mediaId = titleLink.getAttribute("data-media-id");
             if (mediaId && host.Emby?.Page?.showItem) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.stopImmediatePropagation();
               host.Emby.Page.showItem(mediaId);
             }
             return;
@@ -303,17 +320,11 @@
       );
       handleNavigation();
       console.log(`${logPrefix} Downloads page module initialized`);
-    }
-    function interceptNavigation(e) {
-      const url = e instanceof HashChangeEvent && e.newURL ? new URL(e.newURL) : window.location;
-      const hash = url.hash;
-      const path = url.pathname;
-      const matches = hash === "#/downloads" || path === "/downloads";
-      if (matches) {
-        if (e?.stopImmediatePropagation) e.stopImmediatePropagation();
-        if (e?.preventDefault) e.preventDefault();
-        showPage();
-      }
+      return (change) => {
+        const shown = viewIsVisible();
+        P.takeOver(change, shown);
+        if (shown && (change.config.has("DownloadsPagePollingEnabled") || change.config.has("DownloadsPollIntervalSeconds"))) startPolling();
+      };
     }
     function startLocationWatcher() {
       if (state.locationUnsubscribe) return;
@@ -333,22 +344,27 @@
       );
     }
     function stopLocationWatcher() {
-      if (state.locationUnsubscribe) {
-        lifecycle.untrack(state.locationUnsubscribe);
-        state.locationUnsubscribe();
-        state.locationUnsubscribe = null;
-      }
+      if (!state.locationUnsubscribe) return;
+      lifecycle.untrack(state.locationUnsubscribe);
+      state.locationUnsubscribe();
+      state.locationUnsubscribe = null;
     }
     function renderForCustomTab(targetContainer) {
       life.invalidate();
       state._customTabMode = true;
       injectStyles();
+      P.beginVisit();
       renderPage(targetContainer);
       loadAllData();
       startPolling();
     }
     ctx.own.downloadsPage = {
       initialize,
+      // (The page that is on screen keeps its lists, however old: they are drawn, and the buttons on them work with them.)
+      prepare: () => {
+        if (!viewIsVisible()) P.prepare();
+      },
+      beginVisit: P.beginVisit,
       showPage,
       hidePage,
       refresh: loadAllData,

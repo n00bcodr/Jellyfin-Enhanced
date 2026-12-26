@@ -4,13 +4,13 @@
   // client/src/features/calendar/lifetime.ts
   function lifetime(ctx) {
     var _a;
-    return (_a = ctx.own).calendarLifetime || (_a.calendarLifetime = { view: 0, navigation: 0, refresh: 0, events: 0, userData: 0, requests: 0, initialized: false, disposers: /* @__PURE__ */ new Map() });
+    return (_a = ctx.own).calendarLifetime || (_a.calendarLifetime = { view: 0, navigation: 0, refresh: 0, events: 0, requests: 0, initialized: false, disposers: /* @__PURE__ */ new Map() });
   }
-  function lease(ctx, channel) {
+  function lease(ctx, channel, anyView = false) {
     const JE = ctx.core, owner = lifetime(ctx), view = owner.view, epoch = JE.session?.getEpoch(), session = JE.session?.createLease?.();
     const serial = channel ? ++owner[channel] : 0;
     const container = ctx.own.calendarPage?.state?._customTabContainer;
-    return () => owner.view === view && (!channel || owner[channel] === serial) && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && (!session || session.isCurrent()) && (!container || container.isConnected && JE.helpers.isActiveTabContainer(container));
+    return () => (anyView || owner.view === view) && (!channel || owner[channel] === serial) && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && (!session || session.isCurrent()) && (anyView || !container || container.isConnected && JE.helpers.isActiveTabContainer(container));
   }
   function cancelNavigation(ctx) {
     lifetime(ctx).navigation++;
@@ -30,6 +30,13 @@
   var shared = /* @__PURE__ */ sharedModule("features/calendar/host");
   var export0 = /* @__PURE__ */ sharedExport(shared, "calendarHost");
 
+  // client/src/features/shared/open-title.ts
+  function openTitle(hash) {
+    const host = window, router = host.Emby?.Page;
+    if (router?.show && router.lastPath !== hash.slice(1)) void router.show(hash);
+    else window.location.hash = router?.show ? hash.replace("#/", "#!/") : hash;
+  }
+
   // client/src/features/calendar/calendar-page-actions.ts
   (function() {
     "use strict";
@@ -38,8 +45,7 @@
     const renderPage = P.renderPage;
     const getRangeForView = P.getRangeForView;
     const fetchCalendarEvents = P.fetchCalendarEvents;
-    const fetchUserData = P.fetchUserData;
-    const ensureRequestData = P.ensureRequestData;
+    const refreshRequestData = P.refreshRequestData;
     const setStoredShowUnmonitored = P.setStoredShowUnmonitored;
     const saveFilters = P.saveFilters;
     const setStoredCollapse = P.setStoredCollapse;
@@ -48,26 +54,69 @@
     const syncPageModeClasses = P.syncPageModeClasses;
     const updateDisplayModeButtons = P.updateDisplayModeButtons;
     const logPrefix = "🪼 Jellyfin Enhanced: Calendar Page:";
-    async function loadAllData() {
+    const LOOK_AGAIN_MS = 5e3;
+    const LAST_LOOK_MS = 8e4;
+    function isShown() {
+      const container = state._customTabContainer ?? document.getElementById("je-calendar-container");
+      return state.pageVisible || !!container?.isConnected && !!container.hasChildNodes() && JE.helpers.isActiveTabContainer(container);
+    }
+    const wantsRequests = () => state.activeFilters.has("Requests") || state.settings.forceOnlyRequested;
+    async function load(afresh) {
       cancelNavigation(ctx);
       const current = lease(ctx, "refresh");
       if (!current()) return;
       P.loadSettings();
-      state.isLoading = true;
-      renderPage();
       const { start, end } = getRangeForView(state.currentDate, state.viewMode);
       state.rangeStart = start;
       state.rangeEnd = end;
-      await fetchCalendarEvents(start, end);
-      if (!current()) return;
-      await fetchUserData();
-      if (!current()) return;
-      if (state.activeFilters.has("Requests") || state.settings.forceOnlyRequested) {
-        await ensureRequestData();
+      const requests = wantsRequests() ? refreshRequestData() : null;
+      const known = !afresh && P.showRange(start, end) && (!requests || state.requestedLoaded);
+      state.isLoading = !known;
+      renderPage();
+      const correct = async (only = "stale") => {
+        const before = state.notUpdated, changed = await fetchCalendarEvents(start, end, only);
+        if ((changed !== false || state.notUpdated !== before) && current()) renderPage();
+      };
+      if (known) {
+        await correct();
+      } else {
+        await Promise.all([fetchCalendarEvents(start, end, afresh ? void 0 : "missing"), requests]);
+        if (!current()) return;
+        state.isLoading = false;
+        renderPage();
+        if (P.months.older(start, end)) await correct();
       }
       if (!current()) return;
-      state.isLoading = false;
-      renderPage();
+      P.months.readNeighbours(start, end);
+      const lookAgain = (pause) => {
+        if (pause <= LAST_LOOK_MS && P.months.settling(start, end)) setTimeout(() => {
+          void (async () => {
+            if (!current() || !P.isShown()) return;
+            await correct("look");
+            if (current()) lookAgain(2 * pause);
+          })();
+        }, pause);
+      };
+      lookAgain(LOOK_AGAIN_MS);
+    }
+    const loadAllData = () => load(true);
+    const openRange = () => load(false);
+    const IN_ANSWERS = ["CalendarFilterByLibraryAccess", "CalendarHighlightFavorites", "CalendarHighlightWatchedSeries", "JellyseerrEnabled"];
+    function takeOver(change, shown) {
+      const anew = change.answers || IN_ANSWERS.some((name) => change.config.has(name));
+      if (change.config.has("CalendarShowOnlyRequested")) {
+        state.filtersRestored = false;
+        state.activeFilters.clear();
+      }
+      if (anew) P.outdate(shown);
+      if (shown) void openRange();
+    }
+    function prepare() {
+      P.loadSettings();
+      const { start, end } = getRangeForView(state.currentDate, state.viewMode);
+      for (const month of P.months.missing(start, end)) P.months.load(month).catch(() => {
+      });
+      if (wantsRequests()) void refreshRequestData();
     }
     function setViewMode(mode) {
       const current = lease(ctx);
@@ -78,10 +127,10 @@
       JE.currentSettings.calendarDefaultViewMode = mode;
       if (typeof JE.saveUserSettings === "function") {
         Promise.resolve(JE.saveUserSettings("settings.json", JE.currentSettings)).catch(() => {
-          if (current()) JE.toast?.("Calendar preference could not be saved.");
+          if (current()) JE.toast?.(JE.t("calendar_preference_failed"), void 0, { failed: true });
         });
       }
-      loadAllData();
+      void openRange();
     }
     function setDisplayMode(mode) {
       const current = lease(ctx);
@@ -93,7 +142,7 @@
       JE.currentSettings.calendarDisplayMode = mode;
       if (typeof JE.saveUserSettings === "function") {
         Promise.resolve(JE.saveUserSettings("settings.json", JE.currentSettings)).catch(() => {
-          if (current()) JE.toast?.("Calendar preference could not be saved.");
+          if (current()) JE.toast?.(JE.t("calendar_preference_failed"), void 0, { failed: true });
         });
       }
       if (state.viewMode === "agenda") {
@@ -116,11 +165,11 @@
         current.setDate(current.getDate() + delta * 30);
       }
       state.currentDate = current;
-      loadAllData();
+      void openRange();
     }
     function goToday() {
       state.currentDate = /* @__PURE__ */ new Date();
-      loadAllData();
+      void openRange();
     }
     function toggleFilter(filterType) {
       if (state.settings.forceOnlyRequested && filterType === "Requests") {
@@ -132,7 +181,7 @@
       } else {
         state.activeFilters.add(filterType);
         if (filterType === "Requests") {
-          ensureRequestData();
+          void refreshRequestData();
         }
       }
       saveFilters();
@@ -174,18 +223,18 @@
       if (!event.hasFile && (!preferSeries || isMovie)) return;
       const itemId = preferSeries || isMovie ? event.itemId : event.itemEpisodeId;
       if (itemId) {
-        window.location.hash = `#/details?id=${itemId}`;
+        openTitle(`#/details?id=${itemId}`);
         return;
       }
       if (event.itemEpisodeId && !preferSeries) {
-        window.location.hash = `#/details?id=${event.itemEpisodeId}`;
+        openTitle(`#/details?id=${event.itemEpisodeId}`);
         return;
       }
       try {
         const providerItemId = await searchFromProviders(event, { preferSeries });
         if (!current()) return;
         if (providerItemId) {
-          window.location.hash = `#/details?id=${providerItemId}`;
+          openTitle(`#/details?id=${providerItemId}`);
           return;
         }
       } catch (error) {
@@ -243,6 +292,7 @@
         cancelNavigation(ctx);
         if (!state.expandedGroups.delete(key)) state.expandedGroups.add(key);
         renderPage();
+        if ("detail" in e && e.detail === 0) document.activeElement?.scrollIntoView?.({ block: "nearest" });
         return;
       }
       const playBtn = target.closest(".je-calendar-play-btn");
@@ -280,6 +330,10 @@
       navigateToJellyfinItem(event, { preferSeries: true });
     }
     P.loadAllData = loadAllData;
+    P.openRange = openRange;
+    P.isShown = isShown;
+    P.prepare = prepare;
+    P.takeOver = takeOver;
     P.setViewMode = setViewMode;
     P.setDisplayMode = setDisplayMode;
     P.shiftPeriod = shiftPeriod;

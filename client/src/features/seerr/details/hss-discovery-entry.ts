@@ -1,4 +1,4 @@
-import { bridge, SEERR_LOG } from '../host-details';
+import { bridge } from '../host-details';
 import { parseMediaType } from './domain/media';
 
 /**
@@ -6,7 +6,6 @@ import { parseMediaType } from './domain/media';
  * of leaving for the Seerr website. The request button keeps its own behaviour.
  */
 const JE = bridge();
-const logPrefix = `${SEERR_LOG} HSS Discovery Handler:`;
 
 document.addEventListener('click', event => {
     if (!(event.target instanceof Element)) return;
@@ -18,7 +17,6 @@ document.addEventListener('click', event => {
     const mediaType = parseMediaType(card.dataset.mediaType);
     const open = JE.jellyseerrMoreInfo?.open;
     if (!tmdbId || !/^\d+$/.test(tmdbId) || !mediaType || !open) return;
-    console.log(`${logPrefix} Opening more-info modal for TMDB ID: ${tmdbId}, Type: ${mediaType}`);
     event.preventDefault();
     event.stopPropagation();
     void open.call(JE.jellyseerrMoreInfo, tmdbId, mediaType);

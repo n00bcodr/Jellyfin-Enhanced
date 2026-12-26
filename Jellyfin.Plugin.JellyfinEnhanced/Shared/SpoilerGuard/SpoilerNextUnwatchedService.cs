@@ -1,10 +1,16 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
-using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Persistence;
+using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
 {
@@ -26,67 +32,65 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
     }
 
     /// <summary>
-    /// Owns the per-(user, series) "next unwatched episode" boundary used by the
-    /// advanced Spoiler Guard category reveals. "Next" is deliberately the first
-    /// unwatched non-special episode in (ParentIndexNumber, IndexNumber) order —
-    /// simpler and more predictable for spoiler purposes than Jellyfin NextUp's
-    /// rewatch-aware ordering, and stable for a user who watches in order.
+    /// How far a user is in a series: the seasons they have started, whose names and posters show, and the first
+    /// unwatched regular episode in (season, episode) order, which advanced mode shows more of. That order is simpler
+    /// and more predictable for spoiler purposes than Jellyfin NextUp's rewatch-aware one, and stable for a user who
+    /// watches in order.
     ///
-    /// The strip filter consumes this as an amortized in-memory lookup; a cache
-    /// miss costs one series-scoped Limit=1 library query (the same bounded shape
-    /// as TagCacheService.GetFirstEpisode). Watched-state changes evict the
-    /// affected key via IUserDataManager.UserDataSaved; library mutations are
-    /// covered by the TTL alone — a stale boundary can only mis-categorize the
-    /// episode the user is about to watch between reveal tiers, never bypass a
-    /// base strip, so a bounded staleness window is acceptable.
+    /// Every guarded card asks, so the answers are read for a whole page at once (<see cref="SeriesProgressReader"/>)
+    /// and kept (<see cref="SeriesAnswers{T}"/>). A saved watched mark drops the user's answers for its series, a
+    /// change to an episode, a season or the series itself drops everyone's, and an administrator changing what the user
+    /// may see makes theirs unusable where that decides them. What is left to the time limit: the server's "specials within
+    /// their seasons" setting, and another folder joining a series Jellyfin shows as one.
     /// </summary>
     public sealed class SpoilerNextUnwatchedService : IDisposable
     {
         /// <summary>The next-unwatched episode's identity and position.</summary>
         public readonly record struct NextUnwatchedBoundary(Guid EpisodeId, int SeasonNumber, int EpisodeNumber);
 
-        private readonly record struct CacheSlot(NextUnwatchedBoundary? Boundary, long ExpiresAtTicks);
+        private readonly SeriesAnswers<StartedSeasons> _started = new();
+        private readonly SeriesAnswers<NextUnwatchedBoundary?> _next = new();
 
-        // Boundary cache keyed (userId, seriesId). Worst case is
-        // f(users × guarded series) but hard-capped at MaxCacheEntries slots of
-        // ~72 bytes (two Guids + a nullable record struct + expiry) ≈ 150 KiB —
-        // bounded independent of library size. Overflow clears the whole map
-        // (recompute is one bounded query per active key); TTL keeps entries
-        // from outliving library changes.
-        private readonly ConcurrentDictionary<(Guid UserId, Guid SeriesId), CacheSlot> _cache = new();
-
-        internal const int MaxCacheEntries = 2048;
-        internal static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(5);
+        // The other folders of a series that is spread over several: a mark in one can start a season of another.
+        private readonly ConcurrentDictionary<Guid, IReadOnlyCollection<Guid>> _merged = new();
 
         private readonly ILibraryManager _libraryManager;
         private readonly IUserManager _userManager;
         private readonly IUserDataManager _userDataManager;
         private readonly Logger _logger;
+        private readonly ISeriesProgressReader _reader;
         private int _computeFailureLogBudget = 5;
 
-        // Test / diagnostic seams: substitute the boundary computation (no live
-        // library) and the clock (deterministic TTL expiry).
-        internal Func<Guid, Guid, NextUnwatchedBoundary?>? BoundaryComputerForTest { get; set; }
-
+        /// <summary>The clock, for tests of the time limit.</summary>
         internal Func<long>? ClockTicksForTest { get; set; }
 
         public SpoilerNextUnwatchedService(
             ILibraryManager libraryManager,
             IUserManager userManager,
             IUserDataManager userDataManager,
-            Logger logger)
+            Logger logger,
+            IDbContextFactory<JellyfinDbContext> databases,
+            IItemQueryHelpers queries,
+            IServerConfigurationManager configuration)
+            : this(libraryManager, userManager, userDataManager, logger, new SeriesProgressReader(databases, queries, configuration))
+        {
+        }
+
+        internal SpoilerNextUnwatchedService(ILibraryManager libraryManager, IUserManager userManager, IUserDataManager userDataManager, Logger logger, ISeriesProgressReader reader)
         {
             _libraryManager = libraryManager;
             _userManager = userManager;
             _userDataManager = userDataManager;
             _logger = logger;
+            _reader = reader;
             _userDataManager.UserDataSaved += OnUserDataSaved;
+            _libraryManager.ItemAdded += OnItemChanged;
+            _libraryManager.ItemUpdated += OnItemChanged;
+            _libraryManager.ItemRemoved += OnItemChanged;
         }
 
-        // This service is a Singleton subscribed to
-        // IUserDataManager.UserDataSaved. Without an unsubscribe path,
-        // hot-reload / plugin disable+re-enable leaks the handler delegate
-        // (matches the SpoilerBlurImageFilter pattern).
+        // This singleton is subscribed to Jellyfin's events. Without an unsubscribe path,
+        // hot-reload / plugin disable+re-enable leaks the handler delegates.
         private bool _disposed;
 
         public void Dispose()
@@ -96,6 +100,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             try
             {
                 _userDataManager.UserDataSaved -= OnUserDataSaved;
+                _libraryManager.ItemAdded -= OnItemChanged;
+                _libraryManager.ItemUpdated -= OnItemChanged;
+                _libraryManager.ItemRemoved -= OnItemChanged;
             }
             catch (Exception ex)
             {
@@ -103,41 +110,98 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
         }
 
+        private long Now => ClockTicksForTest?.Invoke() ?? DateTime.UtcNow.Ticks;
+
         /// <summary>
-        /// Resolve the next-unwatched boundary for a user's guarded series.
-        /// Returns null (⇒ every episode categorizes as <see cref="SpoilerEpisodeCategory.Other"/>,
-        /// full strip) when the series has no unwatched regular episode or on any
-        /// resolution failure — fail-closed toward the base behavior.
+        /// The next episode for the user in each series. Null (every episode is <see cref="SpoilerEpisodeCategory.Other"/>,
+        /// full strip) where there is no unwatched regular episode, and for all of them when they could not be read.
         /// </summary>
-        public NextUnwatchedBoundary? GetBoundary(Guid userId, Guid seriesId)
+        /// <param name="userId">The user.</param>
+        /// <param name="seriesIds">The series.</param>
+        /// <returns>An answer for every series.</returns>
+        public IReadOnlyDictionary<Guid, NextUnwatchedBoundary?> NextEpisodes(Guid userId, IReadOnlyCollection<Guid> seriesIds)
         {
-            if (userId == Guid.Empty || seriesId == Guid.Empty) return null;
-
-            // The per-item cost on the strip path is this dictionary hit; the
-            // bounded query below runs once per (user, series) per TTL window /
-            // watched-state change, amortizing to O(1) per item.
-            var now = ClockTicksForTest?.Invoke() ?? DateTime.UtcNow.Ticks;
-            var key = (userId, seriesId);
-            if (_cache.TryGetValue(key, out var slot) && slot.ExpiresAtTicks > now)
+            try
             {
-                return slot.Boundary;
+                // As for the seasons: which episode is next depends on which ones the user may see.
+                return _next.Get(userId, _reader.ReadLimits(userId) ?? string.Empty, seriesIds, Now, missing =>
+                    (_userManager.GetUserById(userId) is { } user ? _reader.ReadNextEpisodes(user, missing) : new Dictionary<Guid, NextUnwatchedBoundary>())
+                    .ToDictionary(series => series.Key, series => (NextUnwatchedBoundary?)series.Value));
             }
-
-            var boundary = BoundaryComputerForTest != null
-                ? BoundaryComputerForTest(userId, seriesId)
-                : ComputeBoundary(userId, seriesId);
-
-            if (_cache.Count >= MaxCacheEntries)
+            catch (Exception ex)
             {
-                // Hard bound. Clearing everything is deliberate — a partial
-                // eviction policy is extra state for a map that refills at one
-                // bounded query per active key.
-                _cache.Clear();
-            }
+                // Bounded logging so a persistent library fault can't flood the log from a hot request path.
+                if (_computeFailureLogBudget > 0)
+                {
+                    _computeFailureLogBudget--;
+                    _logger.Warning($"Spoiler Guard could not read the next episodes of {seriesIds.Count} series, so their unwatched episodes stay hidden: {ex.Message}");
+                }
 
-            _cache[key] = new CacheSlot(boundary, now + CacheTtl.Ticks);
-            return boundary;
+                return seriesIds.Distinct().ToDictionary(id => id, _ => (NextUnwatchedBoundary?)null);
+            }
         }
+
+        /// <summary>
+        /// The seasons the user has watched an episode of, for each series: what shows a season's name, its poster and
+        /// its images. Throws when Jellyfin cannot say.
+        /// </summary>
+        /// <param name="userId">The user, of whom only what limits their access is read when the answers are known.</param>
+        /// <param name="seriesIds">The series.</param>
+        /// <returns>The ids of the started seasons, for every series; nothing for a user who is gone.</returns>
+        public IReadOnlyDictionary<Guid, IReadOnlySet<Guid>> StartedSeasonsOf(Guid userId, IReadOnlyCollection<Guid> seriesIds)
+            => _reader.ReadLimits(userId) is { } limits
+                ? SeasonsIn(ProgressIn(userId, limits, () => _userManager.GetUserById(userId), seriesIds))
+                : new Dictionary<Guid, IReadOnlySet<Guid>>();
+
+        /// <summary>As above, for a caller that has the user.</summary>
+        /// <param name="user">The user, as read for this request.</param>
+        /// <param name="seriesIds">The series.</param>
+        /// <returns>The ids of the started seasons, for every series.</returns>
+        public IReadOnlyDictionary<Guid, IReadOnlySet<Guid>> StartedSeasonsOf(User user, IReadOnlyCollection<Guid> seriesIds) => SeasonsIn(ProgressIn(user, seriesIds));
+
+        /// <summary>The seasons of these series that show to the user: the started ones, season 1 and the specials. Throws when Jellyfin cannot say.</summary>
+        /// <param name="user">The user, as read for this request.</param>
+        /// <param name="seriesIds">The series.</param>
+        /// <returns>The ids of the seasons.</returns>
+        public IReadOnlySet<Guid> ShownSeasonsOf(User user, IReadOnlyCollection<Guid> seriesIds)
+            => ProgressIn(user, seriesIds).Values.SelectMany(series => series?.Shown ?? new HashSet<Guid>()).ToHashSet();
+
+        /// <summary>What is read each time and not kept.</summary>
+        internal ISeriesProgressReader Reader => _reader;
+
+        private static Dictionary<Guid, IReadOnlySet<Guid>> SeasonsIn(Dictionary<Guid, StartedSeasons?> progress)
+            => progress.ToDictionary(series => series.Key, series => series.Value?.Seasons ?? new HashSet<Guid>());
+
+        private Dictionary<Guid, StartedSeasons?> ProgressIn(User user, IReadOnlyCollection<Guid> seriesIds) => ProgressIn(user.Id, SeriesProgressReader.LimitsOf(user), () => user, seriesIds);
+
+        // The limits are read before the user: a change in between leaves the answers under limits nobody has any more.
+        private Dictionary<Guid, StartedSeasons?> ProgressIn(Guid userId, string limits, Func<User?> user, IReadOnlyCollection<Guid> seriesIds)
+            => _started.Get(userId, limits, seriesIds, Now, missing =>
+            {
+                if (user() is not { } viewer) return new Dictionary<Guid, StartedSeasons>();
+                var read = _reader.ReadStartedSeasons(viewer, missing);
+                foreach (var series in read.Values.Where(series => series.Series.Count > 1).SelectMany(series => series.Series, (series, id) => (Id: id, series.Series))) _merged[series.Id] = series.Series;
+                return read;
+            });
+
+        /// <summary>As <see cref="StartedSeasonsOf"/>, for one season.</summary>
+        /// <param name="user">The user, as read for this request.</param>
+        /// <param name="season">The season.</param>
+        /// <returns>True when the user has watched an episode of it.</returns>
+        public bool HasStartedSeason(User user, Season season) => StartedSeasonsOf(user, [season.SeriesId])[season.SeriesId].Contains(season.Id);
+
+        /// <summary>Whether advanced mode shows this user more of some unwatched episodes: the admin turned it on and the user did not opt out.</summary>
+        internal static bool RevealsByCategory(PluginConfiguration cfg, UserSpoilerBlur userState)
+            => cfg.SpoilerAdvancedMode && userState.Prefs?.UseAdvancedCategories != false;
+
+        /// <summary>
+        /// The category of an unwatched episode of a guarded series for this user: <see cref="SpoilerEpisodeCategory.Other"/>,
+        /// the full strip, while advanced mode does not apply to them. The boundary is read only when it does.
+        /// </summary>
+        internal SpoilerEpisodeCategory CategoryFor(PluginConfiguration cfg, UserSpoilerBlur userState, Guid userId, Guid seriesId, Guid episodeId, int? seasonNumber, int? episodeNumber, SeriesPage? page = null)
+            => RevealsByCategory(cfg, userState)
+                ? Categorize((page ?? new SeriesPage()).NextOf(seriesId, ids => NextEpisodes(userId, ids)), episodeId, seasonNumber, episodeNumber)
+                : SpoilerEpisodeCategory.Other;
 
         /// <summary>
         /// Pure categorization of an episode DTO against a boundary. Validation
@@ -165,69 +229,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 : SpoilerEpisodeCategory.Other;
         }
 
-        private NextUnwatchedBoundary? ComputeBoundary(Guid userId, Guid seriesId)
-        {
-            try
-            {
-                var user = _userManager.GetUserById(userId);
-                if (user == null) return null;
-
-                // Series-scoped, Limit=1, sorted server-side — the same bounded
-                // single-item shape as TagCacheService.GetFirstEpisode.
-                // ParentIndexNumberNotEquals=0 excludes specials so a pile of
-                // unwatched specials can't pin the boundary to Season 0.
-                var query = new InternalItemsQuery(user)
-                {
-                    ParentId = seriesId,
-                    IncludeItemTypes = new[] { BaseItemKind.Episode },
-                    Recursive = true,
-                    IsPlayed = false,
-                    IsVirtualItem = false,
-                    ParentIndexNumberNotEquals = 0,
-                    Limit = 1,
-                    OrderBy = new[]
-                    {
-                        (ItemSortBy.ParentIndexNumber, JSortOrder.Ascending),
-                        (ItemSortBy.IndexNumber, JSortOrder.Ascending),
-                        (ItemSortBy.SortName, JSortOrder.Ascending),
-                    },
-                };
-
-                if (_libraryManager.GetItemList(query).FirstOrDefault() is not Episode first) return null;
-                if (first.ParentIndexNumber is not int season || season <= 0) return null;
-                if (first.IndexNumber is not int episode) return null;
-                return new NextUnwatchedBoundary(first.Id, season, episode);
-            }
-            catch (Exception ex)
-            {
-                // Fail closed (null ⇒ full strip). Bounded logging so a
-                // persistent library fault can't flood the log from a hot
-                // request path.
-                if (_computeFailureLogBudget > 0)
-                {
-                    _computeFailureLogBudget--;
-                    _logger.Warning($"Spoiler Guard next-unwatched boundary failed for series {seriesId}; falling back to full strip: {ex.Message}");
-                }
-
-                return null;
-            }
-        }
-
-        // Fires on every user-data save (playback ticks included). O(1)
-        // in-memory eviction only — no DB lookup, no I/O. SeriesId is an
-        // in-memory property on the Episode entity carried by the event args,
-        // so this stays cheap enough to run inline on the publish thread.
+        // Fires on every user-data save (playback ticks included), on the thread that saves: only drops what is kept.
         private void OnUserDataSaved(object? sender, UserDataSaveEventArgs e)
         {
-            if (e == null || e.UserId == Guid.Empty) return;
-            if (e.Item is Episode episode && episode.SeriesId != Guid.Empty)
-            {
-                _cache.TryRemove((e.UserId, episode.SeriesId), out _);
-            }
-            else if (e.Item is Series series)
-            {
-                _cache.TryRemove((e.UserId, series.Id), out _);
-            }
+            if (e == null || e.UserId == Guid.Empty || SeriesOf(e.Item) is not { } seriesId) return;
+            _next.Drop(e.UserId, seriesId);
+            foreach (var id in _merged.GetValueOrDefault(seriesId) ?? [seriesId]) _started.Drop(e.UserId, id);
         }
+
+        private void OnItemChanged(object? sender, ItemChangeEventArgs e)
+        {
+            if (SeriesOf(e?.Item) is not { } seriesId) return;
+            _next.Drop(seriesId);
+            foreach (var id in _merged.GetValueOrDefault(seriesId) ?? [seriesId]) _started.Drop(id);
+        }
+
+        private static Guid? SeriesOf(BaseItem? item) => item switch
+        {
+            Episode episode => episode.SeriesId,
+            Season season => season.SeriesId,
+            Series series => series.Id,
+            _ => null,
+        };
     }
 }

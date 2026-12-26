@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHarness, plain, jsRoot, englishT } from '../../helpers/harness.mjs';
+import { tagRenderers } from '../../helpers/tag-renderers.mjs';
 
 /** Opaque rule ids, as the server derives them (a keyed hash of the match type and value). */
 const ID = { criterion: 'collection:9f2c1e0b7a6d5c4e', remaster: 'tag:1a2b3c4d5e6f7081', signed: 'tag:aa11bb22cc33dd44', approved: 'tag:0f0e0d0c0b0a0908' };
@@ -29,20 +30,19 @@ const UNSTRIPPED = { stripRevision: 'none' };
  * @param {object} [settings]
  * @param {object} [plugin]
  */
-function setup(t, settings = {}, plugin = {}) {
-  const renderers = new Map();
-  const store = new Map();
-  const pipeline = { strip: 'none' };
-  const h = createHarness({ html: '<div class="card" data-type="Movie" data-id="item"><div class="cardBox"><div class="cardScalable"><div class="cardImageContainer"></div><div class="je-tag-host"></div></div><div class="cardText">Title</div></div></div>',
-    JE: { currentSettings: { customTagsEnabled: true, ...settings }, pluginConfig: { CustomTagRules: RULES, TagCacheServerMode: false, ...plugin },
-      t: (key, params) => (params ? `${key}:${params.name}` : key),
-      tagPipeline: { registerRenderer: (id, renderer) => renderers.set(id, renderer), getRenderer: id => renderers.get(id), clearProcessed() {}, scheduleScan() {}, tagStripRevision: () => pipeline.strip } },
-    globals: { localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)), removeItem: key => store.delete(key), key: () => null, length: 0 } } });
-  t.after(() => h.close());
-  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/customtags.js']) h.load(file);
-  h.JE.initializeCustomTags();
+const pipeline = { strip: 'none' };
+const page = tagRenderers({
+  files: ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/customtags.js'],
+  start: ['Custom'],
+  html: '<div class="card" data-type="Movie" data-id="item"><div class="cardBox"><div class="cardScalable"><div class="cardImageContainer"></div><div class="je-tag-host"></div></div><div class="cardText">Title</div></div></div>',
+  settings: { customTagsEnabled: true }, plugin: { CustomTagRules: RULES, TagCacheServerMode: false },
+  JE: { t: (key, params) => (params ? `${key}:${params.name}` : key) }, pipeline: { tagStripRevision: () => pipeline.strip },
+});
+function setup(t, settings, plugin) {
+  pipeline.strip = 'none';
+  const h = page(t, { settings, plugin });
   const host = h.document.querySelector('.je-tag-host');
-  const renderer = () => renderers.get('custom');
+  const renderer = () => h.renderers.get('custom');
   return { ...h, host, renderer, pipeline,
     render(entry) { renderer().renderFromServerCache(host, entry, 'item'); },
     batch(item) { renderer().render(host, { Id: 'item', Type: 'Movie', ...item }, UNSTRIPPED); },
@@ -57,6 +57,15 @@ test('chips carry the label, the optional icon and, for administrators, a two-li
   const [criterion, remaster] = h.chips();
   assert.equal(remaster.querySelector('.custom-tag-icon').textContent, 'auto_awesome');
   assert.equal(remaster.querySelector('.custom-tag-icon').getAttribute('aria-hidden'), 'true');
+  assert.equal(remaster.querySelector('.custom-tag-icon').getAttribute('translate'), 'no', 'a word its font draws as an icon');
+  // JE's shared styles clip it to its width (settings-panel/ui-styles.ts); with its font there that is over, as for a genre's.
+  // (In front in the same sheet: the test page lets the sheet that came last win, whatever a rule weighs.)
+  h.document.getElementById('jellyfin-enhanced-custom-tags-css').prepend('.custom-tag-icon { overflow: hidden; }\n');
+  const clip = () => h.window.getComputedStyle(remaster.querySelector('.custom-tag-icon')).overflow;
+  t.after(() => { delete h.document.documentElement.dataset.jeGlyphs; });
+  assert.equal(clip(), 'hidden');
+  h.document.documentElement.dataset.jeGlyphs = 'outlined';
+  assert.equal(clip(), 'visible');
   assert.equal(remaster.querySelector('.custom-tag-text').textContent, 'Remaster');
   assert.equal(remaster.title, 'Remaster\ncustom_tags_source_tag:4K Remaster');
   assert.equal(criterion.querySelector('.custom-tag-icon'), null);
@@ -270,7 +279,7 @@ async function cacheOffPage(t, store, { prefetched, answer }) {
   for (let n = 0; n < 8; n++) {
     await new Promise(resolve => setImmediate(resolve));
     while (idle.length) idle.shift()({ timeRemaining: () => 50, didTimeout: false });
-    for (const [id, timer] of [...timers]) if (timer.ms === 150) { timers.delete(id); timer.fn(); }
+    for (const [id, timer] of [...timers]) if (timer.ms === 50) { timers.delete(id); timer.fn(); }
   }
   for (const save of saves) save();
   return { calls, labels: [...h.document.querySelectorAll('.custom-tag')].map(el => el.dataset.jeCustom) };

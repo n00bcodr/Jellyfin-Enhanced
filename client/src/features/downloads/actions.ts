@@ -1,8 +1,9 @@
-import type { Dependencies } from "./types";
+import type { Dependencies, List } from "./types";
 
 import { runtime } from './runtime';
+import { ALL_TAB, statusKey } from './status';
 export function install(deps: Dependencies) {
-  const {JE, P, host, getApi} = deps;
+  const {P} = deps;
   const life = runtime(deps);
   if(life.installed.has('actions'))return;
   life.installed.add('actions');
@@ -12,19 +13,26 @@ export function install(deps: Dependencies) {
 
 
   const state = P.state;
-  const renderPage = P.renderPage;
-  const renderSection = P.renderSection;
-  const fetchRequests = () => {const lease=life.capture();return P.fetchRequests().then(()=>lease);};
-  const fetchIssues = () => {const lease=life.capture();return P.fetchIssues().then(()=>lease);};
-  const fetchHistory = () => {const lease=life.capture();return P.fetchHistory().then(()=>lease);};
+  const read = { requests: () => P.fetchRequests(), issues: () => P.fetchIssues(), history: () => P.fetchHistory() };
+
+  /** Shows the page or filter just chosen at once, as far as it is known, and reads it. */
+  function choose(list: List, newFilter = false): void {
+    const lease = life.capture();
+    P.showChosen(list, newFilter);
+    void read[list]().then(() => {
+      if (!lease.current()) return;
+      P.show(lease, list);
+      P.prepareNext(list);
+    });
+  }
 
   /**
    * Filter downloads by status
    */
   function filterDownloads(status: string) {
-    state.downloadsActiveTab = status;
+    state.downloadsActiveTab = status === ALL_TAB ? ALL_TAB : statusKey(status);
     state.downloadsSearchQuery = "";
-    renderPage();
+    P.renderSection("downloads");
   }
 
   /**
@@ -32,7 +40,7 @@ export function install(deps: Dependencies) {
    */
   function searchDownloads(query: string) {
     state.downloadsSearchQuery = query;
-    renderPage();
+    P.renderSection("downloads");
   }
 
   /**
@@ -42,7 +50,7 @@ export function install(deps: Dependencies) {
     state.requestsFilter = filter;
     P.saveView();
     state.requestsPage = 1;
-    fetchRequests().then(lease => {if(lease.current())renderSection("requests");});
+    choose("requests", true);
   }
 
   function filterIssues(filter: string) {
@@ -51,7 +59,7 @@ export function install(deps: Dependencies) {
     state.issuesFilter = filter;
     P.saveView();
     state.issuesPage = 1;
-    fetchIssues().then(lease => {if(lease.current())renderSection("issues");});
+    choose("issues", true);
   }
 
   /**
@@ -60,7 +68,7 @@ export function install(deps: Dependencies) {
   function nextPage() {
     if (state.requestsPage < state.requestsTotalPages) {
       state.requestsPage++;
-      fetchRequests().then(lease => {if(lease.current())renderSection("requests");});
+      choose("requests");
     }
   }
 
@@ -70,35 +78,35 @@ export function install(deps: Dependencies) {
   function prevPage() {
     if (state.requestsPage > 1) {
       state.requestsPage--;
-      fetchRequests().then(lease => {if(lease.current())renderSection("requests");});
+      choose("requests");
     }
   }
 
   function nextIssuesPage() {
     if (state.issuesPage < state.issuesTotalPages) {
       state.issuesPage++;
-      fetchIssues().then(lease => {if(lease.current())renderSection("issues");});
+      choose("issues");
     }
   }
 
   function prevIssuesPage() {
     if (state.issuesPage > 1) {
       state.issuesPage--;
-      fetchIssues().then(lease => {if(lease.current())renderSection("issues");});
+      choose("issues");
     }
   }
 
   function nextHistoryPage() {
     if (state.historyPage < state.historyTotalPages) {
       state.historyPage++;
-      fetchHistory().then(lease => {if(lease.current())renderSection("history");});
+      choose("history");
     }
   }
 
   function prevHistoryPage() {
     if (state.historyPage > 1) {
       state.historyPage--;
-      fetchHistory().then(lease => {if(lease.current())renderSection("history");});
+      choose("history");
     }
   }
 

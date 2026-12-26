@@ -3,7 +3,6 @@
  * node there is a defect, so lookups narrow by element type instead of casting.
  */
 
-type Control = HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
 /**
  * Whether an element is a control whose `disabled` property is set (other
@@ -14,15 +13,6 @@ type Control = HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTe
 export function isDisabled(el: Element | null | undefined): boolean {
     return el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement
         ? el.disabled : false;
-}
-
-/**
- * Set a control's `disabled` property (no-op for other elements).
- * @param el
- * @param disabled
- */
-export function setDisabled(el: Element | null | undefined, disabled: boolean): void {
-    if (el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) el.disabled = disabled;
 }
 
 /**
@@ -131,15 +121,4 @@ export function activeElement(): HTMLElement | null {
  */
 export function focus(el: Element | null | undefined, options?: FocusOptions): void {
     if (el instanceof HTMLElement) el.focus(options);
-}
-
-/** A form control the page reads a value from. */
-export type ValueControl = Control;
-/**
- * Whether an element is a form control with a value.
- * @param el
- * @returns {boolean}
- */
-export function isValueControl(el: Element | null | undefined): el is ValueControl {
-    return el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement;
 }

@@ -6,6 +6,7 @@
  * legacy scripts read their globals, so a module loaded later still counts.
  */
 import type { SaveOptions, SettingsDocument } from '../../../host/context';
+import type { Live } from '../../../core/live';
 import type { TagLayout } from '../layout/tag-layout';
 import type { TagLook } from '../layout/tag-look';
 import type { TagScopes, TagSettingsMatrix } from '../pipeline/scopes';
@@ -15,6 +16,7 @@ import type { PosterColours } from '../layout/poster-colours';
 import type { ItemEditorOptions } from '../editor/tag-item-editor';
 import type { EnhancedUi } from '../../settings-panel/public-api';
 import type { AdminTagsApi, AdminTagsFacade } from './types';
+import type { JsonValue } from '../../../contracts/generated';
 // The settings registry read (step C4), for the page and its sections.
 export { settingsUi } from '../host';
 
@@ -32,7 +34,9 @@ export interface AdminTagsCoreSurface {
     tagLook?: AdminTagLook;
     tagScopes?: Pick<TagScopes, 'SCOPE_IDS' | 'SCOPED_GROUPS' | 'scopeDefault'>;
     /** Hidden tags (pipeline/tag-hidden.ts): the groups whose tags can be hidden. */
-    tagHidden?: Pick<import('../pipeline/tag-hidden').TagHidden, 'GROUPS'>;
+    tagHidden?: Pick<import('../pipeline/tag-hidden').TagHidden, 'GROUPS' | 'hides'>;
+    /** Tag text (pipeline/tag-text.ts): the words an administrator gave a tag. */
+    tagText?: Pick<import('../pipeline/tag-text').TagText, 'of'>;
     tagRenderer?: { reinitialize?(name: string): unknown };
     tagSettingsMatrix?: Pick<TagSettingsMatrix, 'offers'>;
     ui: { injectCss(id: string, css: string): unknown; removeCss(id: string): unknown };
@@ -53,10 +57,11 @@ export interface AdminTagsBridge {
     tagPosterColours?: Pick<PosterColours, 'normalise'>;
     tagItemEditor?: { open(itemId: string, options: ItemEditorOptions): unknown };
     session?: { onUserChange?(name: string, callback: (change: SessionChangeView | null | undefined) => void): unknown };
+    live?: Pick<Live, 'feature'>;
     saveUserSettings?(file: string, settings: SettingsDocument, options?: SaveOptions): Promise<void>;
     currentSettings?: SettingsDocument;
     /** The public configuration this dashboard's own posters and previews read. */
-    pluginConfig?: Record<string, unknown>;
+    pluginConfig?: Record<string, JsonValue | undefined>;
 }
 
 /** An ApiClient request the tab sends; answers are unknown until decoded. */

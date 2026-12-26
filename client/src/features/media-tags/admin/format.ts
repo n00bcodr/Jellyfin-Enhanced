@@ -24,13 +24,6 @@ export const fmt: Fmt = (text, params) => {
     return out;
 };
 
-/**
- * Markup-safe text: `&`, `<`, `>` and `"` escaped (the editors' own escaper).
- * @param text
- * @returns {string}
- */
-export const escapeText = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
 /** A table of words by id. */
 export type Words = Readonly<Record<string, string>>;
 

@@ -1,8 +1,7 @@
-import type { PipelineRendererConfig } from './contract';
-import { logPrefix, type PipelineFns, type PipelineState } from './state';
+import type { PipelineRenderer, PipelineRendererConfig } from './contract';
+import { logPrefix, type PipelineFns, type PipelineState, TAG_SETTING_KEYS } from './state';
 import type { TagRuntimeBridge } from './tag-pipeline';
 
-const TAG_SETTING_KEYS = ['qualityTagsEnabled', 'genreTagsEnabled', 'ratingTagsEnabled', 'ageRatingTagsEnabled', 'statusTagsEnabled', 'languageTagsEnabled', 'awardsTagsEnabled', 'logoTagsEnabled', 'customTagsEnabled']; // entries kept in memory on the stored-copy path before it is reset
 // ── Pipeline-level exclusions ─────────────────────────────────────
 // Elements matching these selectors are skipped before any renderer runs.
 // This catches contexts where tags should never appear regardless of which
@@ -49,12 +48,16 @@ export function createRenderers(s: PipelineState, JE: TagRuntimeBridge, deps: Pi
      *   `extras` contains: { firstEpisode, parentSeries, ratingParentSeries, renderTarget,
      *   stripRevision } (stripRevision: the answer's Spoiler Guard tag strip revision, null
      *   when the item did not come from /tag-data)
+     * @param [config.returned] - (el, entry, itemId) => void. The tags it drew from this very entry are back on the page
+     *   (kept-cards.ts), in a new card at the same spot. A renderer that draws from more than the entry, the spot and the
+     *   settings checks the rest here, and draws its tags again if they would differ.
      * @param config.isEnabled - () => boolean. Checked before rendering.
      * @param [config.renderFromCache] - (el, itemId) => boolean. Try to render from
      *   localStorage/hot cache without any API call. Returns true if rendered successfully.
      *   This is called BEFORE any batch fetch to handle revisited pages instantly.
      * @param [config.needsFirstEpisode=false] - Whether Series/Season items need first episode data.
-     * @param [config.needsParentSeries=false] - Whether Season items need parent Series data.
+     * @param [config.needsParentSeries] - (item) => boolean. Whether this Season/Episode is drawn with its
+     *   parent Series' data. Without it no series is looked up for the renderer.
      * @param [config.needsLatestEpisode=false] - Whether the /tag-data batch should resolve
      *   Series/Season LatestEpisodeAdded (one extra server query per container, so only on request).
      * @param [config.injectCss] - Called once on registration to inject styles.
@@ -65,10 +68,12 @@ export function createRenderers(s: PipelineState, JE: TagRuntimeBridge, deps: Pi
             render: config.render,
             renderFromCache: config.renderFromCache || null,
             renderFromServerCache: config.renderFromServerCache || null,
+            returned: config.returned || null,
             onServerCacheRefresh: config.onServerCacheRefresh || null,
+            undraw: config.undraw || null,
             isEnabled: config.isEnabled,
             needsFirstEpisode: config.needsFirstEpisode || false,
-            needsParentSeries: config.needsParentSeries || false,
+            needsParentSeries: config.needsParentSeries || null,
             needsLatestEpisode: config.needsLatestEpisode || false,
             injectCss: config.injectCss || null,
             cleanup: config.cleanup || null,
@@ -79,37 +84,32 @@ export function createRenderers(s: PipelineState, JE: TagRuntimeBridge, deps: Pi
             }
         }
         console.log(`${logPrefix} Renderer registered: ${name} (total: ${s.renderers.size})`);
-        // Starting now: initialize() scans once the server cache is loaded.
         // (A renderer can register late, after its user switched to one with
         // every tag type off: then there is still nothing to start.)
         if (s.startWhenRendererRegisters && anyTagTypeEnabled()) {
-            s.loadStartedForEpoch = JE.session?.getEpoch?.() ?? null;
             deps.initialize();
             return;
         }
-        // The last invalidation skipped its reload while every tag type was off:
-        // run it now, as that invalidation (scans held, fresh download if needed).
-        if (s.deferredLoad && anyTagTypeEnabled()) {
-            const { forceDownload } = s.deferredLoad;
-            s.deferredLoad = null;
-            s.loadStartedForEpoch = JE.session?.getEpoch?.() ?? null;
-            deps.api.invalidateServerCache({ reuseStored: !forceDownload }).catch(() => {});
-            return;
-        }
 
-        // If cards are already on the page (renderer registered after initial scan),
-        // clear processed set and rescan so existing cards get this renderer's tags.
-        s.processedCards = new WeakSet();
+        // Cards already on the page get this renderer's tags too.
+        deps.resetCards();
         deps.scheduleScan();
     }
 
 
-    // ── Card Scanning ──────────────────────────────────────────────────
+    /** Have every enabled renderer draw one card; the layout places what they made in one go. */
+    function drawWithRenderers(draw: (renderer: PipelineRenderer, name: string) => void): void {
+        const drawAll = () => {
+            for (const [name, renderer] of s.renderers) {
+                if (!renderer.isEnabled()) continue;
+                try { draw(renderer, name); } catch (err) { console.warn(`${logPrefix} Renderer "${name}" failed:`, err); }
+            }
+        };
+        const layout = JE.core.tagLayout;
+        if (layout?.placeTogether) layout.placeTogether(drawAll);
+        else drawAll();
+    }
 
-    /**
-     * Check whether at least one registered renderer is currently enabled.
-     * @returns True if any renderer reports enabled.
-     */
     /**
      * Whether the user has any poster tag type on. Read from the settings as
      * well as the registered renderers, because a renderer can register after
@@ -120,12 +120,13 @@ export function createRenderers(s: PipelineState, JE: TagRuntimeBridge, deps: Pi
     }
 
 
-    function hasAnyEnabledRenderer() {
+    /** Whether a registered renderer is on. */
+    function hasAnyEnabledRenderer(): boolean {
         for (const [, r] of s.renderers) {
             if (r.isEnabled()) return true;
         }
         return false;
     }
 
-    return { shouldSkipElement, registerRenderer, anyTagTypeEnabled, hasAnyEnabledRenderer };
+    return { shouldSkipElement, registerRenderer, drawWithRenderers, anyTagTypeEnabled, hasAnyEnabledRenderer };
 }

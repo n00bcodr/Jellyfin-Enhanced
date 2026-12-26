@@ -1,35 +1,34 @@
 /**
- * @file The Media Tags hub: the settings panel section that gathers every
- * poster tag control behind one tab strip, with a live preview beside it.
+ * @file The Media Tags hub: the settings panel section that gathers every poster tag control behind one tab strip.
  *
- *   Layout         layout tiles, label density, the quick switches, and
- *                  presets with import and export (ui-panel-tag-portable.js)
+ *   Layout         layout tiles, label density, the quick switches, and presets with import and export
+ *                  (ui-panel-tag-portable.js)
  *   Groups         the group editor (ui-panel-tag-editor.js)
  *   Status badges  the status badge families and the admin's time windows
  *   Rules & locks  the tag look rules and locked items (ui-panel-tag-looks.js)
- *   Colours        the user's colour preset (only while the admin allows
- *                  one), and for admins the way to the colour editor
+ *   Colours        the user's colour preset (only while the admin allows one), and for admins the colour editor
  *   Server         admins only: links to the Media Tags admin tab
  *
- * Every control reads and writes the per-user setting it always did; the
- * ids the settings wiring (ui-panel-settings.js) binds are kept. Admin-only
- * content is never rendered for other users. The preview
- * (ui-panel-tag-preview.js) is a right-hand column on a wide pane and a
- * one-line strip under the tabs on a narrow one; it is built the first time
- * the section shows and disposed with the panel. The panel's settings search
- * finds each control here through the provider this module registers.
+ * Every control writes the per-user setting it always did; the ids ui-panel-settings.js binds are kept. Admin-only
+ * content is never rendered for other users. The preview (ui-panel-tag-preview.js) is a column on a wide pane and a
+ * strip under the tabs on a narrow one, built when the section first shows and disposed with the panel. The panel's
+ * settings search finds each control here through the provider this module registers.
  */
 import type { Group, Layout, Shape, ShapeLook } from '../layout/layout-rules';
-import { apiClient, bindKindLooksHub, currentUserKey, optionalApiClient, panelHost, registry, type PanelBridge, type PanelTagLayout } from './host';
+import { bindKindLooksHub, currentUserKey, panelHost, registry, type PanelBridge, type PanelTagLayout } from './host';
+import type { TagRuntimeBridge } from '../pipeline/tag-pipeline';
 import type { MediaTagsHubApi } from '../public-api';
-import type { PanelContext, SearchHit } from '../../settings-panel/public-api';
+import type { PanelContext } from '../../settings-panel/public-api';
 import { closestTarget, controlValue, focusElement, isDisabled, queryElement, queryElements, targetElement } from '../../shared/dom';
+import { takeOver } from './hub-follow';
+import { hubSearchIndex, hubSearchProvider } from './hub-search';
+import { markWithoutHas } from './no-has';
+import { GENRE_SAMPLE, presetPalettes } from './preset-palettes';
 import type { TagPreview } from './ui-panel-tag-preview';
 import { isJson } from '../../shared/settings-values';
 
 type Deps = Pick<PanelBridge, 'internals' | 'core' | 'currentSettings' | 'pluginConfig' | 'escapeHtml' | 't' | 'helpers' | 'icon' | 'IconName'
-    | 'genreTags' | 'tagPosterColours' | 'saveUserSettings' | 'reinitializeTagLayout'>;
-type HubContext = Pick<PanelContext, 'toggleAccentColor' | 'presetBoxBackground'> & Partial<Pick<PanelContext, 'help' | 'resetAutoCloseTimer' | 'onClose' | 'registerSearch' | 'closePanel' | 'openPane'>>;
+    | 'genreTags' | 'tagPosterColours' | 'saveUserSettings' | 'reinitializeTagLayout' | 'session'> & Pick<TagRuntimeBridge, 'live'>;
 
 const LAYOUTS: readonly Layout[] = ['corners', 'bands', 'caption', 'summary', 'minimal'];
 const isLayout = (value: string): value is Layout => LAYOUTS.some(id => id === value);
@@ -71,26 +70,6 @@ const SERVER_LINKS = [
     { nameKey: 'panel_media_tags_server_native', descKey: 'panel_media_tags_server_native_desc', tab: 'server' },
 ] as const;
 
-type ChipKind = 'quality' | 'status' | 'rating' | 'genre';
-const isChipKind = (value: string): value is ChipKind => value === 'quality' || value === 'status' || value === 'rating' || value === 'genre';
-/** Built-in colours of the chips a preset tile shows, for parts a preset leaves alone. */
-const CHIP_DEFAULTS: Readonly<Record<ChipKind, { background: string; color: string; border: string }>> = {
-    quality: { background: 'rgba(189, 5, 232, 0.95)', color: '#ffffff', border: 'transparent' },
-    status: { background: 'rgba(15, 15, 15, 0.72)', color: '#ffffff', border: 'rgba(255, 255, 255, 0.18)' },
-    rating: { background: 'rgba(0, 0, 0, 0.85)', color: '#ffc107', border: 'transparent' },
-    genre: { background: 'rgba(10, 10, 10, 0.8)', color: '#E0E0E0', border: 'rgba(255, 255, 255, 0.2)' },
-};
-
-/** The genre a preset tile shows when the administrator coloured none of their own. */
-const GENRE_SAMPLE = 'drama';
-
-/**
- * The Poster preset's tile: each chip in the colours a different artwork
- * gives it (a red, a blue and a teal poster), through the same
- * normalisation as the cards (tags/tag-poster-colours.js).
- */
-const POSTER_SAMPLE_ART: Readonly<Record<ChipKind, readonly [number, number, number]>> = { quality: [178, 34, 34], status: [30, 60, 140], rating: [20, 120, 130], genre: [96, 40, 128] };
-
 interface HubTab { id: string; nameKey: string; shortKey?: string; admin?: boolean; icon: string }
 
 /** The user guide section behind each tab (docs/enhanced/tags.md headings). */
@@ -104,39 +83,9 @@ const docsAnchor = (tab: string): string | undefined => new Map<string, string>(
 const EDGES = ['default', 'tight', 'flush'];
 const SHAPE_SELECTS = ['enabled', 'layout', 'density', 'tagScale', 'tagGap'];
 
-/** A field of an untrusted response object. */
-const field = (value: unknown, key: string): unknown => value !== null && typeof value === 'object' ? Reflect.get(value, key) : undefined;
-/** The colour overrides a tag-styles answer sets for one chip (only non-empty strings). */
-const coloursOf = (value: unknown): { background?: string; color?: string; border?: string } => {
-    const out: { background?: string; color?: string; border?: string } = {};
-    for (const key of ['background', 'color', 'border'] as const) {
-        const v = field(value, key);
-        if (v) out[key] = String(v);
-    }
-    return out;
-};
-
-/**
- * The visible label of a hub control, for the settings search: its
- * aria-label, the [data-je-label] part of its own label (a tile's or a
- * switch's name, not its description), its aria-labelledby text, or its text.
- */
-function controlLabel(el: HTMLElement): string {
-    const text = (node: Element | null | undefined) => (node?.textContent || '').replace(/\s+/g, ' ').trim();
-    const ownLabel = el.getAttribute('aria-label');
-    if (ownLabel) return ownLabel.trim();
-    const named = el.querySelector?.('[data-je-label]');
-    if (named) return text(named);
-    const label = el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLButtonElement || el instanceof HTMLOutputElement || el instanceof HTMLTextAreaElement
-        ? el.labels?.[0] : undefined;
-    if (label) return text(label.querySelector('[data-je-label]') || label);
-    const by = el.getAttribute('aria-labelledby');
-    if (by) return by.split(/\s+/).map((id) => text(document.getElementById(id))).join(' ').trim();
-    return text(el);
-}
-
-export function installUiPanelMediaTags(JE: Deps): void {
+function installUiPanelMediaTags(JE: Deps): void {
     const internal = registry(JE);
+    const tiles = presetPalettes(JE);
 
     const escapeHtml = (value: unknown) => JE.escapeHtml(String(value));
     /** Translated and escaped. */
@@ -480,7 +429,7 @@ export function installUiPanelMediaTags(JE: Deps): void {
     }
 
     /** The whole Media Tags section for the panel template. */
-    internal.buildMediaTagsHubHtml = function(ctx: PanelContext) {
+    const buildMediaTagsHubHtml = (ctx: PanelContext): string => {
         const tabs = tabsFor();
         const content: Readonly<Record<string, () => string>> = {
             layout: layoutPanelHtml,
@@ -500,7 +449,7 @@ export function installUiPanelMediaTags(JE: Deps): void {
                 + (tab.admin ? `<span class="je-mth-admin-chip" aria-hidden="true">${tx('common_admin')}</span>` : '')
                 + '</button>';
         }).join('');
-        const docsLink = (tab: HubTab) => `<p class="je-mth-docs"><a href="${DOCS_URL}#${docsAnchor(tab.id)}" target="_blank" rel="noopener" aria-label="${tx('media_tags_docs_link_label', { name: JE.t(tab.nameKey) })}"><span class="material-icons" aria-hidden="true">menu_book</span>${tx('media_tags_docs_link')}</a></p>`;
+        const docsLink = (tab: HubTab) => `<p class="je-mth-docs"><a href="${DOCS_URL}#${docsAnchor(tab.id)}" target="_blank" rel="noopener noreferrer" aria-label="${tx('media_tags_docs_link_label', { name: JE.t(tab.nameKey) })}"><span class="material-icons" aria-hidden="true">menu_book</span>${tx('media_tags_docs_link')}</a></p>`;
         const panels = tabs.map((tab, i) => `
             <div class="je-mth-panel" role="tabpanel" id="jeMthPanel-${tab.id}" data-tab="${tab.id}" aria-labelledby="jeMthTab-${tab.id}" ${i === 0 ? '' : 'hidden'}>${content[tab.id]?.() ?? ''}${docsLink(tab)}</div>`).join('');
         return `
@@ -528,7 +477,12 @@ export function installUiPanelMediaTags(JE: Deps): void {
                 </div>
             </section>`;
     };
-
+    internal.buildMediaTagsHubHtml = buildMediaTagsHubHtml;
+    internal.buildMediaTagsHub = (ctx) => {
+        const template = document.createElement('template');
+        template.innerHTML = buildMediaTagsHubHtml(ctx);
+        return queryElement(template.content, '.je-pane');
+    };
     /** The hub's stylesheet (panel-scoped). */
     const HUB_CSS = `
         #jellyfin-enhanced-panel .je-mth { container: je-mth / inline-size; padding-bottom: 8px; --je-mth-sel: color-mix(in srgb, var(--je-mth-accent) 72%, #000); }
@@ -543,9 +497,9 @@ export function installUiPanelMediaTags(JE: Deps): void {
         #jellyfin-enhanced-panel .je-mth-tab[aria-selected="true"] { color: var(--je-mth-accent); }
         #jellyfin-enhanced-panel .je-mth-tab[aria-selected="true"]::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 3px; border-radius: 3px; background: var(--je-mth-accent); }
         #jellyfin-enhanced-panel .je-mth-tab:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
-        #jellyfin-enhanced-panel .je-mth-tab-short { display: none; }
+        @media (forced-colors: active) { #jellyfin-enhanced-panel .je-mth-tab[aria-selected="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; } }
+        #jellyfin-enhanced-panel .je-mth-tab-short, #jellyfin-enhanced-panel .je-mth-strip-saved { display: none; }
         #jellyfin-enhanced-panel .je-mth-tab-icon { font-size: 18px; }
-        #jellyfin-enhanced-panel .je-mth-strip-saved { display: none; }
         #jellyfin-enhanced-panel .je-mth-autosave { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 12px auto; font-size: 12px; color: rgba(255,255,255,0.62); white-space: nowrap; }
         #jellyfin-enhanced-panel .je-mth-autosave .material-icons { font-size: 16px; }
 
@@ -656,8 +610,8 @@ export function installUiPanelMediaTags(JE: Deps): void {
         #jellyfin-enhanced-panel .je-mth-badge-sample { display: inline-flex; flex-shrink: 0; max-width: 45%; }
         #jellyfin-enhanced-panel .je-mth-badge:not(:has(input:checked)) .je-mth-badge-sample { opacity: 0.35; filter: grayscale(1); }
         /* The samples keep a chip shape even while the Status module (and its stylesheet) is off; dimmed then. */
-        #jellyfin-enhanced-panel .je-mth-panel:has(#jeMthBadgesOff:not([hidden])) .je-mth-badge-sample .status-tag { display: inline-flex; gap: 0.3em; align-items: center; padding: 3px 8px; border-radius: 6px; background: #2b2f38; color: #fff; font-size: 12px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
-        #jellyfin-enhanced-panel .je-mth-panel:has(#jeMthBadgesOff:not([hidden])) .je-mth-badge-sample { opacity: 0.35; filter: grayscale(1); }
+        #jellyfin-enhanced-panel #jeMthBadgesOff:not([hidden]) ~ .je-mth-badges .je-mth-badge-sample .status-tag { display: inline-flex; gap: 0.3em; align-items: center; padding: 3px 8px; border-radius: 6px; background: #2b2f38; color: #fff; font-size: 12px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+        #jellyfin-enhanced-panel #jeMthBadgesOff:not([hidden]) ~ .je-mth-badges .je-mth-badge-sample { opacity: 0.35; filter: grayscale(1); }
         #jellyfin-enhanced-panel .je-mth-actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-top: 10px; }
         #jellyfin-enhanced-panel .je-mth-button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.46); background: rgba(255,255,255,0.06); color: #fff; font: inherit; font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; white-space: nowrap; }
         #jellyfin-enhanced-panel .je-mth-button:hover { background: rgba(255,255,255,0.12); }
@@ -767,7 +721,7 @@ export function installUiPanelMediaTags(JE: Deps): void {
      * first time the section shows), the phone strip, search and the
      * pointers to the configuration page. Torn down when the panel closes.
      */
-    internal.wireMediaTagsHub = function(ctx: HubContext) {
+    internal.wireMediaTagsHub = function(ctx: PanelContext) {
         internal.mediaTagsHub?.dispose?.();
         const hub = document.getElementById('jeMediaTagsHub');
         if (!hub) return;
@@ -784,7 +738,6 @@ export function installUiPanelMediaTags(JE: Deps): void {
         let disposed = false;
         let preview: TagPreview | null = null;
         let io: IntersectionObserver | null = null;
-        let presetsLoaded = false;
         const cleanups: Array<() => void> = [bindKindLooksHub(hub, JE)];
 
         /** Said by screen readers (polite). */
@@ -829,7 +782,7 @@ export function installUiPanelMediaTags(JE: Deps): void {
             hub.dataset.tab = id;
             try { window.localStorage.setItem(storeKey, id); } catch { /* storage unavailable */ }
             if (id === 'rules') internal.tagLooksPanel?.show?.();
-            if (id === 'colours') loadPresetChips();
+            if (id === 'colours') tiles.paint(hub, () => !disposed);
             syncFocusOfPreview();
             if (opts.focusTab) tab.focus();
             if (opts.focus) {
@@ -848,6 +801,10 @@ export function installUiPanelMediaTags(JE: Deps): void {
             const tab = closestTarget(e, '[role="tab"]');
             if (tab) select(tab.dataset.tab || 'layout');
         });
+        // Going for the Colours tab comes a moment before opening it.
+        for (const type of ['pointerover', 'pointerdown', 'focusin']) {
+            tablist.addEventListener(type, (e) => { if (closestTarget(e, '[data-tab="colours"]')) tiles.ask(hub); }, { passive: true });
+        }
         // Roving focus with automatic activation (WAI tabs pattern).
         tablist.addEventListener('keydown', (e) => {
             const index = tabs.findIndex((tab) => tab === document.activeElement);
@@ -1036,62 +993,6 @@ export function installUiPanelMediaTags(JE: Deps): void {
             touch();
         });
 
-        // ── Colours: the three chips of each preset tile in that preset's real palette ──
-        /**
-         * Fetch every tile's palette once (GET tag-styles, the same answer the
-         * web overlays use) and paint its chips with it. Inline !important,
-         * so the user's own preset stylesheet can't bleed into another tile.
-         */
-        function loadPresetChips() {
-            if (presetsLoaded || !hub?.querySelector('#jeTagPresetChoice')) return;
-            presetsLoaded = true;
-            const client = optionalApiClient();
-            if (!client || !client.ajax) return;
-            queryElements(hub, '.je-mth-preset-chips').forEach((box) => {
-                const preset = box.dataset.preset;
-                const styleClient = apiClient();
-                styleClient.ajax({ type: 'GET', url: styleClient.getUrl('JellyfinEnhanced/tag-styles', preset && preset !== 'server' ? { preset } : undefined), dataType: 'json' })
-                    .then((styles) => {
-                        if (disposed || !box.isConnected) return;
-                        // Genre: the first genre the administrator coloured, else the sample one.
-                        const genreField = field(styles, 'genre');
-                        const genres: object = genreField !== null && typeof genreField === 'object' ? genreField : {};
-                        const genre = Object.keys(genres).find((key) => key !== '*' && Reflect.get(genres, key)) || GENRE_SAMPLE;
-                        const quality = field(styles, 'quality');
-                        const pick: Readonly<Record<ChipKind, unknown>> = {
-                            quality: field(quality, '4K') || field(quality, '*'),
-                            status: field(field(styles, 'status'), 'added'),
-                            rating: field(field(styles, 'rating'), 'community'),
-                            genre: Reflect.get(genres, genre) || Reflect.get(genres, '*'),
-                        };
-                        const glyph = box.querySelector('[data-chip="genre"]');
-                        if (glyph instanceof HTMLElement && genre !== GENRE_SAMPLE) {
-                            glyph.dataset.jeGenre = genre;
-                            const icon = glyph.querySelector('.je-mth-chip-glyph');
-                            if (icon) icon.textContent = JE.genreTags?.iconFor?.(genre) || 'theaters';
-                        }
-                        const stylePreset = field(styles, 'preset');
-                        const posterGroupsField = field(styles, 'posterGroups');
-                        const posterList: unknown[] = Array.isArray(posterGroupsField) ? posterGroupsField : [];
-                        const sampled = stylePreset === 'poster' || posterList.length ? JE.tagPosterColours : null;
-                        queryElements(box, '[data-chip]').forEach((chip) => {
-                            const chipKind = chip.dataset.chip || 'quality';
-                            const kind: ChipKind = isChipKind(chipKind) ? chipKind : 'quality';
-                            // With a preset per group, only the chips of a group under Poster take the artwork's colours.
-                            const posterGroups = stylePreset === 'poster' ? null : posterList;
-                            const art = sampled && (!posterGroups || posterGroups.includes(kind)) ? sampled.normalise(POSTER_SAMPLE_ART[kind]) : null;
-                            const base = sampled && art ? { background: sampled.css(art.background), color: sampled.css(art.text), border: sampled.css(art.border) } : CHIP_DEFAULTS[kind];
-                            // Overrides the admin set stay on top, field by field.
-                            const colours = { ...base, ...coloursOf(pick[kind]) };
-                            chip.style.setProperty('background', colours.background, 'important');
-                            chip.style.setProperty('color', colours.color, 'important');
-                            chip.style.setProperty('border-color', colours.border || 'transparent', 'important');
-                        });
-                    })
-                    .catch((err) => console.warn('🪼 Jellyfin Enhanced: could not load a tag colour preset for the panel', err));
-            });
-        }
-
         // ── Preview: built the first time the section is on screen ──
         const mount = queryElement(hub, '#jeMthPreview');
         const build = () => {
@@ -1113,28 +1014,7 @@ export function installUiPanelMediaTags(JE: Deps): void {
         }
 
         // ── Search: every control by its visible label ──
-        /** The hub's search entries: each control in a tab panel with its label and where it sits ("Groups › Language"). */
-        const searchIndex = () => {
-            const out: Array<{ label: string; path: string; el: HTMLElement }> = [];
-            const seen = new Set<string>();
-            for (const panel of queryElements(hub, '[role="tabpanel"]')) {
-                const tabName = t(vocab().tab[`${panel.dataset.tab}`]);
-                const controls = queryElements(panel, 'input:not([type="hidden"]), select, button, a[href], [role="group"][aria-labelledby], [role="radiogroup"][aria-labelledby]');
-                for (const el of controls) {
-                    if (el.closest('datalist, [data-je-cap-control][hidden]')) continue;
-                    const label = controlLabel(el);
-                    if (!label) continue;
-                    const row = el.closest('.je-tge-row');
-                    const group = row ? (row.querySelector('.je-tge-name')?.textContent || '').trim() : '';
-                    const path = [JE.t('common_media_tags'), tabName, group].filter(Boolean).join(' › ');
-                    const key = `${path}|${label}`;
-                    if (seen.has(key)) continue;
-                    seen.add(key);
-                    out.push({ label, path, el });
-                }
-            }
-            return out;
-        };
+        const searchIndex = () => hubSearchIndex(hub, JE.t('common_media_tags'), (tab) => t(vocab().tab[tab]));
 
         /**
          * Open the tab (and group, or locks list) a control is in, then focus it.
@@ -1181,33 +1061,15 @@ export function installUiPanelMediaTags(JE: Deps): void {
             target.scrollIntoView?.({ block: 'center' });
             target.focus({ preventScroll: true });
         };
-
-        const unregister = ctx.registerSearch?.({
-            pane: 'media-tags',
-            /** `query` is lower-case and trimmed. */
-            search(query: string): SearchHit[] {
-                const words = query.split(/\s+/).filter(Boolean);
-                if (!words.length) return [];
-                const scored: Array<{ score: number; entry: { label: string; path: string; el: HTMLElement } }> = [];
-                for (const entry of searchIndex()) {
-                    const label = entry.label.toLowerCase();
-                    const hay = `${entry.path} ${entry.label}`.toLowerCase();
-                    if (!words.every((w) => hay.includes(w))) continue;
-                    const score = label.startsWith(query) ? 0 : label.includes(query) ? 1 : 2;
-                    scored.push({ score, entry });
-                }
-                scored.sort((a, b) => a.score - b.score);
-                return scored.map(({ entry }) => ({ label: entry.label, path: entry.path, run: () => reveal(entry.el) }));
-            },
-        });
+        const unregister = ctx.registerSearch?.(hubSearchProvider(searchIndex, reveal));
         if (typeof unregister === 'function') cleanups.push(unregister);
-
         // Start on the tab this user last had open (per user, this browser).
         let initial = 'layout';
         try { initial = window.localStorage.getItem(storeKey) || 'layout'; } catch { /* storage unavailable */ }
         if (!select(initial)) select('layout');
 
-        /** Tear the hub down: the preview, its observer and every document listener. */
+        cleanups.push(markWithoutHas(hub, JE.core.ui?.injectCss), () => JE.core.ui?.removeCss?.('je-media-tags-hub'));
+        /** Tear the hub down: the preview, its observer, every document listener, and its styles (their :has() rules cost every poster that comes later). */
         const dispose = () => {
             if (disposed) return;
             disposed = true;
@@ -1218,7 +1080,21 @@ export function installUiPanelMediaTags(JE: Deps): void {
             for (let cleanup = cleanups.pop(); cleanup; cleanup = cleanups.pop()) cleanup();
             if (internal.mediaTagsHub === api) internal.mediaTagsHub = null;
         };
+        let behind = false;
+        const follow = () => {
+            if (disposed) return;
+            // Closed and kept: when it is shown again.
+            behind = !hub.isConnected;
+            if (behind) return;
+            layout().invalidateSettings();
+            takeOver(hub, buildMediaTagsHubHtml(ctx), String(JE.currentSettings.qualityTagsPreferredAudioLanguage || ''));
+            internal.tagGroupEditor?.followLanguages();
+            document.dispatchEvent(new CustomEvent('je:tag-layout-changed'));
+            preview?.refresh();
+        };
+        ctx.onShowAgain?.(() => { if (behind) follow(); });
         const api: MediaTagsHubApi = {
+            follow,
             openTab: (id, opts) => select(id, opts),
             announce,
             refreshPreview: () => preview?.refresh(),

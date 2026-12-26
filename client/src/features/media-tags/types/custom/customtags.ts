@@ -153,6 +153,7 @@ export function createCustomTags(JE: TagRuntimeBridge) {
             const icon = document.createElement('span');
             icon.className = `${tagClass}-icon`;
             icon.setAttribute('aria-hidden', 'true');
+            icon.setAttribute('translate', 'no');
             icon.textContent = rule.icon;
             tag.appendChild(icon);
         }
@@ -219,7 +220,6 @@ export function createCustomTags(JE: TagRuntimeBridge) {
             key: 'JellyfinEnhanced-customTagsCache',
             legacyPrefix: 'customTagsCache',
             hotBucket: 'custom',
-            pruneOnSave: true,
             saveOnUnload: false,
         },
         buildCss() {
@@ -276,6 +276,9 @@ export function createCustomTags(JE: TagRuntimeBridge) {
                     -webkit-font-feature-settings: 'liga';
                     -webkit-font-smoothing: antialiased;
                 }
+                /* The font is there (layout/fonts-refit.ts): nothing to clip. */
+                html[data-je-glyphs~="outlined"] .je-tag-host .${tagClass}-icon,
+                html[data-je-glyphs~="outlined"] .je-tag-caption .${tagClass}-icon { overflow: visible; }
 
                 /* Card-width sizing, matching the age rating and status chips. */
                 @supports (container-type: inline-size) {
@@ -304,7 +307,6 @@ export function createCustomTags(JE: TagRuntimeBridge) {
         },
         pipeline: {
             needsFirstEpisode: false,
-            needsParentSeries: false,
             render(ctx: TagCtx, el, item) {
                 if (ctx.shouldIgnore(el)) return;
                 if (ctx.isTagged(el)) return;

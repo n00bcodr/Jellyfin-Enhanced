@@ -3,10 +3,10 @@
 (() => {
   // client/src/host/context.ts
   function createFeatureContext(feature, core, slots) {
-    const own = {};
+    const own2 = {};
     const bind = (keys, target) => {
       for (const key of keys) {
-        Object.defineProperty(own, key, {
+        Object.defineProperty(own2, key, {
           enumerable: true,
           get: () => target()[key],
           set: (value) => {
@@ -24,7 +24,7 @@
     return {
       feature,
       core,
-      own,
+      own: own2,
       peer: (name) => core[name]
     };
   }
@@ -79,9 +79,10 @@
     let updateTimeout = null;
     let initialUpdate = null;
     let attached = null;
-    let watchingRoutes = false;
+    let watchingRoutes = null;
+    const cardStyles = /* @__PURE__ */ new WeakMap();
     const origin = () => window.location.origin;
-    const userImageUrl = (userId, quality = 40) => `${origin()}/Users/${userId}/Images/Primary?quality=${quality}`;
+    const userImageUrl = (userId, quality = 40) => `${origin()}/UserImage?userId=${encodeURIComponent(userId)}&quality=${quality}`;
     function isUserLoggedIn() {
       try {
         return !!readClient()?._currentUser?.Id;
@@ -228,6 +229,8 @@
       container.querySelectorAll(".cardImageContainer").forEach((card, index) => {
         if (card.dataset.progressiveLoaded === "true") return;
         card.dataset.progressiveLoaded = "true";
+        const style = card.getAttributeNode("style")?.cloneNode();
+        if (style instanceof Attr) cardStyles.set(card, style);
         const raw = backgroundUrl(card.style.backgroundImage);
         if (!raw) return;
         const base = baseImageUrl(raw, origin());
@@ -259,6 +262,7 @@
           }, 300);
         };
         highQuality.onerror = () => {
+          if (!card.dataset.progressiveLoaded) return;
           console.warn(`🪼 Jellyfin Enhanced: Login Image - Card ${index + 1} high quality failed, keeping low quality`);
           card.style.backgroundImage = `url("${lowQualityUrl}")`;
           if (blurOverlay.parentNode) blurOverlay.remove();
@@ -326,7 +330,8 @@
     }
     function watchRoutes() {
       if (watchingRoutes) return;
-      watchingRoutes = true;
+      watchingRoutes = new AbortController();
+      const { signal } = watchingRoutes;
       const recheck = () => {
         if (isUserLoggedIn()) {
           cleanup();
@@ -336,9 +341,9 @@
         attempts = 0;
         initializeLoginImage();
       };
-      window.addEventListener("hashchange", recheck);
-      window.addEventListener("popstate", recheck);
-      document.addEventListener("viewshow", recheck);
+      window.addEventListener("hashchange", recheck, { signal });
+      window.addEventListener("popstate", recheck, { signal });
+      document.addEventListener("viewshow", recheck, { signal });
     }
     function initializeLoginImage() {
       if (attemptTimer !== null) {
@@ -352,7 +357,6 @@
       if (nameInput() && loginForm()) {
         const fresh = !attached;
         if (setupObservers() && fresh) console.log("🪼 Jellyfin Enhanced: Login Image initialized");
-        window.addEventListener("beforeunload", cleanup);
         watchRoutes();
         return;
       }
@@ -360,12 +364,32 @@
       if (attempts < MAX_ATTEMPTS) attemptTimer = setTimeout(initializeLoginImage, 100);
       else watchRoutes();
     }
-    return { initializeLoginImage };
+    function stopLoginImage() {
+      if (attemptTimer !== null) {
+        clearTimeout(attemptTimer);
+        attemptTimer = null;
+      }
+      attempts = 0;
+      watchingRoutes?.abort();
+      watchingRoutes = null;
+      cleanup();
+      resetFormState();
+      for (const card of document.querySelectorAll(".cardImageContainer[data-progressive-loaded]")) {
+        card.querySelector(".progressive-blur-overlay")?.remove();
+        delete card.dataset.progressiveLoaded;
+        const style = cardStyles.get(card);
+        if (style) card.setAttributeNode(style);
+        else card.removeAttribute("style");
+      }
+    }
+    return { initializeLoginImage, stopLoginImage };
   }
 
   // client/src/features/chrome/login-image-entry.ts
   var loginImage = createLoginImage(() => hostClient());
-  preLoginChromeContext(ensureBridge(), ["initializeLoginImage"]).own.initializeLoginImage = loginImage.initializeLoginImage;
+  var own = preLoginChromeContext(ensureBridge(), ["initializeLoginImage", "stopLoginImage"]).own;
+  own.initializeLoginImage = loginImage.initializeLoginImage;
+  own.stopLoginImage = loginImage.stopLoginImage;
   loginImage.initializeLoginImage();
 })();
 })();

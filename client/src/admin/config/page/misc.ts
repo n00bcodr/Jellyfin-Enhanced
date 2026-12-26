@@ -6,7 +6,7 @@ import { requestFailure } from '../domain/http';
 import { asControl, asHtml, needControl, needHtml } from './dom';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type MiscDeps = Pick<PageModules, 'context' | 'load' | 'probes'>;
+export type MiscDeps = Pick<PageModules, 'context' | 'autosave' | 'probes'>;
 
 export function createMisc(m: MiscDeps) {
     const { ApiClient, Dashboard } = m.context;
@@ -43,7 +43,7 @@ export function createMisc(m: MiscDeps) {
          * Fetches and displays live MDBList account/quota status. Tests
          * whatever's currently typed in the API key field (even if unsaved),
          * mirroring testTmdbConnection -- lets the admin verify a key before
-         * hitting Save. Falls back to the saved key if the field is empty.
+         * applying it. Falls back to the saved key if the field is empty.
          */
         async function checkMdblistStatus() : Promise<void> {
             const statusLine = asHtml(document.getElementById('mdblistStatusLine'));
@@ -58,15 +58,15 @@ export function createMisc(m: MiscDeps) {
             if (statusLine) statusLine.textContent = 'Checking...';
 
             try {
-                // The route checks the saved key when it gets none: only a typed key not saved yet goes in the
-                // address (the route takes the key from the query string alone), and the saved key stays out of logs.
-                const unsaved = apiKey && apiKey !== text(m.load.formBase.MdblistApiKey).trim();
-                const url = ApiClient.getUrl('/JellyfinEnhanced/mdblist-ratings/account-status', unsaved ? { apiKey: apiKey } : {});
-                const status = asObject(await ApiClient.ajax({ type: 'GET', url: url, dataType: 'json' }));
+                // The route checks the saved key when it gets none. A typed key not saved yet goes in a header, not in
+                // the address, which Jellyfin and any proxy log.
+                const unsaved = apiKey && apiKey !== text(m.autosave.stored.MdblistApiKey).trim();
+                const url = ApiClient.getUrl('/JellyfinEnhanced/mdblist-ratings/account-status');
+                const status = asObject(await ApiClient.ajax({ type: 'GET', url: url, dataType: 'json', headers: unsaved ? { 'X-Arr-ApiKey': apiKey } : {} }));
 
                 if (statusIndicator) {
                     statusIndicator.textContent = 'check_circle';
-                    statusIndicator.style.color = '#52b54b';
+                    statusIndicator.style.color = 'var(--je-good-text)';
                 }
                 if (statusLine) {
                     var remaining = status.RateLimitRemaining != null ? shown(status.RateLimitRemaining) : '?';
@@ -80,7 +80,7 @@ export function createMisc(m: MiscDeps) {
             } catch (e) {
                 if (statusIndicator) {
                     statusIndicator.textContent = 'error';
-                    statusIndicator.style.color = '#dc3545';
+                    statusIndicator.style.color = 'var(--je-bad-text)';
                 }
                 if (statusLine) {
                     const failedStatus = requestFailure(e).status;
@@ -106,14 +106,14 @@ export function createMisc(m: MiscDeps) {
             try {
                 document.execCommand('copy');
                 btnText.textContent = 'Copied!';
-                btn.style.color = '#4CAF50';
+                btn.style.color = 'var(--je-good-text)';
                 setTimeout(function() {
                     btnText.textContent = 'Copy';
                     btn.style.color = '';
                 }, 2000);
             } catch (err) {
                 console.error('Fallback copy failed: ', err);
-                alert('Failed to copy to clipboard');
+                void Dashboard.alert('Failed to copy to clipboard');
             }
             document.body.removeChild(textarea);
         }
@@ -195,7 +195,7 @@ export function createMisc(m: MiscDeps) {
                 if (navigator.clipboard && navigator.clipboard.writeText) {
                     navigator.clipboard.writeText(htmlCode).then(function() {
                         btnText.textContent = 'Copied!';
-                        btn.style.color = '#4CAF50';
+                        btn.style.color = 'var(--je-good-text)';
                         setTimeout(function() {
                             btnText.textContent = 'Copy';
                             btn.style.color = '';

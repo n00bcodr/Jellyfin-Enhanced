@@ -1,8 +1,8 @@
 // A section's list while it is being replaced (a new order, a filter): it keeps its height and stays on
 // screen, dimmed, until the new cards are in, and a change that takes long shows Jellyfin's own loading
-// circle over it. Published as JE.discoveryBusy { circle, hold, release, mark, heldAt, HOLD_LIST_MS }.
+// circle over it. Published as JE.discoveryBusy { circle, hold, release, mark, show, heldAt, HOLD_LIST_MS }.
 import busyCss from './discovery-busy.css';
-import { injectStyleOnce } from './discovery-styles';
+import { injectStyleOnce } from './style-once';
 import type { DiscoveryBusyFacade } from './types';
 
 /** How long a list being rebuilt keeps its height at most (ms). */
@@ -54,6 +54,23 @@ export function createDiscoveryBusy(): DiscoveryBusyFacade {
     function mark(section: Element | null | undefined): void {
         const list = section?.querySelector('.itemsContainer');
         if (section && list && !section.querySelector('.jellyseerr-busy')) list.before(circle('jellyseerr-busy'));
+        show();
+    }
+
+    /**
+     * Which circle turns (data-on): that of a list being replaced, or, where an open menu stands over it
+     * (data-over-list), the one in that menu's foot. Asked when one of these changes: a style rule that
+     * watched the page for it (`html:has(…)`) was asked again for every card that came.
+     */
+    function show(): void {
+        const waits = '.jellyseerr-discovery-section .itemsContainer[aria-busy="true"]';
+        const covers = '.jellyseerr-sort-menu[data-over-list]';
+        const covered = document.querySelector(covers) !== null;
+        const waiting = document.querySelector(waits) !== null;
+        for (const own of document.querySelectorAll('.jellyseerr-busy')) {
+            own.toggleAttribute('data-on', !covered && !!own.closest('.jellyseerr-discovery-section')?.querySelector(waits));
+        }
+        for (const foot of document.querySelectorAll('.jellyseerr-menu-busy')) foot.toggleAttribute('data-on', waiting && !!foot.closest(covers));
     }
 
     /**
@@ -88,5 +105,5 @@ export function createDiscoveryBusy(): DiscoveryBusyFacade {
     }
 
     injectStyleOnce('jellyseerr-discovery-busy-styles', busyCss);
-    return { circle, hold, release, mark, heldAt, HOLD_LIST_MS };
+    return { circle, hold, release, mark, show, heldAt, HOLD_LIST_MS };
 }

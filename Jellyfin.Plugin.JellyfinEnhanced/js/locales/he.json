@@ -176,6 +176,7 @@
     "feature_auto_resume": "{{icon:play}} המשך אוטומטי",
     "hidden_content_filter_recommendations": "סנן המלצות",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} בקשת העונות נכשלה",
+    "jellyseerr_not_requested": "לא נשלחה בקשה עבור \"{title}\".",
     "jellyseerr_discover_all": "הכל",
     "bookmark_cleanup_complete": "הניקוי הושלם: הוסרו {count} סימניות יתומות",
     "jellyseerr_btn_error": "שגיאה",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "הטריילר הבא",
     "tv_clip_auto_next": "הבא אוטומטית",
     "tv_clip_pause": "השהה",
-    "tv_clip_other": "בחר טריילר אחר"
+    "tv_clip_other": "בחר טריילר אחר",
+    "requests_pending_badge_label": "{count} בקשות ממתינות",
+    "requests_pending_badge_label_one": "בקשה ממתינה {count}"
 }

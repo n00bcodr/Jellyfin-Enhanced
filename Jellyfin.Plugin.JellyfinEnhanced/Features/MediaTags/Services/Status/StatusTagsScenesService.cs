@@ -16,6 +16,10 @@ public sealed class StatusTagsScenesService
     private readonly Logger _logger;
     private readonly TimeProvider _clock;
     private DateTimeOffset _nextRequest;
+
+    // One answer that is not a keyword list is that title's own; this many in a row are the provider's.
+    private const int UnreadableAnswersBeforePause = 5;
+
     internal TimeSpan RequestInterval { get; set; } = TimeSpan.FromMilliseconds(250);
 
     public StatusTagsScenesService(TmdbResponseCache responses, Logger logger) : this(responses, logger, TimeProvider.System) { }
@@ -60,6 +64,7 @@ public sealed class StatusTagsScenesService
         try
         {
             if (_providerRetry.TryGetValue(apiKey, out var retry) && retry > _clock.GetUtcNow()) return;
+            var unreadable = 0;
             foreach (var id in ids.Distinct(StringComparer.Ordinal))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -78,10 +83,23 @@ public sealed class StatusTagsScenesService
                     timeout.CancelAfter(TimeSpan.FromSeconds(10));
                     var day = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
                     var response = await _responses.GetAsync("movie/" + id + "/keywords", "", apiKey, timeout.Token, notBefore: day).ConfigureAwait(false);
+                    if (response.StatusCode == 404)
+                    {
+                        // TMDB no longer has this id (deleted or merged): it has no keywords to add to what is known.
+                        _snapshots[key] = new(old?.Facts ?? new TagScenes(false, false), day.AddDays(1));
+                        continue;
+                    }
+
                     if (!response.IsSuccess) throw new HttpRequestException("Movie keywords unavailable");
                     _snapshots[key] = new(Map(response.Content), day.AddDays(1));
+                    unreadable = 0;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (JsonException) when (++unreadable < UnreadableAnswersBeforePause)
+                {
+                    _logger.Debug("[StatusTags] The keyword answer of one movie is not readable; it is asked again in an hour");
+                    _snapshots[key] = new(old?.Facts, now.AddHours(1));
+                }
                 catch (Exception ex)
                 {
                     _logger.Debug($"[StatusTags] Movie keyword refresh failed: {ex.GetType().Name}");

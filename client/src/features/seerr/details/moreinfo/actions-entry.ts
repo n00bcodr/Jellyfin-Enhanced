@@ -1,95 +1,61 @@
-import { bridge, escaper, identityLease, moreInfoRegistry, SEERR_LOG, seerrDetailsContext, sibling, translator, type ActionContext, type MediaType, type MoreInfoModalElement } from '../../host-details';
+import { askPage, bridge, identityLease, moreInfoRegistry, seerrDetailsContext, sibling, translator, type ActionContext, type MediaType, type MoreInfoModalElement } from '../../host-details';
 import { idText, isRecord, num, record, type JsonRecord } from '../domain/json';
-import { anyTitle, mediaState, ownMediaInfo, requesters, tmdbIdOf, type MediaState } from '../domain/media';
+import { anyTitle, mediaState, requesters, tmdbIdOf, type MediaState } from '../domain/media';
+import { askAtOnce, isAsked, isWaiting } from '../../core/ask';
+import { MEDIA, effectiveMediaStatus, isRequestable } from '../../core/status';
+import { tmdbImage } from '../domain/links';
 import { attachFourKPopup, silent, splitButton } from './four-k-popup';
+import { avatarSource } from '../../../shared/url-domain';
+import { ASK_AGAIN, isAway } from '../../../shared/last-shown';
 import { createModalScope, detachedContext, isLive } from './scope';
 import { focusFirstAction } from './focus';
+import { escapeHtml } from '../../../../core/ui/escape-html';
 
 const JE = bridge();
 const internal = moreInfoRegistry(JE);
 const { state } = internal;
-const logPrefix = `${SEERR_LOG} Jellyseerr More Info:`;
-const escapeHtml = escaper(JE);
 const t = translator(JE);
-const DOWNLOAD_ICON = '<span class="material-icons">download</span>';
+const DOWNLOAD_ICON = '<span class="material-icons" aria-hidden="true">download</span>';
 const requestIcon = (): string => JE.jellyseerrUI?.icons?.request || DOWNLOAD_ICON;
 const FOUR_K_LABEL = 'Request in 4K';
 
-/** How a movie request control shows its progress. */
-interface RequestView { busy(): void; idle(): void; failed(message: string): void; done?(): void }
-
-function errorMessage(error: unknown): string {
-    const message = record(record(error)?.responseJSON)?.message;
-    return typeof message === 'string' && message ? message : t('jellyseerr_btn_error');
-}
-
-/** Sends a movie request. Whatever it reports goes only to a modal still showing that title. */
-async function requestMovie(details: JsonRecord, is4k: boolean, context: ActionContext, view: RequestView): Promise<void> {
+/** Asks for a movie with one press: the window and the page's cards show it as requested at once (core/ask.ts). */
+function requestMovie(details: JsonRecord, is4k: boolean, context: ActionContext): void {
     const api = JE.jellyseerrAPI;
-    if (!context.current() || !api) return;
-    const id = tmdbIdOf(details);
+    const id = tmdbIdOf(details), title = anyTitle(details);
+    if (!context.current() || !api || isAsked(seerrDetailsContext(JE).own, 'movie', id, is4k)) return;
     if (api.shouldShowAdvanced()) {
-        JE.jellyseerrUI?.showMovieRequestModal?.(id, anyTitle(details), details, is4k);
+        JE.jellyseerrUI?.showMovieRequestModal?.(id, title, details, is4k);
         return;
     }
-    view.busy();
-    const sameAccount = identityLease(JE);
-    const scope = context.scope;
+    const { scope } = context;
     if (scope) scope.requests++;
-    try {
-        const response = await api.requestMedia(id, 'movie', {}, is4k, details);
-        if (!sameAccount()) return;
-        mountRequestedChip(details, 'movie', is4k, response, context);
-        view.done?.();
-    } catch (error) {
-        if (!sameAccount()) return;
-        // Quota errors get a themed dialog, and the control goes back to idle.
-        if (JE.jellyseerrUI?.isQuotaError?.(error)) {
-            await JE.jellyseerrUI.showQuotaErrorDialog?.(error, 'movie');
-            if (context.current()) view.idle();
-            return;
-        }
-        if (context.current()) view.failed(errorMessage(error));
-    } finally {
-        if (scope) scope.requests--;
-    }
+    askAtOnce(askPage(JE), {
+        mediaType: 'movie', tmdbId: id, is4k, title,
+        send: () => api.requestMedia(id, 'movie', {}, is4k, details),
+        settled() { if (scope) scope.requests--; },
+    });
 }
 
-function requestButtonView(button: HTMLButtonElement, idleHtml: () => string, failureSuffix: () => string): RequestView {
-    return {
-        busy() {
-            button.disabled = true;
-            button.innerHTML = `<span>${escapeHtml(t('jellyseerr_btn_requesting'))}</span><span class="jellyseerr-button-spinner"></span>`;
-        },
-        idle() {
-            button.disabled = false;
-            button.innerHTML = idleHtml();
-        },
-        failed(message) {
-            button.disabled = false;
-            // An API message is untrusted text.
-            button.innerHTML = `<span>${escapeHtml(message)}</span>${failureSuffix()}`;
-            button.classList.add('jellyseerr-button-error');
-        },
-    };
-}
-
-function movieRequestButton(details: JsonRecord, label: string, is4k: boolean, context: ActionContext, failureSuffix: () => string, existing?: HTMLButtonElement): HTMLButtonElement {
+function movieRequestButton(details: JsonRecord, label: string, is4k: boolean, context: ActionContext, existing?: HTMLButtonElement): HTMLButtonElement {
     const button = existing ?? document.createElement('button');
-    const idleHtml = () => `${requestIcon()}<span>${escapeHtml(label)}</span>`;
     if (!existing) {
         button.className = 'jellyseerr-request-button jellyseerr-button-request';
-        button.innerHTML = idleHtml();
+        button.innerHTML = `${requestIcon()}<span>${escapeHtml(label)}</span>`;
+    }
+    if (isWaiting(seerrDetailsContext(JE).own, 'movie', tmdbIdOf(details), is4k)) {
+        button.disabled = true;
+        button.innerHTML = `<span>${escapeHtml(t('jellyseerr_btn_requesting'))}</span><span class="jellyseerr-button-spinner"></span>`;
     }
     button.addEventListener('click', event => {
         silent(event);
-        void requestMovie(details, is4k, context, requestButtonView(button, idleHtml, failureSuffix));
+        requestMovie(details, is4k, context);
     });
     return button;
 }
 
 function buildSingle4kButton(rawDetails: unknown, context: ActionContext = detachedContext()): HTMLElement {
-    return movieRequestButton(record(rawDetails) ?? {}, t('jellyseerr_btn_request_4k', FOUR_K_LABEL), true, context, () => '');
+    return movieRequestButton(record(rawDetails) ?? {}, t('jellyseerr_btn_request_4k', FOUR_K_LABEL), true, context);
 }
 
 function fillMovie4kOption(option: HTMLButtonElement, details: JsonRecord, context: ActionContext, close: () => void): void {
@@ -97,43 +63,33 @@ function fillMovie4kOption(option: HTMLButtonElement, details: JsonRecord, conte
     if (!seerrStatus) return;
     const display = seerrStatus.resolve4kDisplayStatus(record(details.mediaInfo));
     const { AVAILABLE, PENDING, PROCESSING, REQUESTED, BLOCKED } = seerrStatus.DISPLAY;
-    option.textContent = FOUR_K_LABEL;
+    const requestLabel = t('jellyseerr_btn_request_4k', FOUR_K_LABEL);
+    // A disabled option says what the 4K copy is (upstream 616ed621).
+    option.textContent = requestLabel;
     if (display === AVAILABLE) {
+        option.textContent = `4K ${t('jellyseerr_btn_available', 'Available')}`;
         option.disabled = true;
         option.classList.add('je-4k-available');
     } else if (display === PENDING || display === REQUESTED || display === PROCESSING) {
+        option.textContent = `4K ${display === PROCESSING ? t('jellyseerr_btn_processing', 'Processing') : t('jellyseerr_btn_requested', 'Requested')}`;
         option.disabled = true;
         option.classList.add(display === PROCESSING ? 'je-4k-processing' : 'je-4k-pending');
     } else if (display === BLOCKED) {
+        option.textContent = t('jellyseerr_btn_blocklisted', 'Blocklisted');
         option.disabled = true;
         option.classList.add('je-4k-blocklisted');
     } else {
         option.classList.add('je-4k-request');
-        const view: RequestView = {
-            busy() {
-                option.disabled = true;
-                option.textContent = t('jellyseerr_btn_requesting');
-            },
-            idle() {
-                option.disabled = false;
-                option.textContent = FOUR_K_LABEL;
-            },
-            failed(message) {
-                option.disabled = false;
-                option.textContent = message;
-            },
-            done: close,
-        };
         option.addEventListener('click', event => {
             silent(event);
-            if (JE.jellyseerrAPI?.shouldShowAdvanced()) close();
-            void requestMovie(details, true, context, view);
+            close();
+            requestMovie(details, true, context);
         });
     }
 }
 
 /** The request control of a requestable movie, split when 4K requests are on. */
-function buildMovieActions(rawDetails: unknown, _actionMount: Element | null, _chipMount: Element | null, show4k: boolean, context: ActionContext = detachedContext()): HTMLElement | null {
+function buildMovieActions(rawDetails: unknown, show4k: boolean, context: ActionContext = detachedContext()): HTMLElement | null {
     const details = record(rawDetails) ?? {};
     const media = mediaState(details);
     const seerrStatus = JE.seerrStatus;
@@ -142,29 +98,30 @@ function buildMovieActions(rawDetails: unknown, _actionMount: Element | null, _c
 
     const container = document.createElement('div');
     container.className = 'je-more-info-actions-row';
-    const failureIcon = () => JE.jellyseerrUI?.icons?.error ?? '';
     const label = t('jellyseerr_btn_request');
     if (!show4k) {
-        container.appendChild(movieRequestButton(details, label, false, context, failureIcon));
+        container.appendChild(movieRequestButton(details, label, false, context));
         return container;
     }
-    const { group, main, arrow } = splitButton(escapeHtml(label), requestIcon(), idText(details.id) ?? '', 'movie', FOUR_K_LABEL);
-    movieRequestButton(details, label, false, context, failureIcon, main);
+    const { group, main, arrow } = splitButton(escapeHtml(label), requestIcon(), idText(details.id) ?? '', 'movie', t('jellyseerr_btn_request_4k', FOUR_K_LABEL));
+    movieRequestButton(details, label, false, context, main);
     attachFourKPopup(arrow, context, (option, close) => fillMovie4kOption(option, details, context, close));
     container.appendChild(group);
     return container;
 }
 
-/** Records a request on the title and redraws its modal. */
-function mountRequestedChip(rawDetails: unknown, mediaType: MediaType, is4k: boolean, response: unknown = null, context: ActionContext = detachedContext()): void {
-    const details = record(rawDetails);
-    if (!details) return;
-    const info = ownMediaInfo(details);
-    const media = record(record(response)?.media);
-    if (is4k) info.status4k = num(media?.status4k) || 3;
-    else info.status = num(media?.status) || 3;
-    document.dispatchEvent(new CustomEvent('jellyseerr-media-requested', { detail: { tmdbId: details.id, mediaType, is4k: !!is4k } }));
-    if (context.live()) renderActions(details, mediaType, context.modal ?? undefined);
+/** A title with what is asked for and has no answer yet, for drawing only: its own data stay as Seerr sent them. */
+function withAsked(details: JsonRecord, mediaType: MediaType): JsonRecord {
+    const { own } = seerrDetailsContext(JE), changed: JsonRecord = {}, info = record(details.mediaInfo);
+    for (const is4k of [false, true]) {
+        const copy = is4k ? 'status4k' : 'status';
+        // As the buttons ask it: what Seerr calls available and Jellyfin does not have can be requested again.
+        // (Of a show that is there in part, more seasons change nothing here.)
+        const status = effectiveMediaStatus(num(info?.[copy]), info?.[is4k ? 'jellyfinMediaId4k' : 'jellyfinMediaId']);
+        // (A film that waits for others of its collection is not requested yet: its button says so.)
+        if (isAsked(own, mediaType, tmdbIdOf(details), is4k) && !isWaiting(own, mediaType, tmdbIdOf(details), is4k) && isRequestable(status)) changed[copy] = MEDIA.PROCESSING;
+    }
+    return Object.keys(changed).length ? { ...details, mediaInfo: { ...info, ...changed } } : details;
 }
 
 let quotaRenderToken = 0;
@@ -173,26 +130,7 @@ async function maybeRenderMoreInfoQuotaChip(mount: HTMLElement | null, mediaType
     if (!mount) return;
     const token = String(++quotaRenderToken);
     mount.dataset.quotaRenderToken = token;
-    try {
-        const quota = await JE.jellyseerrAPI?.fetchUserQuota?.();
-        if (!mount.isConnected || !context.current() || mount.dataset.quotaRenderToken !== token) return;
-        const chip = JE.jellyseerrUI?.buildQuotaChip?.(quota, mediaType === 'tv' ? 'tv' : 'movie');
-        if (chip instanceof Element) {
-            chip.classList.add('je-more-info-quota-chip');
-            mount.insertBefore(chip, mount.firstChild);
-        }
-    } catch (error) {
-        console.warn(`${logPrefix} quota chip render failed:`, error);
-    }
-}
-
-/**
- * The proxy needs the signed-in user, which an <img> cannot send. Kept relative: the
- * avatar loader fetches this exact form with credentials and adds the server base path.
- */
-function requesterAvatar(avatar: string | null): string | null {
-    if (!avatar) return null;
-    return avatar.startsWith('/') ? `/JellyfinEnhanced/proxy/avatar?path=${encodeURIComponent(avatar)}` : avatar;
+    await JE.jellyseerrUI?.showQuotaLine?.(mount, mediaType, () => context.current() && mount.dataset.quotaRenderToken === token, 'je-more-info-quota-chip');
 }
 
 function renderRequestedBy(mount: Element | null, info: unknown): void {
@@ -208,7 +146,7 @@ function renderRequestedBy(mount: Element | null, info: unknown): void {
     for (const entry of entries) {
         const item = document.createElement('span');
         item.className = 'je-requested-by-item';
-        const source = requesterAvatar(entry.avatar);
+        const source = avatarSource(entry.avatar);
         if (source) {
             const image = document.createElement('img');
             image.className = 'je-request-avatar';
@@ -229,10 +167,10 @@ function renderRequestedBy(mount: Element | null, info: unknown): void {
     JE.helpers?.hydrateAvatarImages?.(mount);
 }
 
-function renderChips(mount: Element | null, media: MediaState, isMovie: boolean): void {
+function renderChips(mount: Element | null, media: MediaState): void {
     const seerrStatus = JE.seerrStatus;
     if (!mount || !seerrStatus) return;
-    const chip = (is4k: boolean) => sibling(internal, 'buildStatusChip')(media.status, media.status4k, isMovie, media.downloads, media.downloads4k, media.jellyfinId, media.jellyfinId4k, is4k);
+    const chip = (is4k: boolean) => sibling(internal, 'buildStatusChip')(media.status, media.status4k, media.downloads, media.downloads4k, media.openId, media.openId4k, is4k);
     const normal = seerrStatus.hasStatus(media.status);
     if (normal) mount.appendChild(chip(false));
     if (seerrStatus.hasStatus(media.status4k)) {
@@ -273,7 +211,7 @@ function renderMovieActions(details: JsonRecord, media: MediaState, mount: HTMLE
         }
         return;
     }
-    const actions = buildMovieActions(details, mount, null, show4k, context);
+    const actions = buildMovieActions(details, show4k, context);
     if (actions && mount) mount.appendChild(actions);
     void maybeRenderMoreInfoQuotaChip(mount, 'movie', context);
 }
@@ -302,11 +240,39 @@ function renderTvActions(details: JsonRecord, media: MediaState, mount: HTMLElem
         append(sibling(internal, 'buildTvRequestMoreButton')(details, show4k, canRequest4k, context));
         return;
     }
-    void sibling(internal, 'checkForUnrequestedSeasons')(details, context.signal).then(unrequested => {
-        if (!context.current() || !mount) return;
-        if (unrequested) append(sibling(internal, 'buildTvRequestMoreButton')(details, show4k, canRequest4k, context));
-        else if (show4k && canRequest4k) append(sibling(internal, 'buildSingleTv4kButton')(details, context));
-    });
+    if (!mount) return;
+    const target = mount;
+    let timer: number | undefined;
+    let fallback4k = false;
+    context.onDispose(() => clearTimeout(timer));
+    const showFallback4k = () => {
+        if (!show4k || !canRequest4k || fallback4k) return;
+        fallback4k = true;
+        append(sibling(internal, 'buildSingleTv4kButton')(details, context));
+    };
+    async function checkSeasons(times: number): Promise<void> {
+        if (!context.current()) return;
+        try {
+            const unrequested = await sibling(internal, 'checkForUnrequestedSeasons')(details, context.signal, { throwOnError: true });
+            if (!context.current()) return;
+            if (unrequested) {
+                const focused = fallback4k && target.contains(document.activeElement);
+                if (fallback4k) target.innerHTML = '';
+                append(sibling(internal, 'buildTvRequestMoreButton')(details, show4k, canRequest4k, context));
+                if (focused) target.querySelector<HTMLElement>('button')?.focus();
+            } else {
+                showFallback4k();
+            }
+        } catch (error) {
+            if (!context.current()) return;
+            console.error('[More Info Modal] Error checking unrequested seasons:', error);
+            showFallback4k();
+            if (times < ASK_AGAIN.length && isAway(error)) {
+                timer = window.setTimeout(() => { void checkSeasons(times + 1); }, ASK_AGAIN[times]);
+            }
+        }
+    }
+    void checkSeasons(0);
 }
 
 /**
@@ -322,7 +288,23 @@ function renderActions(rawDetails: unknown, mediaType: MediaType, modal: MoreInf
     if (ours && JE.core?.ui?.isTvLayout?.() && !modal.contains(document.activeElement)) focusFirstAction(modal);
 }
 
-function drawActions(rawDetails: JsonRecord, mediaType: MediaType, modal: MoreInfoModalElement): void {
+/** A show whose seasons were just asked for: it says so, and its buttons wait. (Which seasons are left only Seerr knows: renderActions asks.) */
+function showAsked(details: JsonRecord, mediaType: MediaType, modal: MoreInfoModalElement): void {
+    renders.get(modal)?.dispose();
+    const chips = modal.querySelector('[data-mount="je-status-chip"]');
+    if (chips) chips.innerHTML = '';
+    renderChips(chips, mediaState(withAsked(details, mediaType)));
+    const active = document.activeElement;
+    let held = active === document.body;
+    for (const button of modal.querySelectorAll<HTMLButtonElement>('[data-mount="je-actions"] button')) {
+        held ||= button === active;
+        button.disabled = true;
+    }
+    if (held && JE.core?.ui?.isTvLayout?.()) focusFirstAction(modal);
+}
+
+function drawActions(own: JsonRecord, mediaType: MediaType, modal: MoreInfoModalElement): void {
+    const rawDetails = withAsked(own, mediaType);
     const mountOf = (name: string) => modal.querySelector<HTMLElement>(`[data-mount="${name}"]`);
     const actions = mountOf('je-actions');
     const chips = mountOf('je-status-chip');
@@ -333,18 +315,36 @@ function drawActions(rawDetails: JsonRecord, mediaType: MediaType, modal: MoreIn
 
     const context = beginRender(modal);
     renderRequestedBy(requestedBy, rawDetails.mediaInfo);
-    seerrDetailsContext(JE).peer('spoilerBlur')?.appendSeerrToggle?.(secondary, rawDetails, mediaType);
+    seerrDetailsContext(JE).peer('spoilerBlur')?.appendSeerrToggle?.(secondary, rawDetails, mediaType, context.onDispose);
 
     const media = mediaState(rawDetails);
-    renderChips(chips, media, mediaType === 'movie');
+    renderChips(chips, media);
     const bars = sibling(internal, 'buildDownloadBars')(media.downloads, media.downloads4k);
     if (bars && downloads) downloads.appendChild(bars);
     if (mediaType === 'movie') renderMovieActions(rawDetails, media, actions, context);
     else renderTvActions(rawDetails, media, actions, context);
 }
 
+/**
+ * The poster and status a card gave, and the place of the request button, while the title's details load. The button itself waits
+ * for them: pressed on the card's copy it could ask for what someone requested since.
+ */
+function renderOpening(details: JsonRecord, modal: MoreInfoModalElement): void {
+    renderChips(modal.querySelector('[data-mount="je-status-chip"]'), mediaState(details));
+    const poster = modal.querySelector<HTMLElement>('.header-poster img');
+    if (poster) {
+        // The card's own copy, until the larger one has loaded.
+        poster.style.aspectRatio = '2 / 3';
+        poster.style.backgroundSize = 'cover';
+        poster.style.backgroundImage = `url("${tmdbImage('w400', details.posterPath)}")`;
+    }
+    const actions = modal.querySelector('[data-mount="je-actions"]');
+    if (actions) actions.innerHTML = '<span class="je-skel-badge" style="width:9em;height:2.6em"></span>';
+}
+
+internal.renderOpening = renderOpening;
 internal.buildSingle4kButton = buildSingle4kButton;
 internal.buildMovieActions = buildMovieActions;
-internal.mountRequestedChip = mountRequestedChip;
+internal.showAsked = showAsked;
 internal.maybeRenderMoreInfoQuotaChip = maybeRenderMoreInfoQuotaChip;
 internal.renderActions = renderActions;

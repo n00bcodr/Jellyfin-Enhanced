@@ -25,10 +25,14 @@ const PROFILES_API = 'discovery-filter-profiles';
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const isProfile = (value: unknown): value is FilterProfile => isRecord(value)
     && typeof value.id === 'string' && typeof value.name === 'string' && typeof value.filters === 'string';
-/** A list of profiles with one saved: in its place where it was there (a name saved over), else last, as the server keeps them. */
+/**
+ * A list of profiles with one saved: in its place where it was there (a name saved over), else last, as the server keeps
+ * them. A name is one profile's in any case, as on the server: another tab may have deleted it since, so it has a new id.
+ */
 const withProfile = (list: readonly FilterProfile[], saved: FilterProfile): FilterProfile[] => {
-    const at = list.findIndex(profile => profile.id === saved.id);
-    return at < 0 ? [...list, saved] : list.map((profile, index) => index === at ? saved : profile);
+    const isIt = (profile: FilterProfile) => profile.id === saved.id || profile.name.toLowerCase() === saved.name.toLowerCase();
+    const at = list.findIndex(isIt);
+    return at < 0 ? [...list, saved] : list.flatMap((profile, index) => index === at ? [saved] : isIt(profile) ? [] : [profile]);
 };
 /** Why the server refused a save: ApiClient.ajax refuses with the fetch Response, whose body says why. */
 async function refusal(error: unknown): Promise<unknown> {
@@ -100,7 +104,12 @@ export function createProfiles(JE: SeerrDiscoveryHost, api: () => DiscoveryApiCl
     async function remove(id: string): Promise<void> {
         const api = client();
         if (!api) throw new Error('Saved filters are not reachable');
-        await api.ajax({ type: 'DELETE', url: api.url(`/${encodeURIComponent(id)}`) });
+        try {
+            await api.ajax({ type: 'DELETE', url: api.url(`/${encodeURIComponent(id)}`) });
+        } catch (error) {
+            // (The server has none of that id: another tab deleted it.)
+            if (await refusal(error) !== 'missing') throw error;
+        }
         keep(list => list.filter(profile => profile.id !== id));
     }
     JE.session?.onUserChange('discovery-filter-profiles', () => { held = null; });
@@ -323,4 +332,3 @@ export function createProfiles(JE: SeerrDiscoveryHost, api: () => DiscoveryApiCl
 
     return { reachable, load, group };
 }
-export type DiscoveryProfiles = ReturnType<typeof createProfiles>;

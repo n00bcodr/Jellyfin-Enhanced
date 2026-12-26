@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, BASE, signedIn } from '../../../helpers/admin-tags-page.mjs';
+import { sharedAdminPage, BASE, signedIn } from '../../../helpers/admin-tags-page.mjs';
 import { deferred } from '../../../helpers/harness.mjs';
+const { boot } = sharedAdminPage({ sections: ['group-genre', 'layout-display'] });
 const settle = async () => { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); };
 function page(t, patch) {
     const identity = signedIn();

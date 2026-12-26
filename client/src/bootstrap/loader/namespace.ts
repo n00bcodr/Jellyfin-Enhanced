@@ -1,4 +1,5 @@
 import { client, installNamespace, liveNamespace, type LoaderNamespace } from '../../host/bootstrap-pages-host';
+import { escapeHtml } from '../../core/ui/escape-html';
 import { toCamelCase, toPascalCase } from './keys';
 import { getScriptVersion } from './script-tag';
 import { createTranslator } from './translate';
@@ -17,9 +18,10 @@ export function createNamespace(): LoaderNamespace {
         // Populated by js/core/*.js (navigation, lifecycle, dom, api, ui).
         core: {},
         pluginConfig: {},
-        userConfig: { settings: {}, shortcuts: { Shortcuts: [] }, bookmarks: { Bookmarks: {} }, elsewhere: {}, hiddenContent: { items: {}, settings: {} } },
+        userConfig: emptyUserConfig(),
         translations: {},
         pluginVersion: 'unknown',
+        activeStreamsAllowed: false,
         // Every third-party static asset is served from the plugin's own route
         // (/JellyfinEnhanced/cdn/{source}/{path}), so the client never contacts an external CDN.
         cdn: {
@@ -40,8 +42,7 @@ export function createNamespace(): LoaderNamespace {
             activeShortcuts: {},
             // { itemId, surface, ts } captured on a menu trigger so the action-sheet
             // observer knows which Remove button (if any) to add.
-            removeContext: null,
-            pauseScreenClickTimer: null
+            removeContext: null
         },
         // Unified cache manager for tag systems.
         _cacheManager: {
@@ -72,11 +73,7 @@ export function createNamespace(): LoaderNamespace {
                 this._flush();
             }
         },
-        // Bootstrap copy only; replaced by JE.core.ui.escapeHtml when js/core/ui-kit.js loads.
-        escapeHtml: value => {
-            if (typeof value !== 'string') return String(value ?? '');
-            return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
-        },
+        escapeHtml,
         t: createTranslator(liveNamespace),
         loadSettings: () => { console.warn('🪼 Jellyfin Enhanced: loadSettings called before config.js loaded'); return {}; },
         initializeShortcuts: () => { console.warn('🪼 Jellyfin Enhanced: initializeShortcuts called before config.js loaded'); },

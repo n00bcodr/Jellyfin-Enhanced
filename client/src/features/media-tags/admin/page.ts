@@ -9,8 +9,10 @@ import type { TagPreview } from '../settings/ui-panel-tag-preview';
 import { activeElement, all, allAs, closest, find, focus, isDisabled, must, targetOf } from './dom';
 import { controlValue, fieldValue, fieldsHtml, type TextKit } from './fields';
 import { fmt, word, WORDS } from './format';
-import { hiddenLinkHtml, syncHiddenRow } from './hidden-rows';
+import { hiddenLinkHtml, syncHiddenRow, watchAgeHiddenRow } from './hidden-rows';
+import { mountPreview } from './preview-mount';
 import type { SaveStore, StoreEvent } from './save-store';
+import { createSectionBodies } from './section-bodies';
 import type { OpenTabOptions, PageApi, PageContext, PageOptions, SampleChip, SectionDef, SetOptions, TabDef, Target } from './types';
 import { copy, own, sameValue, type Config } from './values';
 
@@ -58,7 +60,7 @@ export function fieldName(sections: readonly SectionDef[], key: string): string 
  * @param value
  * @returns {string}
  */
-export function valueLabel(key: string, value: JsonValue | undefined): string {
+function valueLabel(key: string, value: JsonValue | undefined): string {
     const control = all(document, '.je-tag-admin [data-je-field]').find((el) => el.getAttribute('data-je-field') === key) || null;
     if (typeof value === 'boolean' || (control instanceof HTMLInputElement && control.type === 'checkbox')) return fmt(value ? 'On' : 'Off');
     if (control instanceof HTMLSelectElement) {
@@ -116,10 +118,12 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
     let snackTimer: ReturnType<typeof setTimeout> | null = null;
     /** open state of each group row */
     const openGroups = new Map<string, boolean>();
+    const bodies = createSectionBodies(root, sections);
+    const { bodyOf } = bodies;
 
     root.classList.add('je-tag-admin');
     const groupSections = sections.filter((s) => s.tab === 'groups' && s.group);
-    const docsLink = (tab: TabDef): string => `<a class="je-ta-docs" href="${deps.docsUrl}#${own(deps.docsAnchors, tab.id)}" target="_blank" rel="noopener" aria-label="${tx('Learn more about {name} in the documentation (opens in a new tab)', { name: fmt(tab.nameKey) })}">${tx('Learn more')}</a>`;
+    const docsLink = (tab: TabDef): string => `<a class="je-ta-docs" href="${deps.docsUrl}#${own(deps.docsAnchors, tab.id)}" target="_blank" rel="noopener noreferrer" aria-label="${tx('Learn more about {name} in the documentation (opens in a new tab)', { name: fmt(tab.nameKey) })}">${tx('Learn more')}</a>`;
     // A narrow page shows every tab as an icon over a short label (the accessible name stays the full one).
     const tabButtons = TABS.map((tab, i) => `<button type="button" role="tab" class="je-ta-tab" id="jeTaTab-${tab.id}" data-tab="${tab.id}" aria-controls="jeTaPanel-${tab.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}"${tab.shortKey ? ` aria-label="${tx(tab.nameKey)}"` : ''}><span class="material-icons" aria-hidden="true">${tab.icon}</span><span class="je-ta-tab-long">${tx(tab.nameKey)}</span>${tab.shortKey ? `<span class="je-ta-tab-short" aria-hidden="true">${tx(tab.shortKey)}</span>` : ''}</button>`).join('');
     const panels = TABS.map((tab, i) => {
@@ -343,7 +347,7 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
             }
         }
         if (moved) {
-            for (const s of sections) s.load?.(ctx, bodyOf(s));
+            bodies.load(ctx);
             refresh();
         }
         if (event.type === 'saved' && (event.theirs || (event.values && Object.keys(event.values).some((key) => key.startsWith('TagStyle'))))) void loadPreviewStyles();
@@ -384,7 +388,7 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
             edited = true;
         }
         if (edited) saves.schedule();
-        refresh(opts.redraw === false ? { controls: false } : {});
+        if (!opts.live) refresh(opts.redraw === false ? { controls: false } : {});
     }
 
     // ── Field wiring ──
@@ -524,7 +528,7 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
     }
     phone?.addEventListener?.('change', placeSaved, { signal });
 
-    /** Show a tab, optionally a group's panel on the Groups tab. */
+    /** Show a tab, optionally a group's panel on the Groups tab. An address can name any text: only a plain name is a group. */
     function openTab(id: string, opts: OpenTabOptions = {}): boolean {
         const tab = tabs.find((t) => t.dataset.tab === id);
         if (!tab) return false;
@@ -537,12 +541,14 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         }
         root.dataset.tab = id;
         try { window.sessionStorage.setItem(deps.tabStoreKey, id); } catch { /* storage unavailable */ }
-        for (const s of sections) if (s.tab === id && s.show) s.show(ctx, bodyOf(s));
-        if (opts.group) setGroupOpen(opts.group, true, { focus: opts.focus });
+        bodies.open(ctx, id);
+        if (opts.group && /^[\w:-]+$/.test(opts.group)) setGroupOpen(opts.group, true, { focus: opts.focus });
         placeSaved();
         if (!opts.group && opts.focus) focusTarget(id)?.focus();
         if (opts.focusTab) tab.focus();
-        tab.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        const showTab = (): void => tab.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        // It makes the browser lay the page out: with the first frame, which does so anyway.
+        if (opts.first) requestAnimationFrame(showTab); else showTab();
         syncSpotlight();
         // The configuration page's sidebar marks the section shown.
         root.dispatchEvent(new CustomEvent('je-media-tags-section', { bubbles: true, detail: { section: id } }));
@@ -579,6 +585,7 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
     }, { signal });
 
     // ── Group rows ──
+    const goToRow = (row: HTMLElement, control: HTMLElement | null): void => { row.scrollIntoView?.({ block: 'start' }); control?.focus({ preventScroll: true }); };
     /** Open or close a group's panel. */
     function setGroupOpen(group: string, open: boolean, opts: { focus?: boolean | undefined } = {}): void {
         const row = find(root, `.je-ta-grow[data-group="${group}"]`);
@@ -594,21 +601,20 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
             }
             return;
         }
-        const body = must(row, '.je-ta-grow-body');
-        const button = must(row, '.je-ta-expand');
+        const body = find(row, '.je-ta-grow-body');
+        const button = find(row, '.je-ta-expand');
+        // A row without settings of its own (People) has nothing to open: going to it goes to its switch.
+        if (!body || !button) {
+            if (open && opts.focus) goToRow(row, find(row, 'input'));
+            return;
+        }
         openGroups.set(group, open);
         row.dataset.open = String(open);
         body.hidden = !open;
         button.setAttribute('aria-expanded', String(open));
-        const label = button.querySelector('.je-ta-expand-text');
-        // "Edit" as on every other group row; the chevron and aria-expanded carry open / closed.
-        if (label) label.textContent = fmt('Edit');
         const s = sections.find((x) => x.group?.id === group);
         if (open && s?.show) s.show(ctx, bodyOf(s));
-        if (open && opts.focus) {
-            row.scrollIntoView?.({ block: 'start' });
-            (find(body, 'input, select, textarea, button') || button).focus({ preventScroll: true });
-        }
+        if (open && opts.focus) goToRow(row, find(body, 'input, select, textarea, button') || button);
         syncSpotlight();
     }
     root.querySelector('.je-ta-grows')?.addEventListener('click', (e) => {
@@ -617,11 +623,6 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         if (row instanceof HTMLElement) setGroupOpen(row.dataset.group || '', button?.getAttribute('aria-expanded') !== 'true');
     }, { signal });
 
-    /** The section's custom-content element. */
-    function bodyOf(s: SectionDef): HTMLElement | null {
-        return find(root, `[data-section="${s.id}"] .je-ta-section-body`);
-    }
-
     /**
      * One sample chip. `flag` draws a country flag (text is the flag-icons code), `icon` a Material
      * Symbol (text is the icon name); anything else is plain text.
@@ -629,15 +630,14 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
     function sampleChip([kind, value]: SampleChip): string {
         if (kind === 'flag') return `<img class="je-ta-chip je-ta-chip-flag" data-kind="lang" alt="" src="${esc(cdnUrl('flag-icons/flags/4x3/' + value + '.svg'))}">`;
         if (kind === 'icon') return `<span class="je-ta-chip" data-kind="genre"><i class="je-ts-genre-glyph" aria-hidden="true">${esc(value)}</i></span>`;
-        return `<span class="je-ta-chip" data-kind="${esc(kind)}">${esc(value)}</span>`;
+        return `<span class="je-ta-chip" data-kind="${esc(kind)}"><span>${esc(value).replace('★', '<span class="je-sign">★</span>')}</span></span>`;
     }
 
     /** Rewrite each group row's summary and sample chips. */
     function syncGroupRows(): void {
         for (const s of groupSections) {
-            if (!s.group) continue;
-            const row = find(root, `.je-ta-grow[data-group="${s.group.id}"]`);
-            if (!row) continue;
+            const row = s.group ? find(root, `.je-ta-grow[data-group="${s.group.id}"]`) : null;
+            if (!s.group || !row) continue;
             const enable = (s.fields || []).find((f) => f.type === 'enable');
             row.dataset.enabled = String(enable ? config[enable.key] === true : true);
             syncHiddenRow(row, s.group.summary ? s.group.summary(ctx) : '', config, s.group.id, fmt(s.title), JE().pluginConfig?.TagHiddenAgeRatings);
@@ -651,21 +651,22 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
     const previewToggle = must(root, '.je-ta-preview-toggle');
     previewToggle.addEventListener('click', () => {
         const open = previewToggle.getAttribute('aria-expanded') !== 'true';
+        drawPreview();
         previewToggle.setAttribute('aria-expanded', String(open));
         previewBox.classList.toggle('je-ta-preview-open', open);
     }, { signal });
-    const mount = must(root, '.je-ta-preview-mount');
-    const createPreview = settingsUi(JE())?.createTagPreview;
-    if (typeof createPreview === 'function') {
-        preview = createPreview(mount, { source: () => ({ settings: deps.seedUser(config), plugin: config }) });
-        // The preview's explanation and the native poster line join "How looks are chosen", so the samples and that one
-        // disclosure fit beside the settings without a second scroll (the preview updates both in place).
-        const why = find(root, '.je-ta-preview-why');
-        const foot = mount.querySelector('.je-mtp-foot');
-        if (why && foot) why.insertBefore(foot, why.querySelector('.je-ta-preview-note'));
-        const nativeLine = root.querySelector('#jeTaNative');
-        if (why && nativeLine) why.append(nativeLine);
+    /** Draw the preview, unless it is. */
+    function drawPreview(): void {
+        const createPreview = settingsUi(JE())?.createTagPreview;
+        if (disposed || preview || typeof createPreview !== 'function') return;
+        // While it draws, this page's configuration stands in for the public one, which alone has the quality tag images (#958).
+        const plugin = () => ({ ...config, QualityTagImages: JE().pluginConfig?.QualityTagImages ?? null });
+        preview = mountPreview(root, createPreview, { source: () => ({ settings: deps.seedUser(config), plugin: plugin() }) });
+        syncSpotlight();
     }
+    // On a phone it is a closed row (admin-tags.css): the section is shown first. The sample chips of the sections use the
+    // styles it loads, so it does not wait until it is opened.
+    if (phone?.matches) requestAnimationFrame(() => setTimeout(drawPreview, 0)); else drawPreview();
     // Tag Styles: the preview shows the saved server styles (what a new user gets), scoped to it; the
     // signed-in user's page-wide styles leave it alone (tag-styles.js skips marked elements).
     const previewBody = must(root, '#jeTaPreviewBody');
@@ -745,8 +746,10 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         const focused = bar.contains(document.activeElement);
         bar.remove();
         if (!focused || disposed) return;
-        // The control it came from, else the section's own focus point (the section tabs are hidden on a desktop).
-        (snackOrigins.get(bar)?.() || (phone?.matches ? find(root, '[role="tab"][aria-selected="true"]') : focusTarget(root.dataset.tab || 'overview')))?.focus();
+        // The control it came from, else the section's own focus point (the section tabs are hidden on a desktop), without going up to it.
+        const origin = snackOrigins.get(bar)?.();
+        if (origin) origin.focus();
+        else (phone?.matches ? find(root, '[role="tab"][aria-selected="true"]') : focusTarget(root.dataset.tab || 'overview'))?.focus({ preventScroll: true });
     }
 
     /**
@@ -792,7 +795,7 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         if (opts.controls !== false) syncControls();
         syncAvailability();
         syncGroupRows();
-        for (const s of sections) if (s.refresh) s.refresh(ctx, bodyOf(s));
+        bodies.refresh(ctx);
         syncNative();
         preview?.refresh();
     }
@@ -807,7 +810,7 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         preview?.dispose();
         preview = null;
         JE().core.ui.removeCss(deps.previewStyleId);
-        for (const s of sections) s.dispose?.(ctx);
+        bodies.dispose(ctx);
     }
 
     /**
@@ -823,7 +826,7 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         // full configuration is null on the server (another administrator cleared it).
         for (const key of owned) if (!(key in fresh) && !keep.has(key)) config[key] = null;
         for (const { f } of allFields) if (f.secret && !keep.has(f.key)) delete config[f.key];
-        for (const s of sections) s.load?.(ctx, bodyOf(s));
+        bodies.load(ctx);
         refresh();
         void loadPreviewStyles();
     }
@@ -843,15 +846,12 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         get disposed() { return disposed; },
         /** Aborted when the page is torn down: pass it to listeners on elements that outlive the page. */
         signal,
-        get preview() { return preview; },
+        get preview() { drawPreview(); return preview; },
         layout: JE().core?.tagLayout || null,
         fieldValue,
     };
 
-    for (const s of sections) {
-        const body = bodyOf(s);
-        if (s.render && body) s.render(ctx, body);
-    }
+    watchAgeHiddenRow(JE, ctx, groupSections, saves);
     refresh({ controls: false });
     drawSaveState();
     void loadPreviewStyles();
@@ -861,7 +861,7 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         try { saved = window.sessionStorage.getItem(deps.tabStoreKey); } catch { /* storage unavailable */ }
         start = { tab: TABS.some((t) => t.id === saved) ? saved : 'overview', group: null };
     }
-    openTab(start.tab || 'overview', { group: start.group });
+    openTab(start.tab || 'overview', { group: start.group, first: true });
     return ctx;
 }
 

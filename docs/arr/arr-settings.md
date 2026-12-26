@@ -1,6 +1,6 @@
 # *arr Settings
 
-Use **Jellyfin Enhanced** → [**\*arr**](../open-in-jellyfin.md?tab=arr) for connections, item links, and tag sync, and **Pages** → [**Calendar Page**](../open-in-jellyfin.md?tab=pages&card=calendar-page) or [**Requests Page**](../open-in-jellyfin.md?tab=pages&card=requests-page) for page controls.
+Use **Jellyfin Enhanced** → [**\*arr**](../open-in-jellyfin.md?tab=arr) for connections, item links, item-menu Search and Manage, and tag sync, and **Pages** → [**Calendar Page**](../open-in-jellyfin.md?tab=pages&card=calendar-page) or [**Requests Page**](../open-in-jellyfin.md?tab=pages&card=requests-page) for page controls.
 
 Administrator settings apply server-wide unless marked personal. For workflows, see [*arr features](arr-features.md); for missing links, data, or navigation, see [troubleshooting](troubleshooting-support.md).
 
@@ -10,7 +10,7 @@ Connect only the services your chosen features need; the table shows which.
 
 1. Configure your services under **Jellyfin Enhanced** → [**\*arr**](../open-in-jellyfin.md?tab=arr).
 2. Choose the features you want to enable.
-3. Click **Save Settings** and reload the web client.
+3. Addresses and keys wait for **Apply**; everything else saves on its own. Pages that are open follow each saved change.
 
 !!! note "Back up your connections"
     Keep a configuration backup before replacing connections.
@@ -18,6 +18,7 @@ Connect only the services your chosen features need; the table shows which.
 | Feature | Connection needed |
 |---|---|
 | Item links | Enabled Sonarr/Radarr instance with URL/key, or a Bazarr URL; administrator account and detail-page metadata prerequisites. |
+| Search and Manage | Enabled, named Sonarr/Radarr instance with URL/key; administrator account. |
 | Tag sync | Enabled Sonarr/Radarr instance with URL/key and a scheduled-task run. |
 | Calendar | Enabled Sonarr/Radarr instance with URL/key, or both Shoko URL and key. |
 | Downloads and History | Enabled Sonarr/Radarr instance with URL/key; default non-admin ownership filtering also needs Seerr and account linkage. |
@@ -41,10 +42,10 @@ Add one card per Sonarr or Radarr server so you can manage each connection separ
 2. Expand the card and enter its name, **URL**, and **API Key**.
 3. Optionally add **URL Mappings (optional)**.
 4. Click **Test** to check the current **URL** and **API Key**.
-5. Click **Save Settings**.
+5. Click **Apply**.
 
 !!! note "Complete both connection fields"
-    Only cards with both **URL** and **API Key** are saved. Incomplete cards are omitted; a card with a URL but no key produces a warning.
+    An instance needs both **URL** and **API Key**. While one is missing, **Apply** refuses the changes and names the instance: fill it in or remove it. A new card with nothing in it is ignored.
 
 ### Instance Fields
 
@@ -54,11 +55,12 @@ Use a distinct name to recognize each server in links and pages. The checkbox be
 
 | Setting | Default | What it does |
 |---|---|---|
-| Instance name (unlabeled input) | Empty | Optional. Distinct names make sources easier to identify. |
-| Summary enable checkbox | On | Includes the instance in service lookups, Calendar, queue/history, and tag sync. |
+| Instance name (unlabeled input) | Empty | Optional. Distinct names make sources easier to identify; Search and Manage skips instances that share a name. |
+| Summary enable checkbox | On | Includes the instance in service lookups, Search and Manage, Calendar, queue/history, and tag sync. |
 | **URL** | Empty | Required with the key to save a card. Server-side API address, including the service base path if needed. |
 | **API Key** | Empty | Required with the URL. Get it from the service's **Settings** → **General** → **Security** → **API Key**. |
 | **URL Mappings (optional)** | Empty | Maps Jellyfin access addresses to this instance's browser address. |
+| **Path Mappings (optional)** | Empty | Maps Jellyfin library folders to this instance's folders when the two see your media under different paths. See [Path Mappings](#path-mappings-per-instance). |
 
 ??? info "Instance defaults and connection testing"
     Both instance lists default to empty (`[]`). Saving a blank name substitutes **Sonarr** or **Radarr**. The summary checkbox's accessible label is `Enable <name> instance`.
@@ -75,7 +77,7 @@ Copy Sonarr/Radarr connections from Seerr to save entering them manually. This i
 1. Save an enabled, complete Seerr connection under [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=seerr-connection-setup). It needs **Enable Seerr integration** (default off), **Seerr URL(s) (One per line)** (default empty), and **Seerr API Key** (default empty). See [Seerr settings](../seerr/seerr-settings.md).
 2. Under [**Sonarr**](../open-in-jellyfin.md?tab=arr&card=sonarr) or [**Radarr**](../open-in-jellyfin.md?tab=arr&card=radarr), click **Import from Seerr**.
 3. Select the instances and review the **Internal** and **External** Jellyfin addresses used for mapping rows.
-4. Click **Import Selected**, review the resulting cards, then click **Save Settings**. **Cancel** closes the picker without importing.
+4. Click **Import Selected**, review the resulting cards, then click **Apply**. **Cancel** closes the picker without importing.
 
 ??? info "What the import copies"
     Import uses the first nonempty newline-separated Seerr URL. It copies name, hostname/port/base-path URL, API key, and mapping rows into enabled cards. Exact URL duplicates are marked **already imported** and cannot be selected.
@@ -85,10 +87,10 @@ Copy Sonarr/Radarr connections from Seerr to save entering them manually. This i
 Disable an instance to skip it while keeping its connection.
 
 1. Uncheck the summary checkbox.
-2. Click **Save Settings**.
+2. Click **Apply**.
 
 ??? info "Editing and removing a disabled instance"
-    The card body becomes disabled. Re-enable the checkbox to edit it or use **Remove**. Removal asks for confirmation and takes effect only after **Save Settings**.
+    The card body becomes disabled. Re-enable the checkbox to edit it or use **Remove**. Removal asks for confirmation and takes effect only after **Apply**.
 
 ### URL Mappings (per-instance)
 
@@ -96,7 +98,7 @@ Use mappings when your browser needs a different service address from the Jellyf
 
 1. Open **URL Mappings (optional)** on the instance.
 2. Enter one `jellyfin_url|service_url` pair per line. Put the Jellyfin address on the left and the browser-facing service address on the right.
-3. Click **Validate Mappings**, then **Save Settings**.
+3. Click **Validate Mappings**, then **Apply**.
 
 For example:
 
@@ -110,6 +112,24 @@ http://192.168.1.10:8096|http://sonarr:8989
 
     The server continues using **URL** for API calls. **Validate Mappings** checks syntax and that both sides differ; it does not test network access or credentials. See [URL mapping usage](arr-features.md#url-mappings).
 
+### Path Mappings (per-instance)
+
+Use path mappings when Jellyfin and Sonarr or Radarr reach the same media under different folders, for example because they run in different containers. [Download progress](arr-features.md#download-progress-on-artwork) uses them to tell two copies of a title apart (HD and 4K libraries), and [import pickup](arr-features.md#import-pickup-and-page-refresh) uses them to find the imported file in Jellyfin.
+
+1. Open the instance card and find **Path Mappings (optional)** under **URL Mappings (optional)**.
+2. Enter one `jellyfin_path|arr_path` pair per line: the folder as Jellyfin sees it on the left, the same folder as this instance sees it on the right.
+3. Click **Apply**.
+
+For example:
+
+```text
+/media/tv|/data/tv
+/media/movies|/data/movies
+```
+
+??? info "Path mapping rules"
+    Each line needs exactly one `|` and a path on both sides. Both paths must be absolute: `/media/tv` or `\media\tv`, `D:\Movies` or `D:/Movies`, or a network share such as `\\nas\tv`. A path may not have `.` or `..` as a folder name (`/media/./tv`, `/media/../tv`) and may not contain a control character such as a tab. Blank lines and spaces around a line are dropped. The card flags a bad line as you type and **Apply** names it; the setting is still saved, and the server ignores that line until it is fixed. Mappings are independent per instance. When Jellyfin and the instance use the same paths, leave the field empty.
+
 ## Link Behaviour
 
 [\*arr > \*arr UI Links](../open-in-jellyfin.md?tab=arr&card=arr-ui-links){ .je-open }
@@ -117,7 +137,7 @@ http://192.168.1.10:8096|http://sonarr:8989
 Add service links so you can open a title in Sonarr, Radarr, or Bazarr from Jellyfin. These links are for administrators.
 
 1. Turn on **Enable \*arr Links on Detail Pages** and choose icons or text.
-2. Click **Save Settings** and reload the web client.
+2. Open a movie or series.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -148,6 +168,30 @@ Multiple matching instances produce a dropdown with names, status dots, counts/d
 !!! note "Metadata icons override text links"
     Under [**Extras**](../open-in-jellyfin.md?tab=extras&card=metadata-icons-sidebar-links), **Enable Metadata Icons (Druidblack)** defaults off. Turning it on forces **Show links as text** off. It is a server setting, not a personal service-link override.
 
+## Search & Manage
+
+[\*arr > Search & Manage](../open-in-jellyfin.md?tab=arr&card=search-manage){ .je-open }
+
+Add Sonarr and Radarr actions to the item menu of movies, series, seasons, and episodes. Only administrators see them, and the server refuses them for anyone else.
+
+1. Configure an enabled, named Sonarr or Radarr instance under [**Sonarr**](../open-in-jellyfin.md?tab=arr&card=sonarr) or [**Radarr**](../open-in-jellyfin.md?tab=arr&card=radarr).
+2. Turn on **Enable Search in the item menu**, and **Enable Manage (monitor and add)** if you want it.
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Enable Search in the item menu** | Off | Adds **Search in Sonarr/Radarr** (automatic search) and **Interactive Search** (pick a release yourself) to the item menu. |
+| **Enable Manage (monitor and add)** | Off | Also adds **Manage in Sonarr/Radarr**: turn monitoring on or off, add a movie or series an instance doesn't have yet, start a search, and follow its downloads. Available once **Enable Search in the item menu** is on. |
+| **Show download progress on artwork** | On | Draws a ring with the download's progress over the artwork of titles in a Sonarr or Radarr queue, on cards and details pages. Administrators only. Available once **Enable Search in the item menu** is on. |
+| **Pick up Sonarr/Radarr imports right away and refresh open pages** | On | When Sonarr or Radarr imports a file for a movie or series already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan, and an open details page refreshes in place. Brand-new movies and series still wait for the library scan, and so do imports into a folder Jellyfin doesn't track on its own, such as a movie in a mixed-content library. Add [Path Mappings](#path-mappings-per-instance) when Jellyfin and the instance see your media under different folders. The pickup runs on the server for everyone who can see the library, with or without an administrator signed in; only the download ring and the open-page refresh are administrator-only. Available once **Enable Search in the item menu** is on. |
+| **Poll Interval (seconds)** | 30 | Sets how often the ring and import pickup check Sonarr and Radarr; see "How often JE asks Sonarr and Radarr" under [Download progress and import pickup](arr-features.md#download-progress-and-import-pickup). The same setting as **Poll Interval (seconds)** under [Requests Page Settings](#requests-page-settings), shown here while either switch above is on, so you can change it with the Requests page or its auto-refresh off. Form range 30–300 seconds. |
+| **Wait for a finished file (seconds)** | 3 | Under **Pickup timing**, shown while import pickup is on. An imported file is picked up once it has stopped changing for this long. Range 0–60 seconds. |
+| **Wait for metadata (minutes)** | 10 | Under **Pickup timing**. How long pickup waits for Jellyfin to read an imported file and its metadata. After that, a file Jellyfin has read is shown as it is, and any other import is left to the library scan. Range 1–120 minutes. |
+
+Leave Manage off to keep Search without changing the Sonarr and Radarr libraries from Jellyfin. See [Search and Manage](arr-features.md#search-and-manage) for how the dialogs work. See [Download progress and import pickup](arr-features.md#download-progress-and-import-pickup) for the ring and the page refresh.
+
+??? info "Matching and connection rules"
+    Radarr finds a movie by its TMDB id. Sonarr finds a series by its TVDB id, or by its TMDB and then IMDb id when there is no TVDB id. The actions use each instance's **URL** and **API Key**, but don't follow HTTP redirects, so enter the address the arr answers on directly. Give every instance a name that no other instance of the same service uses. See [troubleshooting](troubleshooting-support.md#search-and-manage-not-working).
+
 ## Legacy Single-Instance Fields
 
 JE keeps older connection fields for compatibility. Restoring an older configuration requires a backup; downgrading alone does not restore it.
@@ -164,7 +208,7 @@ JE keeps older connection fields for compatibility. Restoring an older configura
 Bazarr adds links to its movie and series overviews so you can manage subtitles. You can configure one Bazarr connection.
 
 1. Enter **Bazarr URL** and, if needed, **Bazarr URL Mappings**.
-2. Click **Save Settings**.
+2. Click **Apply**.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -192,7 +236,7 @@ Connect Shoko to include anime events in Calendar. You can use Shoko as the only
 
 1. Open [**\*arr** → **Shoko**](../open-in-jellyfin.md?tab=arr&card=shoko) and enter **Shoko URL** and **Shoko API Key**.
 2. Optionally configure **Shoko URL Mappings**.
-3. Click **Save Settings**.
+3. Click **Apply**.
 4. Enable Calendar under [**Pages**](../open-in-jellyfin.md?tab=pages&card=calendar-page). No Sonarr/Radarr connection is needed for a Shoko-only Calendar.
 
 ### Instance Fields
@@ -224,7 +268,7 @@ Copy Sonarr/Radarr tags into Jellyfin metadata and show them as clickable links.
 
 1. Turn on **Enable Tags Sync**.
 2. Choose a nonempty **Tag Prefix** and review cleanup. Filters are under **Tag Filters**.
-3. Click **Save Settings**.
+3. The change saves on its own.
 4. Run **Sync Tags from \*arr to Jellyfin** from **Scheduled Tasks**.
 5. Add your own trigger for recurring runs; there are no default triggers.
 
@@ -254,7 +298,6 @@ Choose how Calendar looks and which releases it shows. These are admin (server) 
 
 1. Turn on **Enable Calendar Page**.
 2. Choose page placement and display options.
-3. Click **Save Settings** and reload the web client.
 
 ![Calendar weekday, time and visibility defaults](../images/admin/calendar-options.webp)
 
@@ -270,13 +313,13 @@ Choose how Calendar looks and which releases it shows. These are admin (server) 
 | **Highlight Favorites/Watchlist** | Off | Adds watchlist indicators and a **Watchlist** filter. |
 | **Highlight Watched Series** | Off | Marks the event's matched played/started episode (movie events also use played/started state) and adds a **Watched** filter. |
 | **Filter by Library Access** | On | Filters releases by your library access. A future title whose root folder cannot be tied to an accessible library is hidden from accounts limited to some libraries. |
-| **Show Requested Only (Default)** | Off | Initially selects **Requests**; viewers can change filters. |
+| **Show Requested Only (Default)** | Off | Initially selects **Requests**; viewers can change filters, and their own choice is kept. |
 | **Force Only Requested Items** | Off | Always limits the displayed Calendar to your requested titles and hides the **Requests** chip. |
 
 ??? info "Highlighting and access limits"
     Watchlist highlighting uses Jellyfin's like (Likes) flag, not the favorite (heart) flag. Library filtering checks matched-item access and infers unmatched-title access from Calendar root folders. Unknown roots remain visible.
 
-    Under [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=watchlist), **Requested media goes on the requester's watchlist** and **Seerr → Jellyfin: add Seerr watchlist items to Jellyfin** set the like flag for matching library items; see [Seerr settings](../seerr/seerr-settings.md).
+    Under [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=watchlist), **Requested media goes on the requester's watchlist** and **Seerr to Jellyfin: add Seerr watchlist items to Jellyfin** set the like flag for matching library items; see [Seerr settings](../seerr/seerr-settings.md).
 
     Requested-only display requires Seerr data for the linked viewer and matches TMDB ID plus media type. It excludes Shoko events and can be empty when request data is unavailable. These options only change what you see in Calendar; they do not restrict access to Calendar data from the server. Library filtering is best-effort for future titles; unmatched Shoko events have no root folder to check. Broader Calendar visibility does not grant playback access.
 
@@ -290,7 +333,6 @@ Use one shared Requests page to follow downloads, requests, and import results. 
 
 1. Turn on **Enable Requests Page**.
 2. Choose sections, access rules, placement, and refresh options.
-3. Click **Save Settings** and reload the web client.
 
 These are admin (server) settings:
 
@@ -303,21 +345,25 @@ These are admin (server) settings:
 | **Filter Downloads by User Requests** | On | Filters non-admin queue/history results to titles they requested through Seerr. Administrators bypass it. |
 | **Show Seerr Issues Section** | Off | Adds Issues when Seerr is enabled. |
 | **Show Download History Section** | On | Shows recent import/failure results. |
-| **Restrict Download History to Admins** | Off | Hides History from non-admins, enforced on the server. |
+| **Restrict Download History to Admins** | Off | Hides History from non-admins other than Trusted users, enforced on the server. |
+| **Show Pending Count on the Requests Tab** | Off | Shows how many requests wait for approval as a number on the Requests tab. Jellyfin administrators see it, and so do Seerr users with Admin or Manage Requests when the Requests page lists every request for them (the number must match that list) and they have no rating limit. It needs the native or Custom Tabs tab. Recounted every Poll Interval, but at most every 15 seconds (even with Auto-Refresh off), while Home or the header link is shown, and at once after you approve, decline or remove a request. |
+| **Colour the Requests Tab While Requests Are Waiting** | Off | Shown when the count is on. Also colours the tab label with the theme accent while the number is above zero. |
+| **Show Request Updates on the Requests Tab** | Off | Shows each user how many of their own requests were approved, declined or became available since they last opened the Requests page. Opening the page clears it. People who see the pending count keep that number instead. Each user can turn it off under **UI Settings** in their Enhanced panel (**Show Request Updates**). It needs the native or Custom Tabs tab and is recounted every Poll Interval (at most every 15 seconds). |
+| **Colour the Requests Tab While There Are Updates** | Off | Shown when the updates count is on. Also colours the tab label with the theme accent until the user opens the page. |
 | **Add Requests as a native Home tab** | Off | Adds a Home tab without a companion plugin. |
 | **Use Plugin Pages for Requests** | Off | Uses the installed Plugin Pages integration. |
 | **Use Custom Tabs for Requests** | Off | Embeds Requests in a Custom Tabs tab. |
 | **Add the Custom Tabs entry for me** | Off | Creates a matching entry on save when the page and Custom Tabs mode are also enabled. |
 | **Enable Auto-Refresh** | On | Refreshes enabled sections; hidden browser tabs are skipped. |
-| **Poll Interval (seconds)** | 30 | Editable when **Enable Auto-Refresh** is on; form range 30–300 seconds. Save enforces a minimum of 30. |
+| **Poll Interval (seconds)** | 30 | How often enabled sections refresh. Shown when **Enable Auto-Refresh** is on; form range 30–300 seconds. Saving enforces a minimum of 30. It also sets how often the download ring and import pickup check Sonarr and Radarr, with or without auto-refresh; while either is on, the same field is also shown under [Search & Manage](#search-manage). |
 
 !!! note "Download sources and viewer access"
     Queue/history require complete enabled Sonarr/Radarr credentials, not **Enable \*arr Links on Detail Pages**. Default viewer filtering also requires enabled/configured Seerr, a linked account, and matching requests. Without them, viewers can receive empty results.
 
 !!! warning "Turning off ownership filtering shares download titles"
-    Turning off **Filter Downloads by User Requests** exposes all queue/history titles to authenticated viewers, subject to the History administrator restriction.
+    Turning off **Filter Downloads by User Requests** exposes all queue/history titles to authenticated viewers, subject to the History administrator restriction. Viewers with Jellyfin parental controls still see only titles within their limit.
 
-Opening the page loads data independently of polling. Use the Downloads refresh icon to reload enabled sections.
+Opening the page loads data independently of polling. Use the refresh button at the right of the Requests title to reload enabled sections.
 
 ??? info "Ownership, refresh behavior, and History limits"
     Ownership matches use TMDB ID and media type. History retains at most 200 merged cards before user filtering and pagination.

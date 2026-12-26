@@ -1,6 +1,16 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE2, feature) {
+    let started = false;
+    return JE2.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
+
   // client/src/host/context.ts
   function featureContext(feature, core, slots) {
     const shared = core.core?.featureContext;
@@ -23,12 +33,156 @@
     return host.JellyfinEnhanced;
   }
 
+  // client/src/core/jellyfin-modules.ts
+  var isObject = (value) => value !== null && typeof value === "object";
+  function createModuleFinder(name) {
+    let modules;
+    return (word, is) => {
+      try {
+        const host = window;
+        if (!modules) host.webpackChunk?.push([[name], {}, (given) => {
+          modules = given;
+        }]);
+        for (const [id, module] of Object.entries(modules?.m ?? {})) {
+          if (!String(module).includes(word)) continue;
+          const found = Object.values(modules?.(id) ?? {}).find(is);
+          if (found) return found;
+        }
+      } catch {
+      }
+      return null;
+    };
+  }
+
+  // client/src/features/chrome/custom-css.ts
+  var isUserSettings = (value) => isObject(value) && typeof value["customCss"] === "function" && typeof value["disableCustomCss"] === "function";
+  var SHEET_WAIT = 1e4;
+  var REST_WAIT = 2e3;
+  var SETTLED = ["load", "error"];
+  var hostModule = createModuleFinder("je-custom-css");
+  var settings;
+  function createCustomCss() {
+    const sheets = /* @__PURE__ */ new Map();
+    let loading = null;
+    let covering = null;
+    function load(url) {
+      const known = sheets.get(url);
+      if (known) return known.there;
+      const link = document.createElement("link");
+      const there = new Promise((resolve) => {
+        link.addEventListener("load", () => {
+          resolve(true);
+        });
+        link.addEventListener("error", () => {
+          link.remove();
+          sheets.delete(url);
+          resolve(false);
+        });
+      });
+      sheets.set(url, { link, there });
+      link.rel = "stylesheet";
+      link.media = "not all";
+      link.href = url;
+      document.head.appendChild(link);
+      return there;
+    }
+    function available() {
+      const host = window;
+      settings ?? (settings = hostModule('"disableCustomCss"', isUserSettings));
+      return !!settings && !!host.Events;
+    }
+    function draw() {
+      const host = window;
+      if (settings) host.Events?.trigger(settings, "change", ["customCss"]);
+    }
+    function coverWith(style, css) {
+      const cover = covering = new AbortController(), { signal } = cover;
+      const limit = setTimeout(() => {
+        cover.abort();
+      }, SHEET_WAIT);
+      for (const name of SETTLED) {
+        document.addEventListener(name, ({ target }) => {
+          if (target instanceof HTMLStyleElement && target !== style && target.textContent === css) cover.abort();
+        }, { capture: true, signal });
+      }
+      signal.addEventListener("abort", () => {
+        clearTimeout(limit);
+        style.remove();
+      });
+    }
+    function redraw({ css, imports, sheet, shown, failed }) {
+      loading?.abort();
+      const change = loading = new AbortController(), { signal } = change;
+      let next = null;
+      let limit;
+      signal.addEventListener("abort", () => {
+        clearTimeout(limit);
+        next?.remove();
+      });
+      const end = (step) => () => {
+        if (loading !== change) return;
+        loading = null;
+        clearTimeout(limit);
+        step();
+      };
+      const fail = end(() => {
+        next?.remove();
+        failed();
+      });
+      const show = end(() => {
+        covering?.abort();
+        if (next) coverWith(next, css);
+        draw();
+        shown();
+      });
+      limit = setTimeout(fail, SHEET_WAIT);
+      const there = sheet ? load(sheet) : Promise.resolve(true);
+      if (!imports) {
+        show();
+        return;
+      }
+      next = document.createElement("style");
+      next.textContent = css;
+      next.addEventListener("load", show);
+      next.addEventListener("error", () => {
+        void there.then((came) => {
+          (came ? show : fail)();
+        });
+      });
+      document.body.appendChild(next);
+      void there.then((came) => {
+        if (loading !== change) return;
+        if (!came) {
+          fail();
+          return;
+        }
+        clearTimeout(limit);
+        limit = setTimeout(show, REST_WAIT);
+      });
+    }
+    function forget() {
+      const unfinished = loading !== null;
+      loading?.abort();
+      covering?.abort();
+      loading = covering = null;
+      for (const { link } of sheets.values()) link.remove();
+      sheets.clear();
+      return unfinished;
+    }
+    return { available, draw, forget, load, redraw };
+  }
+
   // client/src/features/shared/dom.ts
   function createCustomElement(tag, is) {
     const create = document.createElement;
     const element = create.call(document, tag, is);
     if (element.getAttribute("is") !== is) element.setAttribute("is", is);
     return element;
+  }
+
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
   }
 
   // client/src/features/chrome/theme-selector.ts
@@ -54,29 +208,36 @@
   var LOG = "🪼 Jellyfin Enhanced: Jellyfish Theme Selector:";
   var CSS_STYLE_ID = "jellyfin-theme-selector-css";
   var SELECTOR_ID = "jellyfin-theme-selector";
-  var INIT_DELAY = 250;
   var NOTIFICATION_DELAY = 1e3;
   var DEBOUNCE_DELAY = 100;
-  var TRANSITION_DURATION = 300;
   var APPLIED_KEY = "jellyfin-theme-applied";
   function themeImport(baseUrl, filename) {
     return filename ? `@import url("${baseUrl}${filename}");` : "";
   }
-  var HEAD_ITEM = /\s+|\/\*[\s\S]*?(?:\*\/|$)|<!--|-->|@(?:charset|layer|import)\b(?:\/\*(?:[^*]|\*(?!\/))*\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\((?:"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\([^()]*\)|[^()"'])*\)|(?!\/\*)[^;"'(){}\\])*(?:;|$)/iy;
+  var HEAD_ITEM = /\s+|\/\*[\s\S]*?(?:\*\/|$)|@(?:charset|layer|import)\b(?:\/\*(?:[^*]|\*(?!\/))*\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\((?:"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\([^()]*\)|[^()"'])*\)|(?!\/\*)[^;"'(){}\\])*(?:;|$)/iy;
   var COLOR_IMPORT = /^@import\s*(?:url\(\s*)?["']?[^"'()\s]*(?:\/JellyfinEnhanced\/cdn\/jellyfish|\/n00bcodr\/Jellyfish(?:@[^/"']+)?)\/colors\/([a-z]+\.css)["']?\s*\)?\s*;?$/i;
   var TRAILING_COMMENT = /[ \t]*\/\*(?:[^*\r\n]|\*(?!\/))*\*\//y;
   var OLD_BLOCK_MARKERS = /\/\* Jellyfin Enhanced theme selector: (?:start|end) \*\/\r?\n?/g;
   function readStatements(css) {
     const statements = [];
     const themeFiles = Object.values(THEMES);
-    HEAD_ITEM.lastIndex = 0;
-    for (let match = HEAD_ITEM.exec(css); match && match[0]; match = HEAD_ITEM.exec(css)) {
+    let at = 0;
+    while (at < css.length) {
+      const marker = css.startsWith("<!--", at) ? 4 : css.startsWith("-->", at) ? 3 : 0;
+      if (marker) {
+        at += marker;
+        continue;
+      }
+      HEAD_ITEM.lastIndex = at;
+      const match = HEAD_ITEM.exec(css);
+      if (!match || !match[0]) break;
+      at = HEAD_ITEM.lastIndex;
       const text = match[0];
       if (text[0] !== "@") continue;
       const isImport = /^@import/i.test(text);
       if (/^@layer/i.test(text) && statements.some((statement) => statement.isImport)) break;
       const file = COLOR_IMPORT.exec(text)?.[1]?.toLowerCase() ?? null;
-      statements.push({ start: match.index, end: HEAD_ITEM.lastIndex, isImport, file: file && themeFiles.includes(file) ? file : null, open: !text.endsWith(";") });
+      statements.push({ start: match.index, end: at, isImport, file: file && themeFiles.includes(file) ? file : null, open: !text.endsWith(";") });
     }
     return statements;
   }
@@ -105,9 +266,11 @@ ${line}${rest.slice(end)}`;
   }
   function createThemeSelector(JE2, readClient) {
     const baseUrl = JE2.cdn.url("jellyfish", "colors/");
+    const t = (key, params) => JE2.t?.(key, params) || key;
     let observer = null;
     let debounceTimer;
-    let sessionHooked = false;
+    const customCss = createCustomCss();
+    let shownCss = null;
     const storageKey = (userId, key) => `${userId}-${key}`;
     function read(userId, key, fallback = null) {
       try {
@@ -160,16 +323,61 @@ ${line}${rest.slice(end)}`;
         css = localStorage.getItem(storageKey(userId, "customCss")) ?? "";
       } catch (error) {
         console.error("🪼 Jellyfin Enhanced: Theme selector storage read error", error);
-        return;
+        return null;
       }
       const next = withTheme(css, themeImport(baseUrl, filename));
-      if (next.trim()) write(userId, "customCss", next);
-      else remove(userId, "customCss");
+      const stored = next.trim() ? write(userId, "customCss", next) : remove(userId, "customCss");
+      if (!stored) return null;
       console.log(`${LOG} Theme set to: ${name}`);
+      return next;
     }
-    function notify(message) {
+    function readAhead() {
+      if (!customCss.available()) return;
+      for (const filename of Object.values(THEMES)) if (filename) void customCss.load(baseUrl + filename);
+    }
+    function changeTheme(userId, filename, name, label, takenBack) {
+      const before = read(userId, "customCss", "") ?? "", css = setTheme(userId, filename, name);
+      const select = (theme) => {
+        const list = document.querySelector("#theme-selector-select");
+        if (list) list.value = theme;
+      };
+      if (css === null) {
+        select(themeIn(before));
+        return;
+      }
+      if (!customCss.available()) {
+        rememberApplied(label);
+        console.log(`${LOG} Reloading to apply theme: ${name}`);
+        window.location.reload();
+        return;
+      }
+      shownCss ?? (shownCss = before);
+      const back = shownCss;
+      select(name);
+      customCss.redraw({
+        css,
+        imports: css !== back && readStatements(css).some((statement) => statement.isImport),
+        sheet: filename && css !== back ? baseUrl + filename : null,
+        shown() {
+          shownCss = null;
+          notify(t("theme_selector_applied", { theme: label }));
+        },
+        failed() {
+          shownCss = null;
+          if ((read(userId, "customCss", "") ?? "") === css) {
+            if (back) write(userId, "customCss", back);
+            else remove(userId, "customCss");
+            select(themeIn(back));
+          }
+          takenBack?.();
+          notify(t("theme_selector_failed", { theme: name }), true);
+        }
+      });
+    }
+    function notify(message, failed) {
       const host = window;
       try {
+        JE2.toast?.(escapeHtml(message), 3e3, { failed, unseen: true });
         if (host.Dashboard?.alert) host.Dashboard.alert(message);
         else if (host.require) host.require(["toast"], (toast) => toast(message));
         else console.log(`${LOG} Notification: ${message}`);
@@ -182,34 +390,36 @@ ${line}${rest.slice(end)}`;
         const pending = sessionStorage.getItem(APPLIED_KEY);
         if (pending) {
           sessionStorage.removeItem(APPLIED_KEY);
-          setTimeout(() => notify(`Theme applied: ${pending}`), NOTIFICATION_DELAY);
+          setTimeout(() => notify(t("theme_selector_applied", { theme: pending })), NOTIFICATION_DELAY);
         }
       } catch (error) {
         console.error(`${LOG} Session storage error:`, error);
       }
     }
-    function rememberApplied(label, context) {
+    function rememberApplied(label) {
       try {
         sessionStorage.setItem(APPLIED_KEY, label);
       } catch (error) {
-        console.error(`${LOG} ${context}`, error);
+        console.error(`${LOG} Session storage error:`, error);
       }
     }
     function applyRandomThemeIfNeeded() {
       const userId = currentUserId();
       if (!userId || !isRandomEnabled(userId)) return;
       const today = utcDay(/* @__PURE__ */ new Date());
-      if (today === read(userId, "lastRandomThemeDate")) {
+      const lastDay = read(userId, "lastRandomThemeDate");
+      if (today === lastDay) {
         console.log(`${LOG} Random theme already applied for today.`);
         return;
       }
       console.log(`${LOG} New day detected! Applying a random theme.`);
       const names = Object.keys(THEMES).filter((name2) => name2 !== "Default");
       const name = names[Math.floor(Math.random() * names.length)] ?? "Default";
-      setTheme(userId, THEMES[name] ?? "", name);
-      write(userId, "lastRandomThemeDate", today);
-      rememberApplied(`Random Daily (${name})`, "Could not set session storage:");
-      window.location.reload();
+      if (!write(userId, "lastRandomThemeDate", today)) return;
+      changeTheme(userId, THEMES[name] ?? "", name, t("theme_selector_applied_daily", { theme: name }), () => {
+        if (lastDay) write(userId, "lastRandomThemeDate", lastDay);
+        else remove(userId, "lastRandomThemeDate");
+      });
     }
     function injectCustomCss() {
       if (document.getElementById(CSS_STYLE_ID)) return;
@@ -228,11 +438,6 @@ ${line}${rest.slice(end)}`;
             #theme-selector-select {
                 max-width: 200px !important;
                 min-width: 150px !important;
-                transition: opacity ${TRANSITION_DURATION}ms ease;
-            }
-            #theme-selector-select:disabled {
-                opacity: 0.5;
-                cursor: not-allowed;
             }
             #random-theme-button {
                 padding: 0.5em 0.5em !important;
@@ -243,23 +448,11 @@ ${line}${rest.slice(end)}`;
                 gap: 0.3em;
                 background-color: transparent;
                 border-radius: 10px;
-                transition: background-color 0.3s ease, opacity ${TRANSITION_DURATION}ms ease;
-            }
-            #random-theme-button:disabled {
-                opacity: 0.5;
-                cursor: not-allowed;
+                transition: background-color 0.3s ease;
             }
             #random-theme-button.active {
                 background-color: #4CAF50;
                 color: white;
-            }
-            .theme-applying {
-                opacity: 0;
-                transition: opacity ${TRANSITION_DURATION}ms ease;
-            }
-            .theme-applied {
-                opacity: 1;
-                transition: opacity ${TRANSITION_DURATION}ms ease;
             }
         `;
       document.head.appendChild(style);
@@ -283,16 +476,17 @@ ${line}${rest.slice(end)}`;
       const select = createCustomElement("select", "emby-select");
       select.classList.add("emby-select-withcolor", "emby-select");
       select.id = "theme-selector-select";
-      select.setAttribute("aria-label", "Select theme");
+      select.setAttribute("aria-label", t("theme_selector_select"));
       select.removeAttribute("label");
       const selected = themeIn(read(userId, "customCss", "") ?? "");
       for (const name of Object.keys(THEMES)) {
         const option = document.createElement("option");
         option.value = name;
-        option.textContent = name;
+        option.textContent = name === "Default" ? t("common_default") : name;
         if (name === selected) option.selected = true;
         select.appendChild(option);
       }
+      for (const name of ["pointerdown", "focus"]) select.addEventListener(name, readAhead, { once: true });
       select.addEventListener("change", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -300,16 +494,7 @@ ${line}${rest.slice(end)}`;
         const name = select.value;
         const filename = THEMES[name];
         if (filename === void 0) return;
-        select.disabled = true;
-        const random = document.getElementById("random-theme-button");
-        if (random instanceof HTMLButtonElement) random.disabled = true;
-        document.body.classList.add("theme-applying");
-        setTheme(userId, filename, name);
-        rememberApplied(name, "Session storage error:");
-        setTimeout(() => {
-          console.log(`${LOG} Reloading to apply theme: ${name}`);
-          window.location.reload();
-        }, TRANSITION_DURATION);
+        changeTheme(userId, filename, name, name);
       });
       return select;
     }
@@ -317,14 +502,14 @@ ${line}${rest.slice(end)}`;
       const button = createCustomElement("button", "emby-button");
       button.className = "emby-button";
       button.id = "random-theme-button";
-      button.setAttribute("aria-label", "Toggle random daily theme");
-      button.setAttribute("title", "Random daily theme");
+      button.setAttribute("aria-label", t("theme_selector_random"));
+      button.setAttribute("title", t("theme_selector_random"));
       const text = document.createElement("span");
       text.style.fontSize = "0.85em";
       const update = () => {
         const enabled = isRandomEnabled(userId);
         button.classList.toggle("active", enabled);
-        text.textContent = enabled ? "Daily" : "";
+        text.textContent = enabled ? t("theme_selector_daily") : "";
         button.setAttribute("aria-pressed", enabled.toString());
       };
       button.appendChild(icon("shuffle"));
@@ -334,7 +519,7 @@ ${line}${rest.slice(end)}`;
         if (!guardOwner(userId, container)) return;
         const next = !isRandomEnabled(userId);
         write(userId, "randomThemeEnabled", String(next));
-        notify(`Random daily theme turned ${next ? "ON" : "OFF"}.`);
+        notify(t(next ? "theme_selector_random_on" : "theme_selector_random_off"));
         console.log(`${LOG} Random daily theme set to: ${next}`);
         update();
         if (next) applyRandomThemeIfNeeded();
@@ -357,7 +542,7 @@ ${line}${rest.slice(end)}`;
       const label = document.createElement("div");
       label.className = "listItemBodyText";
       label.id = "theme-selector-label";
-      label.textContent = "Theme";
+      label.textContent = t("theme_selector_theme");
       body.appendChild(label);
       body.appendChild(createRandomButton(userId, container));
       body.appendChild(createSelect(userId, container));
@@ -395,42 +580,51 @@ ${line}${rest.slice(end)}`;
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(check, DEBOUNCE_DELAY);
     }
-    function initialize() {
-      const client = readClient();
-      if (!client || typeof client.getCurrentUserId !== "function") {
-        console.log(`${LOG} Waiting for ApiClient...`);
-        setTimeout(initialize, INIT_DELAY);
-        return;
-      }
-      console.log(`${LOG} ApiClient is available. Starting persistent element monitoring.`);
-      applyRandomThemeIfNeeded();
-      injectCustomCss();
-      checkPostRefreshNotification();
-      if (observer) {
-        observer.unsubscribe();
+    const drop = () => {
+      document.getElementById(SELECTOR_ID)?.remove();
+    };
+    const rebuild = () => {
+      drop();
+      if (observer) scheduleCheck();
+    };
+    function start(undo) {
+      undo(() => {
+        clearTimeout(debounceTimer);
+        observer?.unsubscribe();
         observer = null;
-      }
-      if (JE2.helpers?.onBodyMutation) {
-        observer = JE2.helpers.onBodyMutation("theme-selector", scheduleCheck);
-      } else {
-        const native = new MutationObserver(scheduleCheck);
-        native.observe(document.body, { childList: true, subtree: true });
-        observer = { unsubscribe: () => native.disconnect() };
-      }
-      if (!sessionHooked && JE2.session) {
-        sessionHooked = true;
-        JE2.session.onUserChange("theme-selector", () => {
-          document.getElementById(SELECTOR_ID)?.remove();
-          scheduleCheck();
-        });
-      }
+        drop();
+        shownCss = null;
+        if (customCss.forget()) customCss.draw();
+        document.getElementById(CSS_STYLE_ID)?.remove();
+      });
+      injectCustomCss();
+      applyRandomThemeIfNeeded();
+      checkPostRefreshNotification();
+      observer = JE2.helpers?.onBodyMutation?.("theme-selector", scheduleCheck, { outsideCards: true }) ?? null;
+      scheduleCheck();
+      return (change) => {
+        if (change.words) rebuild();
+      };
     }
-    return { initialize };
+    JE2.session?.onUserChange("theme-selector", () => {
+      shownCss = null;
+      customCss.forget();
+      rebuild();
+    });
+    return { start };
   }
 
   // client/src/features/chrome/theme-selector-entry.ts
   var JE = optionalBridge();
-  if (JE) chromeContext(JE, ["initializeThemeSelector"]).own.initializeThemeSelector = createThemeSelector(JE, () => hostClient()).initialize;
+  if (JE) {
+    chromeContext(JE, ["initializeThemeSelector"]).own.initializeThemeSelector = liveFeature(JE, {
+      name: "theme-selector",
+      config: ["ThemeSelectorEnabled"],
+      words: true,
+      enabled: () => JE.pluginConfig?.ThemeSelectorEnabled !== false,
+      start: createThemeSelector(JE, () => hostClient()).start
+    });
+  }
 })();
 })();
 //# sourceMappingURL=theme-selector.js.map

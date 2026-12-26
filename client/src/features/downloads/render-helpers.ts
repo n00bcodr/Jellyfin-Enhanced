@@ -1,9 +1,11 @@
-import { groupDownloads } from "./domain";
-import type { Dependencies, Item, Group } from "./types";
+import { formatEpisodeRanges, groupDownloads } from "./domain";
+import { ALL_TAB, compareStatus, statusColor, statusKey, statusLabel } from "./status";
+import type { Dependencies, Item } from "./types";
 
 import { runtime } from './runtime';
+import { dateLocale, shortDate } from '../shared/date-locale';
 export function install(deps: Dependencies) {
-  const {JE, P, host, ctx, getApi} = deps;
+  const {JE, P, ctx} = deps;
   const life = runtime(deps);
   if(life.installed.has('render-helpers'))return;
   life.installed.add('render-helpers');
@@ -15,7 +17,7 @@ export function install(deps: Dependencies) {
   const state = P.state;
 
   // Status color mapping - using theme-aware colors
-  const getStatusColors = () => {
+  const getStatusColors = (): Record<string,string> => {
     const themeVars = JE.themer?.getThemeVariables() || {};
     const primaryAccent = themeVars.primaryAccent || '#00a4dc';
     return {
@@ -35,6 +37,7 @@ export function install(deps: Dependencies) {
       declined: "#f44336",
       downloadclientunavailable: "#f44336",
       fallbackmode: "#ff9800",
+      fallback: "#ff9800",
       delay: "#ff9800"
     };
   };
@@ -42,7 +45,7 @@ export function install(deps: Dependencies) {
   /**
    * Translate download status to localized label
    */
-  function translateStatus(status: string|undefined) {
+  function translateStatus(status: string|null|undefined) {
     const translations: Record<string,string> = {
       "All": JE.t?.("jellyseerr_discover_all") || "All",
       "downloading": JE.t?.("downloads_status_downloading") || "Downloading",
@@ -52,63 +55,53 @@ export function install(deps: Dependencies) {
       "completed": JE.t?.("downloads_status_completed") || "Completed",
       "warning": JE.t?.("downloads_status_warning") || "Warning",
       "failed": JE.t?.("downloads_status_failed") || "Failed",
-      "unknown": JE.t?.("downloads_status_unknown") || "Unknown"
+      "unknown": JE.t?.("downloads_status_unknown") || "Unknown",
+      "delay": JE.t?.("downloads_status_delayed") || "Delayed",
+      "downloadclientunavailable": JE.t?.("downloads_status_client_unavailable") || "Download client unavailable",
+      "fallback": JE.t?.("downloads_status_fallback") || "Fallback"
     };
-    return translations[status || "unknown"] || status || "Unknown";
+    return statusLabel(translations, status);
   }
 
   /**
    * Get unique statuses from downloads
    * Counts season packs as 1 download instead of counting each episode
    */
-  function getDownloadStatuses() {
+  function getDownloadStatuses(): [string,number][] {
     const statuses = new Map<string,number>();
-    const statusOrder = ["Downloading", "Queued", "Paused", "Importing", "Completed", "Warning", "Failed", "Unknown"];
-
-    // Group downloads first so season packs are counted as 1
-    const groupedDownloads = groupDownloads(state.downloads);
-
-    for (const group of groupedDownloads) {
-      const item = group.type === "seasonPack" ? group.item : group.item;
-      const status = item.status || "Unknown";
-      if (!statuses.has(status)) {
-        statuses.set(status, 0);
-      }
+    // Grouped first, so a season pack counts as 1; the same filtered queue the cards show, so a tab never counts rows
+    // its grid can't display.
+    for (const group of groupDownloads(withoutHidden(state.downloads))) {
+      const status = statusKey(group.item.status);
       statuses.set(status, (statuses.get(status) || 0) + 1);
     }
+    return Array.from(statuses.entries()).sort((a, b) => compareStatus(a[0], b[0]));
+  }
 
-    // Sort by defined order (case-insensitive comparison)
-    const sorted = Array.from(statuses.entries()).sort((a, b) => {
-      const indexA = statusOrder.findIndex(s => s.toLowerCase() === a[0].toLowerCase());
-      const indexB = statusOrder.findIndex(s => s.toLowerCase() === b[0].toLowerCase());
-      return (indexA === -1 ? statusOrder.length : indexA) - (indexB === -1 ? statusOrder.length : indexB);
-    });
-
-    return sorted;
+  /** The queue without what Hidden Content hides. */
+  function withoutHidden(items: Item[]): Item[] {
+    const hiddenContent = ctx.peer('hiddenContent');
+    return hiddenContent ? hiddenContent.filterRequestItems(items) : items;
   }
 
   /**
    * Filter downloads based on active tab and search query
    */
   function getFilteredDownloads() {
-    let filtered = state.downloads;
-
-    // Filter hidden content
-    const hiddenContent = ctx.peer('hiddenContent');
-    if (hiddenContent) filtered = hiddenContent.filterRequestItems(filtered);
+    let filtered = withoutHidden(state.downloads);
 
     // Filter by status tab
-    if (state.downloadsActiveTab !== "all") {
-      filtered = filtered.filter(d => d.status === state.downloadsActiveTab);
+    if (state.downloadsActiveTab !== ALL_TAB) {
+      filtered = filtered.filter(d => statusKey(d.status) === state.downloadsActiveTab);
     }
 
-    // Filter by search query
+    // Filter by search query. The service by its name, or by its kind for somebody who is not told the name.
     if (state.downloadsSearchQuery.trim()) {
       const query = state.downloadsSearchQuery.toLowerCase();
       filtered = filtered.filter(d =>
         (d.title && d.title.toLowerCase().includes(query)) ||
         (d.subtitle && d.subtitle.toLowerCase().includes(query)) ||
-        (d.instanceName && d.instanceName.toLowerCase().includes(query))
+        (d.instanceName || d.source || '').toLowerCase().includes(query)
       );
     }
 
@@ -199,8 +192,8 @@ export function install(deps: Dependencies) {
     if (hours < 24) return JE.t?.("requests_hours_ago")?.replace("{hours}", String(hours)) || `${hours}h ago`;
     if (days < 30) return JE.t?.("requests_days_ago")?.replace("{days}", String(days)) || `${days}d ago`;
 
-    // For older dates, show the date in "DD MMM YYYY" format
-    return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    // Older: the date itself.
+    return shortDate(date);
   }
 
   /**
@@ -239,13 +232,13 @@ export function install(deps: Dependencies) {
     } else if (diffDays <= 14) {
       return labelInDays.replace("{days}", String(diffDays));
     } else {
+      // "14th February" is English; other languages write the day and the month their own way.
+      const locale = dateLocale() ?? navigator.language;
       const day = date.getDate();
-      const month = date.toLocaleString('default', { month: 'long' });
-      const suffix = getOrdinalSuffix(day);
-      return {
-        isHtml: true,
-        text: labelOn.replace("{date}", `${day}${suffix} ${month}`)
-      };
+      const text = /^en\b/i.test(locale)
+        ? `${day}${getOrdinalSuffix(day)} ${date.toLocaleString(locale, { month: 'long' })}`
+        : date.toLocaleDateString(locale, { day: 'numeric', month: 'long' });
+      return { text: labelOn.replace("{date}", () => text) };
     }
   }
 
@@ -264,41 +257,20 @@ export function install(deps: Dependencies) {
   }
 
   /**
-   * Check if an item has a future release date
-   */
-  function hasFutureReleaseDate(item: Item) {
-    // A movie in cinemas with no digital release date yet stays Coming Soon until the digital release.
-    if (item.type !== 'tv' && !item.digitalReleaseDate && item.theatricalReleaseDate) return true;
-    const releaseDate = item.type === 'tv'
-      ? item.nextAirDate
-      : (item.digitalReleaseDate || item.theatricalReleaseDate);
-    if (!releaseDate) return false;
-
-    const date = calendarDate(releaseDate);
-    if (isNaN(date.getTime())) return false;
-
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const releaseDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-
-    return releaseDay > today;
-  }
-
-  /**
    * Get release date label for display
    */
   function getReleaseDateLabel(item: Item) {
     if (item.type === 'tv') {
       const label = formatFutureReleaseDate(item.nextAirDate);
-      return label ? { label, icon: 'tv', isHtml: false } : null;
+      return label ? { label, icon: 'tv' } : null;
     }
     if (item.digitalReleaseDate) {
       const label = formatFutureReleaseDate(item.digitalReleaseDate);
-      return label ? { label, icon: 'cloud', isHtml: false } : null;
+      return label ? { label, icon: 'cloud' } : null;
     }
     if (item.theatricalReleaseDate) {
       const label = formatFutureReleaseDate(item.theatricalReleaseDate);
-      return label ? { label, icon: 'local_movies', isHtml: false } : null;
+      return label ? { label, icon: 'local_movies' } : null;
     }
     return null;
   }
@@ -331,18 +303,7 @@ export function install(deps: Dependencies) {
 
     if (item?.isOrphaned) return { label: labelOrphaned, className: "je-chip-orphaned" };
 
-    // Check for "Coming Soon" status - items with future release dates
-    // For TV shows: can be approved, processing, or partially available with upcoming episodes
-    // For movies: only approved or processing
-    if (item && hasFutureReleaseDate(item)) {
-      const isTV = item.type === 'tv';
-      const allowedStatuses = isTV
-        ? ['approved', 'processing', 'partially available']
-        : ['approved', 'processing'];
-      if (allowedStatuses.includes(normalized)) {
-        return { label: labelComingSoon, className: "je-chip-coming-soon" };
-      }
-    }
+    if (item?.isComingSoon) return { label: labelComingSoon, className: "je-chip-coming-soon" };
 
     switch (normalized) {
       case "available":
@@ -373,6 +334,9 @@ export function install(deps: Dependencies) {
 
   P.getStatusColors = getStatusColors;
   P.translateStatus = translateStatus;
+  P.statusColor = statusColor;
+  P.statusKey = statusKey;
+  P.formatEpisodeRanges = formatEpisodeRanges;
   P.getDownloadStatuses = getDownloadStatuses;
   P.getFilteredDownloads = getFilteredDownloads;
   P.formatTimeRemaining = formatTimeRemaining;

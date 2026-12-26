@@ -3,12 +3,16 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Models;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -33,7 +37,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="token">The request's cancellation.</param>
         /// <returns><c>{ held, removed, problems }</c>.</returns>
         [HttpGet("reclaimerr/overview")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public async Task<IActionResult> GetReclaimerrOverview([FromQuery] bool fresh, [FromServices] ReclaimerrOverview overview, CancellationToken token)
         {
@@ -59,7 +63,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     problems.Add("Recent removals could not be read: " + MaintainerrHttp.Describe(ex));
                 }
 
-                return Ok(new { held, removed, problems });
+                var shown = await overview.WithVersionsAsync(config, held, removed, token).ConfigureAwait(false);
+                return Ok(new { held = shown.Held, removed = shown.Removed, problems });
             }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
             {
@@ -97,7 +102,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="token">The request's cancellation.</param>
         /// <returns>The item's state after the change.</returns>
         [HttpPost("reclaimerr/mark")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public Task<IActionResult> MarkForReclaimerrRemoval([FromBody] ReclaimerrItemRequest request, [FromServices] ReclaimerrActions reclaimerr, CancellationToken token)
             => RunReclaimerrAction(request, (item, config) => reclaimerr.MarkAsync(item, config, request.Date, request.MediaSourceId, CallerName(), token, CallerUser()?.Id, request.CopyIds, request.AllCopies));
@@ -108,7 +113,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="token">The request's cancellation.</param>
         /// <returns><c>copies</c> ({id, name, path}) and <c>guess</c> (a copy id, or null).</returns>
         [HttpGet("reclaimerr/item/{itemId}/copies")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public async Task<IActionResult> GetReclaimerrItemCopies([FromRoute] Guid itemId, [FromServices] ReclaimerrActions reclaimerr, CancellationToken token)
         {
@@ -141,7 +146,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="token">The request's cancellation.</param>
         /// <returns>The item's state after the change.</returns>
         [HttpPost("reclaimerr/unmark")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public Task<IActionResult> KeepFromReclaimerrRemoval([FromBody] ReclaimerrItemRequest request, [FromServices] ReclaimerrActions reclaimerr, CancellationToken token)
             => RunReclaimerrAction(request, (item, config) => reclaimerr.UnmarkAsync(item, config, CallerName(), token, CallerUser()?.Id));
@@ -152,7 +157,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="token">The request's cancellation.</param>
         /// <returns>The item's state after the change.</returns>
         [HttpPost("reclaimerr/postpone")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public Task<IActionResult> PostponeReclaimerrRemoval([FromBody] ReclaimerrItemRequest request, [FromServices] ReclaimerrActions reclaimerr, CancellationToken token)
             => RunReclaimerrAction(request, (item, config) => reclaimerr.PostponeAsync(item, request.Days, request.Date, config, CallerName(), token, CallerUser()?.Id));
@@ -182,18 +187,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 // An earlier request still waiting is an answer, not an error: AlreadyRequested says whose it is ("mine" or "other").
                 return Ok(new { state.ItemId, state.Marked, state.CollectionId, state.CollectionName, state.DeleteAt, state.Supported, AlreadyRequested = existing });
             }
-            catch (MaintainerrActions.ActionException ex)
-            {
-                return BadRequest(new { error = ex.Message });
-            }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
             {
                 throw;
             }
             catch (Exception ex)
             {
-                return StatusCode(502, new { error = "Reclaimerr: " + MaintainerrHttp.Describe(ex) });
+                return RemovalRequestFailed(ex, item, config);
             }
+        }
+
+        /// <summary>
+        /// Why a removal request did not go through, as this caller may read it (<see cref="FailureReasons"/>): Reclaimerr's own
+        /// words, account names and how it has to be set up are for administrators. The log has them for every caller.
+        /// </summary>
+        private ObjectResult RemovalRequestFailed(Exception ex, BaseItem item, PluginConfiguration? config)
+        {
+            var action = ex as MaintainerrActions.ActionException;
+            var reason = action?.Message ?? "Reclaimerr: " + MaintainerrHttp.Describe(ex);
+            object body = new { error = reason };
+            if (action?.ForEveryone != true)
+            {
+                _logger.Warning($"[Reclaimerr] A removal request for '{item.Name}' did not go through: {reason}");
+                if (!FailureReasons.ShownTo(IsAdminUser(), config))
+                {
+                    body = action?.TitleRefused == true || ex is MaintainerrHttp.MaintainerrException { Status: 400 }
+                        ? new { error = "This title cannot be requested for removal: it is protected or already requested.", code = "removal_request_refused" }
+                        : new { error = "The removal request could not be sent; an administrator can see why.", code = "removal_request_failed" };
+                }
+            }
+
+            return action != null ? BadRequest(body) : StatusCode(502, body);
         }
 
         /// <summary>Approve a pending Reclaimerr deletion request (Reclaimerr deletes the title then). Administrators only.</summary>
@@ -203,7 +227,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="token">The request's cancellation.</param>
         /// <returns><c>{id, approved}</c>.</returns>
         [HttpPost("reclaimerr/requests/{requestId:int}/approve")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public Task<IActionResult> ApproveReclaimerrRequest([FromRoute] int requestId, [FromBody] ReclaimerrReviewRequest? body, [FromServices] ReclaimerrActions reclaimerr, CancellationToken token)
             => ReviewReclaimerrRequest(requestId, true, body, reclaimerr, token);
@@ -215,7 +239,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="token">The request's cancellation.</param>
         /// <returns><c>{id, approved}</c>.</returns>
         [HttpPost("reclaimerr/requests/{requestId:int}/deny")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public Task<IActionResult> DenyReclaimerrRequest([FromRoute] int requestId, [FromBody] ReclaimerrReviewRequest? body, [FromServices] ReclaimerrActions reclaimerr, CancellationToken token)
             => ReviewReclaimerrRequest(requestId, false, body, reclaimerr, token);
@@ -234,8 +258,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="token">The request's cancellation.</param>
         /// <returns>The Jellyfin users given an account, how many were already linked, the ones to confirm in Reclaimerr and the ones skipped.</returns>
         [HttpPost("reclaimerr/import-users")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
+        [RequestSizeLimit(BodyLimits.List)]
         public async Task<IActionResult> ImportReclaimerrUsers([FromBody] ReclaimerrImportUsersRequest? request, [FromServices] ReclaimerrActions reclaimerr, CancellationToken token)
         {
             if (!IsAdminUser()) return Forbid();
@@ -243,7 +268,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             if (config == null || !LeavingSoonSources.UsesReclaimerr(config) || !LeavingSoonSources.ApiConfigured(config)) return BadRequest(new { error = ReclaimerrSetUpFirst });
             try
             {
-                var users = _userManager.GetUsers().ToDictionary(u => u.Id, u => u.Username);
+                var users = AllUsers.ReadNames(_databases).ToDictionary(u => u.Id, u => u.Username);
                 var result = await reclaimerr.ImportUsersAsync(config, users, request?.Permissions ?? Array.Empty<string>(), request?.Pages ?? Array.Empty<string>(), token).ConfigureAwait(false);
                 return Ok(new { created = result.Created, alreadyLinked = result.AlreadyLinked, needsReview = result.NeedsReview, skipped = result.Skipped });
             }
@@ -271,7 +296,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="token">The request's cancellation.</param>
         /// <returns>The audit.</returns>
         [HttpGet("reclaimerr/user-audit")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public async Task<IActionResult> GetReclaimerrUserAudit([FromServices] ReclaimerrActions reclaimerr, CancellationToken token)
         {
@@ -280,7 +305,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             if (config == null || !LeavingSoonSources.UsesReclaimerr(config) || !LeavingSoonSources.ApiConfigured(config)) return BadRequest(new { error = ReclaimerrSetUpFirst });
             try
             {
-                var users = _userManager.GetUsers().Select(u => (u.Id, u.Username, u.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsAdministrator))).ToList();
+                var users = AllUsers.ReadNames(_databases);
                 return Ok(await reclaimerr.AuditUsersAsync(config, users, token).ConfigureAwait(false));
             }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
@@ -300,7 +325,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             if (config == null || !config.LeavingSoonPageEnabled || !ReclaimerrActions.Enabled(config)) return NotFound();
             // A card read from one Reclaimerr is never reviewed at another (upstream da3d9ee9).
             if (!string.IsNullOrEmpty(body?.Source) && !string.Equals(body.Source, ReclaimerrApi.SourceId(config), StringComparison.Ordinal))
-                return Conflict(new { error = "The Reclaimerr address changed since this list was read. Reload it." });
+                return Conflict(new { error = "The Reclaimerr address changed since this list was read. Try again." });
             try
             {
                 // When an approval is deleted (upstream 1de354c0): Reclaimerr's grace period unless the body asks for now or a day.
@@ -366,13 +391,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <summary>The signed-in Jellyfin user's name (null for an API key), the identity Reclaimerr actions are attributed to.</summary>
         private string? CallerName() => CallerUser()?.Username;
 
-        /// <summary>Whether the signed-in user may open the item: its rating and tags, and the library it is in (standalone visibility; upstream da3d9ee9).</summary>
+        /// <summary>Whether the signed-in user may open the item: its rating and tags, and the library it is in (<see cref="LeavingFilms.CanOpen"/>; upstream da3d9ee9).</summary>
         private bool CallerCanSee(BaseItem item)
         {
             try
             {
                 var user = CallerUser();
-                return user != null && item.IsVisibleStandalone(user);
+                return user != null && LeavingFilms.CanOpen(item, user, FindMaintainerrItem);
             }
             catch { return false; }
         }

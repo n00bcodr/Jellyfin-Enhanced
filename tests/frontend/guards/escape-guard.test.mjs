@@ -1,5 +1,6 @@
 // X1: every value interpolated into HTML is escaped or recognisably safe (escape.mjs, taint.mjs). Ratcheted by
 // escape-guard-baseline.json. Adapted from Jellyfin Canopy's src/test/escape-guard.test.ts (GPL-3.0).
+// je-test: with client-sources
 import test from 'node:test';
 import { guard } from './guards.mjs';
 import { clientProject } from './lib.mjs';

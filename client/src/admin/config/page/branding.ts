@@ -68,8 +68,10 @@ export function createBranding(m: BrandingDeps) {
                 if (!input || !dropZone || !statusDiv) return;
 
                 // Handle file selection
-                input.addEventListener('change', (e) => {
+                input.addEventListener('change', () => {
                     const picked = input.files?.[0];
+                    // Emptied, so picking the same file again (after a failed upload, or a delete) is a change too.
+                    input.value = '';
                     if (picked) {
                         uploadBrandingImage(picked, config, statusDiv);
                     }
@@ -85,13 +87,13 @@ export function createBranding(m: BrandingDeps) {
                 dropZone.addEventListener('dragleave', (e) => {
                     e.preventDefault();
                     dropZone.style.borderColor = 'color-mix(in srgb, var(--primary-accent-color, #00a4dc) 50%, transparent)';
-                    dropZone.style.backgroundColor = 'rgba(255,255,255,0.05)';
+                    dropZone.style.backgroundColor = 'var(--je-surface-2)';
                 });
 
                 dropZone.addEventListener('drop', (e) => {
                     e.preventDefault();
                     dropZone.style.borderColor = 'color-mix(in srgb, var(--primary-accent-color, #00a4dc) 50%, transparent)';
-                    dropZone.style.backgroundColor = 'rgba(255,255,255,0.05)';
+                    dropZone.style.backgroundColor = 'var(--je-surface-2)';
                     const dropped = e.dataTransfer?.files[0];
                     if (dropped) {
                         uploadBrandingImage(dropped, config, statusDiv);
@@ -124,7 +126,7 @@ export function createBranding(m: BrandingDeps) {
             // Validate that it's an image file
             if (!file.type || !file.type.startsWith('image/')) {
                 statusDiv.textContent = '✗ Only image files allowed';
-                statusDiv.style.color = '#ff6b6b';
+                statusDiv.style.color = 'var(--je-bad-text)';
                 return;
             }
 
@@ -136,14 +138,14 @@ export function createBranding(m: BrandingDeps) {
                 : null;
             if (accepted && accepted.indexOf(file.type.toLowerCase()) === -1) {
                 statusDiv.textContent = '✗ Use a PNG, JPG, GIF, WebP or SVG image';
-                statusDiv.style.color = '#ff6b6b';
+                statusDiv.style.color = 'var(--je-bad-text)';
                 return;
             }
 
             const maxFileSize = 10 * 1024 * 1024; // 10MB
             if (file.size > maxFileSize) {
                 statusDiv.textContent = `✗ File too large (max ${maxFileSize / (1024 * 1024)}MB)`;
-                statusDiv.style.color = '#ff6b6b';
+                statusDiv.style.color = 'var(--je-bad-text)';
                 return;
             }
 
@@ -173,7 +175,7 @@ export function createBranding(m: BrandingDeps) {
             }
 
             statusDiv.textContent = 'Uploading...';
-            statusDiv.style.color = '#ffa500';
+            statusDiv.style.color = 'var(--je-warn-text)';
 
             try {
                 const formData = new FormData();
@@ -192,20 +194,20 @@ export function createBranding(m: BrandingDeps) {
 
                 if (response.ok) {
                     statusDiv.textContent = '✓ Uploaded';
-                    statusDiv.style.color = '#51cf66';
+                    statusDiv.style.color = 'var(--je-good-text)';
                     await refreshBrandingPreview(config);
                     setTimeout(() => { statusDiv.textContent = ''; }, 3000);
                 } else {
                     const error = await brandingErrorText(response);
                     statusDiv.textContent = `✗ ${error || 'Upload failed'}`;
-                    statusDiv.style.color = '#ff6b6b';
+                    statusDiv.style.color = 'var(--je-bad-text)';
                     // Show what is actually stored, not the refused file.
                     await refreshBrandingPreview(config);
                 }
             } catch (error) {
                 console.error('Upload exception:', error);
                 statusDiv.textContent = `✗ ${failureMessage(error, 'Upload error')}`;
-                statusDiv.style.color = '#ff6b6b';
+                statusDiv.style.color = 'var(--je-bad-text)';
                 await refreshBrandingPreview(config);
             }
         }
@@ -260,7 +262,7 @@ export function createBranding(m: BrandingDeps) {
 
         async function deleteBrandingImage(config: BrandingUpload, statusDiv: HTMLElement) : Promise<void> {
             statusDiv.textContent = 'Deleting...';
-            statusDiv.style.color = '#ffa500';
+            statusDiv.style.color = 'var(--je-warn-text)';
 
             const formData = new FormData();
             formData.append('fileName', config.fileName);
@@ -275,7 +277,7 @@ export function createBranding(m: BrandingDeps) {
 
                 if (response.ok) {
                     statusDiv.textContent = '✓ Deleted';
-                    statusDiv.style.color = '#51cf66';
+                    statusDiv.style.color = 'var(--je-good-text)';
 
                     // Hide dimensions when image is deleted
                     const dimensionsDiv = asHtml(document.getElementById(config.dimensionsId));
@@ -286,11 +288,11 @@ export function createBranding(m: BrandingDeps) {
                 } else {
                     const error = await brandingErrorText(response);
                     statusDiv.textContent = `✗ ${error || 'Delete failed'}`;
-                    statusDiv.style.color = '#ff6b6b';
+                    statusDiv.style.color = 'var(--je-bad-text)';
                 }
             } catch (err) {
                 statusDiv.textContent = `✗ ${failureMessage(err, 'Delete error')}`;
-                statusDiv.style.color = '#ff6b6b';
+                statusDiv.style.color = 'var(--je-bad-text)';
             }
         }
 
@@ -344,6 +346,7 @@ export function createBranding(m: BrandingDeps) {
             const looksLikeFilePath = /^(file:|[a-z]:[\\/]|\\\\)/i.test(url)
                 || /^\/(config|data|mnt|media|usr|home|srv|opt|var|volume\d*|share)\//i.test(url);
             const img = new Image();
+            img.referrerPolicy = 'no-referrer'; // As the icon itself is asked for.
             img.onload = () => {
                 if (seq !== elsewhereIconCheckSeq) return;
                 banner.style.display = 'none';

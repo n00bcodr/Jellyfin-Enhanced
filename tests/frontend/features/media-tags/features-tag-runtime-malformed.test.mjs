@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../../helpers/harness.mjs';
+import { tagRenderers } from '../../helpers/tag-renderers.mjs';
 
 // What a card shows for a malformed list is a contract, not an accident: each read below stops on a bad member, the
 // pipeline isolates that renderer, and native posters mirror where (QualityTagRules.Detect, LanguageFlagRules.Resolve).
@@ -9,29 +10,21 @@ import { createHarness } from '../../helpers/harness.mjs';
 const video = { Type: 'Video', Codec: 'h264', Height: 1080, VideoRangeType: 'SDR', DisplayTitle: '1080p H264 SDR' };
 const ID = 'a0000000000000000000000000000000';
 
+const CARD = type => `<div class="card" data-id="${ID}" data-type="${type}"><div class="cardScalable"><div class="cardImageContainer"></div></div></div>`;
+const renderersOf = tagRenderers({
+  files: ['core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js', 'tags/rating-sources.js', 'tags/tag-layout-styles.js', 'tags/genretags.js', 'tags/languagetags.js', 'tags/qualitytags.js'],
+  start: ['Genre', 'Language', 'Quality'], html: CARD('Movie'),
+  settings: { genreTagsEnabled: true, languageTagsEnabled: true, qualityTagsEnabled: true, tagLayoutSettingsVersion: 1 },
+  JE: { cdn: { flagSvg: code => `/flags/${code}.svg`, flagPng: code => `/flags/${code}.png` }, core: { ui: { injectCss() {}, removeCss() {} } } },
+  pipeline: { tagStripRevision: () => 'none' },
+});
+
 function page(t, settings = {}, plugin = {}) {
-  const renderers = new Map();
-  const h = createHarness({
-    html: `<div class="card" data-id="${ID}" data-type="Movie"><div class="cardScalable"><div class="cardImageContainer"></div></div></div>`,
-    JE: {
-      currentSettings: { genreTagsEnabled: true, languageTagsEnabled: true, qualityTagsEnabled: true, tagLayoutSettingsVersion: 1, ...settings },
-      pluginConfig: { TagCacheServerMode: true, ...plugin },
-      t: key => key,
-      cdn: { flagSvg: code => `/flags/${code}.svg`, flagPng: code => `/flags/${code}.png` },
-      _cacheManager: { register() {}, markDirty() {} },
-      session: { getUserId: () => 'user-a', getServerId: () => 'server-a', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
-      tagPipeline: { tagStripRevision: () => 'none', registerRenderer: (name, renderer) => renderers.set(name, renderer), getRenderer: name => renderers.get(name), clearProcessed() {}, scheduleScan() {} },
-      core: { ui: { injectCss() {}, removeCss() {} } },
-    },
-    apiClient: { getUrl: path => path, ajax: async () => ({}), getUser: async () => ({}) },
-  });
-  t.after(() => h.close());
-  for (const file of ['core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js', 'tags/rating-sources.js', 'tags/tag-layout-styles.js', 'tags/genretags.js', 'tags/languagetags.js', 'tags/qualitytags.js']) h.load(file);
-  for (const name of ['Genre', 'Language', 'Quality']) h.JE[`initialize${name}Tags`]();
+  const h = renderersOf(t, { settings, plugin }), { renderers } = h;
   /** One renderer's outcome on a fresh card; a failure stays inside it, as the pipeline keeps it. */
   const draw = (name, entry, how = 'renderFromServerCache') => {
     const card = h.document.querySelector('.card');
-    card.outerHTML = `<div class="card" data-id="${ID}" data-type="${entry.Type || 'Movie'}"><div class="cardScalable"><div class="cardImageContainer"></div></div></div>`;
+    card.outerHTML = CARD(entry.Type || 'Movie');
     const host = h.document.querySelector('.cardScalable');
     const renderer = renderers.get(name);
     try {

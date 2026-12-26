@@ -33,6 +33,26 @@
     return route(path);
   }
 
+  // client/src/core/past-kept.ts
+  async function fetchPastKept(addresses) {
+    for (const response of await Promise.all(addresses.map((address) => fetch(address, { cache: "reload" })))) {
+      if (!response.ok) throw new Error(`HTTP ${response.status} for ${response.url}`);
+    }
+  }
+
+  // client/src/core/unsaved.ts
+  var UNSAVED_QUESTION = "je:unsaved";
+  function warnWhileUnsaved(unsaved, signal = new AbortController().signal) {
+    const answer = (event) => {
+      if (!unsaved()) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.jeAnswersUnsaved = true;
+    window.addEventListener("beforeunload", answer, { signal });
+    window.addEventListener(UNSAVED_QUESTION, answer, { signal });
+  }
+
   // client/src/features/media-tags/admin/dom.ts
   function isDisabled(el) {
     return el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ? el.disabled : false;
@@ -148,11 +168,15 @@
   function loadScript(src) {
     return new Promise((resolve, reject) => {
       const el = document.createElement("script");
+      el.async = false;
       el.src = src;
       el.onload = () => resolve();
       el.onerror = () => reject(new Error(`could not load ${src}`));
       document.head.appendChild(el);
     });
+  }
+  async function loadScripts(sources) {
+    for (const script of await Promise.allSettled(sources.map(loadScript))) if (script.status === "rejected") throw script.reason;
   }
   function createLifecycle(deps) {
     const { mount: mount2, saves: saves2 } = deps;
@@ -175,9 +199,17 @@
       detectTheme(root);
       followToolbar(root);
       const mark = saves2.sessionMark();
-      if (!mark.owner) throw new Error("Who is signed in could not be read");
-      const again = () => deps.signedIn() ? show(page) : null;
       const live = mount2.active;
+      if (!mark.owner) {
+        if (live) {
+          mount2.active = null;
+          live.ctx.dispose();
+          live.root.replaceChildren();
+          delete live.root.dataset.tab;
+        }
+        throw new Error("Who is signed in could not be read");
+      }
+      const again = () => deps.signedIn() ? show(page) : null;
       if (live && live.page === page && root.contains(live.ctx.root.firstElementChild)) {
         let fresh = null;
         try {
@@ -236,16 +268,25 @@
         void activate(page);
       }, { once: true });
     }
-    async function mountTab(tab, version) {
+    function loadSections(version) {
       if (!modulesLoaded) {
-        const query = version ? `?v=${encodeURIComponent(version)}` : "";
-        const loading = deps.sectionFiles.reduce((chain, file) => chain.then(() => loadScript(deps.scriptUrl(file, query))), Promise.resolve());
+        const files = (again) => {
+          const query = new URLSearchParams({ ...version && { v: version }, ...again && { again } }).toString();
+          return deps.sectionFiles.map((file) => deps.scriptUrl(file, query && `?${query}`));
+        };
+        const loading = loadScripts(files()).catch(() => void 0).then(async () => {
+          if (!deps.haveRun()) await fetchPastKept(files()).then(() => loadScripts(files(String(Date.now()))));
+          if (!deps.haveRun()) throw new Error("not every section module arrived");
+        });
         modulesLoaded = loading;
         loading.catch(() => {
           if (modulesLoaded === loading) modulesLoaded = null;
         });
       }
-      await modulesLoaded;
+      return modulesLoaded;
+    }
+    async function mountTab(tab, version) {
+      await loadSections(version);
       const closestPage = tab.closest('[data-role="page"]');
       const page = closestPage instanceof HTMLElement ? closestPage : tab;
       if (!page.dataset.jeTaWired) {
@@ -263,16 +304,15 @@
       }
       if (!unloadWired) {
         unloadWired = true;
-        window.addEventListener("beforeunload", (e) => {
-          if (!saves2.hasPending()) return;
+        warnWhileUnsaved(() => {
+          if (!saves2.hasPending()) return false;
           void saves2.flush();
-          e.preventDefault();
-          e.returnValue = "";
+          return true;
         });
       }
       return activate(page);
     }
-    return { activate, mountTab };
+    return { activate, loadSections, mountTab };
   }
 
   // client/src/features/media-tags/admin/format.ts
@@ -486,9 +526,87 @@
     const ages = groupId === "ageRating" && Array.isArray(ageRatings) ? ageRatings.length : 0;
     const hidden = !count ? "" : ages ? fmt(" · {n} ratings hidden", { n: ages }) : fmt(" · {n} {n|tag|tags} hidden", { n: count });
     const sum = row.querySelector(".je-ta-grow-sum");
-    if (sum) sum.textContent = summary + hidden;
+    const text = summary + hidden;
+    if (sum && sum.textContent !== text) sum.textContent = text;
     const link = find(row, "[data-je-colours-group] .je-ta-link-text");
-    if (link) link.textContent = fmt(count ? "Hidden {group} tags (Colours and text)" : "Hide individual {group} tags (Colours and text)", { group: title });
+    const linkText = fmt(count ? "Hidden {group} tags (Colours and text)" : "Hide individual {group} tags (Colours and text)", { group: title });
+    if (link && link.textContent !== linkText) link.textContent = linkText;
+  }
+  function watchAgeHiddenRow(JE2, ctx, groupSections, saves2) {
+    const section = groupSections.find((s) => s.group?.id === "ageRating");
+    if (!section?.group) return;
+    let unwatch;
+    const stop = () => {
+      unwatch?.();
+      saves2.store.views.delete(onStore);
+    };
+    const redraw = () => {
+      if (!ctx.isCurrent() || saves2.protectedFields().has("TagHiddenValues")) return;
+      const row = find(ctx.root, '.je-ta-grow[data-group="ageRating"]');
+      if (row) syncHiddenRow(row, section.group?.summary ? section.group.summary(ctx) : "", ctx.config, "ageRating", fmt(section.title), JE2().pluginConfig?.TagHiddenAgeRatings);
+    };
+    const onStore = (event) => {
+      if (!ctx.root.isConnected) {
+        stop();
+        return;
+      }
+      if (event.type === "saved" && event.values && "TagHiddenValues" in event.values) redraw();
+    };
+    unwatch = JE2().live?.feature({
+      name: "admin-tags-age-hidden",
+      config: ["TagHidden*"],
+      apply(change) {
+        if (!ctx.root.isConnected) {
+          stop();
+          return;
+        }
+        if (!change.user && change.config.has("TagHiddenAgeRatings")) redraw();
+      }
+    });
+    saves2.store.views.add(onStore);
+    ctx.signal.addEventListener("abort", stop, { once: true });
+  }
+
+  // client/src/features/media-tags/admin/preview-mount.ts
+  function mountPreview(root, create, options) {
+    const mount2 = must(root, ".je-ta-preview-mount");
+    const preview = create(mount2, options);
+    const why = find(root, ".je-ta-preview-why");
+    const foot = mount2.querySelector(".je-mtp-foot");
+    if (why && foot) why.insertBefore(foot, why.querySelector(".je-ta-preview-note"));
+    const nativeLine = root.querySelector("#jeTaNative");
+    if (why && nativeLine) why.append(nativeLine);
+    return preview;
+  }
+
+  // client/src/features/media-tags/admin/section-bodies.ts
+  function createSectionBodies(root, sections2) {
+    const waiting = new Set(sections2);
+    const drawn = () => sections2.filter((s) => !waiting.has(s));
+    const bodyOf = (s) => find(root, `[data-section="${s.id}"] .je-ta-section-body`);
+    function open(ctx, tab) {
+      const here = sections2.filter((s) => s.tab === tab), fresh = here.filter((s) => waiting.delete(s));
+      for (const s of fresh) {
+        const body = bodyOf(s);
+        if (s.render && body) s.render(ctx, body);
+      }
+      for (const s of fresh) s.refresh?.(ctx, bodyOf(s));
+      for (const s of here) s.show?.(ctx, bodyOf(s));
+    }
+    return {
+      bodyOf,
+      open,
+      /** The configuration was read again. */
+      load(ctx) {
+        for (const s of drawn()) s.load?.(ctx, bodyOf(s));
+      },
+      refresh(ctx) {
+        for (const s of drawn()) s.refresh?.(ctx, bodyOf(s));
+      },
+      dispose(ctx) {
+        for (const s of drawn()) s.dispose?.(ctx);
+      }
+    };
   }
 
   // client/src/features/media-tags/admin/page.ts
@@ -547,9 +665,11 @@
     let preview = null;
     let snackTimer = null;
     const openGroups = /* @__PURE__ */ new Map();
+    const bodies = createSectionBodies(root, sections2);
+    const { bodyOf } = bodies;
     root.classList.add("je-tag-admin");
     const groupSections = sections2.filter((s) => s.tab === "groups" && s.group);
-    const docsLink = (tab) => `<a class="je-ta-docs" href="${deps.docsUrl}#${own(deps.docsAnchors, tab.id)}" target="_blank" rel="noopener" aria-label="${tx2("Learn more about {name} in the documentation (opens in a new tab)", { name: fmt(tab.nameKey) })}">${tx2("Learn more")}</a>`;
+    const docsLink = (tab) => `<a class="je-ta-docs" href="${deps.docsUrl}#${own(deps.docsAnchors, tab.id)}" target="_blank" rel="noopener noreferrer" aria-label="${tx2("Learn more about {name} in the documentation (opens in a new tab)", { name: fmt(tab.nameKey) })}">${tx2("Learn more")}</a>`;
     const tabButtons = TABS2.map((tab, i) => `<button type="button" role="tab" class="je-ta-tab" id="jeTaTab-${tab.id}" data-tab="${tab.id}" aria-controls="jeTaPanel-${tab.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}"${tab.shortKey ? ` aria-label="${tx2(tab.nameKey)}"` : ""}><span class="material-icons" aria-hidden="true">${tab.icon}</span><span class="je-ta-tab-long">${tx2(tab.nameKey)}</span>${tab.shortKey ? `<span class="je-ta-tab-short" aria-hidden="true">${tx2(tab.shortKey)}</span>` : ""}</button>`).join("");
     const panels = TABS2.map((tab, i) => {
       const ownSections = sections2.filter((s) => s.tab === tab.id && !s.group);
@@ -694,7 +814,7 @@
         }
       }
       if (moved) {
-        for (const s of sections2) s.load?.(ctx, bodyOf(s));
+        bodies.load(ctx);
         refresh();
       }
       if (event.type === "saved" && (event.theirs || event.values && Object.keys(event.values).some((key) => key.startsWith("TagStyle")))) void loadPreviewStyles();
@@ -720,7 +840,7 @@
         edited = true;
       }
       if (edited) saves2.schedule();
-      refresh(opts.redraw === false ? { controls: false } : {});
+      if (!opts.live) refresh(opts.redraw === false ? { controls: false } : {});
     }
     const allFields = sections2.flatMap((s) => (s.fields || []).map((f) => ({ f, s })));
     const fieldById = new Map(allFields.map(({ f, s }) => [f.id, { f, s }]));
@@ -865,12 +985,14 @@
         window.sessionStorage.setItem(deps.tabStoreKey, id);
       } catch {
       }
-      for (const s of sections2) if (s.tab === id && s.show) s.show(ctx, bodyOf(s));
-      if (opts.group) setGroupOpen(opts.group, true, { focus: opts.focus });
+      bodies.open(ctx, id);
+      if (opts.group && /^[\w:-]+$/.test(opts.group)) setGroupOpen(opts.group, true, { focus: opts.focus });
       placeSaved();
       if (!opts.group && opts.focus) focusTarget(id)?.focus();
       if (opts.focusTab) tab.focus();
-      tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      const showTab = () => tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      if (opts.first) requestAnimationFrame(showTab);
+      else showTab();
       syncSpotlight();
       root.dispatchEvent(new CustomEvent("je-media-tags-section", { bubbles: true, detail: { section: id } }));
       return true;
@@ -901,6 +1023,10 @@
       const [tab = "", group] = String(goto.dataset.jeGoto).split(":");
       openTab(tab, { group: group || null, focus: true });
     }, { signal });
+    const goToRow = (row, control) => {
+      row.scrollIntoView?.({ block: "start" });
+      control?.focus({ preventScroll: true });
+    };
     function setGroupOpen(group, open, opts = {}) {
       const row = find(root, `.je-ta-grow[data-group="${group}"]`);
       if (!row) {
@@ -916,20 +1042,19 @@
         }
         return;
       }
-      const body = must(row, ".je-ta-grow-body");
-      const button = must(row, ".je-ta-expand");
+      const body = find(row, ".je-ta-grow-body");
+      const button = find(row, ".je-ta-expand");
+      if (!body || !button) {
+        if (open && opts.focus) goToRow(row, find(row, "input"));
+        return;
+      }
       openGroups.set(group, open);
       row.dataset.open = String(open);
       body.hidden = !open;
       button.setAttribute("aria-expanded", String(open));
-      const label = button.querySelector(".je-ta-expand-text");
-      if (label) label.textContent = fmt("Edit");
       const s = sections2.find((x) => x.group?.id === group);
       if (open && s?.show) s.show(ctx, bodyOf(s));
-      if (open && opts.focus) {
-        row.scrollIntoView?.({ block: "start" });
-        (find(body, "input, select, textarea, button") || button).focus({ preventScroll: true });
-      }
+      if (open && opts.focus) goToRow(row, find(body, "input, select, textarea, button") || button);
       syncSpotlight();
     }
     root.querySelector(".je-ta-grows")?.addEventListener("click", (e) => {
@@ -937,19 +1062,15 @@
       const row = button?.closest(".je-ta-grow");
       if (row instanceof HTMLElement) setGroupOpen(row.dataset.group || "", button?.getAttribute("aria-expanded") !== "true");
     }, { signal });
-    function bodyOf(s) {
-      return find(root, `[data-section="${s.id}"] .je-ta-section-body`);
-    }
     function sampleChip([kind, value]) {
       if (kind === "flag") return `<img class="je-ta-chip je-ta-chip-flag" data-kind="lang" alt="" src="${esc2(cdnUrl("flag-icons/flags/4x3/" + value + ".svg"))}">`;
       if (kind === "icon") return `<span class="je-ta-chip" data-kind="genre"><i class="je-ts-genre-glyph" aria-hidden="true">${esc2(value)}</i></span>`;
-      return `<span class="je-ta-chip" data-kind="${esc2(kind)}">${esc2(value)}</span>`;
+      return `<span class="je-ta-chip" data-kind="${esc2(kind)}"><span>${esc2(value).replace("★", '<span class="je-sign">★</span>')}</span></span>`;
     }
     function syncGroupRows() {
       for (const s of groupSections) {
-        if (!s.group) continue;
-        const row = find(root, `.je-ta-grow[data-group="${s.group.id}"]`);
-        if (!row) continue;
+        const row = s.group ? find(root, `.je-ta-grow[data-group="${s.group.id}"]`) : null;
+        if (!s.group || !row) continue;
         const enable = (s.fields || []).find((f) => f.type === "enable");
         row.dataset.enabled = String(enable ? config[enable.key] === true : true);
         syncHiddenRow(row, s.group.summary ? s.group.summary(ctx) : "", config, s.group.id, fmt(s.title), JE2().pluginConfig?.TagHiddenAgeRatings);
@@ -961,19 +1082,19 @@
     const previewToggle = must(root, ".je-ta-preview-toggle");
     previewToggle.addEventListener("click", () => {
       const open = previewToggle.getAttribute("aria-expanded") !== "true";
+      drawPreview();
       previewToggle.setAttribute("aria-expanded", String(open));
       previewBox.classList.toggle("je-ta-preview-open", open);
     }, { signal });
-    const mount2 = must(root, ".je-ta-preview-mount");
-    const createPreview = settingsUi(JE2())?.createTagPreview;
-    if (typeof createPreview === "function") {
-      preview = createPreview(mount2, { source: () => ({ settings: deps.seedUser(config), plugin: config }) });
-      const why = find(root, ".je-ta-preview-why");
-      const foot = mount2.querySelector(".je-mtp-foot");
-      if (why && foot) why.insertBefore(foot, why.querySelector(".je-ta-preview-note"));
-      const nativeLine = root.querySelector("#jeTaNative");
-      if (why && nativeLine) why.append(nativeLine);
+    function drawPreview() {
+      const createPreview = settingsUi(JE2())?.createTagPreview;
+      if (disposed || preview || typeof createPreview !== "function") return;
+      const plugin = () => ({ ...config, QualityTagImages: JE2().pluginConfig?.QualityTagImages ?? null });
+      preview = mountPreview(root, createPreview, { source: () => ({ settings: deps.seedUser(config), plugin: plugin() }) });
+      syncSpotlight();
     }
+    if (phone?.matches) requestAnimationFrame(() => setTimeout(drawPreview, 0));
+    else drawPreview();
     const previewBody = must(root, "#jeTaPreviewBody");
     previewBody.setAttribute(JE2().tagStyles?.SCOPE_ATTR || "data-je-tag-styles-scope", "");
     let stylesSeq = 0;
@@ -1029,7 +1150,9 @@
       const focused = bar.contains(document.activeElement);
       bar.remove();
       if (!focused || disposed) return;
-      (snackOrigins.get(bar)?.() || (phone?.matches ? find(root, '[role="tab"][aria-selected="true"]') : focusTarget(root.dataset.tab || "overview")))?.focus();
+      const origin = snackOrigins.get(bar)?.();
+      if (origin) origin.focus();
+      else (phone?.matches ? find(root, '[role="tab"][aria-selected="true"]') : focusTarget(root.dataset.tab || "overview"))?.focus({ preventScroll: true });
     }
     function snack(message, undo, origin) {
       removeSnack(root.querySelector(".je-ta-snack"));
@@ -1068,7 +1191,7 @@
       if (opts.controls !== false) syncControls();
       syncAvailability();
       syncGroupRows();
-      for (const s of sections2) if (s.refresh) s.refresh(ctx, bodyOf(s));
+      bodies.refresh(ctx);
       syncNative();
       preview?.refresh();
     }
@@ -1081,7 +1204,7 @@
       preview?.dispose();
       preview = null;
       JE2().core.ui.removeCss(deps.previewStyleId);
-      for (const s of sections2) s.dispose?.(ctx);
+      bodies.dispose(ctx);
     }
     function reload(fresh) {
       if (disposed) return;
@@ -1089,7 +1212,7 @@
       for (const key of Object.keys(fresh)) if (!keep.has(key)) config[key] = fresh[key];
       for (const key of owned) if (!(key in fresh) && !keep.has(key)) config[key] = null;
       for (const { f } of allFields) if (f.secret && !keep.has(f.key)) delete config[f.key];
-      for (const s of sections2) s.load?.(ctx, bodyOf(s));
+      bodies.load(ctx);
       refresh();
       void loadPreviewStyles();
     }
@@ -1125,15 +1248,13 @@
       /** Aborted when the page is torn down: pass it to listeners on elements that outlive the page. */
       signal,
       get preview() {
+        drawPreview();
         return preview;
       },
       layout: JE2().core?.tagLayout || null,
       fieldValue
     };
-    for (const s of sections2) {
-      const body = bodyOf(s);
-      if (s.render && body) s.render(ctx, body);
-    }
+    watchAgeHiddenRow(JE2, ctx, groupSections, saves2);
     refresh({ controls: false });
     drawSaveState();
     void loadPreviewStyles();
@@ -1146,7 +1267,7 @@
       }
       start = { tab: TABS2.some((t) => t.id === saved) ? saved : "overview", group: null };
     }
-    openTab(start.tab || "overview", { group: start.group });
+    openTab(start.tab || "overview", { group: start.group, first: true });
     return ctx;
   }
 
@@ -1183,6 +1304,10 @@
       generation: 0,
       hold: null
     };
+    const reads = /* @__PURE__ */ new Set();
+    const savedDuringReads = (values) => {
+      for (const read of reads) Object.assign(read, copy(values));
+    };
     let holdTail = null;
     const clearTimer = () => {
       if (store.timer !== null) clearTimeout(store.timer);
@@ -1191,7 +1316,7 @@
     function notify(event) {
       for (const view of Array.from(store.views)) view(event);
       try {
-        deps.announce({ type: event.type, values: event.values || null, state: store.state });
+        deps.announce({ type: event.type, values: event.values || null, previous: event.previous || null, state: store.state });
       } catch {
       }
     }
@@ -1202,6 +1327,7 @@
     function resetSession() {
       store.generation++;
       clearTimer();
+      reads.clear();
       store.saving = null;
       store.values.clear();
       store.base.clear();
@@ -1220,19 +1346,35 @@
     }
     function checkSession() {
       const now = deps.identity();
+      if (!now) return "";
       if (store.owner !== null && store.owner !== now) resetSession();
       store.owner = now;
+      return now;
     }
     function sessionMark() {
-      checkSession();
-      return { generation: store.generation, owner: store.owner };
+      const owner = checkSession();
+      return { generation: store.generation, owner };
     }
     function sameSession(mark) {
+      const now = checkSession();
+      return mark.generation === store.generation && now !== "" && mark.owner === now;
+    }
+    function sameEdits(mark) {
       checkSession();
-      return mark.generation === store.generation && mark.owner === store.owner;
+      return mark.generation === store.generation;
     }
     const hasPending = () => store.values.size > 0 || !!store.saving || !!store.timer;
     const protectedFields = () => new Set(store.values.keys());
+    async function readConfiguration(read) {
+      const saved = {};
+      reads.add(saved);
+      try {
+        const fresh = configOf(await read());
+        return fresh && { ...fresh, ...saved };
+      } finally {
+        reads.delete(saved);
+      }
+    }
     function rebaseItemEdits(raw) {
       const look = deps.tagLook();
       const looks = look.normalizeItemOverrides(raw);
@@ -1254,7 +1396,13 @@
     const entriesById = (saved) => new Map(objects(saved).map((e) => [String(e.ItemId), e]));
     function flush() {
       clearTimer();
-      checkSession();
+      if (!checkSession()) {
+        if (!store.saving && store.values.size) {
+          store.failed = Array.from(store.values.keys()).filter((key) => !store.conflicts.has(key));
+          setState("error");
+        }
+        return Promise.resolve(false);
+      }
       if (store.hold) {
         const hold = store.hold;
         const generation = store.generation;
@@ -1296,13 +1444,14 @@
         }
         store.itemFlight = { value: sent.get(ITEM_KEY), edits: itemEdits };
       }
+      const previous = Object.fromEntries(Array.from(sent.keys()).filter((key) => store.base.has(key)).map((key) => [key, copy(store.base.get(key))]));
       setState("saving");
       let refused = false;
       const saving = (async () => {
         try {
           if (!host2) throw new Error("No Media Tags page is open to save from");
           const result = await host2.patch(changes, expected);
-          if (!sameSession(mark)) return false;
+          if (!sameEdits(mark)) return false;
           const answered = result && typeof result === "object" ? configOf(Reflect.get(result, "values")) : null;
           if (!answered || Array.from(sent.keys()).some((key) => !Object.prototype.hasOwnProperty.call(answered, key))) {
             throw new Error("Media Tags save returned an incomplete acknowledgement");
@@ -1334,7 +1483,8 @@
           store.failed = [];
           const values = {};
           for (const key of sent.keys()) values[key] = savedValue(key);
-          notify({ type: "saved", values });
+          savedDuringReads(values);
+          notify({ type: "saved", values, previous });
           return true;
         } catch (err) {
           const rejection = await rejectionOf(err);
@@ -1342,7 +1492,7 @@
           const conflictKeys = Object.keys(rawConflicts || {});
           const conflicts = conflictKeys.length && conflictKeys.every((key) => sent.has(key)) ? rawConflicts : null;
           const unwritten = !!conflicts && Object.keys(conflicts).length > 0 || typeof rejection?.error === "string" && rejection.error.includes(ITEM_KEY);
-          if (!sameSession(mark)) return false;
+          if (!sameEdits(mark)) return false;
           for (const [id, edit] of itemEdits || []) {
             const pending = store.itemEdits.get(id);
             if (!pending) continue;
@@ -1366,7 +1516,7 @@
       })();
       store.saving = saving;
       return saving.then((ok) => {
-        if (!sameSession(mark)) return false;
+        if (!sameEdits(mark)) return false;
         if (refused) return flush();
         if (!ok) setState("error");
         else if (store.values.size) return flush();
@@ -1394,7 +1544,10 @@
           }
         }
       }
-      if (!mine) notify({ type: "saved", values: theirs, theirs: true });
+      if (!mine) {
+        savedDuringReads(theirs);
+        notify({ type: "saved", values: theirs, theirs: true });
+      }
       return flush();
     }
     async function holdSaves(fn) {
@@ -1407,7 +1560,8 @@
       });
       holdTail = queued;
       const requireOwner = () => {
-        if (!sameSession(mark)) {
+        const now = checkSession();
+        if (mark.generation !== store.generation || now && mark.owner && now !== mark.owner) {
           const error = new Error("Media Tags action belongs to a previous session");
           error.name = "AbortError";
           throw error;
@@ -1439,7 +1593,7 @@
               throw error;
             }
             requireOwner();
-            if (!mark.owner) throw new Error("Nothing was saved: who is signed in could not be read");
+            if (!mark.owner || !checkSession()) throw new Error("Nothing was saved: who is signed in could not be read");
           }
         };
         try {
@@ -1488,6 +1642,7 @@
       sameSession,
       hasPending,
       protectedFields,
+      readConfiguration,
       flush,
       resolveConflicts,
       holdSaves,
@@ -1509,27 +1664,30 @@
   var UNDO_MS = 1e4;
   var TAB_STORE_KEY = "JE_mediaTagsAdminTab";
   var PREVIEW_STYLE_ID = "je-tag-admin-preview-styles";
-  var SECTION_FILES = [
-    "tag-styles-editor.js",
-    "custom-rules-editor.js",
-    "sections/overview.js",
-    "sections/layout.js",
-    "sections/quality.js",
-    "sections/genre.js",
-    "sections/language.js",
-    "sections/rating.js",
-    "sections/agerating.js",
-    "sections/status.js",
-    "sections/people.js",
-    "sections/awards.js",
-    "sections/logos.js",
-    "sections/custom.js",
-    "sections/rules.js",
-    "sections/colours.js",
-    "sections/badges.js",
-    "sections/server.js",
-    "sections/portable.js"
-  ];
+  var SECTION_OF = {
+    "tag-styles-editor.js": null,
+    "custom-rules-editor.js": null,
+    "sections/overview.js": "overview",
+    "sections/layout.js": "layout-look",
+    "sections/quality.js": "group-quality",
+    "sections/genre.js": "group-genre",
+    "sections/language.js": "group-language",
+    "sections/rating.js": "group-rating",
+    "sections/agerating.js": "group-age-rating",
+    "sections/status.js": "group-status",
+    "sections/people.js": "group-people",
+    "sections/awards.js": "group-awards",
+    "sections/logos.js": "group-logos",
+    "sections/custom.js": "group-custom",
+    "sections/rules.js": "rules",
+    "sections/colours.js": "colours",
+    "sections/badges.js": "badges-families",
+    "sections/server.js": "server-cache",
+    "sections/portable.js": "server-portable"
+  };
+  var SECTION_FILES = Object.keys(SECTION_OF);
+  var toCome = new Set(Object.values(SECTION_OF));
+  toCome.delete(null);
   var SECTION_SCOPES = {
     "layout-look": "new",
     "layout-groups": "new",
@@ -1667,6 +1825,7 @@
     const at = sections.findIndex((s) => s.id === def.id);
     if (at >= 0) sections.splice(at, 1);
     sections.push(def);
+    toCome.delete(def.id);
     const tabIndex = (s) => TABS.findIndex((t) => t.id === s.tab);
     sections.sort((a, b) => tabIndex(a) - tabIndex(b) || (a.order || 0) - (b.order || 0));
   }
@@ -1728,15 +1887,14 @@
         const server = () => client && ((typeof client.serverId === "function" ? client.serverId() : client.serverId) || client._serverInfo?.Id);
         const serverId = server();
         const user = client?.getCurrentUserId?.();
-        identityAccount = String(serverId || "") + "|" + String(user || "");
         const token = client?.accessToken?.();
         const root = client?.getUrl("/");
         identityStillCurrent = () => optionalApiClient() === client && server() === serverId && client?.getCurrentUserId?.() === user && client?.accessToken?.() === token && client?.getUrl("/") === root;
+        identityAccount = String(serverId || "") + "|" + String(user || "");
         identityRevision++;
       }
       return String(identityRevision);
     } catch {
-      identityStillCurrent = () => false;
       return "";
     }
   }
@@ -1855,7 +2013,8 @@ ${text}`));
     pluginId: PLUGIN_ID,
     tx,
     sectionFiles: SECTION_FILES,
-    getConfiguration: (id) => apiClient().getPluginConfiguration(id),
+    haveRun: () => !toCome.size && !!JE.adminTags?.createTagStylesEditor && !!JE.adminTags.createCustomTagRules,
+    getConfiguration: (id) => saves.readConfiguration(() => apiClient().getPluginConfiguration(id)),
     scriptUrl: (file, query) => apiClient().getUrl(`/JellyfinEnhanced/js/enhanced/admintags/${file}`) + query,
     leaveWithPending,
     freshTarget
@@ -1886,9 +2045,11 @@ ${text}`));
     fieldValue,
     controlValue,
     createPage: createPage2,
+    loadSections: lifecycle.loadSections,
     mountTab: lifecycle.mountTab,
     activate: lifecycle.activate,
     holdSaves: saves.holdSaves,
+    readConfiguration: () => saves.readConfiguration(() => apiClient().getPluginConfiguration(PLUGIN_ID)),
     /** The tab's context once it is built. */
     current: () => mount.active?.ctx || null,
     requestedTarget,

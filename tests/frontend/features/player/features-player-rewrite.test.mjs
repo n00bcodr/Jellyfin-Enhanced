@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred } from '../../helpers/harness.mjs';
+import { manifestModules, rawGroups, resolveGroups } from '../../helpers/eval-reads.mjs';
 const settle = () => new Promise(resolve => setImmediate(resolve));
 function setup(t, extra = {}) {
  const navigations = [], resets = new Map(); let epoch = 0;
@@ -51,12 +52,14 @@ test('compiled long press keeps one live pointer listener per type across naviga
 test('compiled frame-step ignores metadata after account switch and retries in next account', async t => {
  const pending=deferred();let calls=0;
  const h=setup(t,{url:'http://jellyfin.test/web/index.html#!/video?id=item',apiClient:{getItem:()=>{calls++;return calls===1?pending.promise:Promise.resolve({MediaSources:[{MediaStreams:[{Type:'Video',RealFrameRate:25}]}]});}}});
- h.load('enhanced/player/playback.js');const first=h.JE.frameStep('forward'); h.switchUser(); pending.resolve({MediaSources:[{MediaStreams:[{Type:'Video',RealFrameRate:60}]}]});await first;assert.equal(h.video.currentTime,0);
+ h.load('enhanced/player/playback.js');const first=h.JE.frameStep('forward');await settle();h.switchUser(); pending.resolve({MediaSources:[{MediaStreams:[{Type:'Video',RealFrameRate:60}]}]});await first;assert.equal(h.video.currentTime,0);
  await h.JE.frameStep('forward');assert.equal(h.video.currentTime,1/25);assert.equal(calls,2);
 });
 test('compiled track commands serialize rapid presses across lagging session reports', async t => {
  const commands=[]; const h=setup(t,{url:'http://jellyfin.test/web/index.html#!/video?id=item',apiClient:{deviceId:()=> 'device',ajax:async request=>{
   if(request.type==='POST'){commands.push(JSON.parse(request.data));return {};}
+  // (A command goes only to a session that can hear it: one with an open socket.)
+  if(!request.url.includes('ControllableByUserId='))return [];
   return [{Id:'session',DeviceId:'device',NowPlayingItem:{Id:'item',MediaStreams:[{Type:'Subtitle',Index:2,DisplayTitle:'one'},{Type:'Subtitle',Index:4,DisplayTitle:'two'}]},PlayState:{SubtitleStreamIndex:-1,MediaSourceId:'source'}}];
  }}});h.load('enhanced/player/playback.js');h.JE.cycleSubtitleTrack();h.JE.cycleSubtitleTrack();await settle();await settle();assert.deepEqual(commands.map(c=>c.Arguments.Index),['2','4']);
 });
@@ -144,5 +147,73 @@ test('a skip that is not an intro or outro shows the translated Skipped toast', 
  h.document.body.insertAdjacentHTML('beforeend','<button class="skip-button emby-button">Skip Recap</button>');
  h.JE.skipIntroOutro();
  assert.deepEqual(toasts,['toast_skipped']);
+});
+
+test('now-playing loads with the player group: playback-rating-badge starts without it and shows the badge on first play', async t => {
+ const resolved = new Map(resolveGroups(manifestModules(), rawGroups()).map(group => [group.id, group.scripts]));
+ assert.ok(!resolved.get('core').includes('enhanced/player/now-playing.js'), 'now-playing.js is no longer in core');
+ assert.ok(resolved.get('player').includes('enhanced/player/now-playing.js'), 'now-playing.js is in the player group');
+
+ const playerReady = deferred();
+ const asked = [];
+ const h = setup(t, {
+  url: 'http://jellyfin.test/web/index.html#!/video?id=item',
+  apiClient: { ajax: async () => ({ Items: [{ OfficialRating: 'PG-13', Genres: ['Sci-Fi'], Tags: [] }] }) },
+  JE: {
+   pluginConfig: { ShowPlaybackRatingBadge: true },
+   loader: {
+    ensure: async ids => {
+     asked.push([...ids]);
+     await playerReady.promise;
+     if (!h.JE.internals.nowPlaying) {
+      h.load('enhanced/player/playback.js');
+      h.load('enhanced/player/now-playing.js');
+     }
+    },
+   },
+  },
+ });
+ h.load('enhanced/player/playback-rating-badge.js');
+ h.JE.initializePlaybackRatingBadge();
+ assert.equal(h.JE.internals.nowPlaying, undefined, 'now-playing is not loaded before playback');
+
+ h.video.dispatchEvent(new h.window.Event('playing'));
+ await settle();
+ assert.deepEqual(asked, [['player']], 'first playback asks the loader for the player group');
+ assert.equal(h.document.getElementById('je-playback-rating-badge'), null, 'waits until the player group arrives');
+
+ playerReady.resolve();
+ await settle();
+ await settle();
+ const badge = h.document.getElementById('je-playback-rating-badge');
+ assert.ok(badge, 'first playback shows the rating badge once now-playing arrives');
+ assert.match(badge.textContent, /PG-13/);
+ assert.match(badge.textContent, /Sci-Fi/);
+
+ // If the user switches account while waiting for the player group, the abandoned announcement does not draw a badge.
+ const held = deferred();
+ const second = setup(t, {
+  url: 'http://jellyfin.test/web/index.html#!/video?id=item',
+  apiClient: { ajax: async () => ({ Items: [{ OfficialRating: 'R', Genres: [], Tags: [] }] }) },
+  JE: {
+   pluginConfig: { ShowPlaybackRatingBadge: true },
+   loader: {
+    ensure: async () => {
+     await held.promise;
+     second.load('enhanced/player/playback.js');
+     second.load('enhanced/player/now-playing.js');
+    },
+   },
+  },
+ });
+ second.load('enhanced/player/playback-rating-badge.js');
+ second.JE.initializePlaybackRatingBadge();
+ second.video.dispatchEvent(new second.window.Event('playing'));
+ await settle();
+ second.switchUser();
+ held.resolve();
+ await settle();
+ await settle();
+ assert.equal(second.document.getElementById('je-playback-rating-badge'), null);
 });
 

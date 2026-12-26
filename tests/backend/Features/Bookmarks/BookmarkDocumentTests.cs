@@ -47,10 +47,33 @@ public class BookmarkDocumentTests
         Assert.Equal(0, records.GetProperty("Bm_C").GetProperty("Timestamp").GetDouble());
         Assert.Equal(4, records.GetProperty("Bm_C").GetProperty("episodeNumber").GetInt32());
     }
+    // Jellyfin runs a request in the language of the browser, and half of Europe writes 12,5.
+    [Theory]
+    [InlineData("de-DE")]
+    [InlineData("fr")]
+    [InlineData("sv")]
+    [InlineData("fa")]
+    public void ABookmarkIsCopiedMovedAndReplacedInEveryLanguageOfTheBrowser(string language)
+    {
+        using var f = new CoreFixture();
+        Write(f, "{\"bookmarks\":{\"a\":{\"itemId\":\"old\",\"timestamp\":1234.56},\"b\":{\"itemId\":\"old\",\"timestamp\":3}}}");
+        var service = new BookmarkDocumentService(f.Manager);
+        using (new InCulture(language))
+        {
+            Assert.True(service.TryMutate(User, Request(service.Read(User).Revision,
+                Op("copy", "copy", "{\"itemId\":\"new\"}", "a"), Op("offset", "a", offset: -0.5), Op("replace", "moved", null, "b", 2.25)), out _));
+        }
+
+        using var json = JsonDocument.Parse(File.ReadAllText(PathFor(f)));
+        var times = json.RootElement.GetProperty("bookmarks").EnumerateObject().ToDictionary(b => b.Name, b => Math.Round(b.Value.GetProperty("timestamp").GetDouble(), 6));
+        Assert.Equal(new() { ["a"] = 1234.06, ["copy"] = 1234.56, ["moved"] = 5.25 }, times);
+    }
     [Theory]
     [InlineData("null")]
     [InlineData("[]")]
-    [InlineData("{\"bookmarks\":null}")]
+    [InlineData("{\"bookmarks\":[]}")]
+    [InlineData("{\"Bookmarks\":[],\"Bookmarks\":{\"a\":{\"Timestamp\":1}}}")]
+    [InlineData("{\"Bookmarks\":\"bad\",\"Bookmarks\":{\"a\":{\"Timestamp\":1}}}")]
     [InlineData("broken")]
     public void CorruptionNeverBecomesMissingOrGetsOverwritten(string raw)
     {
@@ -59,6 +82,72 @@ public class BookmarkDocumentTests
         Assert.Throws<InvalidDataException>(() => service.Read(User));
         Assert.Throws<InvalidDataException>(() => { var revision = f.Manager.ReadUserConfigurationDocument(User, "bookmark.json").Revision; service.TryMutate(User, Request(revision, Op("delete-all")), out _); });
         Assert.Equal(raw, File.ReadAllText(PathFor(f)));
+    }
+    // Up to 12.19 the server read each bookmark into its type, so the page got a number for a number written as text.
+    [Theory]
+    [InlineData("\"Timestamp\":\"12.5\",\"TmdbId\":603,\"SeasonNumber\":\"2\"", "\"Timestamp\":12.5,\"TmdbId\":\"603\",\"SeasonNumber\":2")]
+    [InlineData("\"timestamp\":\"\",\"label\":null", "\"timestamp\":0.0,\"label\":null")]
+    [InlineData("\"Timestamp\":null,\"Future\":\"9\"", "\"Timestamp\":0.0,\"Future\":\"9\"")]
+    [InlineData("\"Timestamp\":3,\"Timestamp\":4", "\"Timestamp\":4")]
+    [InlineData("\"Timestamp\":3,\"timestamp\":\"4\",\"label\":\"l\",\"Label\":null,\"Future\":1,\"future\":2", "\"Timestamp\":4.0,\"label\":\"l\",\"Future\":1,\"future\":2")]
+    [InlineData("\"Timestamp\":3,\"timestamp\":\"abc\"", "\"Timestamp\":3,\"timestamp\":\"abc\"")]
+    [InlineData("\"SeasonNumber\":2,\"Label\":\"l\"},\"edited\":{\"ItemId\":\"i\",\"SeasonNumber\":null", "\"SeasonNumber\":null")]
+    [InlineData("\"Timestamp\":\"abc\",\"SeasonNumber\":\"2\"", "\"Timestamp\":\"abc\",\"SeasonNumber\":\"2\"")]
+    [InlineData("\"Timestamp\":\"NaN\"", "\"Timestamp\":\"NaN\"")]
+    public void ABookmarkEditedByHandReadsAsIn1219AndASaveKeepsItSo(string edited, string read)
+    {
+        using var f = new CoreFixture();
+        var stored = "{\"Bookmarks\":{\"other\":{\"ItemId\":\"i\",\"Timestamp\":2},\"edited\":{\"ItemId\":\"i\"," + edited + "}}}";
+        Write(f, stored);
+        var service = new BookmarkDocumentService(f.Manager);
+        string Edited(string json) { using var document = JsonDocument.Parse(json); return JsonSerializer.Serialize(document.RootElement.GetProperty("Bookmarks").GetProperty("edited")); }
+        var loaded = service.Read(User);
+        Assert.Equal("{\"ItemId\":\"i\"," + read + "}", Edited(loaded.Document));
+        Assert.Equal(stored, File.ReadAllText(PathFor(f)));
+        Assert.True(service.TryMutate(User, Request(loaded.Revision, Op("delete", "other")), out _));
+        Assert.Equal("{\"ItemId\":\"i\"," + read + "}", Edited(File.ReadAllText(PathFor(f))));
+    }
+    // The page changes a field by its name: with two of that name in the record it could change neither.
+    [Fact]
+    public void AFieldInTwoCasingsIsOneThatCanBeChanged()
+    {
+        using var f = new CoreFixture(); Write(f, "{\"Bookmarks\":{\"a\":{\"ItemId\":\"i\",\"Timestamp\":3,\"timestamp\":\"4\",\"Label\":\"old\",\"label\":\"l\"}}}");
+        var service = new BookmarkDocumentService(f.Manager);
+        Assert.True(service.TryMutate(User, Request(service.Read(User).Revision, Op("offset", "a", offset: 1), Op("edit", "a", "{\"label\":\"new\"}")), out _));
+        using var saved = JsonDocument.Parse(File.ReadAllText(PathFor(f)));
+        var record = saved.RootElement.GetProperty("Bookmarks").GetProperty("a");
+        Assert.Equal(["ItemId", "Timestamp", "Label", "syncedFrom", "updatedAt"], record.EnumerateObject().Select(p => p.Name));
+        Assert.Equal((5, "new"), (record.GetProperty("Timestamp").GetDouble(), record.GetProperty("Label").GetString()));
+    }
+    [Theory]
+    [InlineData("{\"Bookmarks\":null}", "")]
+    [InlineData("{\"Bookmarks\":{\"a\":{}},\"Bookmarks\":{\"b\":{}}}", "a b")]
+    [InlineData("{\"Bookmarks\":{\"a\":{}},\"bookmarks\":{\"b\":{}}}", "a b")]
+    public void TwoListsOfBookmarksAreOneAndNullIsAnEmptyOneAsIn1219(string stored, string ids)
+    {
+        using var f = new CoreFixture(); Write(f, stored);
+        var service = new BookmarkDocumentService(f.Manager);
+        var loaded = service.Read(User);
+        using (var document = JsonDocument.Parse(loaded.Document))
+            Assert.Equal(ids, string.Join(' ', Assert.Single(document.RootElement.EnumerateObject()).Value.EnumerateObject().Select(b => b.Name)));
+        Assert.True(service.TryMutate(User, Request(loaded.Revision, Op("create", "new", "{\"itemId\":\"i\",\"timestamp\":1}")), out _));
+        using var saved = JsonDocument.Parse(File.ReadAllText(PathFor(f)));
+        Assert.Equal((ids + " new").Trim(), string.Join(' ', Assert.Single(saved.RootElement.EnumerateObject()).Value.EnumerateObject().Select(b => b.Name)));
+    }
+    [Fact]
+    public void ThreeBookmarkListsInMixedCasingKeepTheLastEntryInFileOrder()
+    {
+        using var f = new CoreFixture();
+        const string stored = "{\"Bookmarks\":{\"a\":{\"ItemId\":\"i\",\"Timestamp\":1}},\"bookmarks\":{\"a\":{\"ItemId\":\"i\",\"Timestamp\":2}},\"Bookmarks\":{\"a\":{\"ItemId\":\"i\",\"Timestamp\":3}}}";
+        Write(f, stored);
+        var service = new BookmarkDocumentService(f.Manager);
+        var loaded = service.Read(User);
+        Assert.Equal(stored, File.ReadAllText(PathFor(f)));
+        using (var document = JsonDocument.Parse(loaded.Document))
+            Assert.Equal(3, document.RootElement.GetProperty("Bookmarks").GetProperty("a").GetProperty("Timestamp").GetDouble());
+        Assert.True(service.TryMutate(User, Request(loaded.Revision, Op("create", "b", "{\"itemId\":\"i\",\"timestamp\":9}")), out _));
+        using var saved = JsonDocument.Parse(File.ReadAllText(PathFor(f)));
+        Assert.Equal(3, saved.RootElement.GetProperty("Bookmarks").GetProperty("a").GetProperty("Timestamp").GetDouble());
     }
     [Fact]
     public void MissingCreatesWithCasAndLegacyWritesInvalidateRevision()
@@ -111,15 +200,7 @@ public class BookmarkDocumentTests
         File.WriteAllText(Path.Combine(directory, "bookmark.json"), "{\"future\":1e400,\"bookmarks\":{\"Bm_UPPER\":{\"itemId\":\"old\",\"timestamp\":2.5,\"future\":1e-400}}}");
         var result = Assert.IsType<JsonResult>(controller.GetBookmarkDocument(user.ToString("N")));
         var loaded = Assert.IsType<BookmarkDocumentResponse>(result.Value);
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root != null && !File.Exists(Path.Combine(root.FullName, "client/entries/contracts.json"))) root = root.Parent;
-        Assert.NotNull(root);
-        var start = new System.Diagnostics.ProcessStartInfo("node") { WorkingDirectory = root.FullName, RedirectStandardInput = true, RedirectStandardError = true, UseShellExecute = false };
-        start.ArgumentList.Add("tests/frontend/contracts/check-wire.mjs"); start.ArgumentList.Add("bookmarks");
-        using var process = System.Diagnostics.Process.Start(start)!; var error = process.StandardError.ReadToEndAsync();
-        await process.StandardInput.WriteAsync(JsonSerializer.Serialize(loaded, Assert.IsType<JsonSerializerOptions>(result.SerializerSettings))); process.StandardInput.Close();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15)); await process.WaitForExitAsync(timeout.Token);
-        Assert.True(process.ExitCode == 0, await error);
+        await NodeScenarios.Run("tests/frontend/contracts/check-wire.mjs", ["bookmarks"], JsonSerializer.Serialize(loaded, Assert.IsType<JsonSerializerOptions>(result.SerializerSettings)));
         var request = Request(loaded.Revision, Op("create", "new", "{\"itemId\":\"i\",\"timestamp\":2}"));
         var receipt = Assert.IsType<BookmarkSaveReceipt>(Assert.IsType<JsonResult>(controller.MutateBookmarkDocument(user.ToString("N"), request)).Value);
         Assert.IsType<ConflictObjectResult>(controller.MutateBookmarkDocument(user.ToString("N"), request));
@@ -192,4 +273,71 @@ public class BookmarkDocumentTests
             .GetProperty("extension").GetProperty("nested")[0].GetRawText());
     }
 
+
+    // One short request can copy a bookmark thousands of times; the file is read with every page load.
+    [Fact]
+    public void ManyCopiesOfALargeBookmarkAreRefusedAndNothingIsSaved()
+    {
+        using var f = new CoreFixture();
+        Write(f, JsonSerializer.Serialize(new { bookmarks = new Dictionary<string, object> { ["a"] = new { itemId = "i", timestamp = 1, label = new string('x', 15_000) } } }));
+        var service = new BookmarkDocumentService(new Jellyfin.Plugin.JellyfinEnhanced.Configuration.UserConfigurationManager(f.Paths.Object, f.Logger) { DocumentLimit = 4_000_000 });
+        var before = File.ReadAllBytes(PathFor(f));
+        var copies = Enumerable.Range(0, 5000).Select(n => Op("copy", "c" + n, source: "a")).ToArray();
+        Assert.Throws<Jellyfin.Plugin.JellyfinEnhanced.Configuration.UserDocumentTooLargeException>(() => service.TryMutate(User, Request(service.Read(User).Revision, copies), out _));
+        Assert.Equal(before, File.ReadAllBytes(PathFor(f)));
+        // As many of an ordinary size are a season's worth of marks and fit.
+        Assert.True(service.TryMutate(User, Request(service.Read(User).Revision, copies.Take(100).ToArray()), out _));
+    }
+
+    [Fact]
+    public void OneBookmarkHasALimitAndAnOverlongOneCanStillBeDeleted()
+    {
+        using var f = new CoreFixture();
+        Write(f, JsonSerializer.Serialize(new { bookmarks = new Dictionary<string, object> { ["old"] = new { itemId = "i", timestamp = 1, label = new string('x', 2 * BookmarkDocumentService.MaxRecordChars) } } }));
+        var service = new BookmarkDocumentService(f.Manager);
+        var fields = JsonSerializer.Serialize(new { itemId = "i", timestamp = 1, label = new string('x', BookmarkDocumentService.MaxRecordChars) });
+        Assert.Throws<ArgumentException>(() => service.TryMutate(User, Request(service.Read(User).Revision, Op("create", "new", fields)), out _));
+        Assert.True(service.TryMutate(User, Request(service.Read(User).Revision, Op("delete", "old")), out _));
+    }
+
+    [Fact]
+    public void AFileOverTheLimitCanBeMadeSmallerButNotLarger()
+    {
+        using var f = new CoreFixture();
+        const int limit = 50_000;
+        var manager = new Jellyfin.Plugin.JellyfinEnhanced.Configuration.UserConfigurationManager(f.Paths.Object, f.Logger) { DocumentLimit = limit };
+        Write(f, JsonSerializer.Serialize(new { text = new string('a', limit + 1000) }));
+        Assert.Throws<Jellyfin.Plugin.JellyfinEnhanced.Configuration.UserDocumentTooLargeException>(() => manager.SaveUserConfiguration(User, "bookmark.json", new { text = new string('a', limit + 2000) }));
+        manager.SaveUserConfiguration(User, "bookmark.json", new { text = new string('a', limit + 10) });
+        Assert.True(new FileInfo(PathFor(f)).Length < limit + 1000);
+    }
+
+    /// <summary>JE writes a line into it for every title of the library, so a large library needs more.</summary>
+    [Fact]
+    public void SpoilerGuardsFileHasNoSuchLimit()
+    {
+        using var f = new CoreFixture();
+        const string Name = Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
+        var manager = new Jellyfin.Plugin.JellyfinEnhanced.Configuration.UserConfigurationManager(f.Paths.Object, f.Logger) { DocumentLimit = 1000 };
+        manager.SaveUserConfiguration(User, Name, new { text = new string('a', 1001) });
+        Assert.True(f.Manager.UserConfigurationExists(User, Name));
+    }
+
+    [Fact]
+    public async Task ASaveReadsTheBookmarkFileOnce()
+    {
+        using var f = new CoreFixture();
+        const string stored = "{\"Bookmarks\":{\"a\":{\"ItemId\":\"i\",\"Timestamp\":1,\"Label\":\"before\"}}}";
+        var revision = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(stored)));
+        var service = new BookmarkDocumentService(f.Manager);
+        using var held = new HeldRead(PathFor(f));
+        var save = Until.OnThread(() => service.TryMutate(User, Request(revision, Op("edit", "a", "{\"label\":\"after\"}")), out _), out _);
+        await held.Opened();
+        // A second read of the file during the save hits this instead of using the snapshot already held under the lock.
+        File.WriteAllText(PathFor(f), "{second read");
+        held.Finish(stored);
+        Assert.True(await save.WaitAsync(Until.Hang));
+        using var saved = JsonDocument.Parse(File.ReadAllText(PathFor(f)));
+        Assert.Equal("after", saved.RootElement.GetProperty("Bookmarks").GetProperty("a").GetProperty("Label").GetString());
+    }
 }

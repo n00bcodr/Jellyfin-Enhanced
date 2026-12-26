@@ -1,7 +1,15 @@
+import { parseHttpUrl } from '../../../core/http-url';
+
 /** The stored action of two maintenance check boxes. */
 export function maintenanceAction(accounts: boolean, remote: boolean): 'both' | 'disable_accounts' | 'disable_remote' | 'none' {
     return accounts && remote ? 'both' : accounts ? 'disable_accounts' : remote ? 'disable_remote' : 'none';
 }
+
+/**
+ * "Select specific users" with nobody ticked yet. It is only kept on the page and never sent: every value without a user
+ * id means everybody to the server.
+ */
+export const NOBODY_TICKED = 'nobody-ticked';
 
 /** The user ids of a stored Maintenance Mode selection; "all", empty or unreadable is none (every user to the server). */
 export function maintenanceUserIds(stored: string): string[] {
@@ -29,12 +37,7 @@ export function httpUrls(values: readonly string[]): { valid: string[]; invalid:
     const valid: string[] = [];
     const invalid: string[] = [];
     for (const line of values) {
-        try {
-            const url = new URL(line);
-            (url.protocol === 'http:' || url.protocol === 'https:' ? valid : invalid).push(line);
-        } catch {
-            invalid.push(line);
-        }
+        (parseHttpUrl(line) ? valid : invalid).push(line);
     }
     return { valid, invalid };
 }

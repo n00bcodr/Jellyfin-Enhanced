@@ -1,10 +1,16 @@
+using System.Security.Claims;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Rendering;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -74,7 +80,7 @@ public class NativeStatusFreshnessTests
         }
         var response = Response();
         await filter.PostProcessAsync(response, plan, default);
-        Assert.Equal("public,max-age=31", response.HttpContext.Response.Headers.CacheControl.ToString());
+        Assert.Equal("private, max-age=31", response.HttpContext.Response.Headers.CacheControl.ToString());
         Assert.Equal(bucket.AddMinutes(5), clock.Now.AddSeconds(31)); // browser/CDN freshness deadline
         if (status == 200) Assert.NotSame(original, response.Result); // actual image composition, including HEAD
         clock.Now = bucket.AddMinutes(5);
@@ -139,6 +145,104 @@ public class NativeStatusFreshnessTests
 
         // The URL still moves with the bucket (clients ask again); the pixels are drawn again only when they differ.
         Assert.Equal(renders, composites.MemoryCount);
+    }
+
+    private sealed class SourcelessMovie : Movie
+    {
+        public override string GetClientTypeName() => nameof(Movie);
+        public override List<MediaBrowser.Model.Dto.MediaSourceInfo> GetMediaSources(bool enablePathSubstitution) => [];
+    }
+
+    // The browser asks again for a poster it holds, with the validator it was given. Jellyfin itself answers 304 when
+    // If-None-Match is the URL's tag, whatever is drawn on the poster; the tag does not change with the status.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_held_status_poster_is_confirmed_only_while_its_badge_is_the_same(bool statusEnds)
+    {
+        using var f = new ApiPluginFixture();
+        var config = f.Plugin.Configuration;
+        config.NativePosterTagsEnabled = config.StatusTagsEnabled = config.GenreTagsEnabled = config.TagCacheServerMode = true;
+        config.SpoilerBlurEnabled = false;
+        config.StatusTagsJustAddedDays = 1;
+        config.StatusTagsTrending = false;
+        var bucketEnd = DateTimeOffset.Parse("2026-10-30T12:05:00Z");
+        var clock = new Clock { Now = bucketEnd.AddSeconds(-2) };
+        var user = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        var users = new Mock<IUserManager>();
+        users.Setup(u => u.GetUserById(user.Id)).Returns(user);
+        var movie = new SourcelessMovie { Id = Guid.NewGuid(), Name = "Movie", Genres = ["Drama"], DateCreated = (statusEnds ? bucketEnd.AddDays(-1).AddMinutes(-1) : bucketEnd.AddHours(-1)).UtcDateTime };
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemById<BaseItem>(movie.Id, user)).Returns(movie);
+        library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => q.IncludeItemTypes.Contains(BaseItemKind.Movie) ? [movie.Id] : []);
+        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([movie]);
+        f.Core.Manager.SaveUserConfiguration(user.Id.ToString("N"), "settings.json", new JellyfinEnhancedUserSettings { GenreTagsEnabled = true, StatusTagsEnabled = true, TagLayoutSettingsVersion = 1, TagLayout = "corners" });
+        var userCache = new PosterTagUserCache(users.Object);
+        using var settingsProvider = new PosterTagSettingsProvider(f.Core.Manager, userCache);
+        using var cache = new TagCacheService(library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
+        cache.BuildFullCache(null, default);
+        using var data = new PosterTagDataProvider(cache, library.Object, null!, null!, new PosterTagReviewRatings(f.Core.Manager, userCache, f.Core.Logger), f.Core.Logger);
+        var composites = CompositeImageCache.Create(null, 1024 * 1024 * 16, 0, 1, TimeSpan.FromSeconds(1), _ => { });
+        using var renderer = new PosterTagRenderer();
+        using var services = new ServiceCollection().AddSingleton(renderer).AddSingleton(new PosterTagStatusProvider(null!, data, library.Object)).BuildServiceProvider();
+        var tokens = PosterTagVariantToken.CreateForPath(Path.Combine(f.Core.Root, "native-key"), _ => { });
+        var identity = new RequestIdentityService(Mock.Of<ISessionManager>(), users.Object, null!, f.Core.Logger);
+        var filter = new PosterTagImageFilter(identity, settingsProvider, tokens, data, new PosterTagComposer(data, composites, services), null!, null!, library.Object, userCache, f.Core.Logger, clock);
+        var settings = settingsProvider.Get(user.Id);
+        Assert.True(settings.Shows(PosterTagGroup.Status));
+        var token = tokens.Mint(user.Id, movie.Id, settings.DigestAt(clock.Now), PosterTagComposer.PixelVersion, PosterTagVariantFlags.None, data.GetPinnedDataHash(movie.Id, user, includeStatus: true));
+        var tag = "base-jet" + token;
+        using var bitmap = new SKBitmap(360, 540);
+        bitmap.Erase(SKColors.DarkSlateBlue);
+        using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 100);
+        using var mvc = new ServiceCollection().AddLogging().AddMvcCore().Services.BuildServiceProvider();
+
+        // Jellyfin's ImageController and MVC's file executor around the filter.
+        async Task<(int Status, string? ETag, byte[] Body)> Ask(string? held)
+        {
+            var http = new DefaultHttpContext { RequestServices = mvc, User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", user.Id.ToString())], "test")) };
+            http.Request.Method = "GET";
+            if (held != null) http.Request.Headers.IfNoneMatch = held;
+            using var body = new MemoryStream();
+            http.Response.Body = body;
+            var action = new ActionContext(http, new RouteData(), new ActionDescriptor { RouteValues = new Dictionary<string, string?> { ["controller"] = "Image", ["action"] = "GetItemImage" } });
+            var executing = new ActionExecutingContext(action, [], new Dictionary<string, object?> { ["itemId"] = movie.Id, ["imageType"] = "Primary", ["tag"] = tag }, new object());
+            ActionExecutedContext? executed = null;
+            await filter.OnActionExecutionAsync(executing, () =>
+            {
+                executed = new ActionExecutedContext(action, [], new object()) { Result = new FileContentResult(encoded.ToArray(), "image/jpeg") };
+                if (http.Request.Headers.IfNoneMatch == "\"" + tag + "\"")
+                {
+                    http.Response.StatusCode = StatusCodes.Status304NotModified;
+                    executed.Result = new EmptyResult();
+                }
+
+                return Task.FromResult(executed);
+            });
+            await executed!.Result!.ExecuteResultAsync(action);
+            Assert.StartsWith("private, max-age=", http.Response.Headers.CacheControl.ToString());
+            return (http.Response.StatusCode, http.Response.Headers.ETag.ToString(), body.ToArray());
+        }
+
+        var first = await Ask(null);
+        Assert.Equal(200, first.Status);
+        Assert.NotEmpty(first.ETag!);
+        Assert.Equal(1, composites.MemoryCount);
+        // Within the same five minutes nothing changed.
+        Assert.Equal(304, (await Ask(first.ETag)).Status);
+
+        clock.Now = bucketEnd.AddSeconds(1);
+        var later = await Ask(first.ETag);
+        Assert.Equal(statusEnds ? 200 : 304, later.Status);
+        Assert.Equal(statusEnds ? 2 : 1, composites.MemoryCount);
+        if (statusEnds)
+        {
+            Assert.NotEqual(first.Body, later.Body);
+            Assert.NotEqual(first.ETag, later.ETag);
+        }
+
+        // A browser that still holds the URL's tag from an older version of the plugin gets the poster itself.
+        Assert.Equal(200, (await Ask("\"" + tag + "\"")).Status);
     }
 
     // Upstream 8d91169c: "watched all of it" is one viewer's state. It reaches the composer through that viewer's own

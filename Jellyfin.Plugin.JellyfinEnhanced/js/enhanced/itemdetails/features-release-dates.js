@@ -20,20 +20,37 @@
 
   // client/generated-shared/stub/client/src/features/details-providers/page.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/details-providers/page");
-  var export7 = /* @__PURE__ */ sharedExport(shared2, "lookupDetailsItem");
-  var export10 = /* @__PURE__ */ sharedExport(shared2, "sessionLease");
+  var export2 = /* @__PURE__ */ sharedExport(shared2, "lookupDetailsItem");
+  var export52 = /* @__PURE__ */ sharedExport(shared2, "sessionLease");
 
   // client/generated-shared/stub/client/src/features/details-providers/wire.ts
   var shared3 = /* @__PURE__ */ sharedModule("features/details-providers/wire");
-  var export12 = /* @__PURE__ */ sharedExport(shared3, "decodeDetailsItem");
-  var export52 = /* @__PURE__ */ sharedExport(shared3, "field");
+  var export53 = /* @__PURE__ */ sharedExport(shared3, "field");
   var export6 = /* @__PURE__ */ sharedExport(shared3, "int");
   var export8 = /* @__PURE__ */ sharedExport(shared3, "list");
+  var export9 = /* @__PURE__ */ sharedExport(shared3, "num");
   var export11 = /* @__PURE__ */ sharedExport(shared3, "str");
+
+  // client/src/features/details-providers/series-ids.ts
+  async function lookupSeriesIds(helpers, itemId, seriesId, userId) {
+    const Tmdb = export11(await export5(export1("Details page")).own.features?.knownAhead?.(itemId, "seriesTmdb"));
+    return Tmdb ? { ProviderIds: { Tmdb } } : export2(helpers, seriesId, true, userId);
+  }
 
   // client/generated-shared/stub/client/src/features/details-providers/links.ts
   var shared4 = /* @__PURE__ */ sharedModule("features/details-providers/links");
-  var export2 = /* @__PURE__ */ sharedExport(shared4, "pathSegment");
+  var export22 = /* @__PURE__ */ sharedExport(shared4, "pathSegment");
+
+  // client/src/features/shared/host.ts
+  function bridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must initialize first");
+    return host.JellyfinEnhanced;
+  }
+
+  // client/src/features/shared/date-locale.ts
+  var dateLocale = () => bridge().core?.mediaLanguage?.dateLocale?.();
+  var shortDate = (date) => date.toLocaleDateString(dateLocale(), { day: "numeric", month: "short", year: "numeric" });
 
   // client/src/features/details-providers/release-domain.ts
   function todayIso(now) {
@@ -51,7 +68,7 @@
       d = new Date(dateStr);
     }
     if (isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString(void 0, { year: "numeric", month: "short", day: "numeric" });
+    return shortDate(d);
   }
   var MOVIE_RELEASE_BUCKETS = [
     { types: [1, 2, 3], icon: "local_movies", titleKey: "calendar_cinema_release", type: "cinema" },
@@ -59,10 +76,10 @@
     { types: [5], icon: "album", titleKey: "calendar_physical_release", type: "physical" }
   ];
   function decodeCountries(value) {
-    return export8(export52(value, "results")).map((entry) => ({
-      iso: export11(export52(entry, "iso_3166_1")),
-      dates: export8(export52(entry, "release_dates")).flatMap((date) => {
-        const type = export6(export52(date, "type")), releaseDate = export11(export52(date, "release_date"));
+    return export8(export53(value, "results")).map((entry) => ({
+      iso: export11(export53(entry, "iso_3166_1")),
+      dates: export8(export53(entry, "release_dates")).flatMap((date) => {
+        const type = export6(export53(date, "type")), releaseDate = export11(export53(date, "release_date"));
         return type !== void 0 && releaseDate ? [{ type, release_date: releaseDate }] : [];
       })
     }));
@@ -99,20 +116,20 @@
     return { date, icon: "tv_guide", titleKey: "calendar_episode", type: "episode" };
   }
   function seriesReleaseInfo(data) {
-    const date = export11(export52(export52(data, "next_episode_to_air"), "air_date")) || export11(export52(export52(data, "last_episode_to_air"), "air_date"));
+    const date = export11(export53(export53(data, "next_episode_to_air"), "air_date")) || export11(export53(export53(data, "last_episode_to_air"), "air_date"));
     return date ? [episodeInfo(date)] : [];
   }
   function seasonReleaseInfo(data, today) {
-    const episodes = export52(data, "episodes");
+    const episodes = export53(data, "episodes");
     if (!Array.isArray(episodes) || episodes.length === 0) return [];
-    const withDates = episodes.map((episode) => export11(export52(episode, "air_date"))).filter((date2) => !!date2);
+    const withDates = episodes.map((episode) => export11(export53(episode, "air_date"))).filter((date2) => !!date2);
     if (withDates.length === 0) return [];
     const upcoming = withDates.find((date2) => date2 >= today);
     const date = upcoming ?? withDates[withDates.length - 1];
     return date ? [episodeInfo(date)] : [];
   }
   function episodeReleaseInfo(data) {
-    const date = export11(export52(data, "air_date"));
+    const date = export11(export53(data, "air_date"));
     return date ? [episodeInfo(date)] : [];
   }
   function premiereDate(value) {
@@ -129,41 +146,37 @@
   var RELEASEDATE_GUARDED_CACHE_TTL = 30 * 1e3;
   var cacheTtl = () => ctx.peer("spoilerBlur")?.hasAnyState?.() ? RELEASEDATE_GUARDED_CACHE_TTL : RELEASEDATE_CACHE_TTL;
   var releaseDateCache = /* @__PURE__ */ new Map();
-  var releaseLookups = /* @__PURE__ */ new Map();
   var guardRevision = 0;
   var releaseOwner = null;
   function resetReleaseOwner() {
     guardRevision++;
     releaseOwner = null;
     releaseDateCache.clear();
-    dropUnclaimedLookups();
     document.querySelectorAll(".mediaInfoItem-releaseDate").forEach((chip) => chip.remove());
   }
   function currentReleaseOwner() {
     if (!releaseOwner || !releaseOwner()) {
       resetReleaseOwner();
-      releaseOwner = export10(JE.session);
+      releaseOwner = export52(JE.session);
     }
     return releaseOwner;
-  }
-  function dropUnclaimedLookups() {
-    for (const entry of releaseLookups.values()) {
-      if (entry.visit && !entry.claimed) entry.ctl?.abort();
-    }
-    releaseLookups.clear();
   }
   function forgetReleaseDates() {
     guardRevision++;
     releaseDateCache.clear();
-    dropUnclaimedLookups();
     document.querySelectorAll(".mediaInfoItem-releaseDate").forEach((chip) => chip.remove());
   }
   window.addEventListener("je:spoiler-state-changed", forgetReleaseDates);
+  var watchedRevision = 0;
+  JE.core.lifecycle?.register("release-dates").addListener(window, "je:spoiler-watched-changed", () => {
+    watchedRevision++;
+    releaseDateCache.clear();
+  });
   var regionListener = null;
   function listenForRegionChange() {
     regionListener?.abort();
     regionListener = new AbortController();
-    window.addEventListener("je:elsewhere-region-changed", forgetReleaseDates, { signal: regionListener.signal });
+    window.addEventListener("je:elsewhere-region-changed", refreshReleaseDates, { signal: regionListener.signal });
   }
   listenForRegionChange();
   JE.session?.onUserChange("release-dates", () => {
@@ -183,28 +196,27 @@
   var TmdbFailure = class extends Error {
   };
   function tmdbGet(path) {
-    const client = export0();
-    const url = client.getUrl(`/JellyfinEnhanced/tmdb${path}`);
-    return fetch(url, { headers: { Authorization: `MediaBrowser Token="${client.accessToken()}"` } }).then((response) => response.ok ? response.json() : response.status === 404 ? Promise.resolve(null) : Promise.reject(`API Error: ${response.status}`)).catch((error) => {
+    return JE.core.api.fetch(export0().getUrl(`/JellyfinEnhanced/tmdb${path}`), { skipRetry: true }).catch((error) => {
+      if (export9(export53(error, "status")) === 404) return null;
       console.error(`🪼 Jellyfin Enhanced: Release Date: TMDB request failed for ${path}`, error);
       throw new TmdbFailure(String(error));
     });
   }
-  async function resolveReleaseInfo(item, userId) {
+  async function resolveReleaseInfo(itemId, item, userId) {
     const mediaType = item?.Type;
     if (!item) return [];
     if (mediaType === "Movie") {
       const tmdbId = item.ProviderIds.Tmdb;
-      return tmdbId ? movieReleaseInfo(await tmdbGet(`/movie/${export2(tmdbId)}/release_dates`), await releaseRegion()) : [];
+      return tmdbId ? movieReleaseInfo(await tmdbGet(`/movie/${export22(tmdbId)}/release_dates`), await releaseRegion()) : [];
     }
     if (mediaType === "Series") {
       const tmdbId = item.ProviderIds.Tmdb;
-      return tmdbId ? seriesReleaseInfo(await tmdbGet(`/tv/${export2(tmdbId)}`)) : [];
+      return tmdbId ? seriesReleaseInfo(await tmdbGet(`/tv/${export22(tmdbId)}`)) : [];
     }
     if (mediaType === "Season" || mediaType === "Episode") {
-      const seriesTmdbId = item.SeriesId ? (await export7(JE.helpers, item.SeriesId, true, userId))?.ProviderIds.Tmdb : void 0;
+      const seriesTmdbId = item.SeriesId ? (await lookupSeriesIds(JE.helpers, itemId, item.SeriesId, userId))?.ProviderIds.Tmdb : void 0;
       if (!seriesTmdbId) return [];
-      const show = export2(seriesTmdbId);
+      const show = export22(seriesTmdbId);
       if (mediaType === "Season") {
         return item.IndexNumber != null ? seasonReleaseInfo(await tmdbGet(`/tv/${show}/season/${item.IndexNumber}`), todayIso(/* @__PURE__ */ new Date())) : [];
       }
@@ -214,17 +226,20 @@
     }
     return [];
   }
+  var RETRY_AFTER_FAILURE = 60 * 1e3;
+  var failedLookups = /* @__PURE__ */ new WeakMap();
   async function displayReleaseDate(itemId, container) {
     const owner = currentReleaseOwner();
     const existing = container.querySelectorAll(".mediaInfoItem-releaseDate");
     if (existing.length > 0) {
-      if (existing[0]?.dataset.itemId === itemId) return;
+      const first = existing[0], failedAt = first && failedLookups.get(first);
+      if (first?.dataset.itemId === itemId && (failedAt === void 0 || Date.now() - failedAt < RETRY_AFTER_FAILURE)) return;
       existing.forEach((element) => element.remove());
     }
     const now = Date.now();
     const cached = releaseDateCache.get(itemId);
     if (cached && now - cached.ts < cacheTtl()) {
-      if (cached.infos.length > 0) renderReleaseDateChips(container, itemId, cached.infos);
+      container.append(...releaseDateChips(itemId, cached.infos));
       return;
     }
     const placeholder = document.createElement("div");
@@ -233,42 +248,45 @@
     placeholder.style.display = "none";
     container.appendChild(placeholder);
     const performFetch = async () => {
-      let entry;
-      const epoch = JE.session ? JE.session.getEpoch() : 0;
-      const revision = guardRevision;
-      let cutShort = false;
+      const revision = guardRevision, watchedThen = watchedRevision, room = [placeholder];
+      let painted = false;
       try {
         const userId = export3();
-        const lookupNow = async () => resolveReleaseInfo(await export7(JE.helpers, itemId, true, userId), userId);
-        entry = releaseLookups.get(itemId);
-        if (entry) entry.claimed = true;
-        else releaseLookups.set(itemId, entry = { promise: lookupNow(), visit: null, claimed: true, ctl: null });
-        const claimed = entry;
-        const infos = claimed.visit ? await claimed.promise.catch((error) => {
-          if (!owner() || JE.session && !JE.session.isCurrent(epoch)) {
-            cutShort = true;
-            throw error;
-          }
-          return lookupNow();
-        }) : await claimed.promise;
-        if (releaseLookups.get(itemId) === claimed) releaseLookups.delete(itemId);
-        const superseded = !owner() || revision !== guardRevision || JE.session && !JE.session.isCurrent(epoch);
-        if (superseded) {
-          placeholder.remove();
+        const item = await export2(JE.helpers, itemId, true, userId);
+        placeholder.style.cssText = "visibility: hidden; min-width: 7em;";
+        placeholder.textContent = " ";
+        if (item?.Type === "Movie") {
+          const second = placeholder.cloneNode(true);
+          placeholder.after(second);
+          room.push(second);
+        }
+        requestAnimationFrame(() => {
+          painted = true;
+        });
+        const infos = await resolveReleaseInfo(itemId, item, userId);
+        if (!owner() || revision !== guardRevision) {
+          room.forEach((chip) => {
+            chip.remove();
+          });
           return;
         }
-        releaseDateCache.set(itemId, { infos, ts: now });
-        await new Promise((resolve) => requestAnimationFrame(() => resolve()));
-        if (!owner() || revision !== guardRevision || !placeholder.isConnected) {
-          placeholder.remove();
-          return;
-        }
-        if (infos.length > 0) fillReleaseDateChips(placeholder, infos);
-        else placeholder.remove();
+        if (watchedThen === watchedRevision) releaseDateCache.set(itemId, { infos, ts: now });
+        if (!placeholder.isConnected) return;
+        fillReleaseDateChips(room, infos);
+        if (!painted) room.slice(infos.length).forEach((chip) => {
+          chip.remove();
+        });
       } catch (error) {
-        if (entry && releaseLookups.get(itemId) === entry) releaseLookups.delete(itemId);
-        placeholder.remove();
-        if (cutShort || !owner() || revision !== guardRevision || JE.session && !JE.session.isCurrent(epoch)) return;
+        if (!owner() || revision !== guardRevision) {
+          room.forEach((chip) => {
+            chip.remove();
+          });
+          return;
+        }
+        if (!painted) room.forEach((chip) => {
+          chip.style.display = "none";
+        });
+        failedLookups.set(placeholder, Date.now());
         if (!(error instanceof TmdbFailure)) console.error(`🪼 Jellyfin Enhanced: Release Date: Error fetching release info for ${itemId}:`, error);
       }
     };
@@ -303,11 +321,7 @@
     ensureReleaseDateIconFont();
     chip.classList.add(`je-release-date-${info.type}`);
     chip.title = JE.t(info.titleKey);
-    chip.style.display = "inline-flex";
-    chip.style.alignItems = "center";
-    chip.style.gap = "0.3em";
-    chip.style.whiteSpace = "nowrap";
-    chip.style.margin = "0 1em 0 0 !important";
+    chip.style.cssText = "display: inline-flex; align-items: center; gap: 0.3em; white-space: nowrap;";
     const icon = document.createElement("span");
     icon.className = "je-release-date-icon";
     icon.style.fontSize = "inherit";
@@ -316,53 +330,52 @@
     date.textContent = formatReleaseDate(info.date);
     chip.replaceChildren(icon, date);
   }
-  function fillReleaseDateChips(placeholder, infos) {
-    const [first, ...rest] = infos;
-    if (!first) return;
-    fillReleaseDateChip(placeholder, first);
-    let anchor = placeholder;
-    for (const info of rest) {
-      const chip = document.createElement("div");
-      chip.className = "mediaInfoItem mediaInfoItem-releaseDate";
-      chip.dataset.itemId = placeholder.dataset.itemId ?? "";
+  function fillReleaseDateChips(room, infos) {
+    let last = room[0];
+    infos.forEach((info, index) => {
+      const chip = room[index] ?? last?.cloneNode();
       fillReleaseDateChip(chip, info);
-      anchor.after(chip);
-      anchor = chip;
-    }
+      if (!chip.parentNode) last?.after(chip);
+      last = chip;
+    });
   }
-  function renderReleaseDateChips(container, itemId, infos) {
-    for (const info of infos) {
+  function releaseDateChips(itemId, infos) {
+    return infos.map((info) => {
       const chip = document.createElement("div");
       chip.className = "mediaInfoItem mediaInfoItem-releaseDate";
       chip.dataset.itemId = itemId;
       fillReleaseDateChip(chip, info);
-      container.appendChild(chip);
-    }
-  }
-  function prefetchReleaseDate(itemId, rawItem, visit) {
-    currentReleaseOwner();
-    const cached = releaseDateCache.get(itemId);
-    if (cached && Date.now() - cached.ts < cacheTtl() || releaseLookups.has(itemId)) return;
-    const ctl = new AbortController();
-    const userId = export3();
-    const item = export12(rawItem);
-    const lookup = () => resolveReleaseInfo(item, userId);
-    const manager = JE.core?.api?.manager;
-    const promise = typeof manager?.withConcurrencyLimit === "function" ? manager.withConcurrencyLimit(lookup, { signal: ctl.signal }) : lookup();
-    promise.catch(() => {
+      return chip;
     });
-    releaseLookups.set(itemId, { promise, visit, claimed: false, ctl });
   }
-  function discardReleasePrefetch(visit) {
-    for (const [itemId, entry] of releaseLookups) {
-      if (entry.visit !== visit || entry.claimed) continue;
-      entry.ctl?.abort();
-      releaseLookups.delete(itemId);
-    }
+  function refreshReleaseDates() {
+    guardRevision++;
+    releaseDateCache.clear();
+    const first = document.querySelector("#itemDetailPage:not(.hide) .mediaInfoItem-releaseDate");
+    const row = first?.parentElement, itemId = first?.dataset.itemId;
+    const shown = () => [...row?.querySelectorAll(".mediaInfoItem-releaseDate") ?? []].filter((chip) => chip.dataset.itemId === itemId);
+    document.querySelectorAll(".mediaInfoItem-releaseDate").forEach((chip) => {
+      if (!row?.contains(chip)) chip.remove();
+    });
+    if (!itemId) return;
+    const owner = currentReleaseOwner(), revision = guardRevision, userId = export3(), now = Date.now();
+    const show = (infos) => {
+      const before = shown();
+      if (!owner() || revision !== guardRevision || !before.length) return;
+      before[0]?.before(...releaseDateChips(itemId, infos));
+      before.forEach((chip) => {
+        chip.remove();
+      });
+    };
+    void export2(JE.helpers, itemId, true, userId).then((item) => resolveReleaseInfo(itemId, item, userId)).then((infos) => {
+      if (owner() && revision === guardRevision) releaseDateCache.set(itemId, { infos, ts: now });
+      show(infos);
+    }, () => {
+      show([]);
+    });
   }
   internal.displayReleaseDate = displayReleaseDate;
-  internal.prefetchReleaseDate = prefetchReleaseDate;
-  internal.discardReleasePrefetch = discardReleasePrefetch;
+  internal.refreshReleaseDates = refreshReleaseDates;
 })();
 })();
 //# sourceMappingURL=features-release-dates.js.map

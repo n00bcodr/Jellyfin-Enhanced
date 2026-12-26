@@ -1,34 +1,59 @@
-using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
+using Jellyfin.Data.Enums;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
 {
     public static class ProviderHelper
     {
-        /// <summary>
-        /// Returns the ItemId with the highest score based on how many provider IDs match.
-        /// Accepts any number of providers.
-        /// </summary>
-        /// <param name="providers">List of (Provider, Value) tuples.</param>
-        /// <param name="itemMap">Dictionary mapping (Provider, Value) to ItemId.</param>
-        public static Guid? GetBestItemId(
-            IEnumerable<(string Provider, string Value)> providers,
-            Dictionary<(string Provider, string Value), Guid> itemMap)
-        {
-            var scoreMap = new Dictionary<Guid, int>();
+        /// <summary>The library's movie or series an event is about, or null when the library has none.</summary>
+        public static Guid? FindTitle(ArrItem e, IReadOnlyDictionary<(string Provider, string Value), List<ProviderMatch>> matches, Func<Guid, bool> canOpen)
+            => FindItem(GetProviders(e), matches, e.Type == "Series" ? BaseItemKind.Series : BaseItemKind.Movie, canOpen);
 
-            foreach (var (provider, value) in providers)
+        /// <summary>The library's episode an event is about, or null when the library has none.</summary>
+        public static Guid? FindEpisode(ArrItem e, IReadOnlyDictionary<(string Provider, string Value), List<ProviderMatch>> matches, Func<Guid, bool> canOpen)
+            => FindItem(GetEpisodeProviders(e), matches, BaseItemKind.Episode, canOpen);
+
+        /// <summary>
+        /// Of the items of the wanted kind: one the caller can open, then the one that carries most of the ids.
+        /// </summary>
+        private static Guid? FindItem(
+            List<(string Provider, string Value)> providers,
+            IReadOnlyDictionary<(string Provider, string Value), List<ProviderMatch>> matches,
+            BaseItemKind wanted,
+            Func<Guid, bool> canOpen)
+        {
+            var candidates = new Dictionary<Guid, (int Fit, int Ids)>();
+            foreach (var key in providers)
             {
-                if (!string.IsNullOrWhiteSpace(value) &&
-                    itemMap.TryGetValue((provider, value), out var itemId))
+                if (!matches.TryGetValue(key, out var items)) continue;
+                foreach (var item in items)
                 {
-                    scoreMap[itemId] = scoreMap.GetValueOrDefault(itemId) + 1;
+                    var fit = Fit(key.Provider, item.Kind, wanted);
+                    if (fit == 0) continue;
+                    var known = candidates.GetValueOrDefault(item.ItemId);
+                    candidates[item.ItemId] = (Math.Max(known.Fit, fit), known.Ids + 1);
                 }
             }
 
-            if (scoreMap.Count == 0)
-                return null;
+            if (candidates.Count == 0) return null;
+            if (candidates.Count == 1) return candidates.Keys.First();
+            return candidates
+                .OrderByDescending(c => c.Value.Fit)
+                .ThenByDescending(c => canOpen(c.Key))
+                .ThenByDescending(c => c.Value.Ids)
+                .First().Key;
+        }
 
-            return scoreMap.MaxBy(kv => kv.Value).Key;
+        /// <summary>How well an item fits: 2 is the wanted kind, 1 possible, 0 another title.</summary>
+        private static int Fit(string provider, BaseItemKind? kind, BaseItemKind wanted)
+        {
+            if (kind == wanted) return 2;
+            // An item of unknown kind stays, so that its access is checked.
+            if (kind == null) return 1;
+            // Shoko's numbers name one title whatever its kind: Shokofin files an anime film as a movie, and
+            // puts the series' number on its seasons and episodes too.
+            if (!provider.StartsWith("Shoko ", StringComparison.Ordinal)) return 0;
+            return wanted == BaseItemKind.Series && kind == BaseItemKind.Movie ? 2 : 1;
         }
 
         public static List<(string Provider, string Value)> GetProviders(ArrItem e) 
@@ -57,17 +82,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
                     providers.Add((p, v));
             }
 
+            // Sonarr sends 0 for an id it does not know.
+            void AddNumber(string p, int? id)
+            {
+                if (id > 0) Add(p, id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+
             if (includeNormal)
             {
-                Add("Tvdb", e.TvdbId?.ToString());
-                Add("Tmdb", e.TmdbId?.ToString());
+                AddNumber("Tvdb", e.TvdbId);
+                AddNumber("Tmdb", e.TmdbId);
                 Add("Imdb", e.ImdbId);
                 Add("Shoko Series", e.ShokoSeriesId?.ToString());
             }
 
             if (includeEpisode)
             {
-                Add("Tvdb", e.EpisodeTvdbId?.ToString());
+                AddNumber("Tvdb", e.EpisodeTvdbId);
                 Add("Imdb", e.EpisodeImdbId);
                 Add("Shoko Episode", e.ShokoEpisodeId?.ToString());
             }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -11,8 +12,10 @@ using System.Threading.Tasks;
 using MediaBrowser.Common.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PublicApi;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Mdblist;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 {
@@ -37,6 +40,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         // any other call this service makes, so it gets more room than the
         // default before treating a slow response as a failure.
         private static readonly TimeSpan BatchRequestTimeout = TimeSpan.FromSeconds(90);
+        private const int BatchReplyBytes = 8 * Shared.Arr.PublicServiceHttp.MaxReplyBytes;
         // A "found" title's ratings drift slowly but rarely disappear, so
         // re-check occasionally rather than freezing at first-fetch accuracy.
         private static readonly TimeSpan PositiveTtl = TimeSpan.FromDays(7);
@@ -44,8 +48,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         // For a CONFIRMED "no match" answer only. An unconfirmed (failed)
         // lookup retries much sooner. See MdblistCacheEntry.Confirmed.
         private static readonly TimeSpan RetryTtl = TimeSpan.FromHours(1);
-        private static readonly TimeSpan SaveDebounce = TimeSpan.FromSeconds(10);
-        private static readonly TimeSpan SaveMaxWait = TimeSpan.FromMinutes(2);
         private const int CurrentSchemaVersion = 2;
         // Titles kept in memory and in mdblist-ratings.json. Well above a library's movies and series:
         // the library-wide fetch, the ratings sync and the rating tags all read this cache.
@@ -66,11 +68,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             public readonly SemaphoreSlim Semaphore = new(1, 1);
             public int Refs;
         }
-        private readonly object _saveLock = new();
-        private volatile bool _dirty;
-        private long _firstDirtyTicks;
-        private Timer? _debounceSaveTimer;
-        private volatile bool _disposed;
+        private readonly CappedSave _save;
+
+        // The titles whose own lookup failed, and when. They come last in the next row, so that one MDBList fails for every time
+        // does not keep the ones behind it from their turn. Not forgotten by time: the task may run once a week only.
+        private readonly BoundedMap<string, long> _failedAlone = new(MaxCacheEntries);
 
         // Live account/quota status from MDBList's own GET /user endpoint, the
         // authoritative source for remaining requests rather than a
@@ -102,13 +104,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         /// <inheritdoc cref="UserLookupsPerWindow"/>
         public static readonly TimeSpan UserLookupWindow = TimeSpan.FromHours(24);
 
-        private readonly Dictionary<string, (DateTime Start, int Lookups)> _userLookups = new();
+        private readonly UserLookupBudget _userLookups = new(UserLookupsPerWindow, UserLookupWindow);
 
         public MdblistService(IHttpClientFactory httpClientFactory, IApplicationPaths applicationPaths, Logger logger)
         {
             _httpClientFactory = httpClientFactory;
             _applicationPaths = applicationPaths;
             _logger = logger;
+            _save = new CappedSave(SaveToDisk);
+            // What is on disk was learned with this key: one saved before the first lookup is another one, too.
+            _keyInUse = JellyfinEnhanced.Instance?.Configuration?.MdblistApiKey;
             LoadFromDisk();
         }
 
@@ -153,20 +158,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                         return cached;
                     }
 
+                    var before = cached;
                     var fetched = await FetchFromMdblistAsync(mediaType, tmdbId, cancellationToken).ConfigureAwait(false);
                     // A caller that gave up must not publish anything: the cache is
                     // shared with the tag-rating warmers and every other viewer.
                     cancellationToken.ThrowIfCancellationRequested();
-                    fetched = KeepLastGood(cached, fetched);
-                    _cache[key] = fetched;
-                    // Expired entries without ratings go at once; past the cap, the oldest. Expired ratings
-                    // stay: a failed refresh keeps them (KeepLastGood) and rating tags show them meanwhile.
-                    foreach (var entry in _cache.Where(e => !e.Value.Found && IsExpired(e.Value)).ToList()) _cache.TryRemove(entry);
-                    foreach (var entry in _cache.OrderBy(e => e.Value.FetchedAtUnixMs).Take(_cache.Count - MaxCacheEntries).ToList()) _cache.TryRemove(entry);
-                    ScheduleDebouncedSave();
+                    // A batch may have brought the scores meanwhile: a failure does not take them away.
+                    if (!_cache.TryGetValue(key, out cached) || fetched.Confirmed || IsExpired(cached) || FailedAtUnixMs(mediaType, tmdbId) != null)
+                    {
+                        _cache[key] = cached = KeepLastGood(cached, fetched);
+                        ProviderCache.Trim(_cache, MaxCacheEntries, IsExpired, e => (e.Found, e.Confirmed, e.FetchedAtUnixMs));
+                        _save.Schedule();
+                    }
+
                     // Posters read the server tag cache's copy of these scores: publish a change now, not at its next reconcile.
-                    if (TagSourceRatings.FromMdblist(cached) != TagSourceRatings.FromMdblist(fetched)) MediaTagsApi.TagCache.PublishSourceRatings(tmdbId);
-                    return fetched;
+                    // Also what a batch brought meanwhile, which publishes nothing itself.
+                    if (TagSourceRatings.FromMdblist(before) != TagSourceRatings.FromMdblist(cached)) MediaTagsApi.TagCache.PublishSourceRatings(tmdbId);
+                    return cached;
                 }
                 finally
                 {
@@ -186,12 +194,46 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             }
         }
 
-        private static bool IsExpired(MdblistCacheEntry entry)
+        private bool IsExpired(MdblistCacheEntry entry)
         {
-            if (entry.RetryAfterUnixMs is { } retryAfter) return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= retryAfter;
+            if (entry.RetryAfterUnixMs is { } retryAfter)
+            {
+                return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= retryAfter || FailedWithAnotherKey(retryAfter - (long)RetryTtl.TotalMilliseconds);
+            }
             var age = DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeMilliseconds(entry.FetchedAtUnixMs);
             if (entry.Found) return age > PositiveTtl;
-            return age > (entry.Confirmed ? NegativeTtl : RetryTtl);
+            return entry.Confirmed ? age > NegativeTtl : age > RetryTtl || FailedWithAnotherKey(entry.FetchedAtUnixMs);
+        }
+
+        // The key in use and since when, under _accountStatusLock.
+        private string? _keyInUse;
+        private long _keyInUseSinceUnixMs = long.MinValue;
+
+        /// <summary>
+        /// The key in use. What was learned with the one before says nothing about it, neither its account's quota nor a
+        /// pause it was told to make, and a title that failed with that one is asked for again (<see cref="IsExpired"/>).
+        /// </summary>
+        private string? ApiKey()
+        {
+            var apiKey = JellyfinEnhanced.Instance?.Configuration?.MdblistApiKey;
+            lock (_accountStatusLock)
+            {
+                if (apiKey == _keyInUse) return apiKey;
+                if (_keyInUse != null)
+                {
+                    _keyInUseSinceUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    _accountStatus = null;
+                    _statusFedByHeadersUnixMs = _pausedUntilUnixMs = 0;
+                }
+                _keyInUse = apiKey;
+                return apiKey;
+            }
+        }
+
+        private bool FailedWithAnotherKey(long failedAtUnixMs)
+        {
+            _ = ApiKey();
+            lock (_accountStatusLock) return failedAtUnixMs < _keyInUseSinceUnixMs;
         }
 
         /// <summary>
@@ -210,6 +252,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 Ids = previous.Ids,
                 FetchedAtUnixMs = previous.FetchedAtUnixMs,
                 RetryAfterUnixMs = fresh.FetchedAtUnixMs + (long)RetryTtl.TotalMilliseconds,
+                BatchFailed = fresh.BatchFailed,
             };
         }
 
@@ -236,25 +279,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 
         /// <summary>Counts one quota-spending lookup for <paramref name="user"/>; false when its share for the
         /// current <see cref="UserLookupWindow"/> is used up.</summary>
-        public bool TryUseUserLookup(string user)
-        {
-            var now = DateTime.UtcNow;
-            lock (_userLookups)
-            {
-                if (!_userLookups.TryGetValue(user, out var used) || now - used.Start >= UserLookupWindow)
-                {
-                    used = (now, 0);
-                }
-
-                if (used.Lookups >= UserLookupsPerWindow)
-                {
-                    return false;
-                }
-
-                _userLookups[user] = (used.Start, used.Lookups + 1);
-                return true;
-            }
-        }
+        public bool TryUseUserLookup(string user) => _userLookups.TryUse(user, ApiKey(), DateTimeOffset.UtcNow);
 
         /// <summary>True when this title has no cached entry yet, or its cached entry
         /// is stale enough to be worth a real MDBList lookup (see IsExpired). Used by
@@ -267,6 +292,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             var key = CacheKey(mediaType, tmdbId);
             return !_cache.TryGetValue(key, out var entry) || IsExpired(entry);
         }
+
+        /// <summary>When the last lookup of this title failed (Unix ms); null when it did not, or there was none.</summary>
+        internal long? FailedAtUnixMs(string mediaType, string tmdbId) => GetCachedEntry(mediaType, tmdbId) switch
+        {
+            { RetryAfterUnixMs: { } retryAfter } => retryAfter - (long)RetryTtl.TotalMilliseconds,
+            { Found: false, Confirmed: false } entry => entry.FetchedAtUnixMs,
+            _ => null,
+        };
 
         /// <summary>TMDB's score, converted to Jellyfin's native 0-10 CommunityRating
         /// range, or null if MDBList has none. MDBList's own "tmdb" source is already
@@ -328,6 +361,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private async Task<MdblistAccountStatus?> GetAccountStatusCoreAsync(CancellationToken cancellationToken, bool forceRefresh, string? apiKeyOverride, bool quotaGateHeld)
         {
             var testingOverride = !string.IsNullOrWhiteSpace(apiKeyOverride);
+            var apiKey = testingOverride ? apiKeyOverride : ApiKey();
 
             if (!forceRefresh && !testingOverride)
             {
@@ -345,7 +379,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 }
             }
 
-            var apiKey = testingOverride ? apiKeyOverride : JellyfinEnhanced.Instance?.Configuration?.MdblistApiKey;
             if (string.IsNullOrWhiteSpace(apiKey)) return null;
 
             long query, spentAtStart;
@@ -357,8 +390,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 
             try
             {
-                var client = _httpClientFactory.CreateClient();
-                client.Timeout = RequestTimeout;
+                using var client = Shared.Arr.PublicServiceHttp.CreateClient(_httpClientFactory, RequestTimeout);
 
                 var url = $"{ApiBase}/user?apikey={Uri.EscapeDataString(apiKey)}";
                 using var response = await client.GetAsync(url, cancellationToken).ConfigureAwait(false);
@@ -372,12 +404,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
                 var root = doc.RootElement;
 
+                // Taken as 0, a missing number would stop every lookup until the next status.
+                if (GetNullableInt(root, "rate_limit_remaining") is not { } remaining)
+                {
+                    _logger.Warning("[MDBList] The account status does not say how many requests are left");
+                    return null;
+                }
+
                 var status = new MdblistAccountStatus
                 {
                     Plan = root.TryGetProperty("plan", out var planEl) && planEl.ValueKind == JsonValueKind.String ? (planEl.GetString() ?? string.Empty) : string.Empty,
                     IsSupporter = root.TryGetProperty("is_supporter", out var supEl) && supEl.ValueKind == JsonValueKind.True,
                     RateLimit = GetNullableInt(root, "rate_limit") ?? 0,
-                    RateLimitRemaining = GetNullableInt(root, "rate_limit_remaining") ?? 0,
+                    RateLimitRemaining = remaining,
                     RateLimitResetUnixSeconds = GetNullableLong(root, "rate_limit_reset") ?? 0,
                     FetchedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 };
@@ -389,6 +428,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 {
                     lock (_accountStatusLock)
                     {
+                        // Another key was saved meanwhile: this is not its account.
+                        if (apiKey != _keyInUse) return status;
                         // A query older than the one already published is
                         // superseded; otherwise take off whatever was spent
                         // locally after it was sent, which its answer may not
@@ -416,10 +457,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             }
         }
 
-        private void RecordQuotaSpent()
+        private void RecordQuotaSpent(string apiKey)
         {
             lock (_accountStatusLock)
             {
+                // Another key was saved meanwhile: its account has not paid for this.
+                if (apiKey != _keyInUse) return;
                 _quotaSpent++;
                 if (_accountStatus != null)
                 {
@@ -438,12 +481,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 
         /// <summary>Reads MDBList's own rate-limit answer off a response: the
         /// X-RateLimit-* headers replace the locally counted quota (so /user is
-        /// polled far less), and a 429 pauses every call for Retry-After.</summary>
-        private void ObserveRateLimit(HttpResponseMessage response)
+        /// polled far less), and a 429 pauses every call for Retry-After. Not when another
+        /// key was saved since the request was sent.</summary>
+        private void ObserveRateLimit(HttpResponseMessage response, string apiKey)
         {
             var headers = response.Headers;
             lock (_accountStatusLock)
             {
+                if (apiKey != _keyInUse) return;
                 if (_accountStatus != null)
                 {
                     if (headers.TryGetValues("X-RateLimit-Remaining", out var rem) && int.TryParse(rem.FirstOrDefault(), out var remaining))
@@ -475,8 +520,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 
         private async Task<MdblistCacheEntry> FetchFromMdblistAsync(string mediaType, string tmdbId, CancellationToken cancellationToken, bool quotaGateHeld = false)
         {
+            var apiKey = ApiKey();
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var apiKey = JellyfinEnhanced.Instance?.Configuration?.MdblistApiKey;
             if (string.IsNullOrWhiteSpace(apiKey))
             {
                 return new MdblistCacheEntry { Found = false, Confirmed = false, FetchedAtUnixMs = now };
@@ -503,8 +548,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             try
             {
                 var mdblistType = mediaType == "tv" ? "show" : "movie";
-                var client = _httpClientFactory.CreateClient();
-                client.Timeout = RequestTimeout;
+                using var client = Shared.Arr.PublicServiceHttp.CreateClient(_httpClientFactory, RequestTimeout);
 
                 var url = $"{ApiBase}/tmdb/{mdblistType}/{tmdbId}?apikey={Uri.EscapeDataString(apiKey)}";
                 using var response = await client.GetAsync(url, cancellationToken).ConfigureAwait(false);
@@ -513,11 +557,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 // status immediately: a burst of back-to-back calls within the
                 // same AccountStatusTtl window should still throttle correctly
                 // rather than all reading the same stale "remaining" value.
-                RecordQuotaSpent();
-                ObserveRateLimit(response);
+                RecordQuotaSpent(apiKey);
+                ObserveRateLimit(response, apiKey);
 
                 if (!response.IsSuccessStatusCode)
                 {
+                    if (response.StatusCode == System.Net.HttpStatusCode.NotFound
+                        && IsErrorAnswer(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)))
+                    {
+                        return new MdblistCacheEntry { Found = false, Confirmed = true, FetchedAtUnixMs = now };
+                    }
+
                     _logger.Warning($"[MDBList] Query failed ({(int)response.StatusCode}) for {mediaType}:{tmdbId}");
                     return new MdblistCacheEntry { Found = false, Confirmed = false, FetchedAtUnixMs = now };
                 }
@@ -555,14 +605,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         ///
         /// Returns a tmdbId to parsed entry map for whichever requested ids
         /// MDBList answered with scores (an absent id is not a "no match":
-        /// GetMediaBatchWithinReserveAsync asks its own lookup). Returns null
+        /// LookUpWithinReserveAsync asks for it by itself). Returns null
         /// on failure (bad key, network error, quota exhausted, not a list).
         /// </summary>
         private async Task<Dictionary<string, MdblistCacheEntry>?> GetMediaBatchAsync(string mediaType, IReadOnlyList<string> tmdbIds, CancellationToken cancellationToken)
         {
             if (tmdbIds == null || tmdbIds.Count == 0) return new Dictionary<string, MdblistCacheEntry>();
 
-            var apiKey = JellyfinEnhanced.Instance?.Configuration?.MdblistApiKey;
+            var apiKey = ApiKey();
             if (string.IsNullOrWhiteSpace(apiKey)) return null;
 
             if (IsPaused()) return null;
@@ -579,22 +629,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             try
             {
                 var mdblistType = mediaType == "tv" ? "show" : "movie";
-                var client = _httpClientFactory.CreateClient();
                 // A whole-library call can carry a large request body and take
                 // longer for MDBList to resolve than a small chunk would, so
-                // it gets more time than the 15s default used elsewhere.
-                client.Timeout = BatchRequestTimeout;
+                // it gets more time than the 15s default used elsewhere, and its
+                // answer more room.
+                using var client = Shared.Arr.PublicServiceHttp.CreateClient(_httpClientFactory, BatchRequestTimeout, BatchReplyBytes);
 
                 var url = $"{ApiBase}/tmdb/{mdblistType}/?apikey={Uri.EscapeDataString(apiKey)}";
-                var idsAsLongs = tmdbIds.Select(id => long.Parse(id)).ToArray();
-                var payloadJson = JsonSerializer.Serialize(new { ids = idsAsLongs });
+                var payloadJson = JsonSerializer.Serialize(new { ids = tmdbIds.Select(id => int.Parse(id, NumberStyles.None, CultureInfo.InvariantCulture)) });
                 using var payload = new StringContent(payloadJson, Encoding.UTF8, "application/json");
                 using var response = await client.PostAsync(url, payload, cancellationToken).ConfigureAwait(false);
 
                 // The request was made either way; see the matching comment in
                 // FetchFromMdblistAsync for why this decrements immediately.
-                RecordQuotaSpent();
-                ObserveRateLimit(response);
+                RecordQuotaSpent(apiKey);
+                ObserveRateLimit(response, apiKey);
 
                 var responseBody = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
@@ -655,14 +704,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private readonly SemaphoreSlim _backgroundQuotaGate = new(1, 1);
 
         /// <summary>
-        /// The only way background callers (MdblistRatingsFetchRunner and
-        /// WarmTagRatingsAsync) reach MDBList's batch endpoint: checks the
-        /// remaining quota against the caller's reserve (never below
-        /// SafetyMargin) and sends the batch under one shared gate. Unknown
-        /// account status sends nothing.
+        /// One batch of the bulk runner or a tag-rating warmer: checks the remaining quota against the caller's reserve
+        /// (never below SafetyMargin) and sends under one shared gate. Unknown account status sends nothing. An id that
+        /// is no TMDB id is left out, so it can't take the other titles of its batch along. The titles MDBList answered
+        /// are in the cache at once; Results has no entry for the others, which <see cref="LookUpWithinReserveAsync"/> asks for.
         /// </summary>
         public async Task<MdblistReservedBatch> GetMediaBatchWithinReserveAsync(string mediaType, IReadOnlyList<string> tmdbIds, int reserve, CancellationToken cancellationToken)
         {
+            tmdbIds = tmdbIds.Where(TmdbId.IsUsable).Distinct().ToList();
+            if (tmdbIds.Count == 0) return new MdblistReservedBatch(MdblistReservedBatchStatus.Sent, RemainingQuota(), new Dictionary<string, MdblistCacheEntry>());
             await _backgroundQuotaGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
@@ -680,49 +730,93 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 }
 
                 var results = await GetMediaBatchAsync(mediaType, tmdbIds, cancellationToken).ConfigureAwait(false);
-                // A title the batch answer leaves out or returns without scores is not a "no match": ask its own
-                // lookup (keyed by the request) within the same reserve. Past the reserve or after a failed lookup
-                // it is retried soon, keeping any last good scores.
-                var failed = false;
-                foreach (var id in results == null ? new List<string>() : tmdbIds.Distinct().Where(id => !results.ContainsKey(id)).ToList())
-                {
-                    var single = !failed && RemainingQuota() > Math.Max(SafetyMargin, reserve)
-                        ? await FetchFromMdblistAsync(mediaType, id, cancellationToken, quotaGateHeld: true).ConfigureAwait(false)
-                        : new MdblistCacheEntry { Found = false, Confirmed = false, FetchedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
-                    failed |= !single.Confirmed;
-                    results![id] = KeepLastGood(GetCachedEntry(mediaType, id), single);
-                }
-
-                return new MdblistReservedBatch(results == null ? MdblistReservedBatchStatus.Failed : MdblistReservedBatchStatus.Sent, RemainingQuota(), results);
+                if (results == null) return new MdblistReservedBatch(MdblistReservedBatchStatus.Failed, RemainingQuota(), null);
+                MergeMediaBatchIntoCache(mediaType, tmdbIds.Where(results.ContainsKey).ToList(), results);
+                return new MdblistReservedBatch(MdblistReservedBatchStatus.Sent, RemainingQuota(), results);
             }
             finally { _backgroundQuotaGate.Release(); }
         }
 
         /// <summary>
+        /// A title the batch answer leaves out or returns without scores is not a "no match": each is asked for by itself
+        /// (keyed by the request) within the same reserve, and its answer is in the cache at once. Past the reserve or
+        /// after a failed lookup the rest are retried soon, keeping any last good scores. Each takes its own turn at the
+        /// gate: a details page that wants to know how many requests are left is let in between two of them,
+        /// after one lookup of each page that is at its own.
+        /// </summary>
+        /// <param name="titles">The titles one batch left out.</param>
+        /// <param name="due">Whether a title still needs an answer; somebody else may have looked it up meanwhile.</param>
+        /// <param name="reserve">The caller's reserve.</param>
+        /// <param name="asked">When the batch was sent. A title that is not asked for counts from then: a key saved since asks for it anew.</param>
+        /// <param name="cancellationToken">Ends the row.</param>
+        /// <returns>How many got no answer, whether that was a failure and not the reserve, and whether MDBList did not say how many requests the key has left.</returns>
+        internal async Task<(int Unanswered, bool Failed, bool QuotaUnknown)> LookUpWithinReserveAsync(IEnumerable<(string MediaType, string Id)> titles, Func<(string MediaType, string Id), bool> due, int reserve, long asked, CancellationToken cancellationToken)
+        {
+            var (unanswered, failed, failedElsewhere, quotaUnknown) = (0, false, false, false);
+            foreach (var title in titles.OrderBy(title => _failedAlone.TryGetValue(CacheKey(title.MediaType, title.Id), out var at) ? at : 0))
+            {
+                await _backgroundQuotaGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    // Another key was saved a moment ago: how many requests that one has left is asked first.
+                    if (!failed && RemainingQuota() == null) failed = quotaUnknown = await GetAccountStatusCoreAsync(cancellationToken, false, null, quotaGateHeld: true).ConfigureAwait(false) == null;
+                    var quotaLeft = RemainingQuota() > Math.Max(SafetyMargin, reserve);
+                    if (!due(title))
+                    {
+                        // Somebody else's lookup got no answer either: it is not due again for an hour.
+                        if (FailedAtUnixMs(title.MediaType, title.Id) == null) continue;
+                        unanswered++;
+                        failedElsewhere |= quotaLeft;
+                        continue;
+                    }
+
+                    var single = !failed && quotaLeft
+                        ? await FetchFromMdblistAsync(title.MediaType, title.Id, cancellationToken, quotaGateHeld: true).ConfigureAwait(false)
+                        : null;
+                    if (single is { Confirmed: false })
+                    {
+                        failed = true;
+                        _failedAlone[CacheKey(title.MediaType, title.Id)] = single.FetchedAtUnixMs;
+                    }
+
+                    single ??= new MdblistCacheEntry { Found = false, Confirmed = false, FetchedAtUnixMs = asked };
+                    if (!single.Confirmed) unanswered++;
+                    _cache[CacheKey(title.MediaType, title.Id)] = KeepLastGood(GetCachedEntry(title.MediaType, title.Id), single);
+                    _save.Schedule();
+                }
+                finally { _backgroundQuotaGate.Release(); }
+            }
+
+            return (unanswered, failed || failedElsewhere, quotaUnknown);
+        }
+
+        /// <summary>
         /// Fetch a bounded Awards chart under the same reserve/status/spend gate as
-        /// background rating batches. Unknown quota sends nothing; callers retain
-        /// their last good snapshot and retry rather than confirming a missing chart.
+        /// background rating batches. Null without a key and at the reserve; everything
+        /// else that gives no chart throws, also an unknown quota, which sends nothing.
+        /// Callers retain their last good snapshot and retry rather than confirming a
+        /// missing chart.
         /// </summary>
         internal async Task<Dictionary<string, int>?> GetAwardListWithinReserveAsync(string id, int reserve, CancellationToken cancellationToken)
         {
-            var apiKey = JellyfinEnhanced.Instance?.Configuration.MdblistApiKey;
+            var apiKey = ApiKey();
             if (string.IsNullOrWhiteSpace(apiKey) || !AwardLists.IsListId(id)) return null;
             await _backgroundQuotaGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                if (IsPaused()) return null;
-                if (await GetAccountStatusCoreAsync(cancellationToken, false, null, quotaGateHeld: true).ConfigureAwait(false) == null)
-                    return null;
-                var remaining = RemainingQuota();
-                if (remaining == null || remaining.Value <= Math.Max(SafetyMargin, reserve)) return null;
+                if (IsPaused()) throw new HttpRequestException("MDBList asked to wait");
+                if (await GetAccountStatusCoreAsync(cancellationToken, false, null, quotaGateHeld: true).ConfigureAwait(false) == null
+                    || RemainingQuota() is not { } remaining)
+                    throw new HttpRequestException("MDBList's account status is unavailable");
+                if (remaining <= Math.Max(SafetyMargin, reserve)) return null;
 
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(TimeSpan.FromSeconds(20));
                 var uri = $"{ApiBase}/lists/{id}/items?apikey={Uri.EscapeDataString(apiKey)}&limit=250&sort=rank&order=asc";
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-                using var response = await _httpClientFactory.CreateClient().SendAsync(request, timeout.Token).ConfigureAwait(false);
-                RecordQuotaSpent();
-                ObserveRateLimit(response);
+                using var response = await Shared.Arr.PublicServiceHttp.CreateClient(_httpClientFactory, BatchRequestTimeout).SendAsync(request, timeout.Token).ConfigureAwait(false);
+                RecordQuotaSpent(apiKey);
+                ObserveRateLimit(response, apiKey);
                 response.EnsureSuccessStatusCode();
                 await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
                 using var json = await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token).ConfigureAwait(false);
@@ -732,50 +826,117 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         }
 
         /// <summary>Bounded, serialized request-time enrichment, sharing the existing seven-day cache and the background quota reserve.</summary>
-        public async Task WarmTagRatingsAsync(IEnumerable<(string MediaType, string Id)> titles, CancellationToken cancellationToken, int reserve = SafetyMargin, TimeSpan? maxAge = null)
+        /// <param name="titles">The titles.</param>
+        /// <param name="cancellationToken">Ends the work.</param>
+        /// <param name="reserve">How many requests to leave.</param>
+        /// <param name="maxAge">From which age on scores that still count as current are asked for again.</param>
+        /// <param name="batchesStored">Called when all batches are in the cache and single lookups still follow.</param>
+        /// <returns>False when MDBList did not answer, now or for a batch of these titles that is not asked for again yet; true
+        /// when it did, or was not to be asked. A single title that did not come in is no outage.</returns>
+        public async Task<bool> WarmTagRatingsAsync(IEnumerable<(string MediaType, string Id)> titles, CancellationToken cancellationToken, int reserve = SafetyMargin, TimeSpan? maxAge = null, Action? batchesStored = null)
         {
-            if (string.IsNullOrWhiteSpace(JellyfinEnhanced.Instance?.Configuration.MdblistApiKey)) return;
+            if (string.IsNullOrWhiteSpace(JellyfinEnhanced.Instance?.Configuration.MdblistApiKey)) return true;
             bool Due((string MediaType, string Id) t) => NeedsFetch(t.MediaType, t.Id)
                 || (maxAge != null && GetCachedEntry(t.MediaType, t.Id) is { Found: true } entry
                     && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - entry.FetchedAtUnixMs >= maxAge.Value.TotalMilliseconds
                     // Kept ratings after a failed refresh wait for their retry time.
                     && (entry.RetryAfterUnixMs is not { } retryAfter || DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= retryAfter));
+            var usable = titles.Distinct().Where(t => TmdbId.IsUsable(t.Id)).ToArray();
+            bool Answered() => !usable.Any(t => GetCachedEntry(t.MediaType, t.Id)?.BatchFailed == true && !Due(t));
             // Titles already fresh never queue behind another caller's fetch.
-            var due = titles.Distinct().Where(Due).ToArray();
-            if (due.Length == 0) return;
+            var due = usable.Where(Due).ToArray();
+            if (due.Length == 0) return Answered();
+            // One entry for each batch: a lookup that fails ends those of its own batch only.
+            var leftOut = new List<(string MediaType, string Id)[]>();
+            // The titles another caller looks up one by one right now, and the end of its lookups.
+            (string MediaType, string Id)[] underWay;
+            Task[] others;
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            long asked;
+            bool answered;
             await _tagRatingsGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                // Checked again inside the gate: the caller ahead may have fetched them.
-                foreach (var group in due.Where(Due).GroupBy(t => t.MediaType))
-                {
-                    foreach (var chunk in group.Chunk(150))
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var ids = chunk.Select(t => t.Id).ToArray();
-                        var batch = await GetMediaBatchWithinReserveAsync(group.Key, ids, reserve, cancellationToken).ConfigureAwait(false);
-                        cancellationToken.ThrowIfCancellationRequested();
-                        // Unknown quota stops background work, as the bulk runner does; titles stay NeedsFetch.
-                        if (batch.Status is MdblistReservedBatchStatus.ReserveReached or MdblistReservedBatchStatus.QuotaUnknown) return;
-                        if (batch.Status == MdblistReservedBatchStatus.Failed)
-                        {
-                            // Match single-title failures: short retry TTL, never a confirmed negative.
-                            // A title with good ratings keeps them until a refresh succeeds.
-                            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                            foreach (var id in ids)
-                            {
-                                var key = CacheKey(group.Key, id);
-                                _cache[key] = KeepLastGood(GetCachedEntry(group.Key, id), new MdblistCacheEntry { Found = false, Confirmed = false, FetchedAtUnixMs = now });
-                            }
-                            ScheduleDebouncedSave();
-                            return;
-                        }
-                        MergeMediaBatchIntoCache(group.Key, ids, batch.Results!);
-                        await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
-                    }
-                }
+                // Not when a failure comes in: with a key saved in between it was the former one's.
+                asked = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                // Checked again inside the gate: the caller ahead may have fetched them, or be at the lookups of some.
+                var still = due.Where(Due).ToArray();
+                underWay = still.Where(_lookedUpAlone.ContainsKey).ToArray();
+                others = underWay.Select(title => _lookedUpAlone.GetValueOrDefault(title)).OfType<Task>().Distinct().ToArray();
+                answered = await SendTagBatchesAsync(still.Except(underWay).ToArray(), leftOut, reserve, cancellationToken).ConfigureAwait(false);
+                foreach (var title in leftOut.SelectMany(batch => batch)) _lookedUpAlone[title] = done.Task;
             }
             finally { _tagRatingsGate.Release(); }
+
+            // Films and series have their batch before the first of these, and so has the next page of posters.
+            try
+            {
+                if (underWay.Length > 0 || leftOut.Any(batch => batch.Length > 0)) batchesStored?.Invoke();
+                foreach (var batch in leftOut)
+                {
+                    await LookUpWithinReserveAsync(batch, Due, reserve, asked, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                foreach (var title in leftOut.SelectMany(batch => batch)) _lookedUpAlone.TryRemove(title, out _);
+                done.SetResult();
+            }
+
+            // Each title is looked up by one caller, so that a failure ends no other's lookups. Only what that one did not get to,
+            // because it was cancelled, is asked for here.
+            await Task.WhenAll(others).WaitAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var type in underWay.GroupBy(title => title.MediaType))
+            {
+                await LookUpWithinReserveAsync(type, Due, reserve, asked, cancellationToken).ConfigureAwait(false);
+            }
+
+            return answered && Answered();
+        }
+
+        // The titles a batch left out, while WarmTagRatingsAsync looks them up one by one: they need no batch again. With the end
+        // of the lookups of that call.
+        private readonly ConcurrentDictionary<(string MediaType, string Id), Task> _lookedUpAlone = new();
+
+        /// <summary>The batches of <see cref="WarmTagRatingsAsync"/>, one after the other.</summary>
+        /// <param name="titles">The titles to ask for.</param>
+        /// <param name="leftOut">Gets the titles each answer left out.</param>
+        /// <param name="reserve">The caller's reserve.</param>
+        /// <param name="cancellationToken">Ends the row.</param>
+        /// <returns>False when MDBList did not answer; stopping at the reserve is no failure.</returns>
+        private async Task<bool> SendTagBatchesAsync((string MediaType, string Id)[] titles, List<(string MediaType, string Id)[]> leftOut, int reserve, CancellationToken cancellationToken)
+        {
+            foreach (var group in titles.GroupBy(t => t.MediaType))
+            {
+                foreach (var chunk in group.Chunk(150))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var ids = chunk.Select(t => t.Id).ToArray();
+                    // When it was asked, not when the failure came in: with a key saved in between it was the former one's.
+                    var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    var batch = await GetMediaBatchWithinReserveAsync(group.Key, ids, reserve, cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    // Unknown quota stops background work, as the bulk runner does; titles stay NeedsFetch.
+                    if (batch.Status is MdblistReservedBatchStatus.ReserveReached or MdblistReservedBatchStatus.QuotaUnknown)
+                        return batch.Status == MdblistReservedBatchStatus.ReserveReached;
+                    if (batch.Status == MdblistReservedBatchStatus.Failed)
+                    {
+                        // Match single-title failures: short retry TTL, never a confirmed negative.
+                        // A title with good ratings keeps them until a refresh succeeds.
+                        foreach (var id in ids)
+                        {
+                            var key = CacheKey(group.Key, id);
+                            _cache[key] = KeepLastGood(GetCachedEntry(group.Key, id), new MdblistCacheEntry { Found = false, Confirmed = false, FetchedAtUnixMs = now, BatchFailed = true });
+                        }
+                        _save.Schedule();
+                        return false;
+                    }
+                    leftOut.Add(chunk.Where(t => !batch.Results!.ContainsKey(t.Id)).ToArray());
+                    await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -801,7 +962,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                     : new MdblistCacheEntry { Found = false, Confirmed = true, FetchedAtUnixMs = now };
             }
 
-            ScheduleDebouncedSave();
+            _save.Schedule();
+        }
+
+        // Whether a 404 is MDBList's own word that it does not know the title, and no page of something in between.
+        private static bool IsErrorAnswer(string body)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                return doc.RootElement.ValueKind == JsonValueKind.Object
+                    && (doc.RootElement.TryGetProperty("error", out _) || doc.RootElement.TryGetProperty("detail", out _));
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
         }
 
         private static MdblistCacheEntry ParseResponse(JsonDocument doc, long fetchedAtUnixMs)
@@ -812,6 +988,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             if (root.TryGetProperty("response", out var respEl) && respEl.ValueKind == JsonValueKind.False)
             {
                 return new MdblistCacheEntry { Found = false, Confirmed = true, FetchedAtUnixMs = fetchedAtUnixMs };
+            }
+
+            // An error body, or somebody else's JSON, says nothing about the title: ask again soon.
+            if (!root.TryGetProperty("ratings", out var ratings) || ratings.ValueKind != JsonValueKind.Array)
+            {
+                return new MdblistCacheEntry { Found = false, Confirmed = false, FetchedAtUnixMs = fetchedAtUnixMs };
             }
 
             return ParseMediaItem(root, fetchedAtUnixMs);
@@ -952,94 +1134,39 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             }
         }
 
-        private void SaveToDisk()
+        private bool SaveToDisk()
         {
-            lock (_saveLock)
+            try
             {
-                _dirty = false;
-                Interlocked.Exchange(ref _firstDirtyTicks, 0);
+                var dir = Path.GetDirectoryName(CacheFilePath);
+                if (dir != null) Directory.CreateDirectory(dir);
 
-                try
+                var data = new MdblistCacheDiskFormat
                 {
-                    var dir = Path.GetDirectoryName(CacheFilePath);
-                    if (dir != null) Directory.CreateDirectory(dir);
+                    SchemaVersion = CurrentSchemaVersion,
+                    Items = new Dictionary<string, MdblistCacheEntry>(_cache),
+                };
 
-                    var data = new MdblistCacheDiskFormat
-                    {
-                        SchemaVersion = CurrentSchemaVersion,
-                        Items = new Dictionary<string, MdblistCacheEntry>(_cache),
-                    };
-
-                    var tempPath = CacheFilePath + ".tmp";
-                    using (var stream = File.Create(tempPath))
-                    {
-                        JsonSerializer.Serialize(stream, data, new JsonSerializerOptions { WriteIndented = false });
-                    }
-                    File.Move(tempPath, CacheFilePath, overwrite: true);
-
-                    _logger.Info($"[MDBList] Saved {_cache.Count} entries to disk");
-                }
-                catch (Exception ex)
+                var tempPath = CacheFilePath + ".tmp";
+                using (var stream = File.Create(tempPath))
                 {
-                    _dirty = true; // retry on the next debounce cycle / Dispose
-                    _logger.Error($"[MDBList] Failed to save cache to disk: {ex.GetType().Name}");
+                    JsonSerializer.Serialize(stream, data, new JsonSerializerOptions { WriteIndented = false });
                 }
+                File.Move(tempPath, CacheFilePath, overwrite: true);
+
+                _logger.Info($"[MDBList] Saved {_cache.Count} entries to disk");
+                return true;
             }
-        }
-
-        private void ScheduleDebouncedSave()
-        {
-            _dirty = true;
-            Interlocked.CompareExchange(ref _firstDirtyTicks, DateTime.UtcNow.Ticks, 0);
-
-            if (_disposed)
+            catch (Exception ex)
             {
-                SaveToDisk();
-                return;
+                _logger.Error($"[MDBList] Failed to save cache to disk: {ex.GetType().Name}");
+                return false;
             }
-
-            var due = ComputeDelay(Interlocked.Read(ref _firstDirtyTicks));
-            var existing = _debounceSaveTimer;
-            if (existing != null)
-            {
-                try
-                {
-                    existing.Change(due, Timeout.InfiniteTimeSpan);
-                    return;
-                }
-                catch (ObjectDisposedException) { }
-            }
-
-            var timer = new Timer(_ =>
-            {
-                if (_dirty) SaveToDisk();
-            }, null, due, Timeout.InfiniteTimeSpan);
-            var old = Interlocked.Exchange(ref _debounceSaveTimer, timer);
-            if (old != null && !ReferenceEquals(old, timer)) old.Dispose();
-
-            if (_disposed)
-            {
-                var orphan = Interlocked.Exchange(ref _debounceSaveTimer, null);
-                orphan?.Dispose();
-                SaveToDisk();
-            }
-        }
-
-        private static TimeSpan ComputeDelay(long firstDirtyTicks)
-        {
-            if (firstDirtyTicks == 0) return SaveDebounce;
-            var elapsed = DateTime.UtcNow - new DateTime(firstDirtyTicks, DateTimeKind.Utc);
-            var remainingCap = SaveMaxWait - elapsed;
-            if (remainingCap < TimeSpan.Zero) return TimeSpan.Zero;
-            return remainingCap < SaveDebounce ? remainingCap : SaveDebounce;
         }
 
         public void Dispose()
         {
-            _disposed = true;
-            var timer = Interlocked.Exchange(ref _debounceSaveTimer, null);
-            timer?.Dispose();
-            if (_dirty) SaveToDisk();
+            _save.Dispose();
             lock (_inFlight)
             {
                 foreach (var gate in _inFlight.Values) gate.Semaphore.Dispose();

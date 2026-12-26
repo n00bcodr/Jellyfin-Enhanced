@@ -28,10 +28,11 @@ registerSection({
 */
 import type { JsonValue } from '../../../../contracts/generated';
 import { apiClient, currentUserId, settingsUi } from '../host';
+import { SERVER_BYTES, withinLimit } from '../../settings/portable-model';
 import type { PortableDialog, TagPortableTools } from '../../settings/ui-panel-tag-portable';
 import { closest, find, findAs } from '../dom';
 import type { PageContext } from '../types';
-import { configOf, copy, isObject, type Config, type JsonObject } from '../values';
+import { copy, isObject, type Config, type JsonObject } from '../values';
 import { installSection } from './install';
 
 const MAX_OFFERED = 20;
@@ -61,13 +62,13 @@ function presetId(name: string, presets: readonly JsonObject[]): string {
 }
 
 /** A JSON request to the server (path under JellyfinEnhanced/). */
-function request(type: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
+function request(type: 'GET' | 'POST', path: string, body?: string): Promise<unknown> {
     const client = apiClient();
     return client.ajax({
         type,
         url: client.getUrl(`/JellyfinEnhanced/${path}`),
         dataType: 'json',
-        ...(body ? { data: JSON.stringify(body), contentType: 'application/json' } : {}),
+        ...(body ? { data: body, contentType: 'application/json' } : {}),
     });
 }
 
@@ -121,7 +122,7 @@ installSection((A, JE) => {
     /** Read the configuration again after an import: every editor shows what was stored. */
     async function reloadPage(ctx: PageContext): Promise<void> {
         try {
-            const fresh = configOf(await apiClient().getPluginConfiguration(A.PLUGIN_ID));
+            const fresh = await A.readConfiguration();
             if (ctx.isCurrent() && fresh) ctx.reload(fresh);
         } catch (err) {
             console.warn('🪼 Jellyfin Enhanced: could not reload the configuration', err);
@@ -152,7 +153,7 @@ installSection((A, JE) => {
             };
             ctx.signal.addEventListener('abort', () => dialog?.close());
 
-            const exportHint = ctx.tx('Every setting on this page: defaults, groups, Tag Styles, custom rules, award lists, logo choices, status windows, cache options and offered presets.');
+            const exportHint = ctx.tx('Every setting on this page: defaults, groups, Tag Styles, custom rules, award lists, logo choices, status windows, cache options and offered presets. It names libraries, titles, collections, apps and lists of this server: look through it before you give it to somebody else.');
             body.querySelector('#jeTaExport')?.addEventListener('click', async () => {
                 const d = show('Export server Media Tags settings');
                 d.body.innerHTML = `<p class="je-pt-hint">${exportHint}</p><p class="je-pt-hint" data-pt-loading>${ctx.tx('Loading…')}</p>`;
@@ -259,7 +260,7 @@ installSection((A, JE) => {
                     // every listed change with the value the preview started from.
                     let fresh: Config | null = null;
                     try {
-                        fresh = configOf(await apiClient().getPluginConfiguration(A.PLUGIN_ID));
+                        fresh = await A.readConfiguration();
                     } catch (err) {
                         if (!ctx.isCurrent() || d.closed()) return;
                         console.warn('🪼 Jellyfin Enhanced: could not read the configuration before the import preview', err);
@@ -269,7 +270,7 @@ installSection((A, JE) => {
                     ctx.reload(fresh);
                     let answer: unknown;
                     try {
-                        answer = await request('POST', 'admin/media-tags/preview', document);
+                        answer = await request('POST', 'admin/media-tags/preview', withinLimit(document, SERVER_BYTES));
                     } catch (err) {
                         if (!ctx.isCurrent() || d.closed()) return;
                         const { code } = await P.errorOf(err);
@@ -397,7 +398,7 @@ installSection((A, JE) => {
                 d.status(A.fmt('Checking…'));
                 let preview: unknown;
                 try {
-                    preview = await request('POST', `user-settings/${currentUserId(apiClient())}/media-tags/preview`, document);
+                    preview = await request('POST', `user-settings/${currentUserId(apiClient())}/media-tags/preview`, withinLimit(document));
                 } catch (err) {
                     if (!ctx.isCurrent() || d.closed()) return;
                     const { code } = await P.errorOf(err);
@@ -500,7 +501,14 @@ installSection((A, JE) => {
                 ctx.set('TagOfferedPresets', rest.length ? JSON.stringify(rest) : '');
                 // The row is gone: focus the list's first action instead.
                 find(body, '#jeTaOfferMine')?.focus();
-                ctx.snack(A.fmt('{name} removed.', { name: presetName }), () => ctx.set('TagOfferedPresets', JSON.stringify(presets)));
+                ctx.snack(A.fmt('{name} removed.', { name: presetName }), () => {
+                    // Into the list as it is by then: what was offered since stays.
+                    const now = offered(ctx.config);
+                    if (now.some((p) => p.id === preset.id)) return;
+                    if (now.length >= MAX_OFFERED) { ctx.snack(A.fmt('{max} presets are offered already. Remove one first.', { max: MAX_OFFERED })); return; }
+                    now.splice(Math.min(presets.indexOf(preset), now.length), 0, preset);
+                    ctx.set('TagOfferedPresets', JSON.stringify(now));
+                });
             }, { signal: ctx.signal });
         },
         refresh(ctx, body) {

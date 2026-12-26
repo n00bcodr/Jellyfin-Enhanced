@@ -88,7 +88,7 @@ Automatic modes add titles to users' protection lists, reducing the need to togg
 
 !!! note "Master switch required"
 
-    All automatic modes need **Enable Spoiler Guard**. Users can still remove direct entries afterward. An already-loaded JE web session may need a reload to show automatic additions.
+    All automatic modes need **Enable Spoiler Guard**. Users can still remove direct entries afterward. Open JE web pages show automatic additions by themselves.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -124,15 +124,16 @@ This records pending protection after qualifying successful requests through JE.
 
 This adds newly created shows and movies to users' protection lists. New items are queued from any library source.
 
-!!! note "Protection can take time"
+!!! note "Protected from the first moment"
 
-    Protection becomes active after each user's changes are written successfully. It is not guaranteed while the batch is waiting or processing.
+    A new title counts as protected for everyone from the moment it appears in the library, also while its batch is waiting or being written. The button on its page and the user's list show the protection once it is written. For a user whose file cannot be written, the title stays protected until the server restarts; the log names such a batch.
 
 ??? note "Batch timing and eligibility"
 
     Batch processing starts about ten seconds after the first addition and writes each user's changes together.
 
     - Only newly created titles count. Existing-title rescans and metadata refreshes do not re-arm a title a user removed. Adding a new library can arm its newly created titles. Use [apply-existing](#guarding-titles-already-in-the-library) for older items.
+    - A new version of a movie (a 4K file beside the 1080p one) is not a new title: it joins the protection of a movie that is already protected and arms nothing for one that is not. It is armed as a title when a user can see no other version of the movie, or when only the new version is in the chosen libraries.
     - The batch rechecks the saved type/library scope. Turning off the master or this mode before processing drops the queued batch.
     - Users with library permissions are included, even disabled accounts. A title a user's parental rating or tag restrictions hide is not armed for that user. Users created after an addition do not receive its entries retroactively.
     - Played titles are not skipped. Their stored entries can become active if the titles are later marked unplayed. Existing direct entries are preserved. There is no per-user switch to opt out of this automatic mode.
@@ -149,7 +150,7 @@ Scope lets you choose which content automatic modes protect. The same saved scop
 
 ??? note "Library picker and internal values"
 
-    The picker includes TV, movie, and mixed libraries, with their actual names and type suffixes. Deleted selections are flagged and dropped on save. Until then, an allowlist containing only deleted valid IDs can match nothing. If the picker cannot load, saving preserves the previous selection.
+    The picker includes TV, movie, and mixed libraries, with their actual names and type suffixes. Deleted selections are flagged and dropped when you change the selection. Until then, an allowlist containing only deleted valid IDs can match nothing. If the picker cannot load, saving preserves the previous selection.
 
 ## Guarding titles already in the library
 
@@ -157,7 +158,7 @@ Use **Apply to existing titles now…** for a one-time pass over existing shows 
 
 **How to use:**
 
-1. Enable the master, then choose and save scope. Unsaved configuration blocks the preview.
+1. Enable the master, then choose and save scope. Anything not yet saved is saved first; a refused change blocks the preview.
 2. Optionally check **Also skip titles a user has already started watching**.
 3. Click **Apply to existing titles now…** and inspect the preview counts. A preview with no eligible additions shows **Nothing to apply**.
 4. Confirm the run. You can follow progress or cancel it from the dashboard.
@@ -184,20 +185,6 @@ Use **Apply to existing titles now…** for a one-time pass over existing shows 
 
     The scheduled task has no default triggers. A normal dashboard run includes started titles. Running again can re-arm titles users removed since the earlier pass, unless watched/started skip rules exclude them. There is no removal history. Rescans never do this.
 
-## Strict refresh mode
-
-A detail-page toggle normally refreshes matching item images while text waits for navigation. Turn on strict refresh to reload descriptions, titles, and ratings too, with a brief page flash.
-
-| Setting | Default | What it does |
-|---|---|---|
-| **Strict refresh mode (full page reload after toggle)** | Off | Adds a full reload to the normal detail-toggle image refresh. |
-
-??? info "How it works"
-
-    The full reload is scheduled after 600 ms. Image refresh covers matching item-image URLs in sources, source sets, and inline backgrounds, not every image or trickplay URL.
-
-    Supported watched-state changes always use an image refresh after about 200 ms, without a full reload. Seerr-modal toggles and personal preference saves do not use the detail-toggle refresh path. See [refresh behavior](spoiler-guard-features.md#after-toggling-what-happens-on-your-screen).
-
 ## Hide metadata on unwatched episodes
 
 Choose which information to hide while you browse protected titles. These admin policies also apply to eligible movies, series, seasons, and extras; see the [item-scope matrix](spoiler-guard-features.md#what-spoiler-guard-protects).
@@ -212,7 +199,7 @@ Choose which information to hide while you browse protected titles. These admin 
 | **Hide taglines** | On | Removes eligible taglines. |
 | **Hide ratings** | On | Clears community and critic scores and suppresses their JE card overlays. |
 | **Hide air date** | On | Clears eligible premiere dates. |
-| **Replace episode titles** | On | Uses `Season X, Episode Y` for numbered protected episodes, and `Season N` for eligible numbered seasons. |
+| **Replace episode titles** | On | Uses `Season X, Episode Y` for numbered protected episodes, and `Season N` for eligible numbered seasons. Without numbers, the placeholder text is shown. |
 | **Hide cast on unwatched episodes** | On | Filters eligible cast lists, including applicable non-episode items. |
 | **Cast hiding scope** | **Guest stars only (recommended)** | Removes only guest-star entries. **Entire cast (regulars + guest stars)** removes every person entry, including crew. |
 | **Hide reviews on Spoiler Guard series** | On | Suppresses JE's web Reviews panel on guarded series and child pages, and directly guarded movies. |
@@ -247,7 +234,7 @@ You can replace episode titles, hide scores, and remove guest stars or the whole
 
 ??? note "Title, score, and character-role limits"
 
-    Title replacement applies to supported routes/response shapes, including common lists and detail pages. Ordinary episode rewriting requires both season and episode numbers. User overrides, advanced reveals, missing numbering, and unsupported surfaces can alter results.
+    Title replacement applies to supported routes/response shapes, including common lists and detail pages. An episode without a season or episode number is named by the placeholder text. User overrides, advanced reveals, and unsupported surfaces can alter results.
 
     JE community/critic score overlays are suppressed on guarded series and season cards and unwatched episode cards without falling back to the series score. Played episodes keep their scores. Category metadata reveals do not relax card score overlays. Ordinary DTO genres and official age ratings remain; JE age badges can retain series classification.
 
@@ -347,11 +334,11 @@ Changes save immediately. Only admin-enabled categories appear; **Advanced per-c
 
 !!! note "Refresh existing content"
 
-    Preference saves do not refresh detail-page images or trigger strict reload. Navigate or reload to update existing content.
+    A saved preference draws an open detail page of a guarded title again, without loading the page.
 
 ??? note "Preference storage and limits"
 
-    Users cannot enable a protection category the admin disabled. **Season posters** and **Seek previews** are the only image policies with a per-user override; other image replacement follows admin policy. On a shared address where JE cannot tell which signed-in user fetched an image, either opt-out applies only when every user whose protection covers the item unchecked it; played-state and saved-progress reveals still follow the first such user. If initial state loading fails, preference controls are disabled to avoid overwriting unknown state.
+    Users cannot enable a protection category the admin disabled. **Season posters** and **Seek previews** are the only image policies with a per-user override; other image replacement follows admin policy. On a shared address where JE cannot tell which signed-in user fetched an image, a picture is covered when it would be for one of them: who unchecked it does not count, and of the others the one who has seen the least decides. Jellyfin gives seek previews only to signed-in apps, so for them that concerns only an app that uses an API key. If initial state loading fails, preference controls are disabled to avoid overwriting unknown state.
 
     Checking a category saves `null` (inherit); unchecking saves `false`. The inherited defaults are nullable. **Don't ask me to confirm when turning Spoiler Guard off** defaults to `false`. These preferences live in `UserSpoilerBlur.Prefs` within `spoilerblur.json`.
 
@@ -367,7 +354,7 @@ Image tags help the server apply your account's protection behind proxies or sha
 
     When the master is on, recognized authenticated-user DTO responses receive per-user image-tag markers. A client echoing those tags lets the server select the user's policy. Userless API-key responses do not automatically receive a user marker.
 
-    Requests without usable identity may pass through. Ambiguous image requests apply the first scope-matching candidate's played/progress state and exemptions; a **Season posters** or **Seek previews** opt-out applies only when every scope-matching candidate made it. Markers are not credentials. See [per-user identity and limits](spoiler-guard-features.md#per-user-isolation).
+    Requests without usable identity may pass through. When an image request could come from several users who guard the item, the one who has seen the least of it decides; who opted out with **Season posters** or **Seek previews** does not count for that kind of picture. Markers are not credentials. See [per-user identity and limits](spoiler-guard-features.md#per-user-isolation).
 
 ## Health: spoiler-state corruption recovery
 
@@ -377,7 +364,7 @@ Spoiler Guard stores each account's title lists and preferences in a file. Back 
 
 1. Check server logs and the authenticated health endpoint described below.
 2. Restore a known-good file or reconfigure your title list and preferences.
-3. Reload any web session whose state failed to load.
+3. Web pages whose state failed to load ask for it again by themselves, at the latest after five minutes.
 
 !!! warning "Unreadable state"
 
@@ -413,7 +400,7 @@ Use authenticated endpoints to inspect or automate your protection lists and pre
 
 !!! warning "Full-state replacement"
 
-    A raw `spoilerblur.json` POST replaces the entire document rather than merging. Omitted lists or preferences can be removed or reset. Back up the current state before using this repair or automation route.
+    A raw `spoilerblur.json` POST replaces the entire document rather than merging. Omitted lists or preferences can be removed or reset. The one exception is a series or movie its owner cannot see at the moment (no library access, parental rating or tags): the GET leaves it out, and the POST keeps it. Back up the current state before using this repair or automation route.
 
 ??? note "Endpoint reference"
 
@@ -434,8 +421,8 @@ Use authenticated endpoints to inspect or automate your protection lists and pre
     | DELETE `/spoiler-blur/collections/{collectionId}` | Current user | Removes the collection entry. No body parameter or action-specific body limit. |
     | POST `/spoiler-blur/pending/{mediaType}/{tmdbId}` | Current user; master on | Adds pending protection or immediately promotes an accessible match. Optional query `displayName`; no body parameter or action-specific body limit. |
     | DELETE `/spoiler-blur/pending/{mediaType}/{tmdbId}` | Current user | Removes pending and matching accessible direct Series/Movie state. No body parameter or action-specific body limit. |
-    | GET `/user-settings/{userId}/spoilerblur.json` | Self or Administrator role | Lenient full-state inspection. No body. |
-    | POST `/user-settings/{userId}/spoilerblur.json` | Self or Administrator role | Full JSON replacement; 2,097,152 bytes (2 MiB), at most 1,000 entries in each dictionary. |
+    | GET `/user-settings/{userId}/spoilerblur.json` | Self or Administrator role | Lenient state inspection, without series and movies the owner cannot see at the moment. No body. |
+    | POST `/user-settings/{userId}/spoilerblur.json` | Self or Administrator role | Full JSON replacement; 2,097,152 bytes (2 MiB), at most 1,000 entries in each dictionary, counting the entries it keeps; a dictionary that is already longer may not grow. |
     | GET `/spoiler-blur/apply-existing/preview?skipStarted=false` | Admin; master on | Saved-scope dry run. No body. |
     | POST `/spoiler-blur/apply-existing?skipStarted=false` | Admin; master on | Starts the registered scheduled task; accepted start returns 202. No body parameter or action-specific body limit. |
     | GET `/spoiler-blur/apply-existing/status` | Admin | Task state, progress, and last-run data. No body. |
@@ -444,7 +431,9 @@ Use authenticated endpoints to inspect or automate your protection lists and pre
 
     “No action-specific body limit” does not mean unlimited server acceptance. Supplied movie/collection display names are sanitized and capped at 200 characters. Direct-entry DELETE does not require the same item lookup as POST and can succeed with `removed=false`. Direct-state and preference actions work even with the master off; pending POST returns 503 when it is off, and apply-existing preview/start return 409.
 
-    Pending media types normalize to `tv`/`movie`; TMDB IDs must be positive 32-bit integers. Pending POST returns `{success, promoted, jellyfinId, name}`, where `promoted` is `pending`, `series`, or `movie`. New pending inserts at the normal 500-entry cap return 429 with `code="pending_cap_exceeded"`; existing entries can still be updated or promoted. Pending DELETE reports `removed`, `removedFrom`, and a resolved Jellyfin ID when applicable; no-op success uses `removed=false, removedFrom="none"`.
+    Pending media types normalize to `tv`/`movie`; TMDB IDs must be positive 32-bit integers. Pending POST returns `{success, promoted, jellyfinId, name}`, where `promoted` is `pending`, `series`, or `movie`. New pending inserts at the normal 500-entry cap return 429 with `code="pending_cap_exceeded"`; existing entries can still be updated or promoted. If protection for the title is switched off while the POST is being handled, it stays off and the POST returns 409 with `code="pending_withdrawn"`. Pending DELETE reports `removed`, `removedFrom`, and a resolved Jellyfin ID when applicable; no-op success uses `removed=false, removedFrom="none"`.
+
+    Removing a movie removes the entry of every version of it. The answer's `movieIds` names the removed versions the caller may see, and is left out when that cannot be determined. If the versions cannot be read, both DELETE routes return 503 and change nothing.
 
     The raw file POST's 1,000-entry-per-dictionary cap differs from normal pending insertion. Exceeding it returns 413. Corrupt existing data can return 503; temporary I/O or save failures can return 500.
 
@@ -481,7 +470,6 @@ JE logs Spoiler Guard activity so you can investigate automatic protection or st
     | **TV shows** | `SpoilerAutoEnableSeries` |
     | **Movies** | `SpoilerAutoEnableMovies` |
     | **Libraries** | `SpoilerAutoEnableLibraryIds`; defaults to an empty string; selected IDs are stored comma-separated. |
-    | **Strict refresh mode (full page reload after toggle)** | `SpoilerBlurStrictRefresh` |
     | **Hide episode descriptions** | `SpoilerStripOverview` |
     | **Placeholder text** | `SpoilerOverviewPlaceholder` |
     | **Hide tags** | `SpoilerStripTags` |

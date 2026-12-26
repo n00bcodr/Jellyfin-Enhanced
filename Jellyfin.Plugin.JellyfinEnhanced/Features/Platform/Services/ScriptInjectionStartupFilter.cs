@@ -83,6 +83,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             _logger = logger;
         }
 
+        /// <summary>As Jellyfin makes it, together with its web server and after every plugin: the server describes the routes next.</summary>
+        public ScriptInjectionStartupFilter(Logger logger, IServiceProvider services)
+            : this(logger)
+        {
+            _ = StartAhead.DescribeRoutesAsync(services);
+        }
+
         /// <summary>One cached injected page and the source validators it was built from.</summary>
         private sealed record Entry(string ScriptTag, string SourceETag, string SourceLastModified, string CacheControl, ServedFile Page)
         {
@@ -104,10 +111,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 // Accept-Encoding removed below, leaves the source body as plain text.
                 app.Use(InvokeAsync);
                 next(app);
+                FirstPageWarmUp.Attach(app.ApplicationServices, _logger);
             };
         }
 
-        private async Task InvokeAsync(HttpContext context, Func<Task> nextMw)
+        internal async Task InvokeAsync(HttpContext context, Func<Task> nextMw)
         {
             if (!IsIndexRequest(context.Request.Path.Value))
             {
@@ -292,6 +300,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             var representation = entry.Page.Select(client.AcceptEncoding);
 
             response.ContentType = "text/html;charset=utf-8";
+            // Says what the content type says. A page's other rules (who it tells its address, who may frame it) are the server owner's.
+            response.Headers.XContentTypeOptions = "nosniff";
             response.Headers.ETag = representation.ETag;
             var vary = response.Headers.Vary.ToString();
             if (vary.IndexOf(HeaderNames.AcceptEncoding, StringComparison.OrdinalIgnoreCase) < 0)

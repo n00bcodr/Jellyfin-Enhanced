@@ -1,11 +1,12 @@
 """Protect regression tooling against false-green reports."""
 import json
-import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
+
+import limited
+from inprocess import run_script
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -46,7 +47,7 @@ class RegressionToolingTests(unittest.TestCase):
         path.write_text(f'<coverage><packages><package name="{name}" line-rate="{lines}" branch-rate="{branches}"/></packages></coverage>')
 
     def check_coverage(self):
-        return subprocess.run([sys.executable, str(ROOT / 'tests/runner/coverage.py'), str(self.output)], capture_output=True, text=True)
+        return run_script('tests/runner/coverage.py', self.output)
 
     def test_vstest_duplicate_attachment_is_one_report(self):
         self.coverage('collector')
@@ -72,8 +73,7 @@ class RegressionToolingTests(unittest.TestCase):
     def test_failed_prerequisites_replace_previous_passing_summary(self):
         summary = self.output / 'summary.json'
         summary.write_text('[{"status":"passed"}]')
-        env = {**os.environ, 'PATH': str(self.output / 'no-tools')}
-        result = subprocess.run([sys.executable, str(ROOT / 'tests/run.py'), 'frontend', '--artifacts', str(self.output)], env=env, capture_output=True, text=True)
+        result = run_script('tests/run.py', 'frontend', '--artifacts', self.output, env={'PATH': str(self.output / 'no-tools')})
         self.assertNotEqual(0, result.returncode)
         self.assertIn('Missing prerequisites', result.stderr)
         self.assertEqual('failed', json.loads(summary.read_text())[0]['status'])
@@ -86,17 +86,24 @@ class RegressionToolingTests(unittest.TestCase):
                 manifest = self.output / 'cases.json'
                 manifest.write_text(json.dumps([dict(name='escape', layer='backend', file=path,
                     before='Jellium Desktop', after='changed', test='Example', assertion='Assert.Equal')]))
-                result = subprocess.run([sys.executable, str(ROOT / 'tests/runner/mutations.py'),
-                    '--cases', str(manifest)], capture_output=True, text=True)
+                result = run_script('tests/runner/mutations.py', '--cases', manifest)
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn('paths must be relative', result.stderr)
                 self.assertEqual(before, original.read_bytes())
 
+    def test_a_frontend_mutation_of_a_generated_file_is_refused(self):
+        case = dict(name='generated', layer='frontend', file='Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/config.js', before='a', after='b', test='t', assertion='x')
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder) / 'cases.json'
+            manifest.write_text(json.dumps([case]))
+            result = run_script('tests/runner/mutations.py', '--cases', manifest)
+        self.assertEqual(2, result.returncode)
+        self.assertIn('client/src', result.stderr)
+
     def test_empty_mutation_selection_cannot_report_success(self):
         manifest = self.output / 'cases.json'
         manifest.write_text('[]')
-        result = subprocess.run([sys.executable, str(ROOT / 'tests/runner/mutations.py'),
-            '--cases', str(manifest)], capture_output=True, text=True)
+        result = run_script('tests/runner/mutations.py', '--cases', manifest)
         self.assertNotEqual(0, result.returncode)
         self.assertIn('nonempty JSON list', result.stderr)
 
@@ -104,7 +111,7 @@ class RegressionToolingTests(unittest.TestCase):
         discovery = (ROOT / 'tests/frontend/helpers/discovery.mjs').as_uri()
         command = ['node', '--input-type=module', '-e',
             f'import {{discoverTests}} from {json.dumps(discovery)}; console.log(JSON.stringify(discoverTests(process.argv[1])));', str(self.output)]
-        empty = subprocess.run(command, capture_output=True, text=True)
+        empty = limited.run(command, capture_output=True, text=True)
         self.assertNotEqual(0, empty.returncode)
         self.assertIn('No frontend tests discovered', empty.stderr)
         nested = self.output / 'feature' / 'nested'
@@ -112,7 +119,7 @@ class RegressionToolingTests(unittest.TestCase):
         spec = nested / 'behavior.test.mjs'
         spec.write_text('// discovery fixture; never executed')
         (nested / 'helper.mjs').write_text('// not a test')
-        found = subprocess.run(command, capture_output=True, text=True)
+        found = limited.run(command, capture_output=True, text=True)
         self.assertEqual(0, found.returncode, found.stderr)
         self.assertEqual([str(spec)], json.loads(found.stdout))
 

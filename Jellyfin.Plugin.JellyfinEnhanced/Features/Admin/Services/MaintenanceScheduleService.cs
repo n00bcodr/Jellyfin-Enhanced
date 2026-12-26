@@ -19,7 +19,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services
     ///   - schedule on   + inside the window        -> enable as "schedule" unless a manual window is
     ///                                                 already active (manual always wins);
     ///   - schedule on   + outside the window       -> disable only if the active window is scheduled.
-    /// Times are server-local, so a window of 22:00-06:00 crosses midnight as expected.
+    /// Times are server-local, so a window of 22:00-06:00 crosses midnight as expected. In the night the server's clock is
+    /// changed, a time it shows twice is meant the first time, and one it skips is meant when it jumps.
     /// </summary>
     public sealed class MaintenanceScheduleService : IHostedService, IDisposable
     {
@@ -82,7 +83,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services
                     return;
                 }
 
-                var window = CurrentWindow(start, end, DateTime.Now);
+                var window = CurrentWindow(start, end, DateTime.UtcNow, TimeZoneInfo.Local);
                 if (window == null)
                 {
                     if (state.IsActive && state.Source == "schedule")
@@ -95,17 +96,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services
                 // A manual window (toggle or API) takes precedence over the schedule.
                 if (state.IsActive && state.Source != "schedule") return;
 
-                var windowEndUtc = window.Value.End.ToUniversalTime();
                 var started = await _maintenance.EnableScheduledAsync(
                     cfg.MaintenanceScheduleMessage,
                     cfg.MaintenanceScheduleNotificationMessage,
                     string.IsNullOrWhiteSpace(cfg.MaintenanceScheduleAction) ? "none" : cfg.MaintenanceScheduleAction,
                     MaintenanceModeService.ParseAffectedUsersSetting(cfg.MaintenanceModeAffectedUsers),
-                    windowEndUtc).ConfigureAwait(false);
+                    window.Value.End).ConfigureAwait(false);
 
                 if (started)
                 {
-                    _logger.Info($"[Maintenance] Scheduled window started ({window.Value.Start:HH:mm} - {window.Value.End:HH:mm} server time).");
+                    _logger.Info($"[Maintenance] Scheduled window started ({window.Value.Start.ToLocalTime():HH:mm} - {window.Value.End.ToLocalTime():HH:mm} server time).");
                     var text = FirstNonBlank(cfg.MaintenanceScheduleNotificationMessage, cfg.MaintenanceScheduleMessage, MaintenanceModeService.DefaultNotificationText);
                     var result = await _maintenance.BroadcastAsync(MaintenanceModeService.DefaultHeader, text, 30000, string.Empty).ConfigureAwait(false);
                     _logger.Info($"[Maintenance] Window-start notification sent to {result.Sent} session(s), skipped {result.Skipped}.");
@@ -131,21 +131,38 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services
         }
 
         /// <summary>
-        /// The occurrence of the daily window that contains <paramref name="nowLocal"/>, or null when
+        /// The occurrence of the daily window that contains <paramref name="nowUtc"/>, in UTC, or null when
         /// outside it. Checks today's and yesterday's start so a window crossing midnight is found
         /// after 00:00 as well.
         /// </summary>
-        public static (DateTime Start, DateTime End)? CurrentWindow(TimeSpan start, TimeSpan end, DateTime nowLocal)
+        /// <param name="start">When it starts, on the clock of <paramref name="zone"/>.</param>
+        /// <param name="end">When it ends, on that clock.</param>
+        /// <param name="nowUtc">Now.</param>
+        /// <param name="zone">The server's time zone.</param>
+        /// <returns>The window's start and end.</returns>
+        public static (DateTime Start, DateTime End)? CurrentWindow(TimeSpan start, TimeSpan end, DateTime nowUtc, TimeZoneInfo zone)
         {
-            var length = end > start ? end - start : end - start + TimeSpan.FromDays(1);
-            if (length <= TimeSpan.Zero) return null;
+            var today = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, zone).Date;
             for (var dayOffset = 0; dayOffset >= -1; dayOffset--)
             {
-                var windowStart = nowLocal.Date.AddDays(dayOffset) + start;
-                var windowEnd = windowStart + length;
-                if (nowLocal >= windowStart && nowLocal < windowEnd) return (windowStart, windowEnd);
+                var day = today.AddDays(dayOffset);
+                var windowStart = MomentOf(day + start, zone);
+                var windowEnd = MomentOf((end > start ? day : day.AddDays(1)) + end, zone);
+                if (nowUtc >= windowStart && nowUtc < windowEnd) return (windowStart, windowEnd);
             }
             return null;
+        }
+
+        // When a clock shows this time: the first time where it is put back, and when it jumps where it skips the time.
+        // Goes by the offsets of the days around it: Dublin and Casablanca have their summer time the other way round.
+        private static DateTime MomentOf(DateTime local, TimeZoneInfo zone)
+        {
+            var utc = DateTime.SpecifyKind(local, DateTimeKind.Utc);
+            TimeSpan before = zone.GetUtcOffset(utc.AddDays(-1)), after = zone.GetUtcOffset(utc.AddDays(1));
+            if (zone.GetUtcOffset(utc - before) == before) return utc - before;
+            var moment = utc - after;
+            while (zone.GetUtcOffset(moment) == before) moment = moment.AddMinutes(1);
+            return moment;
         }
 
         private static string FirstNonBlank(params string?[] values)

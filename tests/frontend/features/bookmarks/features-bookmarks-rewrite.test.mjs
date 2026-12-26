@@ -2,11 +2,13 @@ import {installBookmarkPersistenceFixture} from '../../helpers/bookmark-persiste
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHarness, plain} from '../../helpers/harness.mjs';
+import {liveFixture} from '../../helpers/live.mjs';
+import {parseTimestampInput} from '../../../../client/src/features/bookmarks/domain.ts';
 const tick = async () => {for(let i=0;i<15;i++) await new Promise(r=>setImmediate(r));};
-function setup(t, records={}, save=async()=>{}) {
+function setup(t, records={}, save=async()=>{}, extra={}) {
  let epoch=0;
  const handlers=new Map(), toasts=[];
- const h=createHarness({JE:{
+ const h=createHarness({JE:{...extra,
   pluginConfig:{BookmarksEnabled:true},userConfig:{bookmark:{bookmarks:records,extension:{retained:true}}},
   t:k=>k,toast:m=>toasts.push(m),escapeHtml:v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'),
   saveUserSettings:save,session:{getEpoch:()=>epoch,isCurrent:e=>e===epoch,onUserChange:(key,fn)=>{handlers.set(key,fn);return ()=>handlers.delete(key);}},
@@ -48,7 +50,7 @@ test('cleanup refuses transient errors and stale missing-item responses',async t
  h.window.ApiClient.getItem=async()=>{throw new Error('offline');};
  assert.deepEqual(plain(await h.JE.bookmarks.cleanupOrphaned()),{cleaned:0,errors:1});
  h.window.ApiClient.getItem=()=>new Promise((_,r)=>reject=r);
- const pending=h.JE.bookmarks.cleanupOrphaned();
+ const pending=h.JE.bookmarks.cleanupOrphaned();await tick();
  h.JE.userConfig={bookmark:{bookmarks:{a:{itemId:'new',timestamp:9}}}};h.change();
  reject({status:404});assert.deepEqual(plain(await pending),{cleaned:0,errors:0});
  assert.equal(saves,0);assert.equal(h.JE.userConfig.bookmark.bookmarks.a.itemId,'new');
@@ -71,35 +73,43 @@ test('an expired library render never inserts old metadata into a new account',a
  resolve({Id:'private',Name:'Private movie',Type:'Movie'});await pending;
  assert.equal(container.textContent,'');
 });
-test('replacement lookup cannot create an old-account dialog after logout',async t=>{
+test('replacement lookup leaves no old-account dialog after logout',async t=>{
  let resolve;const h=setup(t);h.JE.core.api.fetch=()=>new Promise(r=>resolve=r);h.load('replacements');
- const pending=h.JE.internals.bookmarksLibrary.findAndOfferReplacement({details:{itemId:'old',tmdbId:'42',mediaType:'movie'},bookmarks:[]},h.document.createElement('button'));
- h.change();resolve({Items:[{Id:'new',Name:'Private',ProviderIds:{Tmdb:'42'}}]});await pending;
+ h.JE.internals.bookmarksLibrary.findAndOfferReplacement({details:{itemId:'old',tmdbId:'42',mediaType:'movie'},bookmarks:[]});await tick();
+ h.change();resolve({Items:[{Id:'new',Name:'Private',ProviderIds:{Tmdb:'42'}}]});await tick();
  assert.equal(h.document.querySelector('.je-bm-library-modal-overlay'),null);assert.deepEqual(h.toasts,[]);
 });
-test('a bookmark document that failed to load is shown as a failure, not as no bookmarks',async t=>{
- const h=setup(t);h.JE.userConfig.bookmarkRevision=null;
+test('bookmarks that did not come at start are asked for: a failure is shown as one, and a press asks again',async t=>{
+ const h=setup(t);h.JE.userConfig.bookmarkRevision=null;let reads=0,away=true;
+ h.window.ApiClient.ajax=async request=>{
+  assert.deepEqual([request.type,request.url.split('?')[0].endsWith('/bookmark-document')],['GET',true]);reads++;
+  if(away)throw new Error('server away');
+  return {Document:'{"Bookmarks":{"a":{"ItemId":"m","Timestamp":4,"MediaType":"movie","Name":"Stored movie"}}}',Revision:'server:1'};
+ };
  h.load('render','items');const container=h.document.createElement('div');h.document.body.append(container);
  await h.JE.internals.bookmarksLibrary.renderBookmarksLibrary(container);
- assert.equal(container.querySelector('.je-bookmarks-empty-title')?.textContent.trim(),'bookmarks_library_load_failed');
- assert.equal(container.textContent.includes('bookmarks_library_empty_title'),false);
+ const state=container.querySelector('[role="alert"]');
+ assert.match(state?.textContent??'',/^page_load_failed/);assert.equal(container.textContent.includes('bookmarks_library_empty_title'),false);
+ away=false;state.querySelector('button').click();await tick();
+ assert.equal(reads,2);assert.match(container.textContent,/Stored movie/);assert.equal(h.JE.userConfig.bookmarkRevision,'server:1');
 });
 test('library search and tab changes operate on the generated controls',async t=>{
  const h=setup(t,{a:{itemId:'a',timestamp:4,mediaType:'movie',name:'Alpha'},b:{itemId:'b',timestamp:8,mediaType:'movie',name:'Beta'},c:{itemId:'c',timestamp:1,mediaType:'tv',name:'Series'}});
  h.load('render','items');const container=h.document.createElement('div');h.document.body.append(container);
  await h.JE.internals.bookmarksLibrary.renderBookmarksLibrary(container);
  const input=container.querySelector('.je-bookmark-search');input.value='beta';input.dispatchEvent(new h.window.Event('input'));
- assert.deepEqual(Array.from(container.querySelectorAll('.je-bookmark-item'),el=>el.hidden),[true,false]);
+ const names=()=>Array.from(container.querySelectorAll('.je-bookmark-item-title'),el=>el.textContent);
+ assert.deepEqual(names(),['Beta']);
  container.querySelector('[data-tab="tv"]').click();await tick();
- assert.equal(container.querySelectorAll('.je-bookmark-item').length,1);assert.equal(container.querySelector('.je-bookmark-item').hidden,true);
+ assert.deepEqual(names(),[],'the search applies to the other tab too');
+ input.value='';input.dispatchEvent(new h.window.Event('input'));assert.equal(names().length,1);
 });
 test('invalid transport items do not create bookmarks and malformed timestamp input is rejected',async t=>{
  const h=setup(t);h.document.body.innerHTML='<div class="videoOsdBottom"><button class="btnUserRating" data-id="item"></button></div>';
  h.window.ApiClient.ajax=async()=>({Items:[{Id:7,Name:'Invalid'}]});
- assert.equal(await h.JE.bookmarks.add(2),null);h.load('render');
- const parse=h.JE.internals.bookmarksLibrary.parseTimestampInput;
- for(const value of ['1x','Infinity','1:foo','-1','1:2:3:4'])assert.equal(parse(value),null);
- assert.equal(parse('1:02:03.5'),3723.5);
+ assert.equal(await h.JE.bookmarks.add(2),null);
+ for(const value of ['1x','Infinity','1:foo','-1','1:2:3:4'])assert.equal(parseTimestampInput(value),null);
+ assert.equal(parseTimestampInput('1:02:03.5'),3723.5);
 });
 test('same-owner epoch change followed by failed offset never reports success',async t=>{
  let reject;const h=setup(t,{a:{itemId:'i',timestamp:1,syncedFrom:'old'}},()=>new Promise((_,r)=>reject=r));
@@ -118,7 +128,7 @@ test('all eight entries boot in manifest order and dispose tab observer subscrip
  await new Promise(r=>setTimeout(r,130));
  assert.equal(observe,1);
  h.window.dispatchEvent(new h.window.Event('pagehide'));
- assert.equal(teardown,1);assert.equal(viewOff,1);
+ assert.equal(teardown,1);assert.equal(viewOff,2,'the library and its page');
 });
 test('player markers are removed after the final bookmark is deleted',async t=>{
  const h=setup(t,{a:{itemId:'movie',timestamp:5}});
@@ -130,28 +140,30 @@ test('player markers are removed after the final bookmark is deleted',async t=>{
  assert.equal(await h.JE.bookmarks.delete('a'),true);await h.JE.bookmarks.updateMarkers();
  assert.equal(h.document.querySelectorAll('.je-bookmark-marker').length,0);
 });
-test('player cleanup cancels pending injection and supports initialization again',async t=>{
- const h=setup(t);
+test('the player\'s button goes when Bookmarks is switched off, also one that was about to be added, and comes back',async t=>{
+ const live=liveFixture(),h=setup(t,{},undefined,{live:live.live});
+ const bookmarks=on=>{h.JE.pluginConfig.BookmarksEnabled=on;live.change({config:['BookmarksEnabled']});};
  h.document.body.innerHTML='<div class="videoPlayerContainer"><video></video></div><div class="videoOsdBottom"><div class="buttons focuscontainer-x"><button class="btnVideoOsdSettings"></button></div></div>';
  let observers=0;h.JE.isVideoPage=()=>true;h.JE.helpers.createObserver=()=>observers++;h.JE.helpers.disconnectObserver=()=>{};
- h.JE.initializeBookmarks();h.JE.cleanupBookmarks();await new Promise(r=>setTimeout(r,230));
+ let watching=0;h.JE.helpers.onBodyMutation=()=>{watching++;return {unsubscribe:()=>watching--};};
+ h.JE.initializeBookmarks();bookmarks(false);assert.equal(watching,0);await new Promise(r=>setTimeout(r,230));
  assert.equal(h.document.querySelector('#jeBookmarkBtn'),null);
- h.JE.initializeBookmarks();await new Promise(r=>setTimeout(r,230));
+ bookmarks(true);await new Promise(r=>setTimeout(r,230));
  assert.equal(h.document.querySelectorAll('#jeBookmarkBtn').length,1);assert.equal(observers,2);
- h.JE.cleanupBookmarks();
+ bookmarks(false);assert.equal(h.document.querySelector('#jeBookmarkBtn'),null);assert.equal(watching,0);
 });
 // Since upstream c82129f0 an episode is found through its show: the show search pages, then the show's episodes are listed.
 test('replacement search pages beyond 500 records and never offers a series as an episode',async t=>{
  const h=setup(t);let calls=0;
  h.JE.core.api.fetch=async url=>{
-  calls++;assert.match(url,/Fields=ProviderIds/);
+  calls++;assert.match(url,/Fields=ProviderIds/);assert.doesNotMatch(url,/SearchTerm/,'no name is stored to look for');
   if(calls===1)return {Items:Array.from({length:500},(_,i)=>({Id:'unrelated-'+i,Type:'Series'}))};
   if(calls===2){assert.match(url,/StartIndex=500/);return {Items:[{Id:'series',Type:'Series',ProviderIds:{Tmdb:'42'}}]};}
   assert.match(url,/\/Shows\/series\/Episodes\?/);
   return {Items:[{Id:'wrong',Type:'Episode',ParentIndexNumber:1,IndexNumber:3},{Id:'correct',Name:'Correct episode',Type:'Episode',ParentIndexNumber:1,IndexNumber:2}]};
  };
  h.load('replacements');
- await h.JE.internals.bookmarksLibrary.findAndOfferReplacement({details:{itemId:'old',mediaType:'tv',tmdbId:'42',seasonNumber:1,episodeNumber:2},bookmarks:[]},h.document.createElement('button'));
+ h.JE.internals.bookmarksLibrary.findAndOfferReplacement({details:{itemId:'old',mediaType:'tv',tmdbId:'42',seasonNumber:1,episodeNumber:2},bookmarks:[]});await tick();
  assert.equal(calls,3);assert.equal(h.document.querySelectorAll('.replacement-option').length,1);assert.match(h.document.querySelector('.replacement-option').textContent,/Correct episode/);
 });
 // Since upstream c82129f0 the episode's own TVDB ID is the fallback when no show matches.
@@ -159,7 +171,7 @@ test('replacement search for an episode asks the server only for that season and
  const h=setup(t);const urls=[];
  h.JE.core.api.fetch=async url=>{urls.push(url);return {Items:new URL(url).searchParams.get('IncludeItemTypes')==='Episode'?[{Id:'correct',Name:'Correct episode',Type:'Episode',ParentIndexNumber:3,IndexNumber:4,ProviderIds:{Tvdb:'77'}}]:[]};};
  h.load('replacements');
- await h.JE.internals.bookmarksLibrary.findAndOfferReplacement({details:{itemId:'old',mediaType:'tv',tmdbId:'42',tvdbId:'77',seasonNumber:3,episodeNumber:4},bookmarks:[]},h.document.createElement('button'));
+ h.JE.internals.bookmarksLibrary.findAndOfferReplacement({details:{itemId:'old',mediaType:'tv',tmdbId:'42',tvdbId:'77',seasonNumber:3,episodeNumber:4},bookmarks:[]});await tick();
  assert.equal(urls.length,2);
  assert.equal(new URL(urls[0]).searchParams.get('IncludeItemTypes'),'Series');
  // Jellyfin's legacy Users/{id}/Items route drops IndexNumber; Items?userId= applies it.
@@ -184,4 +196,17 @@ test('a bubbling element pagehide leaves the bookmarks library styled and render
  const container=h.document.createElement('div');h.document.body.append(container);
  await h.JE.internals.bookmarksLibrary.renderBookmarksLibrary(container);
  assert.equal(container.querySelectorAll('.je-bookmark-item').length,1,'the library still renders its rows');
+});
+test('an item without a name is stored without one, and every place says it in the language of the page',async t=>{
+ const saved=[];
+ const h=setup(t,{},async(_,doc)=>{saved.push(plain(doc));});
+ h.document.body.innerHTML='<div class="videoOsdBottom"><button class="btnUserRating" data-id="nameless"></button></div>';
+ const persistence=h.window.ApiClient.ajax;
+ h.window.ApiClient.ajax=async request=>request.type==='POST'?persistence(request):{Items:[{Id:'nameless',Type:'Movie'}]};
+ assert.equal((await h.JE.bookmarks.add(1)).name,'');
+ assert.deepEqual(Object.values(saved[0].bookmarks).map(b=>b.name),[''],'no English word in what is kept');
+ h.JE.t=key=>key==='bookmark_for_item'?'for {name}':key;h.load('render','modals','replacements');
+ const {showOffsetAdjustmentModal}=h.JE.internals.bookmarksLibrary;
+ showOffsetAdjustmentModal({details:{itemId:'nameless',name:''},bookmarks:[{id:'a',itemId:'nameless',timestamp:1,syncedFrom:'old'}]});
+ assert.match(h.document.querySelector('.je-modal-subtitle').textContent,/for requests_unknown$/);
 });

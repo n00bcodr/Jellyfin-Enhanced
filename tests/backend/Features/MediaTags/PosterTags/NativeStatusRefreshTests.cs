@@ -47,7 +47,7 @@ public class NativeStatusRefreshTests
         using var image = new SKBitmap(360, 540);
         async Task Render()
         {
-            var status = await provider.GetAsync(new DefaultHttpContext(), new Movie(), user, entry, settings, default).WaitAsync(TimeSpan.FromSeconds(1));
+            var status = await provider.GetAsync(new DefaultHttpContext(), new Movie(), user, entry, settings, default).WaitAsync(Until.Hang);
             Assert.Null(status.Rank);
             var layout = PosterTagResolver.Resolve(entry, settings, new("Movie", false, null, null, null, status), false)!;
             using var result = renderer.Render(image, layout);
@@ -93,19 +93,19 @@ public class NativeStatusRefreshTests
         var series = new StatusTagsSeriesService(cache, plugin.Core.Logger, clock, 4, 35, TimeSpan.FromSeconds(10));
         using var worker = new NativeStatusRefreshService(trending, series, plugin.Core.Logger, clock);
         await worker.StartAsync(default);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await started.Task.WaitAsync(Until.Hang);
         // Join the worker's native flight before stopping so no replacement
         // refresh can obscure continued pagination or stale publication.
         var nativeFlight = trending.GetNativeAsync(config, default);
         var sharedPage = cache.GetAsync("trending/all/day", "?page=1", "fixture", default);
         try
         {
-            await worker.StopAsync(default).WaitAsync(TimeSpan.FromSeconds(5));
+            await worker.StopAsync(default).WaitAsync(Until.Hang);
             Assert.Equal(1, transport.Calls);
             Assert.False(httpToken.IsCancellationRequested); // shared HTTP still belongs to the cache
             release.TrySetResult();
-            Assert.True((await sharedPage.WaitAsync(TimeSpan.FromSeconds(5))).IsSuccess);
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => nativeFlight.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.True((await sharedPage.WaitAsync(Until.Hang)).IsSuccess);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => nativeFlight.WaitAsync(Until.Hang));
             Assert.Equal(1, transport.Calls);
             Assert.False(trending.TryGetNative(config, out _));
         }
@@ -134,15 +134,51 @@ public class NativeStatusRefreshTests
         var config = new PluginConfiguration { StatusTagsEnabled = true, TMDB_API_KEY = "fixture" };
         using var lifetime = new CancellationTokenSource();
         var owner = trending.GetNativeAsync(config, default, lifetime.Token);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await started.Task.WaitAsync(Until.Hang);
         using var waiterToken = new CancellationTokenSource();
         var waiter = trending.GetNativeAsync(config, waiterToken.Token);
         waiterToken.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter);
         release.TrySetResult();
-        Assert.Equal(1, (await owner.WaitAsync(TimeSpan.FromSeconds(5))).Movies["2"]);
+        Assert.Equal(1, (await owner.WaitAsync(Until.Hang)).Movies["2"]);
         Assert.Equal(3, transport.Calls);
         Assert.True(trending.TryGetNative(config, out _));
+    }
+
+    // Every save makes a new configuration object: only another TMDB key or Seerr may take the badges off the posters.
+    [Theory]
+    [InlineData("fixture", 4)]
+    [InlineData("another", 8)]
+    public async Task A_save_keeps_the_badges_unless_the_service_they_came_from_changed(string keyAfterSave, int asked)
+    {
+        using var env = new IntegrationEnvironment();
+        var clock = new Clock();
+        using var transport = new IntegrationTransport((request, _) => Task.FromResult(IntegrationTransport.Response(
+            request.RequestUri!.AbsolutePath.Contains("/tv/", StringComparison.Ordinal) ? "{\"status\":\"Ended\"}" : "{\"results\":[{\"id\":2,\"media_type\":\"movie\"}]}")));
+        using var cache = new TmdbResponseCache(transport, clock);
+        var trending = new StatusTagsTrendingService(transport, cache, env.Logger, clock);
+        var series = new StatusTagsSeriesService(cache, env.Logger, clock, 4, 35, TimeSpan.FromSeconds(10));
+        using var worker = new NativeStatusRefreshService(trending, series, env.Logger, clock);
+        PluginConfiguration Config(string key) => new() { NativePosterTagsEnabled = true, StatusTagsEnabled = true, TMDB_API_KEY = key };
+        var before = Config("fixture");
+        Assert.Null(worker.GetSeries(before, "7"));
+        await worker.RefreshAsync(before, default);
+        Assert.Equal("Ended", worker.GetSeries(before, "7")!.Status);
+        Assert.Equal(4, transport.Calls);
+
+        var after = Config(keyAfterSave);
+        var kept = keyAfterSave == "fixture";
+        Assert.Equal(kept, worker.GetTrending(after).Movies.ContainsKey("2"));
+        Assert.Equal(kept, worker.GetSeries(after, "7") != null);
+        await worker.RefreshAsync(after, default);
+        Assert.Equal(1, worker.GetTrending(after).Movies["2"]);
+        Assert.Equal("Ended", worker.GetSeries(after, "7")!.Status);
+        Assert.Equal(asked, transport.Calls);
+
+        // Switched off, the list is not shown although it is still there.
+        after = Config(keyAfterSave);
+        after.StatusTagsTrending = false;
+        Assert.Empty(worker.GetTrending(after).Movies);
     }
 
     [Theory]
@@ -201,9 +237,9 @@ public class NativeStatusRefreshTests
         var ids = Enumerable.Range(100, 50).Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
         foreach (var id in ids) Assert.Null(worker.GetSeries(config, id));
         var refresh = worker.RefreshAsync(config, default);
-        await fourActive.Task.WaitAsync(TimeSpan.FromSeconds(5)); // four lookups at once, not one
+        await fourActive.Task.WaitAsync(Until.Hang); // four lookups at once, not one
         release.SetResult();
-        await refresh.WaitAsync(TimeSpan.FromSeconds(10));
+        await refresh.WaitAsync(Until.Hang);
         Assert.Equal(4, peak); // never above the series service's in-flight limit
         Assert.Equal(50, transport.Calls);
         Assert.All(ids, id => Assert.NotNull(worker.GetSeries(config, id)));
@@ -231,14 +267,14 @@ public class NativeStatusRefreshTests
         foreach (var id in ids) Assert.Null(worker.GetSeries(config, id));
         using var stop = new CancellationTokenSource();
         var refresh = worker.RefreshAsync(config, stop.Token);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await started.Task.WaitAsync(Until.Hang);
         stop.Cancel();
         // Lookups already in flight keep their slots until their shared request returns.
         release.SetResult();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refresh.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refresh.WaitAsync(Until.Hang));
         Assert.Null(worker.GetSeries(config, "100")); // the stopped batch published nothing
         // No five-minute failure stamp: the next pass refreshes every queued series straight away.
-        await worker.RefreshAsync(config, default).WaitAsync(TimeSpan.FromSeconds(10));
+        await worker.RefreshAsync(config, default).WaitAsync(Until.Hang);
         Assert.All(ids, id => Assert.NotNull(worker.GetSeries(config, id)));
     }
 

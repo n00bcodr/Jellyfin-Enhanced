@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
 {
@@ -15,15 +18,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
     {
         private readonly UserConfigurationManager _userConfigurationManager;
         private readonly Logger _logger;
-        private readonly UserDisplayResolver _userDisplayResolver;
         private readonly LibraryItemLookup _libraryItemLookup;
+        private readonly SpoilerUserResolver _spoilerResolver;
 
-        public SpoilerPendingService(UserConfigurationManager userConfigurationManager, Logger logger, UserDisplayResolver userDisplayResolver, LibraryItemLookup libraryItemLookup)
+        public SpoilerPendingService(UserConfigurationManager userConfigurationManager, Logger logger, LibraryItemLookup libraryItemLookup, SpoilerUserResolver spoilerResolver)
         {
             _userConfigurationManager = userConfigurationManager;
             _logger = logger;
-            _userDisplayResolver = userDisplayResolver;
             _libraryItemLookup = libraryItemLookup;
+            _spoilerResolver = spoilerResolver;
         }
 
         // Shared core for the manual modal-button POST and the auto-on-Seerr-request
@@ -38,56 +41,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         {
             var pendingKey = $"{mediaType}:{canonicalTmdb}";
             var userKey = userId.ToString("N");
-            var fileName = Features.SpoilerGuard.Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
-            var existingItem = _libraryItemLookup.FindLibraryItemByTmdb(jUser, mediaType, canonicalTmdb);
-
-            if (existingItem is MediaBrowser.Controller.Entities.TV.Series existingSeries)
+            // Log attribution from the user this was handed, so the auto-on-request
+            // task (which runs after the request) names the user it just read.
+            var userDisplay = UserDisplayResolver.FormatUserDisplay(jUser, userKey);
+            if (_libraryItemLookup.FindLibraryItemByTmdb(jUser, mediaType, canonicalTmdb) is { } existingItem)
             {
-                var seriesKey = existingSeries.Id.ToString("N");
-                var changed = _userConfigurationManager.RmwUserConfiguration<UserSpoilerBlur>(
-                    userKey, fileName, state =>
-                    {
-                        var pendingRemoved = state.PendingTmdb.Remove(pendingKey);
-                        if (state.Series.ContainsKey(seriesKey)) return pendingRemoved ? 1 : 0;
-                        state.Series[seriesKey] = new SpoilerBlurSeriesEntry
-                        {
-                            SeriesId = seriesKey,
-                            SeriesName = existingSeries.Name ?? string.Empty,
-                            EnabledAt = DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
-                        };
-                        return 1;
-                    });
-                // The pending row (if any) was just consumed — keep the
-                // promoter's gate consistent so it stops sweeping this user.
-                Shared.SpoilerGuard.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, userId);
-                _logger.Info($"Spoiler Guard pending resolved to existing series '{existingSeries.Name}' ({seriesKey}) for {_userDisplayResolver.ResolveUserDisplay(userKey)}");
-                return new SpoilerBlurPendingResult("series", seriesKey, existingSeries.Name, changed > 0);
-            }
-            if (existingItem is MediaBrowser.Controller.Entities.Movies.Movie existingMovie)
-            {
-                var movieKey = existingMovie.Id.ToString("N");
-                var changed = _userConfigurationManager.RmwUserConfiguration<UserSpoilerBlur>(
-                    userKey, fileName, state =>
-                    {
-                        var pendingRemoved = state.PendingTmdb.Remove(pendingKey);
-                        if (state.Movies.ContainsKey(movieKey)) return pendingRemoved ? 1 : 0;
-                        state.Movies[movieKey] = new SpoilerBlurMovieEntry
-                        {
-                            MovieId = movieKey,
-                            MovieName = existingMovie.Name ?? string.Empty,
-                            EnabledAt = DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
-                        };
-                        return 1;
-                    });
-                Shared.SpoilerGuard.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, userId);
-                _logger.Info($"Spoiler Guard pending resolved to existing movie '{existingMovie.Name}' ({movieKey}) for {_userDisplayResolver.ResolveUserDisplay(userKey)}");
-                return new SpoilerBlurPendingResult("movie", movieKey, existingMovie.Name, changed > 0);
+                return GuardLibraryItem(jUser, userDisplay, existingItem, pendingKey, onlyIfPending: false);
             }
 
             var sanitized = SanitizePendingDisplayName(displayName);
             var capExceeded = new[] { false };
-            var pendingChanged = _userConfigurationManager.RmwUserConfiguration<UserSpoilerBlur>(
-                userKey, fileName, state =>
+            // This also tells the promoter to look for this user when the title arrives.
+            var pendingChanged = SpoilerSeerrPendingPromoter.ChangeGuards(
+                _userConfigurationManager, userId, pendingKey, state =>
                 {
                     if (state.PendingTmdb.TryGetValue(pendingKey, out var existing))
                     {
@@ -114,13 +80,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 });
             if (capExceeded[0])
             {
-                _logger.Warning($"Spoiler Guard pending: cap of {MaxPendingTmdbPerUser} reached for {_userDisplayResolver.ResolveUserDisplay(userKey)} — rejecting new {pendingKey}");
+                _logger.Warning($"Spoiler Guard pending: cap of {MaxPendingTmdbPerUser} reached for {userDisplay} — rejecting new {pendingKey}");
                 return new SpoilerBlurPendingResult("cap-exceeded", null, null, false);
             }
-            // Prime the promoter's fast-path gate so the next ItemAdded
-            // matching this TMDB id sweeps THIS user instead of bailing.
-            Shared.SpoilerGuard.SpoilerSeerrPendingPromoter.RegisterPending(pendingKey, userId);
-            _logger.Info($"Spoiler Guard pending recorded {pendingKey} for {_userDisplayResolver.ResolveUserDisplay(userKey)} (not yet in library)");
+            _logger.Info($"Spoiler Guard pending recorded {pendingKey} for {userDisplay} (not yet in library)");
 
             // TOCTOU recovery: the scanner may have added the item between the
             // top-of-method lookup and this write — ItemAdded fired before our
@@ -128,14 +91,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             // once and promote inline if so.
             try
             {
-                var raceItem = _libraryItemLookup.FindLibraryItemByTmdb(jUser, mediaType, canonicalTmdb);
-                if (raceItem is MediaBrowser.Controller.Entities.TV.Series rs)
+                if (_libraryItemLookup.FindLibraryItemByTmdb(jUser, mediaType, canonicalTmdb) is { } raceItem)
                 {
-                    return PromotePendingToSeries(userKey, fileName, rs, pendingKey);
-                }
-                if (raceItem is MediaBrowser.Controller.Entities.Movies.Movie rm)
-                {
-                    return PromotePendingToMovie(userKey, fileName, rm, pendingKey);
+                    return GuardLibraryItem(jUser, userDisplay, raceItem, pendingKey, onlyIfPending: true);
                 }
             }
             catch (Exception ex)
@@ -145,60 +103,49 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             return new SpoilerBlurPendingResult("pending", null, null, pendingChanged > 0);
         }
 
-        // TOCTOU recovery helper: a pending row was just written but a
-        // matching library item is already present. Promote into Series.
-        private SpoilerBlurPendingResult PromotePendingToSeries(
-            string userKey, string fileName,
-            MediaBrowser.Controller.Entities.TV.Series series, string pendingKey)
-        {
-            var seriesKey = series.Id.ToString("N");
-            _userConfigurationManager.RmwUserConfiguration<UserSpoilerBlur>(
-                userKey, fileName, state =>
-                {
-                    var pendingRemoved = state.PendingTmdb.Remove(pendingKey);
-                    if (state.Series.ContainsKey(seriesKey)) return pendingRemoved ? 1 : 0;
-                    state.Series[seriesKey] = new SpoilerBlurSeriesEntry
-                    {
-                        SeriesId = seriesKey,
-                        SeriesName = series.Name ?? string.Empty,
-                        EnabledAt = DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
-                    };
-                    return 1;
-                });
-            // Pending row consumed inline — release the promoter's gate for
-            // this user (harmless no-op if it was never registered).
-            if (Guid.TryParseExact(userKey, "N", out var promotedSeriesUserId))
-            {
-                Shared.SpoilerGuard.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, promotedSeriesUserId);
-            }
-            _logger.Info($"Spoiler Guard pending TOCTOU-promoted to series '{series.Name}' ({seriesKey}) for {_userDisplayResolver.ResolveUserDisplay(userKey)}");
-            return new SpoilerBlurPendingResult("series", seriesKey, series.Name, true);
-        }
+        /// <summary><see cref="SpoilerBlurPendingResult.Promoted"/> when another request took the title off the list meanwhile, so nothing is guarded.</summary>
+        public const string Withdrawn = "withdrawn";
 
-        private SpoilerBlurPendingResult PromotePendingToMovie(
-            string userKey, string fileName,
-            MediaBrowser.Controller.Entities.Movies.Movie movie, string pendingKey)
+        /// <summary>
+        /// Guards a title that is in the library, in place of its pending entry. With <paramref name="onlyIfPending"/> it
+        /// does so only if that entry is still there: gone, either the background promotion has already guarded the title,
+        /// which is as good, or the user has switched it off meanwhile, and then it stays off.
+        /// </summary>
+        private SpoilerBlurPendingResult GuardLibraryItem(
+            Jellyfin.Database.Implementations.Entities.User jUser, string userDisplay, BaseItem item, string pendingKey, bool onlyIfPending)
         {
-            var movieKey = movie.Id.ToString("N");
-            _userConfigurationManager.RmwUserConfiguration<UserSpoilerBlur>(
-                userKey, fileName, state =>
+            var itemKey = item.Id.ToString("N");
+            var kind = item is Series ? "series" : "movie";
+            IReadOnlyList<Guid> versions = item is Series ? [] : _spoilerResolver.VisibleMovieVersions(item.Id, jUser);
+            var guarded = false;
+            var changed = SpoilerSeerrPendingPromoter.ChangeGuards(
+                _userConfigurationManager, jUser.Id, pendingKey, state =>
                 {
-                    var pendingRemoved = state.PendingTmdb.Remove(pendingKey);
-                    if (state.Movies.ContainsKey(movieKey)) return pendingRemoved ? 1 : 0;
-                    state.Movies[movieKey] = new SpoilerBlurMovieEntry
+                    var taken = state.PendingTmdb.Remove(pendingKey);
+                    var added = false;
+                    if (taken || !onlyIfPending)
                     {
-                        MovieId = movieKey,
-                        MovieName = movie.Name ?? string.Empty,
-                        EnabledAt = DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
-                    };
-                    return 1;
+                        added = item is Series
+                            ? state.Series.TryAdd(itemKey, new SpoilerBlurSeriesEntry
+                            {
+                                SeriesId = itemKey,
+                                SeriesName = item.Name ?? string.Empty,
+                                EnabledAt = DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
+                            })
+                            : MovieGuardEntries.Add(state, versions, item.Name) > 0;
+                    }
+
+                    guarded = item is Series ? state.Series.ContainsKey(itemKey) : MovieGuardEntries.HasAny(state, versions);
+                    return taken || added ? 1 : 0;
                 });
-            if (Guid.TryParseExact(userKey, "N", out var promotedMovieUserId))
+            if (!guarded)
             {
-                Shared.SpoilerGuard.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, promotedMovieUserId);
+                _logger.Info($"Spoiler Guard pending {pendingKey} was switched off for {userDisplay} while its title arrived");
+                return new SpoilerBlurPendingResult(Withdrawn, null, null, false);
             }
-            _logger.Info($"Spoiler Guard pending TOCTOU-promoted to movie '{movie.Name}' ({movieKey}) for {_userDisplayResolver.ResolveUserDisplay(userKey)}");
-            return new SpoilerBlurPendingResult("movie", movieKey, movie.Name, true);
+
+            _logger.Info($"Spoiler Guard pending resolved to {kind} '{item.Name}' ({itemKey}) for {userDisplay}");
+            return new SpoilerBlurPendingResult(kind, itemKey, item.Name, changed > 0);
         }
 
         public sealed record SpoilerBlurPendingResult(string Promoted, string? JellyfinId, string? Name, bool WroteSomething);

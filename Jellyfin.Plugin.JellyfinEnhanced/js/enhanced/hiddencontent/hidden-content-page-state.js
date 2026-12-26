@@ -1,10 +1,14 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/tab-container.ts
+  var isHomeAddress = (hash) => /^(?:#!?\/home(?:\.html)?(?:[?#].*)?)?$/.test(hash);
+  var KEEP_MS = 30 * 6e4;
+
   // client/src/features/hidden-content/host.ts
   var browser = window;
   if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
-  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard, Emby: browser.Emby };
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
   function getApi() {
     const api = browser.ApiClient;
     if (!api) throw new Error("Hidden Content API unavailable");
@@ -66,16 +70,111 @@
     const epoch = JE.session?.getEpoch(), userId = api.getCurrentUserId(), root = api.getUrl("/"), token = api.accessToken?.(), route = location.hash;
     return { api, destination: JSON.stringify([root, userId]), current: () => {
       try {
-        return browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || location.hash === route && state.view === version);
+        return !!browser.document && browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || state.view === version && browser.location.hash === route);
       } catch {
         return false;
       }
     } };
   }
+  function pageLease(JE) {
+    const token = lease(JE), place = () => isHomeAddress(browser.location.hash) ? "home" : browser.location.hash, there = place();
+    return { ...token, current: () => token.current() && place() === there };
+  }
   function selectionLease(JE, checkEditing = true) {
-    const token = lease(JE, true), state = registry(JE, "hiddenContentPage").state;
+    const token = pageLease(JE), state = registry(JE, "hiddenContentPage").state;
     const version = state.adminLoadToken, uid = state.selectedAdminUserId, editing = state.adminEditMode;
     return { current: () => token.current() && state.adminLoadToken === version && state.selectedAdminUserId === uid && (!checkEditing || state.adminEditMode === editing) };
+  }
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+  }
+
+  // client/src/features/shared/modal-focus.ts
+  var CONTROLS = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]';
+  var OPEN = "[data-je-window]";
+  function controlsOf(root) {
+    const laidOut = document.body.getClientRects().length > 0;
+    return [...root.querySelectorAll(CONTROLS)].filter((control) => control.tabIndex >= 0 && (!laidOut || control.getClientRects().length > 0));
+  }
+  function focusWindow(JE, dialog) {
+    const active = document.activeElement, first = JE.core?.ui?.isTvLayout?.() ? controlsOf(dialog)[0] : void 0;
+    if (active !== dialog && dialog.contains(active) || active === dialog && !first) return;
+    pressOnce();
+    (first ?? dialog).focus({ preventScroll: true });
+  }
+  function holdFocus(JE, dialog, close, opener) {
+    const before = document.activeElement, ui = JE.core?.ui, address = window.location.href;
+    const heading = dialog.querySelector("h1, h2, h3");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("data-je-window", "");
+    dialog.setAttribute("data-je-own-keys", "");
+    if (heading && !dialog.hasAttribute("aria-label")) {
+      heading.id || (heading.id = `je-window-title-${Math.random().toString(36).slice(2)}`);
+      dialog.setAttribute("aria-labelledby", heading.id);
+    }
+    dialog.classList.add("focuscontainer");
+    dialog.tabIndex = -1;
+    dialog.style.outline = "none";
+    const onKey2 = (event) => {
+      if ([...document.querySelectorAll(OPEN)].pop() !== dialog) return;
+      if (isTvBackKey(event)) {
+        if (event.key === "Escape" && document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        close();
+        ui?.swallowTvBack?.();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const controls = controlsOf(dialog), first = controls[0] ?? dialog, last = controls[controls.length - 1] ?? dialog;
+      const active = document.activeElement, outside = !dialog.contains(active);
+      const target = event.shiftKey ? active === first || active === dialog || outside ? last : null : active === last || outside ? first : null;
+      if (!target) return;
+      event.preventDefault();
+      target.focus();
+    };
+    const onLeave = () => {
+      if (window.location.href !== address) close();
+    };
+    document.addEventListener("keydown", onKey2, true);
+    window.addEventListener("popstate", onLeave);
+    focusWindow(JE, dialog);
+    return () => {
+      document.removeEventListener("keydown", onKey2, true);
+      window.removeEventListener("popstate", onLeave);
+      dialog.removeAttribute("data-je-window");
+      const active = document.activeElement;
+      if (active && active !== document.body && !dialog.contains(active)) return;
+      const back = before instanceof HTMLElement && before !== document.body && before.isConnected ? before : opener?.();
+      if (!back) return;
+      pressOnce();
+      back.focus({ preventScroll: true });
+    };
   }
 
   // client/src/features/hidden-content/hidden-content-page-state.ts
@@ -84,15 +183,13 @@
     "use strict";
     const JE = host.JellyfinEnhanced;
     const internal = registry(JE, "hiddenContentPage");
-    const sidebar = document.querySelector(".mainDrawer-scrollContainer");
-    const pluginPagesExists = !!sidebar?.querySelector(
-      'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.HiddenContentPage"]'
-    );
     const state = {
       pageVisible: false,
       previousPage: null,
       searchQuery: "",
       scopedOnly: false,
+      groupsOpen: false,
+      openGroups: /* @__PURE__ */ new Map(),
       locationSignature: null,
       locationTimer: null,
       _customTabContainer: null,
@@ -102,7 +199,8 @@
       // tri-state: null = not yet resolved, then true/false (false only when authoritative)
       adminUsers: null,
       // cached dropdown list: [{ userId, userName, count }]; null = needs (re)fetch
-      adminUsersLoading: false,
+      knownAdminUsers: null,
+      adminUsersLoading: null,
       // guards against concurrent user-list fetches
       selectedAdminUserId: null,
       // null = viewing own list; otherwise the target user's N-id
@@ -116,17 +214,21 @@
       // which user adminItems belongs to (guards against showing stale items)
       adminLoadError: false,
       // true when the selected user's items failed to load (vs genuinely empty)
-      adminLoadToken: 0
+      adminLoadToken: 0,
       // increments per fetch so stale responses are ignored
+      guardChangedAt: null
     };
     host.JellyfinEnhanced.session?.onUserChange("hidden-content-page", () => {
       state._customTabContainer?.replaceChildren();
       document.querySelectorAll("#je-hidden-content-container,#je-hidden-content-container-tab").forEach((el) => el.replaceChildren());
       state.searchQuery = "";
       state.scopedOnly = false;
+      state.groupsOpen = false;
+      state.openGroups.clear();
       state.adminIsAdmin = null;
       state.adminUsers = null;
-      state.adminUsersLoading = false;
+      state.knownAdminUsers = null;
+      state.adminUsersLoading = null;
       state.selectedAdminUserId = null;
       state.adminEditMode = false;
       state.adminUserName = "";
@@ -171,7 +273,7 @@
       const closeDialog = () => {
         release();
         overlay.remove();
-        document.removeEventListener("keydown", escHandler);
+        releaseFocus();
       };
       const buttons = document.createElement("div");
       buttons.className = "je-hide-confirm-buttons";
@@ -193,17 +295,12 @@
       overlay.addEventListener("click", (e) => {
         if (e.target === overlay) closeDialog();
       });
-      const escHandler = (e) => {
-        if (e.key === "Escape") closeDialog();
-      };
-      document.addEventListener("keydown", escHandler);
       const release = onDispose(JE, closeDialog);
       document.body.appendChild(overlay);
+      const releaseFocus = holdFocus(JE, dialog, closeDialog);
     }
     Object.assign(internal, {
       state,
-      sidebar,
-      pluginPagesExists,
       scopeBadgeText,
       scopeUnhideText,
       POSTER_MAX_WIDTH,

@@ -1,6 +1,9 @@
 import type { PlayerContext, TrackKind } from './context';
-import { decodeItem, decodeSegments, decodeSessions, type MediaSegment, type Stream, type PlayingSession } from './wire';
+import { ownPlayingSession, type Stream } from './wire';
+import type { TrackMenu } from './native-track-menu';
+import { osdPlayback } from '../shared/osd-playback';
 import { normalizeItemId, parseItemIdFromVideosSrc } from './identity';
+import { createTrackCycle } from './track-cycle';
 type TrackPress = { item: Promise<string | null>; idless: boolean; video: HTMLVideoElement | null; src: string; current(): boolean };
 
 /** The toasts JE.openTrackMenu may show when the player offers no menu button. */
@@ -9,9 +12,11 @@ const NO_TRACKS_TOASTS: Record<string, string | undefined> = {
     toast_no_audio_tracks_found: 'toast_no_audio_tracks_found',
 };
 
-export function installTrackControls(context: PlayerContext, cycleTrackMenu: (selector: string, empty: string, kind: TrackKind) => void) {
+export function installTrackControls(context: PlayerContext, { cycleTrackMenu, handleOpenSheet }: Pick<TrackMenu, 'cycleTrackMenu' | 'handleOpenSheet'>) {
  const { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback } = context;
-    // ── DOM-free track cycling (primary path) ────────────────────────────────
+    // ── Track cycling through the server ─────────────────────────────────────
+    //
+    // For a player this page cannot ask (track-cycle.ts is tried first).
     //
     // Tracks are switched through the server's remote-control channel:
     // POST /Sessions/{id}/Command with SetAudioStreamIndex / SetSubtitleStreamIndex.
@@ -110,12 +115,12 @@ export function installTrackControls(context: PlayerContext, cycleTrackMenu: (se
     }
 
     /**
-     * Resolves the caller's OWN playing session — the remote-control target the
-     * DOM-free paths command. Fail-open: an ambiguous DeviceId match (multiple
+     * What this device plays, as the server knows it. Fail-open: an ambiguous DeviceId match (multiple
      * playing sessions) returns null rather than risking the wrong session.
+     * @param toCommand Only a session that can be told something: that takes an open socket.
      * @returns {Promise<?object>} The session DTO, or null.
      */
-    async function probeOwnSession() {
+    async function probeOwnSession(toCommand = false) {
         try {
             const ac = ApiClient;
             if (!ac) return null;
@@ -124,12 +129,10 @@ export function installTrackControls(context: PlayerContext, cycleTrackMenu: (se
             if (!userId || !deviceId) return null;
             const sessions = await ac.ajax({
                 type: 'GET',
-                url: ac.getUrl(`/Sessions?ControllableByUserId=${encodeURIComponent(userId)}`),
+                url: ac.getUrl(toCommand ? `/Sessions?ControllableByUserId=${encodeURIComponent(userId)}` : `/Sessions?DeviceId=${encodeURIComponent(deviceId)}`),
                 dataType: 'json'
             });
-            if (!Array.isArray(sessions)) return null;
-            const matches = decodeSessions(sessions).filter(s => s && s.DeviceId === deviceId && s.NowPlayingItem && s.NowPlayingItem.Id);
-            return matches.length === 1 ? matches[0] ?? null : null;
+            return ownPlayingSession(sessions, deviceId);
         } catch (err) {
             console.warn('🪼 Jellyfin Enhanced: own-session probe failed', err);
             return null;
@@ -161,7 +164,7 @@ export function installTrackControls(context: PlayerContext, cycleTrackMenu: (se
         };
         if (!onVideoPage()) return true;
 
-        const [pressItemId, session] = await Promise.all([press.item, probeOwnSession()]);
+        const [pressItemId, session] = await Promise.all([press.item, probeOwnSession(true)]);
         if (!onVideoPage()) return true; // navigated away — swallow
         // Unproven ownership never commands. The menu fallback is acceptable
         // only while the press surface has not moved; unproven + moved may
@@ -252,11 +255,13 @@ export function installTrackControls(context: PlayerContext, cycleTrackMenu: (se
         return name || ('#' + stream.Index);
     }
 
+    const cycleInPage = createTrackCycle(context, trackDisplayName);
     /**
-     * Queues one track-cycle press: API first, hardened OSD menu as fallback.
+     * One press: in the page when it knows what plays; else through the server, queued, with the hardened OSD menu as fallback.
      * @param {'subtitle'|'audio'} kind
      */
     function cycleTrack(kind: TrackKind) {
+        if (cycleInPage(kind)) return;
         if (!ApiClient) {
             // No API client — menu path directly; the memory never outlives a fallback.
             forgetCommanded(kind);
@@ -312,23 +317,24 @@ export function installTrackControls(context: PlayerContext, cycleTrackMenu: (se
     }
 
     /**
-     * Cycles through available subtitle tracks (server command; OSD menu fallback).
+     * Cycles through available subtitle tracks.
      */
     JE.cycleSubtitleTrack = () => cycleTrack('subtitle');
 
     /**
-     * Cycles through available audio tracks (server command; OSD menu fallback).
+     * Cycles through available audio tracks.
      */
     JE.cycleAudioTrack = () => cycleTrack('audio');
 
     /**
-     * Opens the player's own subtitle or audio menu, also while the controls are hidden.
+     * Opens the player's own subtitle or audio menu, also while the controls are hidden, or closes it when it is open.
      * @param selector The OSD button that owns the menu.
      * @param missingKey Toast shown when the player offers no such button.
      */
     JE.openTrackMenu = (selector: string, missingKey: string) => {
+        if (handleOpenSheet(selector)) return;
         // Own display only: a menu opened from a hidden button (no tracks) lands top left.
-        const button = [...document.querySelectorAll<HTMLElement>(selector)].find(el => getComputedStyle(el).display !== 'none');
+        const button = [...(osdPlayback.activeOsdPage() ?? document).querySelectorAll<HTMLElement>(selector)].find(el => getComputedStyle(el).display !== 'none');
         if (!button) {
             // The toast takes HTML: only the player's own "no tracks" keys are shown.
             const key = NO_TRACKS_TOASTS[missingKey];
@@ -383,7 +389,7 @@ export function installTrackControls(context: PlayerContext, cycleTrackMenu: (se
     JE.adjustSubtitleOffset = (deltaSeconds) => {
         const slider = syncSlider();
         if (!slider || !JE.setSubtitleOffset((parseFloat(slider.value) || 0) + deltaSeconds)) {
-            JE.toast(tWithFallback('toast_subtitle_offset_unavailable', 'Subtitle offset is not available'));
+            JE.toast(tWithFallback('toast_subtitle_offset_unavailable', 'Subtitle offset is not available'), undefined, { failed: true });
         }
     };
 

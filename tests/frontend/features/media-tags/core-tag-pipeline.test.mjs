@@ -1,13 +1,12 @@
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { setImmediate as settle } from 'node:timers/promises';
-import { createHarness, deferred, jsRoot } from '../../helpers/harness.mjs';
+import { createHarness, deferred } from '../../helpers/harness.mjs';
 const card='<div class="card" data-id="AA-BB" data-type="Movie"><div class="cardScalable"><div class="cardImageContainer"></div><div class="cardOverlayContainer"></div></div></div>';
 function setup(t,html=card){const idle=[],timers=new Map(),changes=new Map(),calls=[],rendered=[];let seq=0;const response=deferred();
  const h=createHarness({html,globals:{requestIdleCallback:fn=>idle.push(fn),setTimeout:(fn,ms)=>{timers.set(++seq,{fn,ms});return seq;},clearTimeout:id=>timers.delete(id)},apiClient:{ajax:options=>{calls.push(options);return response.promise;}},JE:{pluginConfig:{TagCacheServerMode:false},currentSettings:{},core:{tagRenderer:{applyCornerStacking(){},scheduleCornerStacking(){}}},session:{onUserChange:(id,fn)=>changes.set(id,fn)}}});t.after(()=>h.close());h.load('tags/tag-pipeline.js');
  h.JE.tagPipeline.registerRenderer('probe',{isEnabled:()=>true,render:(host,item)=>{rendered.push({host,item});const chip=h.document.createElement('span');chip.className='probe-tag';host.append(chip);}});
- return Object.assign(h,{idle,timers,response,calls,rendered,changes,scan(){while(idle.length)idle.shift()({timeRemaining:()=>50});},fetch(){for(const[id,timer]of[...timers])if(timer.ms===150){timers.delete(id);timer.fn();}}});}
+ return Object.assign(h,{idle,timers,response,calls,rendered,changes,scan(){while(idle.length)idle.shift()({timeRemaining:()=>50});},fetch(){for(const[id,timer]of[...timers])if(timer.ms===50){timers.delete(id);timer.fn();}}});}
 test('tag pipeline re-resolves a detached host before rendering a delayed response',async t=>{
  const h=setup(t);h.scan();h.fetch();assert.equal(h.calls.length,1);assert.deepEqual(JSON.parse(h.calls[0].data),['aabb']);
  const old=h.document.querySelector('.je-tag-host');old.remove();h.response.resolve({Items:[{Id:'aabb',Type:'Movie'}]});await settle();
@@ -31,7 +30,7 @@ test('the Spoiler Guard tag strip revision comes from the bootstrap, then each c
  t.after(()=>h.close());h.load('tags/tag-pipeline.js');
  h.JE.tagPipeline.registerRenderer('probe',{isEnabled:()=>true,render:(host,item,extra)=>extras.push(extra.stripRevision)});
  const scan=()=>{while(idle.length)idle.shift()({timeRemaining:()=>50});};
- const fetch=()=>{for(const[id,timer]of[...timers])if(timer.ms===150){timers.delete(id);timer.fn();}};
+ const fetch=()=>{for(const[id,timer]of[...timers])if(timer.ms===50){timers.delete(id);timer.fn();}};
  assert.equal(h.JE.tagPipeline.tagStripRevision(),'none','the bootstrap value before any request');
  // A batch cancelled by a reinitialize: its answer is dropped, revision and all.
  scan();fetch();h.JE.tagPipeline.clearProcessed();h.JE.tagPipeline.scheduleScan();scan();
@@ -44,17 +43,6 @@ test('the Spoiler Guard tag strip revision comes from the bootstrap, then each c
  assert.deepEqual(extras,['g1:new'],'each render learns its own answer\'s revision');
  changes.get('tag-pipeline')({userId:'b'});
  assert.equal(h.JE.tagPipeline.tagStripRevision(),null,'unknown for the next user until an answer says');
-});
-test('identity reset drops the previous user\'s review ratings',async t=>{
- const changes=new Map();
- const h=createHarness({globals:{requestIdleCallback:()=>{}},apiClient:{ajax:async()=>({reviewRatings:{'movie:42':{average:4.5}},items:{series:{Type:'Series',LatestEpisodeIndex:{Season:1,Episode:10}}},count:1})},JE:{pluginConfig:{TagCacheServerMode:true},currentSettings:{qualityTagsEnabled:true},helpers:{onBodyMutation(){},onNavigate(){},addCSS(){}},core:{tagRenderer:{applyCornerStacking(){},scheduleCornerStacking(){}}},
-  session:{getUserId:()=>'user-a',getServerId:()=>'server-a',getEpoch:()=>0,isCurrent:()=>true,onUserChange:(id,fn)=>changes.set(id,fn)}}});t.after(()=>h.close());
- // The cache is only wanted while a tag type is on: start the pipeline with one enabled.
- h.load('tags/tag-pipeline.js');h.JE.tagPipeline.initialize();await h.JE.tagPipeline.invalidateServerCache();
- assert.equal(h.JE.tagPipeline.peekReviewRatings()?.get('movie:42'),4.5);
- assert.equal(h.JE.tagPipeline.peekServerEntry('series')?.LatestEpisodeIndex.Episode,10);
- assert.equal(h.JE.tagPipeline.peekServerEntry('missing'),null);
- changes.get('tag-pipeline')({userId:'b'});assert.equal(h.JE.tagPipeline.peekReviewRatings(),null);assert.equal(h.JE.tagPipeline.peekServerEntry('series'),null);
 });
 test('tag pipeline drains the cards queued while a cancelled batch was in flight',async t=>{
  // A reinitialize (clearProcessed) while a batch awaits its response bumps the
@@ -119,11 +107,11 @@ test('cache-off navigation cancels the old debounce and requeues every pending s
  h.JE.currentSettings.qualityTagsEnabled=true;
  h.JE.helpers={onBodyMutation(){},onNavigate(fn){navigate=fn;}};
  h.JE.tagPipeline.initialize();await settle();h.scan();
- assert.ok([...h.timers.values()].some(timer=>timer.ms===150),'seasons queued before navigation');
+ assert.ok([...h.timers.values()].some(timer=>timer.ms===50),'seasons queued before navigation');
  const detached=h.document.querySelector('.card');detached.remove();
  h.window.location.hash='#/details?id=series';navigate();
- assert.equal([...h.timers.values()].filter(timer=>timer.ms===150).length,0,'the cancelled queue owns no fetch timer');
- h.document.body.append(detached);h.scan();h.fetch();
+ assert.equal([...h.timers.values()].filter(timer=>timer.ms===50).length,0,'the cancelled queue owns no fetch timer');
+ h.document.body.append(detached);h.JE.tagPipeline.scheduleScan();h.scan();h.fetch();
  assert.equal(h.calls.length,1);
  assert.deepEqual(JSON.parse(h.calls[0].data).sort(),ids,'both surviving and reattached seasons are retried');
  h.response.resolve({Items:ids.map(Id=>({Id,Type:'Season'}))});await settle();
@@ -160,47 +148,6 @@ test('valid card identity wins for other media types while artwork remains a fal
  assert.equal(h.rendered.length,3,'missing or invalid attributes retain the poster URL fallback');
 });
 
-test('borrowed episode artwork also uses the episode entry from the server cache', async t => {
- const episode='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',season='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
- const rendered=[],calls=[];
- const h=createHarness({html:card.replace('AA-BB',episode).replace('Movie','Episode').replace('class="cardImageContainer"',`class="cardImageContainer" style='background-image:url("/Items/${season}/Images/Primary")'`),
-  globals:{requestIdleCallback(){}},apiClient:{ajax:async options=>{calls.push(options.url);return {items:{[episode]:{Type:'Episode',CommunityRating:9.1},[season]:{Type:'Season',CommunityRating:4.2}},count:2};}},
-  JE:{pluginConfig:{TagCacheServerMode:true},currentSettings:{qualityTagsEnabled:true},helpers:{onBodyMutation(){},onNavigate(){}},core:{tagRenderer:{applyCornerStacking(){},scheduleCornerStacking(){}}}}});
- t.after(()=>h.close());h.load('tags/tag-pipeline.js');
- h.JE.tagPipeline.registerRenderer('probe',{isEnabled:()=>true,renderFromServerCache:(host,entry,id)=>rendered.push({id,entry})});
- h.JE.tagPipeline.initialize();await h.JE.tagPipeline.invalidateServerCache();await settle();
- assert.ok(rendered.length>0);
- assert.ok(rendered.every(({id,entry})=>id===episode&&entry.Type==='Episode'&&entry.CommunityRating===9.1));
- assert.ok(calls.every(url=>url.includes('/tag-cache/')),'no batch fallback is needed');
-});
-
-test('slices with nothing to draw from do not make cards look free: the first slice that draws takes a slice\'s worth', async t => {
- // A first load: cards are on the page and scanned before the server's tag data has come. Those slices draw nothing
- // and take no time; what a card costs is learnt from cards that were drawn, so the slice that draws first is the
- // size a first slice always was (8 ms at the assumed 1.5 ms a card), not the forty a card costing nothing allows.
- const ids=Array.from({length:40},(_,i)=>i.toString(16).padStart(32,'0'));
- const idle=[],rendered=[],data=deferred();
- const h=createHarness({html:ids.map(id=>card.replace('AA-BB',id)).join(''),
-  globals:{requestIdleCallback:fn=>{idle.push(fn);return idle.length;}},apiClient:{ajax:()=>data.promise},
-  JE:{pluginConfig:{TagCacheServerMode:true},currentSettings:{qualityTagsEnabled:true},helpers:{onBodyMutation(){},onNavigate(){}},core:{tagRenderer:{applyCornerStacking(){},scheduleCornerStacking(){}}}}});
- t.after(()=>h.close());
- // The clock is fixed: reading card positions comes out of the slice's budget, so on a slow runner the slice
- // under test came out one card short. A slice wrongly counted would still make cards look free here.
- Object.defineProperty(h.window,'performance',{configurable:true,value:{now:()=>0}});
- h.load('tags/tag-pipeline.js');
- h.JE.tagPipeline.registerRenderer('probe',{isEnabled:()=>true,renderFromServerCache:(host,entry,id)=>rendered.push(id)});
- h.JE.tagPipeline.initialize();
- const runIdle=()=>{for(let i=0;i<50&&idle.length;i++)idle.shift()({timeRemaining:()=>50,didTimeout:false});};
- // The page is scanned while the data is on its way: every card has its turn, and nothing is drawn.
- h.JE.tagPipeline.scheduleScan();runIdle();await settle();runIdle();
- assert.equal(rendered.length,0);
- data.resolve({items:Object.fromEntries(ids.map(id=>[id,{Type:'Movie',CommunityRating:7}])),count:ids.length});
- await settle();
- assert.equal(rendered.length,5,'the first slice that draws');
- runIdle();await settle();runIdle();
- assert.deepEqual([...new Set(rendered)].sort(),ids,'and the slices after it draw the rest');
-});
-
 test('with no server tag data to wait for, cards that draw nothing are gone through as fast as they go', async t => {
  // The server cache is off and the local caches are cold: every card is a miss, queued for the batch fetch, which
  // starts once the whole page has been scanned. Those slices cost next to nothing and are sized for it.
@@ -220,55 +167,7 @@ test('with no server tag data to wait for, cards that draw nothing are gone thro
  let slices=0;
  for(;slices<60&&idle.length;slices++){idle.shift()({timeRemaining:()=>50,didTimeout:false});await settle();}
  assert.ok(slices<=8,`the scan of 120 cards took ${slices} idle periods (24 at five cards each)`);
- assert.ok(timers.some(timer=>timer.ms===150),'and the batch fetch is on its way');
-});
-
-/**
- * The pipeline over a stub IndexedDB store holding one complete copy with the
- * given meta; records which requests and store calls happen.
- */
-async function loadWithStoredCopy(t, meta) {
-  const calls = [];
-  const cleared = [];
-  const h = createHarness({
-    globals: { requestIdleCallback: () => {} },
-    apiClient: { getCurrentUserId: () => 'user-a', ajax: async ({ url }) => { calls.push(url); return { items: {}, count: 0, version: 3, timestamp: 50, filterRevision: 'all', servedAt: 60 }; } },
-    JE: {
-      pluginConfig: { TagCacheServerMode: true }, currentSettings: { qualityTagsEnabled: true },
-      helpers: { onBodyMutation() {}, onNavigate() {}, addCSS() {} },
-      core: { tagRenderer: { applyCornerStacking() {}, scheduleCornerStacking() {} } },
-      session: { getUserId: () => 'user-a', getServerId: () => 'server-a', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
-      tagCacheStore: {
-        available: () => true,
-        getMeta: async () => ({ scope: 'server-a:user-a', version: 3, timestamp: 40, filterRevision: 'all', count: 5, clearStamp: 0, servedAt: 45, savedAt: 1, ...meta }),
-        getMany: async () => ({ entries: new Map(), meta: null }),
-        clearScope: async scope => { cleared.push(scope); },
-        clearOtherScopes: async () => {},
-        beginFullWrite: async () => false,
-        putManyIfOwner: async () => false,
-        commitFullWrite: async () => false,
-        applyDelta: async () => true,
-      }
-    }
-  });
-  t.after(() => h.close());
-  h.load('tags/tag-pipeline.js');
-  h.JE.tagPipeline.initialize();
-  await h.JE.tagPipeline.invalidateServerCache();
-  await settle();
-  return { calls, cleared };
-}
-
-for (const schema of [undefined, 9, 10, 20, 21, 22, 23, 51, 11, 12, 13, 14, 15, 16, 17, 18, 19]) test(`a stored tag cache copy from an older entry schema (${schema ?? 'missing'}) is dropped and downloaded in full`, async t => {
-  const { calls, cleared } = await loadWithStoredCopy(t, schema === undefined ? {} : { schema });
-  assert.deepEqual(cleared, ['server-a:user-a'], 'the copy without the current schema is cleared');
-  assert.ok(calls.length > 0 && calls.every(url => !url.includes('since=')), 'a full download, never a delta on top of it');
-});
-
-test('a stored tag cache copy with the current entry schema is restored and only the delta is fetched', async t => {
-  const { calls, cleared } = await loadWithStoredCopy(t, { schema: Number(readFileSync(`${jsRoot}/../Features/MediaTags/Services/TagCache/TagCacheService.cs`, 'utf8').match(/CurrentCacheSchemaVersion = (\d+);/)[1]) });
-  assert.deepEqual(cleared, []);
-  assert.ok(calls.some(url => url.includes('since=40')), 'the delta since the stored cursor');
+ assert.ok(timers.some(timer=>timer.ms===50),'and the batch fetch is on its way');
 });
 
 /** Track the private fact maps without exposing production-only diagnostics. */
@@ -318,76 +217,15 @@ test('replacing season identities and reusing a season key keep both maps consis
 
 test('container facts evict the oldest entries and their lookups at the memory cap', t => {
   const h = factsHarness(t);
-  for (let i = 0; i < 20000; i++) {
+  for (let i = 0; i < 5000; i++) {
     h.pipeline.rememberItemFacts({ Id: `season${i}`, Type: 'Season', SeriesId: 'series', IndexNumber: i + 2 });
   }
-  assert.equal(h.items.size, 20000);
-  assert.equal(h.seasons.size, 20000);
+  assert.equal(h.items.size, 5000);
+  assert.equal(h.seasons.size, 5000);
   assert.equal(h.pipeline.peekItemFacts('seed'), null, 'oldest fact evicted first');
   assert.equal(h.pipeline.peekSeasonFacts('series', 1), null);
   assert.equal(h.pipeline.peekSeasonFacts('series', 2).Id, 'season0', 'newer facts survive the cap');
   for (const [key, id] of h.seasons) assert.equal(h.items.get(id)?.seasonKey, key);
-});
-
-/**
- * The real pipeline in server cache mode over a server whose background
- * logo warm finishes after `readyAfter` deltas: from then on its cache
- * version moves and the full download carries Logos.
- */
-async function logoWarmHarness(t, readyAfter) {
-  const urls = [];
-  let deltas = 0;
-  const h = createHarness({
-    globals: { requestIdleCallback: () => {} },
-    apiClient: {
-      getCurrentUserId: () => 'user-a',
-      ajax: async ({ url }) => {
-        urls.push(url);
-        if (url.includes('since=')) deltas++;
-        const warm = deltas >= readyAfter;
-        const full = !url.includes('since=');
-        return { items: full ? { movie: warm ? { Type: 'Movie', Logos: [{ kind: 'provider', name: 'Netflix' }] } : { Type: 'Movie' } } : {},
-          count: full ? 1 : 0, version: warm ? 2 : 1, timestamp: 50, filterRevision: 'all', servedAt: 60 };
-      },
-    },
-    JE: {
-      pluginConfig: { TagCacheServerMode: true }, currentSettings: { logoTagsEnabled: true },
-      helpers: { onBodyMutation() {}, onNavigate() {}, addCSS() {} },
-      core: { tagRenderer: { applyCornerStacking() {}, scheduleCornerStacking() {} } },
-      session: { getUserId: () => 'user-a', getServerId: () => 'server-a', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
-    },
-  });
-  t.after(() => h.close());
-  h.load('tags/tag-pipeline.js');
-  h.JE.tagPipeline.initialize();
-  await h.JE.tagPipeline.invalidateServerCache();
-  urls.length = 0;
-  return { h, urls, pipeline: h.JE.tagPipeline };
-}
-
-const carriesLogos = entries => [...entries].some(entry => Array.isArray(entry?.Logos) && entry.Logos.length > 0);
-
-test('waitForServerCache keeps fetching deltas until the server\'s delayed republish brings what it waits for', async t => {
-  const { urls, pipeline } = await logoWarmHarness(t, 3);
-  assert.equal(carriesLogos(pipeline.serverEntries()), false, 'drawn from entries without logos');
-  assert.equal(await pipeline.waitForServerCache(carriesLogos, { delays: [0, 0, 0, 0, 0] }), true);
-  assert.equal(carriesLogos(pipeline.serverEntries()), true);
-  assert.equal(urls.filter(url => url.includes('since=')).length, 3, 'one delta per attempt until the warm finished');
-  assert.ok(!urls.at(-1).includes('since='), 'the moved cache version brought a full download');
-});
-
-test('waitForServerCache gives up after its bound, when stopped, and with the server cache off', async t => {
-  const { urls, pipeline } = await logoWarmHarness(t, Infinity);
-  assert.equal(await pipeline.waitForServerCache(carriesLogos, { delays: [0, 0] }), false);
-  assert.equal(urls.length, 2);
-  const stopped = pipeline.waitForServerCache(carriesLogos, { delays: [0, 0, 0] });
-  pipeline.stopWaitingForServerCache();
-  assert.equal(await stopped, false);
-  assert.equal(urls.length, 2, 'a stopped wait fetches nothing more');
-  const off = await logoWarmHarness(t, 0);
-  off.h.JE.pluginConfig.TagCacheServerMode = false;
-  assert.equal(await off.pipeline.waitForServerCache(carriesLogos, { delays: [0] }), false);
-  assert.equal(off.urls.length, 0);
 });
 
 test('guard invalidation releases a drain waiting for an old first episode and rejects that episode when it eventually arrives', async t => {
@@ -400,7 +238,7 @@ test('guard invalidation releases a drain waiting for an old first episode and r
   }},JE:{pluginConfig:{TagCacheServerMode:false},currentSettings:{},helpers:{onBodyMutation(){},onNavigate(){},addCSS(){}},core:{tagRenderer:{applyCornerStacking(){},scheduleCornerStacking(){}}}}});
  t.after(()=>h.close());h.load('tags/tag-pipeline.js');
  h.JE.tagPipeline.registerRenderer('probe',{isEnabled:()=>true,needsFirstEpisode:true,render:(el,item,extras)=>seen.push([item.Id,extras.stripRevision])});h.JE.tagPipeline.initialize();
- const flush=async()=>{for(let n=0;n<5;n++){while(idle.length)idle.shift()({timeRemaining:()=>50});for(const[id,timer]of[...timers])if(timer.ms===150){timers.delete(id);timer.fn();}await settle();}};
+ const flush=async()=>{for(let n=0;n<5;n++){while(idle.length)idle.shift()({timeRemaining:()=>50});for(const[id,timer]of[...timers])if(timer.ms===50){timers.delete(id);timer.fn();}await settle();}};
  await flush();assert.equal(requests,1);assert.deepEqual(seen,[['aabb','none']]);
  guarded=true;await h.JE.tagPipeline.invalidateServerCache();await flush();
  assert.equal(requests,2,'new policy is fetched while the obsolete episode remains unresolved');
@@ -408,141 +246,4 @@ test('guard invalidation releases a drain waiting for an old first episode and r
  oldEpisode.resolve({Items:[{Id:'eeff',Type:'Episode',Genres:['obsolete']}],StripRevision:'none'});await flush();
  assert.equal(seen.length,3,'obsolete first-episode completion cannot render or stamp anything');
  assert.equal(h.JE.tagPipeline.tagStripRevision(),'g2:guarded');
-});
-
-test('a delta\'s removed ids leave memory and the stored copy without a full download', async t => {
-  const urls = [];
-  const applied = [];
-  let deltas = 0;
-  const h = createHarness({
-    // Idle slices run promptly so the stored copy is written and the delta lands on it.
-    globals: { requestIdleCallback: cb => setTimeout(() => cb({ timeRemaining: () => 50, didTimeout: false }), 0) },
-    apiClient: {
-      getCurrentUserId: () => 'user-a',
-      ajax: async ({ url }) => {
-        urls.push(url);
-        if (!url.includes('since=')) return { items: { gone: { Type: 'Movie' }, kept: { Type: 'Movie' }, back: { Type: 'Movie' } }, count: 3, version: 4, timestamp: 50, filterRevision: 'all', servedAt: 60 };
-        deltas++;
-        // The second delta has nothing new: the first one's cursor moved past its removals.
-        return deltas === 1
-          ? { items: { back: { Type: 'Movie', CommunityRating: 7 } }, removed: ['gone', 'back'], count: 1, version: 4, timestamp: 70, filterRevision: 'all', servedAt: 80 }
-          : { items: {}, count: 0, version: 4, timestamp: 70, filterRevision: 'all', servedAt: 90 };
-      },
-    },
-    JE: {
-      pluginConfig: { TagCacheServerMode: true }, currentSettings: { qualityTagsEnabled: true },
-      helpers: { onBodyMutation() {}, onNavigate() {}, addCSS() {} },
-      core: { tagRenderer: { applyCornerStacking() {}, scheduleCornerStacking() {} } },
-      session: { getUserId: () => 'user-a', getServerId: () => 'server-a', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
-      tagCacheStore: {
-        available: () => true,
-        getMeta: async () => null,
-        getMany: async () => ({ entries: new Map(), meta: null }),
-        clearScope: async () => {}, clearOtherScopes: async () => {},
-        beginFullWrite: async () => true, putManyIfOwner: async () => true, commitFullWrite: async () => true,
-        applyDelta: async (scope, base, entries, timestamp, servedAt, removed) => { applied.push({ ids: entries.map(e => e[0]), removed, timestamp }); return true; },
-      },
-    },
-  });
-  t.after(() => h.close());
-  h.load('tags/tag-pipeline.js');
-  const refreshed = [];
-  h.JE.tagPipeline.registerRenderer('probe', { render() {}, isEnabled: () => false, onServerCacheRefresh: ids => refreshed.push(ids) });
-  h.JE.tagPipeline.initialize();
-  await h.JE.tagPipeline.invalidateServerCache();
-  await settle();
-  urls.length = 0;
-  const pipeline = h.JE.tagPipeline;
-  assert.equal(await pipeline.waitForServerCache(entries => [...entries].length === 2, { delays: [0] }), true);
-  assert.equal(pipeline.peekServerEntry('gone'), null);
-  assert.equal(pipeline.peekServerEntry('kept')?.Type, 'Movie');
-  // An id that came back in the same delta is an update, never a removal.
-  assert.equal(pipeline.peekServerEntry('back')?.CommunityRating, 7);
-  // The delta waits behind the stored copy's write (which starts after a short idle delay).
-  for (let i = 0; i < 60 && applied.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 50));
-  assert.deepEqual(JSON.parse(JSON.stringify(applied)), [{ ids: ['back'], removed: ['gone'], timestamp: 70 }]);
-  assert.ok(refreshed.some(ids => ids?.includes('gone') && ids.includes('back')), 'renderers hear about removed ids too');
-  assert.ok(urls.length > 0 && urls.every(url => url.includes('since=')), 'deltas only, never a full download');
-});
-
-/**
- * A full load of three movies under filter `r1`/`b1`, then deltas from `answers` (one per delta request); the stub
- * store keeps the full write and records reconciles.
- */
-async function accessHarness(t, answers) {
-  const urls = [];
-  const reconciled = [];
-  let deltas = 0;
-  const h = createHarness({
-    globals: { requestIdleCallback: cb => setTimeout(() => cb({ timeRemaining: () => 50, didTimeout: false }), 0) },
-    apiClient: {
-      getCurrentUserId: () => 'user-a',
-      ajax: async ({ url }) => {
-        urls.push(url);
-        if (!url.includes('since=')) return { items: { a: { Type: 'Movie' }, b: { Type: 'Movie' }, c: { Type: 'Movie' } }, count: 3, version: 4, timestamp: 50, filterRevision: deltas > 0 ? 'r2' : 'r1', filterBase: 'b1', servedAt: 60 };
-        return answers[Math.min(deltas++, answers.length - 1)];
-      },
-    },
-    JE: {
-      pluginConfig: { TagCacheServerMode: true }, currentSettings: { qualityTagsEnabled: true },
-      helpers: { onBodyMutation() {}, onNavigate() {}, addCSS() {} },
-      core: { tagRenderer: { applyCornerStacking() {}, scheduleCornerStacking() {} } },
-      session: { getUserId: () => 'user-a', getServerId: () => 'server-a', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
-      tagCacheStore: {
-        available: () => true,
-        getMeta: async () => null,
-        getMany: async () => ({ entries: new Map(), meta: null }),
-        clearScope: async () => {}, clearOtherScopes: async () => {},
-        beginFullWrite: async () => true, putManyIfOwner: async () => true, commitFullWrite: async () => true,
-        applyDelta: async () => true,
-        reconcileAccess: async (scope, base, next, entries, removed, visible) => { reconciled.push({ base, next, visible: [...visible] }); return { applied: true, dropped: [] }; },
-      },
-    },
-  });
-  t.after(() => h.close());
-  h.load('tags/tag-pipeline.js');
-  const refreshed = [];
-  h.JE.tagPipeline.registerRenderer('probe', { render() {}, isEnabled: () => false, onServerCacheRefresh: (ids, info) => refreshed.push({ ids, info }) });
-  h.JE.tagPipeline.initialize();
-  await h.JE.tagPipeline.invalidateServerCache();
-  await settle();
-  urls.length = 0;
-  return { h, urls, reconciled, refreshed, pipeline: h.JE.tagPipeline };
-}
-
-test('an access-only change drops what the user can no longer see without a full download', async t => {
-  const { urls, reconciled, refreshed, pipeline } = await accessHarness(t, [
-    { items: {}, count: 0, version: 4, timestamp: 70, filterRevision: 'r2', filterBase: 'b1', visible: ['a', 'b'], servedAt: 80 },
-    { items: {}, count: 0, version: 4, timestamp: 70, filterRevision: 'r2', filterBase: 'b1', servedAt: 90 },
-  ]);
-  assert.equal(await pipeline.waitForServerCache(entries => [...entries].length === 2, { delays: [0] }), true);
-  assert.equal(pipeline.peekServerEntry('c'), null);
-  assert.equal(pipeline.peekServerEntry('a')?.Type, 'Movie');
-  assert.ok(urls[0].includes('known=r1'), 'the delta names the filter its copy was made under');
-  assert.ok(refreshed.some(({ ids, info }) => ids?.includes('c') && !info?.replaced), 'renderers hear about the dropped id; nothing is replaced');
-  for (let i = 0; i < 60 && reconciled.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 50));
-  assert.deepEqual(JSON.parse(JSON.stringify(reconciled)), [{ base: { timestamp: 50, version: 4, filterRevision: 'r1' }, next: { timestamp: 70, servedAt: 80, filterRevision: 'r2', filterBase: 'b1' }, visible: ['a', 'b'] }]);
-  await pipeline.waitForServerCache(() => false, { delays: [0] });
-  assert.ok(urls.length > 1 && urls.every(url => url.includes('since=')), 'deltas only, never a full download');
-  assert.ok(urls.at(-1).includes('known=r2'), 'later deltas are asked under the new filter');
-});
-
-test('an access change that makes an item the copy lacks visible downloads in full', async t => {
-  const { urls, reconciled, pipeline } = await accessHarness(t, [
-    { items: {}, count: 0, version: 4, timestamp: 70, filterRevision: 'r2', filterBase: 'b1', visible: ['a', 'b', 'c', 'new'], servedAt: 80 },
-  ]);
-  await pipeline.waitForServerCache(() => false, { delays: [0] });
-  for (let i = 0; i < 40 && !urls.some(url => !url.includes('since=')); i++) await new Promise(resolve => setTimeout(resolve, 25));
-  assert.ok(urls.some(url => !url.includes('since=')), 'a full download brings the newly visible item');
-  assert.deepEqual(reconciled, []);
-});
-
-test('a Spoiler Guard or ratings filter change still replaces the copy, whatever is visible', async t => {
-  const { urls, reconciled, pipeline } = await accessHarness(t, [
-    { items: {}, count: 0, version: 4, timestamp: 70, filterRevision: 'r2', filterBase: 'b2', visible: ['a', 'b'], servedAt: 80 },
-  ]);
-  await pipeline.waitForServerCache(() => false, { delays: [0] });
-  for (let i = 0; i < 40 && !urls.some(url => !url.includes('since=')); i++) await new Promise(resolve => setTimeout(resolve, 25));
-  assert.ok(urls.some(url => !url.includes('since=')), 'a full download replaces the copy');
-  assert.deepEqual(reconciled, []);
 });

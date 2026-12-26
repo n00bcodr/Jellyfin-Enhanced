@@ -1,8 +1,11 @@
+import type { Live, LiveChange, Undo } from '../../core/live';
+import { createCustomCss } from './custom-css';
 import type { ChromeSession, Unsubscribe, BodyMutationCallback } from './host';
 import { createCustomElement } from '../shared/dom';
+import { escapeHtml } from '../../core/ui/escape-html';
 
 /** Jellyfish colour variants served by the plugin CDN route (jellyfish/colors/<file>). */
-export const THEMES: Readonly<Record<string, string>> = Object.freeze({
+const THEMES: Readonly<Record<string, string>> = Object.freeze({
     'Default': '',
     'Aurora': 'aurora.css',
     'Banana': 'banana.css',
@@ -24,9 +27,13 @@ export const THEMES: Readonly<Record<string, string>> = Object.freeze({
 
 export interface ThemeSelectorBridge {
     cdn: { url(source: string, path: string): string };
-    helpers?: { onBodyMutation?(id: string, callback: BodyMutationCallback): Unsubscribe };
+    helpers?: { onBodyMutation?(id: string, callback: BodyMutationCallback, options?: { outsideCards?: boolean }): Unsubscribe };
     session?: ChromeSession;
+    pluginConfig?: { ThemeSelectorEnabled?: unknown };
+    live?: Live;
     initializeThemeSelector?: () => void;
+    t?(key: string, params?: Record<string, string>): string;
+    toast?(html: string, duration?: number, options?: { failed?: boolean | undefined; unseen?: boolean }): unknown;
 }
 export interface ThemeClient { getCurrentUserId?(): unknown }
 interface DashboardHost extends Window {
@@ -37,14 +44,12 @@ interface DashboardHost extends Window {
 const LOG = '🪼 Jellyfin Enhanced: Jellyfish Theme Selector:';
 const CSS_STYLE_ID = 'jellyfin-theme-selector-css';
 const SELECTOR_ID = 'jellyfin-theme-selector';
-const INIT_DELAY = 250;
 const NOTIFICATION_DELAY = 1000;
 const DEBOUNCE_DELAY = 100;
-const TRANSITION_DURATION = 300;
 const APPLIED_KEY = 'jellyfin-theme-applied';
 
 /** The @import Jellyfin's per-user customCss setting holds for a theme file; empty for Default. */
-export function themeImport(baseUrl: string, filename: string): string {
+function themeImport(baseUrl: string, filename: string): string {
     return filename ? `@import url("${baseUrl}${filename}");` : '';
 }
 // --- The user's Custom CSS ---
@@ -52,8 +57,9 @@ export function themeImport(baseUrl: string, filename: string): string {
 // that line is ever added, replaced or removed.
 
 // One thing that may stand before the style rules: space, a comment, or an @charset, @layer or @import statement.
-// Strings are read whole, as font URLs carry semicolons.
-const HEAD_ITEM = /\s+|\/\*[\s\S]*?(?:\*\/|$)|<!--|-->|@(?:charset|layer|import)\b(?:\/\*(?:[^*]|\*(?!\/))*\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\((?:"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\([^()]*\)|[^()"'])*\)|(?!\/\*)[^;"'(){}\\])*(?:;|$)/iy;
+// Strings are read whole, as font URLs carry semicolons. The CSS <!-- and --> tokens, which may stand there too,
+// are skipped by readStatements as plain strings.
+const HEAD_ITEM = /\s+|\/\*[\s\S]*?(?:\*\/|$)|@(?:charset|layer|import)\b(?:\/\*(?:[^*]|\*(?!\/))*\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\((?:"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\([^()]*\)|[^()"'])*\)|(?!\/\*)[^;"'(){}\\])*(?:;|$)/iy;
 // An unconditional import of a Jellyfish colour sheet, from the plugin's CDN route or from jsDelivr.
 const COLOR_IMPORT = /^@import\s*(?:url\(\s*)?["']?[^"'()\s]*(?:\/JellyfinEnhanced\/cdn\/jellyfish|\/n00bcodr\/Jellyfish(?:@[^/"']+)?)\/colors\/([a-z]+\.css)["']?\s*\)?\s*;?$/i;
 // A comment that follows a statement on its own line, which stays with that statement.
@@ -75,28 +81,37 @@ interface HeadStatement {
 function readStatements(css: string): HeadStatement[] {
     const statements: HeadStatement[] = [];
     const themeFiles = Object.values(THEMES);
-    HEAD_ITEM.lastIndex = 0;
-    for (let match = HEAD_ITEM.exec(css); match && match[0]; match = HEAD_ITEM.exec(css)) {
+    let at = 0;
+    while (at < css.length) {
+        const marker = css.startsWith('<!--', at) ? 4 : css.startsWith('-->', at) ? 3 : 0;
+        if (marker) {
+            at += marker;
+            continue;
+        }
+        HEAD_ITEM.lastIndex = at;
+        const match = HEAD_ITEM.exec(css);
+        if (!match || !match[0]) break;
+        at = HEAD_ITEM.lastIndex;
         const text = match[0];
         if (text[0] !== '@') continue;
         const isImport = /^@import/i.test(text);
         // An @layer after an @import ends the import section: a browser ignores any later import.
         if (/^@layer/i.test(text) && statements.some(statement => statement.isImport)) break;
         const file = COLOR_IMPORT.exec(text)?.[1]?.toLowerCase() ?? null;
-        statements.push({ start: match.index, end: HEAD_ITEM.lastIndex, isImport, file: file && themeFiles.includes(file) ? file : null, open: !text.endsWith(';') });
+        statements.push({ start: match.index, end: at, isImport, file: file && themeFiles.includes(file) ? file : null, open: !text.endsWith(';') });
     }
     return statements;
 }
 
 /** The theme a Custom CSS value imports (the last colour import is the one that applies), else Default. */
-export function themeIn(css: string): string {
+function themeIn(css: string): string {
     const themes = readStatements(css).filter(statement => statement.file);
     const file = themes.length ? themes[themes.length - 1]?.file : '';
     return Object.keys(THEMES).find(name => THEMES[name] === file) ?? 'Default';
 }
 
 /** Puts a theme's import line into the user's Custom CSS, leaving everything else as written; '' takes it out. */
-export function withTheme(css: string, line: string): string {
+function withTheme(css: string, line: string): string {
     let rest = css.replace(OLD_BLOCK_MARKERS, '');
     // Last first, so the earlier positions stay true.
     for (const theme of readStatements(rest).filter(statement => statement.file).reverse()) {
@@ -111,16 +126,19 @@ export function withTheme(css: string, line: string): string {
     const end = TRAILING_COMMENT.test(rest) ? TRAILING_COMMENT.lastIndex : last.end;
     return `${rest.slice(0, last.end)}${last.open ? ';' : ''}${rest.slice(last.end, end)}\n${line}${rest.slice(end)}`;
 }
-export function utcDay(date: Date): string {
+function utcDay(date: Date): string {
     return date.toISOString().split('T')[0] ?? '';
 }
 
 export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => ThemeClient | undefined) {
     // Trailing slash preserved so `${base}${filename}` stays a CDN path.
     const baseUrl = JE.cdn.url('jellyfish', 'colors/');
+    const t = (key: string, params?: Record<string, string>): string => JE.t?.(key, params) || key;
     let observer: Unsubscribe | null = null;
     let debounceTimer: number | undefined;
-    let sessionHooked = false;
+    const customCss = createCustomCss();
+    /** The user's CSS the page is drawn with, while another one is on its way. */
+    let shownCss: string | null = null;
 
     // Jellyfin's own userSettings key format: `${userId}-${key}` in localStorage.
     const storageKey = (userId: string, key: string): string => `${userId}-${key}`;
@@ -158,24 +176,72 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
         try { return readClient()?.getCurrentUserId?.() === userId; } catch { return false; }
     }
 
-    function setTheme(userId: string, filename: string, name = 'Default'): void {
+    /** Store the theme; the user's Custom CSS as it is now, or null when it could not be stored. */
+    function setTheme(userId: string, filename: string, name = 'Default'): string | null {
         let css: string;
         try {
             // Read directly: a failed read must not be taken for empty CSS and written over.
             css = localStorage.getItem(storageKey(userId, 'customCss')) ?? '';
         } catch (error) {
             console.error('🪼 Jellyfin Enhanced: Theme selector storage read error', error);
-            return;
+            return null;
         }
         const next = withTheme(css, themeImport(baseUrl, filename));
-        if (next.trim()) write(userId, 'customCss', next);
-        else remove(userId, 'customCss');
+        const stored = next.trim() ? write(userId, 'customCss', next) : remove(userId, 'customCss');
+        if (!stored) return null;
         console.log(`${LOG} Theme set to: ${name}`);
+        return next;
+    }
+    /** Every theme's sheet, read when the list opens: the one that is chosen is there by then. */
+    function readAhead(): void {
+        if (!customCss.available()) return;
+        for (const filename of Object.values(THEMES)) if (filename) void customCss.load(baseUrl + filename);
+    }
+    /** The page keeps its look until it has the new one. A Jellyfin whose CSS cannot be drawn again loads the page anew. */
+    function changeTheme(userId: string, filename: string, name: string, label: string, takenBack?: () => void): void {
+        const before = read(userId, 'customCss', '') ?? '', css = setTheme(userId, filename, name);
+        const select = (theme: string): void => {
+            const list = document.querySelector<HTMLSelectElement>('#theme-selector-select');
+            if (list) list.value = theme;
+        };
+        if (css === null) { select(themeIn(before)); return; }
+        if (!customCss.available()) {
+            rememberApplied(label);
+            console.log(`${LOG} Reloading to apply theme: ${name}`);
+            window.location.reload();
+            return;
+        }
+        // Chosen while another one is on its way: the page still has the look from before both.
+        shownCss ??= before;
+        const back = shownCss;
+        select(name);
+        customCss.redraw({
+            css,
+            imports: css !== back && readStatements(css).some(statement => statement.isImport),
+            sheet: filename && css !== back ? baseUrl + filename : null,
+            shown() {
+                shownCss = null;
+                notify(t('theme_selector_applied', { theme: label }));
+            },
+            failed() {
+                shownCss = null;
+                // Not over what the user has saved in Jellyfin's own form since.
+                if ((read(userId, 'customCss', '') ?? '') === css) {
+                    if (back) write(userId, 'customCss', back);
+                    else remove(userId, 'customCss');
+                    select(themeIn(back));
+                }
+                takenBack?.();
+                notify(t('theme_selector_failed', { theme: name }), true);
+            }
+        });
     }
 
-    function notify(message: string): void {
+    function notify(message: string, failed?: boolean): void {
         const host: DashboardHost = window;
         try {
+            // (Jellyfin's box has nothing for a screen reader.)
+            JE.toast?.(escapeHtml(message), 3000, { failed, unseen: true });
             if (host.Dashboard?.alert) host.Dashboard.alert(message);
             else if (host.require) host.require(['toast'], toast => toast(message));
             else console.log(`${LOG} Notification: ${message}`);
@@ -188,32 +254,36 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
             const pending = sessionStorage.getItem(APPLIED_KEY);
             if (pending) {
                 sessionStorage.removeItem(APPLIED_KEY);
-                setTimeout(() => notify(`Theme applied: ${pending}`), NOTIFICATION_DELAY);
+                setTimeout(() => notify(t('theme_selector_applied', { theme: pending })), NOTIFICATION_DELAY);
             }
         } catch (error) {
             console.error(`${LOG} Session storage error:`, error);
         }
     }
-    function rememberApplied(label: string, context: string): void {
+    function rememberApplied(label: string): void {
         try { sessionStorage.setItem(APPLIED_KEY, label); }
-        catch (error) { console.error(`${LOG} ${context}`, error); }
+        catch (error) { console.error(`${LOG} Session storage error:`, error); }
     }
 
     function applyRandomThemeIfNeeded(): void {
         const userId = currentUserId();
         if (!userId || !isRandomEnabled(userId)) return;
         const today = utcDay(new Date());
-        if (today === read(userId, 'lastRandomThemeDate')) {
+        const lastDay = read(userId, 'lastRandomThemeDate');
+        if (today === lastDay) {
             console.log(`${LOG} Random theme already applied for today.`);
             return;
         }
         console.log(`${LOG} New day detected! Applying a random theme.`);
         const names = Object.keys(THEMES).filter(name => name !== 'Default');
         const name = names[Math.floor(Math.random() * names.length)] ?? 'Default';
-        setTheme(userId, THEMES[name] ?? '', name);
-        write(userId, 'lastRandomThemeDate', today);
-        rememberApplied(`Random Daily (${name})`, 'Could not set session storage:');
-        window.location.reload();
+        // The day first: without it every load would pick a theme and could reload, for ever.
+        if (!write(userId, 'lastRandomThemeDate', today)) return;
+        changeTheme(userId, THEMES[name] ?? '', name, t('theme_selector_applied_daily', { theme: name }), () => {
+            // The colours did not come, so today's theme is still due. Nothing was reloaded on this way.
+            if (lastDay) write(userId, 'lastRandomThemeDate', lastDay);
+            else remove(userId, 'lastRandomThemeDate');
+        });
     }
 
     function injectCustomCss(): void {
@@ -233,11 +303,6 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
             #theme-selector-select {
                 max-width: 200px !important;
                 min-width: 150px !important;
-                transition: opacity ${TRANSITION_DURATION}ms ease;
-            }
-            #theme-selector-select:disabled {
-                opacity: 0.5;
-                cursor: not-allowed;
             }
             #random-theme-button {
                 padding: 0.5em 0.5em !important;
@@ -248,23 +313,11 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
                 gap: 0.3em;
                 background-color: transparent;
                 border-radius: 10px;
-                transition: background-color 0.3s ease, opacity ${TRANSITION_DURATION}ms ease;
-            }
-            #random-theme-button:disabled {
-                opacity: 0.5;
-                cursor: not-allowed;
+                transition: background-color 0.3s ease;
             }
             #random-theme-button.active {
                 background-color: #4CAF50;
                 color: white;
-            }
-            .theme-applying {
-                opacity: 0;
-                transition: opacity ${TRANSITION_DURATION}ms ease;
-            }
-            .theme-applied {
-                opacity: 1;
-                transition: opacity ${TRANSITION_DURATION}ms ease;
             }
         `;
         document.head.appendChild(style);
@@ -295,16 +348,17 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
         const select = createCustomElement('select', 'emby-select');
         select.classList.add('emby-select-withcolor', 'emby-select');
         select.id = 'theme-selector-select';
-        select.setAttribute('aria-label', 'Select theme');
+        select.setAttribute('aria-label', t('theme_selector_select'));
         select.removeAttribute('label');
         const selected = themeIn(read(userId, 'customCss', '') ?? '');
         for (const name of Object.keys(THEMES)) {
             const option = document.createElement('option');
             option.value = name;
-            option.textContent = name;
+            option.textContent = name === 'Default' ? t('common_default') : name;
             if (name === selected) option.selected = true;
             select.appendChild(option);
         }
+        for (const name of ['pointerdown', 'focus']) select.addEventListener(name, readAhead, { once: true });
         select.addEventListener('change', event => {
             event.preventDefault();
             event.stopPropagation();
@@ -312,16 +366,7 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
             const name = select.value;
             const filename = THEMES[name];
             if (filename === undefined) return;
-            select.disabled = true;
-            const random = document.getElementById('random-theme-button');
-            if (random instanceof HTMLButtonElement) random.disabled = true;
-            document.body.classList.add('theme-applying');
-            setTheme(userId, filename, name);
-            rememberApplied(name, 'Session storage error:');
-            setTimeout(() => {
-                console.log(`${LOG} Reloading to apply theme: ${name}`);
-                window.location.reload();
-            }, TRANSITION_DURATION);
+            changeTheme(userId, filename, name, name);
         });
         return select;
     }
@@ -330,14 +375,14 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
         const button = createCustomElement('button', 'emby-button');
         button.className = 'emby-button';
         button.id = 'random-theme-button';
-        button.setAttribute('aria-label', 'Toggle random daily theme');
-        button.setAttribute('title', 'Random daily theme');
+        button.setAttribute('aria-label', t('theme_selector_random'));
+        button.setAttribute('title', t('theme_selector_random'));
         const text = document.createElement('span');
         text.style.fontSize = '0.85em';
         const update = (): void => {
             const enabled = isRandomEnabled(userId);
             button.classList.toggle('active', enabled);
-            text.textContent = enabled ? 'Daily' : '';
+            text.textContent = enabled ? t('theme_selector_daily') : '';
             button.setAttribute('aria-pressed', enabled.toString());
         };
         button.appendChild(icon('shuffle'));
@@ -347,7 +392,7 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
             if (!guardOwner(userId, container)) return;
             const next = !isRandomEnabled(userId);
             write(userId, 'randomThemeEnabled', String(next));
-            notify(`Random daily theme turned ${next ? 'ON' : 'OFF'}.`);
+            notify(t(next ? 'theme_selector_random_on' : 'theme_selector_random_off'));
             console.log(`${LOG} Random daily theme set to: ${next}`);
             update();
             if (next) applyRandomThemeIfNeeded();
@@ -371,7 +416,7 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
         const label = document.createElement('div');
         label.className = 'listItemBodyText';
         label.id = 'theme-selector-label';
-        label.textContent = 'Theme';
+        label.textContent = t('theme_selector_theme');
         body.appendChild(label);
         body.appendChild(createRandomButton(userId, container));
         body.appendChild(createSelect(userId, container));
@@ -414,33 +459,32 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
         debounceTimer = setTimeout(check, DEBOUNCE_DELAY);
     }
 
-    function initialize(): void {
-        const client = readClient();
-        if (!client || typeof client.getCurrentUserId !== 'function') {
-            console.log(`${LOG} Waiting for ApiClient...`);
-            setTimeout(initialize, INIT_DELAY);
-            return;
-        }
-        console.log(`${LOG} ApiClient is available. Starting persistent element monitoring.`);
-        applyRandomThemeIfNeeded();
-        injectCustomCss();
-        checkPostRefreshNotification();
-        if (observer) { observer.unsubscribe(); observer = null; }
-        if (JE.helpers?.onBodyMutation) {
-            observer = JE.helpers.onBodyMutation('theme-selector', scheduleCheck);
-        } else {
-            const native = new MutationObserver(scheduleCheck);
-            native.observe(document.body, { childList: true, subtree: true });
-            observer = { unsubscribe: () => native.disconnect() };
-        }
-        if (!sessionHooked && JE.session) {
-            sessionHooked = true;
-            JE.session.onUserChange('theme-selector', () => {
-                document.getElementById(SELECTOR_ID)?.remove();
-                scheduleCheck();
-            });
-        }
-    }
+    const drop = (): void => { document.getElementById(SELECTOR_ID)?.remove(); };
+    /** Another user, or other words: built anew where it is shown. */
+    const rebuild = (): void => { drop(); if (observer) scheduleCheck(); };
 
-    return { initialize };
+    function start(undo: Undo): (change: LiveChange) => void {
+        undo(() => {
+            clearTimeout(debounceTimer);
+            observer?.unsubscribe();
+            observer = null;
+            drop();
+            shownCss = null;
+            if (customCss.forget()) customCss.draw();
+            document.getElementById(CSS_STYLE_ID)?.remove();
+        });
+        injectCustomCss();
+        applyRandomThemeIfNeeded();
+        checkPostRefreshNotification();
+        observer = JE.helpers?.onBodyMutation?.('theme-selector', scheduleCheck, { outsideCards: true }) ?? null;
+        scheduleCheck(); // switched on while its page is open: nothing changes there by itself
+        return change => { if (change.words) rebuild(); };
+    }
+    JE.session?.onUserChange('theme-selector', () => {
+        shownCss = null;
+        customCss.forget();
+        rebuild();
+    });
+
+    return { start };
 }

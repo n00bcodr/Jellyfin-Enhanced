@@ -22,7 +22,7 @@ namespace JE.Tests.Features.SpoilerGuard;
 [Collection("Plugin singleton")]
 public class PrivacyFieldFilterTests
 {
-    private sealed class Fixture : IDisposable
+    internal sealed class Fixture : IDisposable
     {
         public ApiPluginFixture Plugin { get; } = new();
         public Guid User { get; } = Guid.NewGuid();
@@ -30,16 +30,24 @@ public class PrivacyFieldFilterTests
         public Mock<ILibraryManager> Library { get; } = new();
         public Mock<IUserManager> Users { get; } = new();
         public Mock<IUserDataManager> Data { get; } = new();
+        public SeriesProgressFake Progress { get; }
+        public UserIdentityCache Identities { get; }
+        public SpoilerUserResolver Resolver { get; }
+        public SpoilerNextUnwatchedService Next => next;
+        public SpoilerFieldStripFilter Filter => filter;
         private readonly SpoilerNextUnwatchedService next;
         private readonly SpoilerFieldStripFilter filter;
         public Fixture()
         {
             Plugin.Plugin.Configuration.SpoilerBlurEnabled = true;
+            Library.Setup(l => l.GetItemList(It.IsAny<MediaBrowser.Controller.Entities.InternalItemsQuery>())).Returns([]);
             var identities = new RequestIdentityService(Mock.Of<ISessionManager>(), Users.Object,
                 new SpoilerIdentityService(Users.Object, Plugin.Core.Logger, Plugin.Core.Paths.Object), Plugin.Core.Logger);
-            var resolver = new SpoilerUserResolver(Plugin.Core.Manager, Library.Object, Plugin.Core.Logger, identities);
-            next = new SpoilerNextUnwatchedService(Library.Object, Users.Object, Data.Object, Plugin.Core.Logger);
-            filter = new SpoilerFieldStripFilter(resolver, Library.Object, Users.Object, Data.Object, next);
+            var resolver = Resolver = new SpoilerUserResolver(Plugin.Core.Manager, Library.Object, Plugin.Core.Logger, identities);
+            next = SeriesProgressFake.Service(Library.Object, Users.Object, Data.Object, Plugin.Core.Logger, out var progress);
+            Progress = progress;
+            Identities = new UserIdentityCache(Users.Object);
+            filter = new SpoilerFieldStripFilter(resolver, Library.Object, Users.Object, Data.Object, next, Identities);
             var state = new UserSpoilerBlur();
             state.Series[Series.ToString("N")] = new();
             Save(state);
@@ -60,7 +68,7 @@ public class PrivacyFieldFilterTests
             if (routeItem != null) http.Request.RouteValues["itemId"] = routeItem.Value.ToString("N");
             var descriptor = new ActionDescriptor { RouteValues = new Dictionary<string, string?> { ["controller"] = controller, ["action"] = action } };
             var context = new ActionContext(http, new RouteData(), descriptor, new ModelStateDictionary());
-            var result = new ObjectResult(value);
+            var result = value as IActionResult ?? new ObjectResult(value);
             var calls = 0;
             await filter.OnActionExecutionAsync(new ActionExecutingContext(context, [], new Dictionary<string, object?>(), this), () =>
             {
@@ -68,9 +76,54 @@ public class PrivacyFieldFilterTests
                 return Task.FromResult(new ActionExecutedContext(context, [], this) { Result = result });
             });
             Assert.Equal(1, calls);
-            return result.Value;
+            return (result as ObjectResult)?.Value;
         }
         public void Dispose() { next.Dispose(); SpoilerUserResolver.InvalidateUser(User.ToString("N")); Plugin.Dispose(); }
+    }
+
+    // Home sends its rows at the same moment, and a list that guards a whole library takes a while to parse.
+    [Fact]
+    public async Task TheRequestsOfAPageWaitForOneReadOfTheirUsersGuards()
+    {
+        using var f = new Fixture();
+        SpoilerUserResolver.ExpireUserStateForTest(f.User.ToString("N"));
+        Task<UserSpoilerBlur>[] loads;
+        lock (f.Plugin.Core.Manager.GetUserFileLock(f.User.ToString("N"), "spoilerblur.json"))
+        {
+            loads = [.. Enumerable.Range(0, 5).Select(_ =>
+            {
+                var load = Until.OnThread(() => f.Resolver.LoadUserState(new DefaultHttpContext(), f.User), out var thread);
+                Until.BlockedOrEnded(thread);
+                return load;
+            })];
+        }
+
+        var states = await Task.WhenAll(loads).WaitAsync(Until.Hang);
+        Assert.Contains(f.Series.ToString("N"), states[0].Series.Keys);
+        Assert.All(states, state => Assert.Same(states[0], state));
+    }
+
+    [Fact]
+    public async Task ListsOfGuardedFilmsReadTheirViewerOnceUntilAUserIsDeleted()
+    {
+        using var f = new Fixture();
+        f.Users.Setup(u => u.GetUserById(f.User)).Returns(new Jellyfin.Database.Implementations.Entities.User("viewer", "default", "default") { Id = f.User });
+        var films = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
+        var state = new UserSpoilerBlur();
+        foreach (var film in films) state.Movies[film.ToString("N")] = new();
+        f.Save(state);
+        async Task List()
+        {
+            var items = films.Select(id => new BaseItemDto { Id = id, Type = BaseItemKind.Movie, Name = "Film", Overview = "Secret plot", UserData = new UserItemDataDto { Key = "test" } }).ToArray();
+            await f.Invoke(new QueryResult<BaseItemDto> { Items = items, TotalRecordCount = items.Length });
+            Assert.All(items, item => Assert.NotEqual("Secret plot", item.Overview));
+        }
+
+        for (var page = 0; page < 3; page++) await List();
+        f.Users.Verify(u => u.GetUserById(f.User), Times.Once);
+        f.Identities.Invalidate();
+        await List();
+        f.Users.Verify(u => u.GetUserById(f.User), Times.Exactly(2));
     }
 
     [Fact]
@@ -115,7 +168,7 @@ public class PrivacyFieldFilterTests
         // The file then cannot be read (a write cut short, a share that dropped) once the cached copy has gone.
         var path = Path.Combine(f.Plugin.Core.ConfigRoot, f.User.ToString("N"), "spoilerblur.json");
         File.WriteAllText(path, "{\"Series\":{");
-        SpoilerUserResolver.InvalidateUser(f.User.ToString("N"));
+        SpoilerUserResolver.ExpireUserStateForTest(f.User.ToString("N"));
         var later = f.Episode();
         await f.Invoke(later);
         Assert.Equal("Season 2, Episode 3", later.Name);
@@ -123,6 +176,87 @@ public class PrivacyFieldFilterTests
         // Reading it never moves or rewrites it.
         Assert.Equal("{\"Series\":{", File.ReadAllText(path));
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.corrupt-*"));
+    }
+
+    [Theory]
+    [InlineData("{\"$ref\":\"1\"}")]
+    [InlineData("{\"$values\":[]}")]
+    public async Task MetadataShapedSpoilerStateStaysClosedColdAndWarm(string broken)
+    {
+        using var f = new Fixture();
+        f.Library.Setup(l => l.GetItemIds(It.Is<MediaBrowser.Controller.Entities.InternalItemsQuery>(q => q.IncludeItemTypes.Contains(BaseItemKind.Series)))).Returns([f.Series]);
+
+        var coldUser = Guid.NewGuid();
+        try
+        {
+            var coldDir = Directory.CreateDirectory(Path.Combine(f.Plugin.Core.ConfigRoot, coldUser.ToString("N"))).FullName;
+            var coldPath = Path.Combine(coldDir, "spoilerblur.json");
+            File.WriteAllText(coldPath, broken);
+            var coldEpisode = f.Episode();
+            await f.Invoke(coldEpisode, user: coldUser);
+            Assert.Equal("Season 2, Episode 3", coldEpisode.Name);
+            Assert.NotEqual("Secret plot", coldEpisode.Overview);
+            Assert.Equal(broken, File.ReadAllText(coldPath));
+            Assert.Empty(Directory.GetFiles(coldDir, "*.corrupt-*"));
+        }
+        finally
+        {
+            SpoilerUserResolver.InvalidateUser(coldUser.ToString("N"));
+        }
+
+        // Warm user: keeps guarding after cache expiry instead of opening to an empty state.
+        var warmFirst = f.Episode();
+        await f.Invoke(warmFirst);
+        Assert.Equal("Season 2, Episode 3", warmFirst.Name);
+        var warmPath = Path.Combine(f.Plugin.Core.ConfigRoot, f.User.ToString("N"), "spoilerblur.json");
+        File.WriteAllText(warmPath, broken);
+        SpoilerUserResolver.ExpireUserStateForTest(f.User.ToString("N"));
+        var warmLater = f.Episode();
+        await f.Invoke(warmLater);
+        Assert.Equal("Season 2, Episode 3", warmLater.Name);
+        Assert.NotEqual("Secret plot", warmLater.Overview);
+        Assert.Equal(broken, File.ReadAllText(warmPath));
+    }
+
+    // An outage right after a change: what was read before the change says nothing about the title it was for.
+    [Fact]
+    public async Task AFileThatCannotBeReadAfterASaveAnswersWithWhatWasSaved()
+    {
+        using var f = new Fixture();
+        f.Save(new UserSpoilerBlur());
+        var before = f.Episode();
+        await f.Invoke(before);
+        Assert.Equal("Secret ending", before.Name);
+
+        var state = new UserSpoilerBlur();
+        state.Series[f.Series.ToString("N")] = new();
+        f.Save(state);
+        File.WriteAllText(Path.Combine(f.Plugin.Core.ConfigRoot, f.User.ToString("N"), "spoilerblur.json"), "{\"Series\":{");
+        foreach (var _ in Enumerable.Range(0, 2))
+        {
+            SpoilerUserResolver.ExpireUserStateForTest(f.User.ToString("N"));
+            var (guarded, outside) = (f.Episode(), f.Episode());
+            outside.SeriesId = Guid.NewGuid();
+            await f.Invoke(guarded);
+            await f.Invoke(outside);
+            Assert.Equal("Season 2, Episode 3", guarded.Name);
+            Assert.NotEqual("Secret plot", guarded.Overview);
+            Assert.Equal("Secret ending", outside.Name);
+        }
+    }
+
+    [Fact]
+    public async Task AFileThatCannotBeReadAfterAChangeOfUnknownContentGuardsEverySeries()
+    {
+        using var f = new Fixture();
+        f.Save(new UserSpoilerBlur());
+        await f.Invoke(f.Episode());
+        f.Library.Setup(l => l.GetItemIds(It.Is<MediaBrowser.Controller.Entities.InternalItemsQuery>(q => q.IncludeItemTypes.Contains(BaseItemKind.Series)))).Returns([f.Series]);
+        File.WriteAllText(Path.Combine(f.Plugin.Core.ConfigRoot, f.User.ToString("N"), "spoilerblur.json"), "{\"Series\":{");
+        SpoilerUserResolver.InvalidateUser(f.User.ToString("N"));
+        var episode = f.Episode();
+        await f.Invoke(episode);
+        Assert.Equal("Season 2, Episode 3", episode.Name);
     }
 
     // GET /Sessions: a session's NowPlayingItem and NowViewingItem are built without a user (no UserData) and are
@@ -145,6 +279,27 @@ public class PrivacyFieldFilterTests
         var others = new List<SessionInfoDto> { new() { Id = "tv", NowPlayingItem = playing } };
         var unguarded = Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionInfoDto>>(await f.Invoke(others, "Session", "GetSessions", Guid.NewGuid())));
         Assert.Same(playing, unguarded.NowPlayingItem);
+    }
+
+    // Jellyfin gives a session's item its preview thumbnails (trickplay), whose type cannot be read back from JSON.
+    [Fact]
+    public async Task SessionListStripsAGuardedEpisodeThatHasPreviewThumbnails()
+    {
+        using var f = new Fixture();
+        BaseItemDto Playing()
+        {
+            var item = f.Episode(); item.UserData = null;
+            item.Trickplay = new() { ["source"] = new() { [320] = new TrickplayInfoDto(new Jellyfin.Database.Implementations.Entities.TrickplayInfo { Width = 320, Height = 180, ThumbnailCount = 9 }) } };
+            return item;
+        }
+
+        var sessions = new List<SessionInfoDto> { new() { Id = "tv", NowPlayingItem = Playing(), NowViewingItem = Playing() }, new() { Id = "phone", NowPlayingItem = Playing() } };
+        var written = Assert.IsAssignableFrom<IEnumerable<SessionInfoDto>>(await f.Invoke(sessions, "Session", "GetSessions")).ToList();
+        Assert.All([written[0].NowPlayingItem!, written[0].NowViewingItem!, written[1].NowPlayingItem!], item =>
+        {
+            Assert.Equal("Season 2, Episode 3", item.Name); Assert.NotEqual("Secret plot", item.Overview);
+            Assert.Equal(9, item.Trickplay!["source"][320].ThumbnailCount);
+        });
     }
 
     // GET /Videos/{id}/AdditionalParts: the other files of a multi-part episode are plain videos with no series id,
@@ -172,6 +327,7 @@ public class PrivacyFieldFilterTests
         // Nothing has read the user's file since the server started, and it cannot be read now.
         var path = Path.Combine(f.Plugin.Core.ConfigRoot, f.User.ToString("N"), "spoilerblur.json");
         File.WriteAllText(path, "{\"Series\":{");
+        SpoilerUserResolver.InvalidateUser(f.User.ToString("N"));
         f.Library.Setup(l => l.GetItemIds(It.Is<MediaBrowser.Controller.Entities.InternalItemsQuery>(q => q.IncludeItemTypes.Contains(BaseItemKind.Series)))).Returns([f.Series]);
         var episode = f.Episode();
         await f.Invoke(episode);
@@ -185,6 +341,49 @@ public class PrivacyFieldFilterTests
         var later = f.Episode();
         await f.Invoke(later);
         Assert.Equal("Secret ending", later.Name);
+    }
+
+    [Fact]
+    public async Task ALibraryThatCouldNotBeListedOnceDoesNotLeaveAnUnreadableUserUnguarded()
+    {
+        using var f = new Fixture();
+        var path = Path.Combine(f.Plugin.Core.ConfigRoot, f.User.ToString("N"), "spoilerblur.json");
+        File.WriteAllText(path, "{\"Series\":{");
+        SpoilerUserResolver.InvalidateUser(f.User.ToString("N"));
+        var listings = 0;
+        f.Library.Setup(l => l.GetItemIds(It.Is<MediaBrowser.Controller.Entities.InternalItemsQuery>(q => q.IncludeItemTypes.Contains(BaseItemKind.Series))))
+            .Returns(() => ++listings == 1 ? throw new InvalidOperationException("database is locked") : [f.Series]);
+        await f.Invoke(f.Episode());
+        var next = f.Episode();
+        await f.Invoke(next);
+        Assert.Equal("Season 2, Episode 3", next.Name);
+    }
+
+    [Fact]
+    public async Task AGuardChangedWhileAnOlderReadIsRunningAppliesFromTheNextRequest()
+    {
+        using var f = new Fixture();
+        // The request's read of the unreadable file is still under way (it is listing the library) when the user saves
+        // a choice of their own. What that read found is older than the save, so it may not be kept for later requests.
+        var path = Path.Combine(f.Plugin.Core.ConfigRoot, f.User.ToString("N"), "spoilerblur.json");
+        File.WriteAllText(path, "{\"Series\":{");
+        SpoilerUserResolver.InvalidateUser(f.User.ToString("N"));
+        var chosen = Guid.NewGuid();
+        f.Library.Setup(l => l.GetItemIds(It.Is<MediaBrowser.Controller.Entities.InternalItemsQuery>(q => q.IncludeItemTypes.Contains(BaseItemKind.Series)))).Returns(() =>
+        {
+            File.Delete(path);
+            var state = new UserSpoilerBlur();
+            state.Series[chosen.ToString("N")] = new();
+            f.Save(state);
+            return [f.Series];
+        });
+        await f.Invoke(f.Episode());
+        var guarded = f.Episode(); guarded.SeriesId = chosen;
+        var released = f.Episode();
+        await f.Invoke(guarded);
+        await f.Invoke(released);
+        Assert.Equal("Season 2, Episode 3", guarded.Name);
+        Assert.Equal("Secret ending", released.Name);
     }
 
     // Upstream d3bd07d3: Home Screen Sections serves the web home rows from its own endpoint.
@@ -257,6 +456,40 @@ public class PrivacyFieldFilterTests
             Assert.Null(streams[2].Title);
         }
         Assert.Null(dto.MediaSources[0].Path); Assert.Null(dto.MediaSources[0].Name);
+    }
+
+    // GET /Items/{id} and /Items/{id}/PlaybackInfo describe the same files. A film's version names stay: they are what the
+    // version selector shows.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ThePlaybackAnswerIsScrubbedLikeTheItemsOwnFiles(bool film, bool playback)
+    {
+        using var f = new Fixture();
+        MediaBrowser.Controller.Entities.BaseItem title = film
+            ? new MediaBrowser.Controller.Entities.Movies.Movie { Id = Guid.NewGuid() }
+            : new MediaBrowser.Controller.Entities.TV.Episode { Id = Guid.NewGuid(), SeriesId = f.Series };
+        f.Library.Setup(l => l.GetItemById(title.Id)).Returns(title);
+        var state = new UserSpoilerBlur { Series = { [f.Series.ToString("N")] = new() }, Movies = { [title.Id.ToString("N")] = new() } };
+        f.Save(state);
+        var source = new MediaSourceInfo
+        {
+            Name = "Secret", Path = "/Secret.mkv",
+            MediaStreams = [new MediaStream { Title = "Secret", Comment = "Secret", Path = "/embedded", DeliveryUrl = "/Videos/1/Subtitles/0/Stream.srt" },
+                new MediaStream { IsExternal = true, Title = "Secret", Path = "/Secret.srt", DeliveryUrl = "/Videos/1/Subtitles/1/Stream.srt" },
+                new MediaStream { IsExternal = true, IsExternalUrl = true, Path = "https://provider/Secret.srt", DeliveryUrl = "https://provider/Secret.srt" }],
+            MediaAttachments = [new MediaAttachment { FileName = "Secret.ttf", Comment = "Secret", Codec = "ttf" }],
+        };
+        if (playback) await f.Invoke(new MediaBrowser.Model.MediaInfo.PlaybackInfoResponse { MediaSources = [source] }, "MediaInfo", "GetPlaybackInfo", routeItem: title.Id);
+        else await f.Invoke(new BaseItemDto { Id = title.Id, Type = film ? BaseItemKind.Movie : BaseItemKind.Episode, SeriesId = film ? null : f.Series, MediaSources = [source] }, "UserLibrary", "GetItem");
+        Assert.Equal(film ? "Secret" : null, source.Name); Assert.Null(source.Path);
+        Assert.All(source.MediaStreams, stream => { Assert.Null(stream.Title); Assert.Null(stream.Comment); });
+        Assert.Equal(new[] { "/embedded", null, null }, source.MediaStreams.Select(stream => stream.Path));
+        Assert.Equal(new[] { "/Videos/1/Subtitles/0/Stream.srt", "/Videos/1/Subtitles/1/Stream.srt", null }, source.MediaStreams.Select(stream => stream.DeliveryUrl));
+        var attachment = Assert.Single(source.MediaAttachments);
+        Assert.Null(attachment.FileName); Assert.Null(attachment.Comment); Assert.Equal("ttf", attachment.Codec);
     }
 
     [Fact]
@@ -397,5 +630,77 @@ public class PrivacyFieldFilterTests
         using var f = new Fixture(); f.Plugin.Plugin.Configuration.SpoilerBlurEnabled = enabled;
         var dto = f.Episode(); await f.Invoke(dto, controller, action);
         Assert.Equal("Secret ending", dto.Name); Assert.Equal("Secret plot", dto.Overview);
+    }
+
+    // A guarded episode the filter can't judge from its DTO (no UserData, as lite clients ask) is
+    // looked up server-side, as is each guarded search hint. The viewer used to be read from the
+    // database once per such item; now once per response, and again for the next one.
+    private static Jellyfin.Database.Implementations.Entities.User Viewer(Fixture f)
+    {
+        var viewer = new Jellyfin.Database.Implementations.Entities.User("viewer", "default", "default") { Id = f.User };
+        f.Users.Setup(u => u.GetUserById(f.User)).Returns(viewer);
+        return viewer;
+    }
+
+    private static Guid LibraryEpisode(Fixture f, Jellyfin.Database.Implementations.Entities.User viewer, bool played, Guid? id = null)
+    {
+        var episode = new MediaBrowser.Controller.Entities.TV.Episode { Id = id ?? Guid.NewGuid(), SeriesId = f.Series };
+        f.Library.Setup(l => l.GetItemById(episode.Id)).Returns(episode);
+        f.Data.Setup(d => d.GetUserData(viewer, episode)).Returns(new MediaBrowser.Controller.Entities.UserItemData { Key = "episode", Played = played });
+        return episode.Id;
+    }
+
+    private static BaseItemDto LiteEpisode(Fixture f, Jellyfin.Database.Implementations.Entities.User viewer, bool played)
+    {
+        var dto = f.Episode(); dto.UserData = null;
+        LibraryEpisode(f, viewer, played, dto.Id);
+        return dto;
+    }
+
+    [Fact]
+    public async Task EpisodesWithoutUserDataReadTheViewerOnce()
+    {
+        using var f = new Fixture(); var viewer = Viewer(f);
+        var hidden = LiteEpisode(f, viewer, false); var watched = LiteEpisode(f, viewer, true); var alsoHidden = LiteEpisode(f, viewer, false);
+        await f.Invoke(new QueryResult<BaseItemDto> { Items = [hidden, watched, alsoHidden], TotalRecordCount = 3 });
+        Assert.Equal("Season 2, Episode 3", hidden.Name); Assert.NotEqual("Secret plot", hidden.Overview);
+        Assert.Equal("Season 2, Episode 3", alsoHidden.Name);
+        Assert.Equal("Secret ending", watched.Name); Assert.Equal("Secret plot", watched.Overview);
+        f.Users.Verify(u => u.GetUserById(f.User), Times.Once);
+        // Only who they are is used, so the next response does not read them again.
+        var next = LiteEpisode(f, viewer, false); await f.Invoke(next, "UserLibrary", "GetItem");
+        Assert.Equal("Season 2, Episode 3", next.Name);
+        f.Users.Verify(u => u.GetUserById(f.User), Times.Once);
+    }
+
+    [Fact]
+    public async Task SearchHintsCheckEveryGuardedHintWithOneViewerRead()
+    {
+        using var f = new Fixture(); var viewer = Viewer(f);
+        MediaBrowser.Model.Search.SearchHint Hint(bool played) => new()
+        {
+            Id = LibraryEpisode(f, viewer, played), Type = BaseItemKind.Episode, Name = "Secret ending", MatchedTerm = "Secret",
+            ParentIndexNumber = 2, IndexNumber = 3,
+        };
+        var hidden = Hint(false); var watched = Hint(true); var alsoHidden = Hint(false);
+        await f.Invoke(new MediaBrowser.Model.Search.SearchHintResult(new[] { hidden, watched, alsoHidden }, 3), "Search", "GetSearchHints");
+        Assert.Equal("Season 2, Episode 3", hidden.Name); Assert.Null(hidden.MatchedTerm);
+        Assert.Equal("Season 2, Episode 3", alsoHidden.Name); Assert.Null(alsoHidden.MatchedTerm);
+        Assert.Equal("Secret ending", watched.Name); Assert.Equal("Secret", watched.MatchedTerm);
+        f.Users.Verify(u => u.GetUserById(f.User), Times.Once);
+    }
+
+    // Unchanged: a failed viewer read fails closed for that item and is not remembered, so the next
+    // item reads the viewer again and its own played state still counts.
+    [Fact]
+    public async Task AFailedViewerReadFailsClosedAndIsRetriedForTheNextItem()
+    {
+        using var f = new Fixture(); var viewer = Viewer(f);
+        var first = LiteEpisode(f, viewer, true); var second = LiteEpisode(f, viewer, true);
+        f.Users.SetupSequence(u => u.GetUserById(f.User)).Throws(new InvalidOperationException("database is locked")).Returns(viewer);
+        await f.Invoke(new QueryResult<BaseItemDto> { Items = [first, second], TotalRecordCount = 2 });
+        Assert.Equal("Season 2, Episode 3", first.Name);
+        Assert.Equal("Secret ending", second.Name);
+        f.Users.Verify(u => u.GetUserById(f.User), Times.Exactly(2));
     }
 }

@@ -42,9 +42,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         /// Version of the resolution rules, part of <see cref="Digest"/>. Bump it when a change to
         /// the resolver changes the tags produced for the same settings and data.
         /// </summary>
-        public const string ResolverVersion = "44";
-
-        private static readonly JsonSerializerSettings LenientRead = new() { NullValueHandling = NullValueHandling.Ignore };
+        public const string ResolverVersion = "45";
 
         private PosterTagSettings()
         {
@@ -532,7 +530,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
             if (string.IsNullOrWhiteSpace(json)) return new JellyfinEnhancedUserSettings();
             try
             {
-                return JsonConvert.DeserializeObject<JellyfinEnhancedUserSettings>(json, LenientRead) ?? new JellyfinEnhancedUserSettings();
+                return UserConfigurationManager.ParseStored<JellyfinEnhancedUserSettings>(json) ?? new JellyfinEnhancedUserSettings();
             }
             catch (Exception)
             {
@@ -774,18 +772,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
             if (_rules is null || facts?.Invoke() is not { } known || known.FirstMatch(_rules) is not { } match) return ("default", null);
             // A rule's look is its layout, density and slots; caps, size and gap stay the user's.
             return ("rule:" + (match.Index + 1).ToString(CultureInfo.InvariantCulture), new TagLayoutLock { Layout = match.Rule.Layout, Density = match.Rule.Density, Slots = match.Rule.Slots });
-        }
-
-        /// <summary>The look an item has of its own (see <see cref="ForItem(string, string?, Func{PosterTagLookFacts?}?)"/>), or null.</summary>
-        /// <param name="itemIdN">The item id.</param>
-        /// <param name="seriesIdN">Its series, or null.</param>
-        /// <returns>The look.</returns>
-        public TagLayoutLock? ItemLook(string itemIdN, string? seriesIdN)
-        {
-            var id = TagLookValidation.NormalizeItemId(itemIdN);
-            if (id is null) return null;
-            var series = TagLookValidation.NormalizeItemId(seriesIdN);
-            return Find(_userLocks, id, series) ?? Find(_adminLooks, id, series);
         }
 
         private static TagLayoutLock? Find(IReadOnlyDictionary<string, TagLayoutLock>? looks, string id, string? series)
@@ -1243,7 +1229,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
 
             // SaveUserConfiguration writes nulls; GetUserConfiguration skips them on the way back,
             // so a null admin string comes back as the JellyfinEnhancedUserSettings initializer value.
-            return JsonConvert.DeserializeObject<JellyfinEnhancedUserSettings>(JToken.FromObject(defaults).ToString(Formatting.None), LenientRead) ?? defaults;
+            return UserConfigurationManager.ParseStored<JellyfinEnhancedUserSettings>(JToken.FromObject(defaults).ToString(Formatting.None)) ?? defaults;
         }
 
         private string ComputeDigest()
@@ -1418,14 +1404,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
                 if (StatusLeaving) values["status.leaving"] = Bool(StatusLeaving);
                 // Only when off, for the same reason.
                 if (!StatusOnCollections) values["status.collections"] = Bool(false);
-                values["status.locale"] = StatusCulture.Name;
+                values["status.locale"] = Shared.Text.LocaleFiles.Token(StatusCulture.Name);
                 values["status.timeZone"] = StatusTimeZone.Id;
             }
             // Translated chip text (Dual/Multi, Mixed, editions, award captions) follows the same culture; English keeps its tokens.
             if (StatusCulture.Name is { Length: > 0 } textCulture && !textCulture.StartsWith("en", StringComparison.Ordinal)
                 && (Shows(PosterTagGroup.Quality) || Shows(PosterTagGroup.Language) || Shows(PosterTagGroup.Awards)))
             {
-                values["text.locale"] = textCulture;
+                values["text.locale"] = Shared.Text.LocaleFiles.Token(textCulture);
             }
             if (Shows(PosterTagGroup.Logos))
             {

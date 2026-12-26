@@ -1,6 +1,4 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
+const { test, expect, loadScripts, finishTransitions } = require('./helpers/tag-page.cjs');
 
 /** Real layout and genre styles around library cards, list rows and an explicit preview. */
 async function setup(page) {
@@ -15,7 +13,7 @@ async function setup(page) {
     window.JellyfinEnhanced = { core: {}, helpers: {}, currentSettings: { genreTagsEnabled: true, tagsHideOnHover: true }, pluginConfig: {},
       tagPipeline: { registerRenderer(name, renderer) { renderer.injectCss(); } } };
   });
-  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/genretags.js']) await page.addScriptTag({ path: path.join(root, file) });
+  await loadScripts(page, ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/genretags.js']);
   await page.evaluate(() => {
     const sheet = document.createElement('style');sheet.textContent = JellyfinEnhanced.core.tagLayout.buildStyles();document.head.append(sheet);
     JellyfinEnhanced.initializeGenreTags();
@@ -28,7 +26,7 @@ test('Hide on hover preserves focused library Corners slots and only hides point
   await setup(page);
   const slot = page.locator('.card .je-tag-slot');
   await page.locator('.card button').focus();
-  await page.waitForTimeout(200);
+  await finishTransitions(page);
   await expect(slot).toHaveCSS('opacity', '1');
   await expect(page.locator('.card .genre-text')).toHaveCSS('opacity', '0');
   await page.locator('.card').hover();

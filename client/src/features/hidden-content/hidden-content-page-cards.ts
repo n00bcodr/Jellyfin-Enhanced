@@ -1,9 +1,12 @@
 import { getApi } from './host';
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
-import { lease } from './host';
-import { record, decodeLibraryItem, decodeSeerrItem, decodeSeerrSearch, type HiddenItem, type ListedItem } from './model';
-import type { PageState, Group, SearchResult, PageSurface } from './page-model';
-import { hiddenContentContext, host, registry, type HiddenHost } from './host';
+import { installOnce, selectionLease } from './host';
+import { pageLease } from './host';
+import type { HiddenItem, ListedItem } from './model';
+import type { Group, GroupCardOptions } from './page-model';
+import { posterFallback } from './poster-fallback';
+import { hiddenContentContext, host, registry, seerrPeers } from './host';
+import { dateLocale } from '../shared/date-locale';
+import { tmdbImage } from '../../core/tmdb-image';
 /**
  * @file Hidden Content Page — grouped show cards: posters, episode lists,
  * expand/collapse, per-item unhide, and section containers.
@@ -15,13 +18,10 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
 
   const JE = host.JellyfinEnhanced;
   const internal = registry(JE, 'hiddenContentPage');
-  const featureCtx = hiddenContentContext(JE);
+  const seerr = seerrPeers(JE, hiddenContentContext(JE));
 
   const { scopeBadgeText, scopeUnhideText, showUnhideConfirmation,
     handleUnhide, handleUnhideMany, POSTER_MAX_WIDTH } = internal;
-
-  /** Delay before removing a card after unhide animation. */
-  const UNHIDE_FADE_DELAY_MS = 200;
 
   // ============================================================
   // Rendering Functions
@@ -48,11 +48,11 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
   /**
    * Creates the poster element for a group card.
    * @param {Object} group The show group data.
-   * @param {string} tmdbId The TMDB ID for fallback poster lookup.
+   * @param {string} tmdbId The show's TMDB ID for fallback poster lookup, empty when it is not known.
    * @returns {HTMLElement} The poster link element.
    */
   function createGroupPoster(group: Group, tmdbId: string) {
-        const imageToken=lease(JE,true);
+        const imageToken=pageLease(JE);
     const hasJellyfinId = !!group.seriesId;
     const hasTmdbId = !!tmdbId;
 
@@ -65,65 +65,15 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     }
 
     const img = document.createElement('img');
+    img.referrerPolicy = 'no-referrer';
     img.className = 'je-hidden-group-poster';
     const fallbackPosterPath = group.items[0]?.posterPath;
     if (hasJellyfinId) {
       img.src = `${getApi().getUrl('/Items/' + group.seriesId + '/Images/Primary', { maxWidth: POSTER_MAX_WIDTH })}`;
-      img.onerror = function() {
-        var self = img;
-        // Signal the card that Jellyfin item is gone
-        if (hasTmdbId && featureCtx.peer('jellyseerrMoreInfo')) {
-          posterLink.dataset.jellyfinRemoved = '1';
-        }
-        // Item removed from Jellyfin — fall back to TMDB poster
-        if (hasTmdbId && fallbackPosterPath) {
-          self.src = `https://image.tmdb.org/t/p/w${POSTER_MAX_WIDTH}${fallbackPosterPath}`;
-          self.onerror = function() { img.style.display = 'none'; };
-        } else if (hasTmdbId && featureCtx.peer('jellyseerrAPI')) {
-          // No posterPath stored — fetch it from Jellyseerr
-          self.onerror = function() { img.style.display = 'none'; };
-          var mainItem = group.items[0];
-          var mediaType = (mainItem && mainItem.type === 'Series') ? 'tv' : 'movie';
-          var fetchFn = mediaType === 'tv'
-              ? featureCtx.peer('jellyseerrAPI')!.fetchTvShowDetails
-              : featureCtx.peer('jellyseerrAPI')!.fetchMovieDetails;
-          fetchFn(parseInt(tmdbId, 10)).then(decodeSeerrItem).then(function(details) {
-                        if(!imageToken.current() || !img.isConnected)return;
-            var path = details && (details.posterPath || details.poster_path);
-            if (path) {
-              self.src = `https://image.tmdb.org/t/p/w${POSTER_MAX_WIDTH}${path}`;
-            } else {
-              self.style.display = 'none';
-            }
-          }).catch(function() { self.style.display = 'none'; });
-        } else if (group.seriesName && featureCtx.peer('jellyseerrAPI') && featureCtx.peer('jellyseerrMoreInfo')) {
-          // No TMDB id stored (e.g. an episode hidden from Next Up) and the Jellyfin media is gone.
-          // Resolve the show via a Seerr search by name so the card can still open the more-info
-          // modal — instead of leaving a blank poster and a dead "#/details" link.
-          self.style.display = 'none';
-          featureCtx.peer('jellyseerrAPI')!.search(group.seriesName).then(decodeSeerrSearch).then(function(res) {
-                        if(!imageToken.current() || !img.isConnected)return;
-            var results = (res && res.results) || [];
-            var hit = results.find(function(r) { return r.mediaType === 'tv'; }) || results[0];
-            if (hit && hit.id) {
-              posterLink.dataset.jellyfinRemoved = '1';
-              posterLink.dataset.resolvedTmdbId = String(hit.id);
-              posterLink.dataset.resolvedMediaType = hit.mediaType || 'tv';
-              posterLink.href = '#';
-              var p = hit.posterPath || hit.poster_path;
-              if (p) {
-                self.src = `https://image.tmdb.org/t/p/w${POSTER_MAX_WIDTH}${p}`;
-                self.style.display = '';
-                self.onerror = function() { img.style.display = 'none'; };
-              }
-            }
-          }).catch(function() {});
-        } else {
-          self.style.display = 'none';
-        }
-      };
+      img.onerror = () => posterFallback(imageToken, seerr, img, posterLink,
+        { itemId: group.seriesId || '', tmdbId, mediaType: 'tv', posterPath: fallbackPosterPath, searchName: group.seriesName || '' }, POSTER_MAX_WIDTH);
     } else if (fallbackPosterPath) {
-      img.src = `https://image.tmdb.org/t/p/w${POSTER_MAX_WIDTH}${fallbackPosterPath}`;
+      img.src = tmdbImage(`w${POSTER_MAX_WIDTH}`, fallbackPosterPath);
       img.onerror = function() { img.style.display = 'none'; };
     } else if (group.items[0]?.itemId) {
       img.src = `${getApi().getUrl('/Items/' + group.items[0].itemId + '/Images/Primary', { maxWidth: POSTER_MAX_WIDTH })}`;
@@ -171,7 +121,7 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     const meta = document.createElement('div');
     meta.className = 'je-hidden-group-meta';
     if (totalItems === 1 && !hasEpisodes) {
-      const hiddenDate = mainItem.hiddenAt ? new Date(mainItem.hiddenAt).toLocaleDateString() : '';
+      const hiddenDate = mainItem.hiddenAt ? new Date(mainItem.hiddenAt).toLocaleDateString(dateLocale()) : '';
       meta.textContent = ['Series', hiddenDate].filter(Boolean).join(' \u00B7 ');
     } else if (totalItems === 1) {
       meta.textContent = JE.t('hidden_content_1_hidden_item');
@@ -227,13 +177,11 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     unhideBtn.addEventListener('click', () => {
       const itemLabel = hasEpisodes
         ? (group.seriesName || '') + ' \u2013 ' + formatEpisodeLabel(mainItem)
-        : (group.seriesName || mainItem.name || 'this item');
+        : (group.seriesName || mainItem.name || JE.t('hidden_content_item'));
       showUnhideConfirmation(JE.t('hidden_content_unhide_confirm') || 'Unhide this item?', () => {
+        if (!selection.current())return;
         unhideBtn.closest<HTMLElement>('.je-hidden-group-card')!.style.opacity = '0.3';
-        setTimeout(() => {
-            if (!selection.current())return;
-          handleUnhide(mainItem._key || mainItem.itemId || "");
-        }, UNHIDE_FADE_DELAY_MS);
+        handleUnhide(mainItem._key || mainItem.itemId || "");
       }, itemLabel);
     });
     fragment.appendChild(unhideBtn);
@@ -247,9 +195,10 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
    * @param {Object} group The show group data.
    * @param {Array} displayItems Sorted array of items with `_label` attached.
    * @param {number} totalItems Total count for the expand button label.
-   * @returns {HTMLElement} A document fragment containing expand button, items list, and unhide-all.
+   * @param options See GroupCardOptions.
+   * @returns The expand button, items list, and unhide-all, and what opens or closes the list.
    */
-  function createExpandableItemsList(group: Group, displayItems: (ListedItem & {_label:string})[], totalItems: number) {
+  function createExpandableItemsList(group: Group, displayItems: () => (ListedItem & {_label:string})[], totalItems: number, options: GroupCardOptions) {
     const selection=selectionLease(JE);
     const fragment = document.createDocumentFragment();
 
@@ -272,7 +221,8 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     const itemsList = document.createElement('div');
     itemsList.className = 'je-hidden-group-items';
 
-    for (const item of displayItems) {
+    /** The entries' rows. A show can have hundreds: they are made when the list is first opened. */
+    const fillItemsList = () => { for (const item of displayItems()) {
       const row = document.createElement('div');
       row.className = 'je-hidden-group-item';
 
@@ -306,16 +256,14 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
         e.preventDefault();
         const rowLabel = (group.seriesName || '') + ' \u2013 ' + formatEpisodeLabel(item);
         showUnhideConfirmation(JE.t('hidden_content_unhide_confirm') || 'Unhide this item?', () => {
+          if (!selection.current())return;
           row.style.opacity = '0.3';
-          setTimeout(() => {
-            if (!selection.current())return;
-            handleUnhide(item._key || item.itemId || "");
-          }, UNHIDE_FADE_DELAY_MS);
+          handleUnhide(item._key || item.itemId || "");
         }, rowLabel);
       });
       row.appendChild(unhideBtn);
       itemsList.appendChild(row);
-    }
+    } options.finish(itemsList); };
 
     fragment.appendChild(itemsList);
 
@@ -330,22 +278,31 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     });
     fragment.appendChild(unhideAllBtn);
 
+    const setOpen = (open: boolean) => {
+      if (open && !itemsList.firstChild) fillItemsList();
+      for (const element of [itemsList, expandBtn, unhideAllBtn]) element.classList.toggle('expanded', open);
+    };
     // Toggle expand/collapse
     expandBtn.addEventListener('click', () => {
-      const isExpanded = itemsList.classList.toggle('expanded');
-      expandBtn.classList.toggle('expanded', isExpanded);
-      unhideAllBtn.classList.toggle('expanded', isExpanded);
+      const open = !itemsList.classList.contains('expanded');
+      setOpen(open);
+      options.onToggle(open);
     });
 
-    return fragment;
+    return { fragment, setOpen };
   }
+
+  /** What opens and closes a show's card that lists its entries. */
+  const openers = new WeakMap<Element, (open: boolean) => void>();
+  function setGroupOpen(card: Element, open: boolean) { openers.get(card)?.(open); }
 
   /**
    * Creates a grouped card for a show with hidden items (episodes, seasons, or the whole series).
    * @param {Object} group Object with `seriesName`, `seriesId`, and `items` array.
+   * @param options See GroupCardOptions.
    * @returns {HTMLElement} The group card element.
    */
-  function createGroupCard(group: Group) {
+  function createGroupCard(group: Group, options: GroupCardOptions) {
     const card = document.createElement('div');
     card.className = 'je-hidden-group-card';
 
@@ -355,7 +312,8 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     const mainItem = seriesItems[0] || group.items[0];
     const totalItems = group.items.length;
     if (!mainItem) return card;
-    const tmdbId = String(mainItem.tmdbId || '');
+    // An episode's or season's own TMDB id is some other title's: the show is then looked up by its name.
+    const tmdbId = mainItem.type === 'Series' ? String(mainItem.tmdbId || '') : '';
     const hasJellyfinId = !!group.seriesId;
     const hasTmdbId = !!tmdbId;
 
@@ -368,30 +326,25 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
 
     // Seerr navigation: open the more-info modal when the item has no Jellyfin page (no
     // Jellyfin id) or its Jellyfin media has been deleted. The TMDB id is either stored on the item,
-    // or — for an orphan episode whose show is gone — resolved at render time by createGroupPoster
-    // and stashed on the poster link's dataset.
-    if (featureCtx.peer('jellyseerrMoreInfo')) {
-      const posterLink = card.querySelector<HTMLElement>('.je-hidden-group-poster-link');
-      const baseMediaType = mainItem.type === 'Series' ? 'tv' : 'movie';
-      const openJellyseerr = (e: Event) => {
-        const id = tmdbId || (posterLink && posterLink.dataset.resolvedTmdbId);
-        if (!id) return;
-        const mediaType = tmdbId ? baseMediaType : (posterLink?.dataset.resolvedMediaType || 'tv');
-        if (e) e.preventDefault();
-        featureCtx.peer('jellyseerrMoreInfo')?.open(parseInt(id, 10), mediaType);
-      };
-      if (posterLink) {
-        if (hasTmdbId && !hasJellyfinId) {
-          // No Jellyfin page at all → always open Seerr.
-          posterLink.addEventListener('click', openJellyseerr);
-          if (nameEl) nameEl.addEventListener('click', openJellyseerr);
-        } else {
-          // Has a Jellyfin page (or an orphan episode) → divert to Seerr only once the Jellyfin
-          // media is gone (createGroupPoster sets data-jellyfin-removed on image failure).
-          const guarded = (e: Event) => { if (posterLink.dataset.jellyfinRemoved === '1') openJellyseerr(e); };
-          posterLink.addEventListener('click', guarded);
-          if (nameEl) nameEl.addEventListener('click', guarded);
-        }
+    // or found by the show's name when its poster does not load (posterFallback).
+    const posterLink = card.querySelector<HTMLElement>('.je-hidden-group-poster-link');
+    const openJellyseerr = (e: Event) => {
+      const id = tmdbId || (posterLink && posterLink.dataset.resolvedTmdbId);
+      if (!id) return;
+      if (e) e.preventDefault();
+      seerr.moreInfo?.open(parseInt(id, 10), 'tv');
+    };
+    if (posterLink) {
+      if (hasTmdbId && !hasJellyfinId) {
+        // No Jellyfin page at all → always open Seerr.
+        posterLink.addEventListener('click', openJellyseerr);
+        if (nameEl) nameEl.addEventListener('click', openJellyseerr);
+      } else {
+        // Has a Jellyfin page (or an orphan episode) → divert to Seerr only once the Jellyfin
+        // media is gone (posterFallback asks the library when the poster does not load).
+        const guarded = (e: Event) => { if (posterLink.dataset.jellyfinRemoved === '1') openJellyseerr(e); };
+        posterLink.addEventListener('click', guarded);
+        if (nameEl) nameEl.addEventListener('click', guarded);
       }
     }
 
@@ -402,21 +355,23 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     }
 
     // Multi-item: expandable list
-    const displayItems = [];
-    for (const item of seriesItems) {
-      displayItems.push({ ...item, _label: JE.t('hidden_content_entire_show') });
-    }
+    const displayItems = () => {
     const sortedEpisodes = [...episodeItems].sort((a, b) => {
       const sa = a.seasonNumber ?? 999;
       const sb = b.seasonNumber ?? 999;
       if (sa !== sb) return sa - sb;
       return (a.episodeNumber ?? 999) - (b.episodeNumber ?? 999);
     });
-    for (const item of sortedEpisodes) {
-      displayItems.push({ ...item, _label: formatEpisodeLabel(item) });
-    }
+    return [
+      ...seriesItems.map(item => ({ ...item, _label: JE.t('hidden_content_entire_show') })),
+      ...sortedEpisodes.map(item => ({ ...item, _label: formatEpisodeLabel(item) })),
+    ];
+    };
 
-    card.appendChild(createExpandableItemsList(group, displayItems, totalItems));
+    const { fragment, setOpen } = createExpandableItemsList(group, displayItems, totalItems, options);
+    card.appendChild(fragment);
+    openers.set(card, setOpen);
+    if (options.open) setOpen(true);
 
     return card;
   }
@@ -425,15 +380,14 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
    * Creates a section container with a title and optional expand/collapse toggle.
    * @param {string} titleKey Translation key for the section title.
    * @param {HTMLElement} content Content element.
-   * @param {Object} [options] Options.
-   * @param {boolean} [options.expandable] If true, adds an expand/collapse all button.
+   * @param expandAll Adds an expand/collapse all button: whether all are open now, and what it does.
    * @returns {HTMLElement} The section element.
    */
-  function createSection(titleKey: string, content: HTMLElement, options: {expandable?:boolean} = {}) {
+  function createSection(titleKey: string, content: HTMLElement, expandAll?: {open:boolean;toggle(open:boolean):void}) {
     const section = document.createElement('div');
     section.className = 'je-hidden-group-section';
 
-    if (options.expandable) {
+    if (expandAll) {
       const header = document.createElement('div');
       header.className = 'je-hidden-section-header';
 
@@ -444,23 +398,18 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
 
       const toggleBtn = document.createElement('button');
       toggleBtn.className = 'je-hidden-expand-all-btn';
-      toggleBtn.textContent = JE.t('hidden_content_expand_all');
-      let allExpanded = false;
-
-      toggleBtn.addEventListener('click', () => {
-        allExpanded = !allExpanded;
+      let allExpanded = expandAll.open;
+      const label = () => {
         toggleBtn.textContent = allExpanded
           ? JE.t('hidden_content_collapse_all')
           : JE.t('hidden_content_expand_all');
-        const cards = content.querySelectorAll('.je-hidden-group-card');
-        cards.forEach((card) => {
-          const items = card.querySelector('.je-hidden-group-items');
-          const btn = card.querySelector('.je-hidden-group-expand');
-          const unhideAll = card.querySelector('.je-hidden-group-unhide-all');
-          if (items) items.classList.toggle('expanded', allExpanded);
-          if (btn) btn.classList.toggle('expanded', allExpanded);
-          if (unhideAll) unhideAll.classList.toggle('expanded', allExpanded);
-        });
+      };
+      label();
+
+      toggleBtn.addEventListener('click', () => {
+        allExpanded = !allExpanded;
+        label();
+        expandAll.toggle(allExpanded);
       });
       header.appendChild(toggleBtn);
       section.appendChild(header);
@@ -475,6 +424,6 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     return section;
   }
 
-  Object.assign(internal, { createGroupCard, createSection });
+  Object.assign(internal, { createGroupCard, setGroupOpen, createSection });
 
 })();

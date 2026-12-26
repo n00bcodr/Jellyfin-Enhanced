@@ -34,7 +34,7 @@ const GROUPS: ReadonlyArray<readonly [string, string, string]> = [
 ];
 
 /** GET tag-cache/summary, as far as the card reads it. */
-interface CacheSummary { entries: unknown; lastModified: unknown; rebuilding: unknown }
+interface CacheSummary { idle: unknown; entries: unknown; lastModified: unknown; rebuilding: unknown }
 interface SummaryState { summary: CacheSummary | null; error: boolean; seq: number; timer: ReturnType<typeof setTimeout> | null; wasRebuilding: boolean }
 
 /**
@@ -44,7 +44,14 @@ interface SummaryState { summary: CacheSummary | null; error: boolean; seq: numb
  */
 function summaryOfAnswer(value: unknown): CacheSummary | null {
     if (!value || typeof value !== 'object') return null;
-    return { entries: Reflect.get(value, 'entries'), lastModified: Reflect.get(value, 'lastModified'), rebuilding: Reflect.get(value, 'rebuilding') };
+    return { idle: Reflect.get(value, 'idle'), entries: Reflect.get(value, 'entries'), lastModified: Reflect.get(value, 'lastModified'), rebuilding: Reflect.get(value, 'rebuilding') };
+}
+
+/** How many users the reset's answer names as not (completely) updated. */
+function missedUsers(answer: unknown): number {
+    if (!answer || typeof answer !== 'object') return 0;
+    const lists = ['skippedSettingsUserIds', 'skippedHcUserIds', 'skippedSpoilerGuardUserIds'].map((name): unknown => Reflect.get(answer, name));
+    return new Set(lists.flatMap((list): unknown[] => (Array.isArray(list) ? list : []))).size;
 }
 
 installSection((A, JE) => {
@@ -86,7 +93,7 @@ installSection((A, JE) => {
         }
     }
 
-    /** The Overview's cache card: on/off/rebuilding, the summary and Rebuild. */
+    /** The Overview's cache card: on/off/idle/rebuilding, the summary and Rebuild. */
     function drawCache(ctx: PageContext): void {
         const grid = find(ctx.root, '.je-ta-ov[data-section="overview"]');
         if (!grid) return;
@@ -95,15 +102,18 @@ installSection((A, JE) => {
         const cacheOn = c.TagCacheServerMode !== false;
         const { summary, error: summaryError } = summaryOf(ctx);
         const rebuilding = !!summary?.rebuilding;
+        // Idle: on, but nothing shows poster tags yet, so the server keeps no copy loaded.
+        const idle = cacheOn && summary?.idle === true && !rebuilding;
         const state = find(grid, '[data-ov="cache-state"]');
         if (state) {
-            state.dataset.state = cacheOn ? (rebuilding ? 'warn' : 'on') : 'off';
-            state.textContent = t(cacheOn ? (rebuilding ? 'Rebuilding' : 'On') : 'Off');
+            state.dataset.state = cacheOn ? (rebuilding ? 'warn' : idle ? 'off' : 'on') : 'off';
+            state.textContent = t(cacheOn ? (rebuilding ? 'Rebuilding' : idle ? 'Idle' : 'On') : 'Off');
         }
         const excluded = c.TagCacheExcludeLibraries === true ? String(c.TagCacheExcludedLibraryIds || '').split(',').filter(Boolean).length : 0;
         const body = grid.querySelector('[data-ov="cache"]');
         if (body) body.innerHTML = !cacheOn ? `<p class="je-ta-hint">${ctx.tx('Off: browsers fetch tag data page by page and keep their own copy.')}</p>`
             : summaryError ? `<p class="je-ta-hint">${ctx.tx('The cache state could not be read. Check the server log.')}</p>`
+                : idle ? `<p class="je-ta-hint">${ctx.tx('Idle: nothing uses the cache (no poster tag type is on for anyone, native poster tags and the audio language sync are off), so the server keeps no copy in memory. It loads and catches up as soon as something needs it.')}</p>`
                 : `<div class="je-ta-stat"><strong>${ctx.esc(summary ? Number(summary.entries).toLocaleString(uiLocale()) : '…')}</strong><span>${ctx.tx('items cached')}</span></div>`
                 + `<dl class="je-ta-ov-dl"><dt>${ctx.tx('Last change')}</dt><dd>${ctx.esc(summary ? ago(summary.lastModified) : '…')}</dd>`
                 + `<dt>${ctx.tx('Excluded')}</dt><dd>${ctx.esc(excluded ? t('{n} {n|library|libraries}', { n: excluded }) : t('None'))}</dd></dl>`;
@@ -149,7 +159,11 @@ installSection((A, JE) => {
         const unsaved = () => { if (ctx.isCurrent()) ctx.snack(A.fmt('Not rebuilt: changes on this page are not saved yet. Retry the save, or choose Keep mine or Take theirs, then rebuild again.')); };
         if (!(await ctx.flush())) { unsaved(); return; }
         if (!ctx.isCurrent()) return;
-        const ok = await ctx.confirm(A.fmt('This re-scans the whole library in the background and may take a few minutes. Tags keep serving from the existing cache until the rebuild is done.'), A.fmt('Rebuild the server tag cache?'));
+        // An idle cache has nothing loaded to serve while it rebuilds.
+        const idle = summaryOf(ctx).summary?.idle === true;
+        const ok = await ctx.confirm(A.fmt(idle
+            ? 'This re-scans the whole library in the background and may take a few minutes. The cache is idle, so nothing is loaded: until the rebuild is done, browsers fetch tag data page by page.'
+            : 'This re-scans the whole library in the background and may take a few minutes. Tags keep serving from the existing cache until the rebuild is done.'), A.fmt('Rebuild the server tag cache?'));
         if (!ok) return;
         if (!(await ctx.flush())) { unsaved(); return; }
         if (!ctx.isCurrent()) return;
@@ -197,9 +211,11 @@ installSection((A, JE) => {
                 if (!saved) { ctx.snack(A.fmt('The defaults could not be applied. Check the server log.')); return; }
                 try {
                     const client = apiClient();
-                    await client.ajax({ type: 'POST', url: client.getUrl('/JellyfinEnhanced/reset-all-users-settings'), dataType: 'json' });
+                    const missed = missedUsers(await client.ajax({ type: 'POST', url: client.getUrl('/JellyfinEnhanced/reset-all-users-settings'), dataType: 'json' }));
                     if (!ctx.isCurrent()) return;
-                    ctx.snack(A.fmt('The defaults now apply to every user. They take effect after users reload.'));
+                    ctx.snack(missed
+                        ? A.fmt('The defaults were applied, but not everything could be updated for {n} {n|user|users}. Check the server log.', { n: missed })
+                        : A.fmt('The defaults now apply to every user. Open pages follow at once.'));
                 } catch (err) {
                     if (!ctx.isCurrent()) return;
                     console.error('🪼 Jellyfin Enhanced: applying the defaults to all users failed', err);

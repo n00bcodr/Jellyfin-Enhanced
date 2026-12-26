@@ -15,8 +15,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
     public class AutoSeasonRequestMonitor : IDisposable
     {
         private readonly ISessionManager _sessionManager;
-        private readonly IUserManager _userManager;
-        private readonly ILibraryManager _libraryManager;
         private readonly AutoSeasonRequestService _autoSeasonRequestService;
         private readonly Logger _logger;
 
@@ -28,14 +26,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
         public AutoSeasonRequestMonitor(
             ISessionManager sessionManager,
-            IUserManager userManager,
-            ILibraryManager libraryManager,
             AutoSeasonRequestService autoSeasonRequestService,
             Logger logger)
         {
             _sessionManager = sessionManager;
-            _userManager = userManager;
-            _libraryManager = libraryManager;
             _autoSeasonRequestService = autoSeasonRequestService;
             _logger = logger;
         }

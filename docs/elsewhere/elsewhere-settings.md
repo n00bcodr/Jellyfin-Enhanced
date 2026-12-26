@@ -27,8 +27,8 @@ Set up the shared TMDB key first, then choose the Elsewhere features you want. T
 1. Enter your **TMDB API Key**. Click **Test** beside it and read the feedback. This checks the entered key through Jellyfin, including an unsaved key; it does not save configuration.
 2. Turn on **Enable Elsewhere**. Enter the key first if this checkbox is disabled.
 3. Choose **Default Region**, such as `US`, `GB`, `DE`, or `AU`. Optionally configure **Default Providers**, **Ignore Providers**, and **Custom Branding**.
-4. Turn on any review or release-date features you want, then click **Save Settings**.
-5. Reload the client and open a supported item detail page.
+4. Turn on any review or release-date features you want, then click **Apply** to save the key.
+5. Open a supported item detail page.
 
 ??? note "Configured key versus tested key"
 
@@ -61,7 +61,7 @@ Follow [Setup](#setup) to apply these server settings, then use the sections bel
 
 Choose the main country for your server's provider results.
 
-Choose **Default Region** and click **Save Settings**. Viewers inherit it until they save **Default Search Country** in the provider panel's [Search Settings](#search-settings).
+Choose **Default Region**. Viewers inherit it until they save **Default Search Country** in the provider panel's [Search Settings](#search-settings).
 
 ??? info "Country defaults and suggestions"
 
@@ -74,7 +74,7 @@ Choose **Default Region** and click **Save Settings**. Viewers inherit it until 
 Limit automatic results and Seerr poster logos to the services you want. Leave **Default Providers** blank to allow all TMDB subscription providers.
 
 1. Enter provider names, separated by commas or newlines. Copy names exactly, including capitalization.
-2. Click **Save Settings**.
+2. The change saves on its own.
 
 For example:
 
@@ -97,7 +97,7 @@ The [provider suggestion list](https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Els
 Hide services from automatic results and Seerr poster logos. **Ignore Providers** applies after **Default Providers**, so an exclusion wins even if you allowed that service.
 
 1. Enter names or patterns in **Ignore Providers**, separated by commas or newlines.
-2. Click **Save Settings**.
+2. The change saves on its own.
 
 For simple exclusions:
 
@@ -105,17 +105,19 @@ For simple exclusions:
 Apple TV,Google Play Movies
 ```
 
-??? info "Pattern matching and invalid patterns"
+??? info "Pattern matching"
 
-    Each entry becomes a case-insensitive regular expression. Simple patterns match anywhere in a name. For full-name matches, anchor the patterns:
+    A provider whose full name you enter is always hidden, whatever signs the name holds: `Disney+` works as it is written. Upper and lower case make no difference.
+
+    Each entry is also a case-insensitive regular expression, which matches anywhere in a name. To hide only the exact name, anchor the pattern:
 
     ```text
     ^Apple TV$,^Google Play Movies$
     ```
 
-    To match a literal name containing regex metacharacters such as `+`, `.`, or parentheses, escape them with a backslash. For example, `\+` matches a literal plus sign. A pattern such as `.*with Ads` hides matching subscription-provider names; it does not filter a separate ad-supported availability category.
+    To match a sign such as `+`, `.`, or a parenthesis inside a longer name, escape it with a backslash. For example, `\+` matches a literal plus sign. A pattern such as `.*with Ads` hides matching subscription-provider names; it does not filter a separate ad-supported availability category.
 
-    If any entry is an invalid regex, the entire ignore step is skipped and an error is logged in the browser console. **Default Providers** still applies. With **Default Providers** set to `Netflix,Amazon Prime Video` and **Ignore Providers** set to `^Netflix$`, only Amazon Prime Video survives when both services are returned.
+    An entry that is not a valid regular expression hides the names that contain its text. The other entries keep working. With **Default Providers** set to `Netflix,Amazon Prime Video` and **Ignore Providers** set to `^Netflix$`, only Amazon Prime Video survives when both services are returned.
 
 ## Usage
 
@@ -156,8 +158,7 @@ Use the provider panel's gear icon to choose your country and manual-search pref
 1. Open **Search Settings** and choose **Default Search Country** from the dropdown. Its **Reset to plugin default** icon selects the current admin country.
 2. Type in the country or provider autocomplete field, then select a suggestion to add a removable chip. While suggestions are open, use ++arrow-up++ or ++arrow-down++ to navigate, ++enter++ to add, and ++esc++ to dismiss suggestions. Remove a chip with its × control.
 3. Set **Show providers per season (when seasons differ)** if available.
-4. Click **Save** to submit your selections. **Cancel** or a click on the backdrop closes the dialog without saving.
-5. Reload or revisit the page to update automatic results for your new country and season preference.
+4. Click **Save** to submit your selections. **Cancel** or a click on the backdrop closes the dialog without saving. The page shows the results for your new choices at once.
 
 <figure class="je-video">
   <video autoplay loop muted playsinline controls preload="metadata" aria-label="Changing streaming countries and providers in Search Settings">
@@ -194,8 +195,7 @@ Show which services carry different parts of a series. A series page groups diff
 
 1. Use a default/aired-order series with a TMDB ID and numbered Jellyfin seasons visible to your account, or an eligible season page with its parent-series ID and season number.
 2. Keep the admin **Per-season providers** on.
-3. In the panel's **Search Settings**, leave **Show providers per season (when seasons differ)** on and click **Save**.
-4. Reload or revisit the series or season page.
+3. In the panel's **Search Settings**, leave **Show providers per season (when seasons differ)** on and click **Save**. The open series or season page follows.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -204,9 +204,9 @@ Show which services carry different parts of a series. A series page groups diff
 
 ??? info "Grouping, display orders, and fallbacks"
 
-    Grouping considers integer-numbered Jellyfin seasons returned for you, rather than every season TMDB knows about. If all considered seasons have the same provider set, the display stays at series level.
+    Grouping considers integer-numbered Jellyfin seasons returned for you, rather than every season TMDB knows about. If all considered seasons have the same provider set, that set is shown without season labels.
 
-    Admin filters run before grouping and fallback. A regular season with missing data or no matching providers falls back to the filtered series providers. In series grouping, specials (season 0) without matching providers are omitted; they do not inherit series providers. A specials detail page with no usable season result can still fall back to the title-level panel. Different raw season data can collapse to the same set after filtering.
+    Admin filters run before grouping and fallback. A regular season without subscription data for the country falls back to the filtered series providers. A season that is only on providers the filters remove shows none; it does not show the series' providers, which may not carry it. In series grouping, specials (season 0) without matching providers are omitted; they do not inherit series providers. A specials detail page without season data can still fall back to the title-level panel. Different raw season data can collapse to the same set after filtering.
 
     DVD, absolute, and other alternate display orders keep title-level results because their numbers may not match TMDB's aired order. Manual searches and Seerr cards are always title-level. A season page without a TMDB external link can show the panel through its parent series only when both season settings permit lookup and the parent uses default/aired order.
 
@@ -221,7 +221,6 @@ Show your own heading when no filtered automatic providers or season groups rema
 3. Optionally add an icon, either way:
     - **Upload Icon:** drop or pick a PNG, JPG, GIF, WebP or SVG file. It is stored on the server straight away and used instead of the icon URL; the bin button removes it.
     - **Custom Branding Icon URL:** each viewer's browser loads the icon, so use a web address it can open, such as `https://example.com/logo.png`, or a path Jellyfin serves, such as `/web/favicons/touchicon.png`. A file path on the server, such as `/config/logo.png`, doesn't work. If the admin page can't load the image, a warning appears under the field.
-4. Click **Save Settings** and reload the client.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -249,7 +248,6 @@ Read TMDB community reviews on movie and series pages. See [TMDB Reviews](elsewh
 
 1. Configure and test **TMDB API Key**. Keep **Enable Elsewhere** on to edit the review controls.
 2. Turn on **Show TMDB Reviews** and, optionally, **Expand reviews by default**.
-3. Click **Save Settings** and reload the client.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -273,7 +271,7 @@ Show the top AniList user reviews for anime on movie and series pages. See [AniL
 ### How to use
 
 1. Make sure AniList is a metadata provider for your anime library, so items have an AniList ID.
-2. Turn on **Show AniList Reviews**, click **Save Settings**, and reload the client.
+2. Turn on **Show AniList Reviews**.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -301,12 +299,12 @@ Add a **Translate** button to English TMDB and AniList reviews. See [Review Tran
 
 1. Turn on **Enable Review Translation** in [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=review-translation).
 2. Optionally enter your **LibreTranslate URL** (and **API Key** if your instance needs one) for browsers without a built-in translator.
-3. Click **Save Settings** and reload the client.
+3. Click **Apply**.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Enable Review Translation** | Off | Turns the **Translate** button on. The browser's built-in translator needs nothing else. |
-| **LibreTranslate URL (optional)** | Empty | Base address of your LibreTranslate instance, for example `http://localhost:5000`. Used when the browser cannot translate. |
+| **LibreTranslate URL (optional)** | Empty | Base address of your LibreTranslate instance, for example `http://localhost:5000`. Used when the browser cannot translate. A redirect to another host is not followed. |
 | **LibreTranslate API Key (optional)** | Empty | Sent with each request to your instance. Needed only if the instance requires a key. |
 
 ![Review Translation settings in the Elsewhere & Reviews tab](../images/elsewhere/review-translation-settings.webp)
@@ -327,7 +325,7 @@ Let viewers share text reviews and/or star ratings on your server. Local reviews
 
 ### How to use
 
-1. Turn on **Enable User Written Reviews** in [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=user-reviews), click **Save Settings**, and reload the client.
+1. Turn on **Enable User Written Reviews** in [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=user-reviews).
 2. On an eligible detail page, expand **Reviews ({count})** and click **Write a Review** if you have no review for that item, or **Edit** on your existing review.
 
 See [User Reviews](elsewhere-features.md#user-reviews) for writing, editing, deletion, character limits, and the picker limitation.
@@ -369,7 +367,7 @@ Choose whose reviews other viewers can see, and remove reviews when needed. Loca
 Detail pages show the average of visible rated local reviews out of ten. For example, 3- and 4-star reviews average to 7; text-only reviews do not contribute.
 
 1. Keep **Enable User Written Reviews** on and turn on **Show average user rating on poster cards**.
-2. Enable rating tags: use the admin **Enable Rating Tags** in **Display**, or your personal **Show Rating Tags** preference.
+2. Enable rating tags: use the admin **Enable Rating Tags** in **Media Tags** → **Groups** → **Rating**, or your personal **Show Rating Tags** preference.
 3. Choose whether **Show a dash on posters for unrated items** should show a dash when no visible rated-review average exists.
 
 See [Tags](../enhanced/tags.md) for rating-tag placement and supported card contexts.
@@ -424,8 +422,8 @@ Show movie release dates and television air dates beside detail-page metadata. S
 ### How to use
 
 1. Configure the shared **TMDB API Key**.
-2. Turn on **Show Release/Air Date** under [**Release Dates**](../open-in-jellyfin.md?tab=elsewhere&card=release-dates), then click **Save Settings**.
-3. Reload the client and open an identifiable movie, series, season, or episode.
+2. Turn on **Show Release/Air Date** under [**Release Dates**](../open-in-jellyfin.md?tab=elsewhere&card=release-dates).
+3. Open an identifiable movie, series, season, or episode.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -436,7 +434,7 @@ Dates use your locale's format and preserve the calendar day. Missing dates leav
 
 ??? note "Country preference and child items"
 
-    Movie release dates follow your Seerr **Streaming Region** when the admin turns on **Use each user's Seerr streaming region**, otherwise your **Default Search Country**, otherwise the **Default Region**. The Requests page's digital date follows the same order. Child pages need a parent-series TMDB ID, even when an episode uses its Jellyfin premiere date.
+    Movie release dates follow your Seerr **Streaming Region** when the admin turns on **Use each user's Seerr streaming region**, otherwise your **Default Search Country**, otherwise the **Default Region**. The Requests page's cinema and digital dates follow the same order. Child pages need a parent-series TMDB ID, even when an episode uses its Jellyfin premiere date.
 
 ## Integration with Seerr
 
@@ -446,8 +444,8 @@ Show subscription-provider logos on JE's Seerr cards inside Jellyfin, including 
 
 1. Complete [Seerr connection setup](../seerr/seerr-settings.md).
 2. Configure the shared **TMDB API Key** in [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=tmdb).
-3. Open [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=discovery-ui-extras), turn on **Show Streaming Providers on Posters**, and click **Save Settings**.
-4. Reload the client and browse JE's Seerr cards. For Jellyfin search cards, keep **Show Seerr Results in Search** on.
+3. Open [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=discovery-ui-extras), turn on **Show Streaming Providers on Posters**.
+4. Browse JE's Seerr cards. For Jellyfin search cards, keep **Show Seerr Results in Search** on.
 
 Admin settings in **Seerr**, except the TMDB key:
 
@@ -499,7 +497,7 @@ Cached results can take time to reflect changes on TMDB. Reloading clears result
     | `<userId>/elsewhere.json` | Personal country, manual-search countries/providers, and season preference. |
     | `<userId>/settings.json` | Personal Enhanced settings, including review expansion. |
     | `reviews.json` | Shared local reviews; back this up separately from per-user preferences. |
-    | `tmdb-cache.json` | Persistent shared TMDB response cache; not the local-review store. |
+    | `tmdb-cache.json` | Persistent shared TMDB response cache, without the answers to searches; not the local-review store. |
 
     User-directory IDs are normalized lowercase GUIDs without dashes. See [Settings Overview](../getting-started/settings-overview.md) for the broader settings and backup reference.
 
@@ -526,7 +524,7 @@ You can use authenticated JE routes to access provider data, preferences, and re
     | `POST reviews/admin/{userIdN}/{mediaType}/{tmdbId}` | Admin upsert on another author's behalf. |
     | `DELETE reviews/admin/{userIdN}/{mediaType}/{tmdbId}` | Admin moderation deletion. |
 
-    Review media types are `movie` and `tv`. Season keys use `<seriesTmdbId>:s<n>`; episode keys use `<seriesTmdbId>:s<n>:e<n>`. Reviews are keyed by author, media type, and item key. POST accepts `content` and/or `rating`, with the same 2,000-character and 1–5 half-star limits as the UI.
+    Review media types are `movie` and `tv`. Season keys use `<seriesTmdbId>:s<n>`; episode keys use `<seriesTmdbId>:s<n>:e<n>`. Reviews are keyed by author, media type, and item key. POST accepts `content` and/or `rating`, with the same 2,000-character limit and half-star ratings (0.5–5) as the UI.
 
     Provider batches return a `region` and a `results` map. An empty array means no usable regional subscription entries after server extraction, which also validates names and logo paths. `null` can mean a blocked/failed lookup or an unusable response. Parental restrictions apply to TMDB proxy and provider-batch requests. A missing TMDB key returns 503 for provider batches too.
 
@@ -540,7 +538,7 @@ If the whole client enhancement is absent, start with [installation troubleshoot
 
 Check the key and the item's TMDB link first. The server also needs a working connection to TMDB.
 
-1. Check **Enable Elsewhere**, test **TMDB API Key**, click **Save Settings**, and reload.
+1. Check **Enable Elsewhere**, test **TMDB API Key**, and click **Apply**.
 2. Confirm the detail section has a matching TMDB movie/TV external link. A metadata ID alone is not enough.
 3. For a season without that link, check the parent TMDB ID, aired/default order, season number, and both season settings.
 4. Check DNS, internet connectivity, and firewall rules on the server or inside its container. TMDB API access starts from Jellyfin.
@@ -588,7 +586,7 @@ Check the feature's own setting and the item's metadata. Local reviews need no k
 1. Check the relevant feature toggle and **TMDB API Key** for TMDB reviews or dates. For local reviews, check **Enable User Written Reviews**.
 2. Verify item IDs and child numbering. If the review panel is absent, check [Spoiler Guard](#spoiler-guard).
 3. Check author filtering, which can reduce reviews and averages. Poster average chips also need rating tags enabled; check **Show Rating Tags** and see [Averages and poster controls](#averages-and-poster-controls) for the admin default and your personal override.
-4. If a preference change has not appeared, reload or revisit after **Search Settings** → **Save**.
+4. If a preference change has not appeared, check that **Search Settings** closed after **Save**: it stays open and says so when the choices could not be saved.
 
 Missing release data simply leaves out date chips.
 

@@ -1,3 +1,4 @@
+using Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Models;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services;
 
 namespace JE.Tests.Features.DetailsProviders;
@@ -23,14 +24,11 @@ public class IntegrationDoesTheDogDieTests
         });
         using var service = new DoesTheDogDieService(transport, f.Core.Paths.Object, f.Core.Logger);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.GetWarningsAsync("movie", "1", viewer.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.GetWarningsAsync("movie", "1", "user", viewer.Token));
 
-        Assert.True((await service.GetWarningsAsync("movie", "1", default)).Confirmed);
+        Assert.True((await service.GetWarningsAsync("movie", "1", "user", default)).Confirmed);
         Assert.Equal(2, transport.Calls);
     }
-
-    // The caller whose lookup is on the wire, so the fake provider can make that caller give up.
-    private static readonly AsyncLocal<CancellationTokenSource?> Caller = new();
 
     // Upstream 9677de5d: once a cancelled lookup caches nothing, a title gate dropped while a waiter
     // already holds it would let a new caller fetch beside that waiter. Gates are counted (as upstream
@@ -40,35 +38,38 @@ public class IntegrationDoesTheDogDieTests
     {
         using var f = new ApiPluginFixture();
         f.Plugin.Configuration.DoesTheDogDieApiKey = "key";
-        int active = 0, overlaps = 0;
-        using var transport = new IntegrationTransport(async (_, ct) =>
-        {
-            if (Interlocked.Increment(ref active) > 1) Interlocked.Increment(ref overlaps);
-            try
-            {
-                await Task.Yield();
-                // The viewer leaves mid-lookup, so nothing is cached and the next caller looks the title up again.
-                Caller.Value!.Cancel();
-                await Task.Delay(Timeout.Infinite, ct);
-                throw new InvalidOperationException("unreachable");
-            }
-            finally { Interlocked.Decrement(ref active); }
-        });
+        var scenario = new TitleGateScenario();
+        using var transport = new IntegrationTransport((_, ct) => scenario.AnswerAsync(ct));
         using var service = new DoesTheDogDieService(transport, f.Core.Paths.Object, f.Core.Logger);
+        await scenario.VerifyAsync(service, ct => service.GetWarningsAsync("movie", "1", Guid.NewGuid().ToString("N"), ct));    // each viewer has a share of their own
+    }
 
-        var stop = DateTime.UtcNow.AddSeconds(5);
-        await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(async () =>
+    // Each lookup by TMDB id adds a cache entry that is persisted; a signed-in user can ask about any id.
+    [Fact]
+    public async Task DoesTheDogDieCacheDropsExpiredEntriesThenTheOldest()
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.DoesTheDogDieApiKey = "key";
+        var path = Path.Combine(f.Core.ConfigRoot, "ddd-cache.json");
+        Directory.CreateDirectory(f.Core.ConfigRoot);
+        var now = DateTimeOffset.UtcNow;
+        var expired = Enumerable.Range(0, 5).ToDictionary(i => $"tv-{i}", _ => new DddCacheEntry { Found = false, Confirmed = true, FetchedAtUnixMs = now.AddDays(-15).ToUnixTimeMilliseconds() });
+        ManyEntries.Write(path, (id, fetched) => new DddCacheDiskFormat
         {
-            while (DateTime.UtcNow < stop && Volatile.Read(ref overlaps) == 0)
-            {
-                using var cts = new CancellationTokenSource();
-                Caller.Value = cts;
-                try { await service.GetWarningsAsync("movie", "1", cts.Token); } catch (OperationCanceledException) { }
-            }
-        })));
-        Assert.Equal(0, overlaps);
-        // Gates live only while a lookup for their title is in flight: titles never pile up.
-        var gates = typeof(DoesTheDogDieService).GetField("_inFlight", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(service);
-        Assert.Equal(0, ((System.Collections.ICollection)gates!).Count);
+            SchemaVersion = 1,
+            Items = new(expired) { [id] = new() { Found = true, Confirmed = true, FetchedAtUnixMs = fetched } },
+        }, Enumerable.Range(0, DoesTheDogDieService.MaxCacheEntries).Select(i => ($"movie-{i}", now.AddMinutes(-i))));
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("[]")));
+        using (var service = new DoesTheDogDieService(transport, f.Core.Paths.Object, f.Core.Logger))
+        {
+            await service.GetWarningsAsync("movie", "123456789", "user", default);
+        }
+
+        var saved = ManyEntries.Ids(path);
+        Assert.Equal(DoesTheDogDieService.MaxCacheEntries, saved.Count);
+        Assert.Contains("movie-123456789", saved);
+        Assert.Contains("movie-0", saved);
+        Assert.DoesNotContain($"movie-{DoesTheDogDieService.MaxCacheEntries - 1}", saved);
+        Assert.DoesNotContain(saved, k => k.StartsWith("tv-", StringComparison.Ordinal));
     }
 }

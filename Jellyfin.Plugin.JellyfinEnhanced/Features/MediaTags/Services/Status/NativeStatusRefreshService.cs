@@ -4,8 +4,10 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
 
@@ -16,20 +18,26 @@ public sealed class NativeStatusRefreshService : BackgroundService
     // Schedules refresh in batches: the series service runs a batch under its own in-flight and rate
     // limits, and each batch publishes before the next starts, so cards fill in as the queue drains.
     private const int SeriesBatch = 16;
-    private readonly StatusTagsTrendingService _trending;
-    private readonly StatusTagsSeriesService _series;
+    // Made when first asked: they read what TMDB answered before from disk, and this service is made while Jellyfin starts.
+    private readonly Lazy<StatusTagsTrendingService> _trending;
+    private readonly Lazy<StatusTagsSeriesService> _series;
     private readonly Logger _logger;
     private readonly TimeProvider _clock;
     private readonly object _lock = new();
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly Dictionary<string, (SeriesSchedule? Value, DateTimeOffset Until)> _snapshots = new(StringComparer.Ordinal);
     private PluginConfiguration? _config;
+    // What the schedules came from: a save of anything else keeps them, and the badges on the posters with them.
+    private string? _source;
     private bool _trendingMissLogged;
 
-    public NativeStatusRefreshService(StatusTagsTrendingService trending, StatusTagsSeriesService series, Logger logger)
-        : this(trending, series, logger, TimeProvider.System) { }
+    public NativeStatusRefreshService(IServiceProvider services, Logger logger)
+        : this(new Lazy<StatusTagsTrendingService>(services.GetRequiredService<StatusTagsTrendingService>), new Lazy<StatusTagsSeriesService>(services.GetRequiredService<StatusTagsSeriesService>), logger, TimeProvider.System) { }
 
     internal NativeStatusRefreshService(StatusTagsTrendingService trending, StatusTagsSeriesService series, Logger logger, TimeProvider clock)
+        : this(new Lazy<StatusTagsTrendingService>(trending), new Lazy<StatusTagsSeriesService>(series), logger, clock) { }
+
+    private NativeStatusRefreshService(Lazy<StatusTagsTrendingService> trending, Lazy<StatusTagsSeriesService> series, Logger logger, TimeProvider clock)
     {
         _trending = trending;
         _series = series;
@@ -41,6 +49,9 @@ public sealed class NativeStatusRefreshService : BackgroundService
     {
         if (ReferenceEquals(config, _config)) return;
         _config = config;
+        var source = ServiceAnswerSource.Of(config);
+        if (source == _source) return;
+        _source = source;
         _snapshots.Clear();
         _trendingMissLogged = false;
     }
@@ -56,7 +67,7 @@ public sealed class NativeStatusRefreshService : BackgroundService
         lock (_lock)
         {
             SetConfig(config);
-            if (_trending.TryGetNative(config, out var snapshot)) return snapshot;
+            if (_trending.Value.TryGetNative(config, out var snapshot)) return snapshot;
             if (!_trendingMissLogged)
             {
                 _logger.Debug("[StatusTags] Native trending snapshot cold/stale; omitting popular badge and queueing background refresh.");
@@ -104,25 +115,27 @@ public sealed class NativeStatusRefreshService : BackgroundService
     internal async Task RefreshAsync(PluginConfiguration config, CancellationToken cancellationToken)
     {
         string[] pending;
+        string? source;
         lock (_lock)
         {
             SetConfig(config);
+            source = _source;
             pending = _snapshots.Where(p => p.Value.Until <= _clock.GetUtcNow()).Select(p => p.Key).ToArray();
         }
         if (!config.NativePosterTagsEnabled || !config.StatusTagsEnabled) return;
         try
         {
-            await _trending.GetNativeAsync(config, cancellationToken, workerLifetime: cancellationToken).ConfigureAwait(false);
+            await _trending.Value.GetNativeAsync(config, cancellationToken, workerLifetime: cancellationToken).ConfigureAwait(false);
             lock (_lock) _trendingMissLogged = false;
             foreach (var batch in pending.Chunk(SeriesBatch))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var result = await _series.GetAsync(config.TMDB_API_KEY, batch.ToDictionary(id => id, id => id, StringComparer.Ordinal), cancellationToken).ConfigureAwait(false);
+                var result = await _series.Value.GetAsync(config.TMDB_API_KEY, batch.ToDictionary(id => id, id => id, StringComparer.Ordinal), cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 lock (_lock)
                 {
-                    // A newer configuration cleared the queue; its own pass refreshes what it needs.
-                    if (!ReferenceEquals(config, _config)) return;
+                    // Other service settings cleared the queue; their own pass refreshes what it needs.
+                    if (source != _source) return;
                     var now = _clock.GetUtcNow();
                     foreach (var id in batch)
                     {

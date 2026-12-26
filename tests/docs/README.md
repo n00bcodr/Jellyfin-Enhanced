@@ -42,6 +42,7 @@ The results of the latest complete run are recorded in [validation](validation.m
 `--target jf12` and `--target all` both select Jellyfin 12. `--target jf10` and other targets fail explicitly before running tests. Keep backend artifacts inside this checkout: HTTP/browser integration tests locate their source helpers by walking up from the test assembly directory. Direct test commands support focused iteration:
 
 ```sh
+python3 tests/backend/fast.py JE.Tests.Core
 dotnet test tests/backend/JE.Tests.csproj -p:JellyfinTarget=jf12 --artifacts-path artifacts/focused-jf12 --filter 'FullyQualifiedName~JE.Tests.Core'
 node --test tests/frontend/core/*.test.mjs
 npx playwright test --config tests/browser/playwright.config.cjs --project=firefox
@@ -51,7 +52,7 @@ Use distinct `--artifacts-path` directories for concurrent .NET builds, especial
 
 ## Test layers and evidence
 
-- Backend xUnit tests load the actual plugin and use isolated files, controlled HTTP responses, and host interfaces. Item-look HTTP regressions also launch Node (22.14+) with the production page/store/transport in jsdom against the real controller and validator; run `npm ci` before backend tests too (no Playwright browser install is needed for this bridge). ASP.NET TestServer checks routing, authorization, and middleware; these are not a substitute for real-host tests.
+- Backend xUnit tests load the actual plugin and use isolated files, controlled HTTP responses, and host interfaces. Item-look HTTP regressions and the wire-contract tests also use one Node process (22.14+) for the whole suite; the item-look ones run the production page/store/transport in jsdom against the real controller and validator; run `npm ci` before backend tests too (no Playwright browser install is needed for this bridge). ASP.NET TestServer checks routing, authorization, and middleware; these are not a substitute for real-host tests.
 - Frontend files run four at a time with a 300-second timeout per file on Node 22. The Media Tags admin page specs are split by concern, sharing `tests/frontend/helpers/admin-tags-page.mjs`; immutable script sources are cached per process while every test keeps its own DOM and mocked server.
 - Frontend tests evaluate actual production scripts in jsdom. They cover state, requests, rendering, user changes, lifecycle cleanup, and failure handling. Expected errors are declared explicitly; unexpected requests/errors fail tests.
 - Playwright runs Chromium desktop/mobile and Firefox against a minimal mock-host page loading production modules. Its component fixtures do not represent a complete Jellyfin browser session or actual native-client validation. See [browser details](../../tests/browser/README.md).

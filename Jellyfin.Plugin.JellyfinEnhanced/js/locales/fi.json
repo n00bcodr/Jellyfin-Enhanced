@@ -175,6 +175,7 @@
     "feature_auto_resume": "{{icon:play}} Automaattinen Jatkaminen",
     "hidden_content_filter_recommendations": "Suodata suositukset",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} Kausien pyytäminen epäonnistui",
+    "jellyseerr_not_requested": "Kohdetta \"{title}\" ei pyydetty.",
     "jellyseerr_discover_all": "Kaikki",
     "bookmark_cleanup_complete": "Siivous valmis: poistettiin {count} orpoa kirjanmerkkiä",
     "jellyseerr_btn_error": "Virhe",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "Seuraava traileri",
     "tv_clip_auto_next": "Automaattinen seuraava",
     "tv_clip_pause": "Tauko",
-    "tv_clip_other": "Valitse toinen traileri"
+    "tv_clip_other": "Valitse toinen traileri",
+    "requests_pending_badge_label": "{count} odottavaa pyyntöä",
+    "requests_pending_badge_label_one": "{count} odottava pyyntö"
 }

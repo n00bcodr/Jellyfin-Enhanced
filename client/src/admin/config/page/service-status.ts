@@ -3,6 +3,7 @@ import { asObject, num, shown, type JsonObject } from '../domain/config';
 import type { ServiceCard, ServiceUsage } from './types';
 import { requestFailure, requestFailureWithBody } from '../domain/http';
 import { asControl, asHtml, asInput } from './dom';
+import { createRedraw } from './redraw';
 import { MIRROR } from '../engine/schema';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
@@ -10,6 +11,7 @@ export type ServiceStatusDeps = Pick<PageModules, 'context' | 'connections' | 't
 
 export function createServiceStatus(m: ServiceStatusDeps) {
     const { ApiClient, JEAdmin } = m.context;
+    const redraw = createRedraw();
 
         /**
          * Reads `.value` from a selector, returning '' if the element is missing.
@@ -58,6 +60,8 @@ export function createServiceStatus(m: ServiceStatusDeps) {
         var _jeUsage: Record<string, ServiceUsage | undefined> = {};
         var dddMeasured = false;
 
+        /** DoesTheDogDieService.MonthlyReserve: with this few requests left, lookups wait for the next month. */
+        const DDD_RESERVE = 100;
         var _jeUsageAt: Record<string, number | undefined> = {};
 
         function jeLoadServiceUsage(id: string) : void {
@@ -81,8 +85,9 @@ export function createServiceStatus(m: ServiceStatusDeps) {
                     return ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('/JellyfinEnhanced/ddd/usage', refresh ? { refresh: true } : {}), dataType: 'json' });
                 };
                 read(false).then(function(u) {
-                    // Unknown after a restart: spend one request to measure it, once per page.
-                    if (u && asObject(u).RemainingMonth == null && !dddMeasured) { dddMeasured = true; return read(true); }
+                    // Unknown after a restart, or so low that lookups have stopped: spend one request to measure it, once per page.
+                    const left = u ? asObject(u).RemainingMonth : 0;
+                    if (u && (left == null || num(left) <= DDD_RESERVE) && !dddMeasured) { dddMeasured = true; return read(true); }
                     return u;
                 }).then(function(response) {
                     const u = asObject(response);
@@ -103,6 +108,8 @@ export function createServiceStatus(m: ServiceStatusDeps) {
             unknown: 'Home row: waiting for Home Screen Sections to load.'
         };
         var maintainerrBusy = false;
+        /** Something it depends on was saved while a read was on its way: that answer may still be the old one. */
+        var maintainerrStale = false;
         /** The last answer, or { failed: true } when it could not be read; null before the first. */
         var maintainerrLast: JsonObject | null = null;
 
@@ -120,14 +127,14 @@ export function createServiceStatus(m: ServiceStatusDeps) {
             if (button) button.disabled = maintainerrBusy || !(s && s.Configured === true);
             var text: string, kind: string;
             if (failed || !s) { text = 'Status unavailable.'; kind = 'warn'; }
-            else if (s.Configured !== true) { text = 'No source set. Turn on Maintainerr or Reclaimerr, enter its address and save.'; kind = 'off'; }
+            else if (s.Configured !== true) { text = 'No source set. Turn on Maintainerr or Reclaimerr, enter its address and click Apply.'; kind = 'off'; }
             else if (s.LastError) { text = 'Last read failed: ' + shown(s.LastError) + '.'; kind = 'error'; }
             else if (s.LastSuccess) { kind = 'ok'; text = num(s.Items) + ' item(s) leaving (' + num(s.Dated) + ' with a date). Last read ' + maintainerrWhen(s.LastSuccess) + ', next ' + maintainerrWhen(s.NextRefresh) + '.'; }
             else { text = 'Not read yet.'; kind = 'warn'; }
             state.textContent = text;
             if (icon) {
                 icon.textContent = kind === 'ok' ? 'check_circle' : kind === 'error' ? 'error' : kind === 'off' ? 'remove_circle_outline' : 'info';
-                icon.style.color = kind === 'ok' ? '#4caf50' : kind === 'error' ? '#f44336' : '';
+                icon.style.color = kind === 'ok' ? 'var(--je-good-text)' : kind === 'error' ? 'var(--je-bad-text)' : '';
             }
             if (row) row.textContent = s && s.Maintainerr === true && typeof s.HomeRow === 'string' ? (MAINTAINERR_ROW[s.HomeRow] ?? '') : '';
         }
@@ -152,7 +159,17 @@ export function createServiceStatus(m: ServiceStatusDeps) {
                 maintainerrLast = result.failed ? { failed: true } : result.status;
                 paintMaintainerr(result.status, result.failed);
                 try { renderServiceStatusDashboard(); } catch (e) { /* dashboard not mounted */ }
+                if (!maintainerrStale) return;
+                maintainerrStale = false;
+                return loadMaintainerr(false);
             });
+        }
+
+        /** These settings were stored: read the state again when it depends on one of them. */
+        function settingsStored(names: readonly string[]): void {
+            if (!names.some(function(name) { return /^(LeavingSoon|Reclaimerr)/.test(name); })) return;
+            if (maintainerrBusy) maintainerrStale = true;
+            else void loadMaintainerr(false);
         }
 
         function renderServiceStatusDashboard() : void {
@@ -352,7 +369,10 @@ export function createServiceStatus(m: ServiceStatusDeps) {
                 });
             });
 
-            root.textContent = '';
+            redraw(root, cards, () => drawServiceCards(root, cards));
+        }
+
+        function drawServiceCards(root: HTMLElement, cards: ServiceCard[]): void {
             if (cards.length === 0) {
                 var empty = document.createElement('div');
                 empty.className = 'je-checklist-empty';
@@ -450,7 +470,11 @@ export function createServiceStatus(m: ServiceStatusDeps) {
             var line = asHtml(document.getElementById('reclaimerrImportUsersLine'));
             var pages = ticked('reclaimerrNewPages');
             if (!pages.length) { if (line) line.textContent = 'Pick at least one page.'; return; }
-            if (!window.confirm('Create and link a Reclaimerr account for every Jellyfin user who has none?')) return;
+            m.context.Dashboard.confirm('Create and link a Reclaimerr account for every Jellyfin user who has none?', 'Import users', function(confirmed) {
+                if (confirmed && !m.context.lifecycle.disposed) importUsers(pages, line);
+            });
+        }, { signal: m.context.lifecycle.signal });
+        var importUsers = function(pages: string[], line: HTMLElement | null): void {
             target.disabled = true;
             if (line) line.textContent = 'Importing\u2026';
             ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('JellyfinEnhanced/reclaimerr/import-users'), data: JSON.stringify({ permissions: ticked('reclaimerrNewPerms'), pages: pages }), contentType: 'application/json', dataType: 'json' }).then(function(answer) {
@@ -468,7 +492,7 @@ export function createServiceStatus(m: ServiceStatusDeps) {
                     line.textContent = 'Could not import the users: ' + (reason || failure.status || failure.message || 'request failed');
                 });
             }).then(function() { target.disabled = false; });
-        }, { signal: m.context.lifecycle.signal });
+        };
     }
 
     /**
@@ -629,5 +653,6 @@ export function createServiceStatus(m: ServiceStatusDeps) {
         renderServiceStatusDashboard,
         updateStatusDashboard,
         loadMaintainerr,
+        settingsStored,
     };
 }

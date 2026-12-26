@@ -1,10 +1,10 @@
-import { liveNamespace } from '../../host/bootstrap-pages-host';
+import { liveNamespace, type JsonRecord } from '../../host/bootstrap-pages-host';
 
 const DEFAULT_MESSAGE = 'This server is currently undergoing maintenance. Please try again later.';
 
 /** "1h 05m", "12m". Minutes round up so the last minute never reads "0m". */
-export function formatMaintenanceCountdown(msRemaining: number): string {
-    const totalMinutes = Math.max(0, Math.ceil(msRemaining / 60000));
+function formatMaintenanceCountdown(msRemaining: number): string {
+    const totalMinutes = Math.ceil(msRemaining / 60000);
     const hours = Math.floor(totalMinutes / 60);
     const minutes = totalMinutes % 60;
     return hours > 0 ? `${hours}h ${String(minutes).padStart(2, '0')}m` : `${minutes}m`;
@@ -15,14 +15,12 @@ export function formatMaintenanceCountdown(msRemaining: number): string {
  * message has no {countdown}. Mirrors MaintenanceModeService.FormatMessage.
  * Runs pre-login with no translations loaded, hence the literal English.
  */
-export function formatMaintenanceText(message: string, endsAt: Date | null): string {
-    const text = (message || '').trim() || DEFAULT_MESSAGE;
-    if (!endsAt) return text.replace(/\{countdown\}/gi, '').replace(/\{ends_at\}/gi, '').trim();
-    const countdown = formatMaintenanceCountdown(endsAt.getTime() - Date.now());
-    const endsAtText = endsAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    const hasToken = /\{countdown\}/i.test(text);
-    const out = text.replace(/\{countdown\}/gi, () => countdown).replace(/\{ends_at\}/gi, () => endsAtText).trim();
-    return hasToken ? out : `${out} Time remaining: ${countdown}.`;
+function formatMaintenanceText(message: string, endsAt: Date | null): string {
+    const countdown = endsAt ? formatMaintenanceCountdown(endsAt.getTime() - Date.now()) : '';
+    let text = message.trim() || DEFAULT_MESSAGE;
+    if (endsAt && !/\{countdown\}/i.test(text)) text += ' Time remaining: {countdown}.';
+    return text.replace(/\{countdown\}/gi, () => countdown)
+        .replace(/\{ends_at\}/gi, () => endsAt?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) ?? '').trim();
 }
 
 const offsetRules = (height: number) => [
@@ -35,11 +33,25 @@ const offsetRules = (height: number) => [
     '.videoOsdBottom { bottom: 0 !important; }'
 ].join('\n');
 
+/** Takes the banner that is shown away; null while there is none. */
+let removeBanner: (() => void) | null = null;
+
+let followed = '';
+/** Show, change or take away the banner as the configuration says now. One the user closed stays closed until that changes. */
+export function followMaintenance(config: JsonRecord): void {
+    const { MaintenanceModeEnabled: on, MaintenanceModeMessage: message, MaintenanceModeEndsAt: endsAt } = config;
+    const now = JSON.stringify([on === true, message, endsAt]);
+    if (now === followed) return;
+    followed = now;
+    removeBanner?.();
+    if (on === true) injectMaintenanceBanner(typeof message === 'string' ? message : '', typeof endsAt === 'string' && endsAt ? endsAt : null);
+}
+
 /**
  * Inject the banner. With an end time it counts down every 15s and removes
  * itself once maintenance is over. Dismissal lasts for this page load.
  */
-export function injectMaintenanceBanner(message: string, endsAtIso: string | null): void {
+function injectMaintenanceBanner(message: string, endsAtIso: string | null): void {
     if (document.getElementById('je-maintenance-banner')) return;
     const endsAt = endsAtIso && !isNaN(Date.parse(endsAtIso)) ? new Date(endsAtIso) : null;
     if (endsAt && endsAt.getTime() <= Date.now()) return;
@@ -60,13 +72,14 @@ export function injectMaintenanceBanner(message: string, endsAtIso: string | nul
         const height = banner.isConnected ? banner.offsetHeight : 0;
         if (height === appliedHeight) return;
         appliedHeight = height;
-        const existing = document.getElementById('je-maintenance-banner-style');
+        const id = 'je-maintenance-banner-style', existing = document.getElementById(id);
         if (height <= 0) { existing?.remove(); return; }
-        const style = existing ?? document.head.appendChild(Object.assign(document.createElement('style'), { id: 'je-maintenance-banner-style' }));
+        const style = existing ?? document.head.appendChild(Object.assign(document.createElement('style'), { id }));
         style.textContent = offsetRules(height);
     };
     const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(applyOffset) : null;
-    const remove = () => {
+    const remove = removeBanner = () => {
+        removeBanner = null;
         banner.remove();
         resizeObserver?.disconnect();
         applyOffset();
@@ -76,7 +89,7 @@ export function injectMaintenanceBanner(message: string, endsAtIso: string | nul
     closeButton.textContent = '×';
     const closeLabel = liveNamespace()?.t?.('awards_close') ?? '';
     closeButton.setAttribute('aria-label', closeLabel && closeLabel !== 'awards_close' ? closeLabel : 'Close');
-    closeButton.style.cssText = 'position:absolute;top:50%;right:12px;transform:translateY(-50%);background:none;border:0;color:#fff;font-size:22px;line-height:1;cursor:pointer;padding:2px 8px;opacity:0.85';
+    closeButton.style.cssText = 'position:absolute;top:0;right:12px;height:100%;background:none;border:0;color:#fff;font-size:22px;cursor:pointer;padding:0 8px;opacity:0.85';
     closeButton.addEventListener('click', remove);
     document.body.appendChild(banner);
     requestAnimationFrame(applyOffset);

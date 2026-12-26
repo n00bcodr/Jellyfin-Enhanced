@@ -28,8 +28,8 @@ public class ActivityFeedHiddenItemsTests
     /// (LibraryManager.AddUserToQuery; BaseItemRepository's ApplyTopParentFiltering,
     /// ApplyItemByNameAccessFiltering, ApplyAlternateVersionFiltering and TranslateQuery's
     /// owned-item filter):
-    /// - ConfigureUserAccess scopes a query only while its ItemIds is empty. An unscoped query
-    ///   returns nothing here (the real one returns every item; the feed must scope either way).
+    /// - TopParentIds, or ConfigureUserAccess while ItemIds is empty, holds a query to libraries. A query
+    ///   without a place is held to none.
     /// - IncludeItemTypes filters by type. A by-name kind it names skips the library check by
     ///   type (even a music artist that is a folder in a library), and for a user with content
     ///   restrictions needs an item behind its name the user can reach.
@@ -43,7 +43,6 @@ public class ActivityFeedHiddenItemsTests
     private sealed class FakeLibrary
     {
         private readonly Dictionary<Guid, (BaseItem Item, Guid? Library)> _items = new();
-        private readonly Dictionary<InternalItemsQuery, User> _scoped = new(ReferenceEqualityComparer.Instance);
 
         public Mock<ILibraryManager> Manager { get; } = new();
         public Dictionary<Guid, HashSet<Guid>> ViewerLibraries { get; } = new();
@@ -57,7 +56,9 @@ public class ActivityFeedHiddenItemsTests
         public FakeLibrary()
         {
             Manager.Setup(x => x.ConfigureUserAccess(It.IsAny<InternalItemsQuery>(), It.IsAny<User>()))
-                .Callback<InternalItemsQuery, User>((query, user) => { if (query.ItemIds.Length == 0) _scoped[query] = user; });
+                .Callback<InternalItemsQuery, User>((query, user) => { if (query.ItemIds.Length == 0) query.TopParentIds = [.. LibrariesOf(user)]; });
+            Manager.Setup(x => x.GetUserRootFolder()).Returns(new PlacedLibrary.Root(user => [.. (user == null ? _items.Values.Select(entry => entry.Library).OfType<Guid>().Distinct() : LibrariesOf(user))
+                .Select(library => new CollectionFolder { Id = Guid.NewGuid(), PhysicalFolderIds = [library] })]));
             Manager.Setup(x => x.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns<InternalItemsQuery>(query =>
             {
                 Queries.Add(query);
@@ -77,11 +78,11 @@ public class ActivityFeedHiddenItemsTests
             return item;
         }
 
+        private HashSet<Guid> LibrariesOf(User user) => ViewerLibraries.GetValueOrDefault(user.Id) ?? [];
+
         private List<Guid> Evaluate(InternalItemsQuery query)
         {
-            if (!_scoped.TryGetValue(query, out var user)) return [];
             var ids = query.ItemIds;
-            var libraries = ViewerLibraries.GetValueOrDefault(user.Id) ?? [];
             var result = new List<Guid>();
             foreach (var id in ids)
             {
@@ -91,10 +92,10 @@ public class ActivityFeedHiddenItemsTests
                 if (ByNameKinds.Contains(kind) && query.IncludeItemTypes.Contains(kind))
                 {
                     // Jellyfin reads the flag InternalItemsQuery(user) copies from the user.
-                    if (query.UserHasContentRestrictions && !ReachableByName.Contains(id)) continue;
+                    if (query.UserHasContentRestrictions && query.TopParentIds.Length > 0 && !ReachableByName.Contains(id)) continue;
                 }
-                else if (entry.Library is not { } library || !libraries.Contains(library)) continue;
-                if (ParentalBlocked.Contains(id)) continue;
+                else if (query.TopParentIds.Length > 0 && (entry.Library is not { } library || !query.TopParentIds.Contains(library))) continue;
+                if (query.User != null && ParentalBlocked.Contains(id)) continue;
                 if (!query.IncludeOwnedItems && entry.Item is Video video
                     && ((video.PrimaryVersionId is { } primary && _items.TryGetValue(primary, out var owner) && owner.Library == entry.Library)
                         || (video.OwnerId != Guid.Empty && video.ExtraType == null)))
@@ -133,11 +134,7 @@ public class ActivityFeedHiddenItemsTests
     };
 
     private static ActivityFeedBuilder Builder(FakeLibrary library, CoreFixture env, IItemRepository? repository = null, params User[] authors)
-    {
-        var users = new Mock<IUserManager>();
-        foreach (var author in authors) users.Setup(x => x.GetUserById(author.Id)).Returns(author);
-        return new ActivityFeedBuilder(library.Manager.Object, users.Object, repository ?? Mock.Of<IItemRepository>(), env.Logger);
-    }
+        => new(library.Manager.Object, new UserTable(authors), repository ?? Mock.Of<IItemRepository>(), env.Logger);
 
     private static string? CardId(ActivityFeedItem row) => row.Item.GetType().GetProperty("Id")?.GetValue(row.Item) as string;
 
@@ -245,6 +242,8 @@ public class ActivityFeedHiddenItemsTests
         var rows = Builder(library, env, null, author).Build(entries, [], viewer, false, new PluginConfiguration(), 10);
         Assert.Equal(newestFirst, rows.Select(CardId));
         Assert.All(rows, row => Assert.Equal("Favorited", row.ActivityType));
+        // For that Jellyfin need not name the viewer's views: it reads every collection to do so.
+        library.Manager.Verify(x => x.ConfigureUserAccess(It.IsAny<InternalItemsQuery>(), It.IsAny<User>()), Times.Never);
 
         // A restricted viewer only reaches the ones credited on something they can reach.
         var restricted = Viewer(allLibraries: false);
@@ -257,6 +256,28 @@ public class ActivityFeedHiddenItemsTests
         var bogus = Builder(library, env, null, author).Build(
             [Entry(author, byName[0].Id, "Watched", "2026-11-09T00:00:00Z", progress: 0.5)], [], viewer, false, new PluginConfiguration(), 10);
         Assert.Empty(bogus);
+    }
+
+    /// <summary>A viewer with few libraries meets many favourites they may not open. None of them is a name: Jellyfin is
+    /// not asked for the viewer's views, for which it reads every collection.</summary>
+    [Fact]
+    public void AFavoriteTheViewerMayNotOpenDoesNotAskForTheirViews()
+    {
+        using var env = new CoreFixture();
+        var library = new FakeLibrary();
+        Guid movies = Guid.NewGuid(), adults = Guid.NewGuid();
+        var seen = library.Add(new Movie { Id = Guid.NewGuid(), Name = "Seen" }, movies);
+        var closed = library.Add(new Movie { Id = Guid.NewGuid(), Name = "Closed" }, adults);
+        var blocked = library.Add(new Movie { Id = Guid.NewGuid(), Name = "Blocked" }, movies);
+        library.ParentalBlocked.Add(blocked.Id);
+        var author = Viewer(); var viewer = Viewer(allLibraries: false);
+        library.ViewerLibraries[viewer.Id] = [movies];
+        var entries = new[] { seen, closed, blocked }.Select((film, i) => Entry(author, film.Id, "Favorited", $"2026-11-0{i + 1}T00:00:00Z")).ToArray();
+
+        var rows = Builder(library, env, null, author).Build(entries, [], viewer, false, new PluginConfiguration(), 10);
+
+        Assert.Equal(seen.Id.ToString("N"), CardId(Assert.Single(rows)));
+        library.Manager.Verify(x => x.ConfigureUserAccess(It.IsAny<InternalItemsQuery>(), It.IsAny<User>()), Times.Never);
     }
 
     [Fact]
@@ -417,7 +438,7 @@ public class ActivityFeedHiddenItemsTests
         using var env = new CoreFixture();
         var library = new FakeLibrary();
         var shows = Guid.NewGuid();
-        var series = library.Add(new Series { Id = Guid.NewGuid(), Name = "Slow Horses" }, shows);
+        var series = library.Add(new Series { Id = Guid.NewGuid(), Name = "Slow Horses", ProviderIds = new() { ["Tmdb"] = "95480" } }, shows);
         var episode = library.Add(new Episode { Id = Guid.NewGuid(), Name = "Circle of Life", SeriesId = series.Id, SeriesName = "Slow Horses" }, shows);
         var viewer = Viewer();
         library.ViewerLibraries[viewer.Id] = [shows];
@@ -428,14 +449,16 @@ public class ActivityFeedHiddenItemsTests
             new UserReview { UserId = viewer.Id.ToString("N"), TmdbId = "95480:s1", CreatedAt = "2026-11-03T00:00:00Z", Rating = 4, Content = "Season one" },
             new UserReview { UserId = viewer.Id.ToString("N"), TmdbId = "95480:s2", CreatedAt = "2026-11-02T00:00:00Z", Rating = 5, Content = "Season two" },
         };
-        var rows = Builder(library, env, repository.Object, viewer).Build(
+        var rows = new ActivityFeedBuilder(library.Manager.Object, new UserTable(viewer).Titles(series), repository.Object, env.Logger).Build(
             [Entry(viewer, episode.Id, "Watched", "2026-11-04T00:00:00Z", completed: true, progress: 1),
              Entry(viewer, series.Id, "Favorited", "2026-11-01T00:00:00Z")], reviews, viewer, false, new PluginConfiguration(), 10);
 
         Assert.Equal(new[] { "Watched", "Reviewed", "Reviewed", "Favorited" }, rows.Select(r => r.ActivityType));
         Assert.Equal(new[] { "Season one", "Season two" }, rows.Where(r => r.ActivityType == "Reviewed").Select(r => r.Content));
-        // Nothing was denied, so the page needed exactly the one access query it always made.
-        Assert.Single(library.Queries);
+        // Nothing was denied, so the page needed exactly the one access query it always made, after asking which of
+        // the favourites are people or genres.
+        Assert.Null(library.Queries[0].User);
+        Assert.Same(viewer, Assert.Single(library.Queries[1..]).User);
     }
 
     [Fact]

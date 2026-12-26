@@ -45,4 +45,25 @@ public class ApiTmdbValidateTests
         Assert.IsType<ForbidResult>(forbidden);
         Assert.Empty(notSent);
     }
+
+    // A provider's notice or a proxy's sign-in page comes with 200 too; it says nothing about the key.
+    [Theory]
+    [InlineData("<html>Sign in</html>", 200, "text/html", null)]
+    [InlineData("<html>Bad gateway</html>", 503, "text/html", null, "TmdbError")]
+    [InlineData("", 302, "application/json", "https://signin.invalid/")]
+    public async Task APageInThePlaceOfTmdbIsNotAValidKey(string body, int status, string type, string? location, string code = "NotTmdb")
+    {
+        using var plugin = new ApiPluginFixture();
+        using var clients = new PluginClients(_ =>
+        {
+            var answer = IntegrationTransport.Response(body, status, type);
+            if (location != null) answer.Headers.Location = new Uri(location);
+            return answer;
+        });
+        var controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), plugin.Core, clients);
+        controller.HttpContext.User = SpoilerGuard.PrivacyPolicyTests.Principal(Guid.NewGuid(), admin: true);
+        var said = Assert.IsAssignableFrom<ObjectResult>(await controller.ValidateTmdb("key"));
+        Assert.Equal((code == "NotTmdb" ? 502 : status, code), (said.StatusCode, said.Value!.GetType().GetProperty("code")?.GetValue(said.Value)));
+        Assert.All(clients.Asked, asked => Assert.StartsWith("https://api.themoviedb.org/", asked));
+    }
 }

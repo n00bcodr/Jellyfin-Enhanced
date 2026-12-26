@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 {
@@ -52,6 +54,41 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                && config.JellyseerrEnabled
                && ParseMode(config.WatchlistRemovalSync) != WatchlistRemovalSource.Off
                && (config.SyncJellyfinWatchlistToSeerr || config.SyncJellyseerrWatchlist || config.AddRequestedMediaToWatchlist);
+
+        /// <summary>Names somebody's account on the Seerr the removal sync works with: the first address, with its key.</summary>
+        /// <param name="config">The settings.</param>
+        /// <param name="account">The person's id there. One that was deleted and made again has another one, and an empty list.</param>
+        /// <returns>Equal for the same address, key and account only.</returns>
+        internal static string SeerrOf(PluginConfiguration config, string account)
+            => SeerrCaches.SourceOf(SeerrAddresses.Parse(config.JellyseerrUrls, SeerrAddressSeparators.Lines).FirstOrDefault(), config.JellyseerrApiKey) + ":" + account;
+
+        /// <summary>
+        /// What was on both lists after the last pass; nothing when that was with another Seerr or account, as before a first run.
+        /// An account that was made at another time is another one, whatever its number: Seerr has a new database, and an empty
+        /// list. A note that does not say when is about one that was there when it was written.
+        /// </summary>
+        /// <param name="state">What the last pass left.</param>
+        /// <param name="config">The settings of now.</param>
+        /// <param name="account">The person's account in Seerr now, if there is one.</param>
+        /// <returns>Keys as <see cref="Key"/> makes them.</returns>
+        internal static IReadOnlyCollection<string> SyncedBefore(WatchlistSyncState state, PluginConfiguration config, SeerrLinkedUsers.Account? account)
+        {
+            if (state.Seerr != null && state.Seerr != SeerrOf(config, account?.Id ?? string.Empty)) return [];
+            if (account?.MadeAt is not { } made) return state.Synced;
+            return (state.AccountMadeAt is { } noted ? made != noted : made > state.UpdatedAt) ? [] : state.Synced;
+        }
+
+        /// <summary>What was on both lists after this pass, for <see cref="SyncedBefore"/> of the next one.</summary>
+        /// <param name="synced">Keys as <see cref="Key"/> makes them.</param>
+        /// <param name="config">The settings.</param>
+        /// <param name="account">The person's account in Seerr.</param>
+        internal static WatchlistSyncState NoteOf(IEnumerable<string> synced, PluginConfiguration config, SeerrLinkedUsers.Account account) => new()
+        {
+            Synced = synced.OrderBy(key => key, StringComparer.Ordinal).ToList(),
+            UpdatedAt = DateTime.UtcNow,
+            Seerr = SeerrOf(config, account.Id),
+            AccountMadeAt = account.MadeAt,
+        };
 
         public sealed record Plan(
             HashSet<string> RemoveFromSeerr,

@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
@@ -70,7 +71,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         {
             var now = DateTime.UtcNow.Ticks;
             if (now - Interlocked.Read(ref _logoDemandCheckedTicks) < LogoDemandTtl.Ticks) return _logoDemand;
-            _logoDemand = ComputeLogoDemand();
+            _logoDemand = ComputeLogoDemand(readAgain: true);
             Interlocked.Exchange(ref _logoDemandCheckedTicks, now);
             return _logoDemand;
         }
@@ -84,14 +85,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private bool LogoWarmPossible([NotNullWhen(true)] PluginConfiguration? config)
             => _logoService != null && config != null && !string.IsNullOrWhiteSpace(config.TMDB_API_KEY) && HasLogoDemand();
 
-        private bool ComputeLogoDemand()
+        private bool ComputeLogoDemand(bool readAgain)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null) return false;
             if (LogoTagRules.MovieMode(config.LogoTagsMovieMode) == LogoTagRules.Off && LogoTagRules.SeriesMode(config.LogoTagsSeriesMode) == LogoTagRules.Off) return false;
-            if (config.LogoTagsEnabled) return true;
-            var users = new UserConfigurationManager(_applicationPaths, _logger);
-            return users.GetAllUserIds().Any(id => users.GetUserConfiguration<JellyfinEnhancedUserSettings>(id, "settings.json").LogoTagsEnabled);
+            return config.LogoTagsEnabled || AnyUserShows(ShownTags.Logos, readAgain);
         }
 
         /// <summary>
@@ -104,7 +103,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null) return;
-            var demand = ComputeLogoDemand();
+            var demand = ComputeLogoDemand(readAgain: false);
             var fingerprint = demand + "|" + LogoTagRules.Fingerprint(config);
             Interlocked.Exchange(ref _logoDemandCheckedTicks, DateTime.UtcNow.Ticks);
             var changed = fingerprint != _logoFingerprint;
@@ -113,30 +112,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             if (!changed || _cacheReleased || !ServerModeEnabled) return;
             lock (_logoRefreshLock)
             {
-                _logoRefreshQueue = _logoRefreshQueue.ContinueWith(_ =>
+                _logoRefreshQueue = _logoRefreshQueue.ContinueWith(async _ =>
                 {
                     try
                     {
                         // The lookups run outside the rebuild lock (they can take minutes on
-                        // a large library); only the republish needs it.
-                        if (ShouldAbortCacheWork || _cacheReleased) return;
+                        // a large library); only the republish needs it. A later save has a turn of its own.
+                        if (ShouldAbortCacheWork || _cacheReleased || fingerprint != _logoFingerprint) return;
                         WarmLogos(CancellationToken.None);
-                        _rebuildLock.Wait();
-                        try
-                        {
-                            if (ShouldAbortCacheWork || _cacheReleased) return;
-                            RefreshLogos();
-                        }
-                        finally
-                        {
-                            _rebuildLock.Release();
-                        }
+                        await RepublishWhileLiveAsync(RefreshLogos).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {
                         _logger.Warning($"[LogoTags] Refreshing logos after a settings change failed: {ex.Message}");
                     }
-                }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+                }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
             }
         }
 
@@ -144,11 +134,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// Record the logo settings the cache's entries were built with (after a
         /// disk load or a full build), so the next save only refreshes on a change.
         /// </summary>
-        private void NoteLogoBaseline()
+        private void NoteLogoBaseline(bool readAgain)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null) return;
-            _logoDemand = ComputeLogoDemand();
+            _logoDemand = ComputeLogoDemand(readAgain);
             Interlocked.Exchange(ref _logoDemandCheckedTicks, DateTime.UtcNow.Ticks);
             _logoFingerprint = _logoDemand + "|" + LogoTagRules.Fingerprint(config);
         }
@@ -263,7 +253,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// owners, waiting at most <see cref="LogoRequestBudget"/> (the rest
         /// completes in the background and reaches later requests).
         /// </summary>
-        public void WarmLogosForItems(IEnumerable<BaseItem> items, CancellationToken cancellationToken)
+        public async Task WarmLogosForItemsAsync(IEnumerable<BaseItem> items, CancellationToken cancellationToken)
         {
             if (!LogoWarmPossible(JellyfinEnhanced.Instance?.Configuration)) return;
             var owners = items.Select(item => LogoOwner(item, null)).Where(o => o != null).Select(o => o!)
@@ -271,15 +261,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             if (owners.Length == 0) return;
             try
             {
-                WarmLogoOwnersAsync(owners, CancellationToken.None).Wait(LogoRequestBudget, cancellationToken);
+                await WarmLogoOwnersAsync(owners, CancellationToken.None).WaitAsync(LogoRequestBudget, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // The rest reaches later requests.
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 // The caller went away; the warm continues for the next request.
             }
-            catch (AggregateException ex)
+            catch (Exception ex)
             {
-                _logger.Debug($"[LogoTags] Warming logos failed: {ex.InnerException?.Message ?? ex.Message}");
+                _logger.Debug($"[LogoTags] Warming logos failed: {ex.Message}");
             }
         }
 
@@ -348,13 +342,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             if (!LogoWarmPossible(config)) return;
             try
             {
-                var owners = _libraryManager.GetItemList(new InternalItemsQuery
+                // A page at a time: the lookups of a whole library can take hours, and hold their titles until they are done.
+                foreach (var page in _libraryManager.ReadPages(_libraryManager.GetItemIds(new InternalItemsQuery
                 {
                     IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
                     IsVirtualItem = false,
                     Recursive = true,
-                }).Where(item => !IsInExcludedLibrary(item)).ToArray();
-                WarmLogoOwnersAsync(owners, cancellationToken).GetAwaiter().GetResult();
+                }), cancellationToken))
+                {
+                    WarmLogoOwnersAsync(page.Where(item => !IsInExcludedLibrary(item)).ToArray(), cancellationToken).GetAwaiter().GetResult();
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -369,29 +366,42 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>
         /// Republish every entry's logos from the stored lookups (after a warm or
         /// a settings change), under the caller's rebuild lock. Seasons and
-        /// episodes take their series' logos.
+        /// episodes take their series' logos. The movies and series are read in
+        /// pages, and not at all while nobody shows the group. Returns whether an entry changed.
         /// </summary>
-        private void RefreshLogos()
+        private bool RefreshLogos()
         {
-            if (_cacheReleased) return;
+            if (_cacheReleased) return false;
             using var writes = BeginInPlaceWrites();
             var changed = false;
-            var byOwner = new Dictionary<Guid, TagLogo[]?>();
-            TagLogo[]? LogosOf(Guid ownerId)
+            static Guid OwnerOf(string key, TagCacheEntry entry) => Guid.TryParse(entry.Type switch
             {
-                if (byOwner.TryGetValue(ownerId, out var memo)) return memo;
-                var owner = ownerId == Guid.Empty ? null : _libraryManager.GetItemById(ownerId);
-                return byOwner[ownerId] = owner == null ? null : GetLogos(owner);
+                "Season" or "Episode" => entry.SeriesId,
+                "Movie" or "Series" => key,
+                _ => null,
+            }, out var owner) ? owner : Guid.Empty;
+
+            var byOwner = new Dictionary<Guid, TagLogo[]?>();
+            if (HasLogoDemand())
+            {
+                var owners = _cache.Select(pair => OwnerOf(pair.Key, pair.Value)).Where(id => id != Guid.Empty).Distinct().ToArray();
+                foreach (var page in HydrateInPages(owners, CancellationToken.None))
+                {
+                    foreach (var owner in page) byOwner[owner.Id] = GetLogos(owner);
+                }
+
+                // A film that is another version of one is in no query's answer; its id finds it.
+                foreach (var id in owners.Where(id => !byOwner.ContainsKey(id)))
+                {
+                    if (_libraryManager.FindItem(id) is { } version) byOwner[version.Id] = GetLogos(version);
+                }
             }
 
             foreach (var pair in _cache)
             {
                 var entry = pair.Value;
                 if (entry.Type is not ("Movie" or "Series" or "Season" or "Episode")) continue;
-                Guid ownerId;
-                if (entry.Type is "Season" or "Episode") Guid.TryParse(entry.SeriesId, out ownerId);
-                else Guid.TryParse(pair.Key, out ownerId);
-                var logos = LogosOf(ownerId);
+                var logos = byOwner.GetValueOrDefault(OwnerOf(pair.Key, entry));
                 if (TagLogo.SequencesEqual(logos, entry.Logos)) continue;
                 var updated = entry.Clone();
                 updated.Logos = logos;
@@ -401,10 +411,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 changed = true;
             }
 
-            if (!changed) return;
+            if (!changed) return false;
             // Changed entries reach clients as a delta (their LastUpdated); only removals and rebuild swaps change the version.
             TouchLastModified();
             ScheduleDebouncedSave();
+            return true;
         }
     }
 }

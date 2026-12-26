@@ -84,9 +84,11 @@ function seasons(h, mediaStatus, requestStatus, is4k = false) {
     }, true, false, is4k, null);
     return list;
 }
+// A failed request (4) still holds its seasons in Seerr, which skips only declined and completed ones
+// (upstream 616ed621), so it blocks them like an approved one.
 for (const mode of [false, true]) for (const [media, request, label, disabled] of [
     [1, 1, 'requested', true], [1, 2, 'requested', true],
-    [1, 3, 'not_requested', false], [1, 4, 'not_requested', false],
+    [1, 3, 'not_requested', false], [1, 4, 'requested', true],
     [5, 1, 'available', true], [7, 5, 'not_requested', false]
 ]) test('SEERR-CORE-21: media ' + media + ' request ' + request + ' 4K=' + mode, t => {
     const h = setup(t, ['ui/ui-season-modal.js']); const list = seasons(h, media, request, mode);
@@ -94,7 +96,7 @@ for (const mode of [false, true]) for (const [media, request, label, disabled] o
     assert.match(list.textContent, new RegExp('jellyseerr_season_status_' + label));
 });
 test('SRC-R1-003: refreshed pending selection is cleared and cannot submit', async t => {
-    const details = { seasons: [{ seasonNumber: 1, episodeCount: 10, airDate: '2020-01-01' }],
+    const details = { id: 42, seasons: [{ seasonNumber: 1, episodeCount: 10, airDate: '2020-01-01' }],
         externalIds: { tvdbId: 123 }, mediaInfo: { jellyfinMediaId: 'series', seasons: [{ seasonNumber: 1, status: 1 }] } };
     const h = setup(t, ['modal.js', 'ui/ui-results.js', 'ui/ui-quota.js'], {
         get: async url => url.endsWith('/settings/partial-requests') ? { partialRequestsEnabled: true } : url.includes('/tv/') ? details : {}

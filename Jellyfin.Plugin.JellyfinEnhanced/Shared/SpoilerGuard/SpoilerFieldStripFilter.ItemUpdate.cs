@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
 using MediaBrowser.Controller.Dto;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Model.Dto;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -47,7 +49,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         /// Puts the stored value back on every field of a posted item update that this user only saw
         /// stripped. It rebuilds the item for the poster as stored and through <see cref="StripItem"/>
         /// exactly as their client receives it, and hands both to <see cref="SpoilerItemUpdateMerge"/>.
-        /// A title outside the user's Spoiler Guard scope strips nothing, so the save goes through unchanged.
+        /// A title outside the user's Spoiler Guard scope strips nothing, so its save goes through unchanged and
+        /// is not rebuilt at all: that reads every person, genre and stream of the title.
         /// A watched title in scope is checked against what the strip shows while it is unwatched, since
         /// the editor may have been opened before it was watched.
         /// </summary>
@@ -62,46 +65,50 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 var userId = _resolver.ResolveUserId(context.HttpContext) ?? Guid.Empty;
                 if (userId == Guid.Empty) return true;
                 var userState = _resolver.LoadUserState(context.HttpContext, userId);
-                guarded = userState.Series.Count > 0 || userState.Movies.Count > 0 || userState.Collections.Count > 0;
+                guarded = !SpoilerUserResolver.GuardsNothing(userState);
+                if (_libraryManager.GetItemById(itemId) is not { } item) return true;
+                var movieScope = MovieScopeBatch.ForRequest(context.HttpContext, userState);
+                // As StripItem finds out about the item's DTO.
+                var named = new BaseItemDto { Id = item.Id, Type = item.GetBaseItemKind(), SeriesId = (item as IHasSeries)?.SeriesId };
+                if (!guarded || !(NamesGuardedTitle(named, userState, movieScope) || IsPartOfGuardedTitle(named, userState, movieScope)))
+                {
+                    KeepPlaceholders(posted, item, cfg);
+                    return true;
+                }
+
                 if (_dtoService == null)
                 {
                     _resolver.WarnRateLimited("fieldstrip-update-no-dto", "Spoiler Guard cannot check metadata saves for hidden fields: Jellyfin's item service is unavailable.");
-                    return !guarded;
+                    return false;
                 }
 
-                var item = _libraryManager.GetItemById(itemId);
-                var user = _userManager.GetUserById(userId);
-                if (item == null || user == null) return true;
+                var users = new UserLookupMemo(_userManager);
+                var user = users.Get(userId);
+                if (user == null) return true;
 
                 // Same field set as the item page the editor loads from (all fields, with user data).
                 var options = new DtoOptions(true);
                 var stored = _dtoService.GetBaseItemDto(item, options, user);
-                if (!guarded)
-                {
-                    KeepPlaceholderOverview(posted, stored, cfg);
-                    return true;
-                }
-
                 var unwatched = _dtoService.GetBaseItemDto(item, options, user);
-                MarkUnwatched(unwatched);
-                // Full strip, ignoring advanced mode's per-category reveals: the episode's category may have
-                // changed since the editor loaded it (another episode was watched), so this covers any of them.
-                StripItem(unwatched, userState, cfg, userId, fullStrip: true);
+                // Full strip: as the title looked before it, or anything of its season, was watched. It ignores advanced
+                // mode's per-category reveals too, because the episode's category may have changed since the editor
+                // loaded it (another episode was watched), so this covers any of them.
+                StripItem(unwatched, userState, cfg, userId, users, movieScope, fullStrip: true);
                 if (!SpoilerItemUpdateMerge.HidesSavedFields(stored, unwatched))
                 {
                     // Spoiler Guard hides nothing the editor saves on this title for this user.
-                    KeepPlaceholderOverview(posted, stored, cfg);
+                    KeepPlaceholders(posted, item, cfg);
                     return true;
                 }
 
                 var sawRealValues = SpoilerItemUpdateMerge.ShowsHiddenValues(posted, stored, unwatched, RevealableFields(stored, userState, cfg));
-                KeepPlaceholderOverview(posted, stored, cfg);
+                KeepPlaceholders(posted, item, cfg);
 
                 // Blank character names in the post are the strip's own only when title replacement applies.
                 var rolesStripped = !sawRealValues && ShouldStrip(cfg.SpoilerReplaceTitle, userState.Prefs?.ReplaceEpisodeTitles);
 
                 var shown = _dtoService.GetBaseItemDto(item, options, user);
-                StripItem(shown, userState, cfg, userId);
+                StripItem(shown, userState, cfg, userId, users, movieScope);
                 SpoilerItemUpdateMerge.Restore(posted, stored, shown, keepBlankRoles: rolesStripped);
 
                 // The editor may have loaded the title while it was still unwatched and been saved after it
@@ -125,17 +132,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         }
 
         /// <summary>
-        /// Puts the description back when the posted one is exactly the admin's Spoiler Guard placeholder.
+        /// Puts the description or title back when the posted one is exactly the admin's Spoiler Guard placeholder.
         /// That text only comes from an editor that loaded the title while it was protected, so it is never
         /// real metadata, whatever the title's state is now.
         /// </summary>
-        private static void KeepPlaceholderOverview(BaseItemDto posted, BaseItemDto stored, PluginConfiguration cfg)
+        private static void KeepPlaceholders(BaseItemDto posted, BaseItem stored, PluginConfiguration cfg)
         {
             var placeholder = SanitizePlaceholder(cfg.SpoilerOverviewPlaceholder);
             if (!string.IsNullOrEmpty(placeholder) && !string.IsNullOrEmpty(stored.Overview) && stored.Overview != placeholder
                 && string.Equals(posted.Overview?.Trim(), placeholder, StringComparison.Ordinal))
             {
                 posted.Overview = stored.Overview;
+            }
+
+            // An episode or season without numbers has the placeholder for a title too.
+            if (!string.IsNullOrEmpty(placeholder) && !string.IsNullOrEmpty(stored.Name) && stored.Name != placeholder
+                && string.Equals(posted.Name?.Trim(), placeholder, StringComparison.Ordinal))
+            {
+                posted.Name = stored.Name;
             }
         }
 
@@ -146,7 +160,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         private static HashSet<string> RevealableFields(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg)
         {
             var fields = new HashSet<string>(StringComparer.Ordinal);
-            if (!cfg.SpoilerAdvancedMode || userState.Prefs?.UseAdvancedCategories == false
+            if (!SpoilerNextUnwatchedService.RevealsByCategory(cfg, userState)
                 || item.Type != Jellyfin.Data.Enums.BaseItemKind.Episode)
             {
                 return fields;
@@ -160,18 +174,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
 
             return fields;
-        }
-
-        /// <summary>
-        /// Clears the watched state on a freshly built copy of the item, so <see cref="StripItem"/> shows
-        /// what this user saw while the title was still unwatched.
-        /// </summary>
-        private static void MarkUnwatched(BaseItemDto item)
-        {
-            if (item.UserData == null) return;
-            item.UserData.Played = false;
-            item.UserData.PlaybackPositionTicks = 0;
-            if (item.RecursiveItemCount.HasValue) item.UserData.UnplayedItemCount = item.RecursiveItemCount;
         }
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using MediaBrowser.Controller.Library;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Library
@@ -23,19 +24,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Library
             Jellyfin.Database.Implementations.Entities.User user,
             string mediaType,
             string tmdbId)
+            => Find(user, [mediaType == "movie" ? Jellyfin.Data.Enums.BaseItemKind.Movie : Jellyfin.Data.Enums.BaseItemKind.Series], tmdbId, "Tmdb");
+
+        /// <summary>The film or series the user can open that the AniList metadata provider gave this id, or null.</summary>
+        public MediaBrowser.Controller.Entities.BaseItem? FindLibraryItemByAnilist(Jellyfin.Database.Implementations.Entities.User user, int anilistId)
+            => Find(user, [Jellyfin.Data.Enums.BaseItemKind.Movie, Jellyfin.Data.Enums.BaseItemKind.Series], anilistId.ToString(System.Globalization.CultureInfo.InvariantCulture), "AniList", "Anilist");
+
+        private MediaBrowser.Controller.Entities.BaseItem? Find(
+            Jellyfin.Database.Implementations.Entities.User user,
+            Jellyfin.Data.Enums.BaseItemKind[] kinds,
+            string id,
+            params string[] providers)
         {
-            var kind = mediaType == "movie"
-                ? Jellyfin.Data.Enums.BaseItemKind.Movie
-                : Jellyfin.Data.Enums.BaseItemKind.Series;
             try
             {
                 var query = new MediaBrowser.Controller.Entities.InternalItemsQuery(user)
                 {
-                    IncludeItemTypes = new[] { kind },
-                    HasAnyProviderId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                    {
-                        { "Tmdb", tmdbId },
-                    },
+                    IncludeItemTypes = kinds,
+                    HasAnyProviderId = providers.ToDictionary(provider => provider, _ => id),
                     Recursive = true,
                     Limit = 1,
                 };
@@ -47,7 +53,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Library
             }
             catch (Exception ex)
             {
-                _logger.Warning($"FindLibraryItemByTmdb({mediaType}, {tmdbId}) threw {ex.GetType().Name}: {ex.Message}");
+                _logger.Warning($"Looking for {providers[0]} {id} in the library threw {ex.GetType().Name}: {ex.Message}");
             }
             return null;
         }

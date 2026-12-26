@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import { buildClient, checkSourcePolicy, discoverEntries, repositoryRoot } from '../../scripts/client-build.mjs';
+import { fixtureConfig, fixtureGlobals, productionConfig } from './helpers/fixture-config.mjs';
 
 /** Isolated tiny projects exercise real TypeScript and esbuild without touching product assets. */
 function fixture(t) {
@@ -15,7 +16,8 @@ function fixture(t) {
     writeFileSync(join(root, path), content);
   };
   mkdirSync(join(root, 'client/entries'), { recursive: true });
-  put('client/tsconfig.json', readFileSync(join(repositoryRoot, 'client/tsconfig.json')));
+  put('client/tsconfig.json', fixtureConfig());
+  put('client/src/fixture-globals.d.ts', fixtureGlobals);
   put('client/src/entry.ts', 'document.title = "typed entry";\n');
   const manifest = value => put('client/entries/core.json', JSON.stringify(value));
   manifest({ 'js/core/entry.js': 'client/src/entry.ts' });
@@ -33,6 +35,19 @@ for (const [name, source] of [
   ['expect error', '// @ts-expect-error\nconst value: string = 1;'],
   ['block ignore', '/* @ts-ignore */\nconst value: string = 1;'],
   ['multiline expect error', '/* reason\n * @ts-expect-error */\nconst value: string = 1;'],
+  // Only a source that has the words outside its comments is parsed (mayBreakPolicy): what looks like a comment but is none.
+  ['type after comments that say any', '// any\n/* any\n * any */\nconst value: any = 1;'],
+  ['type behind the end of a comment', '/* any\n// any */ const value: any = 1;'],
+  ['type behind a comment on its line', '  /* any */ const value: any = 1;'],
+  ['type behind a line that only looks like a comment', 'const text = `\n// any`; const value: any = 1;'],
+  ['type in a template that looks like a line comment', 'const text = `\n// ${1 as any}`;'],
+  ['type in a template that looks like a block comment', 'const text = `\n/* ${1 as any} */`;'],
+  ['type behind a template that opens no comment', 'const text = `\n/* `;\nconst value: any = 1;'],
+  ['type behind a string that goes on in the next line', 'const text = "\\\n// "; const value: any = 1;'],
+  ['type behind a string that opens no comment', 'const text = "\\\n/* ";\nconst value: any = 1;'],
+  ['type behind another line separator', '// any\u2028const value: any = 1;'],
+  ['type behind a lone carriage return', '// any\rconst value: any = 1;'],
+  ['type spelled with an escape', 'const value: \\u0061ny = 1;'],
 ]) {
   test(`source policy rejects ${name} with a source location`, t => {
     const f = fixture(t);
@@ -47,12 +62,12 @@ test('source policy allows words, identifiers, literal strings/templates/regex a
 // Never use any types or @ts-ignore to hide a problem.
 /* Documentation mentions @ts-expect-error and @ts-nocheck. */
 const any = 1;
-const object = { any };
-type Value = { any: string; label: 'any' };
-const directive = "// @ts-ignore";
-const template = \`// @ts-nocheck
+export const object = { any };
+export type Value = { any: string; label: 'any' };
+export const directive = "// @ts-ignore";
+export const template = \`// @ts-nocheck
 // @ts-expect-error\`;
-const expression = /\/\/ @ts-ignore/;
+export const expression = /\/\/ @ts-ignore/;
 `.replaceAll('\\`', '`'));
   f.put('tests/negative.ts', '// @ts-nocheck\nconst value: any = 1;');
   assert.doesNotThrow(() => checkSourcePolicy(f.root));
@@ -165,6 +180,7 @@ test('output bytes reproduce in different checkout paths', async t => {
 
 test('type errors in mapped and unmapped source preserve existing output', async t => {
   const f = fixture(t);
+  f.put('client/tsconfig.json', productionConfig);
   f.put('Jellyfin.Plugin.JellyfinEnhanced/js/core/entry.js', '// runnable legacy');
   f.put('client/src/entry.ts', 'const bad: string = 3;\n');
   await assert.rejects(buildClient({ root: f.root }), /not assignable/);
@@ -237,30 +253,38 @@ test('the initial source-less migration needs no fake entry', async t => {
 
 test('direct MSBuild blocks stale plugin resources and excludes unrelated projects', async t => {
   const { spawnSync } = await import('node:child_process');
-  const f = fixture(t);
-  f.put('scripts/client-build.mjs', readFileSync(join(repositoryRoot, 'scripts/client-build.mjs')));
-  f.put('scripts/typecheck-tool.mjs', readFileSync(join(repositoryRoot, 'scripts/typecheck-tool.mjs')));
-  f.put('scripts/tag-data.mjs', readFileSync(join(repositoryRoot, 'scripts/tag-data.mjs')));
-  f.put('Directory.Build.targets', readFileSync(join(repositoryRoot, 'Directory.Build.targets')));
-  symlinkSync(join(repositoryRoot, 'node_modules'), join(f.root, 'node_modules'), 'dir');
+  // One checkout per state, so that one MSBuild process answers for all of them.
   const project = '<Project><Import Project="../Directory.Build.targets"/><Target Name="PrepareForBuild"/></Project>';
-  f.put('Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj', project);
-  f.put('unrelated/Other.csproj', project);
-  const invoke = path => spawnSync('dotnet', ['msbuild', path, '-t:PrepareForBuild', '-nologo', '-v:minimal'], {
-    cwd: f.root, encoding: 'utf8', env: { ...process.env, DOTNET_PROCESSOR_COUNT: '2' },
+  const pluginProject = 'Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj';
+  const checkout = (path, tools = true) => {
+    const f = fixture(t);
+    for (const script of ['scripts/client-build.mjs', 'scripts/typecheck-tool.mjs', 'scripts/tag-data.mjs', 'Directory.Build.targets']) {
+      f.put(script, readFileSync(join(repositoryRoot, script)));
+    }
+    if (tools) symlinkSync(join(repositoryRoot, 'node_modules'), join(f.root, 'node_modules'), 'dir');
+    f.put(path, project);
+    return { root: f.root, project: join(f.root, path) };
+  };
+  const states = { unrelated: checkout('unrelated/Other.csproj'), stale: checkout(pluginProject), current: checkout(pluginProject), missing: checkout(pluginProject, false) };
+  await buildClient({ root: states.current.root });
+  await buildClient({ root: states.missing.root });
+  const driver = join(states.unrelated.root, 'driver.proj');
+  writeFileSync(driver, `<Project><Target Name="Drive">${Object.entries(states).map(([name, state]) => `
+    <Message Importance="high" Text="== ${name}" />
+    <MSBuild Projects="${state.project}" Targets="PrepareForBuild" ContinueOnError="WarnAndContinue" />
+    <Message Importance="high" Text="== ${name} succeeded: $(MSBuildLastTaskResult)" />`).join('')}
+  </Target></Project>`);
+  const result = spawnSync('dotnet', ['msbuild', driver, '-t:Drive', '-nologo', '-v:minimal'], {
+    cwd: states.unrelated.root, encoding: 'utf8', env: { ...process.env, DOTNET_PROCESSOR_COUNT: '2', DOTNET_TieredPGO: '0' },
   });
-  const unrelated = invoke('unrelated/Other.csproj');
-  assert.equal(unrelated.status, 0, unrelated.stdout + unrelated.stderr);
-  const stale = invoke('Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj');
-  assert.notEqual(stale.status, 0);
-  assert.match(stale.stdout + stale.stderr, /Stale or missing generated|Frontend verification failed/);
-  await buildClient({ root: f.root });
-  const current = invoke('Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj');
-  assert.equal(current.status, 0, current.stdout + current.stderr);
-  rmSync(join(f.root, 'node_modules'));
-  const missing = invoke('Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj');
-  assert.notEqual(missing.status, 0);
-  assert.match(missing.stdout + missing.stderr, /npm ci/);
+  const output = result.stdout + result.stderr;
+  const section = name => output.slice(output.indexOf(`== ${name}\n`), output.indexOf('\n', output.indexOf(`== ${name} succeeded:`)));
+  assert.match(section('unrelated'), /^== unrelated\n *== unrelated succeeded: true$/, output);
+  assert.match(section('stale'), /== stale succeeded: false$/, output);
+  assert.match(section('stale'), /Stale or missing generated|Frontend verification failed/);
+  assert.match(section('current'), /== current succeeded: true$/, output);
+  assert.match(section('missing'), /== missing succeeded: false$/, output);
+  assert.match(section('missing'), /npm ci/);
 });
 
 for (const output of ['js/my-feature/entry.js', 'js/core/entry.en.js', 'js/core/entry.zh-Hans.js', 'js/1feature/entry.js', 'js/my.feature/entry.js']) {

@@ -4,7 +4,7 @@
 // through the generated page, as the dashboard runs it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bootGenerated, settle } from '../../helpers/admin-config-page.mjs';
+import { settle, sharePage } from '../../helpers/admin-config-page.mjs';
 
 const CARD = 'leavingSoonCopyKefinBtn';
 const COPY = 'leavingSoonCopyKefinBtn--mirror';
@@ -13,12 +13,9 @@ const SECTION = {
   queries: [{ path: '/JellyfinEnhanced/leaving-soon/items', queryOptions: { Limit: 20 } }],
 };
 
+const shown = sharePage();
 async function boot(t, clipboard) {
-  const h = bootGenerated({ saved: {} });
-  t.after(() => h.close());
-  await h.ready();
-  h.show();
-  await settle(h.window);
+  const h = await shown(t);
   Object.defineProperty(h.window.navigator, 'clipboard', { configurable: true, value: clipboard });
   const label = id => h.document.getElementById(id)?.querySelector('span')?.textContent;
   return { h, label };

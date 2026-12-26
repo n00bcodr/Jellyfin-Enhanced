@@ -4,7 +4,7 @@ import { createHarness } from '../../helpers/harness.mjs';
 
 // Upstream 1de354c0 and da3d9ee9 (tests/frontend/features/features-leavingsoon-approval-timing.test.mjs): the Leaving soon page's
 // approve step with Reclaimerr's grace period, now, or a chosen day. Here the page is client/src/features/media-tags/leaving-soon,
-// shipped inside tags/tag-item-menu.js.
+// shipped as extras/leavingsoon-page.js.
 
 /** The Leaving soon page over the real UI kit, with the plugin's list route mocked. */
 function setup(t, data) {
@@ -27,7 +27,7 @@ function setup(t, data) {
     },
   });
   t.after(() => h.close());
-  for (const file of ['enhanced/config.js', 'core/ui-kit.js', 'core/dom-observer.js', 'tags/tag-item-menu.js']) h.load(file);
+  for (const file of ['enhanced/config.js', 'core/ui-kit.js', 'core/dom-observer.js', 'tags/tag-item-menu.js', 'extras/leavingsoon-page.js', 'extras/leavingsoon-custom-tab.js']) h.load(file);
   const settle = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
   const $ = (sel) => h.document.querySelector(sel);
   const $$ = (sel) => Array.from(h.document.querySelectorAll(sel));
@@ -111,7 +111,7 @@ test('an approved request shows the day it is deleted, and a schedule that faile
   h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));
   await h.settle();
   const [ok, blocked] = h.$$('.je-ls-reqcard');
-  assert.match(ok.textContent, /leavingsoon_leaves_on:10 Dec 2026/, 'a time without a zone is read as UTC');
+  assert.match(ok.textContent, /leavingsoon_leaves_on:Dec 10, 2026/, 'a time without a zone is read as UTC');
   assert.equal(ok.querySelectorAll('.je-ls-icon-btn').length, 0, 'an approved request is not reviewed again');
   assert.equal(blocked.querySelector('.je-ls-chip').textContent, 'leavingsoon_status_failed');
   assert.equal(blocked.querySelector('.je-ls-err').textContent, 'a person is watching');
@@ -180,4 +180,22 @@ test('the requester sees the administrator\'s note without the Jellyfin attribut
   await h.settle();
   const notes = h.$$('.je-ls-reqcard').map((c) => Array.from(c.querySelectorAll('.je-ls-note')).map((n) => n.textContent));
   assert.deepEqual(notes, [['Leaving after the holidays'], [], ['We still watch this']]);
+});
+
+test('a review refused because the Reclaimerr address changed reads the list of the new one, so trying again works', async t => {
+  const h = setup(t, base({ source: 'old' })), { ajax } = h.window.ApiClient, sources = [];
+  h.window.ApiClient.ajax = async request => {
+    if (!/\/reclaimerr\/requests\/7\/deny$/.test(request.url)) return ajax(request);
+    sources.push(JSON.parse(request.data).source);
+    if (sources.length === 1) throw { status: 409, json: async () => ({ error: 'The Reclaimerr address changed since this list was read. Try again.' }) };
+    return ajax(request);
+  };
+  h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));
+  await h.settle();
+  h.$('.je-ls-icon-btn.deny').click();
+  await h.settle();
+  h.$('.je-ls-btn.danger, .je-ls-reqactions .je-ls-btn')?.click();
+  await h.settle();
+  const lists = () => h.calls.filter(call => call.path === 'leaving-soon/list').length;
+  assert.deepEqual([sources, lists()], [['old'], 2]);
 });

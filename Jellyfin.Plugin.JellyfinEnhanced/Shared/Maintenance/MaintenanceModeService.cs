@@ -7,7 +7,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
@@ -60,6 +62,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance
         // In-memory copy of the state file. public-config (every page load, anonymous) and the
         // playback reminder now read the state, so it must not cost a file read per request.
         private MaintenanceState? _cached;
+        // Held while the file is read into _cached. Every save follows a load, so a read that
+        // overlaps the first enable can never put the older file back over what that enable saved.
+        private readonly object _loadLock = new();
         // Set while maintenance-state.json exists but cannot be read or parsed. That file may be the
         // only record of whom to restore, so nothing writes over it and enable refuses until an admin
         // repairs or removes it. Cleared by the next successful load.
@@ -75,6 +80,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance
         private static readonly TimeSpan RestoreRetryBaseDelay = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan RestoreRetryMaxDelay = TimeSpan.FromHours(1);
         private readonly TimeProvider _timeProvider;
+        // 1 while an expiry that a status read started is running: a burst of reads starts one.
+        private int _expiryStarted;
         // Consecutive restore attempts that left a user unrestored; changed under _gate.
         private int _restoreFailureStreak;
         // UTC ticks before which the schedule tick skips the pending-restore retry; 0 = retry now.
@@ -111,11 +118,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance
             var state = LoadState();
             if (IsExpired(state))
             {
-                _ = Task.Run(() => ExpireIfDueAsync());
+                if (Interlocked.Exchange(ref _expiryStarted, 1) == 0) _ = Task.Run(ExpireFromStatusAsync);
                 return new MaintenanceState { IsActive = false };
             }
             return state;
         }
+
+        private async Task ExpireFromStatusAsync()
+        {
+            try
+            {
+                await ExpireIfDueAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                Volatile.Write(ref _expiryStarted, 0);
+            }
+        }
+
+        // The automatic restore of users a failed pass left behind waits out its backoff.
+        private bool IsRestoreRetryDue()
+            => _timeProvider.GetUtcNow().UtcTicks >= Interlocked.Read(ref _restoreRetryNotBeforeTicks);
 
         private static bool IsExpired(MaintenanceState state)
             => state.IsActive && state.EndsAt.HasValue && DateTime.UtcNow >= state.EndsAt.Value;
@@ -132,8 +155,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance
             if (_journalDirty) await RetryDirtyJournalAsync().ConfigureAwait(false);
             var current = LoadState();
             // A window that ran out always ends; a pending restore waits out its retry backoff.
-            var retryDue = _timeProvider.GetUtcNow().UtcTicks >= Interlocked.Read(ref _restoreRetryNotBeforeTicks);
-            if (IsExpired(current) || (!current.IsActive && HasPendingRestores(current) && retryDue))
+            if (IsExpired(current) || (!current.IsActive && HasPendingRestores(current) && IsRestoreRetryDue()))
             {
                 // Re-checked under the gate: an admin may have re-enabled with a new end time meanwhile.
                 await DisableCoreAsync(state => IsExpired(state) || !state.IsActive, "Timed window reached its end or restoration pending", false).ConfigureAwait(false);
@@ -286,12 +308,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance
             // transaction, but an existing filesystem failure is detectable.
             SaveState(currentState);
 
-            foreach (var user in targetUsers)
+            foreach (var listed in targetUsers)
             {
                 bool accountChanged = false;
                 bool remoteChanged = false;
+                var user = listed;
                 try
                 {
+                    // The list is from before the loop and its users do not follow later saves, while the
+                    // write below replaces the whole policy: read the user again, so a change an administrator
+                    // saved meanwhile is kept, and skip one who was deleted or made an administrator.
+                    var current = _userManager.GetUserById(listed.Id);
+                    if (current == null || current.HasPermission(PermissionKind.IsAdministrator)) continue;
+                    user = current;
                     var dto = _userManager.GetUserDto(user, string.Empty);
                     if (dto.Policy == null) continue;
 
@@ -385,9 +414,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance
             try
             {
                 var state = LoadState();
+                // An administrator must not hear that everybody has their account back when it is not known who is locked.
+                if (explicitEnd && _stateLoadError is { } loadError)
+                    throw new InvalidOperationException($"Maintenance state could not be loaded ({loadError}), so nobody was given their account back.");
                 if (!state.IsActive)
                 {
-                    if (HasPendingRestores(state))
+                    // Callers that saw the window expire while another ended it arrive here too; only
+                    // an administrator's disable skips the retry backoff.
+                    if (HasPendingRestores(state) && (explicitEnd || IsRestoreRetryDue()))
                         await RestoreUsersAsync(state, failOpen: true).ConfigureAwait(false);
                     _logger.Info("[Maintenance] Already inactive - skipping disable.");
                     return;
@@ -722,23 +756,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance
 
         private MaintenanceState LoadState()
         {
+            var cached = Volatile.Read(ref _cached);
+            if (cached != null) return CopyState(cached);
+            lock (_loadLock) return LoadStateLocked();
+        }
+
+        private MaintenanceState LoadStateLocked()
+        {
             var cached = _cached;
             if (cached != null) return CopyState(cached);
             // Only a missing file means "no maintenance state". An unreadable or corrupt one reads as
             // inactive but is not cached, so the next read retries, and nothing may overwrite it.
-            if (File.Exists(_stateFilePath))
+            string? json;
+            try
             {
-                string json;
-                try
-                {
-                    json = File.ReadAllText(_stateFilePath);
-                }
-                catch (Exception ex)
-                {
-                    ReportLoadFailure($"could not read maintenance-state.json: {ex.Message}", backup: false);
-                    return new MaintenanceState();
-                }
+                json = UserConfigurationManager.IsThere(_stateFilePath) ? File.ReadAllText(_stateFilePath) : null;
+            }
+            catch (Exception ex)
+            {
+                ReportLoadFailure($"could not read maintenance-state.json: {ex.Message}", backup: false);
+                return new MaintenanceState();
+            }
 
+            if (json != null)
+            {
                 string? parseError = null;
                 try
                 {
@@ -796,7 +837,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance
             {
                 var backupPath = _stateFilePath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
                 if (!File.Exists(backupPath))
+                {
                     File.Copy(_stateFilePath, backupPath);
+                    OwnerOnlyFile.Tighten(backupPath);
+                }
+
                 _logger.Warning($"[Maintenance] Corrupt maintenance-state.json backed up to {backupPath}");
             }
             catch (Exception ex)
@@ -883,20 +928,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance
                 throw new InvalidOperationException($"Maintenance state could not be loaded ({loadError}); refusing to overwrite it.");
             }
 
-            var temporaryPath = _stateFilePath + ".tmp." + Guid.NewGuid().ToString("N");
-            try
+            // On disk before it replaces the old file: after a power cut this is the only record of whom to restore.
+            Configuration.UserConfigurationManager.WriteUserDocument(
+                _stateFilePath, System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(state, Formatting.Indented)));
+            var shown = _cached;
+            _cached = CopyState(state);
+            if (shown is null || shown.IsActive != state.IsActive || shown.Message != state.Message || shown.Action != state.Action || shown.EndsAt != state.EndsAt)
             {
-                File.WriteAllText(temporaryPath, JsonConvert.SerializeObject(state, Formatting.Indented));
-                File.Move(temporaryPath, _stateFilePath, overwrite: true);
-                _cached = CopyState(state);
-                _journalDirty = false;
-                _journalFailureStreak = 0;
-                Interlocked.Exchange(ref _journalRetryNotBeforeTicks, 0);
+                Live.LiveState.Current.EverybodyChanged(); // The banner of every open page.
             }
-            finally
-            {
-                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
-            }
+
+            _journalDirty = false;
+            _journalFailureStreak = 0;
+            Interlocked.Exchange(ref _journalRetryNotBeforeTicks, 0);
         }
     }
 }

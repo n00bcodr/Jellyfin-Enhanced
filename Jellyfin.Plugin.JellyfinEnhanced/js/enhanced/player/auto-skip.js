@@ -19,18 +19,12 @@
   var shared2 = /* @__PURE__ */ sharedModule("features/player/wire");
   var export02 = /* @__PURE__ */ sharedExport(shared2, "decodeItem");
   var export2 = /* @__PURE__ */ sharedExport(shared2, "decodeSegments");
-  var export3 = /* @__PURE__ */ sharedExport(shared2, "decodeSessions");
+  var export4 = /* @__PURE__ */ sharedExport(shared2, "ownPlayingSession");
 
-  // client/generated-shared/stub/client/src/features/player/lifetime.ts
-  var shared3 = /* @__PURE__ */ sharedModule("features/player/lifetime");
-  var export03 = /* @__PURE__ */ sharedExport(shared3, "createPlayerLifetime");
-
-  // client/src/features/player/auto-skip-engine.ts
-  var TICKS_PER_SECOND = 1e7;
-  var MIN_SEGMENT_TICKS = TICKS_PER_SECOND;
-  var MAX_PROBE_ATTEMPTS = 5;
-  function segmentKey(seg) {
-    return seg.Id || `${seg.Type || "Unknown"}:${seg.StartTicks != null ? seg.StartTicks : ""}:${seg.EndTicks != null ? seg.EndTicks : ""}`;
+  // client/src/features/shared/stream-url.ts
+  function parseItemIdFromVideosSrc(src) {
+    const m = (src || "").match(/\/[Vv]ideos\/([0-9a-fA-F-]{32,36})\b/);
+    return m?.[1] ?? null;
   }
   function parseTranscodeOffsetTicksFromSrc(src) {
     try {
@@ -54,27 +48,65 @@
       return 0;
     }
   }
+
+  // client/src/features/player/identity.ts
+  function normalizeItemId(value) {
+    const v = (value || "").replace(/-/g, "").toLowerCase();
+    return v || null;
+  }
+
+  // client/generated-shared/stub/client/src/features/player/lifetime.ts
+  var shared3 = /* @__PURE__ */ sharedModule("features/player/lifetime");
+  var export03 = /* @__PURE__ */ sharedExport(shared3, "createPlayerLifetime");
+
+  // client/src/features/player/auto-skip-engine.ts
+  var TICKS_PER_SECOND = 1e7;
+  var MIN_SEGMENT_TICKS = TICKS_PER_SECOND;
+  var MAX_PROBE_ATTEMPTS = 6;
+  var RETRY_MS = 1e3;
+  var SETTLED_MS = 7e3;
+  function segmentKey(seg) {
+    return seg.Id || `${seg.Type || "Unknown"}:${seg.StartTicks != null ? seg.StartTicks : ""}:${seg.EndTicks != null ? seg.EndTicks : ""}`;
+  }
+  function contains(seg, ticks) {
+    return seg.StartTicks != null && seg.EndTicks != null && seg.StartTicks <= ticks && seg.EndTicks > ticks;
+  }
   function createSessionItemResolver(opts) {
     let probedSrc = null;
     let probedId = null;
     let probeAttempts = 0;
     let inFlight = false;
+    let before = null;
+    let isUnsure = false;
+    let changedAt = 0, askAt = 0;
     return (video) => {
       const src = video.currentSrc || "";
       const direct = src ? opts.parseFromSrc(src) : null;
-      if (direct) return direct;
+      if (direct) {
+        before = direct;
+        isUnsure = false;
+        probedSrc = probedId = null;
+        return direct;
+      }
       const fromPage = opts.fallbackId();
       if (fromPage) return fromPage;
       if (src !== probedSrc) {
+        if (probedId) {
+          before = probedId;
+          isUnsure = false;
+        } else if (probedSrc) isUnsure = true;
         probedSrc = src;
         probedId = null;
         probeAttempts = 0;
+        changedAt = askAt = performance.now();
       }
-      if (src && !probedId && !inFlight && probeAttempts < MAX_PROBE_ATTEMPTS) {
+      if (src && !probedId && !inFlight && probeAttempts < MAX_PROBE_ATTEMPTS && video.duration > 0 && performance.now() >= askAt) {
         probeAttempts++;
         inFlight = true;
-        opts.probeNowPlayingId().then((id) => {
-          if (probedSrc === src) probedId = id;
+        opts.probeNowPlayingId(video).then((id) => {
+          if (probedSrc !== src) return;
+          if (id && (id !== before && !isUnsure || performance.now() - changedAt >= SETTLED_MS)) probedId = id;
+          else askAt = performance.now() + RETRY_MS * probeAttempts;
         }).catch(() => void 0).finally(() => {
           inFlight = false;
         });
@@ -91,6 +123,7 @@
     let lastTimeTicks = -1;
     let lastKey = null;
     let lastIgnored = false;
+    let asked = null;
     async function loadSegments(id) {
       const token = ++fetchToken;
       let result = [];
@@ -130,11 +163,11 @@
       const offsetTicks = deps.getPositionOffsetTicks(video);
       const timeTicks = t * TICKS_PER_SECOND + offsetTicks;
       if (!segments.length) return;
+      if (asked && !contains(asked, timeTicks)) asked = null;
       for (const seg of segments) {
-        if (seg.StartTicks == null || seg.EndTicks == null) continue;
-        const inSegment = seg.StartTicks <= timeTicks && seg.EndTicks > timeTicks;
-        if (!inSegment) continue;
+        if (!contains(seg, timeTicks)) continue;
         if (!deps.shouldSkipType(seg.Type)) continue;
+        if (seg === asked) break;
         const key = segmentKey(seg);
         if (lastIgnored && lastKey === key) break;
         lastKey = key;
@@ -151,7 +184,8 @@
         const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
         const target = Math.min(endSeconds, duration);
         if (target > t) {
-          video.currentTime = target;
+          if (deps.seekGroup?.(video, target)) asked = seg;
+          else video.currentTime = target;
           deps.onSkipped(seg);
         }
         break;
@@ -189,23 +223,6 @@
         lastKey = null;
         lastIgnored = false;
         fetchToken++;
-      },
-      /** Inspection hooks for tests/debugging — not part of the public surface. */
-      _internal: {
-        evaluate,
-        reinitIfItemChanged,
-        get segments() {
-          return segments;
-        },
-        get itemId() {
-          return itemId;
-        },
-        get lastKey() {
-          return lastKey;
-        },
-        get lastIgnored() {
-          return lastIgnored;
-        }
       }
     };
   }
@@ -572,6 +589,22 @@
     };
   }
 
+  // client/src/features/shared/osd-playback.ts
+  function playerVideo() {
+    const container = document.querySelector(".videoPlayerContainer");
+    if (container) return container.querySelector("video");
+    return Array.from(document.querySelectorAll("video")).find((video) => !video.closest(".page")) ?? null;
+  }
+  function activeOsdPage() {
+    return Array.from(document.querySelectorAll("#videoOsdPage")).find((page) => !page.classList.contains("hide")) || null;
+  }
+  function osdElement(selector) {
+    const page = activeOsdPage();
+    if (page) return page.querySelector(selector);
+    return document.getElementById("videoOsdPage") ? null : document.querySelector(selector);
+  }
+  var osdItemId = () => osdElement(".videoOsdBottom .btnUserRating[data-id]")?.dataset.id || null;
+
   // client/src/features/player/subtitle-sync/track.ts
   var FETCH_TIMEOUT_MS = 3e4;
   var REPORT_INTERVAL_MS = 11e3;
@@ -633,7 +666,7 @@
       return describeTrack(state, itemId, session.PlayState.MediaSourceId || itemId, index, session);
     }
     async function resolveFromPage(state, hint) {
-      const itemId = hint || normalizeId(document.querySelector(".videoOsdBottom .btnUserRating[data-id]")?.getAttribute("data-id"));
+      const itemId = hint || normalizeId(osdItemId());
       const read = ctx2.own.player?.readActiveSubtitleIndex;
       if (!itemId || typeof read !== "function") return { error: "session" };
       const index = await read();
@@ -864,6 +897,16 @@
     return element;
   }
 
+  // client/src/features/shared/latin-combo.ts
+  var SIGNS = { BracketLeft: "[", BracketRight: "]", Comma: ",", Period: ".", Slash: "/" };
+  function latinCombo(combo, { key, code, shiftKey }, taken) {
+    if (taken.includes(combo) || !/^(?!\p{Script=Latin})[\p{L}\p{M}]+$/u.test(key)) return combo;
+    const letter = /^Key(.)$/.exec(code)?.[1], latin = letter ?? (!shiftKey && SIGNS[code]);
+    if (!latin) return combo;
+    const modifiers = combo.slice(0, -key.length);
+    return modifiers + (letter && shiftKey && !modifiers.endsWith("Shift+") ? "Shift+" : "") + latin;
+  }
+
   // client/src/features/player/subtitle-sync/dialog.ts
   var BUTTON_ID = "je-subtitle-sync-btn";
   var STYLE_ID = "je-subtitle-sync-style";
@@ -901,7 +944,7 @@
       const value = JE2.t(key);
       return value && value !== key ? value : fallback;
     };
-    const getVideo = () => ctx2.own.player?.getVideo?.() || document.querySelector("video");
+    const getVideo = () => ctx2.own.player?.getVideo?.() ?? playerVideo();
     const watch = createSubtitleWatch(getVideo);
     const view = createView(watch, tr);
     let dialog = null;
@@ -972,7 +1015,7 @@
             label: tr("subtitle_sync_choose_track", "Choose subtitles"),
             run: () => {
               closeDialog();
-              document.querySelector(".videoOsdBottom .btnSubtitles")?.click();
+              osdElement(".videoOsdBottom .btnSubtitles")?.click();
             }
           });
         } else if (track.error === "image") {
@@ -1027,7 +1070,8 @@
         view.setStatus(state, tr("subtitle_sync_jump_unavailable", "This stream can only jump within the part the server has prepared so far, and that line is outside it."), "error");
         return;
       }
-      state.video.currentTime = Math.max(0, elementTime);
+      const target = Math.max(0, elementTime);
+      if (!ctx2.own.player?.group?.seek(state.video, target)) state.video.currentTime = target;
       closeDialog();
     }
     function chooseLine(state, line) {
@@ -1103,10 +1147,10 @@
         return;
       }
       if (target.classList.contains("je-subsync-input")) return;
-      const combo = typeof JE2.keyCombo === "function" ? JE2.keyCombo(e) : null;
-      const canonical = ctx2.peer("canonicalCombo");
-      const bound = JE2.state?.activeShortcuts?.SubtitleSync;
-      if (combo && bound && (typeof canonical === "function" ? canonical(bound) === canonical(combo) : bound === combo)) {
+      const canonical = ctx2.peer("canonicalCombo") ?? ((combo2) => combo2);
+      const shortcuts = JE2.state?.activeShortcuts ?? {}, bound = shortcuts.SubtitleSync;
+      const combo = typeof JE2.keyCombo === "function" ? latinCombo(JE2.keyCombo(e), e, Object.values(shortcuts).map(canonical)) : null;
+      if (combo && bound && canonical(bound) === canonical(combo)) {
         e.preventDefault();
         closeDialog();
       }
@@ -1152,7 +1196,7 @@
       if (document.documentElement.classList.contains("pause-screen-active")) JE2.pauseScreenInstance?.hideOverlay?.();
       cancelPendingResume();
       watch.noteRenderer();
-      const wasPlaying = !video.paused && !video.ended;
+      const wasPlaying = !video.paused && !video.ended && !ctx2.own.player?.group?.active();
       if (wasPlaying) video.pause();
       const overlay = view.buildOverlay();
       const state = {
@@ -1272,7 +1316,7 @@
         existing?.remove();
         return;
       }
-      const subtitlesButton = document.querySelector(".videoOsdBottom .btnSubtitles");
+      const subtitlesButton = osdElement(".videoOsdBottom .btnSubtitles");
       if (!subtitlesButton) return;
       if (existing && existing.previousElementSibling === subtitlesButton) return;
       existing?.remove();
@@ -1291,6 +1335,15 @@
       });
       subtitlesButton.insertAdjacentElement("afterend", button);
     };
+    JE2.live?.feature({
+      name: "subtitle-sync-button",
+      settings: ["subtitleSyncButtonEnabled"],
+      words: true,
+      apply({ words }) {
+        if (words) document.getElementById(BUTTON_ID)?.remove();
+        JE2.addSubtitleSyncButton();
+      }
+    });
     JE2.session?.onUserChange?.("subtitle-sync", () => {
       closeDialog({ resume: false });
       lookup.clearCache();
@@ -1343,11 +1396,10 @@
     if (JE.session && !JE.session.isCurrent(epoch)) return false;
     return segmentTypeEnabled(type);
   }
-  function parseItemIdFromVideosSrc(src) {
-    const m = src.match(/\/[Vv]ideos\/([0-9a-fA-F-]{32,36})\b/);
-    return m?.[1]?.replace(/-/g, "").toLowerCase() ?? null;
+  function itemIdFromVideosSrc(src) {
+    return normalizeItemId(parseItemIdFromVideosSrc(src));
   }
-  async function probeNowPlayingItemId(userId) {
+  async function probeNowPlayingItemId(userId, seconds) {
     try {
       const api = JE.core?.api;
       const ac = ApiClient;
@@ -1355,12 +1407,11 @@
       const deviceId = typeof ac.deviceId === "function" ? ac.deviceId() : "";
       if (!userId || !deviceId) return null;
       const sessions = await api.jf(
-        `/Sessions?ControllableByUserId=${encodeURIComponent(userId)}`,
+        `/Sessions?DeviceId=${encodeURIComponent(deviceId)}`,
         { skipCache: true }
       );
-      if (!Array.isArray(sessions)) return null;
-      const matches = export3(sessions).filter((x) => x?.DeviceId === deviceId && x?.NowPlayingItem?.Id);
-      return matches.length === 1 ? matches[0]?.NowPlayingItem?.Id || null : null;
+      if (currentUserId() !== userId) return null;
+      return export4(sessions, deviceId, seconds)?.NowPlayingItem.Id ?? null;
     } catch (err) {
       console.warn("🪼 Jellyfin Enhanced: auto-skip now-playing probe failed", err);
       return null;
@@ -1370,7 +1421,9 @@
     const api = JE.core?.api;
     if (!api || typeof api.jf !== "function") return [];
     const res = await api.jf(`/MediaSegments/${encodeURIComponent(itemId)}`, { skipCache: true });
-    return export2(res);
+    const segments = export2(res);
+    ctx.own.player?.keepSegments?.(itemId, segments);
+    return segments;
   }
   function currentUserId() {
     try {
@@ -1392,12 +1445,13 @@
         shouldSkipType: (type) => segmentTypeEnabledFor(epoch, type),
         fetchSegments: fetchMediaSegments,
         resolveItemId: createSessionItemResolver({
-          parseFromSrc: parseItemIdFromVideosSrc,
+          parseFromSrc: itemIdFromVideosSrc,
           fallbackId: () => ctx.own.player?.getCurrentVideoItemId?.() || null,
-          probeNowPlayingId: () => probeNowPlayingItemId(userId)
+          probeNowPlayingId: (video) => probeNowPlayingItemId(userId, video.duration)
         }),
         onSkipped: (seg) => skipToast(JE, seg.Type, true),
-        getPositionOffsetTicks: (video) => parseTranscodeOffsetTicksFromSrc(video.currentSrc || "")
+        getPositionOffsetTicks: (video) => parseTranscodeOffsetTicksFromSrc(video.currentSrc || ""),
+        seekGroup: (video, seconds) => ctx.own.player?.group?.seek(video, seconds) ?? false
       });
     }
     return _engine;
@@ -1422,7 +1476,7 @@
     createAutoSkipEngine,
     createSessionItemResolver,
     parseTranscodeOffsetTicksFromSrc,
-    parseItemIdFromVideosSrc,
+    parseItemIdFromVideosSrc: itemIdFromVideosSrc,
     segmentTypeEnabled
   };
   lifetime.onReset(() => {

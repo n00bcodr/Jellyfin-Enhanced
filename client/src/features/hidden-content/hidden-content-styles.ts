@@ -1,4 +1,4 @@
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
+import { installOnce } from './host';
 import { host, registry, type HiddenHost } from './host';
 import hiddenContentCss from './hidden-content.css';
 /**

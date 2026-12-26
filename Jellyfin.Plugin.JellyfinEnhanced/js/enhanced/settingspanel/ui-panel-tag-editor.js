@@ -53,6 +53,17 @@
 
   // client/src/features/media-tags/settings/tag-caps.ts
   var MAX_CAP = 10;
+  var GROUP_RULES = {
+    awards: { settingKey: "awardsTagsEnabled", nameKey: "awards_label", capAll: true },
+    status: { settingKey: "statusTagsEnabled", nameKey: "panel_settings_ui_tag_group_status", capFixed: true },
+    quality: { settingKey: "qualityTagsEnabled", nameKey: "panel_settings_ui_tag_group_quality", capAll: true },
+    rating: { settingKey: "ratingTagsEnabled", nameKey: "panel_settings_ui_tag_group_rating", capAll: true },
+    ageRating: { settingKey: "ageRatingTagsEnabled", nameKey: "panel_settings_ui_tag_group_age_rating", capFixed: true },
+    language: { settingKey: "languageTagsEnabled", nameKey: "panel_settings_ui_tag_group_language" },
+    genre: { settingKey: "genreTagsEnabled", nameKey: "common_genre" },
+    logos: { settingKey: "logoTagsEnabled", nameKey: "common_logos", capAll: true },
+    custom: { settingKey: "customTagsEnabled", nameKey: "common_custom" }
+  };
   function stepCap(cap, dir, meta) {
     if (meta.capFixed) return null;
     if (dir < 0) {
@@ -90,17 +101,527 @@
     { id: "showBitrateTagToggle", settingKey: "showBitrateTag", pluginKey: "ShowBitrateTag", orderKey: "bitrateTagOrder", orderPluginKey: "BitrateTagOrder", defaultOrder: 12, labelKey: "panel_settings_ui_quality_tags_bitrate", fallback: false, sample: ["12.3 Mbps", "12.3 Mbps", "other-quality"] }
   ];
 
+  // client/src/features/media-tags/settings/priority-languages.ts
+  var ISO_NAMES = {
+    aar: "Afar",
+    abk: "Abkhazian",
+    ace: "Achinese",
+    ach: "Acoli",
+    ada: "Adangme",
+    ady: "Adyghe; Adygei",
+    afa: "Afro-Asiatic languages",
+    afh: "Afrihili",
+    afr: "Afrikaans",
+    ain: "Ainu",
+    aka: "Akan",
+    akk: "Akkadian",
+    ale: "Aleut",
+    alg: "Algonquian languages",
+    alt: "Southern Altai",
+    amh: "Amharic",
+    ang: "English, Old (ca. 450-1100)",
+    anp: "Angika",
+    apa: "Apache languages",
+    ara: "Arabic",
+    arc: "Official Aramaic (700-300 BCE); Imperial Aramaic (700-300 BCE)",
+    arg: "Aragonese",
+    arn: "Mapudungun; Mapuche",
+    arp: "Arapaho",
+    art: "Artificial languages",
+    arw: "Arawak",
+    asm: "Assamese",
+    ast: "Asturian; Bable; Leonese; Asturleonese",
+    ath: "Athapascan languages",
+    aus: "Australian languages",
+    ava: "Avaric",
+    ave: "Avestan",
+    awa: "Awadhi",
+    aym: "Aymara",
+    aze: "Azerbaijani",
+    bad: "Banda languages",
+    bai: "Bamileke languages",
+    bak: "Bashkir",
+    bal: "Baluchi",
+    bam: "Bambara",
+    ban: "Balinese",
+    bas: "Basa",
+    bat: "Baltic languages",
+    bej: "Beja; Bedawiyet",
+    bel: "Belarusian",
+    bem: "Bemba",
+    ben: "Bengali",
+    ber: "Berber languages",
+    bho: "Bhojpuri",
+    bih: "Bihari languages",
+    bik: "Bikol",
+    bin: "Bini; Edo",
+    bis: "Bislama",
+    bla: "Siksika",
+    bnt: "Bantu languages",
+    bod: "Tibetan",
+    bos: "Bosnian",
+    bra: "Braj",
+    bre: "Breton",
+    btk: "Batak languages",
+    bua: "Buriat",
+    bug: "Buginese",
+    bul: "Bulgarian",
+    byn: "Blin; Bilin",
+    cad: "Caddo",
+    cai: "Central American Indian languages",
+    car: "Galibi Carib",
+    cat: "Catalan; Valencian",
+    cau: "Caucasian languages",
+    ceb: "Cebuano",
+    cel: "Celtic languages",
+    ces: "Czech",
+    cha: "Chamorro",
+    chb: "Chibcha",
+    che: "Chechen",
+    chg: "Chagatai",
+    chk: "Chuukese",
+    chm: "Mari",
+    chn: "Chinook jargon",
+    cho: "Choctaw",
+    chp: "Chipewyan; Dene Suline",
+    chr: "Cherokee",
+    chu: "Church Slavic; Old Slavonic; Church Slavonic; Old Bulgarian; Old Church Slavonic",
+    chv: "Chuvash",
+    chy: "Cheyenne",
+    cmc: "Chamic languages",
+    cnr: "Montenegrin",
+    cop: "Coptic",
+    cor: "Cornish",
+    cos: "Corsican",
+    cpe: "Creoles and pidgins, English based",
+    cpf: "Creoles and pidgins, French-based",
+    cpp: "Creoles and pidgins, Portuguese-based",
+    cre: "Cree",
+    crh: "Crimean Tatar; Crimean Turkish",
+    crp: "Creoles and pidgins",
+    csb: "Kashubian",
+    cus: "Cushitic languages",
+    cym: "Welsh",
+    dak: "Dakota",
+    dan: "Danish",
+    dar: "Dargwa",
+    day: "Land Dayak languages",
+    del: "Delaware",
+    den: "Slave (Athapascan)",
+    deu: "German",
+    dgr: "Tlicho; Dogrib",
+    din: "Dinka",
+    div: "Divehi; Dhivehi; Maldivian",
+    doi: "Dogri",
+    dra: "Dravidian languages",
+    dsb: "Lower Sorbian",
+    dua: "Duala",
+    dum: "Dutch, Middle (ca. 1050-1350)",
+    dyu: "Dyula",
+    dzo: "Dzongkha",
+    efi: "Efik",
+    egy: "Egyptian (Ancient)",
+    eka: "Ekajuk",
+    ell: "Greek, Modern (1453-)",
+    elx: "Elamite",
+    eng: "English",
+    enm: "English, Middle (1100-1500)",
+    epo: "Esperanto",
+    est: "Estonian",
+    eus: "Basque",
+    ewe: "Ewe",
+    ewo: "Ewondo",
+    fan: "Fang",
+    fao: "Faroese",
+    fas: "Persian",
+    fat: "Fanti",
+    fij: "Fijian",
+    fil: "Filipino; Pilipino",
+    fin: "Finnish",
+    fiu: "Finno-Ugrian languages",
+    fon: "Fon",
+    fra: "French",
+    frm: "French, Middle (ca. 1400-1600)",
+    fro: "French, Old (842-ca. 1400)",
+    frr: "Northern Frisian",
+    frs: "Eastern Frisian",
+    fry: "Western Frisian",
+    ful: "Fulah",
+    fur: "Friulian",
+    gaa: "Ga",
+    gay: "Gayo",
+    gba: "Gbaya",
+    gem: "Germanic languages",
+    gez: "Geez",
+    gil: "Gilbertese",
+    gla: "Gaelic; Scottish Gaelic",
+    gle: "Irish",
+    glg: "Galician",
+    glv: "Manx",
+    gmh: "German, Middle High (ca. 1050-1500)",
+    goh: "German, Old High (ca. 750-1050)",
+    gon: "Gondi",
+    gor: "Gorontalo",
+    got: "Gothic",
+    grb: "Grebo",
+    grc: "Greek, Ancient (to 1453)",
+    grn: "Guarani",
+    gsw: "Swiss German; Alemannic; Alsatian",
+    guj: "Gujarati",
+    gwi: "Gwich'in",
+    hai: "Haida",
+    hat: "Haitian; Haitian Creole",
+    hau: "Hausa",
+    haw: "Hawaiian",
+    heb: "Hebrew",
+    her: "Herero",
+    hil: "Hiligaynon",
+    him: "Himachali languages; Western Pahari languages",
+    hin: "Hindi",
+    hit: "Hittite",
+    hmn: "Hmong; Mong",
+    hmo: "Hiri Motu",
+    hrv: "Croatian",
+    hsb: "Upper Sorbian",
+    hun: "Hungarian",
+    hup: "Hupa",
+    hye: "Armenian",
+    iba: "Iban",
+    ibo: "Igbo",
+    ido: "Ido",
+    iii: "Sichuan Yi; Nuosu",
+    ijo: "Ijo languages",
+    iku: "Inuktitut",
+    ile: "Interlingue; Occidental",
+    ilo: "Iloko",
+    ina: "Interlingua (International Auxiliary Language Association)",
+    inc: "Indic languages",
+    ind: "Indonesian",
+    ine: "Indo-European languages",
+    inh: "Ingush",
+    ipk: "Inupiaq",
+    ira: "Iranian languages",
+    iro: "Iroquoian languages",
+    isl: "Icelandic",
+    ita: "Italian",
+    jav: "Javanese",
+    jbo: "Lojban",
+    jpn: "Japanese",
+    jpr: "Judeo-Persian",
+    jrb: "Judeo-Arabic",
+    kaa: "Kara-Kalpak",
+    kab: "Kabyle",
+    kac: "Kachin; Jingpho",
+    kal: "Kalaallisut; Greenlandic",
+    kam: "Kamba",
+    kan: "Kannada",
+    kar: "Karen languages",
+    kas: "Kashmiri",
+    kat: "Georgian",
+    kau: "Kanuri",
+    kaw: "Kawi",
+    kaz: "Kazakh",
+    kbd: "Kabardian",
+    kha: "Khasi",
+    khi: "Khoisan languages",
+    khm: "Central Khmer",
+    kho: "Khotanese; Sakan",
+    kik: "Kikuyu; Gikuyu",
+    kin: "Kinyarwanda",
+    kir: "Kirghiz; Kyrgyz",
+    kmb: "Kimbundu",
+    kok: "Konkani",
+    kom: "Komi",
+    kon: "Kongo",
+    kor: "Korean",
+    kos: "Kosraean",
+    kpe: "Kpelle",
+    krc: "Karachay-Balkar",
+    krl: "Karelian",
+    kro: "Kru languages",
+    kru: "Kurukh",
+    kua: "Kuanyama; Kwanyama",
+    kum: "Kumyk",
+    kur: "Kurdish",
+    kut: "Kutenai",
+    lad: "Ladino",
+    lah: "Lahnda",
+    lam: "Lamba",
+    lao: "Lao",
+    lat: "Latin",
+    lav: "Latvian",
+    lez: "Lezghian",
+    lim: "Limburgan; Limburger; Limburgish",
+    lin: "Lingala",
+    lit: "Lithuanian",
+    lol: "Mongo",
+    loz: "Lozi",
+    ltz: "Luxembourgish; Letzeburgesch",
+    lua: "Luba-Lulua",
+    lub: "Luba-Katanga",
+    lug: "Ganda",
+    lui: "Luiseno",
+    lun: "Lunda",
+    luo: "Luo (Kenya and Tanzania)",
+    lus: "Lushai",
+    mad: "Madurese",
+    mag: "Magahi",
+    mah: "Marshallese",
+    mai: "Maithili",
+    mak: "Makasar",
+    mal: "Malayalam",
+    man: "Mandingo",
+    map: "Austronesian languages",
+    mar: "Marathi",
+    mas: "Masai",
+    mdf: "Moksha",
+    mdr: "Mandar",
+    men: "Mende",
+    mga: "Irish, Middle (900-1200)",
+    mic: "Mi'kmaq; Micmac",
+    min: "Minangkabau",
+    mis: "Uncoded languages",
+    mkd: "Macedonian",
+    mkh: "Mon-Khmer languages",
+    mlg: "Malagasy",
+    mlt: "Maltese",
+    mnc: "Manchu",
+    mni: "Manipuri",
+    mno: "Manobo languages",
+    moh: "Mohawk",
+    mon: "Mongolian",
+    mos: "Mossi",
+    mri: "Maori",
+    msa: "Malay",
+    mul: "Multiple languages",
+    mun: "Munda languages",
+    mus: "Creek",
+    mwl: "Mirandese",
+    mwr: "Marwari",
+    mya: "Burmese",
+    myn: "Mayan languages",
+    myv: "Erzya",
+    nah: "Nahuatl languages",
+    nai: "North American Indian languages",
+    nap: "Neapolitan",
+    nau: "Nauru",
+    nav: "Navajo; Navaho",
+    nbl: "South Ndebele",
+    nde: "North Ndebele",
+    ndo: "Ndonga",
+    nds: "Low German; Low Saxon; German, Low; Saxon, Low",
+    nep: "Nepali",
+    new: "Nepal Bhasa; Newar; Newari",
+    nia: "Nias",
+    nic: "Niger-Kordofanian languages",
+    niu: "Niuean",
+    nld: "Dutch; Flemish",
+    nno: "Norwegian Nynorsk",
+    nob: "Norwegian Bokmål",
+    nog: "Nogai",
+    non: "Norse, Old",
+    nor: "Norwegian",
+    nqo: "N'Ko",
+    nso: "Pedi; Sepedi; Northern Sotho",
+    nub: "Nubian languages",
+    nwc: "Classical Newari; Old Newari; Classical Nepal Bhasa",
+    nya: "Chichewa; Chewa; Nyanja",
+    nym: "Nyamwezi",
+    nyn: "Nyankole",
+    nyo: "Nyoro",
+    nzi: "Nzima",
+    oci: "Occitan (post 1500)",
+    oji: "Ojibwa",
+    ori: "Oriya",
+    orm: "Oromo",
+    osa: "Osage",
+    oss: "Ossetian; Ossetic",
+    ota: "Turkish, Ottoman (1500-1928)",
+    oto: "Otomian languages",
+    paa: "Papuan languages",
+    pag: "Pangasinan",
+    pal: "Pahlavi",
+    pam: "Pampanga; Kapampangan",
+    pan: "Panjabi; Punjabi",
+    pap: "Papiamento",
+    pau: "Palauan",
+    peo: "Persian, Old (ca. 600-400 B.C.)",
+    phi: "Philippine languages",
+    phn: "Phoenician",
+    pli: "Pali",
+    pol: "Polish",
+    pon: "Pohnpeian",
+    por: "Portuguese",
+    pra: "Prakrit languages",
+    pro: "Provençal, Old (to 1500); Occitan, Old (to 1500)",
+    pus: "Pushto; Pashto",
+    que: "Quechua",
+    raj: "Rajasthani",
+    rap: "Rapanui",
+    rar: "Rarotongan; Cook Islands Maori",
+    roa: "Romance languages",
+    roh: "Romansh",
+    rom: "Romany",
+    ron: "Romanian; Moldavian; Moldovan",
+    run: "Rundi",
+    rup: "Aromanian; Arumanian; Macedo-Romanian",
+    rus: "Russian",
+    sad: "Sandawe",
+    sag: "Sango",
+    sah: "Yakut",
+    sai: "South American Indian languages",
+    sal: "Salishan languages",
+    sam: "Samaritan Aramaic",
+    san: "Sanskrit",
+    sas: "Sasak",
+    sat: "Santali",
+    scn: "Sicilian",
+    sco: "Scots",
+    sel: "Selkup",
+    sem: "Semitic languages",
+    sga: "Irish, Old (to 900)",
+    sgn: "Sign Languages",
+    shn: "Shan",
+    sid: "Sidamo",
+    sin: "Sinhala; Sinhalese",
+    sio: "Siouan languages",
+    sit: "Sino-Tibetan languages",
+    sla: "Slavic languages",
+    slk: "Slovak",
+    slv: "Slovenian",
+    sma: "Southern Sami",
+    sme: "Northern Sami",
+    smi: "Sami languages",
+    smj: "Lule Sami",
+    smn: "Inari Sami",
+    smo: "Samoan",
+    sms: "Skolt Sami",
+    sna: "Shona",
+    snd: "Sindhi",
+    snk: "Soninke",
+    sog: "Sogdian",
+    som: "Somali",
+    son: "Songhai languages",
+    sot: "Sotho, Southern",
+    spa: "Spanish; Castilian",
+    sqi: "Albanian",
+    srd: "Sardinian",
+    srn: "Sranan Tongo",
+    srp: "Serbian",
+    srr: "Serer",
+    ssa: "Nilo-Saharan languages",
+    ssw: "Swati",
+    suk: "Sukuma",
+    sun: "Sundanese",
+    sus: "Susu",
+    sux: "Sumerian",
+    swa: "Swahili",
+    swe: "Swedish",
+    syc: "Classical Syriac",
+    syr: "Syriac",
+    tah: "Tahitian",
+    tai: "Tai languages",
+    tam: "Tamil",
+    tat: "Tatar",
+    tel: "Telugu",
+    tem: "Timne",
+    ter: "Tereno",
+    tet: "Tetum",
+    tgk: "Tajik",
+    tgl: "Tagalog",
+    tha: "Thai",
+    tig: "Tigre",
+    tir: "Tigrinya",
+    tiv: "Tiv",
+    tkl: "Tokelau",
+    tlh: "Klingon; tlhIngan-Hol",
+    tli: "Tlingit",
+    tmh: "Tamashek",
+    tog: "Tonga (Nyasa)",
+    ton: "Tonga (Tonga Islands)",
+    tpi: "Tok Pisin",
+    tsi: "Tsimshian",
+    tsn: "Tswana",
+    tso: "Tsonga",
+    tuk: "Turkmen",
+    tum: "Tumbuka",
+    tup: "Tupi languages",
+    tur: "Turkish",
+    tut: "Altaic languages",
+    tvl: "Tuvalu",
+    twi: "Twi",
+    tyv: "Tuvinian",
+    udm: "Udmurt",
+    uga: "Ugaritic",
+    uig: "Uighur; Uyghur",
+    ukr: "Ukrainian",
+    umb: "Umbundu",
+    und: "Undetermined",
+    urd: "Urdu",
+    uzb: "Uzbek",
+    vai: "Vai",
+    ven: "Venda",
+    vie: "Vietnamese",
+    vol: "Volapük",
+    vot: "Votic",
+    wak: "Wakashan languages",
+    wal: "Wolaitta; Wolaytta",
+    war: "Waray",
+    was: "Washo",
+    wen: "Sorbian languages",
+    wln: "Walloon",
+    wol: "Wolof",
+    xal: "Kalmyk; Oirat",
+    xho: "Xhosa",
+    yao: "Yao",
+    yap: "Yapese",
+    yid: "Yiddish",
+    yor: "Yoruba",
+    ypk: "Yupik languages",
+    zap: "Zapotec",
+    zbl: "Blissymbols; Blissymbolics; Bliss",
+    zen: "Zenaga",
+    zgh: "Standard Moroccan Tamazight",
+    zha: "Zhuang; Chuang",
+    zho: "Chinese",
+    znd: "Zande languages",
+    zul: "Zulu",
+    zun: "Zuni",
+    zxx: "No linguistic content; Not applicable",
+    zza: "Zaza; Dimili; Dimli; Kirdki; Kirmanjki; Zazaki"
+  };
+  function priorityLanguages(language, noDialogue) {
+    const choices = /* @__PURE__ */ new Map();
+    for (const raw of language.priorityIsoCodes) {
+      const code = language.priorityCode(raw);
+      if (!code) continue;
+      const choice = choices.get(code) ?? { code, name: code.toUpperCase(), aliases: [] };
+      choice.aliases.push(raw);
+      choices.set(code, choice);
+    }
+    for (const [raw, name] of Object.entries(ISO_NAMES)) {
+      const code = language.priorityCode(raw);
+      const choice = code ? choices.get(code) : void 0;
+      if (!choice || !code) continue;
+      choice.aliases.push(name);
+      if (choice.name === code.toUpperCase() || language.displayCode(raw).toLowerCase() === code) {
+        choice.name = code === "zxx" ? noDialogue : (name.split(";")[0] || name).trim();
+      }
+    }
+    return Array.from(choices.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   // client/src/features/media-tags/settings/ui-panel-tag-editor.ts
   var GROUP_META = {
-    awards: { toggleId: "awardsTagsToggle", settingKey: "awardsTagsEnabled", nameKey: "awards_label", descKey: "awards_tags_description", color: "#d7ae52", capAll: true },
-    status: { toggleId: "statusTagsToggle", settingKey: "statusTagsEnabled", nameKey: "panel_settings_ui_tag_group_status", descKey: "panel_settings_ui_status_tags_desc", color: "#e53935", capFixed: true },
-    quality: { toggleId: "qualityTagsToggle", settingKey: "qualityTagsEnabled", nameKey: "panel_settings_ui_tag_group_quality", descKey: "panel_settings_ui_quality_tags_desc", color: "#1e88e5", capAll: true },
-    rating: { toggleId: "ratingTagsToggle", settingKey: "ratingTagsEnabled", nameKey: "panel_settings_ui_tag_group_rating", descKey: "panel_settings_ui_rating_tags_desc", color: "#ffb300", capAll: true },
-    ageRating: { toggleId: "ageRatingTagsToggle", settingKey: "ageRatingTagsEnabled", nameKey: "panel_settings_ui_tag_group_age_rating", descKey: "panel_settings_ui_age_rating_tags_desc", color: "#8e24aa", capFixed: true },
-    language: { toggleId: "languageTagsToggle", settingKey: "languageTagsEnabled", nameKey: "panel_settings_ui_tag_group_language", descKey: "panel_settings_ui_language_tags_desc", color: "#43a047" },
-    genre: { toggleId: "genreTagsToggle", settingKey: "genreTagsEnabled", nameKey: "common_genre", descKey: "panel_settings_ui_genre_tags_desc", color: "#00897b" },
-    logos: { toggleId: "logoTagsToggle", settingKey: "logoTagsEnabled", nameKey: "common_logos", descKey: "panel_settings_ui_logo_tags_desc", color: "#5e35b1", capAll: true },
-    custom: { toggleId: "customTagsToggle", settingKey: "customTagsEnabled", nameKey: "common_custom", descKey: "panel_settings_ui_custom_tags_desc", color: "#78909c" }
+    awards: { ...GROUP_RULES.awards, toggleId: "awardsTagsToggle", descKey: "awards_tags_description", color: "#d7ae52" },
+    status: { ...GROUP_RULES.status, toggleId: "statusTagsToggle", descKey: "panel_settings_ui_status_tags_desc", color: "#e53935" },
+    quality: { ...GROUP_RULES.quality, toggleId: "qualityTagsToggle", descKey: "panel_settings_ui_quality_tags_desc", color: "#1e88e5" },
+    rating: { ...GROUP_RULES.rating, toggleId: "ratingTagsToggle", descKey: "panel_settings_ui_rating_tags_desc", color: "#ffb300" },
+    ageRating: { ...GROUP_RULES.ageRating, toggleId: "ageRatingTagsToggle", descKey: "panel_settings_ui_age_rating_tags_desc", color: "#8e24aa" },
+    language: { ...GROUP_RULES.language, toggleId: "languageTagsToggle", descKey: "panel_settings_ui_language_tags_desc", color: "#43a047" },
+    genre: { ...GROUP_RULES.genre, toggleId: "genreTagsToggle", descKey: "panel_settings_ui_genre_tags_desc", color: "#00897b" },
+    logos: { ...GROUP_RULES.logos, toggleId: "logoTagsToggle", descKey: "panel_settings_ui_logo_tags_desc", color: "#5e35b1" },
+    custom: { ...GROUP_RULES.custom, toggleId: "customTagsToggle", descKey: "panel_settings_ui_custom_tags_desc", color: "#78909c" }
   };
   var GROUP_IDS = ["awards", "status", "quality", "rating", "ageRating", "language", "genre", "logos", "custom"];
   var isGroupId = (value) => typeof value === "string" && GROUP_IDS.some((id) => id === value);
@@ -478,9 +999,7 @@
       if (group === "genre") refillGenres();
     }
     function refillGenres() {
-      if (JE.currentSettings.genreTagsEnabled && typeof JE.reinitializeGenreTags === "function") {
-        JE.reinitializeGenreTags();
-      }
+      if (JE.currentSettings.genreTagsEnabled) JE.reinitializeGenreTags?.();
     }
     function nextCap(group, cap, dir) {
       return layout().singleChipGroup(group) ? null : stepCap(cap, dir, GROUP_META[group]);
@@ -517,7 +1036,7 @@
         #jellyfin-enhanced-panel .je-tge-rating-includes > label { display: block; margin: 8px 0; }
 
         #jellyfin-enhanced-panel .je-language-priority { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 12px; border: 1px solid #666; border-radius: 6px; }
-        #jellyfin-enhanced-panel .je-language-priority [hidden] { display: none; }
+        #jellyfin-enhanced-panel .je-language-priority [hidden], #jellyfin-enhanced-panel .je-tge-body[hidden] { display: none; }
         #jellyfin-enhanced-panel .je-language-priority :is(input[type="search"], select) { box-sizing: border-box; width: 100%; min-width: 0; background: #222; color: #fff; border: 1px solid #777; border-radius: 6px; padding: 8px; }
         #jellyfin-enhanced-panel .je-language-priority ol { padding-left: 24px; margin: 6px 0; }
         #jellyfin-enhanced-panel .je-language-priority li { padding: 4px 0; }
@@ -582,7 +1101,6 @@
             #jellyfin-enhanced-panel .je-tge-body { display: flex; flex-direction: column; }
             #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] { margin-right: 0; }
         }
-        #jellyfin-enhanced-panel .je-tge-body[hidden] { display: none; }
         /* Corners: the nine positions as a small poster-shaped grid, like the single-corner picker the panel always had:
            a tile per position, the chosen one filled with the accent (each tile's name is its tooltip and accessible
            name); Hidden is a plain button beside it. */
@@ -590,13 +1108,15 @@
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"]) { display: block; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 3px; background: rgba(255,255,255,0.1); font-size: 0; line-height: 0; color: transparent; transition: background 0.2s; }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"]):hover { background: rgba(255,255,255,0.22); }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"])[aria-pressed="true"] { background: var(--je-tge-sel); }
+        @media (forced-colors: active) { #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"])[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; } }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"]):focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > [data-slot="off"] { position: absolute; left: calc(100% + 12px); top: 0; width: 40px; min-height: 40px; padding: 0; justify-content: center; border-radius: 8px; font-size: 0; }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > [data-slot="off"] .material-icons { font-size: 22px; line-height: 1; }
         #jellyfin-enhanced-panel .je-tge-pills, #jellyfin-enhanced-panel .je-tge-includes, #jellyfin-enhanced-panel .je-tge-cats { display: flex; flex-wrap: wrap; gap: 6px; }
         #jellyfin-enhanced-panel .je-tge-pill, #jellyfin-enhanced-panel .je-tge-toggle-pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid rgba(255,255,255,0.46); border-radius: 999px; min-height: 32px; box-sizing: border-box; padding: 4px 12px; background: transparent; color: rgba(255,255,255,0.88); font: inherit; font-size: 13px; cursor: pointer; }
         #jellyfin-enhanced-panel :is(.je-tge-pill, .je-tge-toggle-pill):hover { background: rgba(255,255,255,0.06); }
-        #jellyfin-enhanced-panel .je-tge-pill[aria-pressed="true"], #jellyfin-enhanced-panel .je-tge-toggle-pill:has(input:checked) { background: var(--je-tge-sel); border-color: var(--je-tge-sel); color: #fff; font-weight: 600; }
+        #jellyfin-enhanced-panel .je-tge-pill[aria-pressed="true"] { background: var(--je-tge-sel); border-color: var(--je-tge-sel); color: #fff; font-weight: 600; }
+        #jellyfin-enhanced-panel .je-tge-toggle-pill:has(input:checked) { background: var(--je-tge-sel); border-color: var(--je-tge-sel); color: #fff; font-weight: 600; }
         /* Keep the hidden focus target inside its scrolling pill, rather
            than absolutely positioning it against the fixed dialog frame. */
         #jellyfin-enhanced-panel .je-tge-toggle-pill { position: relative; }
@@ -609,7 +1129,8 @@
         #jellyfin-enhanced-panel .je-tge-cats { flex-direction: column; flex-wrap: nowrap; gap: 0; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; overflow: hidden; }
         #jellyfin-enhanced-panel .je-tge-cats .je-tge-cat { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 4px; }
         #jellyfin-enhanced-panel .je-tge-cats .je-tge-cat + .je-tge-cat { border-top: 1px solid rgba(255,255,255,0.07); }
-        #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill, #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill:has(input:checked) { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 10px; border: 0; border-radius: 6px; padding: 4px 8px; background: transparent; color: #fff; font-weight: 400; }
+        #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 10px; border: 0; border-radius: 6px; padding: 4px 8px; background: transparent; color: #fff; font-weight: 400; }
+        #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill:has(input:checked) { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 10px; border: 0; border-radius: 6px; padding: 4px 8px; background: transparent; color: #fff; font-weight: 400; }
         #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill:hover { background: rgba(255,255,255,0.05); }
         #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill input { position: static; opacity: 1; width: 18px; height: 18px; margin: 0; flex-shrink: 0; accent-color: var(--je-tge-accent); cursor: pointer; }
         #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill:has(input:not(:checked)) > span { color: rgba(255,255,255,0.68); }
@@ -632,8 +1153,6 @@
             #jellyfin-enhanced-panel .je-tge:not(.je-tge--reorder-cats) .je-tge-cat .je-cat-btn { display: none; }
             #jellyfin-enhanced-panel .je-tge-cats { margin-top: 8px; }
             #jellyfin-enhanced-panel .je-tge-body { padding: 12px 10px 14px; }
-
-
             #jellyfin-enhanced-panel .je-tge-expand { min-height: 44px; }
             #jellyfin-enhanced-panel .je-tge-move, #jellyfin-enhanced-panel .je-tge-step, #jellyfin-enhanced-panel .je-tge-cat .je-cat-btn { width: 44px; height: 44px; }
             #jellyfin-enhanced-panel .je-tge-pill, #jellyfin-enhanced-panel .je-tge-toggle-pill, #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill { min-height: 44px; }
@@ -648,11 +1167,16 @@
       const list = queryElement(root, ".je-tge-rows");
       if (!list) return;
       const touch = () => ctx.resetAutoCloseTimer?.();
-      let disposed = false;
+      const cardsFollow = (type, draw) => {
+        if (internal.cardsFollow) internal.cardsFollow(type, draw);
+        else draw();
+      };
+      let disposed = false, followLanguages = () => {
+      };
       const redrawScopes = (group) => {
         const block = root.querySelector(`[data-je-scope-block="${group}"]`);
         if (block) block.outerHTML = scopeBlockHtml(group, ctx);
-        JE.core.tagRenderer?.reinitialize?.(group === "ageRating" ? "agerating" : group);
+        cardsFollow(group, () => JE.core.tagRenderer?.reinitialize?.(group === "ageRating" ? "agerating" : group));
         document.dispatchEvent(new CustomEvent("je:tag-layout-changed"));
         touch();
       };
@@ -678,7 +1202,7 @@
       const priorityEditor = root.querySelector(".je-language-priority");
       if (priorityEditor instanceof HTMLFieldSetElement) {
         const M = mediaLanguage();
-        const priorityChoices = M.priorityChoices();
+        const priorityChoices = priorityLanguages(M, JE.t("audio_language_no_dialogue"));
         const priorityNames = new Map(priorityChoices.map((c) => [c.code, c.name]));
         let prioritySaving = false;
         const part = (selector, type) => {
@@ -749,9 +1273,11 @@
             prioritySaving = false;
             priorityEditor.disabled = false;
           }
+          if (JE.currentSettings === settings) cardsFollow("language", () => {
+            if (JE.currentSettings.languageTagsEnabled) JE.reinitializeLanguageTags?.();
+          });
           if (disposed || JE.currentSettings !== settings || !root.isConnected) return;
           syncPriority();
-          if (JE.currentSettings.languageTagsEnabled) JE.reinitializeLanguageTags?.();
           document.dispatchEvent(new CustomEvent("je:tag-layout-changed"));
           part("[data-language-priority-status]", HTMLElement).textContent = JE.t(failed ? "language_priority_save_failed" : "language_priority_saved");
           const row = queryElements(priorityEditor, "[data-language-priority-code]").find((el) => el.dataset.languagePriorityCode === focus.code);
@@ -792,7 +1318,7 @@
           }
           savePriority({ languageTagsPriority: own2 }, { code: action === "remove" ? own2[Math.min(i, own2.length - 1)] : code, action });
         });
-        syncPriority();
+        (followLanguages = syncPriority)();
       }
       const sync = () => {
         if (disposed || !root.isConnected) return;
@@ -844,7 +1370,7 @@
         JE.currentSettings.ratingTagsMinScore = Number(querySelect(box, "[data-rating-minimum]")?.value);
         JE.currentSettings.ratingTagsColorByScore = queryInput(box, "[data-rating-color]")?.checked;
         JE.saveUserSettings("settings.json", JE.currentSettings);
-        JE.reinitializeRatingTags?.();
+        cardsFollow("rating", () => JE.reinitializeRatingTags?.());
         internal.mediaTagsHub?.refreshPreview?.();
         document.dispatchEvent(new CustomEvent("je:tag-layout-changed"));
         touch();
@@ -964,18 +1490,10 @@
         if (languageKey) {
           JE.currentSettings[languageKey] = target instanceof HTMLInputElement && target.type === "checkbox" ? target.checked : target instanceof HTMLInputElement || target instanceof HTMLSelectElement ? target.value : void 0;
           JE.saveUserSettings("settings.json", JE.currentSettings);
-          if (JE.currentSettings.languageTagsEnabled) JE.reinitializeLanguageTags?.();
+          cardsFollow("language", () => {
+            if (JE.currentSettings.languageTagsEnabled) JE.reinitializeLanguageTags?.();
+          });
           document.dispatchEvent(new CustomEvent("je:tag-layout-changed"));
-          touch();
-          return;
-        }
-        const includeKey = target.dataset?.includeKey;
-        if (includeKey) {
-          JE.currentSettings[includeKey] = target instanceof HTMLInputElement ? target.checked : void 0;
-          JE.saveUserSettings("settings.json", JE.currentSettings);
-          if (JE.currentSettings.ratingTagsEnabled && typeof JE.reinitializeRatingTags === "function") {
-            JE.reinitializeRatingTags();
-          }
           touch();
         }
       });
@@ -984,9 +1502,10 @@
         if (disposed) return;
         disposed = true;
         document.removeEventListener("je:tag-layout-changed", sync);
+        JE.core.ui?.removeCss?.("je-tag-group-editor");
         if (internal.tagGroupEditor === api) internal.tagGroupEditor = null;
       };
-      const api = { sync, nextCap, dispose };
+      const api = { sync, nextCap, dispose, followLanguages: () => followLanguages() };
       internal.tagGroupEditor = api;
       ctx.onClose?.(dispose);
     };

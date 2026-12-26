@@ -351,26 +351,36 @@ test('focus containment holds with the new controls: Tab wraps from the grip to 
   assert.equal(h.document.activeElement, opener);
 });
 
-test('the page behind is inert while the dialog is open: outside focus comes back, the grip stays in the trap, close releases it', async t => {
+test('the page behind is out of reach while the dialog is open: outside focus comes back, the grip stays in the trap, close releases it', async t => {
   const h = setup(t);
+  const line = h.document.body.appendChild(h.document.createElement('div'));
+  line.id = 'je-messages';
   const opener = h.$('#opener');
   opener.focus();
   await h.open();
   const panel = h.panel();
-  assert.equal(opener.hasAttribute('inert'), true, 'the page behind is inert');
-  assert.equal(panel.hasAttribute('inert'), false);
-  assert.equal(panel.closest('[inert]'), null, 'the dialog itself is not');
-  assert.equal(h.grip().closest('[inert]'), null, 'the grip is inside the dialog');
-  assert.equal(h.preset('large').closest('[inert]'), null, 'so are the size presets');
+  assert.equal(opener.getAttribute('aria-hidden'), 'true', 'assistive tech skips the page behind');
+  assert.equal(line.closest('[aria-hidden]'), null, 'JE\'s messages are read while the panel is open');
+  const sheet = h.$('#jePanelSheet');
+  assert.equal(sheet.nextElementSibling, panel, 'a clear sheet lies between the page and the dialog');
+  assert.match(sheet.style.cssText, /position: fixed; top: 0px; right: 0px; bottom: 0px; left: 0px/, 'over the whole page, without `inset`, which old TVs do not know');
+  assert.ok(Number(sheet.style.zIndex) < Number(panel.style.zIndex));
+  assert.equal(h.document.querySelector('[inert]'), null, 'inert would restyle every element of the page, twice');
+  assert.equal(panel.closest('[aria-hidden]'), null, 'the dialog itself is not hidden');
+  assert.equal(h.grip().closest('[aria-hidden]'), null, 'the grip is inside the dialog');
+  assert.equal(h.preset('large').closest('[aria-hidden]'), null, 'so are the size presets');
 
-  // A script (or a browser without inert) focusing the page behind: focus comes back to where it was.
+  // A script focusing the page behind: focus comes back to where it was.
   const grip = h.grip();
   grip.focus();
   opener.focus();
   assert.equal(h.document.activeElement, grip, 'focus returns to the last control inside');
   const press = new h.window.MouseEvent('mousedown', { bubbles: true, cancelable: true });
-  opener.dispatchEvent(press);
-  assert.equal(press.defaultPrevented, true, 'a press on the page behind does not blur the dialog');
+  sheet.dispatchEvent(press);
+  assert.equal(press.defaultPrevented, true, 'a press beside the dialog does not blur it');
+  const download = new h.window.MouseEvent('click', { bubbles: true, cancelable: true });
+  opener.dispatchEvent(download);
+  assert.equal(download.defaultPrevented, false, 'what a script clicks goes through: a file is downloaded by the click on a link');
   const inside = new h.window.MouseEvent('mousedown', { bubbles: true, cancelable: true });
   h.preset('large').dispatchEvent(inside);
   assert.equal(inside.defaultPrevented, false, 'presses inside the dialog are untouched');
@@ -385,7 +395,8 @@ test('the page behind is inert while the dialog is open: outside focus comes bac
   assert.equal(h.document.activeElement, h.preset('default'));
 
   h.close();
-  assert.equal(opener.hasAttribute('inert'), false, 'close releases the page');
+  assert.equal(opener.hasAttribute('aria-hidden'), false, 'close releases the page');
+  assert.equal(h.$('#jePanelSheet'), null);
   assert.equal(h.document.activeElement, opener, 'focus goes back to the opener');
   card.focus();
   opener.focus();
@@ -393,6 +404,14 @@ test('the page behind is inert while the dialog is open: outside focus comes bac
   const after = new h.window.MouseEvent('mousedown', { bubbles: true, cancelable: true });
   opener.dispatchEvent(after);
   assert.equal(after.defaultPrevented, false, 'and its presses are no longer guarded');
+});
+
+test('the rules for the content of the panel come into the head when the panel is built: Custom CSS in the body still wins over them', async t => {
+  const h = setup(t);
+  assert.equal(h.$('#je-panel-content'), null, 'not before anybody opens the settings');
+  await h.open();
+  assert.equal(h.$('#je-panel-content').parentElement, h.document.head);
+  assert.match(h.$('#je-panel-content').textContent, /max-width: 768px[^]*max-width: 420px[^]*#jellyfin-enhanced-panel kbd [^]*\.je-quality-cat-row /);
 });
 
 test('body-retargeted presses and focusout with no destination keep focus inside', async t => {
@@ -430,7 +449,7 @@ test('an element that was already inert before the panel opened stays inert afte
   await h.JE.showEnhancedPanel(); // the toggle closes it
   assert.equal(h.panel(), null);
   assert.equal(already.hasAttribute('inert'), true);
-  assert.equal(h.$('#opener').hasAttribute('inert'), false);
+  assert.equal(h.$('#opener').hasAttribute('aria-hidden'), false);
 });
 
 test('closing drops the window listeners: a resize after close changes nothing and a new panel wires its own', async t => {
@@ -581,7 +600,7 @@ for (const method of ['pushState', 'replaceState']) test(`shared navigation ${me
   const panel = h.panel();
   h.window.history[method]({}, '', '#/hidden-content');
   assert.equal(h.panel(), null);
-  assert.equal(h.$('#opener').hasAttribute('inert'), false);
+  assert.equal(h.$('#opener').hasAttribute('aria-hidden'), false);
   assert.equal(nav.getNavCallbackCount(), baseline);
   assert.equal(cleanups, 1);
   const outside = h.document.createElement('button');
@@ -618,7 +637,7 @@ for (const page of [true, false]) test(`Manage Hidden Content closes before open
   h.context().onClose(() => steps.push('close'));
   btn.click();
   assert.equal(h.panel(), null);
-  assert.equal(h.$('#opener').hasAttribute('inert'), false);
+  assert.equal(h.$('#opener').hasAttribute('aria-hidden'), false);
   assert.deepEqual(steps, ['close', page ? 'page' : 'modal']);
 });
 
@@ -639,6 +658,8 @@ for (const transition of ['user', 'round-trip', 'server', 'unannounced', 'reject
     let loads = 0, shortcuts = 0;
     h.JE.loadSettings = () => { loads++; return h.JE.userConfig.settings; };
     h.JE.initializeShortcuts = () => shortcuts++;
+    // Nothing loaded that could be shown at once: the panel waits for the document.
+    h.JE.userConfig.settingsRevision = null;
     const opening = h.open();
     assert.equal(h.panel(), null, 'the GET is still pending');
     if (transition === 'server') server = 'server-b';
@@ -667,7 +688,7 @@ for (const transition of ['user', 'round-trip', 'server', 'unannounced', 'reject
       assert.equal(loads, 0);
       assert.equal(shortcuts, 0);
       assert.equal(h.panel(), null, 'stale opening cannot create a dialog');
-      assert.equal(h.$('#opener').hasAttribute('inert'), false);
+      assert.equal(h.$('#opener').hasAttribute('aria-hidden'), false);
     }
   });
 }

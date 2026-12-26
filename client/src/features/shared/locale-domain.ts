@@ -6,8 +6,8 @@ export interface LocaleResult {translations: Record<string,string>; usedLang: st
  * Object.defineProperty cost about 4 ms of main thread on every page load (two locales, cold code).
  */
 function isTranslations(value: object): value is Record<string,string> {
- for (const [key, text] of Object.entries(value)) {
-  if (typeof text !== 'string') throw new Error(`Invalid translation: ${key}`);
+ for (const key of Object.keys(value)) {
+  if (typeof Reflect.get(value, key) !== 'string') throw new Error(`Invalid translation: ${key}`);
  }
  return true;
 }

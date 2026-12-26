@@ -19,11 +19,11 @@
 
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
-  var export4 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
-  var export9 = /* @__PURE__ */ sharedExport(shared2, "own");
-  var export10 = /* @__PURE__ */ sharedExport(shared2, "record");
-  var export11 = /* @__PURE__ */ sharedExport(shared2, "records");
-  var export12 = /* @__PURE__ */ sharedExport(shared2, "stringList");
+  var export52 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export10 = /* @__PURE__ */ sharedExport(shared2, "own");
+  var export11 = /* @__PURE__ */ sharedExport(shared2, "record");
+  var export12 = /* @__PURE__ */ sharedExport(shared2, "records");
+  var export13 = /* @__PURE__ */ sharedExport(shared2, "stringList");
 
   // client/src/features/media-tags/types/direct-play/card-watch.ts
   function createCardWatch(host) {
@@ -723,13 +723,13 @@
 
   // client/src/features/media-tags/types/direct-play/tag-direct-play.ts
   function isTimedOut(error) {
-    return export4(error) && error.timedOut === true;
+    return export52(error) && error.timedOut === true;
   }
   function storedResult(value) {
     return {
       directPlay: value.directPlay === true,
       remux: value.remux === true,
-      reasons: export12(value.reasons),
+      reasons: export13(value.reasons),
       container: typeof value.container === "string" ? value.container : null,
       video: typeof value.video === "string" ? value.video : null,
       audio: typeof value.audio === "string" ? value.audio : null
@@ -877,7 +877,7 @@ ${name}=${value}`;
       } catch {
         inNetwork = {};
       }
-      const net = String(export10(inNetwork).IsInNetwork);
+      const net = String(export11(inNetwork).IsInNetwork);
       const saved = parseInt(appSetting(`maxbitrate-Video-${net}`) || "0", 10) || 0;
       if (saved > 0) return saved;
       return flag(appSetting(`enableautobitratebitrate-Video-${net}`), true) ? profile.MaxStreamingBitrate || DEFAULT_BITRATE : 15e5;
@@ -896,7 +896,7 @@ ${name}=${value}`;
       return isProfile(copy) ? copy : profile;
     }
     function isProfile(p) {
-      return export4(p) && Array.isArray(p.DirectPlayProfiles);
+      return export52(p) && Array.isArray(p.DirectPlayProfiles);
     }
     function build() {
       const b = browserFlags();
@@ -919,7 +919,7 @@ ${name}=${value}`;
         const shell = typeof window !== "undefined" ? profileWindow().NativeShell?.AppHost : null;
         const version = export1() && export0().appVersion?.() || "";
         const native = typeof shell?.getDeviceProfile === "function" ? shell.getDeviceProfile(builder, version) : null;
-        if (export4(native) && typeof native.then === "function") {
+        if (export52(native) && typeof native.then === "function") {
           const pending = Promise.resolve(native).then((answer) => {
             if (!isProfile(answer) || own !== builds) return;
             const profile2 = recording(() => withHostSettings(profileSettings, clone(answer), b));
@@ -976,16 +976,16 @@ ${name}=${value}`;
       return value;
     }
     function classify(info, sourceId = "") {
-      const answers = export10(info).MediaSources;
+      const answers = export11(info).MediaSources;
       const sources = Array.isArray(answers) ? answers : [];
-      const source = sourceId && export11(sources).find((s) => s.Id === sourceId) || sources[0] || null;
-      if (!export4(source)) return null;
-      let reasons = Array.isArray(source.TranscodeReasons) ? export12(source.TranscodeReasons) : typeof source.TranscodeReasons === "string" ? source.TranscodeReasons.split(/[,\s]+/).filter(Boolean) : [];
+      const source = sourceId && export12(sources).find((s) => s.Id === sourceId) || sources[0] || null;
+      if (!export52(source)) return null;
+      let reasons = Array.isArray(source.TranscodeReasons) ? export13(source.TranscodeReasons) : typeof source.TranscodeReasons === "string" ? source.TranscodeReasons.split(/[,\s]+/).filter(Boolean) : [];
       if (!reasons.length && typeof source.TranscodingUrl === "string") {
         const match = /[?&]TranscodeReasons=([^&]+)/i.exec(source.TranscodingUrl);
         if (match?.[1]) reasons = decodeURIComponent(match[1]).split(",").filter(Boolean);
       }
-      const streams = export11(source.MediaStreams);
+      const streams = export12(source.MediaStreams);
       const video = streams.find((s) => s.Type === "Video");
       const audio = streams.find((s) => s.Type === "Audio" && s.Index === source.DefaultAudioStreamIndex) || streams.find((s) => s.Type === "Audio");
       const directPlay = source.SupportsDirectPlay === true;
@@ -1002,7 +1002,7 @@ ${name}=${value}`;
     function describe(result, label) {
       const parts = [];
       for (const reason of result.reasons) {
-        const [key, fact] = export9(REASONS, reason) || ["status_tag_dp_reason_other"];
+        const [key, fact] = export10(REASONS, reason) || ["status_tag_dp_reason_other"];
         const text = JE.t(key, { value: fact && result[fact] || "" }).trim();
         if (text && !parts.includes(text)) parts.push(text);
       }

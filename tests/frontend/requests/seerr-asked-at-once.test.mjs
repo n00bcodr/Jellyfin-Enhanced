@@ -1,0 +1,335 @@
+// A press on Request answers at once, also when Seerr is slow or dead: every card and window shows it with the press, and
+// everything is as it was when Seerr did not take it. No test here waits between a press and what it looks at.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { deferred, disablingBlurs, plain } from '../helpers/harness.mjs';
+import { requestDialogs } from '../helpers/seerr-dialogs.mjs';
+import { advance, settle } from '../helpers/runtime/clock.mjs';
+
+const REFUSED = { status: 409, responseJSON: { message: 'Seerr says no', requestOutcome: 'rejected' } };
+const LOST = Object.assign(new Error('no answer'), { name: 'AbortError' });
+const film = (id, more = {}) => ({ id, mediaType: 'movie', title: `Film ${id}`, ...more });
+
+/** Cards on a page over a Seerr whose answers the test gives: `sent` holds each request with its `resolve` and `reject`. */
+function page(t, { config = {}, details = async () => ({}) } = {}) {
+  const sent = [], reads = [], taps = [];
+  const h = requestDialogs(t, { core: {
+    api: {
+      fetch: async url => { const path = String(url).split('/jellyseerr')[1]; reads.push(path); return /^\/(movie|tv)\/\d+$/.test(path) ? details(path) : {}; },
+      plugin: (path, options) => { const answer = deferred(); sent.push({ path, body: plain(options.body), ...answer }); return answer.promise; },
+    },
+    ui: { isTvLayout: () => false, addTouchTapListener() {}, addDelegatedTouchTapListener(_root, resolve, onTap) { taps.push({ resolve, onTap }); } },
+  } });
+  Object.assign(h.JE.pluginConfig, { JellyseerrEnabled: true, JellyseerrShowAdvanced: false, ...config });
+  h.api.shouldShowAdvanced = () => h.JE.pluginConfig.JellyseerrShowAdvanced;
+  for (const file of ['badges', 'cards', 'buttons', 'results']) h.load(`jellyseerr/ui/ui-${file}.js`);
+  const row = h.document.createElement('div'), outside = h.document.createElement('div');
+  h.document.body.append(row, outside);
+  const over = (card, type) => card.querySelector('.cardScalable').dispatchEvent(new h.window.MouseEvent(type, { bubbles: true, relatedTarget: outside }));
+  return Object.assign(h, {
+    sent, row, titleReads: () => reads.filter(path => /^\/(movie|tv)\/\d+$/.test(path)),
+    card(item, open = true) { const card = h.ui.createJellyseerrCard(item, true, true); row.append(card); if (open) over(card, 'mouseover'); return card; },
+    leave: card => over(card, 'mouseout'), enter: card => over(card, 'mouseover'),
+    /** A finger on the poster of a card whose row knows of it. */
+    tap(card) {
+      const poster = card.querySelector('.jellyseerr-poster-image');
+      poster.addEventListener('touchend', event => { for (const { resolve, onTap } of taps) { const hit = resolve(poster); if (hit) onTap(event, hit); } }, { once: true });
+      poster.dispatchEvent(new h.window.Event('touchend', { bubbles: true, cancelable: true }));
+    },
+    button: card => card.querySelector('.jellyseerr-request-button'),
+    asked: card => [card.querySelector('.jellyseerr-status-badge')?.classList.contains('status-requested') ?? false, card.querySelector('.jellyseerr-request-button')?.disabled ?? null],
+  });
+}
+
+test('one press marks every card of the film, and a refusal takes exactly that back and says it once', async t => {
+  const h = page(t);
+  const first = h.card(film(1)), again = h.card(film(1)), series = h.card({ id: 1, mediaType: 'tv', name: 'Series 1' }), other = h.card(film(2));
+  const before = h.row.innerHTML;
+  h.button(first).click();
+  assert.deepEqual([first, again, series, other].map(h.asked), [[true, true], [true, true], [false, false], [false, false]]);
+  assert.equal(h.sent.length, 0, 'shown before anything was sent');
+  await settle();
+  assert.deepEqual(h.sent.map(({ body }) => body), [{ mediaType: 'movie', mediaId: 1 }]);
+  h.sent[0].reject(REFUSED); await settle();
+  assert.equal(h.row.innerHTML, before);
+  assert.deepEqual(h.toasts, ['jellyseerr_not_requested Seerr says no']);
+  assert.deepEqual(h.titleReads(), []);
+});
+
+test('a Seerr that never answers holds nothing up: the press is on screen, and what it was comes back with the end of the wait', async t => {
+  const h = page(t, { details: async () => ({ id: 1, mediaInfo: { status: 1 } }) });
+  const card = h.card(film(1));
+  h.button(card).click();
+  await advance(25_000);
+  assert.deepEqual(h.asked(card), [true, true]);
+  h.sent[0].reject(LOST); await settle();
+  assert.deepEqual(h.asked(card), [false, false]);
+  assert.match(h.toasts[0], /^Film 1: Request status unknown/);
+  assert.deepEqual(h.titleReads(), ['/movie/1'], 'nobody knows: Seerr is asked once');
+});
+
+test('a request whose outcome was unknown and that Seerr has after all is shown', async t => {
+  const h = page(t, { details: async () => ({ id: 1, mediaInfo: { status: 2, requests: [] } }) });
+  const card = h.card(film(1));
+  h.button(card).click(); await settle();
+  h.sent[0].reject(LOST); await settle();
+  assert.equal(h.button(card).disabled, true);
+  assert.equal(h.sent.length, 1, 'never sent again by itself');
+});
+
+test('a card and an overview that are drawn while a request is on its way show it too, and are taken back with the rest', async t => {
+  const h = page(t);
+  const card = h.card(film(1));
+  h.button(card).click();
+  h.leave(card); h.enter(card);
+  assert.deepEqual(h.asked(card), [true, true]);
+  const late = h.card(film(1));
+  assert.deepEqual(h.asked(late), [true, true]);
+  await settle(); h.sent[0].reject(REFUSED); await settle();
+  assert.deepEqual([card, late].map(h.asked), [[false, false], [false, false]]);
+});
+
+test('what Seerr took stays on the cards, waiting or approved as Seerr says, without a read', async t => {
+  for (const [status, media] of [[1, 2], [2, 3]]) {
+    const h = page(t), item = film(1), card = h.card(item);
+    h.button(card).click(); await settle();
+    h.sent[0].resolve({ id: 9, status, media: { status: 1 } }); await settle();
+    assert.equal(item.mediaInfo.status, media);
+    h.leave(card); h.enter(card);
+    assert.equal(h.button(card).disabled, true);
+    assert.deepEqual(h.titleReads(), []);
+    assert.deepEqual(h.toasts, []);
+  }
+});
+
+test('the regular and the 4K copy are asked for beside each other, and only the refused one comes back', async t => {
+  const h = page(t, { config: { JellyseerrEnable4KRequests: true } });
+  h.load('jellyseerr/jellyseerr.js');
+  const card = h.card(film(1)), arrow = () => card.querySelector('.jellyseerr-split-arrow');
+  h.button(card).click();
+  arrow().click(); h.document.querySelector('.jellyseerr-4k-popup-item').click();
+  assert.deepEqual([h.button(card).disabled, arrow().disabled, !!h.document.querySelector('.jellyseerr-4k-popup')], [true, true, false]);
+  await settle();
+  const fourK = h.sent.filter(({ body }) => body.is4k === true);
+  assert.deepEqual([h.sent.length, fourK.length], [2, 1], 'neither waits for the other');
+  fourK[0].reject(REFUSED); await settle();
+  assert.deepEqual([h.button(card).disabled, arrow().disabled], [true, false]);
+});
+
+test('another person who signs in meanwhile finds the cards as they were, and hears of nothing', async t => {
+  const h = page(t), card = h.card(film(1));
+  h.button(card).click(); await settle();
+  h.signIn('guest');
+  assert.deepEqual(h.asked(card), [false, false]);
+  assert.deepEqual(plain(h.JE.internals.jellyseerrCore?.own?.seerrAsked ?? []), []);
+  h.sent[0].reject(REFUSED); await settle();
+  assert.deepEqual(h.asked(card), [false, false]);
+  assert.deepEqual(h.toasts, []);
+});
+
+const server = (id, name) => ({ id, name, is4k: false, isDefault: id === 1, activeProfileId: 1, activeDirectory: '/a', qualityProfiles: [{ id: 1, name: 'HD' }, { id: 2, name: 'Any' }], rootFolders: [{ id: 1, path: '/a' }, { id: 2, path: '/b' }], tags: [] });
+const OPTIONS = { servers: [server(1, 'Main'), server(2, 'Other')], tags: [], users: [], currentUserId: null };
+/** Opens the window and fills it; the last window on the page is the one that shows. */
+async function open(h, kind) {
+  const opening = h.open[kind](), asked = h.options.length;
+  await settle();
+  if (h.options.length > asked || kind === 'movie') h.options.at(-1).resolve(OPTIONS);
+  await opening; await advance(200);
+  const dialog = h.dialogs().filter(one => one.getAttribute('aria-hidden') !== 'true').at(-1);
+  const field = name => dialog.querySelector(`#${kind === 'season' ? 'tv' : 'movie'}-${name}`);
+  return { dialog, field, choose(name, value) { field(name).value = value; field(name).dispatchEvent(new h.window.Event('change', { bubbles: true })); },
+    chosen: () => ['server', 'quality', 'folder'].map(name => field(name).value),
+    press: () => dialog.querySelector('.jellyseerr-modal-button-primary').click(), closed: () => dialog.getAttribute('aria-hidden') === 'true' || !dialog.isConnected };
+}
+
+test('the film window goes with the press and marks the cards; after a refusal it opens again with what was chosen, for that person only', async t => {
+  const h = page(t, { config: { JellyseerrShowAdvanced: true } }), card = h.card(film(7), false);
+  const first = await open(h, 'movie');
+  first.choose('server', '2'); first.choose('quality', '2'); first.choose('folder', '/b');
+  first.press();
+  assert.equal(first.closed(), true);
+  assert.deepEqual(h.asked(card), [true, null]);
+  await settle();
+  assert.deepEqual(h.sent.map(({ body }) => [body.mediaId, body.serverId, body.profileId, body.rootFolder]), [[7, 2, 2, '/b']]);
+  h.sent[0].reject(REFUSED); await settle();
+  assert.deepEqual(h.asked(card), [false, null]);
+  assert.deepEqual(h.toasts, ['jellyseerr_not_requested Seerr says no']);
+  assert.deepEqual((await open(h, 'movie')).chosen(), ['2', '2', '/b']);
+  h.signIn('guest');
+  assert.deepEqual((await open(h, 'movie')).chosen(), ['1', '1', '/a']);
+});
+
+test('the season window goes with the press; after a refusal it opens again with the seasons that were ticked', async t => {
+  const h = page(t), card = h.card({ id: 42, mediaType: 'tv', name: 'Show' }, false);
+  h.api.fetchRequestSettings = async () => ({ partialRequestsEnabled: true, enableSpecialEpisodes: false });
+  h.api.fetchTvShowDetails = async () => ({ id: 42, name: 'Show', externalIds: { tvdbId: 1 }, seasons: [1, 2, 3].map(seasonNumber => ({ seasonNumber, episodeCount: 8, airDate: '2020-01-01' })) });
+  const boxes = ({ dialog }) => [...dialog.querySelectorAll('.jellyseerr-season-item .jellyseerr-season-checkbox')];
+  const first = await open(h, 'season');
+  boxes(first)[1].checked = true;
+  first.press();
+  assert.equal(first.closed(), true);
+  assert.deepEqual(h.asked(card), [true, null]);
+  await settle();
+  assert.deepEqual(h.sent.map(({ body }) => body.seasons), [[2]]);
+  h.sent[0].reject(REFUSED); await settle();
+  assert.deepEqual(h.asked(card), [false, null]);
+  assert.deepEqual(h.toasts, ['jellyseerr_not_requested Seerr says no']);
+  assert.deepEqual(boxes(await open(h, 'season')).map(box => box.checked), [false, true, false]);
+});
+
+test('a collection answers with the press on all its films, and none says that it was requested before it is sent', async t => {
+  const h = page(t), cards = [1, 2, 3].map(id => h.card(film(id)));
+  h.api.fetchCollectionDetails = async () => ({ parts: [1, 2, 3].map(id => ({ id, title: `Film ${id}` })) });
+  h.expectConsoleError(/Failed to request movie 2/);
+  const says = () => cards.map(card => [h.button(card).textContent, h.asked(card)[0]]);
+  const REQUESTED = ['jellyseerr_btn_requested', true], WAITS = ['jellyseerr_btn_requesting', false], IDLE = ['jellyseerr_btn_request', false];
+  assert.deepEqual(says(), [IDLE, IDLE, IDLE]);
+  const window = await open(h, 'collection');
+  window.press();
+  assert.equal(window.closed(), true);
+  assert.deepEqual(says(), [REQUESTED, WAITS, WAITS]);
+  assert.ok(cards.every(card => h.button(card).disabled));
+  assert.deepEqual(h.toasts, ['jellyseerr_btn_requesting 3 jellyseerr_toast_movies']);
+  await settle();
+  const late = h.card(film(3));
+  assert.deepEqual([h.button(late).textContent, h.asked(late)[0]], WAITS, 'a card drawn meanwhile too');
+  const again = await open(h, 'collection');
+  assert.deepEqual([...again.dialog.querySelectorAll('.jellyseerr-collection-movie-row .jellyseerr-season-status')].map(status => status.textContent).slice(1), ['jellyseerr_btn_requesting', 'jellyseerr_btn_requesting']);
+  assert.equal(h.sent.length, 1, 'the quota is counted with each');
+  h.sent[0].resolve({ id: 1, status: 2 }); await settle();
+  assert.deepEqual([h.sent.length, ...says().slice(1)], [2, REQUESTED, WAITS]);
+  h.sent[1].reject(REFUSED); await settle();
+  assert.deepEqual([h.sent.length, ...says().slice(1)], [3, IDLE, REQUESTED]);
+  h.sent[2].resolve({ id: 3, status: 2 }); await settle();
+  assert.deepEqual(cards.map(card => h.asked(card)[0]), [true, false, true]);
+  assert.equal(h.toasts.at(-1), 'jellyseerr_toast_collection_requested 2 of 3 jellyseerr_toast_movies jellyseerr_toast_collection_failed_count');
+});
+
+test('an OK that is held down a moment too long presses nothing of what has the focus next', async t => {
+  const h = page(t), opened = [];
+  h.JE.pluginConfig.JellyseerrUseMoreInfoModal = true;
+  h.JE.jellyseerrMoreInfo = { open: (...title) => { opened.push(title); } };
+  const card = h.card(film(1)), poster = card.querySelector('.jellyseerr-poster-image');
+  const key = (type, repeat = false) => { const event = new h.window.KeyboardEvent(type, { key: 'Enter', repeat, bubbles: true, cancelable: true }); h.document.activeElement.dispatchEvent(event); return event.defaultPrevented; };
+  h.button(card).focus();
+  key('keydown'); h.button(card).click();
+  assert.equal(h.document.activeElement, poster);
+  const overview = () => card.querySelector('.jellyseerr-overview'), before = overview();
+  assert.equal(key('keydown', true), true);
+  assert.equal(overview(), before); assert.deepEqual(opened, []);
+  key('keyup'); key('keydown');
+  assert.ok(overview() !== before || opened.length, 'the next press counts');
+  await settle(); h.sent[0].resolve({ id: 1, status: 2 }); await settle();
+});
+
+test('an OK that opened something does not press the Request button in it, until it is let go', async t => {
+  const h = page(t);
+  h.JE.core.ui.isTvLayout = () => true;
+  const card = h.card(film(1), false), poster = card.querySelector('.jellyseerr-poster-image');
+  const key = (type, repeat = false) => { const event = new h.window.KeyboardEvent(type, { key: 'Enter', repeat, bubbles: true, cancelable: true }); h.document.activeElement.dispatchEvent(event); return event.defaultPrevented; };
+  poster.focus(); key('keydown');
+  assert.equal(h.document.activeElement, h.button(card), 'its overview, with Request under the focus');
+  assert.equal(key('keydown', true), true);
+  key('keyup');
+  assert.equal(key('keydown'), false, 'the next one is the button\'s');
+  key('keyup');
+  await open(h, 'collection');
+  assert.equal(key('keydown', true), true, 'and so for a window');
+  key('keyup');
+  assert.equal(key('keydown', true), false);
+});
+
+test('the browser asks before the page is closed over films of a collection that were not sent yet, and never after', async t => {
+  const h = page(t);
+  const asks = () => { const leave = new h.window.Event('beforeunload', { cancelable: true }); h.window.dispatchEvent(leave); return leave.defaultPrevented; };
+  h.api.fetchCollectionDetails = async () => ({ parts: [1, 2].map(id => ({ id, title: `Film ${id}` })) });
+  (await open(h, 'collection')).press(); await settle();
+  assert.deepEqual([h.sent.length, asks()], [1, true]);
+  h.sent[0].resolve({ id: 1, status: 2 }); await settle();
+  assert.deepEqual([h.sent.length, asks()], [2, false], 'the last one is on its way');
+});
+
+test('a film that was just asked for from its card is not chosen again in its collection', async t => {
+  const h = page(t), card = h.card(film(1));
+  h.api.fetchCollectionDetails = async () => ({ parts: [1, 2].map(id => ({ id, title: `Film ${id}` })) });
+  h.button(card).click(); await settle();
+  const { dialog, press } = await open(h, 'collection');
+  assert.deepEqual([...dialog.querySelectorAll('.jellyseerr-collection-movie-row input')].map(box => [box.checked, box.disabled]), [[false, true], [true, false]]);
+  press(); await settle();
+  assert.deepEqual(h.sent.map(({ body }) => body.mediaId), [1, 2]);
+});
+
+test('an overview opened by a tap still closes with a tap beside the card once Seerr has the request', async t => {
+  const h = page(t), card = h.card(film(1));
+  h.leave(card); assert.equal(card.querySelector('.jellyseerr-overview'), null);
+  h.tap(card); await advance(1);
+  h.button(card).click(); await settle();
+  h.sent[0].resolve({ id: 9, status: 2 }); await settle(); await advance(1);
+  assert.ok(card.querySelector('.jellyseerr-overview'));
+  h.document.body.click();
+  assert.equal(card.querySelector('.jellyseerr-overview'), null);
+});
+
+test('one season taken and the next refused: the cards show what Seerr has, not what was before both', async t => {
+  const h = page(t), card = h.card({ id: 42, mediaType: 'tv', name: 'Show' }, false);
+  h.api.fetchRequestSettings = async () => ({ partialRequestsEnabled: true, enableSpecialEpisodes: false });
+  let mediaInfo;
+  h.api.fetchTvShowDetails = async () => ({ id: 42, name: 'Show', mediaInfo, externalIds: { tvdbId: 1 }, seasons: [1, 2].map(seasonNumber => ({ seasonNumber, episodeCount: 8, airDate: '2020-01-01' })) });
+  for (const season of [0, 1]) {
+    const window = await open(h, 'season');
+    window.dialog.querySelectorAll('.jellyseerr-season-item .jellyseerr-season-checkbox')[season].checked = true;
+    window.press();
+  }
+  await settle();
+  h.sent[0].resolve({ id: 1, status: 2 }); await settle();
+  mediaInfo = { status: 3, requests: [] };
+  h.sent[1].reject(REFUSED); await settle();
+  assert.deepEqual(h.sent.map(({ body }) => body.seasons), [[1], [2]]);
+  assert.equal(card.querySelector('.jellyseerr-status-badge').style.display, 'flex');
+  assert.equal(h.asked(card)[0], true);
+});
+
+test('a refused show opens again with its TVDB match too, also when another title was asked for since', async t => {
+  const h = page(t);
+  h.api.fetchTvShowDetails = async id => ({ id, name: 'Show', externalIds: {}, seasons: [{ seasonNumber: 1, episodeCount: 8, airDate: '2020-01-01' }] });
+  h.api.fetchSonarrLookup = async () => [{ tvdbId: 77, title: 'Show' }];
+  const first = await open(h, 'season');
+  first.dialog.querySelector('#jellyseerr-tvdb-id').value = '77'; first.press(); await settle();
+  h.sent[0].reject(REFUSED); await settle();
+  void h.ui.showSeasonSelectionModal(43, 'tv', 'Other', null); await advance(200);
+  const other = h.dialogs().at(-1);
+  other.querySelector('#jellyseerr-tvdb-id').value = '5'; other.querySelector('.jellyseerr-modal-button-primary').click(); await settle();
+  const again = (await open(h, 'season')).dialog;
+  assert.equal(again.querySelector('#jellyseerr-tvdb-id').value, '77');
+  assert.equal(again.querySelector('.jellyseerr-tvdb-match-row').classList.contains('selected'), true);
+});
+
+test('the focus of a pressed Request button goes to its card, not to the top of the page', async t => {
+  const h = page(t), card = h.card(film(1));
+  h.button(card).focus(); h.button(card).click();
+  assert.equal(h.document.activeElement, card.querySelector('.jellyseerr-poster-image'));
+});
+
+for (const kind of ['movie', 'season']) test(`${kind}: after a refusal the focus is on the card its window was opened from, also when the request limit opens a dialog`, async t => {
+  for (const [message, limit] of [['Seerr says no', false], ['Movie Quota exceeded.', true]]) {
+    const h = page(t, { config: { JellyseerrShowAdvanced: kind === 'movie', JellyseerrShowQuotaInfo: true } }), { toast } = h.JE;
+    delete h.JE.core.ui;
+    h.load('core/ui-kit.js'); // (the real one gives the focus back)
+    h.JE.toast = toast;
+    const atDialog = [];
+    h.window.Dashboard = { alert: () => atDialog.push(h.document.activeElement) };
+    const card = h.card(kind === 'movie' ? film(7) : { id: 42, mediaType: 'tv', name: 'Show' }), button = h.button(card), poster = card.querySelector('.jellyseerr-poster-image');
+    disablingBlurs(button);
+    button.focus();
+    const { press, closed } = await open(h, kind);
+    press();
+    assert.equal(closed(), true);
+    await settle();
+    assert.equal(h.document.activeElement, poster);
+    h.sent[0].reject({ status: 403, responseJSON: { message } }); await settle();
+    assert.equal(button.disabled, false);
+    assert.equal(h.document.activeElement, poster);
+    assert.deepEqual(h.toasts, limit ? [] : ['jellyseerr_not_requested Seerr says no']);
+    assert.deepEqual(atDialog, limit ? [poster] : [], 'Jellyfin\'s dialog gives the focus back to what had it when it opened');
+  }
+});

@@ -13,7 +13,7 @@
 //                     src/href is set to one, or CSS/markup text with `@import`/`url(http…)`/`<script src="http…">`/
 //                     `<link href="http…">`. Links the user clicks (<a href>) and content images are not loads.
 import {
-  calleeName, findProperty, functionOf, lastName, lineOf, receiverOf, resolve, scopeName, snippet, ts, unwrap, walk,
+  calleeName, findProperty, functionOf, lastName, lineOf, receiverOf, resolve, scopeName, snippet, ts, unwrap, walk, nodesOf,
 } from './lib.mjs';
 
 const violation = (rule, node) => ({
@@ -123,18 +123,22 @@ export function isRemoteLoad(node) {
     const left = unwrap(node.left);
     return ts.isPropertyAccessExpression(left) && ['src', 'href'].includes(left.name.text) && createsLoaderElement(left.expression) && isRemote(node.right);
   }
-  if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) return REMOTE_TEXT.test(node.text);
+  if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) return node.text.includes('//') && REMOTE_TEXT.test(node.text);
   return false;
 }
+
+/** The kinds of node isBodyWideObserve, isDomPollingInterval and isRemoteLoad can say yes to. */
+const LOOKED_AT = [ts.SyntaxKind.CallExpression, ts.SyntaxKind.NewExpression, ts.SyntaxKind.BinaryExpression, ts.SyntaxKind.StringLiteral,
+  ts.SyntaxKind.NoSubstitutionTemplateLiteral, ts.SyntaxKind.TemplateHead, ts.SyntaxKind.TemplateMiddle, ts.SyntaxKind.TemplateTail];
 
 export function scanPerformance(project) {
   const out = [];
   for (const sf of project.files) {
-    walk(sf, node => {
+    for (const node of nodesOf(sf, ...LOOKED_AT)) {
       if (isBodyWideObserve(node)) out.push(violation('R3-body-observer', node));
       if (isDomPollingInterval(node)) out.push(violation('R5-interval-dom', node));
       if (isRemoteLoad(node)) out.push(violation('R6-remote-asset', node));
-    });
+    }
   }
   return out.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
 }

@@ -47,18 +47,21 @@ export function createAudit(m: AuditDeps) {
                     const users = asObjects(data);
                     var withIssues = users.filter(function(u) { return u.linked && asList(u.issues).length > 0; });
                     var ok         = users.filter(function(u) { return u.linked && asList(u.issues).length === 0; });
-                    var unlinked   = users.filter(function(u) { return !u.linked; });
+                    // Seerr's user list could not be read for these, so nobody knows whether they are linked.
+                    const isUnchecked = function(u: JsonObject) { return !u.linked && u.checked === false; };
+                    var unchecked  = users.filter(isUnchecked);
+                    var unlinked   = users.filter(function(u) { return !u.linked && !isUnchecked(u); });
 
                     // Summary panel with a title line and chip-based counts
                     var summaryEl = document.createElement('div');
                     summaryEl.className = 'je-audit-summary';
                     var summaryTitle = document.createElement('div');
                     summaryTitle.className = 'je-audit-summary-title';
-                    if (withIssues.length === 0 && unlinked.length === 0) {
+                    if (withIssues.length === 0 && unlinked.length === 0 && unchecked.length === 0) {
                         summaryTitle.textContent = '✅ All ' + ok.length + ' linked user(s) have the required permissions.';
                         summaryEl.appendChild(summaryTitle);
                     } else {
-                        summaryTitle.textContent = 'Audit complete, review the users below.';
+                        summaryTitle.textContent = unchecked.length ? 'Audit incomplete, not every user could be checked.' : 'Audit complete, review the users below.';
                         summaryEl.appendChild(summaryTitle);
                         var chips = document.createElement('div');
                         chips.className = 'je-audit-summary-chips';
@@ -76,13 +79,14 @@ export function createAudit(m: AuditDeps) {
                         }
                         chip('warn',     'warning',        withIssues.length, withIssues.length === 1 ? 'with gaps' : 'with gaps');
                         chip('unlinked', 'link_off',       unlinked.length,   'not linked');
+                        chip('unlinked', 'help',           unchecked.length,  'not checked');
                         chip('ok',       'check_circle',   ok.length,         'OK');
                         summaryEl.appendChild(chips);
                     }
                     resultDiv.appendChild(summaryEl);
 
                     // Build one card per user with issues or unlinked status
-                    if (withIssues.length > 0 || unlinked.length > 0) {
+                    if (withIssues.length > 0 || unlinked.length > 0 || unchecked.length > 0) {
                         var cards = document.createElement('div');
                         cards.className = 'je-audit-cards';
                         function buildCard(u: JsonObject): HTMLElement {
@@ -104,9 +108,9 @@ export function createAudit(m: AuditDeps) {
                             var statusIcon = document.createElement('i');
                             statusIcon.className = 'material-icons';
                             statusIcon.setAttribute('aria-hidden', 'true');
-                            statusIcon.textContent = u.linked ? 'warning' : 'link_off';
+                            statusIcon.textContent = u.linked ? 'warning' : isUnchecked(u) ? 'help' : 'link_off';
                             statusChip.appendChild(statusIcon);
-                            statusChip.appendChild(document.createTextNode(u.linked ? 'Permissions Missing' : 'Not linked'));
+                            statusChip.appendChild(document.createTextNode(u.linked ? 'Permissions Missing' : isUnchecked(u) ? 'Not checked' : 'Not linked'));
                             header.appendChild(statusChip);
                             card.appendChild(header);
                             if (asList(u.issues).length > 0) {
@@ -123,12 +127,13 @@ export function createAudit(m: AuditDeps) {
                         }
                         withIssues.forEach(function(u) { cards.appendChild(buildCard(u)); });
                         unlinked.forEach(function(u) { cards.appendChild(buildCard(u)); });
+                        unchecked.forEach(function(u) { cards.appendChild(buildCard(u)); });
                         resultDiv.appendChild(cards);
                     }
 
                     // Collapsed list of OK users rendered as name pills so many names
                     // wrap naturally instead of pushing the table layout wide
-                    if (ok.length > 0 && (withIssues.length > 0 || unlinked.length > 0)) {
+                    if (ok.length > 0 && (withIssues.length > 0 || unlinked.length > 0 || unchecked.length > 0)) {
                         var details = document.createElement('details');
                         details.className = 'je-audit-ok-section';
                         var summary = document.createElement('summary');

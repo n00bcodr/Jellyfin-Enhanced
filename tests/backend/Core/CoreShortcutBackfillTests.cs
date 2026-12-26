@@ -63,4 +63,42 @@ public class CoreShortcutBackfillTests
         Assert.True(started.Saves > 0);
         Assert.Equal("S", Assert.Single(started.Plugin.Configuration.Shortcuts, s => s.Name == "SubtitleMenu").Key);
     }
+
+    /// <summary>What .NET makes of a settings file: it adds the stored rows to the list a new configuration starts with.</summary>
+    private static PluginConfiguration ReadFrom(params Shortcut[] rows)
+    {
+        var read = new PluginConfiguration();
+        read.Shortcuts.AddRange(rows);
+        return read;
+    }
+
+    // Every start took the defaults in front of the stored rows for duplicates in the file, and wrote the whole file anew.
+    [Fact]
+    public void A_start_with_a_complete_list_uses_it_and_writes_nothing()
+    {
+        Shortcut[] rows = [.. new PluginConfiguration().Shortcuts];
+        rows[0].Key = "Ctrl+9";
+        using var started = new Started(ReadFrom(rows));
+        Assert.Equal(0, started.Saves);
+        Assert.Equal(rows, started.Plugin.Configuration.Shortcuts);
+    }
+
+    [Fact]
+    public void A_file_that_does_hold_a_row_twice_is_still_put_right()
+    {
+        Shortcut[] rows = [.. new PluginConfiguration().Shortcuts];
+        var newer = new Shortcut { Name = rows[0].Name, Key = "Ctrl+9", Label = rows[0].Label, Category = rows[0].Category };
+        using var started = new Started(ReadFrom([.. rows, newer]));
+        Assert.True(started.Saves > 0);
+        Assert.Equal([.. rows[1..], newer], started.Plugin.Configuration.Shortcuts);
+    }
+
+    [Fact]
+    public void A_default_the_file_lacks_is_still_added_to_it()
+    {
+        Shortcut[] rows = [.. new PluginConfiguration().Shortcuts];
+        using var started = new Started(ReadFrom(rows[1..]));
+        Assert.True(started.Saves > 0);
+        Assert.Contains(started.Plugin.Configuration.Shortcuts, s => s.Name == rows[0].Name && s.Key == rows[0].Key);
+    }
 }

@@ -24,6 +24,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private const int CurrentSchemaVersion = 1;
         // Titles kept in memory and in ddd-cache.json.
         internal const int MaxCacheEntries = 10000;
+        /// <summary>
+        /// Lookups one account may start per <see cref="UserLookupWindow"/>. A lookup costs up to two requests (the
+        /// topic list three), so one account can use at most about 600 of the free tier's 1,000 a month.
+        /// </summary>
+        public const int UserLookupsPerWindow = 50;
+
+        /// <inheritdoc cref="UserLookupsPerWindow"/>
+        public static readonly TimeSpan UserLookupWindow = TimeSpan.FromDays(7);
+
         // Stop looking up new titles when this few requests are left this month.
         private const int MonthlyReserve = 100;
 
@@ -52,19 +61,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private readonly SemaphoreSlim _catalogGate = new(1, 1);
         private readonly object _saveLock = new();
         private DddCatalog? _catalog;
+        // When a topic list that could not be read may be asked for again, with the key that failed (under _catalogGate).
+        private (string? ApiKey, DateTimeOffset RetryAt) _catalogFailure;
         private Timer? _saveTimer;
         private volatile bool _disposed;
 
-        // Kept up to date from the response headers.
-        private int _remainingMonth = int.MaxValue;
-        private int? _limitMonth;
-        private DateTimeOffset _pausedUntil = DateTimeOffset.MinValue;
+        private readonly UserLookupBudget _userLookups = new(UserLookupsPerWindow, UserLookupWindow);
+
+        /// <summary>What the response headers last said, for the key they were about. The remaining number counts for the
+        /// UTC month it was read in.</summary>
+        private sealed record Allowance(string ApiKey, int Month, int? Remaining, int? Limit, DateTimeOffset PausedUntil);
+        private readonly object _allowanceLock = new();
+        private Allowance? _allowance;
+
+        /// <summary>The time cache lifetimes, pauses and the monthly allowance are measured by; tests set their own.</summary>
+        internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
         public DoesTheDogDieService(IHttpClientFactory httpClientFactory, IApplicationPaths applicationPaths, Logger logger)
         {
             _httpClientFactory = httpClientFactory;
             _applicationPaths = applicationPaths;
             _logger = logger;
+            // The failures on disk are this key's: one saved before the first lookup is another one, too.
+            _keyInUse = new KeyInUse(ApiKey, long.MinValue);
             LoadFromDisk();
         }
 
@@ -73,15 +92,40 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 
         private static string CacheKey(string mediaType, string tmdbId) => $"{mediaType}-{tmdbId}";
 
-        private static bool IsExpired(DddCacheEntry entry)
+        /// <summary>Whether asking for this title would ask the outside service: no answer on record, or one that has run out.</summary>
+        public bool NeedsFetch(string mediaType, string tmdbId) => !_cache.TryGetValue(CacheKey(mediaType, tmdbId), out var entry) || IsExpired(entry);
+
+        private bool IsExpired(DddCacheEntry entry)
         {
-            var age = DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeMilliseconds(entry.FetchedAtUnixMs);
-            if (!entry.Confirmed) return age > RetryTtl;
+            if (entry.RetryAfterUnixMs is { } retryAfter)
+            {
+                return Clock.GetUtcNow().ToUnixTimeMilliseconds() >= retryAfter || FailedWithAnotherKey(retryAfter - (long)RetryTtl.TotalMilliseconds);
+            }
+            var age = Clock.GetUtcNow() - DateTimeOffset.FromUnixTimeMilliseconds(entry.FetchedAtUnixMs);
+            if (!entry.Confirmed) return age > RetryTtl || FailedWithAnotherKey(entry.FetchedAtUnixMs);
             return age > (entry.Found ? PositiveTtl : NegativeTtl);
         }
 
-        /// <summary>Warnings for a title, from cache when possible.</summary>
-        public async Task<DddCacheEntry> GetWarningsAsync(string mediaType, string tmdbId, CancellationToken ct)
+        // The key in use and since when. A failure from before that says nothing about it: a corrected key is asked with at once.
+        private sealed record KeyInUse(string? ApiKey, long SinceUnixMs);
+        private KeyInUse _keyInUse;
+        private bool FailedWithAnotherKey(long failedAtUnixMs)
+        {
+            var (apiKey, inUse) = (ApiKey, _keyInUse);
+            if (inUse.ApiKey != apiKey) _keyInUse = inUse = new KeyInUse(apiKey, Clock.GetUtcNow().ToUnixTimeMilliseconds());
+            return failedAtUnixMs < inUse.SinceUnixMs;
+        }
+
+        // Whether a lookup for this account may start now. Counted against its share only when a request will be sent.
+        private bool MayLookUp(string user) =>
+            ApiKey is { } apiKey && CanCall(apiKey, useReserve: false) && _userLookups.TryUse(user, apiKey, Clock.GetUtcNow());
+
+        /// <summary>
+        /// Warnings for a title, from cache when possible. When no lookup may start (the month's requests or the share of
+        /// <paramref name="user"/> are used up) the answer is the one on record, else "not known yet" (Confirmed false).
+        /// </summary>
+        /// <param name="user">The account that asks, only to count its lookups.</param>
+        public async Task<DddCacheEntry> GetWarningsAsync(string mediaType, string tmdbId, string user, CancellationToken ct)
         {
             var key = CacheKey(mediaType, tmdbId);
             if (_cache.TryGetValue(key, out var cached) && !IsExpired(cached)) return cached;
@@ -104,11 +148,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 {
                     if (_cache.TryGetValue(key, out cached) && !IsExpired(cached)) return cached;
 
+                    if (!MayLookUp(user)) return cached ?? new DddCacheEntry { FetchedAtUnixMs = Clock.GetUtcNow().ToUnixTimeMilliseconds() };
+
                     var fetched = await FetchTitleAsync(mediaType, tmdbId, ct).ConfigureAwait(false);
+                    // A failed refresh keeps the warnings on record.
+                    if (!fetched.Confirmed && cached is { Found: true }) fetched = cached.KeptUntil(fetched.FetchedAtUnixMs + (long)RetryTtl.TotalMilliseconds);
                     _cache[key] = fetched;
-                    // Expired entries go at once; past the cap, the oldest.
-                    foreach (var entry in _cache.Where(e => IsExpired(e.Value)).ToList()) _cache.TryRemove(entry);
-                    foreach (var entry in _cache.OrderBy(e => e.Value.FetchedAtUnixMs).Take(_cache.Count - MaxCacheEntries).ToList()) _cache.TryRemove(entry);
+                    ProviderCache.Trim(_cache, MaxCacheEntries, IsExpired, e => (e.Found, e.Confirmed, e.FetchedAtUnixMs));
                     ScheduleSave();
                     return fetched;
                 }
@@ -130,8 +176,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             }
         }
 
-        /// <summary>Topic catalogue for the picker, refreshed monthly.</summary>
-        public async Task<DddCatalog?> GetCatalogAsync(CancellationToken ct)
+        /// <summary>Topic catalogue for the picker, refreshed monthly; the one on record when no lookup may start.</summary>
+        /// <param name="user">The account that asks, only to count its lookups.</param>
+        public async Task<DddCatalog?> GetCatalogAsync(string user, CancellationToken ct)
         {
             if (_catalog != null && !CatalogExpired(_catalog)) return _catalog;
 
@@ -139,12 +186,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             try
             {
                 if (_catalog != null && !CatalogExpired(_catalog)) return _catalog;
+                if (_catalogFailure.ApiKey == ApiKey && Clock.GetUtcNow() < _catalogFailure.RetryAt) return _catalog;
+                if (!MayLookUp(user)) return _catalog;
 
                 var fresh = await FetchCatalogAsync(ct).ConfigureAwait(false);
                 if (fresh != null)
                 {
                     _catalog = fresh;
                     ScheduleSave();
+                }
+                else
+                {
+                    _catalogFailure = (ApiKey, Clock.GetUtcNow() + RetryTtl);
                 }
                 // Keep serving the old catalogue if the refresh failed.
                 return _catalog;
@@ -155,74 +208,103 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             }
         }
 
-        private static bool CatalogExpired(DddCatalog c) =>
-            DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeMilliseconds(c.FetchedAtUnixMs) > CatalogTtl;
+        private bool CatalogExpired(DddCatalog c) =>
+            Clock.GetUtcNow() - DateTimeOffset.FromUnixTimeMilliseconds(c.FetchedAtUnixMs) > CatalogTtl;
+
+        // What is known about this key now: nothing after a change of key, and not how much is left after a change of month.
+        private Allowance CurrentAllowance(string apiKey)
+        {
+            var now = Clock.GetUtcNow().UtcDateTime;
+            var month = now.Year * 12 + now.Month;
+            lock (_allowanceLock)
+            {
+                if (_allowance?.ApiKey != apiKey) return new Allowance(apiKey, month, null, null, DateTimeOffset.MinValue);
+                return _allowance.Month == month ? _allowance : _allowance with { Month = month, Remaining = null };
+            }
+        }
 
         // False while paused or when the monthly budget is nearly gone.
-        private bool CanCall()
+        private bool CanCall(string apiKey, bool useReserve)
         {
-            if (DateTimeOffset.UtcNow < _pausedUntil) return false;
-            if (_remainingMonth <= MonthlyReserve)
+            var allowance = CurrentAllowance(apiKey);
+            if (Clock.GetUtcNow() < allowance.PausedUntil) return false;
+            if (!useReserve && allowance.Remaining <= MonthlyReserve)
             {
-                _logger.Warning($"[DoesTheDogDie] Only {_remainingMonth} requests left this month, skipping lookups");
+                _logger.Warning($"[DoesTheDogDie] Only {allowance.Remaining} requests left this month, skipping lookups");
                 return false;
             }
             return true;
         }
 
-        /// <summary>The monthly request budget as last reported by the API; null until a request has been made since startup.</summary>
-        public DddUsage GetUsage() => new DddUsage
+        /// <summary>The monthly request budget as last reported by the API. RemainingMonth is null until a request has been
+        /// made since startup, a change of key or the start of the month.</summary>
+        public DddUsage GetUsage()
         {
-            RemainingMonth = _remainingMonth == int.MaxValue ? null : _remainingMonth,
-            LimitMonth = _limitMonth,
-            PausedUntilUnixMs = DateTimeOffset.UtcNow < _pausedUntil ? _pausedUntil.ToUnixTimeMilliseconds() : null,
-        };
+            var allowance = CurrentAllowance(ApiKey ?? string.Empty);
+            return new DddUsage
+            {
+                RemainingMonth = allowance.Remaining,
+                LimitMonth = allowance.Limit,
+                PausedUntilUnixMs = Clock.GetUtcNow() < allowance.PausedUntil ? allowance.PausedUntil.ToUnixTimeMilliseconds() : null,
+            };
+        }
 
-        /// <summary>Makes one small lookup (costs one request) so the response headers refresh the usage numbers.</summary>
+        private static string? ApiKey => JellyfinEnhanced.Instance?.Configuration?.DoesTheDogDieApiKey;
+
+        /// <summary>Makes one small lookup (costs one request) so the response headers refresh the usage numbers. It may use
+        /// the monthly reserve: otherwise a number that stopped the lookups could never be corrected.</summary>
         public async Task<DddUsage> RefreshUsageAsync(CancellationToken ct)
         {
-            await GetAsync("/items?tmdb=603", ct).ConfigureAwait(false);
+            await GetAsync("/items?tmdb=603", ct, useReserve: true).ConfigureAwait(false);
             return GetUsage();
         }
 
-        private async Task<(HttpStatusCode Status, string Body)?> GetAsync(string path, CancellationToken ct)
+        private async Task<(HttpStatusCode Status, string Body)?> GetAsync(string path, CancellationToken ct, bool useReserve = false)
         {
-            var apiKey = JellyfinEnhanced.Instance?.Configuration?.DoesTheDogDieApiKey;
-            if (string.IsNullOrWhiteSpace(apiKey) || !CanCall()) return null;
+            var apiKey = ApiKey;
+            if (string.IsNullOrWhiteSpace(apiKey) || !CanCall(apiKey, useReserve)) return null;
 
-            var client = _httpClientFactory.CreateClient();
-            client.Timeout = RequestTimeout;
+            using var client = Shared.Arr.PublicServiceHttp.CreateClient(_httpClientFactory, RequestTimeout);
             using var request = new HttpRequestMessage(HttpMethod.Get, ApiBase + path);
             request.Headers.Add("X-API-KEY", apiKey);
             using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
 
-            if (response.Headers.TryGetValues("x-ratelimit-remaining-month", out var month) && int.TryParse(month.FirstOrDefault(), out var m))
-            {
-                _remainingMonth = m;
-            }
-            if (response.Headers.TryGetValues("x-ratelimit-limit-month", out var limitMonth) && int.TryParse(limitMonth.FirstOrDefault(), out var l))
-            {
-                _limitMonth = l;
-            }
-            if (response.Headers.TryGetValues("x-ratelimit-remaining-minute", out var minute) && int.TryParse(minute.FirstOrDefault(), out var n) && n <= 1)
-            {
-                // Out of requests this minute, back off briefly.
-                _pausedUntil = DateTimeOffset.UtcNow.AddSeconds(30);
-            }
-            if (response.StatusCode == HttpStatusCode.TooManyRequests)
-            {
-                var wait = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1);
-                _pausedUntil = DateTimeOffset.UtcNow + wait;
-                _logger.Warning($"[DoesTheDogDie] Rate limited, pausing calls for {wait.TotalSeconds:0}s");
-            }
-
+            ReadAllowance(apiKey, response);
             var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             return (response.StatusCode, body);
         }
 
+        private void ReadAllowance(string apiKey, HttpResponseMessage response)
+        {
+            lock (_allowanceLock)
+            {
+                var allowance = CurrentAllowance(apiKey);
+                if (response.Headers.TryGetValues("x-ratelimit-remaining-month", out var month) && int.TryParse(month.FirstOrDefault(), out var m))
+                {
+                    allowance = allowance with { Remaining = m };
+                }
+                if (response.Headers.TryGetValues("x-ratelimit-limit-month", out var limitMonth) && int.TryParse(limitMonth.FirstOrDefault(), out var l))
+                {
+                    allowance = allowance with { Limit = l };
+                }
+                if (response.Headers.TryGetValues("x-ratelimit-remaining-minute", out var minute) && int.TryParse(minute.FirstOrDefault(), out var n) && n <= 1)
+                {
+                    // Out of requests this minute, back off briefly.
+                    allowance = allowance with { PausedUntil = Clock.GetUtcNow().AddSeconds(30) };
+                }
+                if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    var wait = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1);
+                    allowance = allowance with { PausedUntil = Clock.GetUtcNow() + wait };
+                    _logger.Warning($"[DoesTheDogDie] Rate limited, pausing calls for {wait.TotalSeconds:0}s");
+                }
+                _allowance = allowance;
+            }
+        }
+
         private async Task<DddCacheEntry> FetchTitleAsync(string mediaType, string tmdbId, CancellationToken ct)
         {
-            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var now = Clock.GetUtcNow().ToUnixTimeMilliseconds();
             var unconfirmed = new DddCacheEntry { Found = false, Confirmed = false, FetchedAtUnixMs = now };
 
             try
@@ -292,9 +374,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             try
             {
                 var topics = await GetAsync("/topics", ct).ConfigureAwait(false);
+                if (topics?.Status != HttpStatusCode.OK) return null;
                 var cats = await GetAsync("/topiccategories", ct).ConfigureAwait(false);
+                if (cats?.Status != HttpStatusCode.OK) return null;
                 var supers = await GetAsync("/topicsupercategories", ct).ConfigureAwait(false);
-                if (topics?.Status != HttpStatusCode.OK || cats?.Status != HttpStatusCode.OK || supers?.Status != HttpStatusCode.OK) return null;
+                if (supers?.Status != HttpStatusCode.OK) return null;
 
                 using var topicsDoc = JsonDocument.Parse(topics.Value.Body);
                 using var catsDoc = JsonDocument.Parse(cats.Value.Body);
@@ -308,7 +392,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                         e => (Name: e.GetProperty("name").GetString() ?? string.Empty,
                               Group: superNames.TryGetValue(e.GetProperty("topicSuperCategoryId").GetInt32(), out var g) ? g : string.Empty));
 
-                var result = new DddCatalog { FetchedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
+                var result = new DddCatalog { FetchedAtUnixMs = Clock.GetUtcNow().ToUnixTimeMilliseconds() };
                 foreach (var t in topicsDoc.RootElement.EnumerateArray())
                 {
                     var catId = t.TryGetProperty("topicCategoryId", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetInt32() : -1;
@@ -323,7 +407,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 }
                 return result;
             }
-            catch (Exception ex)
+            // A caller that gave up is no failure of the provider.
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 _logger.Warning($"[DoesTheDogDie] Failed to fetch topic catalogue: {ex.Message}");
                 return null;

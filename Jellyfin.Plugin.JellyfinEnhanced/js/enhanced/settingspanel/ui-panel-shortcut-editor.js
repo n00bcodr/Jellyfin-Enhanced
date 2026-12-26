@@ -38,6 +38,9 @@
     return Array.from(root.querySelectorAll(selector)).filter((node) => node instanceof HTMLElement);
   }
 
+  // client/src/features/shared/latin-combo.ts
+  var isQuestionMark = (key) => /^[?\u061f\uff1f]$/.test(key);
+
   // client/src/features/settings-panel/shortcut-rules.ts
   var PLAYER_ACTIONS = /* @__PURE__ */ new Set([
     "BookmarkCurrentTime",
@@ -79,10 +82,16 @@
     "Shift+N",
     "Shift+P"
   ]);
-  function rejectsBinding(action, combo, active, canonical) {
-    const existingAction = Object.keys(active).find((name) => canonical(active[name] ?? "") === combo);
-    const isReservedPlayerKey = PLAYER_ACTIONS.has(action) && JELLYFIN_PLAYER_KEYS.has(combo);
-    return isReservedPlayerKey || !!existingAction && existingAction !== action;
+  var NUMBER_KEY = /^[0-9]$/;
+  function rejectsBinding(action, combo, active, defaults, canonical) {
+    const wanted = canonical(combo);
+    const isDefault = (name) => canonical(defaults.find((s) => s.Name === name)?.Key ?? "") === wanted;
+    if (!isDefault(action)) {
+      if (PLAYER_ACTIONS.has(action) && JELLYFIN_PLAYER_KEYS.has(wanted)) return true;
+      if (active.JumpToPercentage !== "" && NUMBER_KEY.test(wanted)) return true;
+    }
+    if (action === "JumpToPercentage" && Object.keys(active).some((name) => name !== action && NUMBER_KEY.test(canonical(active[name] ?? "")))) return true;
+    return Object.keys(active).some((name) => name !== action && canonical(active[name] ?? "") === wanted && !(isDefault(name) && isDefault(action)));
   }
   function overrideFor(action, key, defaults) {
     const defaultConfig = defaults.find((s) => s.Name === action);
@@ -101,10 +110,21 @@
       const addIndicator = (labelWrapper) => {
         const indicator = document.createElement("span");
         indicator.className = "modified-indicator";
-        indicator.title = "Modified by user";
+        indicator.title = JE.t("panel_shortcuts_modified");
+        indicator.setAttribute("role", "img");
+        indicator.setAttribute("aria-label", indicator.title);
         indicator.style.cssText = `color:${primaryAccentColor}; font-size: 20px; line-height: 1;`;
         indicator.textContent = "•";
         labelWrapper.prepend(indicator);
+      };
+      const isTaken = (action, combo) => rejectsBinding(action, combo, JE.state.activeShortcuts, pluginShortcuts, featureCtx.peer("canonicalCombo") || ((value) => value));
+      const showRejected = (keyElement) => {
+        keyElement.style.background = "rgb(255 0 0 / 60%)";
+        keyElement.classList.add("shake-error");
+        setTimeout(() => {
+          keyElement.classList.remove("shake-error");
+          if (kbdBackground !== void 0) keyElement.style.background = kbdBackground;
+        }, 500);
       };
       const applyDisabledVisuals = (action) => {
         const keyElement = keyElementFor(action);
@@ -112,6 +132,7 @@
         const isDisabled = JE.state.activeShortcuts[action] === "";
         const row = keyElement.closest('div[style*="justify-content: space-between"]');
         if (row instanceof HTMLElement) row.style.opacity = isDisabled ? "0.5" : "";
+        queryElement(help, `.shortcut-toggle[data-action="${action}"]`)?.setAttribute("aria-pressed", String(isDisabled));
       };
       const setShortcutDisabled = (action, disabled) => {
         const userShortcuts = shortcuts.Shortcuts;
@@ -127,6 +148,11 @@
         } else {
           const defaultConfig = pluginShortcuts.find((s) => s.Name === action);
           const defaultKey = defaultConfig ? defaultConfig.Key : "";
+          if (defaultKey && isTaken(action, defaultKey)) {
+            const keyElement2 = keyElementFor(action);
+            if (keyElement2) showRejected(keyElement2);
+            return false;
+          }
           if (shortcutIndex > -1) {
             userShortcuts.splice(shortcutIndex, 1);
           }
@@ -145,6 +171,7 @@
           indicator.remove();
         }
         applyDisabledVisuals(action);
+        return true;
       };
       queryElements(help, ".shortcut-key:not([data-readonly])").forEach((keyElement) => {
         const getOriginalKey = () => JE.state.activeShortcuts[keyElement.dataset.action ?? ""];
@@ -164,12 +191,16 @@
           keyElement.style.width = "auto";
         });
         keyElement.addEventListener("keydown", (e) => {
+          if (e.key === "Tab") return;
           e.preventDefault();
           e.stopPropagation();
+          if (e.key === "Escape") {
+            leaveEditMode();
+            return;
+          }
           const action = keyElement.dataset.action ?? "";
           if (e.key === "Backspace") {
-            setShortcutDisabled(action, false);
-            leaveEditMode();
+            if (setShortcutDisabled(action, false)) leaveEditMode();
             return;
           }
           if (e.key === "Delete") {
@@ -182,17 +213,9 @@
           }
           const labelWrapper = keyElement.parentElement?.nextElementSibling ?? null;
           const combo = JE.keyCombo(e);
-          const canonical = featureCtx.peer("canonicalCombo") || ((value) => value);
-          const isPanelKey = e.key === "?";
-          if (isPanelKey || rejectsBinding(action, combo, JE.state.activeShortcuts, canonical)) {
-            keyElement.style.background = "rgb(255 0 0 / 60%)";
-            keyElement.classList.add("shake-error");
-            setTimeout(() => {
-              keyElement.classList.remove("shake-error");
-              if (document.activeElement === keyElement && kbdBackground !== void 0) {
-                keyElement.style.background = kbdBackground;
-              }
-            }, 500);
+          const isPanelKey = isQuestionMark(e.key);
+          if (isPanelKey || isTaken(action, combo)) {
+            showRejected(keyElement);
             return;
           }
           const userShortcut = shortcuts.Shortcuts.find((s) => s.Name === action);

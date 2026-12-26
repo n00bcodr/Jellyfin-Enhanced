@@ -117,7 +117,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             try
             {
                 http.Response.Cookies.Append(RequestIdentityService.SpoilerUidCookie, _identity.MintCookie(userId),
-                    new Microsoft.AspNetCore.Http.CookieOptions { Path = "/", SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Lax, IsEssential = true });
+                    new Microsoft.AspNetCore.Http.CookieOptions { Path = "/", SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Lax, IsEssential = true, Secure = IsHttpsForTheBrowser(http.Request) });
             }
             catch (Exception ex)
             {
@@ -127,10 +127,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             }
         }
 
+        // Behind a proxy that Jellyfin was not told to trust, the request reads as what the proxy uses. The header is enough
+        // to choose the mark of this browser's own cookie, and nothing else is decided by it. Several proxies make a list of
+        // it, and the first entry is the browser's side.
+        private static bool IsHttpsForTheBrowser(Microsoft.AspNetCore.Http.HttpRequest request)
+        {
+            var browserSide = request.Headers["X-Forwarded-Proto"].ToString().Split(',')[0].Trim();
+            return browserSide.Length > 0 ? string.Equals(browserSide, "https", StringComparison.OrdinalIgnoreCase) : request.IsHttps;
+        }
+
         private async Task StampAfterActionAsync(ActionExecutingContext context, ActionExecutionDelegate next, Guid userId, bool spoilerGuard, bool posterTags)
         {
             var executed = await next().ConfigureAwait(false);
-            if (executed.Exception != null || executed.Canceled) return;
+            if (executed.Exception != null && !executed.ExceptionHandled) return;
             if (executed.Result is not ObjectResult { Value: not null }) return;
 
             NativePosterTagStampSession? session = null;
@@ -214,11 +223,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                     }
                     break;
                 case IEnumerable<RecommendationDto> recs:
-                    foreach (var rec in recs)
+                    // Lazy as well in Jellyfin 12.
+                    var rows = recs as List<RecommendationDto> ?? recs.ToList();
+                    foreach (var rec in rows)
                     {
                         if (rec?.Items == null) continue;
                         foreach (var item in rec.Items) Stamp(item, marker, session);
                     }
+                    objectResult.Value = rows;
                     break;
             }
         }

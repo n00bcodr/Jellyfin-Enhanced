@@ -25,8 +25,12 @@ using Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance;
 namespace JE.Tests.Features.MediaTags;
 
 [Collection("Plugin singleton")]
-public class RatingSourceTests
+public sealed class RatingSourceTests : IDisposable
 {
+    // The quarter of a second towards MDBList's next batch, in the warmer and in the bulk runner.
+    private readonly PassedDelays _pacing = new(250);
+    public void Dispose() => _pacing.Dispose();
+
     [Fact]
     public void RetiredAniListStyleOverrideIsIgnoredNotRejected()
     {
@@ -311,19 +315,21 @@ public class RatingSourceTests
         });
         using var service = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new BaseItem[] { new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "1" } } });
+        library.Holds(new BaseItem[] { new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "1" } } });
         var bulk = new Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks.MdblistRatingsFetchTask(library.Object, service, f.Core.Logger).ExecuteAsync(new Progress<double>(), default);
-        var incremental = service.WarmTagRatingsAsync(new[] { ("movie", "2") }, default, 400);
+        Task incremental;
         int overlapping;
         try
         {
-            await firstBatch.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            // Give the other caller time to pass a stale "401 > 400" check and send its own batch.
-            await Task.Delay(300);
+            // The bulk batch is on its way, so the quota still reads 401: the other caller either queues behind it or
+            // passes that stale "401 > 400" check and sends its own batch before its call comes back.
+            await firstBatch.Task.WaitAsync(Until.Hang);
+            incremental = service.WarmTagRatingsAsync(new[] { ("movie", "2") }, default, 400);
+            Assert.False(incremental.IsCompleted);
             overlapping = Volatile.Read(ref batches);
         }
         finally { release.TrySetResult(); }
-        await Task.WhenAll(bulk, incremental).WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.WhenAll(bulk, incremental).WaitAsync(Until.Hang);
         Assert.Equal(1, overlapping);
         Assert.Equal(1, batches);
         Assert.Equal(400, service.RemainingQuota());
@@ -359,16 +365,16 @@ public class RatingSourceTests
         });
         using var service = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new BaseItem[] { new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "1" } } });
+        library.Holds(new BaseItem[] { new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "1" } } });
         var bulk = new Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks.MdblistRatingsFetchTask(library.Object, service, f.Core.Logger).ExecuteAsync(new Progress<double>(), default);
-        await firstUser.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await firstUser.Task.WaitAsync(Until.Hang);
         try
         {
-            await service.WarmTagRatingsAsync(new[] { ("movie", "2") }, default, 400);
+            await service.WarmTagRatingsAsync([("movie", "2")], default, 400);
             Assert.Equal(400, service.RemainingQuota());
         }
         finally { releaseUser.TrySetResult(); }
-        await bulk.WaitAsync(TimeSpan.FromSeconds(5));
+        await bulk.WaitAsync(Until.Hang);
         Assert.Equal(1, batches);
         Assert.Equal(400, service.RemainingQuota());
         Assert.True(service.NeedsFetch("movie", "1"));
@@ -400,14 +406,14 @@ public class RatingSourceTests
         Assert.Equal(401, (await service.GetAccountStatusAsync(default))!.RateLimitRemaining);
         // As the settings page's status check does: a forced refresh of the saved key, answered late.
         var forced = service.GetAccountStatusAsync(default, forceRefresh: true);
-        await forcedUser.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await forcedUser.Task.WaitAsync(Until.Hang);
         try
         {
-            await service.WarmTagRatingsAsync(new[] { ("movie", "1") }, default, 400);
+            await service.WarmTagRatingsAsync([("movie", "1")], default, 400);
             Assert.Equal(400, service.RemainingQuota());
         }
         finally { releaseUser.TrySetResult(); }
-        Assert.Equal(400, (await forced.WaitAsync(TimeSpan.FromSeconds(5)))!.RateLimitRemaining);
+        Assert.Equal(400, (await forced.WaitAsync(Until.Hang))!.RateLimitRemaining);
         Assert.Equal(400, service.RemainingQuota());
         await service.WarmTagRatingsAsync(new[] { ("movie", "2") }, default, 400);
         Assert.Equal(1, batches);
@@ -703,7 +709,7 @@ public class RatingSourceTests
             var cache = Create();
             cache.BuildFullCache(null, default);
             cache.EnqueueUpdate(movie.Id);
-            Assert.True(Task.Run(cache.Dispose).Wait(TimeSpan.FromSeconds(5)), "Dispose never waits on the MDBList transport");
+            Assert.True(Task.Run(cache.Dispose).Wait(Until.Hang), "Dispose never waits on the MDBList transport");
             Assert.Equal(0, Volatile.Read(ref requests));
             using var restarted = Create();
             restarted.LoadFromDisk();
@@ -803,19 +809,90 @@ public class RatingSourceTests
         using var native = new PosterTagDataProvider(cache, Mock.Of<ILibraryManager>(), null!, null!, null!, f.Core.Logger);
         Task<TagCacheEntry?> Native() => (Task<TagCacheEntry?>)typeof(PosterTagDataProvider).GetMethod("GetOrBuildAsync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(native, [movie, CancellationToken.None])!;
         var build = Native();
-        Assert.True(build.Wait(TimeSpan.FromSeconds(5)), "the native on-demand build does not wait for MDBList");
+        Assert.True(build.Wait(Until.Hang), "the native on-demand build does not wait for MDBList");
         Assert.Null(build.Result!.Ratings);
-        // The same title asked again while queued is not queued twice.
+        // The same title asked again while queued is not queued twice, and while its request is on the way it is not announced twice.
+        cache.BuildEntryOnDemand(movie);
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref batches) == 1, Until.Hang));
         cache.BuildEntryOnDemand(movie);
         gate.SetResult();
-        await cache.RatingWarmQueue.WaitAsync(TimeSpan.FromSeconds(10));
+        await cache.RatingWarmQueue.WaitAsync(Until.Hang);
         Assert.Equal(1, batches);
         Assert.Equal([movie.Id], warmed);
         var after = await Native();
         Assert.NotSame(build.Result, after);
         Assert.Equal(8.1, after!.Ratings!.Imdb);
-        await cache.RatingWarmQueue.WaitAsync(TimeSpan.FromSeconds(10));
+        await cache.RatingWarmQueue.WaitAsync(Until.Hang);
         Assert.Equal(1, batches);
+    }
+
+    /// <summary>A browser asks for the same new title and has the scores before the poster's own warm starts: the poster is drawn anew all the same.</summary>
+    [Fact]
+    public async Task AScoreThatCameWhileANativePosterWaitedForItsWarmRetiresTheNativeMemoToo()
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.MdblistApiKey = "fixture-key";
+        f.Plugin.Configuration.RatingTagsEnabled = true;
+        f.Plugin.Configuration.RatingTagsSources = ["imdb"];
+        using var transport = new IntegrationTransport((request, _) => Task.FromResult(IntegrationTransport.Response(request.RequestUri!.AbsolutePath == "/user"
+            ? "{\"rate_limit\":1000,\"rate_limit_remaining\":1000}" : "[{\"ids\":{\"tmdb\":123},\"ratings\":[{\"source\":\"imdb\",\"score\":81}]}]")));
+        using var service = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
+        var movie = new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "123" } };
+        using var cache = new TagCacheService(Mock.Of<ILibraryManager>(), f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger), service);
+        cache.RatingWarmDelay = TimeSpan.Zero;
+        var warmed = new List<Guid>();
+        cache.SourceRatingsWarmed += ids => { lock (warmed) warmed.AddRange(ids); };
+        var held = BackgroundQueue.Hold(cache, "_ratingWarmQueue");
+
+        Assert.Null(cache.BuildEntryOnDemand(movie)!.Ratings);
+        cache.WarmSourceRatingsForItems([movie], CancellationToken.None);
+        held.SetResult();
+        await cache.RatingWarmQueue.WaitAsync(Until.Hang);
+        Assert.Equal([movie.Id], warmed);
+    }
+
+    /// <summary>MDBList leaves two titles out of its answer. The others of the page do not wait for their lookups, and the next page only for the one that is on its way.</summary>
+    [Fact]
+    public async Task ANativePosterDoesNotWaitForTheLookupsOfOtherTitles()
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.MdblistApiKey = "fixture-key";
+        f.Plugin.Configuration.RatingTagsEnabled = true;
+        f.Plugin.Configuration.RatingTagsSources = ["imdb"];
+        var answers = new[] { new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var lookups = 0;
+        static string Scores(string id) => "{\"ids\":{\"tmdb\":" + id + "},\"ratings\":[{\"source\":\"imdb\",\"score\":81}]}";
+        using var transport = new IntegrationTransport(async (request, token) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/user") return IntegrationTransport.Response("{\"rate_limit\":1000,\"rate_limit_remaining\":1000}");
+            if (request.Method == HttpMethod.Post) return IntegrationTransport.Response("[" + Scores((await request.Content!.ReadAsStringAsync(token)).Contains("126", StringComparison.Ordinal) ? "126" : "123") + "]");
+            await answers[Interlocked.Increment(ref lookups) - 1].Task.WaitAsync(token);
+            return IntegrationTransport.Response(Scores(path.Split('/').Last()));
+        });
+        using var service = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
+        Movie Title(string id) => new() { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = id } };
+        Movie known = Title("123"), leftOut = Title("124"), leftOutToo = Title("125"), next = Title("126");
+        using var cache = new TagCacheService(Mock.Of<ILibraryManager>(), f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger), service);
+        cache.RatingWarmDelay = TimeSpan.Zero;
+        var warmed = new List<Guid>();
+        cache.SourceRatingsWarmed += ids => { lock (warmed) warmed.AddRange(ids); };
+        Guid[] Told() { lock (warmed) return [.. warmed]; }
+        var held = BackgroundQueue.Hold(cache, "_ratingWarmQueue");
+        foreach (var title in new[] { known, leftOut, leftOutToo }) cache.BuildEntryOnDemand(title);
+        held.SetResult();
+        try
+        {
+            await Until.True(() => Told().Length == 1 && Volatile.Read(ref lookups) == 1, "the title of the batch");
+            cache.BuildEntryOnDemand(next);
+            await Until.QueuedFor((SemaphoreSlim)typeof(MdblistService).GetField("_backgroundQuotaGate", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(service)!);
+            answers[0].SetResult();
+            await Until.True(() => Told().Length == 2, "the next page");
+            Assert.Equal([known.Id, next.Id], Told());
+        }
+        finally { foreach (var answer in answers) answer.TrySetResult(); }
+        await cache.RatingWarmQueue.WaitAsync(Until.Hang);
+        Assert.Equal(4, Told().Length);
     }
 
     [Theory]
@@ -881,13 +958,13 @@ public class RatingSourceTests
         });
         using var service = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
         var pending = service.WarmTagRatingsAsync(new[] { ("movie", "123") }, cancellation.Token);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await started.Task.WaitAsync(Until.Hang);
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
         Assert.Null(service.GetCachedEntry("movie", "123"));
         Assert.True(service.NeedsFetch("movie", "123"));
         cancel = false;
-        await service.WarmTagRatingsAsync(new[] { ("movie", "123") }, default);
+        await service.WarmTagRatingsAsync([("movie", "123")], default);
         Assert.Equal(cancelPath == "/user" ? 1 : 2, batches);
         Assert.Equal(8.1, TagSourceRatings.FromMdblist(service.GetCachedEntry("movie", "123"))!.Imdb);
     }
@@ -918,14 +995,14 @@ public class RatingSourceTests
         });
         using var service = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
         var pending = service.GetRatingsAsync("movie", "123", cancellation.Token);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await started.Task.WaitAsync(Until.Hang);
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
         Assert.Null(service.GetCachedEntry("movie", "123"));
         Assert.True(service.NeedsFetch("movie", "123"));
         cancel = false;
         if (retry == "single") Assert.True((await service.GetRatingsAsync("movie", "123", default)).Found);
-        else await service.WarmTagRatingsAsync(new[] { ("movie", "123") }, default);
+        else await service.WarmTagRatingsAsync([("movie", "123")], default);
         Assert.Equal(2, mediaRequests);
         Assert.Equal(8.1, TagSourceRatings.FromMdblist(service.GetCachedEntry("movie", "123"))!.Imdb);
     }
@@ -945,7 +1022,7 @@ public class RatingSourceTests
         var rebuilding = false;
         var library = new Mock<ILibraryManager>();
         library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => {
-            if (rebuilding) { entered.Set(); Assert.True(release.Wait(TimeSpan.FromSeconds(5))); }
+            if (rebuilding) { entered.Set(); Assert.True(release.Wait(Until.Hang)); }
             return q.IncludeItemTypes.Contains(Jellyfin.Data.Enums.BaseItemKind.Movie) ? new[] { movie.Id } : Array.Empty<Guid>();
         });
         library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new BaseItem[] { movie });
@@ -969,18 +1046,19 @@ public class RatingSourceTests
         movie.CommunityRating = 9;
         rebuilding = true;
         var build = Task.Run(() => cache.BuildFullCache(null, default));
-        Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+        Assert.True(entered.Wait(Until.Hang));
         f.Plugin.Configuration.MdblistApiKey = "";
-        var refreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var refresh = Task.Run(() => { refreshStarted.SetResult(); cache.RefreshRatingSourceAvailability(); });
+        var refresh = new Thread(cache.RefreshRatingSourceAvailability);
         bool finishedDuringBuild;
         try
         {
-            await refreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            finishedDuringBuild = await Task.WhenAny(refresh, Task.Delay(150)) == refresh;
+            refresh.Start();
+            Until.BlockedOrEnded(refresh);
+            finishedDuringBuild = !refresh.IsAlive;
         }
         finally { release.Set(); }
-        await Task.WhenAll(build, refresh).WaitAsync(TimeSpan.FromSeconds(5));
+        await build.WaitAsync(Until.Hang);
+        Assert.True(refresh.Join(Until.Hang));
         Assert.False(finishedDuringBuild);
         Assert.True(cache.TryGetEntry(movie.Id, out var latest));
         Assert.Equal(9, latest.CommunityRating);
@@ -1008,7 +1086,7 @@ public class RatingSourceTests
         using var cache = new TagCacheService(library.Object, fixture.Core.Paths.Object, Mock.Of<ILocalizationManager>(), fixture.Core.Logger, new MatroskaLanguageCache(fixture.Core.Paths.Object, fixture.Core.Logger), service);
         var controller = ApiAssetTests.Controller(fixture.Core, cache, library.Object, users.Object);
         controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(user.Id, false);
-        var result = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagData(user.Id, [movie.Id.ToString(), Guid.NewGuid().ToString()]));
+        var result = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagData(user.Id, [movie.Id.ToString(), Guid.NewGuid().ToString()]).GetAwaiter().GetResult());
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(result.Value));
         var item = Assert.Single(json.RootElement.GetProperty("Items").EnumerateArray());
         Assert.Equal(8.1, item.GetProperty("Ratings").GetProperty("imdb").GetDouble());
@@ -1043,24 +1121,71 @@ public class RatingSourceTests
         library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(Array.Empty<BaseItem>());
         using var cache = new TagCacheService(library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger), service)
         {
-            RequestRatingWait = TimeSpan.FromMilliseconds(200),
+            RequestRatingWait = TimeSpan.FromMilliseconds(1),
         };
         try
         {
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            cache.WarmSourceRatingsForRequest([cold], default);
-            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), "the request answered while MDBList held the batch");
-            await held.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // The request answers although MDBList holds the batch until the end of this block.
+            await Task.Run(() => cache.WarmSourceRatingsForRequestAsync([cold], default).GetAwaiter().GetResult()).WaitAsync(Until.Hang);
+            await held.Task.WaitAsync(Until.Hang);
             Assert.True(service.NeedsFetch("movie", "123"), "still fetching in the background");
             // A title with fresh scores returns at once, never queued behind the held fetch.
-            await service.WarmTagRatingsAsync([("movie", "124")], default).WaitAsync(TimeSpan.FromSeconds(2));
-            cache.WarmSourceRatingsForRequest([fresh], default);
+            await service.WarmTagRatingsAsync([("movie", "124")], default).WaitAsync(Until.Hang);
+            await Task.Run(() => cache.WarmSourceRatingsForRequestAsync([fresh], default).GetAwaiter().GetResult()).WaitAsync(Until.Hang);
         }
         finally { release.TrySetResult(); }
         // The background fetch completes for the next request.
-        for (var i = 0; i < 100 && service.NeedsFetch("movie", "123"); i++) await Task.Delay(20);
-        Assert.False(service.NeedsFetch("movie", "123"));
+        await Until.True(() => !service.NeedsFetch("movie", "123"), "the background fetch stores its scores");
         Assert.Equal(1, batches);
+    }
+
+    /// <summary>
+    /// A browser asks for the tags of a page of which MDBList's batch leaves a title out: quality, languages and the other scores
+    /// do not wait long for its lookup. One that is answered in a moment is in the answer, because an open page does not ask again.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATagDataRequestAnswersWithTheScoresOfTheBatch(bool timeForTheLookup)
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.MdblistApiKey = "fixture-key";
+        f.Plugin.Configuration.RatingTagsEnabled = true;
+        f.Plugin.Configuration.RatingTagsSources = ["imdb"];
+        var (reached, lookup) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        using var transport = new IntegrationTransport(async (request, token) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/user") return IntegrationTransport.Response("{\"rate_limit\":1000,\"rate_limit_remaining\":1000}");
+            if (request.Method == HttpMethod.Post) return IntegrationTransport.Response("[{\"ids\":{\"tmdb\":123},\"ratings\":[{\"source\":\"imdb\",\"score\":81}]}]");
+            reached.TrySetResult();
+            await lookup.Task.WaitAsync(token);
+            return IntegrationTransport.Response("{\"ids\":{\"tmdb\":124},\"ratings\":[{\"source\":\"imdb\",\"score\":81}]}");
+        });
+        using var service = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
+        Movie Title(string id) => new() { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = id } };
+        var (known, leftOut) = (Title("123"), Title("124"));
+        using var cache = new TagCacheService(Mock.Of<ILibraryManager>(), f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger), service)
+        {
+            RequestRatingWait = Until.Hang,
+            RequestLookupWait = timeForTheLookup ? Until.Hang : TimeSpan.Zero,
+        };
+        try
+        {
+            var answer = cache.WarmSourceRatingsForRequestAsync([known, leftOut], default);
+            if (timeForTheLookup)
+            {
+                // The batches are in; from here on the answer waits for the lookup alone. Many chances to end too early.
+                await reached.Task.WaitAsync(Until.Hang);
+                for (var looks = 0; looks < 2000 && !answer.IsCompleted; looks++) await Task.Yield();
+                Assert.False(answer.IsCompleted);
+                lookup.SetResult();
+            }
+
+            await answer.WaitAsync(Until.Hang);
+            Assert.Equal((false, !timeForTheLookup), (cache.SourceRatingsPending(known), cache.SourceRatingsPending(leftOut)));
+        }
+        finally { lookup.TrySetResult(); }
+        await Until.True(() => !cache.SourceRatingsPending(leftOut), "the lookup stores its scores");
     }
 
     [Fact]

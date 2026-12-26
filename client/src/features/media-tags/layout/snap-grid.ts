@@ -20,7 +20,7 @@ interface GridFact { epoch: number; starts: boolean; move: number[] | null }
  * transform that is more than a move.
  * @param moves - Its transform is none or a plain move.
  */
-export function startsPixelGrid(style: CSSStyleDeclaration, moves: boolean): boolean {
+function startsPixelGrid(style: CSSStyleDeclaration, moves: boolean): boolean {
     const contain = style.contain || '';
     const paint = /\b(?:paint|content|strict)\b/.test(contain);
     const layout = /\b(?:layout|content|strict)\b/.test(contain);

@@ -22,11 +22,11 @@ public class RevisionedDocumentTests
         var invoked = 0;
         Task<bool> Run(UserConfigurationManager manager, string user) => Task.Run(() =>
         {
-            Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(10)));
-            return manager.TryUpdateUserConfigurationDocument(user, FileName, initial.Revision, document =>
+            Assert.True(start.SignalAndWait(Until.Hang));
+            return manager.TryUpdateUserConfigurationDocument(user, FileName, initial.Revision, snapshot =>
             {
                 Interlocked.Increment(ref invoked);
-                var obj = Assert.IsType<JObject>(document);
+                var obj = Assert.IsType<JObject>(snapshot.Document);
                 obj["Count"] = 1;
                 return obj;
             }, out _);
@@ -52,9 +52,9 @@ public class RevisionedDocumentTests
         Assert.Equal(original, File.ReadAllBytes(path));
         Assert.Equal(0, events);
         Assert.Equal("sha256:" + Convert.ToHexStringLower(SHA256.HashData(original)), current.Revision);
-        Assert.Throws<InvalidOperationException>(() => f.Manager.TryUpdateUserConfigurationDocument(User, FileName, current.Revision, document =>
+        Assert.Throws<InvalidOperationException>(() => f.Manager.TryUpdateUserConfigurationDocument(User, FileName, current.Revision, snapshot =>
         {
-            Assert.IsType<JObject>(document)["Count"] = 999;
+            Assert.IsType<JObject>(snapshot.Document)["Count"] = 999;
             throw new InvalidOperationException("validation failed");
         }, out _));
         Assert.Equal(original, File.ReadAllBytes(path));
@@ -88,9 +88,9 @@ public class RevisionedDocumentTests
         Assert.False(missing.Exists);
         Assert.Null(missing.Document);
         Assert.Equal(UserConfigurationDocument.MissingRevision, missing.Revision);
-        Assert.True(f.Manager.TryUpdateUserConfigurationDocument(User, FileName, missing.Revision, document =>
+        Assert.True(f.Manager.TryUpdateUserConfigurationDocument(User, FileName, missing.Revision, snapshot =>
         {
-            Assert.Null(document);
+            Assert.Null(snapshot.Document);
             return new JObject { ["Count"] = 1 };
         }, out var created));
         Assert.True(created.Exists);
@@ -100,7 +100,7 @@ public class RevisionedDocumentTests
 
     [Theory]
     [InlineData("")][InlineData(" ")][InlineData("null")][InlineData("{broken")]
-    [InlineData("{} {}")][InlineData("{\"a\":1,\"a\":2}")][InlineData("{\"a\":undefined}")]
+    [InlineData("{} {}")][InlineData("{\"a\":undefined}")]
     public void CorruptionIsNotMissingAndNewReadsAndWritesNeverQuarantineIt(string text)
     {
         using var f = new CoreFixture();
@@ -109,6 +109,50 @@ public class RevisionedDocumentTests
         Assert.Throws<InvalidDataException>(() => f.Manager.TryUpdateUserConfigurationDocument(User, FileName, UserConfigurationDocument.MissingRevision, _ => new JObject(), out _));
         Assert.Equal(text, File.ReadAllText(path));
         Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!));
+    }
+
+    // Up to 12.19 every document went through File.ReadAllText and Newtonsoft, so a file an administrator edited by
+    // hand worked with a note in it, a comma left behind, or saved as "Unicode" by an editor.
+    [Theory]
+    [InlineData("{\n  // for the TV\n  \"kept\": 1,\n  /* old */ \"future\": [1, 2,],\n}\n", false)]
+    [InlineData("{\"kept\":1,\"future\":[1,2]}", true)]
+    public void HandEditedDocumentsReadAsBeforeAndKeepTheirContentWhenSaved(string text, bool utf16)
+    {
+        using var f = new CoreFixture();
+        var path = f.Write(User, "{}");
+        File.WriteAllText(path, text, utf16 ? Encoding.Unicode : new UTF8Encoding(false));
+        var document = f.Manager.ReadUserConfigurationDocument(User, FileName);
+        Assert.Equal("{\"kept\":1,\"future\":[1,2]}", document.Document!.ToString(Newtonsoft.Json.Formatting.None));
+        Assert.True(f.Manager.TryUpdateUserConfigurationDocument(User, FileName, document.Revision, snapshot => { snapshot.Document!["added"] = true; return snapshot.Document; }, out _));
+        Assert.Equal("{\"kept\":1,\"future\":[1,2],\"added\":true}", JToken.Parse(File.ReadAllText(path)).ToString(Newtonsoft.Json.Formatting.None));
+    }
+
+    [Theory]
+    [InlineData("{\"kept\":1,\"kept\":2}", "{\"kept\":2}")]
+    [InlineData("{\"kept\":1,\"kept\":null}", "{\"kept\":1}")]
+    [InlineData("{\"list\":{\"a\":1,\"b\":1e400},\"list\":{\"a\":2,\"c\":3}}", "{\"list\":{\"a\":2,\"b\":1e400,\"c\":3}}")]
+    [InlineData("{\"list\":{\"x\":{\"a\":1,\"b\":2},\"x\":{\"a\":3,\"b\":null}}}", "{\"list\":{\"x\":{\"a\":3,\"b\":null}}}")]
+    [InlineData("{\"list\":{\"x\":{\"a\":1}},\"list\":{\"x\":{\"b\":2}}}", "{\"list\":{\"x\":{\"b\":2}}}")]
+    [InlineData("{\"list\":[{\"a\":1}],\"list\":[{\"a\":2}]}", "{\"list\":[{\"a\":1},{\"a\":2}]}")]
+    public void OfAFieldThatStandsThereTwiceTheLastCountsAndTwoListsAreOne(string text, string read)
+    {
+        using var f = new CoreFixture();
+        var path = f.Write(User, text);
+        Assert.Equal(read, f.Manager.ReadUserConfigurationDocument(User, FileName).Document!.ToString(Newtonsoft.Json.Formatting.None));
+        Assert.Equal(text, File.ReadAllText(path));
+    }
+
+    // A byte order mark names the encoding; it is no licence to replace what cannot be read, which the next save would keep.
+    [Theory]
+    [InlineData(new byte[] { 0xef, 0xbb, 0xbf, (byte)'{', (byte)'"', 0xff, (byte)'"', (byte)':', (byte)'1', (byte)'}' })]
+    [InlineData(new byte[] { 0xff, 0xfe, (byte)'"', 0, 0x00, 0xd8, (byte)'"', 0 })]
+    public void BytesThatAreNoTextAreRefusedBehindAByteOrderMarkToo(byte[] bytes)
+    {
+        using var f = new CoreFixture();
+        var path = f.Write(User, "{}");
+        File.WriteAllBytes(path, bytes);
+        Assert.Throws<InvalidDataException>(() => f.Manager.ReadUserConfigurationDocument(User, FileName));
+        Assert.Equal(bytes, File.ReadAllBytes(path));
     }
 
     [Fact]
@@ -132,14 +176,12 @@ public class RevisionedDocumentTests
             f.Manager.SaveUserConfiguration(User, FileName, new CorePersistenceTests.Counter());
             using var insideMutation = new ManualResetEventSlim();
             using var releaseMutation = new ManualResetEventSlim();
-            using var writerStarted = new ManualResetEventSlim();
-            using var writerFinished = new ManualResetEventSlim();
             var mutation = Task.Run(() =>
             {
                 void Wait()
                 {
                     insideMutation.Set();
-                    Assert.True(releaseMutation.Wait(TimeSpan.FromSeconds(10)));
+                    Assert.True(releaseMutation.Wait(Until.Hang));
                 }
                 if (revisioned)
                 {
@@ -152,20 +194,17 @@ public class RevisionedDocumentTests
                 }
                 else f.Manager.RmwUserConfiguration<CorePersistenceTests.Counter>(User, FileName, value => { Wait(); value.Count = 1; return 1; });
             });
-            Assert.True(insideMutation.Wait(TimeSpan.FromSeconds(10)));
-            var writer = Task.Run(() =>
-            {
-                writerStarted.Set();
-                other.SaveUserConfiguration(User, FileName, new CorePersistenceTests.Counter { Count = 2 });
-                writerFinished.Set();
-            });
+            Assert.True(insideMutation.Wait(Until.Hang));
+            var writer = new Thread(() => other.SaveUserConfiguration(User, FileName, new CorePersistenceTests.Counter { Count = 2 }));
             try
             {
-                Assert.True(writerStarted.Wait(TimeSpan.FromSeconds(10)));
-                Assert.False(writerFinished.Wait(TimeSpan.FromMilliseconds(150)));
+                writer.Start();
+                Until.BlockedOrEnded(writer);
+                Assert.True(writer.IsAlive, "the save waits for the mutation");
             }
             finally { releaseMutation.Set(); }
-            await Task.WhenAll(mutation, writer);
+            await mutation;
+            Assert.True(writer.Join(Until.Hang));
             Assert.Equal(2, f.Manager.GetUserConfiguration<CorePersistenceTests.Counter>(User, FileName).Count);
         }
     }
@@ -222,9 +261,9 @@ public class RevisionedDocumentTests
         var text = "{\"future\":[{\"number\":" + literal + "}],\"Count\":0}";
         var path = f.Write(User, text);
         var original = f.Manager.ReadUserConfigurationDocument(User, FileName);
-        Assert.True(f.Manager.TryUpdateUserConfigurationDocument(User, FileName, original.Revision, document =>
+        Assert.True(f.Manager.TryUpdateUserConfigurationDocument(User, FileName, original.Revision, snapshot =>
         {
-            var obj = Assert.IsType<JObject>(document);
+            var obj = Assert.IsType<JObject>(snapshot.Document);
             obj["Count"] = obj["Count"]!.Value<int>() + 1;
             return obj;
         }, out var committed));
@@ -270,7 +309,7 @@ public class RevisionedDocumentTests
             using var start = new Barrier(2);
             Task<bool> Save(UserConfigurationManager manager, int count) => Task.Run(() =>
             {
-                Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(10)));
+                Assert.True(start.SignalAndWait(Until.Hang));
                 return manager.TryUpdateUserConfigurationDocument(User, FileName, revision,
                     _ => new JObject { ["Count"] = count }, out _);
             });

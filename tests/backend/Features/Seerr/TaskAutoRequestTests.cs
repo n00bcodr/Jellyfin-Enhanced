@@ -57,11 +57,11 @@ public class TaskAutoRequestTests
                     return IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] { new { id = 22, jellyfinUserId = user.Id.ToString("N").ToUpperInvariant() } } }));
                 case "/api/v1/request":
                     posts.Add((request.Headers.GetValues("X-Api-User").Single(), await request.Content!.ReadAsStringAsync(ct)));
-                    return IntegrationTransport.Response("{}", failFirst && posts.Count == 1 ? 500 : 201);
+                    return IntegrationTransport.Response("{\"id\":1}", failFirst && posts.Count == 1 ? 500 : 201);
                 default: throw new InvalidOperationException("Unexpected URL " + request.RequestUri);
             }
         });
-        var service = new AutoMovieRequestService(transport, f.Core.Logger, users.Object, null!, Parental(transport, users.Object, f.Core.Logger));
+        var service = new AutoMovieRequestService(transport, f.Core.Logger, users.Object, Parental(transport, users.Object, f.Core.Logger));
         await service.CheckMovieForCollectionRequestAsync(movie, user.Id);
         await service.CheckMovieForCollectionRequestAsync(movie, user.Id);
         Assert.Equal(expectedPosts, posts.Count);
@@ -158,14 +158,14 @@ public class TaskAutoRequestTests
             switch (request.RequestUri!.AbsolutePath)
             {
                 case "/3/movie/123": return Task.FromResult(IntegrationTransport.Response("{\"belongs_to_collection\":{\"id\":9,\"name\":\"Saga\"}}"));
-                case "/3/movie/124/release_dates" when certification != null:
-                    return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new { id = 124, results = new[] { new { iso_3166_1 = "US", release_dates = new[] { new { certification, type = 3 } } } } })));
+                case "/3/movie/124" when certification != null:
+                    return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new { id = 124, adult = false, release_dates = new { results = new[] { new { iso_3166_1 = "US", release_dates = new[] { new { certification, type = 3 } } } } } })));
                 case "/api/v1/collection/9": return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new { parts = new[] { new { id = 123, title = "First", releaseDate = "2000-01-01", mediaInfo = new { status = 5 } }, new { id = 124, title = "Second", releaseDate, mediaInfo = new { status = 1 } } } })));
                 case "/api/v1/service/radarr": return Task.FromResult(IntegrationTransport.Response("[{\"id\":0,\"name\":\"Radarr\",\"is4k\":false,\"isDefault\":true}]"));
                 case "/api/v1/user": return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] { new { id = 22, jellyfinUserId = user.Id.ToString("N") } } })));
                 case "/api/v1/request":
                     Interlocked.Increment(ref posts);
-                    return Task.FromResult(IntegrationTransport.Response("{}", 201));
+                    return Task.FromResult(IntegrationTransport.Response("{\"id\":1}", 201));
                 default: throw new InvalidOperationException("Unexpected URL " + request.RequestUri);
             }
         });
@@ -173,7 +173,7 @@ public class TaskAutoRequestTests
         try
         {
             CultureInfo.CurrentCulture = culture;
-            await new AutoMovieRequestService(transport, f.Core.Logger, users.Object, null!, Parental(transport, users.Object, f.Core.Logger)).CheckMovieForCollectionRequestAsync(movie, user.Id);
+            await new AutoMovieRequestService(transport, f.Core.Logger, users.Object, Parental(transport, users.Object, f.Core.Logger)).CheckMovieForCollectionRequestAsync(movie, user.Id);
         }
         finally { CultureInfo.CurrentCulture = old; }
         return posts;
@@ -186,17 +186,18 @@ public class TaskAutoRequestTests
     [Theory]
     // 4K server: the request carries is4k with the chosen server, profile and root folder.
     [InlineData("custom", 1, "ok", "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":1,\"profileId\":7,\"rootFolder\":\"/movies\",\"is4k\":true}", 1)]
-    // Non-4K server, unknown id, failed or unreadable lookup: the body is the one sent before is4k was resolved.
+    // Non-4K server, unknown id: the body is the one sent before is4k was resolved.
     [InlineData("custom", 0, "ok", "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":0,\"profileId\":7,\"rootFolder\":\"/movies\"}", 1)]
-    [InlineData("custom", 5, "ok", "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":5,\"profileId\":7,\"rootFolder\":\"/movies\"}", 1)]
-    [InlineData("custom", 1, "error", "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":1,\"profileId\":7,\"rootFolder\":\"/movies\"}", 2)]
-    [InlineData("custom", 1, "throw", "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":1,\"profileId\":7,\"rootFolder\":\"/movies\"}", 2)]
-    [InlineData("custom", 1, "html", "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":1,\"profileId\":7,\"rootFolder\":\"/movies\"}", 2)]
+    [InlineData("custom", 5, "ok", "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":5,\"profileId\":7,\"rootFolder\":\"/movies\"}", 2)] // looked for again: it may be new
+    // Failed or unreadable lookup: nobody knows whether it is a 4K server, so nothing is requested yet.
+    [InlineData("custom", 1, "error", null, 2)]
+    [InlineData("custom", 1, "throw", null, 2)]
+    [InlineData("custom", 1, "html", null, 2)]
     // Custom mode without a server, and the other modes, never read the server list.
     [InlineData("custom", -1, "ok", "{\"mediaType\":\"movie\",\"mediaId\":124,\"profileId\":7,\"rootFolder\":\"/movies\"}", 0)]
     [InlineData("default", 1, "ok", "{\"mediaType\":\"movie\",\"mediaId\":124}", 0)]
     [InlineData("original", 1, "ok", "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":3,\"profileId\":4,\"rootFolder\":\"/hd\"}", 0)]
-    public async Task QualityModeRequestBodyRoutesCustom4kServerAsA4kRequest(string mode, int serverId, string lookup, string expectedBody, int expectedListReads)
+    public async Task QualityModeRequestBodyRoutesCustom4kServerAsA4kRequest(string mode, int serverId, string lookup, string? expectedBody, int expectedListReads)
     {
         using var f = new ApiPluginFixture();
         var config = f.Plugin.Configuration;
@@ -223,7 +224,7 @@ public class TaskAutoRequestTests
                 case "/3/movie/123": return IntegrationTransport.Response("{\"belongs_to_collection\":{\"id\":9,\"name\":\"Saga\"}}");
                 case "/api/v1/collection/9": return IntegrationTransport.Response(JsonSerializer.Serialize(new { parts = new[] { new { id = 123, title = "First", releaseDate = "2000-01-01", mediaInfo = new { status = 5 } }, new { id = 124, title = "Second", releaseDate = "2001-01-01", mediaInfo = new { status = 1 } } } }));
                 // The watched movie's own request, read by "original" mode.
-                case "/api/v1/movie/123": return IntegrationTransport.Response("{\"mediaInfo\":{\"requests\":[{\"serverId\":3,\"profileId\":4,\"rootFolder\":\"/hd\",\"is4k\":false}]}}");
+                case "/api/v1/movie/123": return IntegrationTransport.Response("{\"id\":123,\"mediaInfo\":{\"requests\":[{\"serverId\":3,\"profileId\":4,\"rootFolder\":\"/hd\",\"is4k\":false}]}}");
                 case "/api/v1/service/radarr":
                     listReads++;
                     return lookup switch
@@ -236,16 +237,16 @@ public class TaskAutoRequestTests
                 case "/api/v1/user": return IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] { new { id = 22, jellyfinUserId = user.Id.ToString("N") } } }));
                 case "/api/v1/request":
                     bodies.Add(await request.Content!.ReadAsStringAsync(ct));
-                    return IntegrationTransport.Response("{}", 201);
+                    return IntegrationTransport.Response("{\"id\":1}", 201);
                 default: throw new InvalidOperationException("Unexpected URL " + request.RequestUri);
             }
         });
-        var service = new AutoMovieRequestService(transport, f.Core.Logger, users.Object, null!, Parental(transport, users.Object, f.Core.Logger));
+        var service = new AutoMovieRequestService(transport, f.Core.Logger, users.Object, Parental(transport, users.Object, f.Core.Logger));
         await service.CheckMovieForCollectionRequestAsync(movie, user.Id);
         // A second request within the cache window reuses a server list it read successfully.
         service.ClearRequestCache();
         await service.CheckMovieForCollectionRequestAsync(movie, user.Id);
-        Assert.Equal(new[] { expectedBody, expectedBody }, bodies);
+        Assert.Equal(expectedBody == null ? [] : [expectedBody, expectedBody], bodies);
         Assert.Equal(expectedListReads, listReads);
     }
 
@@ -254,6 +255,21 @@ public class TaskAutoRequestTests
     {
         // "original" copies is4k from the watched movie's request, and AutoMovieRequestFallbackOn4k
         // still turns that into a default request; neither path reads the Radarr server list.
+        // Seerr's plain 4K button names neither a server nor a profile.
+        // A declined request (status 3) stays in Seerr's list; it is not the quality of the film.
+        const string Uhd = "\"serverId\":1,\"profileId\":9,\"rootFolder\":\"/uhd\",\"is4k\":true";
+        const string PlainUhd = "\"serverId\":null,\"profileId\":null,\"is4k\":true";
+        const string Plain = "\"serverId\":null,\"profileId\":null,\"is4k\":false";
+        foreach (var (requests, copied) in new[]
+        {
+            ($"{{{Uhd}}}", "," + Uhd),
+            ($"{{{PlainUhd}}}", ",\"is4k\":true"),
+            ($"{{\"status\":5,{PlainUhd}}}", ",\"is4k\":true"),
+            ($"{{\"status\":3,{PlainUhd}}}", ""),
+            ($"{{\"status\":3,{Uhd}}}", ""),
+            ($"{{\"status\":3,{PlainUhd}}},{{\"status\":5,{Plain}}}", ""),
+            ($"{{\"status\":3,{Plain}}},{{\"status\":2,{PlainUhd}}}", ",\"is4k\":true"),
+        })
         foreach (var fallback in new[] { true, false })
         {
             using var f = new ApiPluginFixture();
@@ -277,18 +293,16 @@ public class TaskAutoRequestTests
                 {
                     case "/3/movie/123": return IntegrationTransport.Response("{\"belongs_to_collection\":{\"id\":9,\"name\":\"Saga\"}}");
                     case "/api/v1/collection/9": return IntegrationTransport.Response(JsonSerializer.Serialize(new { parts = new[] { new { id = 123, title = "First", releaseDate = "2000-01-01", mediaInfo = new { status = 5 } }, new { id = 124, title = "Second", releaseDate = "2001-01-01", mediaInfo = new { status = 1 } } } }));
-                    case "/api/v1/movie/123": return IntegrationTransport.Response("{\"mediaInfo\":{\"requests\":[{\"serverId\":1,\"profileId\":9,\"rootFolder\":\"/uhd\",\"is4k\":true}]}}");
+                    case "/api/v1/movie/123": return IntegrationTransport.Response($"{{\"id\":123,\"mediaInfo\":{{\"requests\":[{requests}]}}}}");
                     case "/api/v1/user": return IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] { new { id = 22, jellyfinUserId = user.Id.ToString("N") } } }));
                     case "/api/v1/request":
                         body = await request.Content!.ReadAsStringAsync(ct);
-                        return IntegrationTransport.Response("{}", 201);
+                        return IntegrationTransport.Response("{\"id\":1}", 201);
                     default: throw new InvalidOperationException("Unexpected URL " + request.RequestUri);
                 }
             });
-            await new AutoMovieRequestService(transport, f.Core.Logger, users.Object, null!, Parental(transport, users.Object, f.Core.Logger)).CheckMovieForCollectionRequestAsync(movie, user.Id);
-            Assert.Equal(fallback
-                ? "{\"mediaType\":\"movie\",\"mediaId\":124}"
-                : "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":1,\"profileId\":9,\"rootFolder\":\"/uhd\",\"is4k\":true}", body);
+            await new AutoMovieRequestService(transport, f.Core.Logger, users.Object, Parental(transport, users.Object, f.Core.Logger)).CheckMovieForCollectionRequestAsync(movie, user.Id);
+            Assert.Equal((requests, "{\"mediaType\":\"movie\",\"mediaId\":124" + (fallback ? "" : copied) + "}"), (requests, body));
         }
     }
 
@@ -342,16 +356,16 @@ public class TaskAutoRequestTests
                 case "/3/movie/123": return IntegrationTransport.Response("{\"belongs_to_collection\":{\"id\":9,\"name\":\"Saga\"}}");
                 case "/api/v1/collection/9": return IntegrationTransport.Response(JsonSerializer.Serialize(new { parts = new object[] { new { id = 123, title = "First", releaseDate = "2000-01-01", mediaInfo = new { status = 5 } }, new { id = 124, title = "Second", releaseDate = "2001-01-01", mediaInfo = new { status = 1, status4k = nextStatus4k } } } }));
                 // The watched movie's own 4K request, read by "original" mode.
-                case "/api/v1/movie/123": return IntegrationTransport.Response("{\"mediaInfo\":{\"requests\":[{\"serverId\":1,\"profileId\":9,\"rootFolder\":\"/uhd\",\"is4k\":true}]}}");
+                case "/api/v1/movie/123": return IntegrationTransport.Response("{\"id\":123,\"mediaInfo\":{\"requests\":[{\"serverId\":1,\"profileId\":9,\"rootFolder\":\"/uhd\",\"is4k\":true}]}}");
                 case "/api/v1/service/radarr": return IntegrationTransport.Response(RadarrServers);
                 case "/api/v1/user": return IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] { new { id = 22, jellyfinUserId = user.Id.ToString("N") } } }));
                 case "/api/v1/request":
                     bodies.Add(await request.Content!.ReadAsStringAsync(ct));
-                    return IntegrationTransport.Response("{}", 201);
+                    return IntegrationTransport.Response("{\"id\":1}", 201);
                 default: throw new InvalidOperationException("Unexpected URL " + request.RequestUri);
             }
         });
-        var service = new AutoMovieRequestService(transport, f.Core.Logger, users.Object, null!, Parental(transport, users.Object, f.Core.Logger));
+        var service = new AutoMovieRequestService(transport, f.Core.Logger, users.Object, Parental(transport, users.Object, f.Core.Logger));
         await service.CheckMovieForCollectionRequestAsync(movie, user.Id);
         if (blocked)
         {
@@ -402,11 +416,11 @@ public class TaskAutoRequestTests
                 case "/api/v1/user": return IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] { new { id = 22, jellyfinUserId = user.Id.ToString("N") } } }));
                 case "/api/v1/request":
                     bodies.Add(await request.Content!.ReadAsStringAsync(ct));
-                    return IntegrationTransport.Response("{}", 201);
+                    return IntegrationTransport.Response("{\"id\":1}", 201);
                 default: throw new InvalidOperationException("Unexpected URL " + request.RequestUri);
             }
         });
-        var service = new AutoMovieRequestService(transport, f.Core.Logger, users.Object, null!, Parental(transport, users.Object, f.Core.Logger));
+        var service = new AutoMovieRequestService(transport, f.Core.Logger, users.Object, Parental(transport, users.Object, f.Core.Logger));
         async Task Play()
         {
             service.ClearRequestCache();
@@ -427,7 +441,7 @@ public class TaskAutoRequestTests
         lookup = "unexpected";
         await Play();
         Assert.Equal(new[] { "seerr-key-one", "seerr-key-two", "seerr-key-three", "seerr-key-three" }, listKeys);
-        Assert.Equal(5, bodies.Count);
+        Assert.Equal(3, bodies.Count); // (Nothing is requested on a server nobody told about.)
         var log = string.Concat(Directory.GetFiles(f.Core.Root, "JellyfinEnhanced_*.log").Select(File.ReadAllText));
         Assert.Contains("Error reading Radarr server list from Seerr URL #1: HttpRequestException error=ConnectionError", log, StringComparison.Ordinal);
         Assert.DoesNotContain("Connection refused", log, StringComparison.Ordinal);
@@ -455,7 +469,7 @@ public class TaskAutoRequestTests
         users.Setup(u => u.GetUserById(user.Id)).Returns(user);
         using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("{}", 404)));
         var movie = new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "123" } };
-        await new AutoMovieRequestService(transport, f.Core.Logger, users.Object, null!, Parental(transport, users.Object, f.Core.Logger)).CheckMovieForCollectionRequestAsync(movie, user.Id);
+        await new AutoMovieRequestService(transport, f.Core.Logger, users.Object, Parental(transport, users.Object, f.Core.Logger)).CheckMovieForCollectionRequestAsync(movie, user.Id);
         var movieCalls = transport.Calls;
         await new AutoSeasonRequestService(transport, f.Core.Logger, users.Object, null!, null!, Parental(transport, users.Object, f.Core.Logger)).CheckEpisodeCompletionAsync(new Episode(), user.Id);
         var enabled = feature && seerr;
@@ -468,8 +482,16 @@ public class TaskAutoRequestTests
     [InlineData(7, 10, 1, false, 0)]
     [InlineData(8, 10, 1, false, 1)]
     [InlineData(10, 0, 1, false, 0)]
+    // The season's own state in Seerr: pending, processing, partly or fully available, blocklisted; a deleted one is requested again.
+    [InlineData(10, 10, 2, false, 0)]
+    [InlineData(10, 10, 3, false, 0)]
+    [InlineData(10, 10, 4, false, 0)]
     [InlineData(10, 10, 5, false, 0)]
+    [InlineData(10, 10, 6, false, 0)]
+    [InlineData(10, 10, 7, false, 1)]
     [InlineData(10, 10, 1, true, 0)]
+    // A request for the 4K copy only is another request.
+    [InlineData(10, 10, 1, true, 1, false, false, false, null, 2, true)]
     [InlineData(8, 10, 1, false, 0, true, false)]
     [InlineData(8, 10, 1, false, 1, true, true)]
     [InlineData(8, 10, 1, false, 2, false, false, true)]
@@ -478,7 +500,7 @@ public class TaskAutoRequestTests
     [InlineData(8, 10, 1, false, 1, false, false, false, "TV-PG")]
     // Upstream 87c20b8c: a stored threshold below the page's 1..20 range counts as 1, so the last-but-one episode still requests.
     [InlineData(9, 10, 1, false, 1, false, false, false, null, 0)]
-    public async Task SeasonThresholdAvailabilityAndExistingRequestsControlAutomaticRequest(int episodeNumber, int nextEpisodeCount, int nextStatus, bool existingRequest, int expectedPosts, bool requireWatched = false, bool priorPlayed = false, bool failFirst = false, string? rating = null, int threshold = 2)
+    public async Task SeasonThresholdAvailabilityAndExistingRequestsControlAutomaticRequest(int episodeNumber, int nextEpisodeCount, int nextStatus, bool existingRequest, int expectedPosts, bool requireWatched = false, bool priorPlayed = false, bool failFirst = false, string? rating = null, int threshold = 2, bool existingIs4k = false)
     {
         using var f = new ApiPluginFixture();
         var config = f.Plugin.Configuration;
@@ -499,6 +521,7 @@ public class TaskAutoRequestTests
         library.Setup(l => l.GetItemsResult(It.IsAny<InternalItemsQuery>())).Returns(new MediaBrowser.Model.Querying.QueryResult<BaseItem> { Items = new BaseItem[] { priorEpisode, episode } });
         var data = new Mock<IUserDataManager>();
         data.Setup(d => d.GetUserData(user, priorEpisode)).Returns(new UserItemData { Key = "prior", Played = priorPlayed });
+        data.AnswersBatches();
         var previousLibrary = BaseItem.LibraryManager;
         BaseItem.LibraryManager = library.Object;
         try
@@ -509,9 +532,15 @@ public class TaskAutoRequestTests
                 if (request.RequestUri!.AbsolutePath == "/api/v1/tv/42")
                     return IntegrationTransport.Response(JsonSerializer.Serialize(new
                     {
+                        id = 42,
                         numberOfSeasons = 2,
-                        seasons = new[] { new { seasonNumber = 1, episodeCount = 10, status = 5 }, new { seasonNumber = 2, episodeCount = nextEpisodeCount, status = nextStatus } },
-                        mediaInfo = new { requests = existingRequest ? new[] { new { seasons = new[] { new { seasonNumber = 2 } } } } : Array.Empty<object>() },
+                        // Seerr's shape: TMDB's seasons carry no status, what Seerr knows about them is in mediaInfo.
+                        seasons = new[] { new { seasonNumber = 1, episodeCount = 10 }, new { seasonNumber = 2, episodeCount = nextEpisodeCount } },
+                        mediaInfo = new
+                        {
+                            seasons = new[] { new { seasonNumber = 1, status = 5, status4k = 1 }, new { seasonNumber = 2, status = nextStatus, status4k = 1 } },
+                            requests = existingRequest ? new[] { new { is4k = existingIs4k, seasons = new[] { new { seasonNumber = 2 } } } } : Array.Empty<object>(),
+                        },
                         contentRatings = new { results = rating == null ? Array.Empty<object>() : new object[] { new { iso_3166_1 = "US", rating } } },
                     }));
                 if (request.RequestUri.AbsolutePath == "/api/v1/user")
@@ -519,7 +548,7 @@ public class TaskAutoRequestTests
                 if (request.Method == HttpMethod.Post)
                 {
                     posts.Add(await request.Content!.ReadAsStringAsync(ct));
-                    return IntegrationTransport.Response("{}", failFirst && posts.Count == 1 ? 500 : 201);
+                    return IntegrationTransport.Response("{\"id\":1}", failFirst && posts.Count == 1 ? 500 : 201);
                 }
                 throw new InvalidOperationException("Unexpected URL " + request.RequestUri);
             });

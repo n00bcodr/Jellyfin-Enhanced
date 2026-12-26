@@ -1,16 +1,17 @@
 import { bookmarksHost, type BookmarkHost } from './host';
-import { required } from './dom';
 import { createLifetime } from './lifetime';
+import { liveFeature } from '../shared/live-feature';
 import { createBookmarkState } from './state';
-import type { IdentifiedBookmark } from './types';
-import { osdKey, playerDurationSeconds, playerPositionSeconds, playerVideo, seekPlayer } from './player-surface';
+import { clearBookmarkMarkers, createMarkerInjection, createMarkers, MARKER_RETRY_MS } from './player-markers';
+import { createPlayerDialog } from './player-dialog';
+import { playerDurationSeconds, playerVideo, playingItemId } from './player-surface';
+import { addsControls, osdElement } from '../shared/osd-playback';
 import { createCustomElement } from '../shared/dom';
-const { ctx, host, getApi } = bookmarksHost();
+const { ctx, getApi } = bookmarksHost();
 // /js/enhanced/bookmarks/bookmarks.js
 // Enhanced bookmarks system with multi-bookmark support, TMDB/TVDB tracking, and visual markers
 function install(JE: BookmarkHost) {
   const lifetime = createLifetime(ctx, 'bookmarks');
-  const setTimeout = lifetime.timeout;
 
   if (!JE.pluginConfig?.BookmarksEnabled) {
     console.log('🪼 Jellyfin Enhanced: Bookmarks feature is disabled');
@@ -20,651 +21,48 @@ function install(JE: BookmarkHost) {
   const logPrefix = '🪼 Jellyfin Enhanced: Bookmarks:';
 
   function getCurrentItemData() {
-    try {
-      // Get item ID from favorite/rating button
-      const btnUserRating = document.querySelector<HTMLButtonElement>('.videoOsdBottom .btnUserRating[data-id]');
-      const itemId = btnUserRating?.dataset?.id || null;
-
-      if (!itemId) {
-        console.debug(`${logPrefix} No item ID found`);
-        return null;
-      }
-
-      return { itemId };
-    } catch (e) {
-      console.warn(`${logPrefix} Error getting item data:`, e);
-      return null;
-    }
+    const itemId = playingItemId();
+    if (!itemId) console.debug(`${logPrefix} No item ID found`);
+    return itemId ? { itemId } : null;
   }
 
-
-  const escapeHtml = JE.escapeHtml;
-  const {addBookmark, updateBookmark, deleteBookmark, deleteAllBookmarks, syncBookmarks, backfillEpisodeMetadata, cleanupOrphanedBookmarks, findBookmarksForItem, fetchItemDetails, formatTimestamp, adjustOffsets} = createBookmarkState(JE, getApi, getCurrentItemData);
-  /**
-   * Create visual bookmark markers in video OSD
-   * @param video The player's element, or null for a player without one (player-surface.ts).
-   */
-  function createBookmarkMarkers(video: HTMLVideoElement | null, bookmarksList: IdentifiedBookmark[]) {
-    const isCurrent = lifetime.current();
-    console.log(`${logPrefix} createBookmarkMarkers called - video:`, !!video, 'bookmarks:', bookmarksList.length);
-
-    // Find or create marker container
-    const osdBottom = document.querySelector<HTMLElement>('.videoOsdBottom');
-    if (!osdBottom) {
-      console.log(`${logPrefix} No .videoOsdBottom found`);
-      return;
-    }
-
-    // Find the position slider with expanded selectors
-    const positionSlider = osdBottom.querySelector('.osdPositionSlider, .sliderBubble, .mdl-slider, input[type="range"]');
-    if (!positionSlider) {
-      console.log(`${logPrefix} No position slider found`);
-      return;
-    }
-
-    const sliderContainer = positionSlider.closest<HTMLElement>('.osdPositionSliderContainer, .sliderContainer') || positionSlider.parentElement;
-    if (!sliderContainer) {
-      console.log(`${logPrefix} No slider container found`);
-      return;
-    }
-
-    // Ensure markers position relative to the slider container
-    const sliderPos = window.getComputedStyle(sliderContainer).position;
-    if (sliderPos === 'static') {
-      sliderContainer.style.position = 'relative';
-    }
-
-    // Remove existing markers
-    const existingMarkers = sliderContainer.querySelectorAll<HTMLElement>('.je-bookmark-marker');
-    console.log(`${logPrefix} Removing ${existingMarkers.length} existing markers`);
-    existingMarkers.forEach(el => el.remove());
-
-    const duration = playerDurationSeconds(video);
-    if (!duration || !isFinite(duration)) {
-      console.log(`${logPrefix} Invalid duration:`, duration);
-      return;
-    }
-
-    // Create markers for each bookmark
-    bookmarksList.forEach(bookmark => {
-      if (!Number.isFinite(bookmark.timestamp) || bookmark.timestamp < 0) return;
-      const percent = (bookmark.timestamp / duration) * 100;
-      const markerColor = bookmark.exactMatch ? '#00d4ff' : '#ffa500';
-
-      const marker = document.createElement('div');
-      marker.className = 'je-bookmark-marker';
-      marker.style.cssText = `
-        position: absolute;
-        left: ${percent}%;
-        bottom: 0%;
-        transform: translate(-50%, -50%);
-        z-index: 1000;
-        pointer-events: all;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      `;
-
-      const icon = document.createElement('span');
-      icon.className = 'material-icons';
-      icon.textContent = 'location_pin';
-      icon.style.cssText = `
-        font-size: 24px;
-        color: ${markerColor};
-        filter: drop-shadow(0 2px 4px rgba(0,0,0,0.8));
-        pointer-events: none;
-      `;
-
-      marker.appendChild(icon);
-
-      const labelText = bookmark.label || JE.t('bookmark_no_label');
-      const versionNote = !bookmark.exactMatch ? ` ${JE.t('bookmark_file_changed')}` : '';
-      marker.title = `${labelText} - ${formatTimestamp(bookmark.timestamp)}${versionNote}`;
-
-      // Click to jump to bookmark
-      marker.addEventListener('click', (e) => {
-        if (!isCurrent() || (video && !video.isConnected)) return;
-        e.stopPropagation();
-        if (!seekPlayer(playerVideo() || video, bookmark.timestamp)) return;
-        JE.toast(`${JE.t('toast_jumped_to_bookmark')}: ${formatTimestamp(bookmark.timestamp)}`, 2000);
-      });
-
-      sliderContainer.appendChild(marker);
-    });
-
-    console.log(`${logPrefix} ✓ Created ${bookmarksList.length} bookmark markers`);
-  }
-
+  const state = createBookmarkState(JE, getApi, getCurrentItemData, lifetime.keep);
+  const {addBookmark, updateBookmark, deleteBookmark, deleteAllBookmarks, syncBookmarks, backfillEpisodeMetadata, cleanupOrphanedBookmarks, findBookmarksForItem, fetchItemDetails, formatTimestamp, adjustOffsets} = state;
+  lifetime.listen(window, 'je:spoiler-state-changed', state.forgetItemDetails);
+  const showBookmarkModal = createPlayerDialog(JE, lifetime, state, getCurrentItemData);
+  const createBookmarkMarkers = createMarkers(JE, lifetime);
 
   /**
    * Update bookmark markers for current video
+   * @returns Whether the OSD now shows the playing item's markers (also when it has none).
    */
-  async function updateBookmarkMarkersForCurrentVideo() {
+  async function updateBookmarkMarkersForCurrentVideo(): Promise<boolean> {
     const isCurrent = lifetime.current();
-    console.log(`${logPrefix} updateBookmarkMarkersForCurrentVideo called`);
-
     const video = playerVideo();
-    if (!video && playerDurationSeconds(null) === null) {
-      console.log(`${logPrefix} No video element or OSD duration found`);
-      return;
-    }
-
+    if (!video && playerDurationSeconds(null) === null) return false;
     const itemData = getCurrentItemData();
-    if (!itemData) {
-      console.log(`${logPrefix} No item data (no btnUserRating?)`);
-      return;
-    }
+    if (!itemData) return false;
 
-    console.log(`${logPrefix} Fetching details for item:`, itemData.itemId);
     const details = await fetchItemDetails(itemData.itemId);
-    if (!isCurrent() || getCurrentItemData()?.itemId !== itemData.itemId) return;
+    if (!isCurrent() || getCurrentItemData()?.itemId !== itemData.itemId) return false;
     if (!details) {
       console.log(`${logPrefix} Failed to fetch item details`);
-      return;
+      return false;
     }
 
-    console.log(`${logPrefix} Item details:`, details);
     const { bookmarks: bookmarksList } = findBookmarksForItem(
       details.itemId,
       details.tmdbId,
       details.tvdbId,
       details.seasonNumber,
-      details.episodeNumber
+      details.episodeNumber,
+      details.mediaType
     );
-
-    console.log(`${logPrefix} Found ${bookmarksList.length} bookmarks for this item`);
-    if (document.querySelector('.videoPlayerContainer video') !== video) return;
-    createBookmarkMarkers(video, bookmarksList);
+    if (document.querySelector('.videoPlayerContainer video') !== video) return false;
+    return createBookmarkMarkers(video, bookmarksList);
   }
-
-  /**
-   * Show bookmark management modal
-   */
-  async function showBookmarkModal(mode = 'add', existingBookmark: IdentifiedBookmark | null = null) {
-    const isCurrent = lifetime.current();
-    const video = playerVideo();
-    const currentTime = playerPositionSeconds(video);
-    // Never save a bookmark at a position that could not be read.
-    if (mode === 'add' && currentTime === null) { JE.toast(JE.t('toast_player_unsupported'), 3000); return; }
-
-    const itemData = getCurrentItemData();
-    if (!itemData) {
-      if (isCurrent()) JE.toast(JE.t('toast_bookmark_no_item'), 3000);
-      return;
-    }
-
-    const details = await fetchItemDetails(itemData.itemId);
-    if (!isCurrent() || getCurrentItemData()?.itemId !== itemData.itemId) return;
-    if (!details) {
-      if (isCurrent()) JE.toast(JE.t('toast_bookmark_fetch_failed'), 3000);
-      return;
-    }
-
-    const { bookmarks: existingBookmarks } = findBookmarksForItem(
-      details.itemId,
-      details.tmdbId,
-      details.tvdbId,
-      details.seasonNumber,
-      details.episodeNumber
-    );
-
-    const isEdit = mode === 'edit' && existingBookmark;
-    const title = isEdit ? JE.t('bookmark_edit_title') : (mode === 'view' ? 'Your Bookmarks' : JE.t('bookmark_add_title'));
-    const timestamp = isEdit ? existingBookmark.timestamp : (currentTime ?? 0);
-    const label = isEdit ? existingBookmark.label : '';
-
-    const formHtml = `
-      <style>
-        .je-bm-player-modal-overlay {
-          position: fixed;
-          top: 0;
-          left: 0;
-          right: 0;
-          bottom: 0;
-          background: rgba(0,0,0,0.85);
-          z-index: 9999;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          opacity: 0;
-          transition: opacity 0.2s;
-        }
-        .je-bm-player-modal-container {
-          background: #181818;
-          border-radius: 12px;
-          max-width: 700px;
-          width: 90%;
-          max-height: 85vh;
-          padding: 24px;
-          position: relative;
-          box-shadow: 0 8px 32px rgba(0,0,0,0.8);
-          display: flex;
-          flex-direction: column;
-          overflow: hidden;
-        }
-        @media (max-width: 600px) {
-          .je-bm-player-modal-container {
-            padding: 16px;
-            max-height: 90vh;
-            width: 95%;
-          }
-        }
-        .je-bookmark-modal-close {
-          position: absolute;
-          top: 16px;
-          right: 16px;
-          background: transparent;
-          border: none;
-          color: #fff;
-          font-size: 32px;
-          cursor: pointer;
-          width: 40px;
-          height: 40px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          border-radius: 50%;
-          transition: background 0.2s;
-        }
-        .je-bookmark-modal-close:hover {
-          background: rgba(255,255,255,0.1);
-        }
-        .je-bookmark-modal-actions {
-          display: flex;
-          gap: 12px;
-          margin-top: 16px;
-          justify-content: flex-end;
-          flex-shrink: 0;
-        }
-        .je-bookmark-btn-submit,
-        .je-bookmark-btn-cancel {
-          padding: 12px 24px;
-          border: none;
-          border-radius: 6px;
-          font-size: 15px;
-          font-weight: 600;
-          cursor: pointer;
-          transition: all 0.2s;
-        }
-        .je-bookmark-btn-submit {
-          background: #00a86b;
-          color: #fff;
-        }
-        .je-bookmark-btn-submit:hover {
-          background: #00c47a;
-        }
-        .je-bookmark-btn-cancel {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          background: rgba(255,255,255,0.1);
-          color: #fff;
-        }
-        .je-bookmark-btn-cancel:hover {
-          background: rgba(255,255,255,0.15);
-        }
-        .je-bookmark-modal {
-          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-          flex: 1;
-          overflow-y: auto;
-          min-height: 0;
-        }
-        .je-bookmark-hero { padding: 0 0 20px 0; border-bottom: 1px solid rgba(255,255,255,0.1); margin-bottom: 20px; }
-        .je-bookmark-hero-title { font-size: 20px; font-weight: 600; color: #fff; margin: 0 0 6px 0; }
-        .je-bookmark-hero-icon { display: none; }
-        .je-bookmark-hero-subtitle { font-size: 14px; color: #888; margin: 0; }
-
-        .je-bookmark-form-grid { display: grid; gap: 20px; }
-        .je-bookmark-input-group { position: relative; }
-        .je-bookmark-input-group label {
-          display: block;
-          margin-bottom: 8px;
-          font-weight: 600;
-          color: #e0e0e0;
-          font-size: 13px;
-          text-transform: uppercase;
-          letter-spacing: 0.5px;
-        }
-        .je-bookmark-input, .je-bookmark-textarea {
-          width: 100%;
-          padding: 12px 16px;
-          border: 1px solid rgba(255,255,255,0.15);
-          border-radius: 6px;
-          background: rgba(255,255,255,0.05);
-          color: #fff;
-          font-family: inherit;
-          font-size: 15px;
-          transition: all 0.2s;
-          box-sizing: border-box;
-        }
-        .je-bookmark-input:focus, .je-bookmark-textarea:focus {
-          outline: none;
-          border-color: rgba(255,255,255,0.3);
-          background: rgba(255,255,255,0.08);
-        }
-        .je-bookmark-input[readonly] {
-          background: rgba(0,0,0,0.2);
-          cursor: not-allowed;
-          border-color: rgba(255,255,255,0.1);
-        }
-        .je-bookmark-textarea {
-          resize: vertical;
-          min-height: 80px;
-          font-family: inherit;
-        }
-
-        .je-bookmark-list {
-          margin-top: 28px;
-          max-height: 300px;
-          overflow-y: auto;
-          padding-right: 8px;
-        }
-        @media (max-width: 600px) {
-          .je-bookmark-list {
-            max-height: 150px;
-            margin-top: 16px;
-          }
-        }
-        .je-bookmark-list::-webkit-scrollbar {
-          width: 8px;
-        }
-        .je-bookmark-list::-webkit-scrollbar-track {
-          background: rgba(255,255,255,0.05);
-          border-radius: 4px;
-        }
-        .je-bookmark-list::-webkit-scrollbar-thumb {
-          background: rgba(255,255,255,0.2);
-          border-radius: 4px;
-        }
-        .je-bookmark-list::-webkit-scrollbar-thumb:hover {
-          background: rgba(255,255,255,0.3);
-        }
-        .je-bookmark-list-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          margin-bottom: 12px;
-          padding-bottom: 8px;
-          border-bottom: 1px solid rgba(255,255,255,0.1);
-        }
-        .je-bookmark-list-title {
-          font-size: 13px;
-          font-weight: 600;
-          color: #aaa;
-          text-transform: uppercase;
-          letter-spacing: 0.5px;
-        }
-        .je-bookmark-list-count {
-          background: rgba(255,255,255,0.1);
-          color: #fff;
-          padding: 4px 12px;
-          border-radius: 12px;
-          font-size: 12px;
-          font-weight: 600;
-        }
-
-        .je-bookmark-item {
-            display: flex;
-            gap: 12px;
-            padding: 14px 16px;
-            background: rgba(255,255,255,0.05);
-            border: 1px solid rgba(255,255,255,0.1);
-            border-radius: 8px;
-            margin-bottom: 10px;
-            transition: all 0.2s;
-            flex-wrap: wrap;
-            flex-direction: row;
-            align-items: center;
-        }
-
-        .je-bookmark-item:hover {
-          background: rgba(255,255,255,0.08);
-          border-color: rgba(255,255,255,0.2);
-        }
-        .je-bookmark-item-marker {
-          width: 3px;
-          background: rgba(255,255,255,0.3);
-          border-radius: 2px;
-          flex-shrink: 0;
-        }
-        .je-bookmark-item-content { flex: 1; min-width: 0; }
-        .je-bookmark-item-time {
-          font-weight: 600;
-          color: #fff;
-          font-size: 15px;
-          margin-bottom: 4px;
-        }
-        .je-bookmark-item-label {
-          font-size: 14px;
-          color: #ccc;
-          margin-top: 4px;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        .je-bookmark-item-warning {
-          color: #ffa500;
-          font-size: 12px;
-          margin-top: 6px;
-          display: flex;
-          align-items: center;
-          gap: 4px;
-        }
-        .je-bookmark-item-actions {
-          display: flex;
-          gap: 8px;
-          flex-shrink: 0;
-        }
-        .je-bookmark-btn {
-          padding: 8px;
-          font-size: 20px;
-          border-radius: 50%;
-          cursor: pointer;
-          border: none;
-          transition: all 0.2s;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          width: 36px;
-          height: 36px;
-        }
-        .je-bookmark-btn:hover {
-          opacity: 0.9;
-          color: #fff;
-        }
-        .je-bookmark-btn-jump:hover {
-          background: #00a86b;
-        }
-        .je-bookmark-btn-delete:hover {
-          background: #b60505;
-        }
-
-        .je-bookmark-empty {
-          text-align: center;
-          padding: 40px 20px;
-          color: #888;
-          font-size: 14px;
-        }
-        .je-bookmark-empty-icon {
-          font-size: 48px;
-          margin-bottom: 12px;
-          opacity: 0.5;
-        }
-      </style>
-      <div class="je-bookmark-modal">
-        <div class="je-bookmark-hero">
-          <div class="je-bookmark-hero-title">
-            <span>${title}</span>
-          </div>
-          <div class="je-bookmark-hero-subtitle">${escapeHtml(details.name)}</div>
-        </div>
-        <div class="je-bookmark-form-grid">
-          <div class="je-bookmark-input-group">
-            <label for="bookmark-time">${JE.t('bookmark_time_label')}</label>
-            <input
-              type="text"
-              id="bookmark-time"
-              class="je-bookmark-input"
-              value="${formatTimestamp(timestamp)}"
-              readonly>
-          </div>
-          <div class="je-bookmark-input-group">
-            <label for="bookmark-label">${JE.t('bookmark_label_label')}</label>
-            <input
-              type="text"
-              id="bookmark-label"
-              class="je-bookmark-input"
-              placeholder="${JE.t('bookmark_label_placeholder')}"
-              value="${escapeHtml(label)}"
-              maxlength="100">
-          </div>
-        </div>
-        ${existingBookmarks.length > 0 ? `
-          <div class="je-bookmark-list">
-            <div class="je-bookmark-list-header">
-              <div class="je-bookmark-list-title">${JE.t('bookmark_existing_title')}</div>
-              <div class="je-bookmark-list-count">${existingBookmarks.length}</div>
-            </div>
-            ${existingBookmarks.map(bm => `
-              <div class="je-bookmark-item">
-                <div class="je-bookmark-item-marker"></div>
-                <div class="je-bookmark-item-content">
-                  <div class="je-bookmark-item-time">${formatTimestamp(bm.timestamp)}</div>
-                  ${bm.label ? `<div class="je-bookmark-item-label">${escapeHtml(bm.label)}</div>` : ''}
-                  ${!bm.exactMatch ? `<div class="je-bookmark-item-warning">${JE.t('bookmark_file_changed')}</div>` : ''}
-                </div>
-                <div class="je-bookmark-item-actions">
-                  <button class="je-bookmark-btn je-bookmark-btn-jump" data-bookmark-id="${escapeHtml(bm.id)}" title="${JE.t('bookmark_jump')}">
-                    <span class="material-icons">forward</span>
-                  </button>
-                  <button class="je-bookmark-btn je-bookmark-btn-delete" data-bookmark-id="${escapeHtml(bm.id)}" title="${JE.t('bookmark_delete_confirm')}">
-                    <span class="material-icons">delete</span>
-                  </button>
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        ` : `
-          <div class="je-bookmark-empty">
-            <div>${JE.t('bookmark_none')}</div>
-          </div>
-        `}
-      </div>
-    `;
-
-    // Create custom modal
-    const modal = document.createElement('div');
-    modal.className = 'je-bm-player-modal-overlay';
-    modal.innerHTML = `
-      <div class="je-bm-player-modal-container">
-        <button class="je-bookmark-modal-close">×</button>
-        ${formHtml}
-        <div class="je-bookmark-modal-actions">
-          <button class="je-bookmark-btn-submit">${isEdit ? JE.t('bookmark_save') : JE.t('bookmark_add')}</button>
-          <button class="je-bookmark-btn-cancel">
-            <span class="material-icons" aria-hidden="true" style="font-size: 18px;">close</span>
-            <span>Cancel</span>
-          </button>
-        </div>
-      </div>
-    `;
-
-    document.body.appendChild(modal);
-
-    // Prevent keyboard shortcuts and wheel events from affecting video player
-    modal.addEventListener('keydown', (e) => e.stopPropagation());
-    modal.addEventListener('keyup', (e) => e.stopPropagation());
-    modal.addEventListener('keypress', (e) => e.stopPropagation());
-    modal.addEventListener('wheel', (e) => e.stopPropagation());
-
-    const closeDialog = lifetime.modal(modal);
-
-    // Close modal when navigating away
-
-
-    // Close button
-    required<HTMLElement>(modal, '.je-bookmark-modal-close').addEventListener('click', closeDialog);
-    required<HTMLButtonElement>(modal, '.je-bookmark-btn-cancel').addEventListener('click', closeDialog);
-    modal.addEventListener('click', (e) => {
-      if (e.target === modal) closeDialog();
-    });
-
-    // Focus label input after modal opens
-    setTimeout(() => {
-      const labelInput = modal.querySelector<HTMLInputElement>('#bookmark-label');
-      if (labelInput) labelInput.focus();
-      modal.style.opacity = '1';
-    }, 10);
-
-    const submit = required<HTMLButtonElement>(modal, '.je-bookmark-btn-submit');
-    submit.addEventListener('click', async () => {
-      if (!isCurrent()) return;
-      const labelInput = required<HTMLInputElement>(modal, '#bookmark-label').value.trim();
-      submit.disabled = true; // a second click while this save is pending would add a second bookmark
-      try {
-        if (isEdit && existingBookmark) {
-          // A failed save is rolled back and reported as false.
-          if (!await updateBookmark(existingBookmark.id, { label: labelInput })) {
-            if (isCurrent()) JE.toast(JE.t('toast_bookmark_save_failed'), 3000);
-            return;
-          }
-          if (isCurrent()) JE.toast(JE.t('toast_bookmark_updated'), 2000);
-        } else {
-          // null: no item, or the lookup failed (already reported) or the user changed.
-          if (!await addBookmark(timestamp, labelInput)) return;
-          if (isCurrent()) JE.toast(JE.t('toast_bookmark_updated'), 2000);
-        }
-
-        if (!isCurrent()) return;
-        // Refresh markers
-        updateBookmarkMarkersForCurrentVideo();
-        closeDialog();
-      } catch (e) {
-        if (isCurrent()) JE.toast(JE.t('toast_bookmark_save_failed'), 3000);
-      } finally { submit.disabled = false; }
-    });
-
-    // Jump to bookmark buttons
-    modal.querySelectorAll<HTMLButtonElement>('.je-bookmark-btn-jump').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const bookmarkId = btn.dataset.bookmarkId;
-        if (!bookmarkId) return;
-        const bookmark = existingBookmarks.find(bm => bm.id === bookmarkId);
-        if (bookmark && seekPlayer(playerVideo() || video, bookmark.timestamp)) {
-          if (isCurrent()) JE.toast(`${JE.t('toast_jumped_to_bookmark')}: ${formatTimestamp(bookmark.timestamp)}`, 2000);
-          closeDialog();
-        }
-      });
-    });
-
-    // Delete bookmark buttons
-    modal.querySelectorAll<HTMLButtonElement>('.je-bookmark-btn-delete').forEach(btn => {
-      btn.addEventListener('click', async () => {
-      if (!isCurrent()) return;
-        const bookmarkId = btn.dataset.bookmarkId;
-        if (!bookmarkId) return;
-        btn.disabled = true;
-        let deleted;
-        try {
-          deleted = await deleteBookmark(bookmarkId);
-        } finally {
-          btn.disabled = false;
-        }
-        // null: already gone (e.g. a second click), so neither failure nor success.
-        if (!isCurrent() || deleted === null) return;
-        if (!deleted) {
-          if (isCurrent()) JE.toast(JE.t('toast_bookmark_delete_failed'), 3000);
-          return;
-        }
-        if (isCurrent()) JE.toast(JE.t('toast_bookmark_deleted'), 2000);
-        updateBookmarkMarkersForCurrentVideo();
-        closeDialog();
-        // Reopen modal to show updated list
-        setTimeout(() => showBookmarkModal(mode, existingBookmark), 300);
-      });
-    });
-  }
+  // One that was added, moved or deleted is on the player's bar in the task of the press, and gone again when that failed.
+  lifetime.listen(document, 'je-bookmarks-updated', () => { void updateBookmarkMarkersForCurrentVideo(); });
 
   // Public API
   ctx.own.bookmarks = {
@@ -686,10 +84,10 @@ function install(JE: BookmarkHost) {
    * Add bookmark button to the video player OSD
    */
   function addOsdBookmarkButton() {
-    // Don't add if already exists
-    if (document.getElementById('jeBookmarkBtn')) return;
+    // Don't add if already exists (a hidden OSD of an earlier playback can have its own)
+    if (osdElement('#jeBookmarkBtn')) return;
 
-    const controlsContainer = document.querySelector<HTMLElement>('.videoOsdBottom .buttons.focuscontainer-x');
+    const controlsContainer = osdElement('.videoOsdBottom .buttons.focuscontainer-x');
     if (!controlsContainer) return;
 
     // Find the native settings button to insert before
@@ -719,7 +117,20 @@ function install(JE: BookmarkHost) {
     let initialized = false;
     let cleanupFunctions: (() => void)[] = [];
 
-    return function() {
+    return liveFeature(JE, {
+      name: 'bookmarks-player', config: ['BookmarksEnabled'], words: true,
+      enabled: () => !!JE.pluginConfig?.BookmarksEnabled,
+      start(undo) {
+        initialize();
+        undo(() => { ctx.own.cleanupBookmarks?.(); });
+        return change => {
+          const button = change.words && osdElement('#jeBookmarkBtn');
+          if (button) button.title = JE.t('shortcut_BookmarkCurrentTime');
+        };
+      }
+    });
+
+    function initialize() {
       // Prevent multiple initializations
       if (initialized) {
         console.log(`${logPrefix} Already initialized, skipping...`);
@@ -729,12 +140,19 @@ function install(JE: BookmarkHost) {
 
       console.log(`${logPrefix} Initializing enhanced bookmarks...`);
 
-      // Fire-and-forget: backfill existing bookmarks with episode metadata.
-      backfillEpisodeMetadata().catch(e => console.warn(`${logPrefix} Backfill failed:`, e));
+      // Fire-and-forget: backfill each signed-in user's existing bookmarks with episode metadata, once.
+      let backfilled: unknown = null;
+      const backfill = () => {
+        if (backfilled === JE.userConfig) return;
+        backfilled = JE.userConfig;
+        backfillEpisodeMetadata().catch(e => console.warn(`${logPrefix} Backfill failed:`, e));
+      };
+      backfill();
+      document.addEventListener('je:user-data-loaded', backfill);
+      cleanupFunctions.push(() => document.removeEventListener('je:user-data-loaded', backfill));
 
-      let lastInjectedOsdKey: string | null = null;
+      const markers = createMarkerInjection(updateBookmarkMarkersForCurrentVideo, () => retryMarkers());
       const osdObserverId = 'je-bookmarks-osd';
-      const videoObserverId = 'je-bookmarks-video-changes';
 
       function debounce<T extends unknown[]>(callback: (...args: T) => void, delay: number) {
         let timer: number | undefined;
@@ -748,20 +166,16 @@ function install(JE: BookmarkHost) {
       }
       // Debounced OSD injection - prevents rapid re-injection
       const debouncedOsdInjection = debounce(() => {
-        if (!JE.isVideoPage()) return;
-
-        const osdBottom = document.querySelector<HTMLElement>('.videoOsdBottom');
-        const currentOsdKey = osdKey();
-
-        // Only inject if OSD exists and we haven't already injected for this video (a player without a
-        // <video> once its OSD shows the item's duration)
-        if (osdBottom && (playerVideo() || currentOsdKey) && currentOsdKey !== lastInjectedOsdKey) {
-          updateBookmarkMarkersForCurrentVideo();
-          addOsdBookmarkButton();
-          lastInjectedOsdKey = currentOsdKey;
-          console.log(`${logPrefix} Injected markers/button for ${currentOsdKey}`);
-        }
+        if (!JE.isVideoPage() || !osdElement('.videoOsdBottom')) return;
+        addOsdBookmarkButton();
+        markers.inject();
       }, 200);
+      const retryMarkers = debounce(debouncedOsdInjection, MARKER_RETRY_MS);
+
+      const withControls = JE.helpers.onBodyMutation('je-bookmarks-button', records => {
+        if (JE.isVideoPage() && addsControls(records)) addOsdBookmarkButton();
+      }, { priority: 1, outsideCards: true });
+      cleanupFunctions.push(() => withControls.unsubscribe());
 
       // Managed observer: only watches when on video page
       function ensureOsdObserver() {
@@ -794,14 +208,13 @@ function install(JE: BookmarkHost) {
 
       const handleViewShow = () => {
         if (JE.isVideoPage()) {
-          lastInjectedOsdKey = null; // Reset for new page
+          markers.reset(); // Reset for new page
           ensureOsdObserver();
           debouncedOsdInjection();
         } else {
           // Clean up when leaving video page
-          lastInjectedOsdKey = null;
+          markers.reset();
           JE.helpers.disconnectObserver(osdObserverId);
-          JE.helpers.disconnectObserver(videoObserverId);
         }
       };
 
@@ -825,17 +238,17 @@ function install(JE: BookmarkHost) {
       ctx.own.cleanupBookmarks = function() {
         lifetime.cancelPending();
         cleanupFunctions.forEach(fn => fn());
-        document.querySelectorAll('.je-bookmark-marker, #jeBookmarkBtn, .je-bm-player-modal-overlay').forEach(el => el.remove());
+        clearBookmarkMarkers();
+        document.querySelectorAll('#jeBookmarkBtn, .je-bm-player-modal-overlay').forEach(el => el.remove());
         cleanupFunctions = [];
         JE.helpers.disconnectObserver(osdObserverId);
-        JE.helpers.disconnectObserver(videoObserverId);
         initialized = false;
         console.log(`${logPrefix} Cleaned up`);
       };
 
       lifetime.keep(ctx.own.cleanupBookmarks);
       console.log(`${logPrefix} ✓ Initialized`);
-    };
+    }
   })();
 
 }

@@ -1,13 +1,13 @@
 import { kefinTweaksConfig } from '../../../host/admin-config-host';
 import type { PageModules } from './modules';
-import { asObjects, shown, text } from '../domain/config';
+import { asObjects, text } from '../domain/config';
 import { asHtml } from './dom';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type PluginsDeps = Pick<PageModules, 'context' | 'customTabs' | 'gatedHelp' | 'serviceStatus' | 'whatsNew' | 'load'>;
+export type PluginsDeps = Pick<PageModules, 'context' | 'customTabs' | 'customTabsSync' | 'gatedHelp' | 'serviceStatus' | 'whatsNew' | 'autosave'>;
 
 export function createPlugins(m: PluginsDeps) {
-    const { ApiClient } = m.context;
+    const { ApiClient, lifecycle } = m.context;
 
         // Plugin detection state.
         //
@@ -30,8 +30,6 @@ export function createPlugins(m: PluginsDeps) {
 
         var hasKefinTweaks: boolean | null = null;
 
-        var _jeCurrentPluginVersion: string | null = null;
-
         var _jeDisabledPlugins: Record<string, string> = {};
 
  // key -> true when installed but Status !== 'Active'
@@ -42,19 +40,29 @@ export function createPlugins(m: PluginsDeps) {
         //   'probe-failed' — HTTP/JSON/auth error reading the config
         var customTabsCompatState: 'ok' | 'incompatible' | 'probe-failed' | null = null;
 
+        /** The questions about the plugins so far: asked again, an earlier one has no say. */
+        var asked = 0;
+
+        /** The open question about the plugins (and Custom Tabs's settings, when it is active), or null once answered. */
+        var checking: Promise<void> | null = null;
+
         /**
          * Checks installed plugins (Plugin Pages, Custom Tabs, etc.) and updates
          * dependency state for Plugin Pages / Custom Tabs dependent settings.
-         * Called during loadConfig() on page load.
+         * Called during loadConfig() on page load. A copy of the page that was set
+         * aside still learns the answer, as it can have a change to save, and shows
+         * nothing: the warnings and the badges are those of the copy that is shown.
          */
         function checkInstalledPlugins() : void {
-            ApiClient.ajax({
+            const question = ++asked;
+            m.whatsNew.checkWhatsNew();
+            const check = ApiClient.ajax({
                 type: 'GET',
                 url: ApiClient.getUrl('/Plugins'),
                 dataType: 'json'
             }).then(function(response) {
+                if (question !== asked) return;
                 const plugins = asObjects(response);
-                setProbeWarning('plugins', null);
                 // Status-aware plugin lookup. Returns tri-state:
                 //   true  → installed AND active
                 //   false → either not installed OR disabled
@@ -97,9 +105,6 @@ export function createPlugins(m: PluginsDeps) {
                 hasTheIntroDb         = probe('theIntroDb',         ['TheIntroDB']);
                 hasInPlayerEpisodePreview = probe('inPlayerEpisodePreview', ['In Player Episode Preview', 'In-Player Episode Preview', 'InPlayerEpisodePreview']);
 
-                var self = plugins.find(function(p) { return text(p.Name).toLowerCase() === 'jellyfin enhanced'; });
-                if (self && self.Version) _jeCurrentPluginVersion = shown(self.Version);
-
                 // KefinTweaks installs as a web-mod (files in /config/KefinTweaks/
                 // injected via File Transformation into index.html), NOT as a
                 // .NET plugin — so it never appears in /Plugins. Detect it at
@@ -117,6 +122,13 @@ export function createPlugins(m: PluginsDeps) {
                     hasKefinTweaks = false;
                 }
 
+                customTabsCompatState = null; // re-probing, or Custom Tabs is absent/disabled
+                if (lifecycle.disposed) {
+                    if (hasCustomTabs === true) return m.customTabs.checkCustomTabsConfigCompat();
+                    return;
+                }
+                setProbeWarning('plugins', null);
+
                 // Toggle body classes so descriptions hide install-only content
                 // (e.g., "Install the Custom Tabs plugin...") and surface a positive
                 // "detected" badge when an integration plugin is already present.
@@ -129,19 +141,20 @@ export function createPlugins(m: PluginsDeps) {
                 // If Custom Tabs is present, probe its config to decide whether the
                 // schema matches what we know how to write. Only on success do we
                 // reveal the "Add the Custom Tabs entry for me" toggles.
+                let compat: Promise<void> | undefined;
                 if (hasCustomTabs === true) {
-                    customTabsCompatState = null; // re-probing
-                    m.customTabs.checkCustomTabsConfigCompat();
+                    compat = m.customTabs.checkCustomTabsConfigCompat();
                 } else {
                     document.body.classList.remove('je-has-customtabs-compat');
-                    customTabsCompatState = null;
+                    setProbeWarning('customtabs', null);
                 }
 
                 // Re-run dependencies now that plugin info is available
-                m.gatedHelp.updateAllDependencies();
+                m.gatedHelp.updatePluginDependencies();
                 m.whatsNew.checkHostCompat();
-                m.whatsNew.checkWhatsNew();
+                return compat;
             }).catch(function(err) {
+                if (question !== asked) return;
                 // Plugin list request failed (network, auth expiry, server offline, ...).
                 // Leave hasPluginPages/hasIntroSkipper at null so individual deps show
                 // "unknown" rather than incorrectly disabling toggles. Still refresh
@@ -159,17 +172,23 @@ export function createPlugins(m: PluginsDeps) {
                 hasFileTransformation = null;
                 hasKefinTweaks = null;
                 customTabsCompatState = null;
+                if (lifecycle.disposed) return;
                 document.body.classList.remove('je-has-customtabs', 'je-has-pluginpages', 'je-has-introskipper', 'je-has-inplayerepisodepreview', 'je-has-customtabs-compat', 'je-has-kefintweaks');
                 setProbeWarning('plugins', "Couldn't reach the Jellyfin /Plugins endpoint to verify which integrations are installed (auth expiry, network, or server issue). Dependency hints and \"plugin detected\" badges are now hidden until you retry.");
-                try { m.gatedHelp.updateAllDependencies(); } catch (e) {
-                    console.warn('[JE] updateAllDependencies threw during plugin-detect fallback:', e);
+                try { m.gatedHelp.updatePluginDependencies(); } catch (e) {
+                    console.warn('[JE] updatePluginDependencies threw during plugin-detect fallback:', e);
                 }
                 try {
                     m.serviceStatus.updateStatusDashboard();
                 } catch (e) {
                     console.warn('[JE] updateStatusDashboard threw during plugin-detect fallback:', e);
                 }
+            }).finally(function() {
+                if (checking !== check) return;
+                checking = null;
+                m.customTabsSync.pluginsSettled();
             });
+            checking = check;
             // Probe-warning retry — re-runs plugin detection (which also re-runs
             // the Custom Tabs config probe inside its .then). One handler only;
             // checkInstalledPlugins is idempotent.
@@ -180,8 +199,8 @@ export function createPlugins(m: PluginsDeps) {
                     setProbeWarning('plugins', null);
                     setProbeWarning('customtabs', null);
                     // Reading the saved settings failed too: loading them runs the detection as well.
-                    if (m.load.configLoaded) checkInstalledPlugins();
-                    else m.load.loadConfig();
+                    if (m.autosave.ready) checkInstalledPlugins();
+                    else m.autosave.showAgain();
                 };
             }
         }
@@ -208,16 +227,11 @@ export function createPlugins(m: PluginsDeps) {
             }
         }
 
-    /** Runs this module's start-up work, in the page's original order. */
-    function wire(): void {
-
-    }
-
     return {
-        wire,
         get _jeDisabledPlugins() { return _jeDisabledPlugins; },
         set _jeDisabledPlugins(value) { _jeDisabledPlugins = value; },
         checkInstalledPlugins,
+        get checking() { return checking !== null; },
         get customTabsCompatState() { return customTabsCompatState; },
         set customTabsCompatState(value) { customTabsCompatState = value; },
         get hasCustomTabs() { return hasCustomTabs; },

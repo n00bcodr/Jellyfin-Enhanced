@@ -1,11 +1,11 @@
 // /js/jellyseerr/discovery/collection-discovery.js
 // Shows missing collection movies on BoxSet detail pages with request buttons.
-import { baseOf, discoveryHost, filterOf, type SeerrDiscoveryHost } from '../host-discovery';
+import { errorStatus } from '../../shared/seerr-failure';
+import { baseOf, discoveryHost, filterOf, sectionOf, type SeerrDiscoveryHost } from '../host-discovery';
 import { decodeCollection, decodeNamedInfo, isUserActive, positiveInt } from './domain';
-import { isItemType, managedFetch, tolerant } from './lookups';
+import { createTypeQuestion, lookUp, managedFetch } from './lookups';
 import { createSay } from './say';
 import type { NamedTmdbInfo, OneShotContext } from './types';
-import { createCustomElement } from '../../shared/dom';
 
 const logPrefix = '🪼 Jellyfin Enhanced: Collection Discovery:';
 const SECTION_CLASS = 'jellyseerr-collection-discovery-section';
@@ -22,28 +22,20 @@ function createSectionContainer(JE: SeerrDiscoveryHost, title: string, goTo: str
     heading.className = 'sectionTitle sectionTitle-cards';
     heading.textContent = title;
     header.appendChild(heading);
-    if (JE.discoverySection?.buildSection) return JE.discoverySection.buildSection({ key: 'collection', page: 'detail', header });
-    // (Without the section module: the same parts, with no join.)
-    const section = document.createElement('div');
-    section.className = `verticalSection ${SECTION_CLASS} jellyseerr-discovery-section detailVerticalSection`;
-    section.setAttribute('data-jellyseerr-collection-discovery', 'true');
-    section.appendChild(header);
-    const itemsContainer = createCustomElement('div', 'emby-itemscontainer');
-    itemsContainer.className = 'itemsContainer vertical-wrap';
-    section.appendChild(itemsContainer);
-    return section;
+    return sectionOf(JE).buildSection({ key: 'collection', page: 'detail', header });
 }
 
 function start(JE: SeerrDiscoveryHost): void {
     const base = baseOf(JE);
     const fetchManaged = managedFetch(JE, 'collection');
+    const isOfType = createTypeQuestion(JE, 'BoxSet', () => { void discovery.render(); });
     const label = createSay(JE);
     const boxsetCache = new Map<string, NamedTmdbInfo>();
 
     function getBoxSetInfo(boxsetId: string, signal: AbortSignal): Promise<NamedTmdbInfo | null> {
         const cached = boxsetCache.get(boxsetId);
         if (cached) return Promise.resolve(cached);
-        return tolerant(signal, async () => {
+        return lookUp(signal, async () => {
             const info = decodeNamedInfo(await fetchManaged(`/JellyfinEnhanced/boxset/${boxsetId}`, { signal }));
             if (info && !signal.aborted) boxsetCache.set(boxsetId, info);
             return info;
@@ -51,7 +43,7 @@ function start(JE: SeerrDiscoveryHost): void {
     }
     async function renderMissing({ id: itemId, signal, waitForPageReady }: OneShotContext,
         pageWait: AbortSignal): Promise<boolean | undefined> {
-        const isBoxSet = await isItemType(JE, itemId, 'BoxSet', signal);
+        const isBoxSet = await isOfType(itemId, signal);
         if (signal.aborted || !isBoxSet) return undefined;
         // The page wait overlaps the API calls.
         const boxsetPromise = getBoxSetInfo(itemId, signal);
@@ -59,13 +51,15 @@ function start(JE: SeerrDiscoveryHost): void {
         const pageReadyPromise = waitForPageReady(pageWait);
         const [boxset, status] = await Promise.all([boxsetPromise, statusPromise]);
         if (signal.aborted) return undefined;
-        if (!isUserActive(status) || !boxset?.tmdbId) {
-            if (!boxset?.tmdbId) console.debug(`${logPrefix} No TMDB collection ID for BoxSet ${itemId}`);
+        const collectionId = positiveInt(boxset?.tmdbId);
+        if (!boxset || !collectionId) {
+            console.debug(`${logPrefix} No TMDB collection ID for BoxSet ${itemId}`);
             return undefined;
         }
-        const collectionId = positiveInt(boxset.tmdbId);
-        if (!collectionId) return undefined;
-        const collection = decodeCollection(await JE.jellyseerrAPI?.fetchCollectionDetails?.(collectionId));
+        if (!isUserActive(status)) return undefined;
+        // (Seerr says 500 of a number TMDB does not have any more: that is an answer, and asking again brings the same.)
+        const collection = decodeCollection(await lookUp(signal, async () => await JE.jellyseerrAPI?.fetchCollectionDetails?.(collectionId, { throwOnError: true })
+            .catch((error: unknown) => { if (errorStatus(error) === 500) return null; throw error; })));
         if (signal.aborted) return undefined;
         if (!collection || collection.parts.length === 0) {
             console.debug(`${logPrefix} No parts found in collection ${collectionId}`);
@@ -94,8 +88,7 @@ function start(JE: SeerrDiscoveryHost): void {
             return undefined;
         }
         itemsContainer.appendChild(fragment);
-        if (JE.discoverySection?.placeSection) JE.discoverySection.placeSection(detailSection, section, 'detail');
-        else detailSection.appendChild(section);
+        sectionOf(JE).placeSection(detailSection, section, 'detail');
         console.debug(`${logPrefix} Section added with ${missing.length} missing movies from ${boxset.name}`);
         return true;
     }
@@ -106,7 +99,7 @@ function start(JE: SeerrDiscoveryHost): void {
         try { return await renderMissing(context, pageWait.signal); }
         finally { pageWait.abort(); }
     }
-    base.createDiscovery({
+    const discovery = base.createDiscovery({
         key: 'collection',
         mode: 'one-shot',
         logLabel: 'Collection Discovery',
@@ -114,7 +107,8 @@ function start(JE: SeerrDiscoveryHost): void {
         getIdFromUrl: base.idFromDetailUrl,
         renderOneShot: renderCollectionDiscovery,
         onCleanup: () => boxsetCache.clear()
-    }).start();
+    });
+    discovery.start();
 }
 (function () {
     'use strict';

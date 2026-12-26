@@ -1,6 +1,17 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/core/http-url.ts
+  function parseHttpUrl(value, base) {
+    try {
+      const url = new URL(value, base);
+      return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+    } catch {
+      return null;
+    }
+  }
+  var isOwnAddress = (value) => parseHttpUrl(value, window.location.href)?.origin === window.location.origin;
+
   // client/src/features/shared/url-domain.ts
   function safeExternalUrl(value, base) {
     try {
@@ -17,6 +28,19 @@
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Jellyfin item response");
     if ("Id" in value && value.Id !== null && typeof value.Id !== "string") throw new Error("Invalid Jellyfin item Id");
     return Object.fromEntries(Object.entries(value));
+  }
+
+  // client/src/features/shared/item-cache.ts
+  var MAX_ANSWERS = 200;
+  function trimItemCache(cache, ttlMs) {
+    const now = Date.now();
+    const kept = [];
+    for (const [key, entry] of cache) {
+      if (entry.promise) continue;
+      if (now - entry.ts >= ttlMs) cache.delete(key);
+      else kept.push(key);
+    }
+    for (const key of kept.slice(0, Math.max(0, kept.length - MAX_ANSWERS))) cache.delete(key);
   }
 
   // client/src/features/shared/header-lookup.ts
@@ -102,6 +126,8 @@
     let avatarGeneration = 0;
     const avatarObjectUrlCache = /* @__PURE__ */ new Map();
     const avatarFetchPromises = /* @__PURE__ */ new Map();
+    const avatarMissingUntil = /* @__PURE__ */ new Map();
+    const AVATAR_MISSING_MS = 10 * 60 * 1e3;
     function getAvatarAuthHeaders() {
       const token = api().accessToken?.() || "";
       return {
@@ -109,16 +135,7 @@
       };
     }
     function isSafeAvatarUrl(url) {
-      if (!url || typeof url !== "string") return false;
-      if (url.startsWith("/") || url.startsWith("blob:")) return true;
-      try {
-        const parsed = new URL(url, window.location.origin);
-        if (parsed.protocol === "http:" || parsed.protocol === "https:") return true;
-        if (parsed.protocol === "data:") return /^data:image\//i.test(url);
-      } catch {
-        return false;
-      }
-      return false;
+      return !!url && typeof url === "string" && (url.startsWith("blob:") || isOwnAddress(url));
     }
     async function resolveProtectedAvatarUrl(avatarUrl) {
       const current = lease();
@@ -126,10 +143,13 @@
       if (!isSafeAvatarUrl(avatarUrl)) return "";
       if (!avatarUrl.startsWith("/JellyfinEnhanced/proxy/avatar")) return avatarUrl;
       if (avatarObjectUrlCache.has(avatarUrl)) return avatarObjectUrlCache.get(avatarUrl) || "";
+      if ((avatarMissingUntil.get(avatarUrl) ?? 0) > Date.now()) return "";
       if (avatarFetchPromises.has(avatarUrl)) return avatarFetchPromises.get(avatarUrl) || "";
       const fetchPromise = Promise.resolve().then(async () => {
         try {
           const response = await fetch(api().getUrl(avatarUrl), { headers: getAvatarAuthHeaders() });
+          if (!current() || avatarEpoch !== avatarGeneration) return "";
+          if (response.status === 404) avatarMissingUntil.set(avatarUrl, Date.now() + AVATAR_MISSING_MS);
           if (!response.ok) return "";
           const blob = await response.blob();
           if (!current() || avatarEpoch !== avatarGeneration) return "";
@@ -146,7 +166,7 @@
       return fetchPromise;
     }
     function hydrateAvatarImages(container) {
-      const avatarImgs = container.querySelectorAll("img.je-request-avatar[data-avatar-src]");
+      const avatarImgs = container.querySelectorAll("img.je-request-avatar[data-avatar-src]:not([src])");
       avatarImgs.forEach(async (img) => {
         const sourceUrl = img.getAttribute("data-avatar-src");
         if (!sourceUrl) {
@@ -172,11 +192,14 @@
       }
       avatarObjectUrlCache.forEach((objectUrl) => URL.revokeObjectURL(objectUrl));
       avatarObjectUrlCache.clear();
+      avatarMissingUntil.clear();
     }
     JE2.session?.onUserChange("helpers", invalidate);
-    window.addEventListener("beforeunload", invalidate);
     window.addEventListener("je:spoiler-state-changed", () => {
       generation++;
+      itemCache.clear();
+    });
+    JE2.core?.lifecycle?.register("item-cache").addListener(window, "je:spoiler-watched-changed", () => {
       itemCache.clear();
     });
     async function getItemCached(itemId, options = {}) {
@@ -200,6 +223,7 @@
         const item = decodeItem(value);
         if (itemCache.get(key)?.promise === promise) {
           itemCache.set(key, { item, ts: Date.now(), promise: null });
+          trimItemCache(itemCache, ITEM_CACHE_TTL_MS);
         }
         return item;
       }).catch((err) => {
@@ -304,8 +328,7 @@
       if (buttonsTray?.hasAttribute("data-je-header-fallback") && buttonsTray.previousElementSibling?.matches(".MuiBox-root")) {
         buttonsTray = buttonsTray.previousElementSibling;
       }
-      const isInteractive = buttonsTray?.matches('button, a, [role="button"]');
-      if (buttonsTray && !isInteractive) {
+      if (buttonsTray?.matches('.MuiBox-root:not(button, a, [role="button"])')) {
         attachDrawerAutoClose(buttonsTray);
         return buttonsTray;
       }
@@ -362,7 +385,7 @@
       sidebarNavEntries.set(id, entry);
       if (!sidebarNavSubscribed) {
         sidebarNavSubscribed = true;
-        const subscription = JE2.core.dom.onBodyMutation("sidebar-nav-watcher", checkSidebarNavEntries);
+        const subscription = JE2.core.dom.onBodyMutation("sidebar-nav-watcher", checkSidebarNavEntries, { outsideCards: true });
         sidebarUnsubscribe = () => subscription.unsubscribe();
       }
       return () => {
@@ -391,7 +414,7 @@
       }
       return ancestors.length > 0 || element.offsetParent !== null;
     }
-    function observeTabContainers(id, selector, callback) {
+    function observeTabContainers(id, selector, callback, options) {
       const lifecycle = JE2.core.lifecycle.register(id);
       lifecycle.teardown();
       let pending = false;
@@ -401,7 +424,8 @@
         if (disposed || !pending) return;
         pending = false;
         const ancestors = /* @__PURE__ */ new Set();
-        document.querySelectorAll(selector).forEach((element) => {
+        const matches = document.querySelectorAll(selector);
+        matches.forEach((element) => {
           getTabAncestors(element).forEach((ancestor) => ancestors.add(ancestor));
         });
         if (ancestors.size !== observed.size || [...ancestors].some((el) => !observed.has(el))) {
@@ -412,7 +436,8 @@
             observed.add(el);
           });
         }
-        callback();
+        if (options?.passMatches) callback(matches);
+        else callback();
       };
       const schedule = () => {
         if (pending || disposed) return;
@@ -420,7 +445,7 @@
         JE2.core.dom.afterNextPaint(flush);
       };
       const observer = lifecycle.track(new MutationObserver(schedule));
-      lifecycle.track(JE2.core.dom.onBodyMutation(id, schedule));
+      lifecycle.track(JE2.core.dom.onBodyMutation(id, schedule, { outsideCards: true }));
       lifecycle.track(JE2.core.navigation.onNavigate(schedule));
       lifecycle.track(() => {
         disposed = true;
@@ -463,20 +488,6 @@
       }
       if (typeof options.setup === "function") options.setup(a);
       return a;
-    }
-    const ownExternalLinkClasses = ["letterboxd-link", "seerr-link", "arr-link", "arr-tag-link"];
-    function getExternalLinkIconSize(fallback = 18) {
-      const container = document.querySelector("#itemDetailPage:not(.hide) .itemExternalLinks");
-      if (!container) return fallback;
-      const native = [...container.querySelectorAll("a")].find(
-        (a) => !ownExternalLinkClasses.some((cls) => a.classList.contains(cls))
-      );
-      if (!native) return fallback;
-      const rect = native.getBoundingClientRect();
-      const cs = getComputedStyle(native);
-      const verticalChrome = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
-      const contentHeight = rect.height - (Number.isFinite(verticalChrome) ? verticalChrome : 0);
-      return Number.isFinite(contentHeight) && contentHeight > 0 ? contentHeight : fallback;
     }
     function getHeaderElement() {
       for (const selector of [".skinHeader", ".MuiAppBar-root"]) {
@@ -540,7 +551,6 @@
       escHtml: (...args) => JE2.core.ui.escapeHtml(...args),
       // (core)
       createExternalLink,
-      getExternalLinkIconSize,
       getHeaderElement,
       getHeaderBottom,
       isSafeAvatarUrl,
@@ -556,7 +566,6 @@
       // (core)
       isAdmin
     };
-    console.log("🪼 Jellyfin Enhanced: Helpers initialized successfully");
   }
 
   // client/src/features/shared/host.ts

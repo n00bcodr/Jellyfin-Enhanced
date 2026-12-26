@@ -53,7 +53,7 @@
     "X2 restoreOriginalStyle": 1
   },
   "client/src/features/seerr/core/modal.ts": {
-    "X2 installModal.create": 2
+    "X2 installModal.create": 1
   },
   "client/src/features/seerr/details/moreinfo/badge-icons.ts": {
     "X2 tmdbSvg": 1

@@ -6,10 +6,14 @@
 // the page has set, and what is set here is the page's too. Opened from the Home tab, its address names
 // it (`jeCategory`, see discovery/address.ts), so Back and Forward move between the tab and its
 // categories, and a link or a reload opens it again.
+import { restoreView, retitle, shownView, viewBehind } from '../../shared/standalone-page';
 import { bindToSession, filterOf, translate } from '../host-discovery';
-import { clampPages, estimateYield, isAbortError, isRecord, resultKey, sortResults, unseenResults } from '../discovery/domain';
+import { clampPages, estimateYield, isAbortError, isRecord, pagesAtOnce, resultKey, sortResults, unseenResults } from '../discovery/domain';
+import { createOpening, newCursor } from '../discovery/first-page';
+import { inShownOrder, rereadPages } from '../discovery/reread';
+import type { LiveChange } from '../../../core/live';
 import type { FeedPage, FilterMode, ProfilesHost, ScrollHint, ScrollResult, SeerrResult } from '../discovery/types';
-import { CATEGORY_PAGE_ID, FILTER_MODULE, LOG_PREFIX, OTHER_PAGE, part, recommendationsHost, SORT_MODULE } from './stage';
+import { CATEGORY_PAGE_ID, FILTER_MODULE, LOG_PREFIX, PAGE_ID, part, recommendationsHost, SORT_MODULE } from './stage';
 import type { CategoryFeed, CategoryState, ResolvedCategory } from './types';
 
 const SCROLL_ROOT = `#${CATEGORY_PAGE_ID} .content-primary`;
@@ -62,9 +66,12 @@ function takeInOrder(feeds: readonly CategoryFeed[], sort: string): SeerrResult[
  * (`active`: the feeds the type control shows), otherwise interleaved 1:1 when two feeds answered, as "More from" does.
  */
 function mergeFeedResults(st: CategoryState, feeds: readonly CategoryFeed[], perFeed: readonly SeerrResult[][],
-    active: readonly CategoryFeed[], interleave: (a: SeerrResult[], b: SeerrResult[]) => SeerrResult[]): SeerrResult[] {
+    active: readonly CategoryFeed[], interleave: (a: SeerrResult[], b: SeerrResult[]) => SeerrResult[],
+    withRequests?: <T>(answer: T) => T): SeerrResult[] {
     if (isMerged(st)) {
-        feeds.forEach((feed, index) => feed.buffer.push(...(perFeed[index] ?? [])));
+        const refresh = (feed: CategoryFeed) => { if (feed.buffer.length && feed.bufferedFrom) feed.buffer.splice(0, feed.buffer.length, ...feed.bufferedFrom({ results: feed.buffer }).results); };
+        feeds.forEach((feed, index) => { refresh(feed); feed.buffer.push(...(perFeed[index] ?? [])); feed.bufferedFrom = withRequests; });
+        for (const feed of active) if (!feeds.includes(feed)) refresh(feed);
         return takeInOrder(active, st.sort);
     }
     const [first = [], second] = perFeed;
@@ -100,7 +107,7 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
                 serverSorted: !!part(P, 'sortQuery')(feed.path, feed.kind ?? null, sort), buffer: [],
                 page: 0, totalPages: 0, hasMore: true, seen: 0, failing: false
             })),
-            controller, yieldStats: { fetched: 0, rendered: 0 }, shown: new Set()
+            controller, yieldStats: { fetched: 0, rendered: 0 }, shown: new Map()
         };
     }
     /** Ends a state's requests and scroll engine; its late results can no longer land anywhere. */
@@ -109,8 +116,8 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         filter().cleanupScrollObserver(st);
     }
     /** One page of a category feed, in the page's order and under its filters as the feed's kind takes them. */
-    const fetchPage = (st: CategoryState, feed: CategoryFeed, page: number): Promise<FeedPage> =>
-        part(P, 'feedPage')(feed.path, feed.kind, page, st.controller ? { signal: st.controller.signal } : {}, feed.sort);
+    const fetchPage = (st: CategoryState, feed: CategoryFeed, page: number, onFresh?: (page: FeedPage) => void): Promise<FeedPage> =>
+        part(P, 'feedPage')(feed.path, feed.kind, page, { signal: st.controller?.signal, onFresh }, feed.sort);
     /** The titles of a page the filters keep: Seerr filtered a feed that takes filters already; one that takes none (Trending) is filtered here. */
     const keepOnPage = (st: CategoryState, results: SeerrResult[]): SeerrResult[] =>
         st.feeds.every(feed => feed.kind) ? results : filter().keepByFilters(FILTER_MODULE, results);
@@ -131,10 +138,13 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
             (mode === MOVIES ? feed.mediaType === 'movie' : feed.mediaType === 'tv'));
     }
     function prefetchCategoryPages(st: CategoryState, count: number): void {
-        for (const feed of activeFeeds(st)) {
-            if (!feed.hasMore || (feed.failing && st.feeds.length > 1)) continue;
-            for (const page of nextPages(feed, count)) {
-                fetchPage(st, feed, page).catch(() => { /* Surfaces, with retry, when actually needed. */ });
+        const ahead = activeFeeds(st).filter(feed => feed.hasMore && !(feed.failing && st.feeds.length > 1))
+            .map(feed => ({ feed, pages: nextPages(feed, count) }));
+        // A page of each feed in turn: the next batch needs the same page of all.
+        for (let index = 0; index < count; index++) {
+            for (const { feed, pages } of ahead) {
+                const page = pages[index];
+                if (page !== undefined) fetchPage(st, feed, page).catch(() => { /* Surfaces, with retry, when actually needed. */ });
             }
         }
     }
@@ -160,7 +170,7 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         // Filters out in-library and hidden items (and, for a feed that takes no filters, what they leave out): a
         // non-empty page can still render zero cards.
         const fragment = filter().createCardsFragment(keepOnPage(st, results), { cardClass: 'portraitCard' });
-        for (const item of results) st.shown.add(resultKey(item));
+        for (const item of results) st.shown.set(resultKey(item), item);
         const rendered = fragment.childNodes.length;
         st.yieldStats.fetched += results.length;
         st.yieldStats.rendered += rendered;
@@ -245,10 +255,11 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
             const wantCards = JE.seamlessScroll?.cardsNeeded?.(container, hint, FEED_PAGE_SIZE) || FEED_PAGE_SIZE;
             const yieldRatio = estimateYield(st.yieldStats, CATEGORY_YIELD_COLD, CATEGORY_YIELD_FLOOR);
             // Together the feeds should cover the deficit.
-            let count = Math.min(MAX_PAGES_PER_LOAD, Math.max(1, Math.ceil(wantCards / (FEED_PAGE_SIZE * feeds.length * yieldRatio))));
+            let count = Math.min(MAX_PAGES_PER_LOAD, pagesAtOnce(feeds.length), Math.max(1, Math.ceil(wantCards / (FEED_PAGE_SIZE * feeds.length * yieldRatio))));
             count = Math.min(count, Math.floor(pageBudget / feeds.length));
             if (count < 1) return { pages: 0, rendered: 0 }; // Out of budget for now; the valve decides.
             const plans = feeds.map(feed => ({ feed, pages: nextPages(feed, feed.failing && st.feeds.length > 1 ? 1 : count) }));
+            const withRequests = JE.jellyseerrAPI?.answerFromNow?.();
             const settled = await Promise.all(plans.map(({ feed, pages }) =>
                 Promise.allSettled(pages.map(page => fetchPage(st, feed, page)))));
             // Another category (or Back) took over: this page's DOM and state are not ours.
@@ -268,13 +279,13 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
                         break;
                     }
                     feed.failing = false;
-                    rows.push(...commitPage(feed, pages[position] ?? feed.page + 1, outcome.value));
+                    rows.push(...commitPage(feed, pages[position] ?? feed.page + 1, withRequests ? withRequests(outcome.value) : outcome.value));
                     committed++;
                 }
                 perFeed.push(rows);
             }
             if (failures.length > 0 && committed === 0) throw failures[0];
-            const rendered = renderBatch(st, container, mergeFeedResults(st, feeds, perFeed, activeFeeds(st), interleave));
+            const rendered = renderBatch(st, container, mergeFeedResults(st, feeds, perFeed, activeFeeds(st), interleave, withRequests));
             const pagesFetched = plans.reduce((total, plan) => total + plan.pages.length, 0);
             const remainingBudget = pageBudget === Infinity ? Infinity : Math.max(0, pageBudget - pagesFetched);
             const prefetch = rendered > 0 ? count : Math.min(count, Math.floor(remainingBudget / feeds.length));
@@ -301,12 +312,21 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
             noteIfNothing(st, container);
             return;
         }
-        const settled = await Promise.allSettled(st.feeds.map(feed => fetchPage(st, feed, 1)));
+        // A page from an earlier visit is corrected where it is: changed cards are drawn again, titles that are new follow at
+        // the end. (Two feeds in one order leave no place for those, so they are asked for as they are now.)
+        const opening = createOpening<FeedPage>(({ results }) => {
+            if (isStale()) return;
+            filter().correctCards(container, results, { cardClass: 'portraitCard' });
+            renderBatch(st, container, results);
+        });
+        const withRequests = JE.jellyseerrAPI?.answerFromNow?.();
+        const onFresh = isMerged(st) ? undefined : opening.corrected;
+        const settled = await Promise.allSettled(st.feeds.map(feed => fetchPage(st, feed, 1, onFresh)));
         // A failed request can also settle after navigation or a sort reload.
         if (isStale()) return;
         const perFeed = st.feeds.map((feed, index) => {
             const outcome = settled[index];
-            if (outcome?.status === 'fulfilled') return commitPage(feed, 1, outcome.value);
+            if (outcome?.status === 'fulfilled') return commitPage(feed, 1, withRequests ? withRequests(outcome.value) : outcome.value);
             // A 504 while the parental lookups warm, or a Seerr hiccup: leave the feed at page 0 so
             // the engine's first fill asks for page 1 again rather than silently starting at page 2.
             feed.page = 0;
@@ -315,7 +335,8 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
             console.error(`${LOG_PREFIX} Failed to load category page 1; it will be retried`, outcome?.reason);
             return [];
         });
-        renderBatch(st, container, mergeFeedResults(st, st.feeds, perFeed, activeFeeds(st), interleave));
+        renderBatch(st, container, mergeFeedResults(st, st.feeds, perFeed, activeFeeds(st), interleave, withRequests));
+        opening.drawn();
     }
     /** (Re-)installs the scroll engine for the current category state. */
     function armScroll(container: HTMLElement): void {
@@ -335,22 +356,18 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         page.setAttribute('data-backbutton', 'true');
         page.setAttribute('data-type', 'custom');
         page.innerHTML = PAGE_MARKUP;
-        // With a history entry open the button goes through Back, so the entry is consumed. A page its address opened
-        // (a link, a reload) has nothing of the tab's below it: the address goes back to the tab.
+        // With a history entry open the button goes through Back, so the entry is consumed.
         page.querySelector('#je-recommendations-category-back')?.addEventListener('click', () => {
-            const address = JE.discoveryAddress;
-            if (urlMode && isRecord(history.state) && history.state[BACK_KEY] === true) history.back();
-            else if (urlMode && address) {
-                address.go(address.addressWith(window.location.hash, null, address.current(FILTER_MODULE, null), false));
-                hideCategoryPage();
-            } else if (historyEntryActive) history.back();
+            if (historyEntryActive || (urlMode && isRecord(history.state) && history.state[BACK_KEY] === true)) history.back();
             else closeCategoryPage();
         });
         (document.querySelector('.mainAnimatedPages') ?? document.body).appendChild(page);
         return page;
     }
-    /** Closes the page to wherever it was opened from. */
+    /** Closes the page to wherever it was opened from; an address that names it goes back to the tab's. */
     function closeCategoryPage(): void {
+        const address = JE.discoveryAddress;
+        if (urlMode && address) address.go(address.addressWith(window.location.hash, null, address.current(FILTER_MODULE, null), false));
         const returnToPage = state().categoryReturnsToPage && part(P, 'isPageHash')(window.location.hash);
         hideCategoryPage();
         if (returnToPage) part(P, 'showPage')();
@@ -361,6 +378,7 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
     // entry's address names the category (urlMode): Home is the router's own route, so the address can carry it.
     let historyEntryActive = false;
     // The open category, and whether its address names it.
+    let focusBehind: (() => void) | undefined;
     let openCategory: { readonly key: string; readonly category: ResolvedCategory } | null = null;
     let urlMode = false;
     // Bumped by every open and close: an open still resolving its category (a genre's names) gives up when a newer
@@ -404,6 +422,54 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         loadInitialCategoryPage(next, container, stale)
             .then(() => { if (!stale()) armScroll(container); })
             .catch(error => console.error(`${LOG_PREFIX} Failed to reload category`, error));
+    }
+    /** The pages read of each feed, asked for again: a title that is still there keeps its place and its card. */
+    async function reread(category: ResolvedCategory, container: HTMLElement): Promise<void> {
+        const pageState = state();
+        const before = pageState.categoryState;
+        retire(before);
+        const next = pageState.categoryState = newCategoryState(category);
+        next.filtered = before.filtered;
+        const signal = next.controller?.signal ?? new AbortController().signal;
+        next.isLoading = true;
+        const withRequests = JE.jellyseerrAPI?.answerFromNow?.();
+        const perFeed = await Promise.all(next.feeds.map(async (feed, index) => {
+            const cursor = { ...newCursor(), page: before.feeds[index]?.page ?? 1 };
+            const rows = await rereadPages(cursor, page => fetchPage(next, feed, page).catch(() => ({ results: [], failed: true })), signal);
+            Object.assign(feed, { page: cursor.page, hasMore: cursor.hasMore, seen: rows.length, totalPages: Number.isFinite(cursor.total) ? cursor.total : 0 });
+            return rows;
+        })).catch(() => null);
+        next.isLoading = false;
+        if (!perFeed || pageState.categoryState !== next || !pageState.categoryPageVisible) return;
+        const current = withRequests ? perFeed.map(results => withRequests({ results }).results) : perFeed;
+        const now = inShownOrder(before.shown, mergeFeedResults(next, next.feeds, current, activeFeeds(next), interleave, withRequests));
+        for (const item of now) next.shown.set(resultKey(item), item);
+        showAgain(next, container);
+        armScroll(container);
+    }
+    function showAgain(st: CategoryState, container: HTMLElement): void {
+        filter().correctCards(container, keepOnPage(st, [...st.shown.values()]), { cardClass: 'portraitCard', whole: true });
+        ensureFilterControl(st, container);
+        noteIfNothing(st, container);
+    }
+    /** Brings the open category up to date after a change of the settings. */
+    function renewCategory({ answers, words }: LiveChange): void {
+        const container = document.getElementById('je-recommendations-category-container');
+        if (!openCategory || !container || !state().categoryPageVisible) return;
+        if (JE.pluginConfig?.JellyseerrEnabled === false) { closeCategoryPage(); return; }
+        const { key, category: before } = openCategory;
+        const category = part(P, 'resolveCategory')(key) ?? before;
+        openCategory = { key, category };
+        const st = state().categoryState;
+        const otherFeeds = JSON.stringify(category.feeds) !== JSON.stringify(before.feeds);
+        // (In one order with another feed, or nothing of it here yet: the list is made anew.)
+        if (otherFeeds || (answers && isMerged(st)) || (st.shown.size === 0 && !uncheckable(st))) reload(container);
+        else if (answers && !uncheckable(st)) reread(category, container).catch(error => console.error(`${LOG_PREFIX} Failed to follow the settings`, error));
+        else showAgain(st, container);
+        if (!otherFeeds && !words) return;
+        const title = document.getElementById('je-recommendations-category-title');
+        if (title) title.textContent = category.title;
+        showControls(key, category, container);
     }
     /**
      * The page's controls: All | Movies | Series (Trending mixes both types from the start; a studio or network page gets
@@ -460,7 +526,7 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         const genre = /^genre-(movie|tv)-\d+$/.exec(categoryKey)?.[1];
         if (found || (genre !== 'movie' && genre !== 'tv')) return found;
         const list = await part(P, 'fetchGenreSlider')(genre);
-        if (!list.length) return null;
+        if (!list?.length) return null;
         if (genre === 'movie') P.MOVIE_GENRES = list; else P.TV_GENRES = list;
         return part(P, 'resolveCategory')(categoryKey);
     }
@@ -501,12 +567,14 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         // asked for is wanted only while the address still names it (Back to the tab meanwhile).
         if (!category || ticket !== openTicket || pageOf() !== from) return;
         if (fromUrl && JE.discoveryAddress?.categoryOfHash(window.location.hash) !== categoryKey) return;
-        if (!JE.pluginConfig?.RecommendationsPageEnabled) return;
+        if (!JE.pluginConfig?.RecommendationsPageEnabled || JE.pluginConfig.JellyseerrEnabled === false) return;
         // Opened by its address: that says what the filters and the order are.
         if (fromUrl) JE.discoveryAddress?.adopt(FILTER_MODULE, SORT_MODULE, { withSort: true });
         const pageState = state();
         const fromPage = pageState.pageVisible;
-        if (fromPage) part(P, 'hidePage')();
+        // On a TV, Back gives the tab behind it the focus back. (The page of its own does that itself.)
+        if (!pageState.categoryPageVisible) focusBehind = !fromPage && JE.core?.ui?.isTvLayout?.() ? JE.core.ui.rememberFocus?.() : undefined;
+        if (fromPage) part(P, 'hidePage')(true);
         // Before categoryState is replaced wholesale, or the old observer leaks: nothing else holds it.
         retire(pageState.categoryState);
         pageState.categoryPageVisible = true;
@@ -524,9 +592,9 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         title.textContent = category.title;
         showControls(categoryKey, category, container);
         markHistory(categoryKey, fromUrl);
-        const activePage = document.querySelector(`.mainAnimatedPage:not(.hide):not(#${CATEGORY_PAGE_ID})`);
+        const activePage = shownView(CATEGORY_PAGE_ID);
         if (activePage) {
-            pageState.categoryPreviousPage = activePage;
+            pageState.categoryPreviousPage = viewBehind(page, activePage);
             activePage.classList.add('hide');
             activePage.dispatchEvent(new CustomEvent('viewhide', { bubbles: true, detail: { type: 'interior' } }));
         }
@@ -544,6 +612,9 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         const pageState = state();
         if (!pageState.categoryPageVisible) return;
         pageState.categoryPageVisible = false;
+        // The page it opened over kept its rows for Back: closed another way, they go.
+        const toPage = pageState.categoryReturnsToPage && part(P, 'isPageHash')(window.location.hash);
+        if (!toPage) P.dropRows?.();
         pageState.categoryReturnsToPage = false;
         // Closed by navigating away: the entry stays in history but is no longer ours to pop.
         releaseHistoryEntry();
@@ -560,15 +631,17 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         }
         const previous = pageState.categoryPreviousPage;
         pageState.categoryPreviousPage = null;
-        if (previous && !document.querySelector(OTHER_PAGE)) {
-            previous.classList.remove('hide');
+        if (previous && !shownView(PAGE_ID, CATEGORY_PAGE_ID)) {
             // (jeRestored: this page coming back is not the router showing it, which would follow its address.)
-            previous.dispatchEvent(new CustomEvent('viewshow', { bubbles: true, detail: { type: 'interior', isRestored: true, jeRestored: true } }));
+            restoreView(previous, page, { jeRestored: true });
+            focusBehind?.();
         }
+        focusBehind = undefined;
         openCategory = null;
         urlMode = false;
-        // The filters are the page's too: a page still on screen shows what was set here.
-        P.syncFilters?.();
+        // The filters are the page's too: a page still on screen shows what was set here. (The page of its own has those of
+        // its address, and takes them as it is shown.)
+        if (!toPage) P.syncFilters?.();
     }
     /** Whether the Home page is the one showing (a category named by its address opens over it). */
     const homeShowing = (): boolean => !!document.querySelector('#indexPage:not(.hide)');
@@ -608,6 +681,19 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         openFromUrl(wanted);
         return true;
     }
+    // What the open pages show. (Their switch, their link and their address: recommendations-init.ts.)
+    JE.live?.feature({
+        name: 'recommendations-content', answers: true, words: true,
+        config: ['JellyseerrEnabled', 'JellyseerrExcludeLibraryItems', 'JellyseerrExcludeBlocklistedItems'],
+        // The controls are made again for other words: not under a menu that hangs from them.
+        busy: change => change.words && !!document.querySelector('.je-reco-tools [aria-expanded="true"], #je-recommendations-category-controls [aria-expanded="true"]'),
+        apply(change) {
+            if (change.answers) part(P, 'forgetGenres')();
+            if (change.words) for (const id of [PAGE_ID, CATEGORY_PAGE_ID]) retitle(document.getElementById(id), translate(JE, 'recommendations_title'));
+            renewCategory(change);
+            part(P, 'renewRows')(change);
+        }
+    });
     P.createCategoryPageContainer = createCategoryPageContainer;
     P.loadMoreCategoryItems = loadMoreCategoryItems;
     P.showCategoryPage = showCategoryPage;

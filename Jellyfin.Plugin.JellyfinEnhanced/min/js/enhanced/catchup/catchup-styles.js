@@ -1,7 +1,7 @@
 (() => {
-"use strict";(()=>{function p(t,e,a){let r=e.core?.featureContext;if(typeof r!="function")throw new Error(`${t}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);return r(t,e,a)}function s(){let t=window,e=t.JellyfinEnhanced,a=e&&p("catchup",e,{facades:["catchUpPage"],internalSlots:["catchUp"],internalsObject:()=>e.internals??(e.internals={})});return{host:t,ctx:a,getApi:()=>t.ApiClient,Emby:t.Emby}}var d=`
-.je-catchup { --sw-accent:var(--je-catchup-accent,#00a4dc); --sw-text:var(--je-catchup-text,#fff); --sw-panel-bg:linear-gradient(var(--je-catchup-panel,#202020),var(--je-catchup-panel,#202020)) #181818;
-  --sw-surface:var(--je-catchup-secondary,rgba(255,255,255,0.05)); --sw-surface-hover:color-mix(in srgb,var(--sw-text) 10%,transparent);
+"use strict";(()=>{function s(t,e,a){let o=e.core?.featureContext;if(typeof o!="function")throw new Error(`${t}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);return o(t,e,a)}function d(){let t=window,e=t.JellyfinEnhanced,a=e&&s("catchup",e,{facades:["catchUpPage"],internalSlots:["catchUp"],internalsObject:()=>e.internals??(e.internals={})});return{host:t,ctx:a,getApi:()=>t.ApiClient,Emby:t.Emby}}var l=`
+.je-catchup { --sw-panel:var(--je-catchup-panel,var(--jf-palette-background-paper,#202020)); --sw-accent:var(--je-catchup-accent,#00a4dc); --sw-text:var(--je-catchup-text,rgb(var(--jf-palette-text-primaryChannel,255 255 255))); --sw-panel-bg:linear-gradient(var(--sw-panel),var(--sw-panel)) var(--jf-palette-background-default,#181818);
+  --sw-surface:var(--je-catchup-secondary,rgba(var(--jf-palette-text-primaryChannel,255 255 255) / .05)); --sw-surface-hover:color-mix(in srgb,var(--sw-text) 10%,transparent);
   --sw-line:color-mix(in srgb,var(--sw-text) 12%,transparent); --sw-muted:color-mix(in srgb,var(--sw-text) 60%,transparent);
   --sw-green:#4caf50; --sw-red:#e5484d; --sw-amber:#f2b01e; --sw-blue:var(--sw-accent);
   display:flex; align-items:flex-start; gap:24px; width:100%; box-sizing:border-box; padding:20px 3vw 32px; color:var(--sw-text); }
@@ -11,7 +11,6 @@
 
 .je-catchup-main { flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; }
 .je-catchup-head { width:100%; max-width:520px; display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:14px; }
-.je-catchup-title { font-size:24px; font-weight:700; color:var(--sw-text); }
 .je-catchup-headbtns { display:flex; gap:8px; align-items:center; }
 .je-catchup-btn { display:inline-flex; align-items:center; gap:6px; background:var(--sw-surface); border:1px solid var(--sw-line); color:inherit;
   border-radius:6px; padding:6px 12px; font-size:14px; cursor:pointer; }
@@ -53,7 +52,7 @@
 .je-catchup-hint { font-size:12px; opacity:.55; text-align:center; }
 .je-catchup-empty { position:absolute; inset:0; display:none; align-items:center; justify-content:center; text-align:center; opacity:.7; padding:30px; }
 
-/* season picker dialog */
+
 .je-catchup-modal { position:fixed; inset:0; z-index:10000; display:none; align-items:center; justify-content:center; padding:20px; color:var(--sw-text); background:rgba(0,0,0,0.6); }
 .je-catchup-modal .box { max-width:440px; width:100%; border-radius:8px; padding:22px; background:var(--sw-panel-bg); border:1px solid var(--sw-line); box-shadow:0 12px 40px rgba(0,0,0,0.6); }
 .je-catchup-modal h3 { margin:0 0 8px; font-size:20px; }
@@ -70,7 +69,7 @@
 .je-catchup-grid button.done { border-color:var(--sw-green); }
 .je-catchup-grid button.on { background:var(--je-catchup-accent, #00a4dc); border-color:transparent; color:#fff; font-weight:700; }
 
-/* admin activity panel: a side column on wide screens, a dialog otherwise */
+
 .je-catchup-activity { display:none; }
 .je-catchup-activity.open { display:flex; position:fixed; inset:0; z-index:10000; background:rgba(0,0,0,0.6); padding:12px; align-items:center; justify-content:center; }
 .je-catchup-activity .panel { width:100%; max-width:860px; max-height:100%; display:flex; flex-direction:column; border-radius:8px; overflow:hidden; background:var(--sw-panel-bg); border:1px solid var(--sw-line); }
@@ -88,13 +87,17 @@
 .je-catchup-activity .atabs button.on { color:var(--sw-text); border-bottom-color:var(--sw-accent); font-weight:600; }
 .je-catchup-activity .afilters { display:flex; flex-wrap:wrap; gap:8px; padding:12px 16px 8px; }
 .je-catchup-activity .afilters select, .je-catchup-activity .afilters input { background:var(--sw-surface); border:1px solid var(--sw-line); color:inherit; border-radius:6px; padding:6px 10px; font-size:13px; outline:none; min-width:0; }
-.je-catchup-activity .afilters input { flex:1; min-width:120px; } .je-catchup-activity .afilters option { background:var(--je-catchup-panel,#202020); }
+.je-catchup-activity .afilters select:focus-visible, .je-catchup-activity .afilters input:focus-visible { border-color:var(--sw-accent); box-shadow:0 0 0 1px var(--sw-accent); }
+.je-catchup-activity .afilters input { flex:1; min-width:120px; } .je-catchup-activity .afilters option { background:var(--sw-panel); }
 .je-catchup-activity .fchips { display:flex; flex-wrap:wrap; gap:6px; width:100%; order:3; }
 .je-catchup-activity .chip { border:1px solid var(--sw-line); background:none; color:var(--sw-muted); border-radius:14px; padding:3px 12px; font-size:12.5px; cursor:pointer; }
 .je-catchup-activity .chip:hover { background:var(--sw-surface-hover); }
 .je-catchup-activity .chip.on { color:var(--sw-text); border-color:var(--sw-muted); background:var(--sw-surface-hover); }
 .je-catchup-activity .chip.on[data-a=watched] { border-color:var(--sw-green); color:var(--sw-green); } .je-catchup-activity .chip.on[data-a=dismiss] { border-color:var(--sw-red); color:var(--sw-red); }
 .je-catchup-activity .chip.on[data-a=watchlist] { border-color:var(--sw-amber); color:var(--sw-amber); } .je-catchup-activity .chip.on[data-a=open] { border-color:var(--sw-blue); color:var(--sw-blue); }
+@media (forced-colors: active) {
+  .je-catchup-btn.on, .je-catchup-tabs button.on, .je-catchup-grid button.on, .je-catchup-activity .atabs button.on, .je-catchup-activity .chip.on[data-a] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
 .je-catchup-activity .abody { flex:1; overflow:auto; padding:0 8px 8px; }
 .je-catchup-activity .arow { display:grid; grid-template-columns:78px 70px 92px 1fr; gap:8px; align-items:center; padding:10px 8px; border-bottom:1px solid var(--sw-line); font-size:13px; }
 .je-catchup-activity .arow .t { opacity:.6; font-size:12px; }
@@ -117,8 +120,8 @@
 .je-catchup-activity .aempty { opacity:.7; text-align:center; padding:28px 16px; font-size:14px; }
 @media (max-width:1099px) { .je-catchup { flex-direction:column; align-items:center; } }
 @media (max-width:600px) {
-  .je-catchup { padding:14px 0 28px; }
+  .je-catchup { padding:14px 3.3vw 28px; }
   .je-catchup-activity .arow { grid-template-columns:56px 1fr; }
   .je-catchup-activity .arow .u { grid-column:2; } .je-catchup-activity .arow .a { grid-column:1; grid-row:2; } .je-catchup-activity .arow .i { grid-column:2; grid-row:2; }
-}`;(function(){"use strict";let{ctx:t}=s();if(!t)return;let e=t,a=e.core;if(!a?.pluginConfig?.CatchUpEnabled)return;let r=e.own.catchUp;if(!r)return;let l=d;function u(){let o={};try{o=a?.themer?.getThemeVariables?.()||{}}catch{}let h=document.documentElement.style;if([["accent",o.primaryAccent],["panel",o.panelBg],["secondary",o.secondaryBg],["text",o.textColor]].forEach(([c,i])=>{i&&!/gradient/i.test(i)&&h.setProperty(`--je-catchup-${c}`,i)}),document.getElementById("je-catchup-styles"))return;let n=document.createElement("style");n.id="je-catchup-styles",n.textContent=l,document.head.appendChild(n)}r.injectStyles=u})();})();
+}`;(function(){"use strict";let{ctx:t}=d();if(!t)return;let e=t,a=e.core;if(!a?.pluginConfig?.CatchUpEnabled)return;let o=e.own.catchUp;if(!o)return;let u=l;function h(){let r={};try{r=a?.themer?.getThemeVariables?.()||{}}catch{}let c=document.documentElement.style;if(a?.themer?.activeTheme?.key==="default"&&(r={...r,textColor:""},c.removeProperty("--je-catchup-text")),[["accent",r.primaryAccent],["panel",r.panelBg],["secondary",r.secondaryBg],["text",r.textColor]].forEach(([p,i])=>{i&&!/gradient/i.test(i)&&c.setProperty(`--je-catchup-${p}`,i)}),document.getElementById("je-catchup-styles"))return;let n=document.createElement("style");n.id="je-catchup-styles",n.textContent=u,document.head.appendChild(n)}o.injectStyles=h})();})();
 })();

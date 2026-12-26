@@ -3,6 +3,7 @@
 // This test holds the map's shape and the client side to the tree: client/src/features/* is exactly the map's
 // features, and every client and frontend test folder it names exists. The backend parity test (backend S3) checks
 // the backend folders against the same file.
+// je-test: with client-sources
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';

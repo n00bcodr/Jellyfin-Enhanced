@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createHarness, loadKeyCombo } from '../../helpers/harness.mjs';
 
 const OSD = '<div class="videoOsdBottom"><button is="paper-icon-button-light" class="btnVideoOsdSettings" title="Settings"></button></div>';
-const HIDING = /\.dialogContainer,\s*\.dialogBackdrop,\s*\.actionSheet\s*\{\s*opacity:\s*0/;
+const HIDING = /^\.dialogContainer\b[^{}]*, \.dialogBackdrop\b[^{}]*, \.dialogContainer\b[^{}]* \.actionSheet \{ opacity:0/;
 
 function setup(t, { button = true } = {}) {
   const navigations = [];
@@ -47,7 +47,7 @@ function setup(t, { button = true } = {}) {
 // closes only on a click whose mousedown also landed on the container; the "stats" entry toggles .playerStats.
 // firefox: video/index.js's capture-phase guard, which drops a click whose target does not contain the target of
 // the last keydown or pointerdown.
-function webClient(h, { entries = ['aspectratio', 'playbackrate', 'quality', 'stats'], firefox = false } = {}) {
+function webClient(h, { entries = ['aspectratio', 'playbackrate', 'quality', 'stats'], firefox = false, delay = 20 } = {}) {
   const d = h.document, log = { menus: 0, closedByOutsideClick: 0, hiddenWhileOpen: [] };
   if (firefox) {
     let clicked = null;
@@ -79,7 +79,7 @@ function webClient(h, { entries = ['aspectratio', 'playbackrate', 'quality', 'st
       sheet.append(content); container.append(sheet);
       d.body.append(backdrop, container);
       log.hiddenWhileOpen.push([...d.querySelectorAll('style')].some(s => HIDING.test(s.textContent)));
-    }, 20);
+    }, delay);
   });
   return log;
 }
@@ -97,6 +97,38 @@ test('the I shortcut toggles jellyfin-web\'s own stats panel through the setting
   assert.deepEqual({ overlay: h.state().overlay, sheets: h.state().sheets, menus: web.menus, hiddenWhileOpen: web.hiddenWhileOpen },
     { overlay: 0, sheets: 0, menus: 2, hiddenWhileOpen: [true, true] });
   assert.ok(await h.until(() => h.state().hiding === 0, 1000));
+});
+
+test('a dialog somebody opens in the moment after the shortcut is seen', async t => {
+  const h = setup(t); webClient(h);
+  h.press();
+  assert.ok(await h.until(() => h.state().stats === 'shown'));
+  h.document.body.insertAdjacentHTML('beforeend', '<div class="dialogBackdrop" id="theirs-behind"></div><div class="dialogContainer" id="theirs"><div class="actionSheet"></div></div>');
+  const hidden = () => ['#theirs-behind', '#theirs', '#theirs .actionSheet'].filter(s => h.window.getComputedStyle(h.document.querySelector(s)).opacity === '0');
+  assert.deepEqual(hidden(), [], 'only the menu JE opened itself is unseen');
+});
+
+test('a subtitle menu that opens before the settings menu does is left alone and seen, and the settings menu still is not', async t => {
+  const h = setup(t), web = webClient(h, { delay: 300 });
+  h.press();
+  h.document.body.insertAdjacentHTML('beforeend', '<div class="dialogBackdrop" id="theirs-behind"></div><div class="dialogContainer" id="theirs"><div class="actionSheet opened"><div class="actionSheetContent"><button data-id="2">English</button></div></div></div>');
+  const hidden = () => ['#theirs-behind', '#theirs', '#theirs .actionSheet'].filter(s => h.window.getComputedStyle(h.document.querySelector(s)).opacity === '0');
+  await h.until(() => hidden().length === 0);
+  assert.deepEqual([hidden(), web.hiddenWhileOpen], [[], []], 'it is seen before the settings menu is there');
+  assert.ok(await h.until(() => h.state().stats === 'shown'), `native stats did not open: ${JSON.stringify(h.state())}`);
+  assert.deepEqual([web.hiddenWhileOpen, hidden()], [[true], []], 'the settings menu came unseen');
+  assert.deepEqual([...h.document.querySelectorAll('.dialogContainer')].map(menu => menu.id), ['theirs'], 'and is gone again');
+  assert.equal(h.state().overlay, 0);
+});
+
+test('a menu that is open already stays seen while JE uses the settings menu', async t => {
+  const h = setup(t); webClient(h);
+  h.document.body.insertAdjacentHTML('beforeend', '<div class="dialogBackdrop" id="theirs-behind"></div><div class="dialogContainer" id="theirs"><div class="actionSheet opened"><div class="actionSheetContent"><button data-id="2">English</button></div></div></div>');
+  const hidden = () => ['#theirs-behind', '#theirs', '#theirs .actionSheet'].filter(s => h.window.getComputedStyle(h.document.querySelector(s)).opacity === '0');
+  h.press();
+  assert.deepEqual([hidden(), h.state().hiding], [[], 1]);
+  assert.ok(await h.until(() => h.state().stats === 'shown'));
+  assert.deepEqual(hidden(), []);
 });
 
 test('Firefox: the OSD click guard does not swallow the clicks that open the stats panel', async t => {
@@ -121,8 +153,11 @@ test('a menu without the Playback Info entry is closed unseen and the plugin ove
 
 test('without the OSD settings button the plugin overlay toggles at once and nothing is hidden', async t => {
   const h = setup(t, { button: false });
+  // (No open socket: the server names this device's session, but not among those somebody may control.)
+  Object.assign(h.window.ApiClient, { deviceId: () => 'mine', ajax: async ({ url }) => url.includes('DeviceId=mine') ? [{ DeviceId: 'mine', NowPlayingItem: { Id: 'film' }, PlayState: { PlayMethod: 'Transcode' } }] : [] });
   h.press();
-  await h.until(() => h.state().overlay === 1, 500);
+  await h.until(() => /Transcode/.test(h.document.querySelector('[data-je-playback-info]')?.textContent), 500);
+  assert.match(h.document.querySelector('[data-je-playback-info]').textContent, /Transcode/, 'how it plays is known');
   assert.deepEqual(h.state(), { stats: 'absent', overlay: 1, sheets: 0, hiding: 0 });
   h.press();
   await h.until(() => h.state().overlay === 0, 500);

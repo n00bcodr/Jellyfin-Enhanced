@@ -433,6 +433,31 @@
     return host.JellyfinEnhanced;
   }
 
+  // client/src/features/media-tags/layout/returning-cards.ts
+  function createReturningCards(isWaiting) {
+    const refs = typeof WeakRef === "function" ? /* @__PURE__ */ new Set() : null;
+    const noted = /* @__PURE__ */ new WeakSet();
+    function note(host) {
+      if (!refs || noted.has(host)) return;
+      refs.add(new WeakRef(host));
+      noted.add(host);
+    }
+    function anyBack() {
+      if (!refs) return null;
+      for (const ref of refs) {
+        const host = ref.deref();
+        if (!host || !isWaiting(host)) {
+          refs.delete(ref);
+          if (host) noted.delete(host);
+          continue;
+        }
+        if (host.isConnected) return true;
+      }
+      return false;
+    }
+    return { note, anyBack };
+  }
+
   // client/src/features/media-tags/layout/state.ts
   function contextElement(context) {
     return context instanceof HTMLElement ? context : context && "host" in context ? context.host : null;
@@ -499,6 +524,7 @@
       sizeObserver: null,
       genreAfterFit: /* @__PURE__ */ new Set(),
       revealedCard: null,
+      arriving: null,
       moreTipSeq: 0,
       reinitPending: null,
       fittedWidths: /* @__PURE__ */ new WeakMap(),
@@ -514,6 +540,7 @@
       lastLeft: { host: null, at: 0 },
       uninspected: /* @__PURE__ */ new WeakSet(),
       layoutScale: 0,
+      settingsRevision: 0,
       flowCounters: { probes: 0, inspections: 0 },
       snapCounters: { passes: 0, cards: 0, moved: 0, deferred: 0, passMs: 0, held: 0 }
     };
@@ -522,6 +549,7 @@
   // client/src/features/media-tags/layout/card-context.ts
   var AWAIT_CONTEXT_MS = 8e3;
   function createCardContext(s, JE, deps) {
+    const returning = createReturningCards((host) => !!s.controllers.get(host)?.pendingPresentation);
     function identityOf(el) {
       const holder = el.closest("[data-id]") || el.closest("[data-itemid]");
       const raw = holder?.getAttribute("data-id") || holder?.getAttribute("data-itemid") || "";
@@ -633,16 +661,18 @@
     function contextOf(map, el) {
       return map.get(el) || (el.parentElement ? map.get(el.parentElement) : void 0);
     }
+    function hasLooks(looks) {
+      return looks.rules.length > 0 || looks.locks.size > 0 || looks.overrides.size > 0;
+    }
     function needsCardData(cardType) {
       const looks = deps.currentLooks();
-      const perItem = looks.locks.size + looks.overrides.size;
-      if (!looks.rules.length && !perItem)
+      if (!hasLooks(looks))
         return false;
       if (!cardType)
         return true;
       if (looks.rules.some((rule) => rule.enabled && rule.when.some((cond) => cond.field !== "type")))
         return true;
-      return perItem > 0 && (cardType === "Season" || cardType === "Episode");
+      return looks.locks.size + looks.overrides.size > 0 && (cardType === "Season" || cardType === "Episode");
     }
     function isAwaiting(host) {
       const rec = contextOf(s.awaitingData, host);
@@ -670,7 +700,7 @@
         return { source: "preview", lock: preview, rule: null, index: -1, shape };
       const shaped = (shape === "list" || shape === "landscape") && !!deps.currentSettings().shapes[shape];
       const none = { source: shaped ? "shape" : "default", lock: null, rule: null, index: -1, shape };
-      if (!looks.rules.length && !looks.locks.size && !looks.overrides.size)
+      if (!hasLooks(looks))
         return none;
       const facts = cardFacts(cardContext);
       const lock = deps.requireLook().findLock(looks.locks, facts);
@@ -707,8 +737,7 @@
       const ctrl = s.controllers.get(host);
       if (!ctrl || !ctrl.host.isConnected || !ctrl.groups.size)
         return true;
-      const looks = deps.currentLooks();
-      if (waited || (looks.rules.length || looks.locks.size) && resolveLayout(ctrl).lookKey !== ctrl.lookKey)
+      if (waited || hasLooks(deps.currentLooks()) && resolveLayout(ctrl).lookKey !== ctrl.lookKey)
         deps.presentAll(ctrl);
       return true;
     }
@@ -750,7 +779,11 @@
       if (ctrl.host.isConnected)
         deps.presentAll(ctrl);
       else
-        ctrl.pendingPresentation = true;
+        presentWhenBack(ctrl);
+    }
+    function presentWhenBack(ctrl) {
+      ctrl.pendingPresentation = true;
+      returning.note(ctrl.host);
     }
     function resumePresentation(target) {
       const ctrl = target ? controllerFor(target, false) : null;
@@ -758,13 +791,21 @@
         deps.presentAll(ctrl);
       if (ctrl?.host.isConnected) JE.statusTagBackdrop?.resume?.(ctrl.host);
     }
-    return { shapeOfCard, shapeOf, shapesInUse, findHost, ensureHost, captionAnchor, isIgnoredContext, controllerFor, contextOf, isAwaiting, resolveLayout, lookSource, setPreviewLook, cardIdentity, setCardContext, awaitCardContext, endAwait, releaseCardContext, resumePresentation };
+    function resumeDue() {
+      if (returning.anyBack() !== false) return true;
+      const painter = JE.statusTagBackdrop;
+      return !!painter && painter.releasedBack?.() !== false;
+    }
+    return { shapeOfCard, shapeOf, shapesInUse, findHost, ensureHost, captionAnchor, isIgnoredContext, controllerFor, contextOf, isAwaiting, resolveLayout, lookSource, setPreviewLook, cardIdentity, setCardContext, awaitCardContext, endAwait, releaseCardContext, presentWhenBack, resumePresentation, resumeDue };
   }
 
   // client/src/features/media-tags/layout/fit-apply.ts
   var GENRE_NAME_GAP = 4;
   var GENRE_NAME_MIN = 24;
   var GENRE_NAME_SHARE = 0.6;
+  var REVEAL_AFTER_MS = 100;
+  var REVEAL_AT_LATEST_MS = 600;
+  var REVEAL_LEFT_PAGE_MS = 1500;
   var FOCUSABLE = 'a[href], button, [tabindex]:not([tabindex="-1"])';
   function createFitApply(s, JE, deps) {
     function applyFit(ctrl, plan) {
@@ -797,7 +838,7 @@
           const slot = row.slot.dataset.jeSlot;
           if (!["tc", "bc"].includes(slot || ""))
             continue;
-          const last = Math.max(0, ...row.chips.map((chip, i) => row.shown[i] ? row.fittedRows?.[i] || 0 : 0), row.shown.includes(false) && row.more ? row.fittedMoreRow || 0 : 0);
+          const last = Math.max(0, ...row.chips.map((_chip, i) => row.shown[i] ? row.fittedRows?.[i] || 0 : 0), row.shown.includes(false) && row.more ? row.fittedMoreRow || 0 : 0);
           row.chips.forEach((chip, i) => {
             chip.toggleAttribute("data-je-flush-top", slot === "tc" && !row.slot.hasAttribute("data-je-flush-detached") && row.shown[i] && row.fittedRows?.[i] === 1);
             chip.toggleAttribute("data-je-flush-bottom", slot === "bc" && row.shown[i] && row.fittedRows?.[i] === last);
@@ -815,6 +856,7 @@
         });
       }
       const names = applyChipRows(plan.rows);
+      ctrl.host.toggleAttribute("data-je-reveal-full", !!ctrl.host.querySelector(':scope > .je-tag-slot[data-je-slot="hover"][data-je-overflow]'));
       describeHidden(ctrl, names);
       for (const slot of deps.posterStack(ctrl)) {
         for (const group of childrenOf(slot)) {
@@ -839,7 +881,7 @@
         const more = deps.moreChipOf(slot);
         if (!more)
           continue;
-        const hidden = chips.filter((chip, i) => !shown[i]);
+        const hidden = chips.filter((_chip, i) => !shown[i]);
         for (const chip of hidden)
           chip.setAttribute("data-je-overflow", "");
         names.push(...hidden.map(deps.chipLabel).filter(Boolean));
@@ -996,6 +1038,36 @@
       const host = card.querySelector(".je-tag-host");
       if (pointer && deps.hidesOnHover(host))
         return;
+      revealIfStays(card);
+    }
+    function revealIfStays(card) {
+      if (s.arriving?.card === card) return;
+      s.arriving?.stop();
+      const since = performance.now(), listening = new AbortController(), { signal } = listening, { href } = window.location;
+      let movedAt = -Infinity, timer;
+      const stop = () => {
+        clearTimeout(timer);
+        listening.abort();
+        s.arriving = null;
+      };
+      const look = () => {
+        const now = performance.now(), isLeaving = window.location.href !== href;
+        if (isLeaving ? now - since < REVEAL_LEFT_PAGE_MS : now - since < REVEAL_AT_LATEST_MS && (JE.core.ui?.isScrolling() || now - movedAt < REVEAL_AFTER_MS)) {
+          timer = setTimeout(look, REVEAL_AFTER_MS);
+          return;
+        }
+        stop();
+        if (card.isConnected && (card.matches(":hover") || card.matches(":focus-within"))) reveal(card);
+      };
+      document.addEventListener("pointermove", () => {
+        movedAt = performance.now();
+      }, { passive: true, signal });
+      document.addEventListener("pointercancel", stop, { passive: true, signal });
+      s.arriving = { card, stop };
+      timer = setTimeout(look, REVEAL_AFTER_MS);
+    }
+    function reveal(card) {
+      const host = card.querySelector(".je-tag-host");
       const live = deps.goLive(host);
       if (card === s.revealedCard && !live)
         return;
@@ -1005,6 +1077,12 @@
       } finally {
         if (live && host) deps.showNames(host);
       }
+    }
+    function revealDrawn(ctrl) {
+      if (!s.revealedCard?.contains(ctrl.host)) return;
+      deps.afterPaint(() => {
+        if (s.controllers.get(ctrl.host) === ctrl && s.revealedCard?.contains(ctrl.host) && isRevealed(ctrl.host)) fitReveal(ctrl.host);
+      });
     }
     if (typeof document !== "undefined" && document.addEventListener) {
       document.addEventListener("pointerover", onReveal, { passive: true });
@@ -1027,7 +1105,7 @@
     }
     function cardLinkOf(host) {
       const card = host.closest(".card, .listItem");
-      const image = card?.querySelector(`.cardImageContainer:is(${FOCUSABLE})`);
+      const image = card && Array.from(card.querySelectorAll(".cardImageContainer")).find((el) => el.matches(FOCUSABLE));
       if (image)
         return image;
       const around = host.parentElement?.closest(FOCUSABLE);
@@ -1075,7 +1153,7 @@
         ctrl.described = link;
       }
     }
-    return { applyFit, applyChipRows, isRevealed, fitReveal, cardLinkOf, describeHidden };
+    return { applyFit, applyChipRows, isRevealed, fitReveal, revealDrawn, cardLinkOf, describeHidden };
   }
 
   // client/src/features/media-tags/types/quality/compact-quality.ts
@@ -1152,6 +1230,17 @@
 
   // client/src/features/media-tags/layout/layout-fitting.ts
   var SHAPE_RATIO = 1.2;
+  function selectorsOf(list) {
+    const out = [""];
+    let depth = 0;
+    for (const c of list.replace(/\/\*[\s\S]*?\*\//g, "")) {
+      if (c === "(" || c === "[") depth++;
+      else if (c === ")" || c === "]") depth--;
+      if (c === "," && depth === 0) out.push("");
+      else out[out.length - 1] += c;
+    }
+    return out.map((selector) => selector.trim());
+  }
   function preserveLegacySizing(css) {
     return css.replace(/([^{}]+)\{([^{}]*)\}/g, (rule, selector, body) => {
       if (!body.includes("--je-tag-scale"))
@@ -1160,9 +1249,9 @@
       const original = declarations.replace(/calc\((clamp\([^)]*\)|[\d.]+(?:px|rem|em|cqw|vw)) \* var\(--je-tag-scale, 1\)(?: \* var\(--je-tag-gap, 1\))?\)/g, "$1");
       if (original === declarations)
         return rule;
-      const scoped = selector.includes(".je-tag-host") ? selector.trim().replace(/\.je-tag-host/g, ".je-tag-host[data-je-legacy]") : `.je-tag-host[data-je-legacy] :is(${selector.trim()})`;
-      return `${rule}
-${scoped} {${original}}`;
+      const scoped = selector.includes(".je-tag-host") ? selector.trim().replace(/\.je-tag-host/g, ".je-tag-host[data-je-legacy]") : selectorsOf(selector).filter((one) => !one.includes("::")).map((one) => `.je-tag-host[data-je-legacy] :is(${one})`).join(", ");
+      return scoped ? `${rule}
+${scoped} {${original}}` : rule;
     });
   }
   function revealSettings(conf) {
@@ -1255,6 +1344,7 @@ ${scoped} {${original}}`;
   var NARROW_CARD_PX = 160;
   var SAME_WIDTH_PX = 0.01;
   function createFitMeasure(s, JE, deps) {
+    void JE;
     function holdsGroups(slotEl) {
       return childrenOf(slotEl).some((c) => !!c.dataset.jeGroup);
     }
@@ -1313,6 +1403,7 @@ ${scoped} {${original}}`;
       return deps.shapeOfCard(ctrl.host) === null && deps.shapesInUse();
     }
     function scheduleFit(ctrl) {
+      deps.watchGlyphs();
       if (s.fitting || !(s.FIT_LAYOUTS.has(ctrl.layout || "") || centreSlots(ctrl).length || cornerLanguageGroups(ctrl).length || indicatorGapsToMeasure(ctrl) || needsShape(ctrl) || needsRadius(ctrl)))
         return;
       deps.watchFonts();
@@ -1322,10 +1413,7 @@ ${scoped} {${original}}`;
       if (s.fitScheduled)
         return;
       s.fitScheduled = true;
-      if (typeof JE.core.dom?.afterNextPaint === "function")
-        JE.core.dom.afterNextPaint(flushFit);
-      else
-        requestAnimationFrame(flushFit);
+      deps.afterPaint(flushFit);
     }
     const fittedWidths = s.fittedWidths;
     function watchSize(host) {
@@ -1421,7 +1509,7 @@ ${scoped} {${original}}`;
         });
         const heights = list.map((ctrl, i) => needsShape(ctrl) ? hostHeights[i] ?? 0 : 0);
         const radii = list.map((ctrl, i) => (widths[i] ?? 0) > 0 && needsRadius(ctrl) ? cardRadiusOf(ctrl) : null);
-        const shown = list.filter((ctrl, i) => (widths[i] ?? 0) > 0);
+        const shown = list.filter((_ctrl, i) => (widths[i] ?? 0) > 0);
         const presented = /* @__PURE__ */ new Set();
         const narrowed = /* @__PURE__ */ new Set();
         list.forEach((ctrl, i) => {
@@ -1455,13 +1543,15 @@ ${scoped} {${original}}`;
         const languages = shown.map(measureCornerLanguages);
         languages.forEach(deps.applyChipRows);
         const anchors = shown.map(measureAnchors);
-        shown.forEach((ctrl, i) => applyAnchors(anchors[i] || []));
+        shown.forEach((_ctrl, i) => applyAnchors(anchors[i] || []));
         const plans = shown.map((ctrl, i) => {
           const plan = measureFit(ctrl);
           plan.rows.unshift(...languages[i] || []);
           return plan;
         });
         shown.forEach((ctrl, i) => plans[i] && deps.applyFit(ctrl, plans[i]));
+        for (const ctrl of shown)
+          deps.awaitImages(ctrl);
       } finally {
         s.fitting = false;
       }
@@ -1553,7 +1643,7 @@ ${scoped} {${original}}`;
       }
     }
     function cornerLanguageGroups(ctrl) {
-      return ctrl.layout === "corners" ? Array.from(ctrl.host.querySelectorAll(':scope > .je-tag-slot:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"]) > [data-je-group="language"]')).filter((group) => group.querySelector(".language-chip") && childrenOf(ctrl.host).some((slot) => slot.dataset.jeSlot === ((group.parentElement?.dataset.jeSlot || "").startsWith("t") ? "tc" : "bc") && slot.querySelector(".rating-tag"))) : [];
+      return ctrl.layout === "corners" ? Array.from(ctrl.host.querySelectorAll(':scope > .je-tag-slot > [data-je-group="language"]')).filter((group) => /^[tb][lr]$/.test(group.parentElement?.dataset.jeSlot || "") && group.querySelector(".language-chip") && childrenOf(ctrl.host).some((slot) => slot.dataset.jeSlot === ((group.parentElement?.dataset.jeSlot || "").startsWith("t") ? "tc" : "bc") && slot.querySelector(".rating-tag"))) : [];
     }
     function measureCornerLanguages(ctrl) {
       const rows = [];
@@ -1978,25 +2068,43 @@ ${scoped} {${original}}`;
       }
       return kinds;
     }
-    const awaitingImages = /* @__PURE__ */ new WeakSet();
+    const imageWaits = /* @__PURE__ */ new WeakMap();
+    const settledImages = /* @__PURE__ */ new WeakSet();
     function imagesLoading(slot) {
-      for (const img of slot.querySelectorAll("img")) if (!img.complete) return true;
+      for (const img of slot.querySelectorAll("img")) if (!img.complete && !img.closest("[data-je-overflow]")) return true;
       return false;
     }
     function awaitImages(ctrl) {
       const host = ctrl.host;
-      if (awaitingImages.has(host)) return;
-      awaitingImages.add(host);
-      const settled = () => {
-        host.removeEventListener("load", settled, true);
-        host.removeEventListener("error", settled, true);
-        awaitingImages.delete(host);
-        if (!host.isConnected || s.controllers.get(host) !== ctrl || !ctrl.layout) return;
+      const unsettled = Array.from(host.querySelectorAll("img")).filter((img) => !img.complete || img.naturalWidth === 0 && !settledImages.has(img));
+      if (!unsettled.length) return;
+      const known = imageWaits.get(ctrl);
+      if (known) {
+        for (const img of unsettled) known.waiting.add(img);
+        return;
+      }
+      const waiting = new Set(unsettled);
+      const settled = (event) => {
+        if (event.target) settledImages.add(event.target);
+        for (const img of waiting) if (img === event.target || !host.contains(img)) waiting.delete(img);
+        if (!waiting.size) endImageWait(ctrl);
+        if (!host.isConnected || !ctrl.layout) return;
         syncFlow(ctrl, deps.resolveLayout(ctrl));
-        deps.snapAgain(ctrl);
+        deps.refitCard(ctrl);
       };
       host.addEventListener("load", settled, true);
       host.addEventListener("error", settled, true);
+      imageWaits.set(ctrl, {
+        waiting,
+        stop: () => {
+          host.removeEventListener("load", settled, true);
+          host.removeEventListener("error", settled, true);
+        }
+      });
+    }
+    function endImageWait(ctrl) {
+      imageWaits.get(ctrl)?.stop();
+      imageWaits.delete(ctrl);
     }
     function measurableKinds(ctrl, conf) {
       const kinds = slotKinds(ctrl, conf);
@@ -2158,6 +2266,7 @@ ${scoped} {${original}}`;
       markFlow(ctrl, false);
     }
     return {
+      afterPaint,
       forgetPageCss,
       flowFor,
       syncFlow,
@@ -2167,6 +2276,7 @@ ${scoped} {${original}}`;
       measurableKinds,
       awaitSize,
       awaitImages,
+      endImageWait,
       imagesLoading,
       queueReprobe,
       inspectLater
@@ -2181,11 +2291,13 @@ ${scoped} {${original}}`;
   var IDLE_SLICE_MAX_CARDS = 48;
   var IDLE_LIGHT_CARD = 0.25;
   var IDLE_NEXT_TIMEOUT_MS = 500;
+  var SCROLL_WAIT_MS = 300;
+  var SCROLL_WAIT_MAX_MS = 6e3;
   function createFlowIdle(s, JE, deps) {
-    void JE;
     let alikeScheduled = false;
     let flowQueued = 0;
     let flowSeen = 0;
+    let putOffAt = 0;
     let idleMsPerCard = 1.5;
     function queueFlow(ctrl) {
       s.pendingAlike.add(ctrl);
@@ -2202,6 +2314,20 @@ ${scoped} {${original}}`;
       if (typeof requestIdleCallback === "function") requestIdleCallback((deadline) => flushIdle(deadline), { timeout: next ? IDLE_NEXT_TIMEOUT_MS : FLOW_IDLE_TIMEOUT_MS });
       else setTimeout(() => flushIdle(), next ? 16 : 200);
     }
+    function waitsForScroll() {
+      const now = performance.now();
+      if (!JE.core.ui?.isScrolling()) putOffAt = 0;
+      else if (!putOffAt || now - putOffAt < SCROLL_WAIT_MAX_MS) {
+        putOffAt || (putOffAt = now);
+        alikeScheduled = true;
+        setTimeout(() => {
+          alikeScheduled = false;
+          scheduleAlike();
+        }, SCROLL_WAIT_MS);
+        return true;
+      }
+      return false;
+    }
     function idleSliceRoom(deadline) {
       let room = IDLE_SLICE_MS;
       try {
@@ -2216,6 +2342,7 @@ ${scoped} {${original}}`;
     }
     function flushIdle(deadline) {
       alikeScheduled = false;
+      if (waitsForScroll()) return;
       if (flowQueued !== flowSeen) {
         scheduleAlike();
         return;
@@ -2227,7 +2354,10 @@ ${scoped} {${original}}`;
         const worked = idleSlice(idleSliceCards(room - (started - began)));
         if (worked > 0) idleMsPerCard = idleMsPerCard * 0.5 + (performance.now() - started) / worked * 0.5;
         const more = s.pendingAlike.size > 0 || s.pendingFreed.size > 0 || s.pendingSnap.size > 0 && deps.snapReady();
-        if (!more) return;
+        if (!more) {
+          putOffAt = 0;
+          return;
+        }
         if (worked > 0 || performance.now() - began >= room) break;
       }
       scheduleAlike(true);
@@ -2385,6 +2515,19 @@ ${scoped} {${original}}`;
 
   // client/src/features/media-tags/layout/fonts-refit.ts
   var FONTS_SETTLE_MS = 150;
+  var GLYPH_FONTS = { outlined: "JE Material Symbols Outlined", rounded: "JE Material Symbols Rounded" };
+  var GLYPH_FAMILIES = new Set(Object.values(GLYPH_FONTS));
+  var familyOf = (face) => face.family.replace(/["']/g, "");
+  function noteGlyphs() {
+    try {
+      const all = Object.entries(GLYPH_FONTS), here = all.filter(([, family]) => Array.from(document.fonts).some((face) => face.status === "loaded" && familyOf(face) === family)).map(([word]) => word);
+      const root = document.documentElement, words = here.join(" ");
+      if (words && root.dataset.jeGlyphs !== words) root.dataset.jeGlyphs = words;
+      return here.length === all.length;
+    } catch {
+      return false;
+    }
+  }
   function unicodeRanges(text) {
     const ranges = [];
     for (const part of String(text || "U+0-10FFFF").split(",")) {
@@ -2399,8 +2542,22 @@ ${scoped} {${original}}`;
   function createFontsRefit(s, JE, deps) {
     void JE;
     let fontsWatched = false;
+    let glyphsWatched = false;
     let fontsDue = 0;
     let fontRanges = [];
+    function watchGlyphs() {
+      if (glyphsWatched) return;
+      glyphsWatched = true;
+      if (noteGlyphs()) return;
+      const note = () => {
+        if (noteGlyphs()) document.fonts.removeEventListener?.("loadingdone", note);
+      };
+      try {
+        document.fonts?.addEventListener?.("loadingdone", note);
+        for (const face of document.fonts) if (GLYPH_FAMILIES.has(familyOf(face))) face.loaded?.then(note, () => void 0);
+      } catch {
+      }
+    }
     function watchFonts() {
       if (fontsWatched) return;
       fontsWatched = true;
@@ -2444,28 +2601,63 @@ ${scoped} {${original}}`;
       };
       for (const host of document.querySelectorAll(".je-tag-host")) {
         const ctrl = s.controllers.get(host);
-        if (!ctrl || !ctrl.layout || !concerns(host)) continue;
-        const card = host.closest(".card, .listItem") || host.parentElement;
-        let busy = false;
-        try {
-          busy = !!card && card.matches(":hover, :focus-within");
-        } catch {
-          busy = false;
-        }
-        if (busy) {
-          ctrl.refit = true;
-          deps.snapLater(ctrl);
-          continue;
-        }
-        deps.scheduleFit(ctrl);
-        if (!s.pendingFit.has(ctrl) && deps.snapSupported()) deps.snapAgain(ctrl);
+        if (ctrl && ctrl.layout && concerns(host)) refitCard(ctrl);
       }
     }
-    return { watchFonts };
+    function refitCard(ctrl) {
+      const card = ctrl.host.closest(".card, .listItem") || ctrl.host.parentElement;
+      let busy = false;
+      try {
+        busy = !!card && card.matches(":hover, :focus-within");
+      } catch {
+        busy = false;
+      }
+      if (busy) {
+        ctrl.refit = true;
+        deps.snapLater(ctrl);
+        return;
+      }
+      deps.scheduleFit(ctrl);
+      if (!s.pendingFit.has(ctrl) && deps.snapSupported()) deps.snapAgain(ctrl);
+    }
+    return { watchFonts, watchGlyphs, refitCard };
   }
 
   // client/src/features/media-tags/layout/groups.ts
   function createGroups(s, JE, deps) {
+    let together = null;
+    function changedTogether(cards, ctrl, group) {
+      const groups = cards.get(ctrl);
+      if (groups) groups.add(group);
+      else cards.set(ctrl, /* @__PURE__ */ new Set([group]));
+    }
+    function placeTogether(place) {
+      if (together) {
+        place();
+        return;
+      }
+      const cards = together = /* @__PURE__ */ new Map();
+      try {
+        place();
+      } finally {
+        together = null;
+        for (const [ctrl, changed] of cards) {
+          if (s.controllers.get(ctrl.host) !== ctrl) continue;
+          const conf = deps.resolveLayout(ctrl);
+          if (ctrl.nodes.size > 0 && Array.from(ctrl.groups.keys()).some((group) => !changed.has(group)) && ctrl.layout === conf.layout && ctrl.lookKey === conf.lookKey && !deps.isAwaiting(ctrl.host) && standsAsItIs(ctrl, deps.reservesCaption(conf, ctrl.host))) presentGroups(ctrl, conf, changed);
+          else deps.presentAll(ctrl);
+        }
+      }
+    }
+    function presentGroups(ctrl, conf, groups) {
+      for (const group of groups) deps.presentGroup(ctrl, conf, group);
+      if (conf.layout === "summary") deps.refreshPill(ctrl, conf);
+      deps.syncIndicatorGap(ctrl, conf);
+      deps.syncFlow(ctrl, conf);
+      deps.scheduleFit(ctrl);
+      deps.scheduleSnap(ctrl);
+      deps.revealDrawn(ctrl);
+    }
     function commitGroup(target, groupId, overlay) {
       const group = normalizeGroup(groupId);
       if (!group || !target)
@@ -2477,23 +2669,21 @@ ${scoped} {${original}}`;
       const ctrl = deps.controllerFor(target, true);
       if (!ctrl)
         return false;
-      const conf = deps.resolveLayout(ctrl);
       const previous = ctrl.groups.get(group);
       if (!ctrl.arrived)
         ctrl.arrived = /* @__PURE__ */ new Map();
       if (!ctrl.arrived.has(group))
         ctrl.arrived.set(group, previous ? previous.seq : ++ctrl.seq);
       ctrl.groups.set(group, { master: overlay, seq: ctrl.arrived.get(group) ?? ctrl.seq });
+      if (together) {
+        changedTogether(together, ctrl, group);
+        return true;
+      }
+      const conf = deps.resolveLayout(ctrl);
       if (ctrl.layout !== conf.layout || ctrl.lookKey !== conf.lookKey) {
         deps.presentAll(ctrl);
       } else if (!deps.isAwaiting(ctrl.host)) {
-        deps.presentGroup(ctrl, conf, group);
-        if (conf.layout === "summary")
-          deps.refreshPill(ctrl, conf);
-        deps.syncIndicatorGap(ctrl, conf);
-        deps.syncFlow(ctrl, conf);
-        deps.scheduleFit(ctrl);
-        deps.scheduleSnap(ctrl);
+        presentGroups(ctrl, conf, [group]);
       }
       return true;
     }
@@ -2503,6 +2693,10 @@ ${scoped} {${original}}`;
       if (!group || !ctrl || !ctrl.groups.has(group))
         return;
       ctrl.groups.delete(group);
+      if (together) {
+        changedTogether(together, ctrl, group);
+        return;
+      }
       deps.removeNodes(ctrl, group);
       if (deps.isAwaiting(ctrl.host))
         return;
@@ -2565,16 +2759,35 @@ ${scoped} {${original}}`;
     function forget(ctrl) {
       if (deps.contextOf(s.awaitingData, ctrl.host)?.cardId === ctrl.itemId)
         deps.endAwait(ctrl.host);
+      deps.endImageWait(ctrl);
       deps.teardown(ctrl);
       s.controllers.delete(ctrl.host);
       deps.unwatchSize(ctrl.host);
       JE.tagPosterColours?.release(ctrl.host);
     }
+    const canWait = (ctrl, onScreen, reserve) => !!ctrl?.layout && !!onScreen && !onScreen.has(ctrl.host) && !reserve && !ctrl.outlet;
+    function standsAsItIs(ctrl, reserve) {
+      const was = ctrl.presentedUnder, now = deps.settingsNow();
+      if (!was || ctrl.pendingPresentation) return false;
+      if (was === now) return true;
+      if (was.rest !== now.rest || was.types === now.types || reserve || ctrl.outlet) return false;
+      ctrl.presentedUnder = now;
+      return true;
+    }
     function removeGroupEverywhere(groupId) {
-      for (const host of document.querySelectorAll(".je-tag-host")) {
-        const reserve = deps.reservesCaption(deps.resolveLayout(s.controllers.get(host) || host), host);
+      s.settingsRevision++;
+      const group = normalizeGroup(groupId), hosts = document.querySelectorAll(".je-tag-host"), onScreen = deps.hostsOnScreen(hosts);
+      for (const host of hosts) {
+        const own = s.controllers.get(host);
+        const reserve = deps.reservesCaption(deps.resolveLayout(own || host), host);
+        if (group && own && canWait(own, onScreen, reserve)) {
+          if (!own.groups.delete(group)) continue;
+          deps.removeNodes(own, group);
+          deps.presentLater(own);
+          continue;
+        }
         removeGroup(host, groupId);
-        const ctrl = reserve ? null : s.controllers.get(host);
+        const ctrl = reserve ? null : own;
         if (ctrl?.outlet && !deps.holdsGroups(ctrl.outlet)) {
           ctrl.outlet.remove();
           ctrl.outlet = null;
@@ -2582,6 +2795,7 @@ ${scoped} {${original}}`;
       }
     }
     function clearAll() {
+      s.settingsRevision++;
       for (const host of document.querySelectorAll(".je-tag-host"))
         clearCard(host);
       document.querySelectorAll(".je-tag-caption").forEach((el) => el.remove());
@@ -2611,9 +2825,11 @@ ${scoped} {${original}}`;
       syncBodyClasses();
       if (s.reinitPending)
         return s.reinitPending;
+      const onScreen = deps.hostsOnScreen(document.querySelectorAll(".je-tag-host"));
       s.reinitPending = Promise.resolve().then(() => {
         s.reinitPending = null;
         deps.invalidateSettings();
+        JE.drawDue?.();
         const owned = /* @__PURE__ */ new Set();
         for (const host of document.querySelectorAll(".je-tag-host")) {
           const el = host;
@@ -2621,7 +2837,13 @@ ${scoped} {${original}}`;
           const ctrl = deps.controllerFor(el, reserve && !deps.isIgnoredContext(el));
           if (!ctrl)
             continue;
-          deps.presentAll(ctrl);
+          if (!standsAsItIs(ctrl, reserve)) {
+            if (canWait(ctrl, onScreen, reserve)) {
+              deps.presentLater(ctrl);
+              continue;
+            }
+            deps.presentAll(ctrl);
+          }
           if (ctrl.outlet)
             owned.add(ctrl.outlet);
         }
@@ -2633,7 +2855,7 @@ ${scoped} {${original}}`;
       });
       return s.reinitPending;
     }
-    return { commitGroup, removeGroup, hasGroup, getGroup, refreshPresentation, describe, clearCard, forget, removeGroupEverywhere, clearAll, prepareCard, reinitialize };
+    return { placeTogether, commitGroup, removeGroup, hasGroup, getGroup, refreshPresentation, describe, clearCard, forget, removeGroupEverywhere, clearAll, prepareCard, reinitialize };
   }
 
   // client/src/features/media-tags/types/quality/quality-data.ts
@@ -2663,6 +2885,12 @@ ${scoped} {${original}}`;
     for (const item of cat.items) TAG_TO_CATEGORY.set(item, cat.key);
   }
   var CATEGORY_BY_KEY = new Map(CATEGORIES.map((c) => [c.key, c]));
+
+  // client/src/features/media-tags/layout/chips.ts
+  var BOX_CHIPS = [".quality-overlay-label", ".rating-tag", ".age-rating-tag", ".status-tag", ".awards-tag", ".je-logo-chip", ".custom-tag", ".language-chip"];
+  var FLUSH_BOXES = [...BOX_CHIPS, ".genre-tag"];
+  var CHIP_CLASSES = [...FLUSH_BOXES, ".language-flag", ".awards-link", ".language-link", ".je-tag-more"];
+  var CHIPS = CHIP_CLASSES.map((name) => `:where(${name})`);
 
   // client/src/features/media-tags/layout/kind-looks.ts
   var TAG_KINDS = DEFAULT_ORDER.flatMap((group) => group === "quality" ? CATEGORIES.map((category) => ({ id: category.key, group, setting: category.settingKey })) : [{ id: group, group }]);
@@ -2742,8 +2970,8 @@ ${scoped} {${original}}`;
       const scale = readKindValue(look.scale, "scale") ?? KIND_LOOK_LIMITS.scale.fallback;
       const body = [opacity !== 100 ? `filter: opacity(${opacity / 100});` : "", scale !== 100 ? `--je-tag-scale: calc(var(--je-tag-base-scale, 1) * ${scale / 100});` : ""].filter(Boolean).join(" ");
       if (!body) continue;
-      const chip = group === "quality" ? `[data-je-group="quality"] > [data-je-tag-kind="${kind}"]` : `[data-je-group="${group}"] > *`;
-      rules.push(`${hosts.map((host) => `${host} > ${chip}`).join(", ")} { ${body} }`);
+      const chips = group === "quality" ? [`[data-je-group="quality"] > [data-je-tag-kind="${kind}"]`] : CHIP_CLASSES.map((chip) => `[data-je-group="${group}"] > ${chip}`);
+      rules.push(`${hosts.flatMap((host) => chips.map((chip) => `${host} > ${chip}`)).join(", ")} { ${body} }`);
     }
     if (!rules.length) return "";
     return [`:is(.je-tag-host, .je-tag-caption)[${KIND_LOOKS_ATTR}="${n}"] { --je-tag-base-scale: var(--je-tag-scale, 1); }`, ...rules].join("\n");
@@ -2821,6 +3049,10 @@ ${scoped} {${original}}`;
     return { hidesOnHover, notAtRest, goLive, showNames, restLater };
   }
 
+  // client/src/features/media-tags/layout/layout-setting.ts
+  var READ = /^[tT]ag(?!s|Style|Cache|Offered)|TagsPosition$|^[rR]atingTagsOn|^[lL]ogoTagsMaxLogos$|^QualityTagImages$/;
+  var decidesLayout = (name) => READ.test(name);
+
   // client/src/features/media-tags/layout/looks.ts
   function createLooks(s, JE, deps) {
     function requireLook() {
@@ -2883,12 +3115,23 @@ ${scoped} {${original}}`;
       return id;
     }
     function settingsSource() {
-      const s2 = JE.currentSettings;
-      return { settings: s2, plugin: JE.pluginConfig, enabled: DEFAULT_ORDER.map((g) => s2?.[ENABLED_SETTING[g]] ? "1" : "0").join("") };
+      const s2 = JE.currentSettings, plugin = JE.pluginConfig;
+      return { settings: s2, plugin, enabled: DEFAULT_ORDER.map((g) => s2?.[ENABLED_SETTING[g]] && (g !== "awards" || plugin?.AwardsTagsEnabled !== false) ? "1" : "0").join("") };
+    }
+    let now = null;
+    function settingsNow() {
+      currentSettings();
+      if (now?.revision !== s.settingsRevision) {
+        const { settings, plugin, enabled } = settingsSource();
+        const read = (document2) => Object.entries(document2 ?? {}).filter(([name]) => decidesLayout(name));
+        now = { revision: s.settingsRevision, types: enabled, rest: JSON.stringify([read(settings), read(plugin)]) };
+      }
+      return now;
     }
     function currentSettings() {
       const source = settingsSource();
       if (!s.cachedSettings || !s.cachedSource || s.cachedSource.settings !== source.settings || s.cachedSource.plugin !== source.plugin || s.cachedSource.enabled !== source.enabled) {
+        if (s.cachedSettings) s.settingsRevision++;
         s.cachedSettings = normalizeSettings2();
         s.cachedSource = source;
       }
@@ -2896,6 +3139,7 @@ ${scoped} {${original}}`;
     }
     function invalidateSettings() {
       lookSettingsCache.clear();
+      s.settingsRevision++;
       s.cachedSettings = null;
       s.cachedLooks = null;
       deps.forgetPageCss();
@@ -2943,7 +3187,108 @@ ${scoped} {${original}}`;
         }
       });
     }
-    return { requireLook, normalizeSettings: normalizeSettings2, isLegacySettings: isLegacySettings2, singleChipGroup: singleChipGroup2, promoteLegacySettings: promoteLegacySettings2, lookSettings: lookSettings2, applySize, settingsSource, currentSettings, invalidateSettings, currentLooks, injectStyles };
+    return { requireLook, normalizeSettings: normalizeSettings2, isLegacySettings: isLegacySettings2, singleChipGroup: singleChipGroup2, promoteLegacySettings: promoteLegacySettings2, lookSettings: lookSettings2, applySize, settingsNow, settingsSource, currentSettings, invalidateSettings, currentLooks, injectStyles };
+  }
+
+  // client/src/features/media-tags/layout/moved-cards.ts
+  function createMovedCards(s, JE, deps) {
+    function lift(host) {
+      const ctrl = s.controllers.get(host);
+      if (!ctrl || ctrl.layout !== "corners" || ctrl.groups.size === 0 || ctrl.outlet || ctrl.pill || ctrl.moreTip || ctrl.described || ctrl.pendingPresentation || host.isConnected || s.pendingFit.has(ctrl) || deps.isAwaiting(host)) return null;
+      deps.currentSettings();
+      const due = s.restTimers.get(host);
+      if (due !== void 0) {
+        clearTimeout(due);
+        s.restTimers.delete(host);
+      }
+      if (s.lingering === host) s.lingering = null;
+      delete host.dataset.jeLive;
+      delete host.dataset.jeGenreBound;
+      ctrl.refit = false;
+      for (const queue of [s.pendingAlike, s.pendingFreed, s.pendingSnap]) queue.delete(ctrl);
+      deps.endImageWait(ctrl);
+      deps.unwatchSize(host);
+      deps.endSnapWait(host);
+      host.remove();
+      JE.tagPosterColours?.release(host);
+      JE.statusTagBackdrop?.release?.(host);
+      return { host, settings: s.settingsRevision, css: s.flowEpoch };
+    }
+    function land({ host, settings, css }, scalable) {
+      const ctrl = s.controllers.get(host);
+      const overlay = childrenOf(scalable).find((child) => child.classList.contains("cardOverlayContainer"));
+      deps.currentSettings();
+      if (!ctrl || !overlay || host.isConnected || settings !== s.settingsRevision || deps.findHost(scalable) || deps.cardIdentity(scalable) !== ctrl.itemId) return false;
+      scalable.insertBefore(host, overlay);
+      const conf = deps.resolveLayout(ctrl);
+      if (conf.layout !== ctrl.layout || conf.lookKey !== ctrl.lookKey) deps.presentAll(ctrl);
+      else {
+        if (css !== s.flowEpoch) ctrl.layered.clear();
+        deps.syncFlow(ctrl, conf);
+        deps.scheduleFit(ctrl);
+        deps.scheduleSnap(ctrl);
+        deps.revealDrawn(ctrl);
+        JE.tagPosterColours?.track(host);
+      }
+      JE.statusTagBackdrop?.resume?.(host);
+      return true;
+    }
+    return { lift, land };
+  }
+
+  // client/src/features/media-tags/layout/present-later.ts
+  var SLICE = { cards: 4, ms: 8 };
+  var IDLE_TIMEOUT_MS = 100;
+  var MARGIN = 0.25;
+  function createPresentLater(s, deps) {
+    const waiting = /* @__PURE__ */ new Set();
+    let scheduled = false;
+    let seen = null;
+    function hostsOnScreen(hosts) {
+      if (seen) return seen;
+      const height = window.innerHeight, width = window.innerWidth, shown = /* @__PURE__ */ new Set();
+      let measured = false;
+      for (const host of hosts) {
+        const box = host.getBoundingClientRect();
+        if (!(box.width > 0 && box.height > 0)) continue;
+        measured = true;
+        if (box.bottom > -height * MARGIN && box.top < height * (1 + MARGIN) && box.right > 0 && box.left < width) shown.add(host);
+      }
+      if (!measured) return null;
+      seen = shown;
+      setTimeout(() => {
+        seen = null;
+      }, 0);
+      return shown;
+    }
+    function presentLater(ctrl) {
+      ctrl.pendingPresentation = true;
+      waiting.add(ctrl);
+      schedule();
+    }
+    function schedule() {
+      if (scheduled) return;
+      scheduled = true;
+      if (typeof requestIdleCallback === "function") requestIdleCallback(presentSlice, { timeout: IDLE_TIMEOUT_MS });
+      else setTimeout(presentSlice, 16);
+    }
+    function presentSlice() {
+      scheduled = false;
+      const started = performance.now();
+      let done = 0;
+      for (const ctrl of waiting) {
+        waiting.delete(ctrl);
+        if (!ctrl.pendingPresentation || s.controllers.get(ctrl.host) !== ctrl) continue;
+        if (!ctrl.host.isConnected) {
+          deps.presentWhenBack(ctrl);
+          continue;
+        }
+        deps.presentAll(ctrl);
+        if (++done >= SLICE.cards && performance.now() - started >= SLICE.ms) break;
+      }
+      if (waiting.size > 0) schedule();
+    }
+    return { hostsOnScreen, presentLater };
   }
 
   // client/src/features/media-tags/layout/quality-images.ts
@@ -3428,6 +3773,7 @@ ${scoped} {${original}}`;
         ctrl.host.dataset.jeIndicatorGap = "1";
       else
         delete ctrl.host.dataset.jeIndicatorGap;
+      ctrl.host.toggleAttribute("data-je-status-top", conf.layout === "corners" && !!ctrl.nodes.get("status")?.some((el) => el.closest(".je-tag-slot")?.dataset.jeSlot === "tc"));
     }
     function teardown(ctrl) {
       for (const group of Array.from(ctrl.nodes.keys()))
@@ -3449,6 +3795,8 @@ ${scoped} {${original}}`;
       delete ctrl.host.dataset.jeLayout;
       delete ctrl.host.dataset.jeLegacy;
       delete ctrl.host.dataset.jeLocked;
+      ctrl.host.removeAttribute("data-je-status-top");
+      ctrl.host.removeAttribute("data-je-reveal-full");
       delete ctrl.host.dataset.jeIndicatorGap;
       delete ctrl.host.dataset.jeShape;
       delete ctrl.host.dataset.jeEdge;
@@ -3475,6 +3823,7 @@ ${scoped} {${original}}`;
         ctrl.shape = declaredShape;
       const conf = deps.resolveLayout(ctrl);
       const shaped = deps.shapesInUse();
+      ctrl.presentedUnder = deps.settingsNow();
       teardown(ctrl);
       ctrl.layout = conf.layout;
       ctrl.lookKey = conf.lookKey;
@@ -3509,6 +3858,7 @@ ${scoped} {${original}}`;
       deps.syncFlow(ctrl, conf);
       deps.scheduleFit(ctrl);
       deps.scheduleSnap(ctrl);
+      deps.revealDrawn(ctrl);
       JE.tagPosterColours?.track(ctrl.host);
     }
     return { reservesCaption, removeNodes, refreshPill, presentGroup, syncIndicatorGap, teardown, presentAll };
@@ -3833,7 +4183,11 @@ ${scoped} {${original}}`;
       const plans = measureSnap();
       if (plans) applySnap(plans);
     }
+    function endSnapWait(host) {
+      snapWaiting.delete(host);
+    }
     return {
+      endSnapWait,
       snapSupported,
       snapReady,
       scheduleSnap,
@@ -4014,7 +4368,8 @@ ${scoped} {${original}}`;
     const flow = createFlow(s, JE, deps);
     const idle = createFlowIdle(s, JE, deps);
     const snap = createSnap(s, JE, deps);
-    Object.assign(deps, flow, idle, createLive(s, JE, deps), snap, createSnapBands(s, JE, deps), createFontsRefit(s, JE, deps));
+    const moved = createMovedCards(s, JE, deps);
+    Object.assign(deps, createPresentLater(s, deps), flow, idle, createLive(s, JE, deps), snap, createSnapBands(s, JE, deps), createFontsRefit(s, JE, deps));
     JE.session?.onUserChange?.("tag-layout", () => {
       deps.invalidateSettings();
       deps.clearAll();
@@ -4223,7 +4578,12 @@ ${scoped} {${original}}`;
       awaitCardContext: deps.awaitCardContext,
       releaseCardContext: deps.releaseCardContext,
       resumePresentation: deps.resumePresentation,
+      resumeDue: deps.resumeDue,
       ensureHost: deps.ensureHost,
+      placeTogether: deps.placeTogether,
+      /** Take a finished card's host along to the next card of its item (moved-cards.ts; the tag pipeline's kept-cards.ts). */
+      lift: moved.lift,
+      land: moved.land,
       commitGroup: deps.commitGroup,
       removeGroup: deps.removeGroup,
       hasGroup: deps.hasGroup,
@@ -4248,6 +4608,20 @@ ${scoped} {${original}}`;
     return api;
   }
 
+  // client/src/features/shared/open-title.ts
+  function openTitle(hash) {
+    const host = window, router = host.Emby?.Page;
+    if (router?.show && router.lastPath !== hash.slice(1)) void router.show(hash);
+    else window.location.hash = router?.show ? hash.replace("#/", "#!/") : hash;
+  }
+  function followTitleLink(event) {
+    if (event.defaultPrevented || !(event instanceof MouseEvent) || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element && event.target.closest('a[href^="#/details?"]');
+    if (!link || link.target || link.hash === window.location.hash) return;
+    event.preventDefault();
+    openTitle(link.hash);
+  }
+
   // client/src/features/media-tags/layout/tag-layout-entry.ts
   var bridge = tagRulesHost();
   bridge.core ?? (bridge.core = {});
@@ -4262,7 +4636,10 @@ ${scoped} {${original}}`;
       get tagLook() {
         return bridge.core?.tagLook;
       },
-      ui: { injectCss: (id, css) => bridge.core?.ui?.injectCss(id, css) },
+      ui: {
+        injectCss: (id, css) => bridge.core?.ui?.injectCss(id, css),
+        isScrolling: () => bridge.core?.ui?.isScrolling?.() ?? false
+      },
       dom: { afterNextPaint: (callback) => bridge.core?.dom?.afterNextPaint ? bridge.core.dom.afterNextPaint(callback) : requestAnimationFrame(callback) },
       tagRenderer: { isIgnoredContext: (element) => bridge.core?.tagRenderer?.isIgnoredContext(element) ?? false },
       tagScopes: { excludes: (group, element) => bridge.core?.tagScopes?.excludes(group, element) ?? false },
@@ -4281,6 +4658,10 @@ ${scoped} {${original}}`;
       track: (host) => bridge.tagPosterColours?.track(host),
       release: (host) => bridge.tagPosterColours?.release(host)
     },
+    get statusTagBackdrop() {
+      return bridge.statusTagBackdrop;
+    },
+    drawDue: () => bridge.tagPipeline?.scanIfDue?.(),
     session: { onUserChange: (name, callback) => bridge.session?.onUserChange?.(name, callback) },
     t: (key, values) => bridge.t(key, values)
   });
@@ -4289,6 +4670,7 @@ ${scoped} {${original}}`;
   } };
   bridge.core.tagLayout = layout;
   bridge.reinitializeTagLayout = layout.reinitialize;
+  bridge.core.lifecycle?.register("title-links").addListener(document, "click", followTitleLink);
 })();
 })();
 //# sourceMappingURL=tag-layout.js.map

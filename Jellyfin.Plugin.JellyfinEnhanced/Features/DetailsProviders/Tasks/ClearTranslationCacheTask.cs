@@ -6,7 +6,7 @@ using MediaBrowser.Model.Tasks;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 {
-    /// Scheduled task that signals all clients to clear cached translations on next page load.
+    /// Scheduled task that has every client fetch its cached translations again: an open page at once, any other as it is opened.
     public partial class ClearTranslationCacheTask : IScheduledTask
     {
         private readonly Logger _logger;
@@ -20,7 +20,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
         public string Key => "JellyfinEnhancedClearTranslationCache";
 
-        public string Description => "Signals all clients to refresh cached translations on next page load. Runs on startup to ensure fresh translations after plugin updates.";
+        public string Description => "Has all clients fetch the translations again: open pages at once, others when they are opened. Runs on startup to ensure fresh translations after plugin updates.";
 
         public string Category => "Jellyfin Enhanced";
 
@@ -56,7 +56,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 },
                 fullSave: false);
 
-            _logger.Info($"[Clear Translation Cache] Translation cache clear signal set at {new DateTimeOffset(DateTimeOffset.FromUnixTimeMilliseconds(timestamp).DateTime, TimeSpan.Zero):O}. All clients will clear their translation cache on next page load.");
+            _logger.Info($"[Clear Translation Cache] Translation cache clear signal set at {new DateTimeOffset(DateTimeOffset.FromUnixTimeMilliseconds(timestamp).DateTime, TimeSpan.Zero):O}. Open pages fetch the translations again now, others when they are opened.");
 
             progress?.Report(100);
             return Task.CompletedTask;

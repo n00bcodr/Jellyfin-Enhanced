@@ -17,7 +17,7 @@
 import type { SeerrDiscoveryHost } from '../host-discovery';
 import { choiceRow, groupedMenuRoom, isBackKey, menuRow, showValue, watchOutcome } from './menu-parts';
 import { alongRow, holdInSight, isLockedField, nextStop, takeFieldKey, unlock } from './menu-remote';
-import type { DiscoveryMenuFacade, MenuChoice, MenuGroup, MenuOptions, MenuRow } from './types';
+import type { DiscoveryMenuFacade, MenuGroup, MenuOptions } from './types';
 
 /** The least height under its anchor a grouped menu is hung there with, where there is more room above (px). */
 const GROUPED_MIN_ROOM = 260;
@@ -33,6 +33,7 @@ const CUT_AT = 0.6;
 
 export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade {
     let closeOpen: (() => void) | null = null;
+    let openAt: HTMLElement | null = null;
     let bodies = 0;
 
     /** Opens the menu under its anchor; returns the function that closes it. One menu is open at a time. */
@@ -266,6 +267,7 @@ export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade
             stopOutcome?.();
             backdrop.remove();
             container.remove();
+            JE.discoveryBusy?.show?.();
             onClose?.();
             if (anchor.isConnected) anchor.focus();
         }
@@ -692,6 +694,7 @@ export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade
             // (The list's circle is 2.6em across, in the section's own size, its middle half way down the screen.)
             const half = 1.3 * (parseFloat(section ? getComputedStyle(section).fontSize : '') || 16);
             sheet.toggleAttribute('data-over-list', box.left < x + half && x - half < box.right && box.top < y + half && y - half < box.bottom);
+            JE.discoveryBusy?.show?.();
         }
         /**
          * Places the menu under (or, short of room, over) its anchor, its end edge on the column's, kept inside
@@ -785,8 +788,9 @@ export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade
         document.addEventListener('keydown', onKey, true);
         (items().find(item => item.getAttribute('aria-checked') === 'true') ?? items()[0])?.focus();
         closeOpen = close;
+        openAt = anchor;
         return close;
     }
 
-    return { openMenu, menuRow, groupedMenuRoom };
+    return { openMenu, menuRow, groupedMenuRoom, closeOrphan: () => { if (openAt?.isConnected === false) closeOpen?.(); } };
 }

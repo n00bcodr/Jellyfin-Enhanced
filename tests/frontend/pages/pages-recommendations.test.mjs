@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHarness, plain} from '../helpers/harness.mjs';
+import { nameless } from '../helpers/names.mjs';
 function setup(t, fetch, genre = async()=>[]) {
   const h=createHarness({JE:{discoveryFilter:{fetchWithManagedRequest:fetch},jellyseerrAPI:{fetchGenreSlider:genre}}});
   t.after(()=>h.close()); h.load('jellyseerr/recommendations/recommendations-data.js');
@@ -63,7 +64,7 @@ test('category rows preserve small mouse movements, subsequent clicks and keyboa
   assert.deepEqual(opened, ['genre-movie-1', 'genre-movie-2', 'genre-movie-1']);
 });
 
-test('on the TV layout category tiles are remote stops opened by OK; elsewhere they gain no Tab stop', t => {
+test('on the TV layout category tiles are remote stops with a focus ring opened by OK; elsewhere they are Tab stops opened by Enter', t => {
   for (const kind of ['movie', 'studio']) {
     const {opened, document} = setupCategoryRow(t, kind, true);
     const cards = document.querySelectorAll('.card');
@@ -74,9 +75,10 @@ test('on the TV layout category tiles are remote stops opened by OK; elsewhere t
   }
   const {opened, document} = setupCategoryRow(t);
   const card = document.querySelector('.card');
-  assert.equal(card.matches('.focusable, .show-focus, [tabindex]'), false);
+  assert.equal(card.matches('.focusable, .show-focus'), false);
+  assert.equal(card.tabIndex, 0);
   card.dispatchEvent(new document.defaultView.KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
-  assert.deepEqual(opened, []);
+  assert.deepEqual(opened, ['genre-movie-1']);
 });
 
 test('category rows leave touch clicks alone and discard cancelled mouse gestures', t => {
@@ -131,6 +133,14 @@ test('recommendations tiles render lazy catalog logos without requests and keep 
   }
   await Promise.resolve();assert.deepEqual(calls,[]);
 });
+test('recommendations tiles can be reached and opened from the keyboard on every layout',t=>{
+  const h=setupTiles(t,async()=>({}));const opened=[];h.P.showCategoryPage=async key=>{opened.push(key);};
+  for(const row of [h.P.createTileRow('Studios',[{id:1,name:'Pixar',logo:'/logo.png'}],'studio'),h.P.createGenreTileRow('Genres',[{id:5,name:'Comedy',backdrops:[]}],'tv')]){
+    h.document.body.appendChild(row);const tile=row.querySelector('.card');assert.equal(tile.tabIndex,0);assert.equal(tile.getAttribute('role'),'link');assert.deepEqual(nameless(row),[]);
+    tile.dispatchEvent(new h.window.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  }
+  assert.deepEqual(opened,['studio-1','genre-tv-5']);
+});
 test('recommendations failed logos restore fallback spans and HTML names remain text',t=>{
   const h=setupTiles(t,async()=>({}));const name='<b>x</b> & "Studio"';
   for(const kind of ['studio','network']){
@@ -146,7 +156,7 @@ test('recommendations failed logos restore fallback spans and HTML names remain 
 test('recommendation genre caches separate media types and gracefully handle failures',async t=>{
   const calls=[];const h=setup(t,async()=>({}),async type=>{calls.push(type);if(type==='tv')throw Error('offline');return [{id:1,name:'Comedy',backdrops:[]}];});
   assert.deepEqual(plain(await h.P.fetchGenreSlider('movie')),[{id:1,name:'Comedy',backdrops:[]}]);
-  assert.deepEqual(plain(await h.P.fetchGenreSlider('tv')),[]);await h.P.fetchGenreSlider('movie');await h.P.fetchGenreSlider('tv');
+  assert.equal(await h.P.fetchGenreSlider('tv'),null);await h.P.fetchGenreSlider('movie');await h.P.fetchGenreSlider('tv');
   assert.deepEqual(calls,['movie','tv']);
 });
 test('recommendations standalone navigation preserves host lifecycle, prevents duplicate mounts and aborts on leave',t=>{

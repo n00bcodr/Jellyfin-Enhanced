@@ -1,11 +1,13 @@
+import type { Live } from '../../core/live';
 import type { Session } from '../../core/session';
 import type { Lifecycle } from '../../core/lifecycle';
+import type { AnswerFirst } from '../../core/answer-first';
 import type { RequestOptions } from '../../core/api/types';
 import type { SpoilerBlurUserPrefs } from '../../contracts/generated';
 import { featureContext, type FeatureContext } from '../../host/context';
 export type Prefs = Partial<SpoilerBlurUserPrefs> & Record<string, boolean | null | undefined>;
-export interface MutationResult { promoted?: string; removedFrom?: string; jellyfinId?: string; removed?: boolean; prefs?: Prefs }
-export interface SettingsContext { presetBoxBackground: string; toggleAccentColor: string; help: Element; onClose?(callback: () => void): void; resetAutoCloseTimer(): void }
+export interface MutationResult { promoted?: string; removedFrom?: string; jellyfinId?: string; removed?: boolean; prefs?: Prefs; movieIds?: string[] }
+export interface SettingsContext { presetBoxBackground: string; toggleAccentColor: string; help: Element; onClose?(callback: () => void): void; onHide?(callback: () => void): void; onShowAgain?(callback: () => void): void; resetAutoCloseTimer(): void }
 export interface SpoilerSurface {
     normalizeId: (id: unknown) => string;
     pendingKey: (mediaType: unknown, tmdbId: unknown) => string;
@@ -16,12 +18,16 @@ export interface SpoilerSurface {
     isLoadOk: () => boolean;
     isLoaded: () => boolean;
     hasAnyState: () => boolean;
+    everGuarded: () => boolean;
     isDisableSnoozed: () => boolean;
     isEnabledFor: (id: unknown) => boolean;
     isMovieEnabledFor: (id: unknown) => boolean;
+    noteMovieVersions: (ids: readonly string[]) => void;
     isCollectionEnabledFor: (id: unknown) => boolean;
     isMovieInScope: (id: unknown) => Promise<boolean>;
     isEnabledForKind: (kind: string, id: unknown) => boolean;
+    /** The guard of one title, for answer-first.ts: 'series', 'movie' (all its versions), 'collection', or 'tmdb' with a pending key. */
+    guardKey: (kind: string, id: unknown) => string;
     enableForSeries: (id: unknown, name?: string) => Promise<void>;
     disableForSeries: (id: unknown, name?: string) => Promise<void>;
     enableForMovie: (id: unknown, name?: string) => Promise<void>;
@@ -38,24 +44,44 @@ export interface SpoilerSurface {
     setIdentityCookie: () => void;
     primeIdentityCookie: () => void;
     injectStyles: () => void;
-    installWatchedRefresh: () => void;
-    refreshSpoilerableImages: () => void;
-    scheduleFullReload: () => void;
-    bustSpoilerImageUrl: (url: string, cacheBuster: string) => string;
+    /** Returns what takes it away again. Called once more, it only listens to the server there is now. */
+    installWatchedRefresh: () => () => void;
+    /**
+     * Asks for pictures on the page under a new address: all of Jellyfin's, or those `concerned` picks by item and tag. One that
+     * `stays` is seen until the new one is there; any other goes at once, as it may show too much. `again`: the same call once
+     * more, for a picture that was on its way.
+     */
+    refreshSpoilerableImages: (concerned?: (itemId: string, tag: string) => boolean, stays?: (itemId: string) => boolean, again?: { around: Element; at: number }) => void;
+    /** Takes the list over as the server has it (undefined: it could not say, so it is read). */
+    takeState: (stored: unknown) => void;
+    /** The guard is on from here: its list is not known until it is read. */
+    startState: (open: boolean) => Promise<void>;
+    /** The guard was switched off: nothing is guarded. */
+    endState: () => void;
+    /** A setting of the guard changed, for everything that is guarded. */
+    rulesChanged: () => void;
+    /** Brings the page in line: the guard of these titles changed (`s:`, `m:` or `c:` and the id), or `rules` did for all of them. */
+    followOnPage: (titles: ReadonlySet<string>, rules: boolean) => void;
+    /** The guard was switched on while this page is open. */
+    showOnOpenPage: () => void;
+    bustSpoilerImageUrl: (url: string, cacheBuster: string, concerned?: (itemId: string, tag: string) => boolean) => string;
     confirmDisableSpoiler: () => Promise<boolean>;
-    addSpoilerBlurButton: (itemId: string, visiblePage: Element, itemType?: string) => void;
-    buildSeerrToggle: (data: unknown, mediaType: string) => HTMLButtonElement | null;
-    appendSeerrToggle: (mount: Element | null, data: unknown, mediaType: string) => void;
+    addSpoilerBlurButton: (itemId: string, visiblePage: Element, itemType?: string, versionIds?: readonly string[]) => void;
+    buildSeerrToggle: (data: unknown, mediaType: string, onClose?: (callback: () => void) => void) => HTMLButtonElement | null;
+    appendSeerrToggle: (mount: Element | null, data: unknown, mediaType: string, onClose?: (callback: () => void) => void) => void;
     buildSettingsHtml: (ctx: SettingsContext) => string;
     wireSettings: (ctx: SettingsContext) => void;
 }
 export interface SpoilerHost {
  internals?: { spoilerGuard?: Partial<SpoilerSurface> };
  session?: Session;
- pluginConfig?: { SpoilerBlurEnabled?: boolean; SpoilerBlurStrictRefresh?: boolean; SpoilerStripReviews?: boolean; SpoilerKeepSeasonPosters?: boolean; SpoilerStripSeriesOverview?: boolean; SpoilerStripOverview?: boolean; SpoilerStripTags?: boolean; SpoilerStripChapters?: boolean; SpoilerStripTaglines?: boolean; SpoilerStripRatings?: boolean; SpoilerStripPremiereDate?: boolean; SpoilerReplaceTitle?: boolean; SpoilerStripCast?: boolean; SpoilerBlurTrickplay?: boolean; SpoilerAdvancedMode?: boolean };
- core: { lifecycle?: Lifecycle; api: { plugin(path: string, options?: RequestOptions): Promise<unknown>; manager?: { clearCacheMatching(pattern: string): void } }; ui: { injectCss(id: string, css: string): void } };
+ pluginConfig?: { SpoilerBlurEnabled?: boolean; SpoilerStripReviews?: boolean; SpoilerKeepSeasonPosters?: boolean; SpoilerStripSeriesOverview?: boolean; SpoilerStripOverview?: boolean; SpoilerStripTags?: boolean; SpoilerStripChapters?: boolean; SpoilerStripTaglines?: boolean; SpoilerStripRatings?: boolean; SpoilerStripPremiereDate?: boolean; SpoilerReplaceTitle?: boolean; SpoilerStripCast?: boolean; SpoilerBlurTrickplay?: boolean; SpoilerAdvancedMode?: boolean };
+ core: { answerFirst?: AnswerFirst; lifecycle?: Lifecycle; api: { plugin(path: string, options?: RequestOptions): Promise<unknown>; manager?: { clearCacheMatching(pattern: string): void } }; ui: { injectCss(id: string, css: string): void } };
  takePrefetched?(key: 'SpoilerBlurSeries'): unknown;
- t(key: string): string; escapeHtml?(value: string): string; toast?(value: string): void;
+ live?: Live;
+ initialized?: boolean;
+ helpers?: { getItemCached?(id: string): Promise<unknown> };
+ t(key: string): string; toast?(value: string, duration?: number, options?: { failed?: boolean }): void;
  icon(name: string): string; IconName: { BLUR_ON: string };
  spoilerBlur?: Pick<SpoilerSurface, 'addSpoilerBlurButton' | 'isEnabledFor' | 'isMovieEnabledFor' | 'isMovieInScope' | 'isCollectionEnabledFor' | 'enableForSeries' | 'disableForSeries' | 'enableForMovie' | 'disableForMovie' | 'enableForCollection' | 'disableForCollection' | 'isTmdbEnabled' | 'enableForTmdb' | 'disableForTmdb' | 'hasAnyState' | 'whenLoaded' | 'isLoadOk' | 'isLoaded' | 'confirmDisableSpoiler' | 'getUserPrefs' | 'setUserPrefs'> & { init(): void } & SpoilerBlurForwards;
 }
@@ -66,14 +92,13 @@ export interface SpoilerHost {
 export type SpoilerBlurForwards = { readonly [K in 'appendSeerrToggle' | 'buildSettingsHtml' | 'wireSettings']?: SpoilerSurface[K] | undefined };
 /** spoiler-guard's own slots (frontend.md §2.3): the facade it publishes on JE and its JE.internals slot. */
 export type SpoilerOwn = Pick<SpoilerHost, 'spoilerBlur'> & NonNullable<SpoilerHost['internals']>;
-/** Other features' facades spoiler-guard reads, read at call time (their owners load later or not at all). */
+/** The other feature's facade spoiler-guard reads, read at call time (its owner loads later or not at all). */
 export interface SpoilerPeers {
  tagPipeline: { clearProcessed?(): void; scheduleScan?(): void; invalidateServerCache?(): Promise<unknown> | void };
- jellyseerrMoreInfo: { open?(id: string | number, type: string): Promise<unknown> };
 }
 export type SpoilerContext = FeatureContext<SpoilerOwn, SpoilerPeers, SpoilerHost>;
 export function spoilerHost() {
- const host: Window & { JellyfinEnhanced?: SpoilerHost; ApiClient?: { getCurrentUserId(): string | null }; Dashboard?: { confirm(html: string, title: string, callback: (ok: boolean) => void): void } } = window;
+ const host: Window & { JellyfinEnhanced?: SpoilerHost; ApiClient?: { getCurrentUserId(): string | null; serverAddress?(): string; getJSON?(url: string): Promise<unknown>; subscribe?(types: string[], callback: (message: unknown) => void): unknown }; Dashboard?: { confirm(html: string, title: string, callback: (ok: boolean) => void): void } } = window;
  const JE = host.JellyfinEnhanced;
  if (!JE) throw new Error('Spoiler Guard loaded before Jellyfin Enhanced');
  const ctx: SpoilerContext = featureContext<SpoilerOwn, SpoilerPeers, SpoilerHost>('spoiler-guard', JE, {
@@ -97,12 +122,15 @@ export function spoilerHost() {
   get isLoadOk() { return required("isLoadOk"); }, set isLoadOk(value) { registry.isLoadOk = value; },
   get isLoaded() { return required("isLoaded"); }, set isLoaded(value) { registry.isLoaded = value; },
   get hasAnyState() { return required("hasAnyState"); }, set hasAnyState(value) { registry.hasAnyState = value; },
+  get everGuarded() { return required("everGuarded"); }, set everGuarded(value) { registry.everGuarded = value; },
   get isDisableSnoozed() { return required("isDisableSnoozed"); }, set isDisableSnoozed(value) { registry.isDisableSnoozed = value; },
   get isEnabledFor() { return required("isEnabledFor"); }, set isEnabledFor(value) { registry.isEnabledFor = value; },
   get isMovieEnabledFor() { return required("isMovieEnabledFor"); }, set isMovieEnabledFor(value) { registry.isMovieEnabledFor = value; },
+  get noteMovieVersions() { return required("noteMovieVersions"); }, set noteMovieVersions(value) { registry.noteMovieVersions = value; },
   get isCollectionEnabledFor() { return required("isCollectionEnabledFor"); }, set isCollectionEnabledFor(value) { registry.isCollectionEnabledFor = value; },
   get isMovieInScope() { return required("isMovieInScope"); }, set isMovieInScope(value) { registry.isMovieInScope = value; },
   get isEnabledForKind() { return required("isEnabledForKind"); }, set isEnabledForKind(value) { registry.isEnabledForKind = value; },
+  get guardKey() { return required("guardKey"); }, set guardKey(value) { registry.guardKey = value; },
   get enableForSeries() { return required("enableForSeries"); }, set enableForSeries(value) { registry.enableForSeries = value; },
   get disableForSeries() { return required("disableForSeries"); }, set disableForSeries(value) { registry.disableForSeries = value; },
   get enableForMovie() { return required("enableForMovie"); }, set enableForMovie(value) { registry.enableForMovie = value; },
@@ -121,7 +149,12 @@ export function spoilerHost() {
   get injectStyles() { return required("injectStyles"); }, set injectStyles(value) { registry.injectStyles = value; },
   get installWatchedRefresh() { return required("installWatchedRefresh"); }, set installWatchedRefresh(value) { registry.installWatchedRefresh = value; },
   get refreshSpoilerableImages() { return required("refreshSpoilerableImages"); }, set refreshSpoilerableImages(value) { registry.refreshSpoilerableImages = value; },
-  get scheduleFullReload() { return required("scheduleFullReload"); }, set scheduleFullReload(value) { registry.scheduleFullReload = value; },
+  get takeState() { return required("takeState"); }, set takeState(value) { registry.takeState = value; },
+  get startState() { return required("startState"); }, set startState(value) { registry.startState = value; },
+  get endState() { return required("endState"); }, set endState(value) { registry.endState = value; },
+  get rulesChanged() { return required("rulesChanged"); }, set rulesChanged(value) { registry.rulesChanged = value; },
+  get followOnPage() { return required("followOnPage"); }, set followOnPage(value) { registry.followOnPage = value; },
+  get showOnOpenPage() { return required("showOnOpenPage"); }, set showOnOpenPage(value) { registry.showOnOpenPage = value; },
   get bustSpoilerImageUrl() { return required("bustSpoilerImageUrl"); }, set bustSpoilerImageUrl(value) { registry.bustSpoilerImageUrl = value; },
   get confirmDisableSpoiler() { return required("confirmDisableSpoiler"); }, set confirmDisableSpoiler(value) { registry.confirmDisableSpoiler = value; },
   get addSpoilerBlurButton() { return required("addSpoilerBlurButton"); }, set addSpoilerBlurButton(value) { registry.addSpoilerBlurButton = value; },

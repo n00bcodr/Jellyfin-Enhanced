@@ -6,8 +6,8 @@ export interface PluginRevisionsBridge {
 }
 
 /** The version that opens a dashboard revision label ("10.11.0.0 — notes"), or null. */
-export function revisionVersion(label: string | null | undefined): string | null {
-    return label?.match(/^\s*(\d+(?:\.\d+){1,3})(?=\s|—|$)/)?.[1] ?? null;
+function revisionVersion(label: string | null | undefined): string | null {
+    return label?.match(/^\s*(\d+(?:\.\d+){1,3})(?=\s|\u2014|$)/)?.[1] ?? null;
 }
 
 const HIDDEN_CLASS = 'je-duplicate-plugin-revision';
@@ -54,7 +54,7 @@ export function initializePluginRevisions(JE: PluginRevisionsBridge): void {
 
     // The shared observer (childList only) cannot feed our class changes back into
     // another scan. Navigation also covers pushState changes.
-    lifecycle.track(JE.core.dom.onBodyMutation('plugin-revisions', schedule));
+    lifecycle.track(JE.core.dom.onBodyMutation('plugin-revisions', schedule, { outsideCards: true }));
     lifecycle.track(JE.core.navigation.onNavigate(schedule));
     lifecycle.track(() => {
         stopped = true;

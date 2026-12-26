@@ -19,6 +19,7 @@ public class SplashImageTests
     {
         var controller = ApiAssetTests.Controller(fixture.Core, fixture.Core.Manager,
             new MaintenanceModeService(Mock.Of<IUserManager>(), Mock.Of<ISessionManager>(), fixture.Core.Paths.Object, fixture.Core.Logger));
+        controller.HttpContext.User = new(new System.Security.Claims.ClaimsIdentity([], "test")); // the splash reads its settings after the sign-in
         var body = JsonSerializer.SerializeToElement(Assert.IsType<JsonResult>(controller.GetPublicConfig()).Value);
         return body.GetProperty("SplashScreenImageUrl").GetString()!;
     }

@@ -7,11 +7,6 @@
     if (!host.JellyfinEnhanced) throw new TypeError("Jellyfin Enhanced must load before the settings panel");
     return host.JellyfinEnhanced;
   }
-  function apiClient() {
-    const client = optionalApiClient();
-    if (!client) throw new ReferenceError("ApiClient is not defined");
-    return client;
-  }
   function optionalApiClient() {
     const host = window;
     return host.ApiClient;
@@ -206,11 +201,273 @@
   function controlValue(target) {
     return target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement ? target.value : void 0;
   }
+  function setDisabled(node, disabled) {
+    if (node instanceof HTMLButtonElement || node instanceof HTMLInputElement || node instanceof HTMLSelectElement || node instanceof HTMLTextAreaElement || node instanceof HTMLFieldSetElement || node instanceof HTMLOptionElement) node.disabled = disabled;
+  }
   function isDisabled(node) {
     return (node instanceof HTMLButtonElement || node instanceof HTMLInputElement || node instanceof HTMLSelectElement || node instanceof HTMLTextAreaElement || node instanceof HTMLFieldSetElement || node instanceof HTMLOptionElement) && node.disabled;
   }
   function focusElement(node, options) {
     if (node instanceof HTMLElement || node instanceof SVGElement) node.focus(options);
+  }
+
+  // client/src/features/media-tags/settings/hub-follow.ts
+  var NAMES = ["data-language-key", "data-rating-source", "data-rating-minimum", "data-rating-color", "data-rating-move", "data-je-scope-follow"];
+  var STEPS = ["je-cat-up", "je-cat-down"];
+  var ROWS = "[data-cat-key], [data-source]";
+  var OWN = ".je-language-priority, .je-mth-shapes";
+  var rowOf = (row) => row ? row.getAttribute("data-cat-key") ?? row.getAttribute("data-source") ?? "" : "";
+  function nameOf(control) {
+    if (control instanceof HTMLInputElement && control.type === "radio") return `${control.name}=${control.value}`;
+    if (control.id && !(control instanceof HTMLButtonElement)) return `#${control.id}`;
+    const name = NAMES.find((attribute) => control.hasAttribute(attribute));
+    const own = name ? `${name}=${control.getAttribute(name)}` : STEPS.find((step) => control.classList.contains(step));
+    return own ? `${rowOf(control.closest(ROWS))} ${own}` : "";
+  }
+  var controlsOf = (root) => Array.from(root.querySelectorAll("input, select, button")).filter((control) => !control.closest(OWN));
+  function order(hub, now) {
+    const rows = new Map(queryElements(hub, ROWS).map((row) => [rowOf(row), row]));
+    for (const next of now.querySelectorAll(ROWS)) {
+      const row = rows.get(rowOf(next)), list = row?.parentElement;
+      if (!row || !list) continue;
+      const above = next.previousElementSibling?.matches(ROWS) ? rows.get(rowOf(next.previousElementSibling)) : void 0;
+      const place = above ? above.nextElementSibling : list.querySelector(ROWS);
+      if (row !== place) list.insertBefore(row, place);
+    }
+  }
+  function takeOver(hub, html, audioLanguage) {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    order(hub, template.content);
+    const shown = new Map(controlsOf(hub).map((control) => [nameOf(control), control]));
+    for (const next of controlsOf(template.content)) {
+      const name = nameOf(next), control = name && shown.get(name);
+      if (!control) continue;
+      if (control instanceof HTMLInputElement && next instanceof HTMLInputElement) {
+        if (next.type === "radio" || next.type === "checkbox") control.checked = next.checked;
+      } else if (control instanceof HTMLSelectElement && next instanceof HTMLSelectElement) {
+        const chosen = next.querySelector("option[selected]");
+        if (chosen instanceof HTMLOptionElement) control.value = chosen.value;
+        else if (control.id === "qualityTagsAudioLanguageSelect") {
+          control.querySelector("[data-je-unlisted]")?.remove();
+          if (!Array.from(control.options).some((option) => option.value === audioLanguage)) {
+            const option = new Option(audioLanguage, audioLanguage);
+            option.setAttribute("data-je-unlisted", "");
+            control.add(option);
+          }
+          control.value = audioLanguage;
+        }
+      } else if (control instanceof HTMLButtonElement && next instanceof HTMLButtonElement) {
+        setDisabled(control, next.disabled);
+        control.style.removeProperty("cursor");
+        control.style.removeProperty("opacity");
+        const label = control.lastElementChild, text = next.lastElementChild?.textContent;
+        if (label && label.textContent !== text) label.textContent = text ?? "";
+      }
+    }
+    const policy = hub.querySelector("[data-language-priority-status]");
+    if (policy) policy.textContent = template.content.querySelector("[data-language-priority-status]")?.textContent ?? "";
+  }
+
+  // client/src/features/media-tags/settings/hub-search.ts
+  function controlLabel(el, labels) {
+    const text = (node) => (node?.textContent || "").replace(/\s+/g, " ").trim();
+    const ownLabel = el.getAttribute("aria-label");
+    if (ownLabel) return ownLabel.trim();
+    const named = el.querySelector?.("[data-je-label]");
+    if (named) return text(named);
+    const label = labels.get(el);
+    if (label) return text(label.querySelector("[data-je-label]") || label);
+    const by = el.getAttribute("aria-labelledby");
+    if (by) return by.split(/\s+/).map((id) => text(document.getElementById(id))).join(" ").trim();
+    return text(el);
+  }
+  function hubSearchIndex(hub, section, tabNameOf) {
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    const labels = new Map([...hub.querySelectorAll("label")].reverse().map((label) => [label.control, label]));
+    for (const panel of queryElements(hub, '[role="tabpanel"]')) {
+      const tabName = tabNameOf(`${panel.dataset.tab}`);
+      const controls = queryElements(panel, 'input:not([type="hidden"]), select, button, a[href], [role="group"][aria-labelledby], [role="radiogroup"][aria-labelledby]');
+      for (const el of controls) {
+        if (el.closest("datalist, [data-je-cap-control][hidden]")) continue;
+        const label = controlLabel(el, labels);
+        if (!label) continue;
+        const row = el.closest(".je-tge-row");
+        const group = row ? (row.querySelector(".je-tge-name")?.textContent || "").trim() : "";
+        const path = [section, tabName, group].filter(Boolean).join(" › ");
+        const key = `${path}|${label}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ label, path, el });
+      }
+    }
+    return out;
+  }
+  function hubSearchProvider(read, reveal) {
+    let index = null;
+    return {
+      pane: "media-tags",
+      begin() {
+        index = read();
+      },
+      end() {
+        index = null;
+      },
+      /** `query` is lower-case and trimmed. */
+      search(query) {
+        const words = query.split(/\s+/).filter(Boolean);
+        if (!words.length) return [];
+        const scored = [];
+        for (const entry of index ?? read()) {
+          const label = entry.label.toLowerCase();
+          const hay = `${entry.path} ${entry.label}`.toLowerCase();
+          if (!words.every((w) => hay.includes(w))) continue;
+          const score = label.startsWith(query) ? 0 : label.includes(query) ? 1 : 2;
+          scored.push({ score, entry });
+        }
+        scored.sort((a, b) => a.score - b.score);
+        return scored.map(({ entry }) => ({ label: entry.label, path: entry.path, run: () => reveal(entry.el) }));
+      }
+    };
+  }
+
+  // client/src/features/media-tags/settings/no-has.ts
+  var P = "#jellyfin-enhanced-panel .je-no-has ";
+  var NO_HAS_CSS = `
+    ${P}.je-mth-tile.je-checked { border: 2px solid var(--je-mth-accent); padding: 9px 3px 7px; background: rgba(0,164,220,0.16); background: color-mix(in srgb, var(--je-mth-accent) 16%, transparent); }
+    ${P}.je-mth-pill.je-checked { background: var(--je-mth-sel); border-color: var(--je-mth-sel); color: #fff; font-weight: 600; }
+    ${P}.je-mth-preset.je-checked { border: 2px solid var(--je-mth-accent); padding: 9px; }
+    ${P}.je-mth-badge:not(.je-checked) .je-mth-badge-sample { opacity: 0.35; filter: grayscale(1); }
+    ${P}.je-tge-row.je-open { border-color: rgba(255,255,255,0.2); background: rgba(255,255,255,0.03); }
+    ${P}.je-tge-toggle-pill.je-checked { background: var(--je-tge-sel); border-color: var(--je-tge-sel); color: #fff; font-weight: 600; }
+    ${P}.je-tge-cats .je-tge-toggle-pill.je-checked { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 10px; border: 0; border-radius: 6px; padding: 4px 8px; background: transparent; color: #fff; font-weight: 400; }
+    ${P}.je-tge-cats .je-tge-toggle-pill:not(.je-checked) > span { color: rgba(255,255,255,0.68); }
+    ${P}.je-mth-tile:focus-within, ${P}.je-mth-pill:focus-within, ${P}.je-mth-preset:focus-within { outline: 2px solid #fff; outline-offset: 2px; }
+    ${P}.je-tge-toggle-pill:focus-within { outline: 2px solid #fff; outline-offset: 2px; }
+    ${P}.je-tge-enable-hit:focus-within { outline: 2px solid #fff; outline-offset: -2px; }
+    ${P}.je-tge-cats .je-tge-toggle-pill:focus-within { outline: none; }
+`;
+  var CHOICES = ".je-mth-tile, .je-mth-pill, .je-mth-preset, .je-mth-badge, .je-tge-toggle-pill";
+  function markWithoutHas(hub, injectCss) {
+    if (typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("selector(:has(*))")) return () => {
+    };
+    injectCss?.("je-media-tags-no-has", NO_HAS_CSS);
+    hub.classList.add("je-no-has");
+    const mark = () => {
+      hub.querySelectorAll(CHOICES).forEach((el) => el.classList.toggle("je-checked", !!el.querySelector("input:checked")));
+      hub.querySelectorAll(".je-tge-row").forEach((el) => el.classList.toggle("je-open", !!el.querySelector('.je-tge-expand[aria-expanded="true"]')));
+    };
+    mark();
+    const redrawn = new MutationObserver(mark);
+    redrawn.observe(hub, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-expanded"] });
+    hub.addEventListener("change", mark);
+    document.addEventListener("je:tag-layout-changed", mark);
+    return () => {
+      redrawn.disconnect();
+      hub.removeEventListener("change", mark);
+      document.removeEventListener("je:tag-layout-changed", mark);
+    };
+  }
+
+  // client/src/features/media-tags/settings/preset-palettes.ts
+  var isChipKind = (value) => value === "quality" || value === "status" || value === "rating" || value === "genre";
+  var CHIP_DEFAULTS = {
+    quality: { background: "rgba(189, 5, 232, 0.95)", color: "#ffffff", border: "transparent" },
+    status: { background: "rgba(15, 15, 15, 0.72)", color: "#ffffff", border: "rgba(255, 255, 255, 0.18)" },
+    rating: { background: "rgba(0, 0, 0, 0.85)", color: "#ffc107", border: "transparent" },
+    genre: { background: "rgba(10, 10, 10, 0.8)", color: "#E0E0E0", border: "rgba(255, 255, 255, 0.2)" }
+  };
+  var GENRE_SAMPLE = "drama";
+  var POSTER_SAMPLE_ART = { quality: [178, 34, 34], status: [30, 60, 140], rating: [20, 120, 130], genre: [96, 40, 128] };
+  var TOGETHER_MS = 1e3;
+  var field = (value, key) => value !== null && typeof value === "object" ? Reflect.get(value, key) : void 0;
+  var coloursOf = (value) => {
+    const out = {};
+    for (const key of ["background", "color", "border"]) {
+      const v = field(value, key);
+      if (v) out[key] = String(v);
+    }
+    return out;
+  };
+  function presetPalettes(JE) {
+    let kept = null, again = null;
+    const palettes = (hub) => {
+      const client = optionalApiClient();
+      if (!client?.ajax || kept?.config === JE.pluginConfig) return kept;
+      const styles = /* @__PURE__ */ new Map();
+      const all = Promise.all(queryElements(hub, ".je-mth-preset-chips").map(async (box) => {
+        const preset = box.dataset.preset ?? "";
+        await null;
+        try {
+          styles.set(preset, await client.ajax({ type: "GET", url: client.getUrl("JellyfinEnhanced/tag-styles", preset && preset !== "server" ? { preset } : void 0), dataType: "json" }));
+        } catch (err) {
+          if (kept === mine) kept = null;
+          console.warn("🪼 Jellyfin Enhanced: could not load a tag colour preset for the panel", err);
+        }
+      }));
+      const mine = { styles, all, config: JE.pluginConfig };
+      return kept = mine;
+    };
+    const paintTile = (box, styles) => {
+      const genreField = field(styles, "genre");
+      const genres = genreField !== null && typeof genreField === "object" ? genreField : {};
+      const genre = Object.keys(genres).find((key) => key !== "*" && Reflect.get(genres, key)) || GENRE_SAMPLE;
+      const quality = field(styles, "quality");
+      const pick = {
+        quality: field(quality, "4K") || field(quality, "*"),
+        status: field(field(styles, "status"), "added"),
+        rating: field(field(styles, "rating"), "community"),
+        genre: Reflect.get(genres, genre) || Reflect.get(genres, "*")
+      };
+      const glyph = box.querySelector('[data-chip="genre"]');
+      if (glyph instanceof HTMLElement && glyph.dataset.jeGenre !== genre) {
+        glyph.dataset.jeGenre = genre;
+        const icon = glyph.querySelector(".je-mth-chip-glyph");
+        if (icon) icon.textContent = JE.genreTags?.iconFor?.(genre) || "theaters";
+      }
+      const stylePreset = field(styles, "preset");
+      const posterGroupsField = field(styles, "posterGroups");
+      const posterList = Array.isArray(posterGroupsField) ? posterGroupsField : [];
+      const sampled = stylePreset === "poster" || posterList.length ? JE.tagPosterColours : null;
+      queryElements(box, "[data-chip]").forEach((chip) => {
+        const chipKind = chip.dataset.chip || "quality";
+        const kind = isChipKind(chipKind) ? chipKind : "quality";
+        const posterGroups = stylePreset === "poster" ? null : posterList;
+        const art = sampled && (!posterGroups || posterGroups.includes(kind)) ? sampled.normalise(POSTER_SAMPLE_ART[kind]) : null;
+        const base = sampled && art ? { background: sampled.css(art.background), color: sampled.css(art.text), border: sampled.css(art.border) } : CHIP_DEFAULTS[kind];
+        const colours = { ...base, ...coloursOf(pick[kind]) };
+        chip.style.setProperty("background", colours.background, "important");
+        chip.style.setProperty("color", colours.color, "important");
+        chip.style.setProperty("border-color", colours.border || "transparent", "important");
+      });
+    };
+    const paint = (hub, current) => {
+      const asked = palettes(hub);
+      if (!asked) return;
+      const draw = () => {
+        if (!current()) return;
+        for (const box of queryElements(hub, ".je-mth-preset-chips")) {
+          const preset = box.dataset.preset ?? "";
+          if (asked.styles.has(preset)) paintTile(box, asked.styles.get(preset));
+        }
+      };
+      again = () => {
+        if (current()) paint(hub, current);
+      };
+      void Promise.race([asked.all, new Promise((resolve) => setTimeout(resolve, TOGETHER_MS))]).then(draw);
+      void asked.all.then(draw);
+    };
+    JE.session?.onUserChange?.("tag-preset-tiles", () => {
+      kept = again = null;
+    });
+    JE.live?.feature({ name: "tag-preset-tiles", config: ["TagStyle*"], apply: () => {
+      kept = null;
+      again?.();
+    } });
+    return { ask: (hub) => {
+      palettes(hub);
+    }, paint };
   }
 
   // client/src/features/shared/settings-values.ts
@@ -246,43 +503,14 @@
     { nameKey: "panel_media_tags_server_cache", descKey: "panel_media_tags_server_cache_desc", tab: "server" },
     { nameKey: "panel_media_tags_server_native", descKey: "panel_media_tags_server_native_desc", tab: "server" }
   ];
-  var isChipKind = (value) => value === "quality" || value === "status" || value === "rating" || value === "genre";
-  var CHIP_DEFAULTS = {
-    quality: { background: "rgba(189, 5, 232, 0.95)", color: "#ffffff", border: "transparent" },
-    status: { background: "rgba(15, 15, 15, 0.72)", color: "#ffffff", border: "rgba(255, 255, 255, 0.18)" },
-    rating: { background: "rgba(0, 0, 0, 0.85)", color: "#ffc107", border: "transparent" },
-    genre: { background: "rgba(10, 10, 10, 0.8)", color: "#E0E0E0", border: "rgba(255, 255, 255, 0.2)" }
-  };
-  var GENRE_SAMPLE = "drama";
-  var POSTER_SAMPLE_ART = { quality: [178, 34, 34], status: [30, 60, 140], rating: [20, 120, 130], genre: [96, 40, 128] };
   var DOCS_URL = "https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/";
   var DOCS_ANCHORS = { layout: "layouts", groups: "tag-groups-order-position-limits", badges: "badges-and-priority", rules: "rules-and-locked-items", colours: "tag-styles-and-css", server: "server-side-tag-cache" };
   var docsAnchor = (tab) => new Map(Object.entries(DOCS_ANCHORS)).get(tab);
   var EDGES = ["default", "tight", "flush"];
   var SHAPE_SELECTS = ["enabled", "layout", "density", "tagScale", "tagGap"];
-  var field = (value, key) => value !== null && typeof value === "object" ? Reflect.get(value, key) : void 0;
-  var coloursOf = (value) => {
-    const out = {};
-    for (const key of ["background", "color", "border"]) {
-      const v = field(value, key);
-      if (v) out[key] = String(v);
-    }
-    return out;
-  };
-  function controlLabel(el) {
-    const text = (node) => (node?.textContent || "").replace(/\s+/g, " ").trim();
-    const ownLabel = el.getAttribute("aria-label");
-    if (ownLabel) return ownLabel.trim();
-    const named = el.querySelector?.("[data-je-label]");
-    if (named) return text(named);
-    const label = el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLButtonElement || el instanceof HTMLOutputElement || el instanceof HTMLTextAreaElement ? el.labels?.[0] : void 0;
-    if (label) return text(label.querySelector("[data-je-label]") || label);
-    const by = el.getAttribute("aria-labelledby");
-    if (by) return by.split(/\s+/).map((id) => text(document.getElementById(id))).join(" ").trim();
-    return text(el);
-  }
   function installUiPanelMediaTags(JE) {
     const internal = registry(JE);
+    const tiles = presetPalettes(JE);
     const escapeHtml = (value) => JE.escapeHtml(String(value));
     const tx = (key, params) => escapeHtml(JE.t(key ?? "", params));
     const t = (key, params) => JE.t(key ?? "", params);
@@ -412,7 +640,7 @@
     }
     function layoutPanelHtml() {
       const conf = layoutConf();
-      const tiles = LAYOUTS.map((id) => `
+      const tiles2 = LAYOUTS.map((id) => `
             <label class="je-mth-tile">
                 <input type="radio" name="jeTagLayout" value="${id}" ${conf.layout === id ? "checked" : ""}>
                 <span class="je-mth-tile-art" data-layout="${id}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
@@ -434,7 +662,7 @@
                 <div class="je-mth-card-head"><h4 class="je-mth-card-title" id="jeMthLayoutTitle">${tx("common_layout")}</h4>
                     <button type="button" class="je-mth-button je-mth-jump" data-je-jump="jeMthPresetsTitle"><span class="material-icons" aria-hidden="true">auto_awesome</span>${tx("panel_media_tags_browse_presets")}</button></div>
                 <p class="je-mth-hint">${tx("panel_media_tags_layout_desc")}</p>
-                <div class="je-mth-tiles" id="jeTagLayoutChoice" role="radiogroup" aria-labelledby="jeMthLayoutTitle" aria-describedby="jeMthLayoutDesc">${tiles}</div>
+                <div class="je-mth-tiles" id="jeTagLayoutChoice" role="radiogroup" aria-labelledby="jeMthLayoutTitle" aria-describedby="jeMthLayoutDesc">${tiles2}</div>
                 <p class="je-mth-desc" id="jeMthLayoutDesc" aria-live="polite">${tx(`panel_settings_ui_tag_layout_${conf.layout}`)}</p>
                 <div class="je-mth-density">
                     <div class="je-mth-field-text">
@@ -573,7 +801,7 @@
                 <ul class="je-mth-pointers">${rows}</ul>
             </section>`;
     }
-    internal.buildMediaTagsHubHtml = function(ctx) {
+    const buildMediaTagsHubHtml = (ctx) => {
       const tabs = tabsFor();
       const content = {
         layout: layoutPanelHtml,
@@ -589,7 +817,7 @@
         const label = tab.admin ? JE.t("panel_media_tags_tab_server_name", { name }) : name;
         return `<button type="button" role="tab" class="je-mth-tab${tab.admin ? " je-mth-tab--admin" : ""}" id="jeMthTab-${tab.id}" data-tab="${tab.id}" aria-controls="jeMthPanel-${tab.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" aria-label="${escapeHtml(label)}"><span class="material-icons je-mth-tab-icon" aria-hidden="true">${tab.icon}</span><span class="je-mth-tab-long">${escapeHtml(name)}</span><span class="je-mth-tab-short" aria-hidden="true">${escapeHtml(short)}</span>` + (tab.admin ? `<span class="je-mth-admin-chip" aria-hidden="true">${tx("common_admin")}</span>` : "") + "</button>";
       }).join("");
-      const docsLink = (tab) => `<p class="je-mth-docs"><a href="${DOCS_URL}#${docsAnchor(tab.id)}" target="_blank" rel="noopener" aria-label="${tx("media_tags_docs_link_label", { name: JE.t(tab.nameKey) })}"><span class="material-icons" aria-hidden="true">menu_book</span>${tx("media_tags_docs_link")}</a></p>`;
+      const docsLink = (tab) => `<p class="je-mth-docs"><a href="${DOCS_URL}#${docsAnchor(tab.id)}" target="_blank" rel="noopener noreferrer" aria-label="${tx("media_tags_docs_link_label", { name: JE.t(tab.nameKey) })}"><span class="material-icons" aria-hidden="true">menu_book</span>${tx("media_tags_docs_link")}</a></p>`;
       const panels = tabs.map((tab, i) => `
             <div class="je-mth-panel" role="tabpanel" id="jeMthPanel-${tab.id}" data-tab="${tab.id}" aria-labelledby="jeMthTab-${tab.id}" ${i === 0 ? "" : "hidden"}>${content[tab.id]?.() ?? ""}${docsLink(tab)}</div>`).join("");
       return `
@@ -617,6 +845,12 @@
                 </div>
             </section>`;
     };
+    internal.buildMediaTagsHubHtml = buildMediaTagsHubHtml;
+    internal.buildMediaTagsHub = (ctx) => {
+      const template = document.createElement("template");
+      template.innerHTML = buildMediaTagsHubHtml(ctx);
+      return queryElement(template.content, ".je-pane");
+    };
     const HUB_CSS = `
         #jellyfin-enhanced-panel .je-mth { container: je-mth / inline-size; padding-bottom: 8px; --je-mth-sel: color-mix(in srgb, var(--je-mth-accent) 72%, #000); }
         #jellyfin-enhanced-panel .je-mth-top { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 20px; border-bottom: 1px solid rgba(255,255,255,0.12); margin-bottom: 12px; }
@@ -630,9 +864,9 @@
         #jellyfin-enhanced-panel .je-mth-tab[aria-selected="true"] { color: var(--je-mth-accent); }
         #jellyfin-enhanced-panel .je-mth-tab[aria-selected="true"]::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 3px; border-radius: 3px; background: var(--je-mth-accent); }
         #jellyfin-enhanced-panel .je-mth-tab:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
-        #jellyfin-enhanced-panel .je-mth-tab-short { display: none; }
+        @media (forced-colors: active) { #jellyfin-enhanced-panel .je-mth-tab[aria-selected="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; } }
+        #jellyfin-enhanced-panel .je-mth-tab-short, #jellyfin-enhanced-panel .je-mth-strip-saved { display: none; }
         #jellyfin-enhanced-panel .je-mth-tab-icon { font-size: 18px; }
-        #jellyfin-enhanced-panel .je-mth-strip-saved { display: none; }
         #jellyfin-enhanced-panel .je-mth-autosave { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 12px auto; font-size: 12px; color: rgba(255,255,255,0.62); white-space: nowrap; }
         #jellyfin-enhanced-panel .je-mth-autosave .material-icons { font-size: 16px; }
 
@@ -743,8 +977,8 @@
         #jellyfin-enhanced-panel .je-mth-badge-sample { display: inline-flex; flex-shrink: 0; max-width: 45%; }
         #jellyfin-enhanced-panel .je-mth-badge:not(:has(input:checked)) .je-mth-badge-sample { opacity: 0.35; filter: grayscale(1); }
         /* The samples keep a chip shape even while the Status module (and its stylesheet) is off; dimmed then. */
-        #jellyfin-enhanced-panel .je-mth-panel:has(#jeMthBadgesOff:not([hidden])) .je-mth-badge-sample .status-tag { display: inline-flex; gap: 0.3em; align-items: center; padding: 3px 8px; border-radius: 6px; background: #2b2f38; color: #fff; font-size: 12px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
-        #jellyfin-enhanced-panel .je-mth-panel:has(#jeMthBadgesOff:not([hidden])) .je-mth-badge-sample { opacity: 0.35; filter: grayscale(1); }
+        #jellyfin-enhanced-panel #jeMthBadgesOff:not([hidden]) ~ .je-mth-badges .je-mth-badge-sample .status-tag { display: inline-flex; gap: 0.3em; align-items: center; padding: 3px 8px; border-radius: 6px; background: #2b2f38; color: #fff; font-size: 12px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+        #jellyfin-enhanced-panel #jeMthBadgesOff:not([hidden]) ~ .je-mth-badges .je-mth-badge-sample { opacity: 0.35; filter: grayscale(1); }
         #jellyfin-enhanced-panel .je-mth-actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-top: 10px; }
         #jellyfin-enhanced-panel .je-mth-button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.46); background: rgba(255,255,255,0.06); color: #fff; font: inherit; font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; white-space: nowrap; }
         #jellyfin-enhanced-panel .je-mth-button:hover { background: rgba(255,255,255,0.12); }
@@ -868,7 +1102,6 @@
       let disposed = false;
       let preview = null;
       let io = null;
-      let presetsLoaded = false;
       const cleanups = [bindKindLooksHub(hub, JE)];
       const announce = (message) => {
         live.textContent = "";
@@ -906,7 +1139,7 @@
         } catch {
         }
         if (id === "rules") internal.tagLooksPanel?.show?.();
-        if (id === "colours") loadPresetChips();
+        if (id === "colours") tiles.paint(hub, () => !disposed);
         syncFocusOfPreview();
         if (opts.focusTab) tab.focus();
         if (opts.focus) {
@@ -924,6 +1157,11 @@
         const tab = closestTarget(e, '[role="tab"]');
         if (tab) select(tab.dataset.tab || "layout");
       });
+      for (const type of ["pointerover", "pointerdown", "focusin"]) {
+        tablist.addEventListener(type, (e) => {
+          if (closestTarget(e, '[data-tab="colours"]')) tiles.ask(hub);
+        }, { passive: true });
+      }
       tablist.addEventListener("keydown", (e) => {
         const index = tabs.findIndex((tab) => tab === document.activeElement);
         if (index < 0) return;
@@ -1092,50 +1330,6 @@
         hub.classList.toggle("je-mth-strip-open", open);
         touch();
       });
-      function loadPresetChips() {
-        if (presetsLoaded || !hub?.querySelector("#jeTagPresetChoice")) return;
-        presetsLoaded = true;
-        const client = optionalApiClient();
-        if (!client || !client.ajax) return;
-        queryElements(hub, ".je-mth-preset-chips").forEach((box) => {
-          const preset = box.dataset.preset;
-          const styleClient = apiClient();
-          styleClient.ajax({ type: "GET", url: styleClient.getUrl("JellyfinEnhanced/tag-styles", preset && preset !== "server" ? { preset } : void 0), dataType: "json" }).then((styles) => {
-            if (disposed || !box.isConnected) return;
-            const genreField = field(styles, "genre");
-            const genres = genreField !== null && typeof genreField === "object" ? genreField : {};
-            const genre = Object.keys(genres).find((key) => key !== "*" && Reflect.get(genres, key)) || GENRE_SAMPLE;
-            const quality = field(styles, "quality");
-            const pick = {
-              quality: field(quality, "4K") || field(quality, "*"),
-              status: field(field(styles, "status"), "added"),
-              rating: field(field(styles, "rating"), "community"),
-              genre: Reflect.get(genres, genre) || Reflect.get(genres, "*")
-            };
-            const glyph = box.querySelector('[data-chip="genre"]');
-            if (glyph instanceof HTMLElement && genre !== GENRE_SAMPLE) {
-              glyph.dataset.jeGenre = genre;
-              const icon = glyph.querySelector(".je-mth-chip-glyph");
-              if (icon) icon.textContent = JE.genreTags?.iconFor?.(genre) || "theaters";
-            }
-            const stylePreset = field(styles, "preset");
-            const posterGroupsField = field(styles, "posterGroups");
-            const posterList = Array.isArray(posterGroupsField) ? posterGroupsField : [];
-            const sampled = stylePreset === "poster" || posterList.length ? JE.tagPosterColours : null;
-            queryElements(box, "[data-chip]").forEach((chip) => {
-              const chipKind = chip.dataset.chip || "quality";
-              const kind = isChipKind(chipKind) ? chipKind : "quality";
-              const posterGroups = stylePreset === "poster" ? null : posterList;
-              const art = sampled && (!posterGroups || posterGroups.includes(kind)) ? sampled.normalise(POSTER_SAMPLE_ART[kind]) : null;
-              const base = sampled && art ? { background: sampled.css(art.background), color: sampled.css(art.text), border: sampled.css(art.border) } : CHIP_DEFAULTS[kind];
-              const colours = { ...base, ...coloursOf(pick[kind]) };
-              chip.style.setProperty("background", colours.background, "important");
-              chip.style.setProperty("color", colours.color, "important");
-              chip.style.setProperty("border-color", colours.border || "transparent", "important");
-            });
-          }).catch((err) => console.warn("🪼 Jellyfin Enhanced: could not load a tag colour preset for the panel", err));
-        });
-      }
       const mount = queryElement(hub, "#jeMthPreview");
       const build = () => {
         if (preview || disposed || !mount) return;
@@ -1154,27 +1348,7 @@
       } else {
         build();
       }
-      const searchIndex = () => {
-        const out = [];
-        const seen = /* @__PURE__ */ new Set();
-        for (const panel of queryElements(hub, '[role="tabpanel"]')) {
-          const tabName = t(vocab().tab[`${panel.dataset.tab}`]);
-          const controls = queryElements(panel, 'input:not([type="hidden"]), select, button, a[href], [role="group"][aria-labelledby], [role="radiogroup"][aria-labelledby]');
-          for (const el of controls) {
-            if (el.closest("datalist, [data-je-cap-control][hidden]")) continue;
-            const label = controlLabel(el);
-            if (!label) continue;
-            const row = el.closest(".je-tge-row");
-            const group = row ? (row.querySelector(".je-tge-name")?.textContent || "").trim() : "";
-            const path = [JE.t("common_media_tags"), tabName, group].filter(Boolean).join(" › ");
-            const key = `${path}|${label}`;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            out.push({ label, path, el });
-          }
-        }
-        return out;
-      };
+      const searchIndex = () => hubSearchIndex(hub, JE.t("common_media_tags"), (tab) => t(vocab().tab[tab]));
       const reveal = (el) => {
         const panelEl = el.closest('[role="tabpanel"]');
         const panel = panelEl instanceof HTMLElement ? panelEl : null;
@@ -1208,24 +1382,7 @@
         target.scrollIntoView?.({ block: "center" });
         target.focus({ preventScroll: true });
       };
-      const unregister = ctx.registerSearch?.({
-        pane: "media-tags",
-        /** `query` is lower-case and trimmed. */
-        search(query) {
-          const words = query.split(/\s+/).filter(Boolean);
-          if (!words.length) return [];
-          const scored = [];
-          for (const entry of searchIndex()) {
-            const label = entry.label.toLowerCase();
-            const hay = `${entry.path} ${entry.label}`.toLowerCase();
-            if (!words.every((w) => hay.includes(w))) continue;
-            const score = label.startsWith(query) ? 0 : label.includes(query) ? 1 : 2;
-            scored.push({ score, entry });
-          }
-          scored.sort((a, b) => a.score - b.score);
-          return scored.map(({ entry }) => ({ label: entry.label, path: entry.path, run: () => reveal(entry.el) }));
-        }
-      });
+      const unregister = ctx.registerSearch?.(hubSearchProvider(searchIndex, reveal));
       if (typeof unregister === "function") cleanups.push(unregister);
       let initial = "layout";
       try {
@@ -1233,6 +1390,7 @@
       } catch {
       }
       if (!select(initial)) select("layout");
+      cleanups.push(markWithoutHas(hub, JE.core.ui?.injectCss), () => JE.core.ui?.removeCss?.("je-media-tags-hub"));
       const dispose = () => {
         if (disposed) return;
         disposed = true;
@@ -1243,7 +1401,22 @@
         for (let cleanup = cleanups.pop(); cleanup; cleanup = cleanups.pop()) cleanup();
         if (internal.mediaTagsHub === api) internal.mediaTagsHub = null;
       };
+      let behind = false;
+      const follow = () => {
+        if (disposed) return;
+        behind = !hub.isConnected;
+        if (behind) return;
+        layout().invalidateSettings();
+        takeOver(hub, buildMediaTagsHubHtml(ctx), String(JE.currentSettings.qualityTagsPreferredAudioLanguage || ""));
+        internal.tagGroupEditor?.followLanguages();
+        document.dispatchEvent(new CustomEvent("je:tag-layout-changed"));
+        preview?.refresh();
+      };
+      ctx.onShowAgain?.(() => {
+        if (behind) follow();
+      });
       const api = {
+        follow,
         openTab: (id, opts) => select(id, opts),
         announce,
         refreshPreview: () => preview?.refresh(),

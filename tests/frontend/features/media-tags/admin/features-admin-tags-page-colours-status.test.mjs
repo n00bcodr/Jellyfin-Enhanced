@@ -3,11 +3,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { jsRoot, deferred } from '../../../helpers/harness.mjs';
-import { BASE, same, boot, setup, TWO_PAGES } from '../../../helpers/admin-tags-page.mjs';
+import { BASE, same, sharedAdminPage, TWO_PAGES } from '../../../helpers/admin-tags-page.mjs';
+import { advance } from '../../../helpers/runtime/clock.mjs';
+
+const { boot, setup } = sharedAdminPage();
+// The same page with the live preview beside it.
+const withPreview = sharedAdminPage({ modules: ['tags/tag-styles.js', 'enhanced/settingspanel/ui-panel-tag-preview.js'] });
 
 test('Colours: editor edits save the Tag Styles document; Reset all asks, saves and can be undone', async t => {
   const stored = JSON.stringify({ v: 2, preset: 'default', groups: { quality: { background: 'rgba(255, 0, 0, 1)' } } });
-  const h = setup(t, { config: { TagStyleOverrides: stored } });
+  const h = setup(t, { sections: ['colours'], config: { TagStyleOverrides: stored } });
   await h.settle(); await h.settle();
   h.$('#jeTaTab-colours').click();
   h.$('.je-ts-preset[data-preset="glass"]').click();
@@ -33,8 +38,25 @@ test('Colours: editor edits save the Tag Styles document; Reset all asks, saves 
   assert.ok([...h.$$('#tagStyleTarget input')].every((r) => r.disabled));
 });
 
+test('Colours: a group preset chosen with the keyboard is saved (its input event comes before its change, and there is no click)', async t => {
+  const h = setup(t, { sections: ['colours'] });
+  await h.settle(); await h.settle();
+  h.$('#jeTaTab-colours').click();
+  h.$('#tagStyleTabs .je-ts-tab[data-group="quality"]').click();
+  const pick = async value => {
+    const select = h.$('#tagStyleGroupPreset');
+    select.value = value;
+    for (const type of ['input', 'change']) select.dispatchEvent(new h.window.Event(type, { bubbles: true }));
+    await h.save();
+  };
+  await pick('glass');
+  assert.deepEqual(JSON.parse(h.server.TagStyleOverrides).groupPresets, { quality: 'glass' });
+  await pick('');
+  assert.equal(JSON.parse(h.server.TagStyleOverrides || '{}').groupPresets?.quality, undefined);
+});
+
 test('Colours: Hide this tag writes TagHiddenValues for the picked tile, marks it, and Undo puts it back', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['colours'] });
   await h.settle(); await h.settle();
   h.$('#jeTaTab-colours').click();
   h.$('#tagStyleTabs .je-ts-tab[data-group="quality"]').click();
@@ -59,9 +81,49 @@ test('Colours: Hide this tag writes TagHiddenValues for the picked tile, marks i
   assert.equal(h.$('#tagStyleHide'), null);
 });
 
+for (const [what, id, edit] of [
+  ['hiding a tag', 'tagStyleHide', (field) => field.click()],
+  ['new words', 'tagStyleText', (field, h) => { field.value = 'UHD'; field.dispatchEvent(new h.window.Event('change', { bubbles: true })); }],
+]) test(`Colours: Undo after ${what} puts the focus back on its field, not on the heading at the top of the page`, async t => {
+  const h = setup(t, { sections: ['colours'] });
+  await h.settle(); await h.settle();
+  h.$('#jeTaTab-colours').click();
+  h.$('#tagStyleTabs .je-ts-tab[data-group="quality"]').click();
+  h.$('#tagStyleTargetToggle').click();
+  h.$('#tagStyleTargets .je-ts-target[data-label="4K"]').click();
+  h.$(`#${id}`).focus();
+  edit(h.$(`#${id}`), h);
+  const undo = h.$('.je-ta-snack .je-ta-button');
+  undo.focus();
+  undo.click();
+  assert.equal(h.document.activeElement.id, id);
+  assert.ok(h.document.activeElement.isConnected);
+  await h.save();
+});
+
+test('Colours: Undo after another group was opened leaves the page where it is, although the field is gone', async t => {
+  const h = setup(t, { sections: ['colours'] });
+  await h.settle(); await h.settle();
+  h.$('#jeTaTab-colours').click();
+  h.$('#tagStyleTabs .je-ts-tab[data-group="quality"]').click();
+  h.$('#tagStyleTargetToggle').click();
+  h.$('#tagStyleTargets .je-ts-target[data-label="4K"]').click();
+  h.$('#tagStyleHide').click();
+  h.$('#tagStyleTabs .je-ts-tab[data-group="genre"]').click();
+  const undo = h.$('.je-ta-snack .je-ta-button'), { focus } = h.window.HTMLElement.prototype, moved = [];
+  undo.focus();
+  h.window.HTMLElement.prototype.focus = function (options) { if (!options?.preventScroll) moved.push(this.id); return focus.call(this, options); };
+  h.cleanup.push(() => { h.window.HTMLElement.prototype.focus = focus; });
+  undo.click();
+  assert.deepEqual(moved, [], 'nothing takes the focus and the page with it');
+  assert.equal(h.document.activeElement.id, 'jeTaSec-colours', 'a screen reader is still in this section');
+  await h.save();
+  assert.equal(h.server.TagHiddenValues, null);
+});
+
 test('Colours: the hidden-only view lists the hidden tags and ends with the last one shown again', async t => {
   const names = ['Kids', 'Classic', 'Anime', 'Holiday', 'Cult'];
-  const h = setup(t, { config: { CustomTagRules: names.map((label) => ({ Match: 'tag', Value: label.toLowerCase(), Label: label })), TagHiddenValues: { Custom: names.slice() } } });
+  const h = setup(t, { sections: ['colours'], config: { CustomTagRules: names.map((label) => ({ Match: 'tag', Value: label.toLowerCase(), Label: label })), TagHiddenValues: { Custom: names.slice() } } });
   await h.settle(); await h.settle();
   h.$('#jeTaTab-colours').click();
   h.$('#tagStyleTabs .je-ts-tab[data-group="custom"]').click();
@@ -82,8 +144,87 @@ test('Colours: the hidden-only view lists the hidden tags and ends with the last
   assert.doesNotMatch(h.$('#tagStyleTargetHint').textContent, /hidden tags only/);
 });
 
+test('Colours: a dragged colour is painted, not built again; the rest of the page follows once it rests, and the last colour is saved', async t => {
+  const h = withPreview.setup(t, { sections: ['colours', 'overview'] });
+  await h.settle(); await h.settle();
+  h.$('#jeTaTab-colours').click();
+  h.$('#tagStyleTabs .je-ts-tab[data-group="quality"]').click();
+  h.$('#tagStyleTargetToggle').click();
+  h.$('#tagStyleTargets .je-ts-target[data-label="4K"]').click();
+  let redraws = 0;
+  const overview = h.A.sections.find((s) => s.id === 'overview');
+  const { refresh } = overview;
+  overview.refresh = (...args) => { redraws++; return refresh(...args); };
+  h.cleanup.push(() => { overview.refresh = refresh; });
+  const drag = (hex) => {
+    const any = h.$('.je-ts-field-row[data-field="background"] .je-ts-any');
+    any.value = hex;
+    any.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  };
+  const background = (sel) => h.window.getComputedStyle(h.$(sel)).backgroundColor;
+  const tile = h.$('#tagStyleTargets .je-ts-target[data-label="4K"]');
+  drag('#100000');
+  const seen = new h.window.MutationObserver(() => {});
+  seen.observe(h.root, { childList: true, subtree: true });
+  for (let step = 1; step <= 20; step++) drag(`#${(16 + step).toString(16)}0000`);
+  await advance(20); // the next frame
+  // The contrast is said in words, which may change with the colour; nothing else is added or taken away.
+  assert.deepEqual(seen.takeRecords().filter((r) => !r.target.closest('#tagStyleContrast')).map((r) => r.target.id || r.target.className), []);
+  seen.disconnect();
+  assert.equal(h.$('#tagStyleTargets .je-ts-target[data-label="4K"]'), tile);
+  // What shows the colour has the last one with the next frame: the sample, the open tag list and the preview on the posters.
+  assert.equal(background('#tagStyleSample .je-ts-chip'), 'rgb(36, 0, 0)');
+  assert.equal(background('#tagStyleTargets .je-ts-target[data-label="4K"] .je-ts-chip'), 'rgb(36, 0, 0)');
+  assert.equal(background('#tagStylePreview .quality-overlay-label[data-quality="4K"]'), 'rgb(36, 0, 0)');
+  assert.equal(redraws, 0, 'the page is not redrawn for every step');
+  await advance(129);
+  assert.equal(redraws, 0);
+  await advance(1);
+  assert.equal(redraws, 1, 'and once when the colour rests');
+  await h.save();
+  assert.match(JSON.parse(h.server.TagStyleOverrides).labels['quality:4K'].background, /^rgba\(36, 0, 0, /);
+  // The next full drawing has the colour in the preview's own stylesheet.
+  const any = h.$('.je-ts-field-row[data-field="background"] .je-ts-any');
+  any.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  assert.equal(h.$('#tagStylePreviewLive'), null);
+  assert.equal(background('#tagStylePreview .quality-overlay-label[data-quality="4K"]'), 'rgb(36, 0, 0)');
+});
+
+test('Colours: a group\'s own preset is saved when it is chosen', async t => {
+  const h = setup(t, { sections: ['colours'] });
+  await h.settle(); await h.settle();
+  h.$('#jeTaTab-colours').click();
+  const select = h.$('#tagStyleGroupPreset');
+  select.value = 'glass';
+  // A browser says input first; the editor's own handler edits the document on change.
+  for (const type of ['input', 'change']) select.dispatchEvent(new h.window.Event(type, { bubbles: true }));
+  await h.save();
+  assert.deepEqual(JSON.parse(h.server.TagStyleOverrides).groupPresets, { quality: 'glass' });
+});
+
+test('Colours: a setting elsewhere leaves the editor as it is; hidden and renamed tags reach it', async t => {
+  const h = setup(t, { sections: ['colours', 'layout-display'] });
+  await h.settle(); await h.settle();
+  h.$('#jeTaTab-colours').click();
+  h.$('#tagStyleTabs .je-ts-tab[data-group="quality"]').click();
+  h.$('#tagStyleTargetToggle').click();
+  const tile = () => h.$('#tagStyleTargets .je-ts-target[data-label="4K"]');
+  const drawn = tile();
+  h.change(h.$('#tagsHideOnHover'), true);
+  assert.equal(tile(), drawn, 'not drawn again for a setting it does not show');
+  h.ctx.setMany({ TagHiddenValues: { Quality: ['4K'] } });
+  assert.ok(tile().classList.contains('je-ts-target-hidden'), 'hidden elsewhere: marked here');
+  const hidden = tile();
+  h.ctx.setMany({ TagTextOverrides: { Quality: { '4K': 'Ultra' } } });
+  assert.notEqual(tile(), hidden, 'renamed elsewhere: drawn again');
+  await h.save();
+  // The settings come back from the server (the page shown again): what changed there is drawn.
+  h.ctx.reload({ ...h.server, TagHiddenValues: null, TagTextOverrides: null });
+  assert.equal(tile().classList.contains('je-ts-target-hidden'), false);
+});
+
 test('Status badges: family switches and windows (clamped to 1-365)', async t => {
-  const h = setup(t, { config: { StatusTagsEnabled: false } });
+  const h = setup(t, { sections: ['badges-families', 'badges-windows'], config: { StatusTagsEnabled: false } });
   assert.equal(h.$('[data-badges-off]').hidden, false);
   h.change(h.$('#statusTagsSeriesStatus'), true);
   h.change(h.$('#statusTagsJustAddedDays'), '500');
@@ -96,7 +237,7 @@ test('Status badges: family switches and windows (clamped to 1-365)', async t =>
 });
 
 test('Status badges › Collections: one switch between the families and the windows, on until the administrator turns it off for everyone', async t => {
-  const h = setup(t, { config: { StatusTagsOnCollections: true } });
+  const h = setup(t, { sections: ['badges'], config: { StatusTagsOnCollections: true } });
   const cards = [...h.$$('#jeTaPanel-badges [data-section]')].map((s) => s.dataset.section);
   assert.deepEqual(cards.slice(0, 3), ['badges-families', 'badges-collections', 'badges-windows']);
   const card = h.$('[data-section="badges-collections"]');
@@ -116,7 +257,7 @@ test('Status badges › Collections: one switch between the families and the win
 
 test('Status badges › Leaving soon: shows the live state and the home row, links to the Maintainerr settings, and edits only the collections list', async t => {
   const status = { Configured: true, Maintainerr: true, Actions: true, HomeRow: 'registered', Collections: 1, CollectionsFound: 1, Items: 4, Dated: 3, LastSuccess: Date.UTC(2026, 9, 30, 9), NextRefresh: Date.UTC(2026, 9, 30, 15), LastError: null };
-  const h = setup(t, { config: { LeavingSoonMaintainerrUrl: 'http://maintainerr:6246', LeavingSoonCollections: 'Leaving Soon', LeavingSoonMaintainerrApiKey: 'stored-key-canary' }, routes: { '/admin/leaving-soon': () => status } });
+  const h = setup(t, { sections: ['badges-leaving'], config: { LeavingSoonMaintainerrUrl: 'http://maintainerr:6246', LeavingSoonCollections: 'Leaving Soon', LeavingSoonMaintainerrApiKey: 'stored-key-canary' }, routes: { '/admin/leaving-soon': () => status } });
   await h.settle(); await h.settle();
   assert.equal(h.$('[data-leaving-state]').textContent, 'Up to date');
   assert.match(h.$('[data-leaving-detail]').textContent, /^4 items leaving \(3 with a date\) · .* · 1 of 1 collections found$/);
@@ -143,7 +284,7 @@ test('Status badges › Leaving soon: shows the live state and the home row, lin
 
 // Upstream 189a0a26: long values keep a wide box, and a key is dots until hovered or focused without being a password field.
 test('boxes for long values (URLs, keys, lists) are wide, short ones are not, and the stylesheet draws both the width and the mask', async t => {
-  const h = setup(t);
+  const h = setup(t, { sections: ['group-awards', 'group-language'] });
   await h.settle(); await h.settle();
   const control = (id) => h.$('#' + id).parentElement.getAttribute('class');
   // (Upstream 481a10ee moved the Maintainerr URL and key, the page's only masked field, to the Services tab.)
@@ -161,7 +302,7 @@ test('boxes for long values (URLs, keys, lists) are wide, short ones are not, an
 
 test('Status badges › Leaving soon: says which plugin is missing for the home row', async t => {
   for (const [row, text] of [['hss-missing', 'Home Screen Sections is not installed'], ['ft-missing', 'File Transformation is not installed'], ['failed', 'registration failed']]) {
-    const h = setup(t, { config: { LeavingSoonMaintainerrUrl: 'http://maintainerr:6246' }, routes: { '/admin/leaving-soon': () => ({ Configured: true, Maintainerr: true, Actions: false, HomeRow: row, Items: 0, Dated: 0, LastSuccess: Date.UTC(2026, 9, 30, 9), LastError: null }) } });
+    const h = setup(t, { sections: ['badges-leaving'], config: { LeavingSoonMaintainerrUrl: 'http://maintainerr:6246' }, routes: { '/admin/leaving-soon': () => ({ Configured: true, Maintainerr: true, Actions: false, HomeRow: row, Items: 0, Dated: 0, LastSuccess: Date.UTC(2026, 9, 30, 9), LastError: null }) } });
     await h.settle(); await h.settle();
     assert.match(h.$('[data-leaving-row]').textContent, new RegExp('^Item-menu actions: off\\. Home row: .*' + text));
   }
@@ -171,7 +312,7 @@ for (const outcome of ['answer', 'rejection']) {
   test(`Status badges › Leaving soon: a replacement view loads its own status; the old view's late ${outcome} changes nothing`, async t => {
     const requests = [];
     const server = { ...BASE, LeavingSoonCollections: 'Leaving Soon' };
-    const h = boot(t, { server, routes: { '/admin/leaving-soon': () => { const d = deferred(); requests.push(d); return d.promise; } } });
+    const h = boot(t, { sections: ['badges-leaving'], server, routes: { '/admin/leaving-soon': () => { const d = deferred(); requests.push(d); return d.promise; } } });
     h.document.body.innerHTML = TWO_PAGES;
     const pages = h.document.querySelectorAll('.page');
     const first = await h.A.activate(pages[0]);
@@ -205,15 +346,14 @@ for (const outcome of ['answer', 'rejection']) {
 test('the preview draws the saved server Tag Styles, scoped to it, whatever this browser\'s own styles are', async t => {
   const server = structuredClone({ ...BASE, TagStylesEnabled: true, TagStylePreset: 'default' });
   let fetches = 0;
-  const h = boot(t, {
+  const h = withPreview.boot(t, { sections: ['colours', 'layout-display'],
     server,
     // GET tag-styles without a preset: the server's model for its own preset (empty while Tag Styles are off).
     routes: { '/JellyfinEnhanced/tag-styles': () => { fetches++; return server.TagStylesEnabled ? { quality: { '4K': { color: server.TagStylePreset === 'glass' ? 'rgba(10, 20, 30, 1)' : 'rgba(40, 50, 60, 1)' } } } : {}; } },
   });
-  h.load('tags/tag-styles.js');
-  h.load('enhanced/settingspanel/ui-panel-tag-preview.js');
   // The signed-in administrator's own page-wide styles (their preset): red 4K chips.
   h.JE.core.ui.injectCss('je-tag-style-overrides', h.JE.tagStyles.buildCss({ quality: { '4K': { color: 'rgba(255, 0, 0, 1)' } } }));
+  h.cleanup.push(() => h.document.getElementById('je-tag-style-overrides').remove());
   h.document.body.insertAdjacentHTML('beforeend', '<div class="quality-overlay-container"><span class="quality-overlay-label resolution" data-quality="4K" id="libraryChip">4K</span></div>');
   const root = h.document.getElementById('jeTaRoot');
   const ctx = h.A.createPage(root, structuredClone(server), { confirm: () => true });
@@ -252,12 +392,10 @@ test('the preview draws the saved server Tag Styles, scoped to it, whatever this
 test('a returning view, and Take theirs, draw the preview with Tag Styles saved elsewhere', async t => {
   const server = structuredClone({ ...BASE, TagStylesEnabled: true, TagStylePreset: 'default' });
   let fetches = 0;
-  const h = boot(t, {
+  const h = withPreview.boot(t, { sections: ['colours', 'badges-windows'],
     server,
     routes: { '/JellyfinEnhanced/tag-styles': () => { fetches++; return server.TagStylesEnabled ? { quality: { '4K': { color: server.TagStylePreset === 'glass' ? 'rgba(10, 20, 30, 1)' : 'rgba(40, 50, 60, 1)' } } } : {}; } },
   });
-  h.load('tags/tag-styles.js');
-  h.load('enhanced/settingspanel/ui-panel-tag-preview.js');
   h.document.body.innerHTML = TWO_PAGES;
   const page = h.document.querySelector('.page');
   const ctx = await h.A.activate(page);
@@ -355,13 +493,12 @@ test('selected pills, tabs, status text and the preview\'s captions are legible 
 
 
 test('Scenes-only admin preview follows saved server defaults without changing personal settings', async t => {
-  const h = setup(t, { config: { StatusTagsEnabled: true, StatusTagsScenes: true, StatusTagsTrending: false,
+  const h = withPreview.setup(t, { sections: ['badges-families'], config: { StatusTagsEnabled: true, StatusTagsScenes: true, StatusTagsTrending: false,
     StatusTagsNewRelease: false, StatusTagsJustAdded: false, StatusTagsSchedule: false,
     StatusTagsMilestones: false, StatusTagsSeriesStatus: false } });
   const own = h.JE.currentSettings;
   const english = JSON.parse(readFileSync(resolve(jsRoot, 'locales/en.json'), 'utf8'));
   h.JE.t = key => english[key] || key;
-  h.load('enhanced/settingspanel/ui-panel-tag-preview.js');
   await h.settle();
   // A returning view mounts the shared preview through the real admin page lifecycle.
   h.ctx.dispose();

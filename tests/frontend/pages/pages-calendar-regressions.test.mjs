@@ -87,3 +87,17 @@ test('the calendar load error offers Try again as one of its own buttons',t=>{
  assert.equal(button.type,'button');
  assert.deepEqual([...button.classList],['je-calendar-nav-btn','je-calendar-nav-today']);
 });
+test('drawing a month makes a handful of formatters, however many entries it has', async t => {
+ const h=setup(t), box=h.document.createElement('div');h.document.body.append(box);
+ const {DateTimeFormat}=h.window.Intl;let made=0;
+ h.window.Intl.DateTimeFormat=class extends DateTimeFormat{constructor(...args){super(...args);made++;}};
+ // Without a formatter at hand these make one for every call.
+ for(const name of ['toLocaleTimeString','toLocaleDateString']){const real=h.window.Date.prototype[name];h.window.Date.prototype[name]=function(...args){made++;return real.apply(this,args);};}
+ Object.assign(h.P.state,{viewMode:'month',currentDate:new Date(2026,10,10),events:Array.from({length:300},(_,i)=>event('e'+i,{title:'Show '+i,releaseDate:new Date(2026,10,1+i%30,8,i%60).toISOString()}))});
+ h.P.state.settings.collapseEpisodes=false;h.P.renderPage(box);
+ assert.equal(box.querySelectorAll('.je-calendar-event, .je-calendar-card').length,300);
+ assert.ok(made>0&&made<10,`made ${made}`);
+ const time=()=>box.querySelector('.je-calendar-event, .je-calendar-card').textContent;
+ h.P.state.settings.timeFormat='17:00/17:30';await tick();h.P.renderPage(box);assert.doesNotMatch(time(),/AM/i);
+ h.P.state.settings.timeFormat='5pm/5:30pm';await tick();h.P.renderPage(box);assert.match(time(),/8:00.AM/i,'the next drawing follows the setting');
+});

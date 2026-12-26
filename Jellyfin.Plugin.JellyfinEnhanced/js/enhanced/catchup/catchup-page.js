@@ -46,7 +46,11 @@
       deck.start();
       activityModule.mount(root, deck.headActions).catch((e) => console.warn(`${S.LOG} activity panel unavailable:`, e));
     }
-    ctx.own.catchUpPage = { injectStyles, renderPage };
+    function prepare() {
+      S.loadDismissed();
+      S.ahead(deckModule.lastMode());
+    }
+    ctx.own.catchUpPage = { injectStyles, renderPage, prepare, leave: () => deckModule.dispose() };
   })();
 })();
 })();

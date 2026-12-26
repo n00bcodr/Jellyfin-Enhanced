@@ -3,14 +3,18 @@
  * plain prose sent to a translator, re-linking a translation, the star
  * renderer and the response projections.
  */
+import { escapeHtml } from '../../core/ui/escape-html';
 import { field, isRecord, list, num, str, text } from './wire';
+import { shortDate } from '../shared/date-locale';
 
 /**
  * TMDB reviews mix markdown and HTML (<em>, <a href>, <br>). The HTML becomes
  * the markdown parseMarkdown understands and any other tag is dropped.
  */
-export function htmlToMarkdown(value: string): string {
+function htmlToMarkdown(value: string): string {
     let out = String(value)
+        // A web address in angle brackets is one, not a tag.
+        .replace(/<(https?:\/\/[^\s<>]+)>/gi, '$1')
         .replace(/<a\s[^>]*?href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, '[$2]($1)')
         .replace(/<(strong|b)>([\s\S]*?)<\/\1>/gi, '**$2**')
         .replace(/<(em|i)>([\s\S]*?)<\/\1>/gi, '*$2*')
@@ -29,7 +33,7 @@ export function htmlToMarkdown(value: string): string {
 export function toPlainText(value: string): string {
     return htmlToMarkdown(value)
         .replace(/\[([^\]]+)\]\(https?:\/\/[^)\s]+\)/g, '$1')
-        .replace(/https?:\/\/[^\s<]+/g, '')
+        .replace(/https?:\/\/[^\s<>"]+/g, '')
         .replace(/(\*\*|__|~~|\*|`)/g, '')
         .replace(/(^|\W)_([^_\n]+)_(?=\W|$)/g, '$1$2')
         .replace(/[ \t]+/g, ' ')
@@ -83,12 +87,13 @@ export function parseMarkdown(value: string, escapeHtml: (text: string) => strin
         .replace(/__(.+?)__/g, '<strong>$1</strong>').replace(/\*(.+?)\*/g, '<em>$1</em>')
         .replace(/_(.+?)_/g, '<em>$1</em>').replace(/~~(.+?)~~/g, '<del>$1</del>');
     const anchor = (label: string, url: string) => `<a is="emby-linkbutton" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
-    html = html.replace(/`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<]+)/gi,
+    html = html.replace(/`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/(?:(?!&(?:quot|lt|gt);)[^\s<])+)/gi,
         (_match, code: string | undefined, label: string | undefined, url: string | undefined, plainUrl: string | undefined) => {
             if (code !== undefined) return protect(`<code>${code}</code>`);
             if (label !== undefined && url !== undefined) return protect(anchor(emphasize(label), url));
             const raw = plainUrl ?? '';
-            const trimmed = raw.replace(/[.,;!?)]+$/, '');
+            // (The text is escaped: a closing apostrophe is &#039;, and one inside the address stays.)
+            const trimmed = raw.replace(/(?:&#0*39;|&amp;|[.,;!?)])+$/, '');
             return protect(anchor(trimmed, trimmed)) + raw.slice(trimmed.length);
         });
     html = emphasize(html);
@@ -151,16 +156,16 @@ export function starIconHtml(fillFraction: number): string {
                 <svg class="je-star-icon-fill" style="clip-path: inset(0 ${100 - pct}% 0 0);" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${STAR_POLYGON}</svg>
             </span>`;
 }
-/** Five stars for a 1–5 rating in 0.5 increments. */
+/** Five stars for a 1–5 rating in 0.5 increments, read out as the picker shows it ("3.5/5"). */
 export function renderUserStarRating(rating: number | null): string {
     if (!rating) return '';
     const stars = Array.from({ length: 5 }, (_, index) => starIconHtml(Math.max(0, Math.min(1, rating - index)))).join('');
-    return `<span class="je-user-star-rating">${stars}</span>`;
+    return `<span class="je-user-star-rating" role="img" aria-label="${escapeHtml(rating)}/5">${stars}</span>`;
 }
 
 /** Same calendar formatting as the rest of the details page. */
 export function reviewDate(value: string | undefined): string {
-    return value ? new Date(value).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+    return value ? shortDate(new Date(value)) : '';
 }
 
 /** TMDB (or AniList mapped to TMDB's card shape) review. */
@@ -184,7 +189,7 @@ export function decodeAnilistReviews(value: unknown): ExternalReview[] {
         const score = num(review.Score);
         return {
             source: 'anilist' as const,
-            author: text(review.Author) || 'Anonymous',
+            author: text(review.Author),
             created_at: str(review.CreatedAt),
             content: summary ? `**${summary}**\n\n${content}` : content,
             rating: score ? Number((score / 10).toFixed(1)) : null,
@@ -209,6 +214,13 @@ export function decodeUserReviews(value: unknown): UserReview[] {
     }));
 }
 export const sameUser = (a: string, b: string) => a.replace(/-/g, '') === b.replace(/-/g, '');
+
+/** The reviews with `review` in place of that user's, a new one last like the server's list; null takes theirs away. */
+export function withReview(reviews: readonly UserReview[], userId: string, review: UserReview | null): UserReview[] {
+    const others = (other: UserReview) => !sameUser(other.userId, userId);
+    if (!review) return reviews.filter(others);
+    return reviews.every(others) ? [...reviews, review] : reviews.map(other => others(other) ? other : review);
+}
 
 /** Average of the rated reviews on the 10-point scale chip, or null. */
 export function averageUserRating(reviews: readonly UserReview[]): { display: string; count: number } | null {
@@ -250,5 +262,21 @@ export function memoUntilFailure<T>(load: () => Promise<T>): () => Promise<T> {
         const current = pending = load();
         current.catch(() => { if (pending === current) pending = null; });
         return current;
+    };
+}
+
+/** What outside services say of a title. None takes all `places`: what is over a service's share follows once all have answered. */
+export function outsideReviews(services: number, places = 10) {
+    const share = Math.ceil(places / services), first: ExternalReview[] = [], over: ExternalReview[] = [];
+    let answered = 0;
+    return {
+        take(reviews: readonly ExternalReview[] | null): void {
+            first.push(...(reviews ?? []).slice(0, share));
+            over.push(...(reviews ?? []).slice(share));
+            if (++answered === services) first.push(...over.splice(0));
+        },
+        shown: (): ExternalReview[] => first.slice(0, places),
+        /** How many there are, or null while a service has yet to answer. */
+        count: (): number | null => answered >= services ? first.length : null
     };
 }

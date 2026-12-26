@@ -1,6 +1,29 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/keyed-rows.ts
+  function drawRows(parent, rows, drawn = /* @__PURE__ */ new Map()) {
+    const now = /* @__PURE__ */ new Map();
+    for (const row of rows) {
+      let key = row.key;
+      while (now.has(key)) key += "+";
+      const kept = drawn.get(key);
+      if (kept) row.touch?.(kept);
+      now.set(key, kept ?? row.make());
+    }
+    const wanted = new Set(now.values());
+    for (const child of [...parent.childNodes]) if (!wanted.has(child)) child.remove();
+    let next = parent.firstChild;
+    for (const row of wanted) {
+      if (row === next) next = next.nextSibling;
+      else parent.insertBefore(row, next);
+    }
+    return now;
+  }
+  function setText(element, text) {
+    if (element && element.textContent !== text) element.textContent = text;
+  }
+
   // client/src/features/shared/wire.ts
   function currentLease(session, getApi) {
     const epoch = session?.getEpoch(), user = getApi?.()?.getCurrentUserId(), server = getApi?.()?.getUrl("/");
@@ -86,8 +109,18 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 10009 || code === 461;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
   }
+
+  // client/src/features/shared/host.ts
+  function bridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must initialize first");
+    return host.JellyfinEnhanced;
+  }
+
+  // client/src/features/shared/date-locale.ts
+  var dateLocale = () => bridge().core?.mediaLanguage?.dateLocale?.();
 
   // client/src/features/catchup/catchup-activity.ts
   (function() {
@@ -103,6 +136,7 @@
     const WIDE = () => window.innerWidth >= 1100;
     const REFRESH_MS = 1e4;
     const ACTIONS = ["watched", "dismiss", "watchlist", "open", "undo"];
+    const actionName = (action) => (action === "undo" ? tt("maintainerr_undo", action) : tt(`catchup_stamp_${action}`, action)).toLocaleLowerCase(dateLocale());
     const store = {
       get: (k) => {
         try {
@@ -118,10 +152,10 @@
         }
       }
     };
-    const rtf = typeof Intl !== "undefined" && Intl.RelativeTimeFormat ? new Intl.RelativeTimeFormat(void 0, { numeric: "auto" }) : null;
+    const rtf = typeof Intl !== "undefined" && Intl.RelativeTimeFormat ? new Intl.RelativeTimeFormat(dateLocale(), { numeric: "auto" }) : null;
     function ago(iso) {
       const mins = (new Date(iso).getTime() - Date.now()) / 6e4;
-      if (!rtf) return new Date(iso).toLocaleString();
+      if (!rtf) return new Date(iso).toLocaleString(dateLocale());
       if (Math.abs(mins) < 1) return rtf.format(0, "second");
       if (Math.abs(mins) < 60) return rtf.format(Math.round(mins), "minute");
       if (Math.abs(mins) < 1440) return rtf.format(Math.round(mins / 60), "hour");
@@ -181,13 +215,14 @@
       });
       const filters = h("div", "afilters");
       const userSel = h("select");
+      userSel.setAttribute("aria-label", tt("catchup_all_users", "All users"));
       userSel.append(new Option(tt("catchup_all_users", "All users"), ""));
       const search = h("input");
       search.placeholder = tt("catchup_search_titles", "Search titles");
       const chips = h("div", "fchips");
       chips.title = tt("catchup_filter_hint", "Pick one or more; none = all");
       ACTIONS.forEach((a) => {
-        const c = h("button", "chip", a);
+        const c = h("button", "chip", actionName(a));
         c.dataset.a = a;
         c.onclick = () => {
           c.classList.toggle("on");
@@ -200,27 +235,41 @@
       panel.append(head, tabs, filters, body);
       aside.append(panel);
       root.append(aside);
+      let feedRows = /* @__PURE__ */ new Map(), userNames = "";
       function renderFeed(d) {
-        const cur = userSel.value;
-        userSel.length = 1;
-        d.users.forEach((u) => userSel.append(new Option(u, u)));
-        userSel.value = cur;
-        body.replaceChildren();
-        if (!d.events.length) body.append(h("div", "aempty", tt("catchup_activity_empty", "No activity yet.")));
-        for (const e of d.events) {
-          const act = e.action || e.type, row = h("div", "arow"), t = h("div", "t", ago(e.ts));
-          t.title = e.ts;
-          const tag = h("span", "tag " + act, act === "undo" ? `undo ${e.undoOf || ""}`.trim() : act);
-          if (e.ok === false) tag.classList.add("fail");
-          const a = h("div", "a");
-          a.append(tag);
-          const i = h("div", "i");
-          if (e.itemId) i.append(itemLink(e.itemId, e.itemName));
-          const bits = [e.kind, e.seasons?.length ? `${tt("catchup_activity_seasons", "seasons")}: ${e.seasons.join(", ")}` : ""].filter(Boolean).join(" · ");
-          i.append(h("small", "", bits));
-          row.append(t, h("div", "u", e.user), a, i);
-          body.append(row);
+        if (d.users.join("\n") !== userNames) {
+          userNames = d.users.join("\n");
+          const cur = userSel.value;
+          userSel.length = 1;
+          d.users.forEach((u) => userSel.append(new Option(u, u)));
+          userSel.value = d.users.includes(cur) ? cur : "";
+          if (cur && !userSel.value) {
+            load();
+            return;
+          }
         }
+        if (!d.events.length) {
+          feedRows = /* @__PURE__ */ new Map();
+          body.replaceChildren(h("div", "aempty", tt("catchup_activity_empty", "No activity yet.")));
+          return;
+        }
+        feedRows = drawRows(body, d.events.map((e) => ({ key: JSON.stringify(e), make: () => feedRow(e), touch: (row) => {
+          setText(row.querySelector(".t"), ago(e.ts));
+        } })), feedRows);
+      }
+      function feedRow(e) {
+        const act = e.action || e.type, row = h("div", "arow"), t = h("div", "t", ago(e.ts));
+        t.title = e.ts;
+        const tag = h("span", "tag " + act, act === "undo" && e.undoOf ? `${actionName(act)}: ${actionName(e.undoOf)}` : actionName(act));
+        if (e.ok === false) tag.classList.add("fail");
+        const a = h("div", "a");
+        a.append(tag);
+        const i = h("div", "i");
+        if (e.itemId) i.append(itemLink(e.itemId, e.itemName));
+        const bits = [e.kind, e.seasons?.length ? `${tt("catchup_activity_seasons", "seasons")}: ${e.seasons.join(", ")}` : ""].filter(Boolean).join(" · ");
+        i.append(h("small", "", bits));
+        row.append(t, h("div", "u", e.user), a, i);
+        return row;
       }
       function renderSummary(d) {
         body.replaceChildren();
@@ -288,7 +337,7 @@
             clearInterval(timer);
             return;
           }
-          load();
+          if (document.visibilityState !== "hidden") load();
         }, REFRESH_MS);
       }
       function close() {
@@ -340,7 +389,8 @@
         close();
         JE.core.ui?.swallowTvBack?.();
       };
-      document.addEventListener("keydown", onKey);
+      const page = root.ownerDocument;
+      page.addEventListener("keydown", onKey);
       const observer = new MutationObserver(() => {
         if (!current()) disposeThis();
       });
@@ -349,7 +399,7 @@
         clearTimeout(debounce);
         clearInterval(timer);
         window.removeEventListener("resize", layout);
-        document.removeEventListener("keydown", onKey);
+        page.removeEventListener("keydown", onKey);
         observer.disconnect();
         aside.remove();
         toggle.remove();

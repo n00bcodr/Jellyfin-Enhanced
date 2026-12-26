@@ -1,7 +1,10 @@
+import type { Live } from '../../core/live';
 import type { Session } from '../../core/session';
 import type { Lifecycle } from '../../core/lifecycle';
 import type { MediaSegment, PlayingSession } from './wire';
 import type { OsdPlayback } from '../shared/osd-playback';
+import type { GroupPlayback } from '../shared/group-playback';
+import type { HostPlaybackAccess } from '../shared/host-playback';
 import { featureContext, type FeatureContext } from '../../host/context';
 export interface Subscription { unsubscribe(): void }
 export interface PlayerSettings {
@@ -27,8 +30,10 @@ export interface AutoSkipDependencies {
     resolveItemId(video: HTMLVideoElement): string | null;
     onSkipped(segment: MediaSegment): void;
     getPositionOffsetTicks(video: HTMLVideoElement): number;
+    /** In a SyncPlay group: has everybody go there, and answers true (shared/group-playback.ts). */
+    seekGroup?(video: HTMLVideoElement, seconds: number): boolean;
 }
-export interface ResolverOptions { parseFromSrc(src: string): string | null; fallbackId(): string | null; probeNowPlayingId(): Promise<string | null> }
+export interface ResolverOptions { parseFromSrc(src: string): string | null; fallbackId(): string | null; probeNowPlayingId(video: HTMLVideoElement): Promise<string | null> }
 export interface SkipEngine { attach(video: HTMLVideoElement): void; detach(): void }
 export interface PressEvent {
     button?: number; clientX?: number; clientY?: number; touches?: TouchList; target?: EventTarget | null;
@@ -37,19 +42,21 @@ export interface PressEvent {
 }
 export interface PlayerBridge {
     currentSettings: PlayerSettings;
-    pluginConfig?: { ShowRatingInPlayer?: boolean; ShowPlaybackRatingBadge?: boolean };
-    state: { pauseScreenClickTimer?: number | null; activeShortcuts?: Record<string, unknown> };
+    pluginConfig?: { DisableAllShortcuts?: boolean; ShowRatingInPlayer?: boolean; ShowPlaybackRatingBadge?: boolean };
+    state: { activeShortcuts?: Record<string, unknown> };
     session?: Session;
+    live?: Live;
     lifecycle?: Lifecycle;
+    loader?: { ensure(ids: readonly string[]): Promise<unknown> };
     core: {
         api?: { jf(path: string, options: { skipCache?: boolean; signal?: AbortSignal; timeoutMs?: number }): Promise<unknown> };
         navigation?: { onNavigate(callback: () => void): () => void };
         dom: { waitForElement(selector: string, options: { timeout: number; quiet: boolean; predicate?(el: Element): boolean; signal?: AbortSignal }): Promise<Element | null> };
         ui: { isTvLayout(): boolean; injectCss?(id: string, css: string): unknown };
     };
-    helpers: { onBodyMutation(name: string, callback: (records: MutationRecord[]) => void): Subscription };
+    helpers: { onBodyMutation(name: string, callback: (records: MutationRecord[]) => void, options?: { priority?: number; outsideCards?: boolean }): Subscription };
     t(key: string, params?: Record<string, string | number>): string;
-    toast(text: string): void;
+    toast(text: string, duration?: number, options?: { failed?: boolean }): void;
     escapeHtml(text: string): string;
     icons: { wrapEmoji(text: string): string };
     icon(name: string): string;
@@ -61,6 +68,12 @@ export interface PlayerBridge {
             /** The subtitle stream index jellyfin-web's own menu shows checked (-1: off; null: unreadable). */
             readActiveSubtitleIndex?(): Promise<number | null>;
             getActiveMediaSourceId?(video: HTMLVideoElement | null): string | null;
+            /** Watching together (shared/group-playback.ts). */
+            group?: GroupPlayback;
+            /** What Jellyfin's player in this page plays (shared/host-playback.ts). */
+            playing?: HostPlaybackAccess['playing'];
+            /** Auto-skip's segments serve the skip key too (segment-controls.ts). */
+            keepSegments?(itemId: string, segments: MediaSegment[]): void;
         };
         nowPlaying: NowPlaying;
         autoSkip?: { TICKS_PER_SECOND: number; MIN_SEGMENT_TICKS: number; createAutoSkipEngine(deps: AutoSkipDependencies): SkipEngine; createSessionItemResolver(options: ResolverOptions): (video: HTMLVideoElement) => string | null; parseTranscodeOffsetTicksFromSrc(src: string): number; parseItemIdFromVideosSrc(src: string): string | null; segmentTypeEnabled(type: string | undefined): boolean };
@@ -70,12 +83,14 @@ export interface PlayerBridge {
         subtitleSync?: import('./subtitle-sync/dialog').SubtitleSyncInternals;
     };
     openSettings(callback: () => void): void;
+    /** Whether this browser is in a SyncPlay group (shared/group-playback.ts). */
+    watchingTogether(): boolean;
     adjustPlaybackSpeed(direction: string): void; resetPlaybackSpeed(): void; jumpToPercentage(percentage: number): void;
     frameStep(direction: string): Promise<void>; attachSeekTracker(video: HTMLVideoElement): void; jumpToLastPosition(): void;
     /** Keep, and stop keeping, the seek history of a player without a `<video>` from jellyfin-web's OSD. */
     watchOsdPosition(): void; stopWatchingOsdPosition(): void;
-    skipIntroOutro(): void; cycleSubtitleTrack(): void; cycleAudioTrack(): void; cycleAspect(): void; togglePlaybackInfo(): Promise<void>;
-    /** Opens the player's subtitle or audio menu from its shown button, or toasts `missingKey` when there is none. */
+    skipIntroOutro(): void; cycleSubtitleTrack(): void; cycleAudioTrack(): void; cycleAspect(): void; toggleEpisodePreview(): void; togglePlaybackInfo(): Promise<void>;
+    /** Opens the player's subtitle or audio menu from its shown button (closes it when it is open), or toasts `missingKey` when there is none. */
     openTrackMenu(selector: string, missingKey: string): void;
     adjustSubtitleOffset(deltaSeconds: number): void;
     /** Sets jellyfin-web's subtitle offset through its sync control; false when the player has none. */
@@ -97,11 +112,11 @@ export interface PlayerBridge {
     applySubtitleStyles(textColor: string, bgColor: string, fontSize: number, fontFamily: string, textShadow?: string): void;
     applySavedStylesWhenReady(): void;
     initializeOsdRating(): void; initializePauseScreen(): void; initializePlaybackRatingBadge(): void;
-    pauseScreenInstance?: { overlay: HTMLElement; destroy(): void; hideOverlay?(): void };
+    pauseScreenInstance?: { overlay: HTMLElement; setDelay(ms: number): void; joinPause(): void; sayAgain(): void; destroy(): void; hideOverlay?(): void };
 }
 interface AjaxOptions { type: string; url: string; dataType?: string; contentType?: string; data?: string }
 interface PlayerApi {
-    getCurrentUserId(): string | null; deviceId?(): string; serverId?: string | (() => string); serverAddress(): string;
+    getCurrentUserId(): string | null; accessToken?(): string | null; deviceId?(): string; serverId?: string | (() => string); serverAddress(): string;
     getUrl(path: string, params?: Record<string, string>): string;
     ajax(options: AjaxOptions): Promise<unknown>;
     getItem(userId: string | null, itemId: string): Promise<unknown>;
@@ -128,6 +143,7 @@ export function playerHost() {
     const requireApi = () => { if (!host.ApiClient) throw new Error('Jellyfin API unavailable'); return host.ApiClient; };
     const ApiClient = {
         getCurrentUserId: () => host.ApiClient?.getCurrentUserId() ?? null,
+        accessToken: () => host.ApiClient?.accessToken?.() ?? '',
         deviceId: () => host.ApiClient?.deviceId?.() ?? '',
         serverId: () => { const id = host.ApiClient?.serverId; return typeof id === 'function' ? id.call(host.ApiClient) : id ?? ''; },
         serverAddress: () => requireApi().serverAddress(),

@@ -2,43 +2,44 @@ import type { PageModules } from './modules';
 import { isAbortError, requestFailureWithBody } from '../domain/http';
 import type { WriteScope } from '../domain/write-scope';
 import { asObject } from '../domain/config';
+import { postSettings } from './settings-post';
 import { asControl, asHtml, asInput, needControl, needHtml } from './dom';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
 export type ActionsDeps = Pick<PageModules, 'context' | 'arrTests' | 'connections' | 'displayCards' | 'mediaTagsTab' | 'probes' | 'serviceStatus' | 'whatsNew'>;
 
 export function createActions(m: ActionsDeps) {
-    const { ApiClient, Dashboard, JEAdmin, pluginId } = m.context;
+    const { ApiClient, Dashboard, JEAdmin } = m.context;
 
-        /** Ask every client to drop its tag caches on its next load (Overview quick action), inside jeHoldMediaTags as Save. */
-        function jeClearClientTagCaches(): Promise<void> {
-            return m.mediaTagsTab.jeRunHeldWrite(jeClearClientTagCachesNow);
+        /** Ask every client to drop its tag caches on its next load (Overview quick action), in the Media Tags tab's turn. */
+        async function jeClearClientTagCaches(): Promise<void> {
+            const asked = m.mediaTagsTab.jeWriteOrigin();
+            // The question comes before the turn: an open dialog would hold every save of the Media Tags tab.
+            const yes = await JEAdmin.confirm("Clear all client caches?\n\nAll clients clear their quality and genre tag caches: open pages at once, others when they are opened.");
+            if (yes && asked.isCurrent()) await m.mediaTagsTab.jeRunHeldWrite(jeClearClientTagCachesNow);
         }
 
         async function jeClearClientTagCachesNow(scope: WriteScope) : Promise<void> {
-            if (await JEAdmin.confirm("Clear all client caches?\n\nThis will force all clients to clear their quality and genre tag caches on next page load.")) {
+            scope.throwIfStale();
+            Dashboard.showLoadingMsg();
+            try {
+                // Only this setting, so a change being saved at the same time is not put back.
+                const answer = await postSettings(ApiClient, { ClearLocalStorageTimestamp: Date.now() });
                 scope.throwIfStale();
-                Dashboard.showLoadingMsg();
-                try {
-                    const config = await ApiClient.getPluginConfiguration(pluginId);
-                    scope.throwIfStale();
-                    config.ClearLocalStorageTimestamp = Date.now();
-                    await ApiClient.updatePluginConfiguration(pluginId, config);
-                    scope.throwIfStale();
-                    Dashboard.hideLoadingMsg();
-                    Dashboard.alert({
-                        title: 'Success',
-                        message: 'Cache clear signal sent. All clients will clear their caches on next page load.'
-                    });
-                } catch (e) {
-                    Dashboard.hideLoadingMsg();
-                    if (isAbortError(e)) throw e;
-                    console.error('Failed to set cache clear timestamp:', e);
-                    Dashboard.alert({
-                        title: 'Error',
-                        message: 'Failed to set cache clear timestamp. Check server logs for details.'
-                    });
-                }
+                if (answer.kind !== 'saved') throw new Error('the server refused the signal');
+                Dashboard.hideLoadingMsg();
+                Dashboard.alert({
+                    title: 'Success',
+                    message: 'Cache clear signal sent. Open pages clear their caches at once, others when they are opened.'
+                });
+            } catch (e) {
+                Dashboard.hideLoadingMsg();
+                if (isAbortError(e)) throw e;
+                console.error('Failed to set cache clear timestamp:', e);
+                Dashboard.alert({
+                    title: 'Error',
+                    message: 'Failed to set cache clear timestamp. Check server logs for details.'
+                });
             }
         }
 
@@ -49,14 +50,15 @@ export function createActions(m: ActionsDeps) {
             const status = needHtml(document.querySelector('#triggerSeerrScanNowStatus'));
 
             if (!urls.length || !apiKey) {
-                Dashboard.alert({ title: 'Missing Information', message: 'Please provide at least one Seerr URL and an API key in the Setup section above.' });
+                Dashboard.alert({ title: 'Missing Information', message: 'Please provide at least one Seerr URL and an API key in Seerr Connection Setup.' });
                 return;
             }
 
             btn.disabled = true;
             status.textContent = 'sync';
             status.className = 'material-icons status-check';
-            status.style.color = '#00a4dc';
+            status.setAttribute('aria-hidden', 'true');
+            status.style.color = 'var(--primary-accent-color, #00a4dc)';
 
             let triggered = false;
             let lastError = '';
@@ -79,11 +81,11 @@ export function createActions(m: ActionsDeps) {
 
             if (triggered) {
                 status.textContent = 'check_circle';
-                status.style.color = '#52b54b';
+                status.style.color = 'var(--je-good-text)';
                 Dashboard.alert({ title: 'Scan Triggered', message: 'Triggered "Jellyfin Recently Added Scan" in Seerr' });
             } else {
                 status.textContent = 'error';
-                status.style.color = '#dc3545';
+                status.style.color = 'var(--je-bad-text)';
                 Dashboard.alert({ title: 'Trigger Failed', message: lastError || 'Could not trigger a scan against any provided URL.' });
             }
         }
@@ -106,27 +108,12 @@ export function createActions(m: ActionsDeps) {
          * button with empty fields would pop a Dashboard.alert per service,
          * which is noisy for a "one-shot retest" action.
          */
-        // Client-side throttle + in-flight lock for the Re-test-all batch.
-        // The button is disabled for the full cooldown window so rapid
-        // clicks can't fire ~8 parallel external-API tests per click. This
-        // is NOT a security boundary — a determined user could still spam
-        // via devtools — it's a guardrail against well-intentioned double-
-        // clicks and page-reload retries.
-        // Minimum time the Re-test-all button stays disabled even if every
-        // test finishes instantly. Acts as the rate-limit floor so rapid
-        // re-clicks can't fire dozens of external API tests per second.
-        var RETEST_ALL_MIN_COOLDOWN_MS = 4 * 1000;
+        // The button is off while its tests run, so that a second press does not send them all again; for this long at
+        // least, for a double click whose tests were answered between its two presses.
+        var RETEST_ALL_MIN_MS = 1000;
 
-        // Hard upper bound for the polling loop. If a test still hasn't
-        // resolved after this long, we force-release anyway so the UI
-        // doesn't sit "Retesting…" forever on a hung connection.
+        // A test that has not answered after this long no longer keeps the button.
         var RETEST_ALL_MAX_WAIT_MS = 25 * 1000;
-
-        var _jeRetestAllCooldownUntil = 0;
-
-        var _jeRetestAllReenableTimer: ReturnType<typeof setTimeout> | undefined;
-
-        var _jeRetestAllPollTimer: ReturnType<typeof setInterval> | undefined;
 
         function _setRetestAllButtonLabel(btn: HTMLElement, text: string) : void {
             if (!btn) return;
@@ -164,19 +151,6 @@ export function createActions(m: ActionsDeps) {
             const _retestAllOriginalLabel = retestTitle ? retestTitle.textContent ?? '' : 'Re-test all service connections';
 
             retestAllConnectionsBtn.addEventListener('click', function() {
-                // Throttle: block rapid re-clicks within the cooldown window.
-                var now = Date.now();
-                if (now < _jeRetestAllCooldownUntil) {
-                    var remainSec = Math.ceil((_jeRetestAllCooldownUntil - now) / 1000);
-                    try {
-                        Dashboard.alert({
-                            title: 'Please wait',
-                            message: 'Re-test is rate-limited. Try again in ' + remainSec + ' s.'
-                        });
-                    } catch (e) { /* ignore */ }
-                    return;
-                }
-
                 // Invalidate the cache up front so every checklist row flips
                 // to "pending" immediately; the individual test handlers will
                 // repopulate it as they finish.
@@ -186,15 +160,18 @@ export function createActions(m: ActionsDeps) {
                 // of this batch — per-service indicators + the Integration
                 // Health rows already communicate results.
                 m.connections._jeSuppressTestAlerts = true;
-                _jeRetestAllCooldownUntil = now + RETEST_ALL_MIN_COOLDOWN_MS;
                 retestAllConnectionsBtn.disabled = true;
                 _setRetestAllButtonLabel(retestAllConnectionsBtn, 'Retesting…');
 
-                var tested = 0;
+                // One that runs already (MDBList is looked at as the page opens) is none of these.
+                const others = new Set(document.querySelectorAll('.status-check'));
+                var tested = 0, running = false;
+                /** Test a service that is set up. One whose own test is running is left to it. */
+                const press = (test: { disabled: boolean; click(): void }) => { if (test.disabled) running = true; else { test.click(); tested++; } };
 
-                // TMDB — one click is enough; pages share the same backing key
+                // TMDB — only with a key; one click is enough, pages share the same backing key
                 var tmdbBtn = asControl(document.querySelector('.testTmdbBtn'));
-                if (tmdbBtn && !tmdbBtn.disabled) { tmdbBtn.click(); tested++; }
+                if (tmdbBtn && asControl(document.querySelector('#TMDB_API_KEY'))?.value.trim()) press(tmdbBtn);
 
                 // Seerr — only if enabled with a URL + key (otherwise button
                 // would show a "missing info" toast, which is noisy for a
@@ -205,16 +182,13 @@ export function createActions(m: ActionsDeps) {
                 if (seerrEnabled && seerrEnabled.checked
                     && seerrUrls && seerrUrls.value.trim()
                     && seerrKey && seerrKey.value.trim()
-                    && m.probes.testJellyseerrBtn && !m.probes.testJellyseerrBtn.disabled) {
-                    m.probes.testJellyseerrBtn.click();
-                    tested++;
-                }
+                    && m.probes.testJellyseerrBtn) press(m.probes.testJellyseerrBtn);
 
                 // Sonarr / Radarr — per-instance tests. The per-instance test
                 // function itself guards against empty URL/API-key, so we
                 // don't need to re-check here; we just skip already-disabled
                 // buttons (mid-flight tests).
-                var arrBtns = document.querySelectorAll<HTMLElement>('.arr-instance-test');
+                var arrBtns = document.querySelectorAll<HTMLButtonElement>('.arr-instance-test');
                 arrBtns.forEach(function(btn) {
                     var card = btn.closest('.arr-instance-card');
                     if (!card) return;
@@ -222,9 +196,7 @@ export function createActions(m: ActionsDeps) {
                     var keyEl = asControl(card.querySelector('.arr-instance-apikey'));
                     if (!urlEl || !keyEl) return;
                     if (!urlEl.value.trim() || !keyEl.value.trim()) return;
-                    if (retestButton.disabled) return;
-                    btn.click();
-                    tested++;
+                    press(btn);
                 });
 
                 // Always refresh the dashboard dots so the user sees feedback
@@ -235,8 +207,7 @@ export function createActions(m: ActionsDeps) {
                     m.connections._jeSuppressTestAlerts = false;
                     retestButton.disabled = false;
                     _setRetestAllButtonLabel(retestButton, _retestAllOriginalLabel);
-                    _jeRetestAllCooldownUntil = 0; // reset cooldown — nothing fired
-                    try {
+                    if (!running) try {
                         Dashboard.alert({
                             title: 'Nothing to re-test',
                             message: 'Enable and configure at least one service (TMDB, Seerr, Sonarr, or Radarr) before running a re-test.'
@@ -245,48 +216,21 @@ export function createActions(m: ActionsDeps) {
                     return;
                 }
 
-                // The individual test functions don't return promises
-                // (they're event handlers fired via .click()), so we poll
-                // the DOM for the "in-flight" signal each test sets on
-                // start: the `.status-check` class on its status indicator.
-                // When no indicators still carry that class, every test
-                // has resolved — release the button immediately. Falls
-                // back to a hard max-wait so a hung request doesn't leave
-                // the button stuck on "Retesting…".
-                clearTimeout(_jeRetestAllReenableTimer);
-                clearInterval(_jeRetestAllPollTimer);
-                var batchStartedAt = Date.now();
-                function releaseRetestBatch() {
-                    clearInterval(_jeRetestAllPollTimer);
-                    clearTimeout(_jeRetestAllReenableTimer);
+                // Each test marks its status with `.status-check` as it is pressed and takes the mark away with the answer,
+                // good or bad: the button is there again as soon as none of their marks is left.
+                const marks = [...document.querySelectorAll('.status-check')].filter(mark => !others.has(mark));
+                const batchStartedAt = Date.now();
+                const poll = m.context.lifecycle.interval(() => {
+                    const elapsed = Date.now() - batchStartedAt;
+                    const inFlight = marks.filter(mark => mark.isConnected && mark.classList.contains('status-check')).length;
+                    if (elapsed < RETEST_ALL_MIN_MS || (inFlight > 0 && elapsed < RETEST_ALL_MAX_WAIT_MS)) return;
+                    if (inFlight > 0) console.warn('[JE] retest-all: giving up on ' + inFlight + ' in-flight test(s) after ' + elapsed + 'ms');
+                    clearInterval(poll);
                     m.connections._jeSuppressTestAlerts = false;
                     retestButton.disabled = false;
                     _setRetestAllButtonLabel(retestButton, _retestAllOriginalLabel);
-                    try { m.whatsNew.renderChecklist(); } catch (e) { /* logged */ }
-                }
-                _jeRetestAllPollTimer = setInterval(function() {
-                    var elapsed = Date.now() - batchStartedAt;
-                    // `.status-check` is applied on test START and removed on
-                    // test RESOLVE (success or failure), so it's an accurate
-                    // "in-flight" signal for the three test functions.
-                    var inFlight = document.querySelectorAll<HTMLElement>('.status-check').length;
-                    // Release when BOTH:
-                    //  - no tests still in flight (UI has caught up), and
-                    //  - the min-cooldown floor has elapsed (rate limit).
-                    // The floor ensures a user who hits retest-all with zero
-                    // real tests configured still has the button disabled long
-                    // enough to prevent double-run, and covers the first-tick
-                    // race where indicators haven't swapped to 'sync' yet.
-                    if (inFlight === 0 && elapsed >= RETEST_ALL_MIN_COOLDOWN_MS) {
-                        releaseRetestBatch();
-                    } else if (elapsed >= RETEST_ALL_MAX_WAIT_MS) {
-                        console.warn('[JE] retest-all: giving up on ' + inFlight + ' in-flight test(s) after ' + elapsed + 'ms');
-                        releaseRetestBatch();
-                    }
-                }, 300);
-                // Hard-stop safety net in case setInterval is suspended
-                // (backgrounded tab, browser throttling, etc.).
-                _jeRetestAllReenableTimer = setTimeout(releaseRetestBatch, RETEST_ALL_MAX_WAIT_MS + 500);
+                    m.whatsNew.renderChecklist();
+                }, 100);
             });
         }
 

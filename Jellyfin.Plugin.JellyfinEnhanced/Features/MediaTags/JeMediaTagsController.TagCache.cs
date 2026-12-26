@@ -9,9 +9,13 @@ using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Reviews;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
 {
@@ -20,7 +24,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         [HttpGet("tag-cache/{userId}")]
         [Authorize]
         [Produces("application/json")]
-        public IActionResult GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null)
+        public async Task<IActionResult> GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null, [FromQuery] bool lean = false, [FromQuery] int? facets = null, [FromQuery] bool projected = false, [FromQuery] string? knownStrip = null, [FromQuery] string? ids = null, [FromQuery] string? knownReviews = null)
         {
             if (JellyfinEnhanced.Instance?.Configuration?.TagCacheServerMode != true)
             {
@@ -33,6 +37,42 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 return authorizationResult;
             }
 
+            // Whose reviews count in the averages of either answer; asked only when it carries them.
+            ReviewVisibilityContext Viewer() => CreateReviewVisibilityContext(nameof(GetTagCache), "review ratings");
+
+            // What the web client asks: the entries of the posters it shows. Everything below hands out the whole list in
+            // pages and deltas; only web clients of the release before still ask for it.
+            if (ids != null) return await TagEntries(user, ids, knownReviews, Viewer).ConfigureAwait(false);
+
+            // The caller's own page loads read the tag cache: their /bootstrap may prepare their access set.
+            if (UserHelper.GetCurrentUserId(User) == user.Id)
+            {
+                _tagCacheService.NoteTagCacheReader(user.Id);
+            }
+
+            // An idle cache (nothing showed poster tags) comes back for this
+            // reader: wait for its load and catch-up so this answer is complete.
+            // Returns at once when the cache is live.
+            var aborted = HttpContext?.RequestAborted ?? CancellationToken.None;
+            await _tagCacheService.EnsureLiveForReadAsync(aborted).ConfigureAwait(false);
+
+            // Two at a time: each walks the whole list, and on a large library builds hundreds of MB.
+            await _wholeAnswers.WaitAsync(aborted).ConfigureAwait(false);
+            try
+            {
+                return WholeTagCache(user, Viewer, since, known, after, limit, lean, facets, projected, knownStrip);
+            }
+            finally
+            {
+                _wholeAnswers.Release();
+            }
+        }
+
+        private static readonly SemaphoreSlim _wholeAnswers = new(2, 2);
+
+        // The whole list, a page of it or what changed since a cursor, as `user` may see it.
+        private IActionResult WholeTagCache(JUser user, Func<ReviewVisibilityContext> viewer, long? since, string? known, string? after, int? limit, bool lean, int? facets, bool projected, string? knownStrip)
+        {
             // Version/timestamp come from the same generation capture as the
             // cache contents (see GetCacheForUser): a cursor newer than the
             // returned items would let clients skip updates permanently, and a
@@ -54,6 +94,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             var spPolicy = Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerTagDataStripper.IsConfigured(spCfg)
                 ? Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerTagDataStripper.CreatePolicy(spCfg, LoadSpoilerStateForTagStrip(user.Id))
                 : null;
+            // Every walk below (riders and strips) checks every movie's collection
+            // scope: one batch per request resolves the opted collections once.
+            var movieScope = spPolicy != null ? new Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.MovieScopeBatch(spPolicy.State) : null;
 
             // A delta (?since=) only carries entries the library changed, but a
             // guarded entry is also rewritten by this user's PLAYED state: an
@@ -61,10 +104,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             // just added to their guard list now is. Clients keep the cache
             // across page loads (tag-cache-store.js), so every guarded entry
             // rides along with each delta: a guard list's worth of entries,
-            // stripped below exactly like a full load, instead of the whole cache.
+            // stripped below exactly like a full load, instead of the whole cache
+            // (and left out of the body when the client already holds them
+            // unchanged, see `stripState` below).
             Func<string, Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.TagCacheEntry, bool>? guardedRider =
                 since.HasValue && spPolicy != null
-                    ? (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e) != null
+                    ? (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e, movieScope) != null
                     : null;
             // Fingerprint of how this user's entries are filtered and stripped:
             // which cache entries their access excludes (from the same access
@@ -76,6 +121,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             // item leaving the guard set, or the strip policy changing, so the
             // client replaces its copy instead (tags/tag-pipeline.js).
             var stripFingerprint = "none";
+            // Every id the user can see, from the access set an access reconcile chose its entries under (below);
+            // sent only with a reconcile.
+            string[]? reconcileVisible = null;
 
             // Server clock at capture (taken before reading the cache, so it never
             // post-dates the data): clients order stored snapshots by it. Unlike
@@ -86,7 +134,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             // The body is serialized here, once, into the bytes that are sent AND
             // hashed for the ETag (see Respond below) — with the options MVC's
             // formatter would have applied to Ok(payload), so it is the same body.
-            var jsonOptions = TagCacheJsonOptions();
+            // `lean=true` (the web client) writes the entries without the stream
+            // facts no web reader uses (Services/TagCache/TagCacheLeanWire.cs); the body is
+            // otherwise the same, and its ETag differs from the default form's.
+            var jsonOptions = lean ? TagCacheLeanJsonOptions() : TagCacheJsonOptions();
 
             // A full load for a user without a Spoiler Guard strip is exactly the
             // generation's entries their access set admits, so its serialized
@@ -101,23 +152,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             // the delta and strip paths.
             // A paged full load (`limit`, then `after` = the previous page's `next`): one bounded page of the
             // same generation. Its strip fingerprint covers every guarded entry, as a delta's does, so every
-            // page and the catch-up delta carry the same filterRevision.
+            // page and the catch-up delta carry the same filterRevision. The fingerprint depends only on which
+            // entries are guarded (keys, Type and SeriesId, which no projection changes), so it is computed from
+            // the guarded keys; only the page's own entries are stripped, and a movie those keys count as guarded
+            // stays guarded there (its collection lookup is not repeated, so it cannot fail in between).
             if (!since.HasValue && limit is > 0)
             {
                 var pageItems = _tagCacheService.GetCachePageForUser(user, string.IsNullOrEmpty(after) ? null : after, Math.Clamp(limit.Value, 100, 5000), out var pageVersion, out var pageTimestamp, out var pageAccess, out var next);
                 if (spPolicy != null)
                 {
-                    var guarded = _tagCacheService.GetCacheForUser(user, out _, out _, out _, long.MaxValue, guardedRider ?? ((key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e) != null));
-                    stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, guarded);
-                    _spoilerTagDataStripper.StripTagCache(spPolicy, user, pageItems);
+                    var pageGuardedKeys = _tagCacheService.GetAccessibleKeysWhere(user, (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e, movieScope) != null);
+                    stripFingerprint = Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerTagDataStripper.TagCacheFingerprint(spPolicy, pageGuardedKeys);
+                    _spoilerTagDataStripper.StripTagCache(spPolicy, user, pageItems, pageGuardedKeys, movieScope: movieScope);
                 }
 
-                return Respond(pageVersion, pageTimestamp, pageAccess, JsonSerializer.SerializeToUtf8Bytes(pageItems, jsonOptions), pageItems.Count, null, next);
+                return Respond(pageVersion, pageTimestamp, pageAccess, Services.TagCachePieces.Of(pageItems, jsonOptions), pageItems.Count, null, next);
             }
 
             if (!since.HasValue && spPolicy == null)
             {
-                if (_tagCacheService.TryGetSerializedItems(user, out var sharedVersion, out var sharedTimestamp, out var sharedAccessRevision, out var sharedItemsJson, out var sharedCount, out var shareable))
+                // The shared copy is kept per form (default or lean).
+                if (_tagCacheService.TryGetSerializedItems(user, lean, out var sharedVersion, out var sharedTimestamp, out var sharedAccessRevision, out var sharedItemsJson, out var sharedCount, out var shareable))
                 {
                     return Respond(sharedVersion, sharedTimestamp, sharedAccessRevision, sharedItemsJson, sharedCount);
                 }
@@ -127,10 +182,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     _tagCacheSerializationGate.Wait();
                     try
                     {
-                        if (!_tagCacheService.TryGetSerializedItems(user, out sharedVersion, out sharedTimestamp, out sharedAccessRevision, out sharedItemsJson, out sharedCount, out _))
+                        if (!_tagCacheService.TryGetSerializedItems(user, lean, out sharedVersion, out sharedTimestamp, out sharedAccessRevision, out sharedItemsJson, out sharedCount, out _))
                         {
-                            var sharedItems = _tagCacheService.GetShareableCacheForUser(user, out sharedVersion, out sharedTimestamp, out sharedAccessRevision, out var shareKey);
-                            sharedItemsJson = JsonSerializer.SerializeToUtf8Bytes(sharedItems, jsonOptions);
+                            var sharedItems = _tagCacheService.GetShareableCacheForUser(user, lean, out sharedVersion, out sharedTimestamp, out sharedAccessRevision, out var shareKey);
+                            sharedItemsJson = Services.TagCachePieces.Of(sharedItems, jsonOptions);
                             sharedCount = sharedItems.Count;
                             if (shareKey != null)
                             {
@@ -147,58 +202,94 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 }
             }
 
-            var items = _tagCacheService.GetCacheForUser(user, out var cacheVersion, out var cacheTimestamp, out var accessRevision, out var removed, since, guardedRider);
+            // A delta caller that can apply facet patches (`facets=1`, with the filter its copy was made
+            // under): the walk also names the entries whose only change since the cursor is their facets.
+            var facetCandidates = since.HasValue && known != null && facets == 1 ? new Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.TagCacheFacetCandidates() : null;
+            var items = _tagCacheService.GetCacheForUser(user, out var cacheVersion, out var cacheTimestamp, out var accessRevision, out var removed, since, guardedRider, facetCandidates);
 
+            // A delta under a strip: the guarded keys of `items` (every guarded entry rides along), for the
+            // digest of what was sent for them (`stripState`, below).
+            var guardedKeys = guardedRider != null ? new List<string>() : null;
             if (spPolicy != null)
             {
-                stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items);
+                stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items, guardedKeys, movieScope: movieScope);
             }
 
+            Services.TagCachePieces? facetsJson = null;
+            long facetFloor = 0;
             // A caller whose filter differs only in access reconciles its copy from this delta (`visible` drops
-            // what it can no longer see). The entries it still sees whose projection depends on access (a
-            // series' facts from an episode it lost, a collection's Custom Tag or Leaving fact) kept their
-            // LastUpdated, so they ride along freshly projected; the walk runs again only on that mismatch.
-            if (since.HasValue && known != null && !string.Equals(known, FilterRevisionOf(accessRevision), StringComparison.Ordinal))
+            // what it can no longer see). The entries it still sees whose projection may differ from its copy (a
+            // series' facts from an episode it lost, a collection's Custom Tag or Leaving fact, anything drawn
+            // from an entry this delta carries) kept their LastUpdated, so they ride along freshly projected
+            // (see GetReconcileForUser). With `projected` (a client whose copy still lacked a visible id after the
+            // first reconcile) every visible entry whose facts depend on access rides along. The walk runs again
+            // only on that mismatch.
+            var reconcile = since.HasValue && known != null && !string.Equals(known, FilterRevisionOf(accessRevision), StringComparison.Ordinal);
+            if (reconcile)
             {
-                Func<string, Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.TagCacheEntry, bool> reconcileRider = guardedRider == null
-                    ? (_, e) => Services.TagCacheService.ProjectsAccess(e)
-                    : (key, e) => Services.TagCacheService.ProjectsAccess(e) || guardedRider(key, e);
-                items = _tagCacheService.GetCacheForUser(user, out cacheVersion, out cacheTimestamp, out accessRevision, out removed, since, reconcileRider);
+                items = _tagCacheService.GetReconcileForUser(user, since.GetValueOrDefault(), guardedRider, projected, out cacheVersion, out cacheTimestamp, out accessRevision, out removed, out reconcileVisible);
                 if (spPolicy != null)
                 {
-                    stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items);
+                    guardedKeys?.Clear();
+                    stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items, guardedKeys, movieScope: movieScope);
+                }
+            }
+            else if (facetCandidates is { ContentStamps.Count: > 0 })
+            {
+                // The caller's copy is current under this filter: an entry whose only change since its cursor is
+                // its facets goes as a patch of the five facets and its latest-episode and Status facts (as this
+                // user receives them, never guarded), applied to the copy's entry. Everything else goes whole, as
+                // before.
+                var patches = new Dictionary<string, Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.TagCacheFacetPatch>(facetCandidates.ContentStamps.Count, StringComparer.Ordinal);
+                foreach (var (key, contentStamp) in facetCandidates.ContentStamps)
+                {
+                    if (items.Remove(key, out var entry)) patches[key] = Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.TagCacheFacetPatch.From(entry, contentStamp);
+                }
+
+                if (patches.Count > 0)
+                {
+                    facetsJson = Services.TagCachePieces.Of(patches, jsonOptions);
+                    facetFloor = facetCandidates.Floor;
                 }
             }
 
             // `items` is final (post Spoiler Guard strip above); serialized once.
-            var itemsJson = JsonSerializer.SerializeToUtf8Bytes(items, jsonOptions);
-            return Respond(cacheVersion, cacheTimestamp, accessRevision, itemsJson, items.Count, removed);
+            if (guardedKeys != null)
+            {
+                // The riders' stripped bytes change with the user's played state, not with LastUpdated, so the
+                // delta states their digest (`stripState`). A client that applied a delta with that digest holds
+                // exactly those bytes; when it names the current one (`knownStrip`) on the plain path (its `known`
+                // is the current filter: no reconcile, whose riders always go), the guarded entries not changed
+                // since its cursor are left out. filterRevision still covers every guarded entry.
+                // A guarded key the delta also names as removed (stored again under a stamp older than its removal)
+                // is never left out: the client drops a removed id the items do not carry.
+                var plain = known != null && !reconcile
+                    && !Array.Exists(removed, key => guardedKeys.BinarySearch(key, StringComparer.Ordinal) >= 0);
+                var deltaJson = Services.TagCacheResponseBody.SerializeDeltaItems(jsonOptions, items, guardedKeys, knownStrip, plain ? since : null, out var stripState, out var deltaCount);
+                // Facet patches (never guarded) travel beside the items as on the unguarded path.
+                return Respond(cacheVersion, cacheTimestamp, accessRevision, deltaJson, deltaCount, removed, facetsJson: facetsJson, facetFloor: facetFloor, stripState: stripState);
+            }
+
+            var itemsJson = Services.TagCachePieces.Of(items, jsonOptions);
+            return Respond(cacheVersion, cacheTimestamp, accessRevision, itemsJson, items.Count, removed, facetsJson: facetsJson, facetFloor: facetFloor);
 
             string FilterRevisionOf(string access) => Convert.ToHexString(
                 SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(access + "#" + stripFingerprint + "#ratings:" + Services.TagCacheService.SourceRatingsConfigured)), 0, 12);
 
             // The rest of the response — review ratings, filterRevision, body,
             // ETag/304 — for either source of `items`.
-            IActionResult Respond(long version, long timestamp, string access, byte[] itemsBytes, int itemCount, string[]? removedIds = null, string? next = null)
+            IActionResult Respond(long version, long timestamp, string access, Services.TagCachePieces itemsBytes, int itemCount, string[]? removedIds = null, string? next = null, Services.TagCachePieces? facetsJson = null, long facetFloor = 0, string? stripState = null)
             {
                 // The poster review chips resolve from this map instead of asking
                 // /reviews/ratings for every page of cards: it holds the average for
-                // every item that has a rated review visible to THIS viewer (same
+                // every item of their libraries that has a rated review visible to THIS viewer (same
                 // reviews, same visibility rule and same rating filter as that
                 // endpoint), keyed "mediaType:tmdbKey". A key that is absent has no
                 // visible rated review. Sent with full loads and deltas alike, since
                 // reviews change independently of the tag cache; null (omitted) when
-                // the chips are switched off, which tells the client to skip them.
-                Dictionary<string, object>? reviewRatings = null;
-                if (JellyfinEnhanced.Instance?.Configuration is { ShowUserReviews: true, ShowUserRatingOnPosters: true })
-                {
-                    reviewRatings = new Dictionary<string, object>(StringComparer.Ordinal);
-                    var ctx = CreateReviewVisibilityContext(nameof(GetTagCache), "review ratings");
-                    foreach (var (key, sum, count) in AggregateVisibleReviewRatings(ctx, _ => true))
-                    {
-                        reviewRatings[key] = new { average = sum / count, count };
-                    }
-                }
+                // the chips are switched off, which tells the client to skip them, or when the
+                // reviews cannot be read: the client then asks reviews/ratings, which says so.
+                var reviewRatings = VisibleReviewRatings(user, viewer);
 
                 var filterRevision = FilterRevisionOf(access);
                 // The same fingerprint without the access part: when only access changed (an item the user cannot
@@ -206,8 +297,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 // dropping what is no longer `visible`; any other change still needs a full download.
                 var filterBase = Convert.ToHexString(
                     SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(stripFingerprint + "#ratings:" + Services.TagCacheService.SourceRatingsConfigured)), 0, 12);
+                // From the reconcile's own access set: one resolved again here, after an access change during the
+                // request, could name an id the entries were chosen without, and the client would keep a copy no
+                // later reconcile repairs.
                 var visible = since.HasValue && known != null && !string.Equals(known, filterRevision, StringComparison.Ordinal)
-                    ? _tagCacheService.VisibleKeys(user, version)
+                    ? reconcileVisible
                     : null;
 
                 // Body { version, timestamp, servedAt, filterRevision, [removed,] count, items,
@@ -230,7 +324,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     removedIds,
                     filterBase,
                     visible,
-                    next);
+                    next,
+                    // Each form has its own validator, also where their bytes agree (an empty delta).
+                    lean ? "lean" : null,
+                    facetsJson,
+                    facetFloor,
+                    stripState);
 
                 // no-cache (not no-store): the client may keep a copy to revalidate against,
                 // but must always revalidate. Freshness is unchanged, this only avoids
@@ -308,14 +407,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             return options;
         }
 
+        // TagCacheJsonOptions plus the lean projection (Services/TagCache/TagCacheLeanWire.cs), built once.
+        private static JsonSerializerOptions? _tagCacheLeanJsonOptions;
+
+        private JsonSerializerOptions TagCacheLeanJsonOptions() =>
+            _tagCacheLeanJsonOptions ??= Services.TagCacheLeanWire.Options(TagCacheJsonOptions());
+
         [HttpPost("tag-data/{userId}")]
         [Authorize]
         [Produces("application/json")]
-        public IActionResult GetTagData(
+        public async Task<IActionResult> GetTagData(
             Guid userId,
             [FromBody] string[] ids,
             [FromQuery] string? mediaSourceId = null,
-            [FromQuery] bool latestEpisode = false)
+            [FromQuery] bool latestEpisode = false,
+            [FromQuery] bool qualitySummary = true)
         {
             var authorizationResult = AuthorizeUserAccess(userId, out var user);
             if (authorizationResult != null)
@@ -361,13 +467,52 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             // languageless codes ("und", "mul", "qaa"…) dropped, one per language however many SDH tracks carry
             // it, forced-only languages left out. Subtitle languages are Jellyfin's
             // own (the Matroska BCP-47 reader only aligns audio tracks).
-            static string[] TagDataSubtitleLanguages(List<MediaSourceInfo> sources) => sources
+            // With onlySdh, those with a track for the hard of hearing (TagCacheEntry.SdhSubtitleLanguages).
+            static string[] TagDataSubtitleLanguages(List<MediaSourceInfo> sources, bool onlySdh = false) => sources
                 .SelectMany(source => (IEnumerable<MediaStream>?)source.MediaStreams ?? Array.Empty<MediaStream>())
-                .Where(stream => stream.Type == MediaStreamType.Subtitle && !stream.IsForced)
+                .Where(stream => stream.Type == MediaStreamType.Subtitle && !stream.IsForced
+                    && (!onlySdh || SubtitleAccessibility.IsSdh(stream.IsHearingImpaired, stream.Title, stream.DisplayTitle)))
                 .Select(stream => Services.TagCacheService.NormalizeStreamLanguage(stream.Language))
                 .OfType<string>()
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
+
+            // The video, audio and subtitle tracks, with only the fields the tag renderers need. A guarded title's
+            // (hideNames) go without Title and DisplayTitle, whose getter prepends the raw Title: on renamed or
+            // user-muxed files both commonly carry the episode name, which would undo SpoilerReplaceTitle. The
+            // client reads SDH from those names, so what they say about it is in IsHearingImpaired instead.
+            // A guarded title's forced subtitles are listed; any other title's are not.
+            List<object> TagDataStreams(List<MediaSourceInfo> sources, string? path, bool hideNames) => sources
+                .SelectMany(source => MediaStreamLanguageResolver.Resolve(source, path, _matroskaLanguageCache).Select(r => (SourceId: source.Id, Resolved: r)))
+                .Where(track => track.Resolved.Stream.Type is MediaStreamType.Video or MediaStreamType.Audio
+                    || (track.Resolved.Stream.Type == MediaStreamType.Subtitle && (hideNames || !track.Resolved.Stream.IsForced)))
+                .Select(track =>
+                {
+                    var s = track.Resolved.Stream;
+                    return (object)new
+                    {
+                        Type = s.Type.ToString(),
+                        SourceId = track.SourceId,
+                        Language = track.Resolved.Language,
+                        Codec = s.Codec,
+                        CodecTag = s.CodecTag,
+                        Profile = s.Profile,
+                        Height = s.Height,
+                        Width = s.Width,
+                        AspectRatio = s.AspectRatio,
+                        RealFrameRate = s.RealFrameRate,
+                        AverageFrameRate = s.AverageFrameRate,
+                        IsInterlaced = s.IsInterlaced,
+                        IsHearingImpaired = hideNames ? SubtitleAccessibility.IsSdh(s.IsHearingImpaired, s.Title, s.DisplayTitle) : s.IsHearingImpaired,
+                        Title = hideNames ? null : s.Title,
+                        Channels = s.Channels,
+                        ChannelLayout = s.ChannelLayout,
+                        VideoRangeType = s.VideoRangeType,
+                        VideoRange = s.Type == MediaStreamType.Video ? Shared.MediaTags.PosterTags.Resolution.QualityTagRules.CoarseRange(s.VideoRangeType.ToString(), s.VideoRange.ToString()) : null,
+                        DisplayTitle = hideNames ? null : s.DisplayTitle,
+                    };
+                })
+                .ToList();
 
             // Age rating for the Age Rating Tags overlay. Seasons/Episodes rarely
             // carry their own, so fall back to the Series — resolved here (not on
@@ -391,6 +536,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             // be a plot fact.
             var customSeriesMemo = new Dictionary<Guid, BaseItem?>();
             string[]? TagDataCustomTags(BaseItem tagItem) => _tagCacheService.GetCustomTags(tagItem, user, customSeriesMemo);
+            // A season without genres of its own has its series', as in its cache entry. The browser cannot tell a series
+            // without genres from one whose genres are hidden, so it is said here.
+            string[]? TagDataGenres(BaseItem tagItem)
+            {
+                if (tagItem.Genres is { Length: > 0 } || tagItem is not MediaBrowser.Controller.Entities.TV.Season { SeriesId: var parentId } || parentId == Guid.Empty) return tagItem.Genres;
+                if (!customSeriesMemo.TryGetValue(parentId, out var parent)) customSeriesMemo[parentId] = parent = _libraryManager.GetItemById<BaseItem>(parentId);
+                return parent?.Genres ?? tagItem.Genres;
+            }
+
             string? ResolveTagDataOfficialRating(BaseItem tagItem, bool seriesOnly = false)
             {
                 if (!seriesOnly && !string.IsNullOrWhiteSpace(tagItem.OfficialRating))
@@ -435,6 +589,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 spoilerPolicy = Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerTagDataStripper.CreatePolicy(spoilerCfg, LoadSpoilerStateForTagStrip(user.Id));
             }
             var stripTagsEnabled = spoilerPolicy != null;
+            // One collection-scope batch for every movie in this request.
+            var spoilerMovieScope = spoilerPolicy != null ? new Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.MovieScopeBatch(spoilerPolicy.State) : null;
             var spStripGenres = spoilerPolicy?.StripGenres == true;
             var spStripRatings = spoilerPolicy?.StripRatings == true;
             var spReplaceTitle = spoilerPolicy?.ReplaceTitle == true;
@@ -468,7 +624,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     long? newestMember = null;
                     try
                     {
-                        foreach (var member in ((Folder)tagCollection).GetChildren(user, true))
+                        foreach (var member in _libraryManager.MembersFor(tagCollection, user))
                         {
                             if (!Services.TagCacheService.IsDatedCollectionMember(member)) continue;
                             if (Services.TagCacheService.ToUnixMilliseconds(member.DateCreated) is { } added && (newestMember == null || added > newestMember)) newestMember = added;
@@ -508,12 +664,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
 
             // Hydrate through the viewer before enrichment; denied ids never trigger upstream requests.
             var accessibleItems = ids.Where(id => Guid.TryParse(id?.Trim(), out _))
-                .Select(id => _libraryManager.GetItemById<BaseItem>(Guid.Parse(id.Trim()), user))
+                .Select(id => _libraryManager.FindItem(Guid.Parse(id.Trim()), user))
                 .Where(item => item != null).Select(item => item!).ToArray();
-            _tagCacheService.WarmSourceRatingsForRequest(accessibleItems, HttpContext?.RequestAborted ?? CancellationToken.None);
-            _tagCacheService.WarmLogosForItems(accessibleItems, HttpContext?.RequestAborted ?? CancellationToken.None);
+            await _tagCacheService.WarmSourceRatingsForRequestAsync(accessibleItems, HttpContext?.RequestAborted ?? CancellationToken.None).ConfigureAwait(false);
+            await _tagCacheService.WarmLogosForItemsAsync(accessibleItems, HttpContext?.RequestAborted ?? CancellationToken.None).ConfigureAwait(false);
             _tagCacheService.QueueScenesRefresh(accessibleItems);
             var results = new List<object>(accessibleItems.Length);
+
+            if (stripTagsEnabled && spoilerMovieScope != null) SpoilerTagDataStripper.NameSeries(spoilerPolicy!, accessibleItems, spoilerMovieScope);
+
+            // The files of all of them, and of the episodes that stand for a series or season, in two questions.
+            var firstEpisodes = accessibleItems.Where(item => item is MediaBrowser.Controller.Entities.TV.Series or MediaBrowser.Controller.Entities.TV.Season)
+                .DistinctBy(item => item.Id).ToDictionary(item => item.Id, item => TagEpisodeSelector.LikelyFirst(_libraryManager, item, user));
+            var media = _tagCacheService.ReadMedia([.. accessibleItems.Where(item => !item.IsFolder), .. firstEpisodes.Values.OfType<BaseItem>()]);
+            IReadOnlyList<MediaSourceInfo> MediaOf(BaseItem item) => media.TryGetValue(item.Id, out var source) ? [source] : item.GetMediaSources(false);
 
             // Process items sequentially (Jellyfin library manager is not fully thread-safe for GetMediaSources).
             foreach (var item in accessibleItems)
@@ -521,8 +685,68 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 var kind = item.GetBaseItemKind();
                 var isContainer = kind == BaseItemKind.Series || kind == BaseItemKind.Season;
                 var spoilerStub = stripTagsEnabled
-                    ? _spoilerTagDataStripper.GetTagDataStub(spoilerPolicy!, user, item)
+                    ? _spoilerTagDataStripper.GetTagDataStub(spoilerPolicy!, user, item, spoilerMovieScope)
                     : Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerTagDataStub.None;
+                // A further file or an extra of a guarded title has no tags of its own to keep.
+                if (spoilerStub != SpoilerTagDataStub.None && item is Video and not (MediaBrowser.Controller.Entities.Movies.Movie or MediaBrowser.Controller.Entities.TV.Episode))
+                {
+                    results.Add(new { Id = item.Id, Type = kind.ToString() });
+                    continue;
+                }
+
+                // What the tags say of all its episodes or members, as the server cache has it. Without an entry for the
+                // container (cache off, idle or excluded) this reads the media of every episode, and says nothing of a
+                // collection; callers that never show it (the details page's audio languages) opt out.
+                var hidesTags = spStripGenres && spoilerStub != SpoilerTagDataStub.None;
+                var containerTags = qualitySummary && (isContainer || kind == BaseItemKind.BoxSet) && !hidesTags
+                    ? _tagCacheService.GetContainerTagsForUser(item, user) : null;
+                var stubSummary = containerTags?.QualitySummary is { } namedSummary && spoilerPolicy?.SanitizeTitleStreams == true ? SpoilerTagDataStripper.WithoutNames(namedSummary) : containerTags?.QualitySummary;
+
+                // First episode lookup for Series/Season
+                object? firstEpisodeData = null;
+                if (isContainer && !hidesTags)
+                {
+                    // Use the same stream-bearing episode as the server cache,
+                    // retaining user access filters for this request-time lookup.
+                    var epRef = TagEpisodeSelector.GetFirstEpisode(_libraryManager, item, user, firstEpisodes.GetValueOrDefault(item.Id), episode => TagEpisodeSelector.HasAudioOrVideoStreams(MediaOf(episode)));
+                    var ofSeries = (item as MediaBrowser.Controller.Entities.TV.Season)?.SeriesId is { } parent && parent != Guid.Empty ? parent.ToString("N") : null;
+                    if (epRef != null && spoilerPolicy != null && _spoilerTagDataStripper.IsGuarded(spoilerPolicy.State, item.Id, kind.ToString(), ofSeries))
+                    {
+                        // Asked for by its id it comes without tags as long as it is unwatched. What stands on the poster of a
+                        // show or season has the rule of that one: its facts come here, stripped as in the cache entry.
+                        var facts = _spoilerTagDataStripper.StripEntry(spoilerPolicy, user, item, _tagCacheService.BuildFirstEpisodeFacts(kind, ofSeries, epRef, media.GetValueOrDefault(epRef.Id)), out _);
+                        if (facts.StreamData is { } streamData)
+                        {
+                            firstEpisodeData = new
+                            {
+                                Id = epRef.Id,
+                                Type = epRef.GetBaseItemKind().ToString(),
+                                Genres = facts.Genres,
+                                NeedsStreamFetch = false,
+                                Name = streamData.ItemName,
+                                Path = streamData.ItemPath,
+                                RunTimeTicks = streamData.RunTimeTicks,
+                                Source = facts.Source,
+                                Edition = facts.Edition,
+                                MediaStreams = streamData.Streams,
+                                MediaSources = streamData.Sources,
+                                DistinctQualities = streamData.DistinctQualities,
+                            };
+                        }
+                    }
+                    else if (epRef != null)
+                    {
+                        // The frontend fetches this episode's region-aware stream
+                        // projection from tag-data and shares it across renderers.
+                        firstEpisodeData = new
+                        {
+                            Id = epRef.Id,
+                            Type = epRef.GetBaseItemKind().ToString(),
+                            Genres = epRef.Genres,
+                            NeedsStreamFetch = true
+                        };
+                    }
+                }
 
                 // Spoiler Guard tag-strip: for an unwatched Episode of a guarded
                 // series, return an Id+Type-only stub so the frontend tag renderers
@@ -531,16 +755,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 if (spoilerStub == Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerTagDataStub.Episode
                     && item is MediaBrowser.Controller.Entities.TV.Episode spEp)
                 {
-                    // When SpoilerReplaceTitle is on, the field-strip filter rewrites
-                    // Name to "Season X, Episode Y"; the stub must agree — leaking the
-                    // raw Name here would defeat the title toggle.
-                    string? stubName = item.Name;
-                    if (spReplaceTitle
-                        && spEp.IndexNumber.HasValue
-                        && spEp.ParentIndexNumber.HasValue)
-                    {
-                        stubName = $"Season {spEp.ParentIndexNumber.Value}, Episode {spEp.IndexNumber.Value}";
-                    }
+                    // The field-strip filter's name, also for an episode without numbers.
+                    var stubName = spReplaceTitle ? SpoilerFieldStripFilter.HiddenEpisodeName(spEp.ParentIndexNumber, spEp.IndexNumber, spoilerCfg!) : item.Name;
 
                     // Compute MediaStreams when SpoilerStripTags is off so quality /
                     // language overlays still render under rating-only strip.
@@ -551,51 +767,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     // stripped episodes only is the correct trade-off.
                     List<object>? stubStreams = null;
                     List<object>? stubSources = null;
-                    string[]? stubSubtitles = null;
+                    string[]? stubSubtitles = null, stubSdhSubtitles = null;
                     if (!spStripGenres)
                     {
                         var stubMediaSources =
-                            SelectTagDataMediaSources(spEp.GetMediaSources(false));
+                            SelectTagDataMediaSources(MediaOf(spEp));
                         stubSubtitles = TagDataSubtitleLanguages(stubMediaSources);
-                        stubStreams = stubMediaSources
-                            .SelectMany(source => MediaStreamLanguageResolver.Resolve(source, spEp.Path, _matroskaLanguageCache).Select(r => (SourceId: source.Id, Resolved: r)))
-                            .Where(resolved =>
-                                resolved.Resolved.Stream.Type == MediaStreamType.Video
-                                || resolved.Resolved.Stream.Type == MediaStreamType.Audio
-                                || resolved.Resolved.Stream.Type == MediaStreamType.Subtitle)
-                            .Select(resolved =>
-                            {
-                                var s = resolved.Resolved.Stream;
-                                return (object)new
-                                {
-                                    Type = s.Type.ToString(),
-                                    SourceId = resolved.SourceId,
-                                    Language = resolved.Resolved.Language,
-                                    Codec = s.Codec,
-                                    CodecTag = s.CodecTag,
-                                    Profile = s.Profile,
-                                    Height = s.Height,
-                                    Width = s.Width,
-                                    AspectRatio = s.AspectRatio,
-                                    RealFrameRate = s.RealFrameRate,
-                                    AverageFrameRate = s.AverageFrameRate,
-                                    IsInterlaced = s.IsInterlaced,
-                                    IsHearingImpaired = SubtitleAccessibility.IsSdh(s.IsHearingImpaired, s.Title, s.DisplayTitle),
-                                    Title = default(string?),
-                                    Channels = s.Channels,
-                                    ChannelLayout = s.ChannelLayout,
-                                    VideoRangeType = s.VideoRangeType,
-                                    VideoRange = s.Type == MediaStreamType.Video ? Shared.MediaTags.PosterTags.Resolution.QualityTagRules.CoarseRange(s.VideoRangeType.ToString(), s.VideoRange.ToString()) : null,
-                                    // DisplayTitle's GETTER prepends the raw Title field,
-                                    // which on user-muxed mkvs (MakeMKV / Plex / Sonarr
-                                    // renamers) commonly carries the episode name — under
-                                    // SpoilerReplaceTitle that leaks via the stream projection.
-                                    // Null it; qualitytags.js recomputes overlay text from
-                                    // Codec / Height / VideoRangeType / Profile, not Title.
-                                    DisplayTitle = default(string?),
-                                };
-                            })
-                            .ToList();
+                        stubSdhSubtitles = TagDataSubtitleLanguages(stubMediaSources, onlySdh: true);
+                        stubStreams = TagDataStreams(stubMediaSources, spEp.Path, hideNames: true);
                         // stubSources stays null — see comment above.
                     }
 
@@ -610,6 +789,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                         CommunityRating = spStripRatings ? (float?)null : spEp.CommunityRating,
                         CriticRating = spStripRatings ? (float?)null : spEp.CriticRating,
                         Ratings = spStripRatings ? null : _tagCacheService.GetSourceRatings(spEp),
+                        RatingsPending = !spStripRatings && _tagCacheService.SourceRatingsPending(spEp) ? true : (bool?)null,
+                        RatingsRefreshAt = spStripRatings ? null : _tagCacheService.SourceRatingsRefreshAt(spEp),
                         // Hide tags strips the Logos group like genres (shared/native strip too).
                         Logos = spStripGenres ? null : _tagCacheService.GetLogos(spEp),
                         OfficialRating = ResolveTagDataOfficialRating(spEp, seriesOnly: spStripRatings),
@@ -627,6 +808,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                         MediaStreams = stubStreams,
                         MediaSources = stubSources,
                         SubtitleLanguages = stubSubtitles,
+                        SdhSubtitleLanguages = stubSdhSubtitles,
                         FirstEpisode = (object?)null,
                         // Align with the field-strip filter (which empties Tags).
                         Tags = spStripGenres ? Array.Empty<string>() : (spEp.Tags ?? Array.Empty<string>()),
@@ -661,6 +843,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                         CommunityRating = spStripRatings ? (float?)null : spSeries.CommunityRating,
                         CriticRating = spStripRatings ? (float?)null : spSeries.CriticRating,
                         Ratings = spStripRatings ? null : _tagCacheService.GetSourceRatings(spSeries),
+                        RatingsPending = !spStripRatings && _tagCacheService.SourceRatingsPending(spSeries) ? true : (bool?)null,
+                        RatingsRefreshAt = spStripRatings ? null : _tagCacheService.SourceRatingsRefreshAt(spSeries),
                         Awards = spStripRatings ? null : _tagCacheService.GetAwards(spSeries),
                         Logos = spStripGenres ? null : _tagCacheService.GetLogos(spSeries),
                         OfficialRating = ResolveTagDataOfficialRating(spSeries),
@@ -674,7 +858,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                         Path = (string?)null,
                         MediaStreams = (List<object>?)null,
                         MediaSources = (List<object>?)null,
-                        FirstEpisode = (object?)null,
+                        AudioLanguages = containerTags?.AudioLanguages,
+                        PartialAudioLanguages = containerTags?.PartialAudioLanguages,
+                        SubtitleLanguages = containerTags?.SubtitleLanguages,
+                        SdhSubtitleLanguages = containerTags?.SdhSubtitleLanguages,
+                        QualitySummary = stubSummary,
+                        FirstEpisode = firstEpisodeData,
                         Tags = spStripGenres ? Array.Empty<string>() : (spSeries.Tags ?? Array.Empty<string>()),
                         DateCreated = Services.TagCacheService.ToUnixMilliseconds(spSeries.DateCreated),
                         PremiereDate = TagDataPremiereDate(spSeries),
@@ -700,45 +889,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     string? stubName = item.Name;
 
                     List<object>? stubStreams = null;
-                    string[]? stubSubtitles = null;
+                    string[]? stubSubtitles = null, stubSdhSubtitles = null;
                     if (!spStripGenres)
                     {
                         var stubMs =
-                            SelectTagDataMediaSources(spMovie.GetMediaSources(false));
+                            SelectTagDataMediaSources(MediaOf(spMovie));
                         stubSubtitles = TagDataSubtitleLanguages(stubMs);
-                        stubStreams = stubMs
-                            .SelectMany(source => MediaStreamLanguageResolver.Resolve(source, spMovie.Path, _matroskaLanguageCache).Select(r => (SourceId: source.Id, Resolved: r)))
-                            .Where(resolved =>
-                                resolved.Resolved.Stream.Type == MediaStreamType.Video
-                                || resolved.Resolved.Stream.Type == MediaStreamType.Audio
-                                || resolved.Resolved.Stream.Type == MediaStreamType.Subtitle)
-                            .Select(resolved =>
-                            {
-                                var s = resolved.Resolved.Stream;
-                                return (object)new
-                                {
-                                    Type = s.Type.ToString(),
-                                    SourceId = resolved.SourceId,
-                                    Language = resolved.Resolved.Language,
-                                    Codec = s.Codec,
-                                    CodecTag = s.CodecTag,
-                                    Profile = s.Profile,
-                                    Height = s.Height,
-                                    Width = s.Width,
-                                    AspectRatio = s.AspectRatio,
-                                    RealFrameRate = s.RealFrameRate,
-                                    AverageFrameRate = s.AverageFrameRate,
-                                    IsInterlaced = s.IsInterlaced,
-                                    IsHearingImpaired = SubtitleAccessibility.IsSdh(s.IsHearingImpaired, s.Title, s.DisplayTitle),
-                                    Title = default(string?),
-                                    Channels = s.Channels,
-                                    ChannelLayout = s.ChannelLayout,
-                                    VideoRangeType = s.VideoRangeType,
-                                    VideoRange = s.Type == MediaStreamType.Video ? Shared.MediaTags.PosterTags.Resolution.QualityTagRules.CoarseRange(s.VideoRangeType.ToString(), s.VideoRange.ToString()) : null,
-                                    DisplayTitle = default(string?),
-                                };
-                            })
-                            .ToList();
+                        stubSdhSubtitles = TagDataSubtitleLanguages(stubMs, onlySdh: true);
+                        stubStreams = TagDataStreams(stubMs, spMovie.Path, hideNames: true);
                     }
 
                     results.Add(new
@@ -749,6 +907,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                         CommunityRating = spStripRatings ? (float?)null : spMovie.CommunityRating,
                         CriticRating = spStripRatings ? (float?)null : spMovie.CriticRating,
                         Ratings = spStripRatings ? null : _tagCacheService.GetSourceRatings(spMovie),
+                        RatingsPending = !spStripRatings && _tagCacheService.SourceRatingsPending(spMovie) ? true : (bool?)null,
+                        RatingsRefreshAt = spStripRatings ? null : _tagCacheService.SourceRatingsRefreshAt(spMovie),
                         Awards = spStripRatings ? null : _tagCacheService.GetAwards(spMovie),
                         Logos = spStripGenres ? null : _tagCacheService.GetLogos(spMovie),
                         Scenes = spStripGenres ? null : _tagCacheService.GetScenes(spMovie),
@@ -764,6 +924,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                         MediaStreams = stubStreams,
                         MediaSources = default(List<object>),
                         SubtitleLanguages = stubSubtitles,
+                        SdhSubtitleLanguages = stubSdhSubtitles,
                         FirstEpisode = (object?)null,
                         Tags = spStripGenres ? Array.Empty<string>() : (spMovie.Tags ?? Array.Empty<string>()),
                         DateCreated = Services.TagCacheService.ToUnixMilliseconds(spMovie.DateCreated),
@@ -785,20 +946,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 if (spoilerStub == Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerTagDataStub.Season
                     && item is MediaBrowser.Controller.Entities.TV.Season spSeason)
                 {
-                    string? stubName = item.Name;
-                    if (spReplaceTitle && spSeason.IndexNumber.HasValue)
-                    {
-                        stubName = $"Season {spSeason.IndexNumber.Value}";
-                    }
+                    var stubName = spReplaceTitle ? SpoilerFieldStripFilter.HiddenSeasonName(spSeason.IndexNumber, spoilerCfg!) : item.Name;
                     var seasonFacts = TagDataEpisodeFacts(spSeason);
                     results.Add(new
                     {
                         Id = item.Id,
                         Type = kind.ToString(),
-                        Genres = spStripGenres ? Array.Empty<string>() : (spSeason.Genres ?? Array.Empty<string>()),
+                        Genres = spStripGenres ? Array.Empty<string>() : (TagDataGenres(spSeason) ?? Array.Empty<string>()),
                         CommunityRating = spStripRatings ? (float?)null : spSeason.CommunityRating,
                         CriticRating = spStripRatings ? (float?)null : spSeason.CriticRating,
                         Ratings = spStripRatings ? null : _tagCacheService.GetSourceRatings(spSeason),
+                        RatingsPending = !spStripRatings && _tagCacheService.SourceRatingsPending(spSeason) ? true : (bool?)null,
+                        RatingsRefreshAt = spStripRatings ? null : _tagCacheService.SourceRatingsRefreshAt(spSeason),
                         Logos = spStripGenres ? null : _tagCacheService.GetLogos(spSeason),
                         OfficialRating = ResolveTagDataOfficialRating(spSeason, seriesOnly: spStripRatings),
                         LibraryId = TagDataLibraryId(spSeason),
@@ -811,7 +970,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                         Path = (string?)null,
                         MediaStreams = (List<object>?)null,
                         MediaSources = (List<object>?)null,
-                        FirstEpisode = (object?)null,
+                        AudioLanguages = containerTags?.AudioLanguages,
+                        PartialAudioLanguages = containerTags?.PartialAudioLanguages,
+                        SubtitleLanguages = containerTags?.SubtitleLanguages,
+                        SdhSubtitleLanguages = containerTags?.SdhSubtitleLanguages,
+                        QualitySummary = stubSummary,
+                        FirstEpisode = firstEpisodeData,
                         Tags = spStripGenres ? Array.Empty<string>() : (spSeason.Tags ?? Array.Empty<string>()),
                         DateCreated = Services.TagCacheService.ToUnixMilliseconds(spSeason.DateCreated),
                         LatestEpisodeAdded = seasonFacts.LatestAdded,
@@ -832,46 +996,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 if (!isContainer)
                 {
                     var mediaSources =
-                        SelectTagDataMediaSources(item.GetMediaSources(false));
+                        SelectTagDataMediaSources(MediaOf(item));
                     namingTags = Shared.MediaTags.MediaNamingTags.Detect(item.Path, mediaSources, item.Name, item.OriginalTitle);
                     subtitleLanguages = TagDataSubtitleLanguages(mediaSources);
-                    sdhSubtitleLanguages = mediaSources.SelectMany(source => source.MediaStreams ?? new List<MediaStream>())
-                        .Where(stream => stream.Type == MediaStreamType.Subtitle && !stream.IsForced && SubtitleAccessibility.IsSdh(stream.IsHearingImpaired, stream.Title, stream.DisplayTitle))
-                        .Select(stream => Services.TagCacheService.NormalizeStreamLanguage(stream.Language)).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+                    sdhSubtitleLanguages = TagDataSubtitleLanguages(mediaSources, onlySdh: true);
                     // OPT-5: Only include fields tag renderers need from MediaStreams
-                    trimmedStreams = mediaSources
-                        .SelectMany(source => MediaStreamLanguageResolver.Resolve(source, item.Path, _matroskaLanguageCache).Select(r => (SourceId: source.Id, Resolved: r)))
-                        .Where(resolved =>
-                            resolved.Resolved.Stream.Type == MediaStreamType.Video
-                            || resolved.Resolved.Stream.Type == MediaStreamType.Audio
-                            || (resolved.Resolved.Stream.Type == MediaStreamType.Subtitle && !resolved.Resolved.Stream.IsForced))
-                        .Select(resolved =>
-                        {
-                            var s = resolved.Resolved.Stream;
-                            return (object)new
-                            {
-                                Type = s.Type.ToString(),
-                                SourceId = resolved.SourceId,
-                                Language = resolved.Resolved.Language,
-                                Codec = s.Codec,
-                                CodecTag = s.CodecTag,
-                                Profile = s.Profile,
-                                Height = s.Height,
-                                Width = s.Width,
-                                AspectRatio = s.AspectRatio,
-                                RealFrameRate = s.RealFrameRate,
-                                AverageFrameRate = s.AverageFrameRate,
-                                IsInterlaced = s.IsInterlaced,
-                                IsHearingImpaired = s.IsHearingImpaired,
-                                Title = s.Title,
-                                Channels = s.Channels,
-                                ChannelLayout = s.ChannelLayout,
-                                VideoRangeType = s.VideoRangeType,
-                                    VideoRange = s.Type == MediaStreamType.Video ? Shared.MediaTags.PosterTags.Resolution.QualityTagRules.CoarseRange(s.VideoRangeType.ToString(), s.VideoRange.ToString()) : null,
-                                DisplayTitle = s.DisplayTitle,
-                            };
-                        })
-                        .ToList();
+                    trimmedStreams = TagDataStreams(mediaSources, item.Path, hideNames: false);
                     // Include filenames only (not full paths) for IMAX/3D/media-stub detection.
                     // Full server paths are not exposed to avoid disclosing filesystem layout.
                     trimmedSources = mediaSources
@@ -894,27 +1024,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                         .ToList();
                 }
 
-                // First episode lookup for Series/Season
-                object? firstEpisodeData = null;
-                if (isContainer)
-                {
-                    // Use the same stream-bearing episode as the server cache,
-                    // retaining user access filters for this request-time lookup.
-                    var epRef = TagEpisodeSelector.GetFirstEpisode(_libraryManager, item, user);
-                    if (epRef != null)
-                    {
-                        // The frontend fetches this episode's region-aware stream
-                        // projection from tag-data and shares it across renderers.
-                        firstEpisodeData = new
-                        {
-                            Id = epRef.Id,
-                            Type = epRef.GetBaseItemKind().ToString(),
-                            Genres = epRef.Genres,
-                            NeedsStreamFetch = true
-                        };
-                    }
-                }
-
                 var seriesId = (item is MediaBrowser.Controller.Entities.TV.Episode epItem) ? epItem.SeriesId
                              : (item is MediaBrowser.Controller.Entities.TV.Season sItem) ? sItem.SeriesId
                              : (Guid?)null;
@@ -924,7 +1033,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 {
                     Id = item.Id,
                     Type = kind.ToString(),
-                    Genres = item.Genres,
+                    Genres = TagDataGenres(item),
                     CommunityRating = item.CommunityRating,
                     CriticRating = item.CriticRating,
                     Ratings = _tagCacheService.GetSourceRatings(item),
@@ -947,11 +1056,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     Edition = namingTags.Edition,
                     MediaStreams = trimmedStreams,
                     MediaSources = trimmedSources,
-                    SubtitleLanguages = subtitleLanguages,
-                    SdhSubtitleLanguages = sdhSubtitleLanguages,
+                    AudioLanguages = containerTags?.AudioLanguages,
+                    PartialAudioLanguages = containerTags?.PartialAudioLanguages,
+                    SubtitleLanguages = containerTags?.SubtitleLanguages ?? subtitleLanguages,
+                    SdhSubtitleLanguages = containerTags?.SdhSubtitleLanguages ?? sdhSubtitleLanguages,
                     Scenes = _tagCacheService.GetScenes(item),
                     FirstEpisode = firstEpisodeData,
-                    QualitySummary = isContainer ? _tagCacheService.GetQualitySummaryForUser(item, user) : null,
+                    QualitySummary = containerTags?.QualitySummary,
                     DateCreated = Services.TagCacheService.ToUnixMilliseconds(item.DateCreated),
                     PremiereDate = TagDataPremiereDate(item),
                     LatestEpisodeAdded = episodeFacts.LatestAdded,
@@ -962,8 +1073,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     SeasonAddedSpan = episodeFacts.Facts?.AddedSpan,
                     EpisodeIndex = latestEpisode && item is MediaBrowser.Controller.Entities.TV.Episode statusEpisode
                         ? _tagCacheService.BuildStatusEpisodeIndex(statusEpisode, user, out _) : null,
-                    // Episodes: their numbers, for the premiere/finale badges.
-                    IndexNumber = item is MediaBrowser.Controller.Entities.TV.Episode numbered ? numbered.IndexNumber : null,
+                    // Seasons and episodes: their numbers, for the premiere/finale badges and the user-review chip.
+                    IndexNumber = item is MediaBrowser.Controller.Entities.TV.Episode or MediaBrowser.Controller.Entities.TV.Season ? item.IndexNumber : null,
                     ParentIndexNumber = item is MediaBrowser.Controller.Entities.TV.Episode numberedIn ? numberedIn.ParentIndexNumber : null,
                 });
             }

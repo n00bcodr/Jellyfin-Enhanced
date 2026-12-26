@@ -54,6 +54,10 @@
       "category": "Configuration"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/FileSwap.cs",
+      "category": "Configuration"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/LanguageTagDisplaySettings.cs",
       "category": "Configuration"
     },
@@ -82,6 +86,10 @@
       "category": "Configuration"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/RememberedFile.cs",
+      "category": "Configuration"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/TagHiddenValues.cs",
       "category": "Configuration"
     },
@@ -103,6 +111,14 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfigurationManager.cs",
+      "category": "Configuration"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserDocumentTooLargeException.cs",
+      "category": "Configuration"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/autosave.css",
       "category": "Configuration"
     },
     {
@@ -190,6 +206,102 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/ArrSearchServiceRegistration.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.Progress.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Models/ArrPathMapping.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Models/ArrResolvedItem.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Models/ArrSearchModels.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/PublicApi/ArrSearchApi.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/Acquire/BridgeHydration.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/Acquire/BridgeImportReadiness.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/Acquire/BridgePaths.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/Acquire/JellyfinBridge.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/Acquire/JellyfinLibraryAccess.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/ArrActionService.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/ArrArrivalService.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/ArrHttp.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/ArrInstanceConfiguration.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/ArrItemResolver.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/ArrManageQueue.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/ArrProgressConfiguration.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/ArrProgressService.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/ArrQueueSnapshot.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/ArrReleaseHandles.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/ArrSearchMapping.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/Services/ArrTargetResolver.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Bookmarks/JeBookmarksController.cs",
       "category": "Features"
     },
@@ -242,6 +354,10 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.ItemPage.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.Reviews.cs",
       "category": "Features"
     },
@@ -262,6 +378,10 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/Services/CappedSave.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/Services/DoesTheDogDieService.cs",
       "category": "Features"
     },
@@ -278,7 +398,15 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/Services/ProviderCache.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/Services/ReviewTranslationService.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/Services/UserLookupBudget.cs",
       "category": "Features"
     },
     {
@@ -302,11 +430,39 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/JeDownloadsController.PendingCount.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/JeDownloadsController.Requests.cs",
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/JeDownloadsController.StatusChanges.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/JeDownloadsController.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/Services/ArrOrphanLookup.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/Services/RequestStatusChanges.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/Services/RequestedTitleFetches.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/Services/SeerrDetailGate.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/Services/SeerrRequestActions.cs",
       "category": "Features"
     },
     {
@@ -315,6 +471,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/HiddenContent/HiddenContentServiceRegistration.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/HiddenContent/HiddenContentTitles.cs",
       "category": "Features"
     },
     {
@@ -347,6 +507,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.TagCache.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.TagEntries.cs",
       "category": "Features"
     },
     {
@@ -462,7 +626,15 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/LeavingFilms.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/LeavingSoonHomeSection.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/LeavingSoonLibraryFacts.cs",
       "category": "Features"
     },
     {
@@ -502,7 +674,15 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/ReclaimerrFilms.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/ReclaimerrOverview.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/RemovalToolJson.cs",
       "category": "Features"
     },
     {
@@ -534,6 +714,34 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/BulkMediaReader.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/ContainerLanguages.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/ItemAccess.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/LanguageIdentities.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheAccessReconcile.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheAccessWarm.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheAfterSave.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheAwards.cs",
       "category": "Features"
     },
@@ -542,11 +750,55 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheContainerEpisodes.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheCustomTags.cs",
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheEntryBuilder.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheEntryReader.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheEntryStore.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheFacetStamps.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheFailedBuilds.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheFreshRead.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheFullBuild.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheIdle.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheInheritance.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheJournal.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheLeanWire.cs",
       "category": "Features"
     },
     {
@@ -558,6 +810,10 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheMediaFacts.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheMonitor.cs",
       "category": "Features"
     },
@@ -566,7 +822,19 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCachePieces.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheReconcile.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheResponseBody.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheReviewedTitles.cs",
       "category": "Features"
     },
     {
@@ -574,11 +842,51 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheSerializedItems.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheServerMode.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheService.cs",
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheSnapshot.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheSnapshotReader.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheSourceRatings.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheStatusLists.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheStringCanonicalizer.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheUpdateQueue.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheUserAccess.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheUserFilter.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheUserReads.cs",
       "category": "Features"
     },
     {
@@ -607,6 +915,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Tasks/RefreshLeavingSoonTagsTask.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Events/LiveAccountChanges.cs",
       "category": "Features"
     },
     {
@@ -646,7 +958,23 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Services/FirstPageWarmUp.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Services/LivePushService.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Services/OtherBuildScript.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Services/ScriptInjectionStartupFilter.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Services/SignedOutConfig.cs",
       "category": "Features"
     },
     {
@@ -718,6 +1046,10 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/Services/AutoRequestSender.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/Services/AutoSeasonRequestMonitor.cs",
       "category": "Features"
     },
@@ -734,6 +1066,10 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/Services/LibraryWatchlists.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/Services/MovieCollectionsBatch.cs",
       "category": "Features"
     },
@@ -747,6 +1083,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/Services/SeerrScanTriggerService.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/Services/SeerrTaskException.cs",
       "category": "Features"
     },
     {
@@ -814,6 +1154,10 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/SpoilerGuard/Services/SpoilerBlurImageFilter.ParentArt.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/SpoilerGuard/Services/SpoilerBlurImageFilter.cs",
       "category": "Features"
     },
@@ -827,6 +1171,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/SpoilerGuard/Services/SpoilerLibraryAddAutoEnabler.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/SpoilerGuard/Services/SpoilerLiveSessionListener.cs",
       "category": "Features"
     },
     {
@@ -862,7 +1210,39 @@
       "category": "Infrastructure"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Hosting/OwnThread.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Http/AsSentAttribute.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Http/BodyLimits.cs",
+      "category": "Infrastructure"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Http/JeControllerBase.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Http/LiveStampAttribute.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Http/SilentServiceHandler.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Http/TooLargeBodyAttribute.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Identity/AllUsers.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Identity/RememberedUsers.cs",
       "category": "Infrastructure"
     },
     {
@@ -870,7 +1250,39 @@
       "category": "Infrastructure"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Identity/UserCopy.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Identity/UserIdList.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Identity/UserIdentityCache.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Identity/UserLookupMemo.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Identity/UserRow.cs",
+      "category": "Infrastructure"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Identity/UserTopologyEvents.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Logging/LogText.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Persistence/DatabaseStamp.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Persistence/OwnerOnlyFile.cs",
       "category": "Infrastructure"
     },
     {
@@ -879,6 +1291,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Persistence/UserConfigurationDocument.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Persistence/WholeFile.cs",
       "category": "Infrastructure"
     },
     {
@@ -946,6 +1362,18 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Arr/ArrReads.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Arr/ArrServiceNames.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Arr/ArrTagReader.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Arr/ArrType.cs",
       "category": "Shared"
     },
@@ -954,11 +1382,31 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Arr/ConfiguredAddressHttp.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Arr/GuardedConnect.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Arr/ProviderHelper.cs",
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Arr/PublicServiceHttp.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Arr/RadarrService.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Arr/SharedRead.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Arr/SonarrNextAiring.cs",
       "category": "Shared"
     },
     {
@@ -970,6 +1418,10 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Branding/UploadedImage.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/HiddenContent/HiddenContentDefaults.cs",
       "category": "Shared"
     },
@@ -978,7 +1430,15 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/HiddenContent/HiddenContentNames.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/HiddenContent/HiddenContentResponseFilter.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Host/FailureReasons.cs",
       "category": "Shared"
     },
     {
@@ -986,7 +1446,15 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Host/OutageLog.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/ItemLibraryResolver.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/LargeReadLog.cs",
       "category": "Shared"
     },
     {
@@ -994,7 +1462,43 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/LibraryManagerExtensions.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/LibraryReads.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/LibrarySeriesResolver.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/NumberedTitles.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/UserDisplayResolver.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/VisibleItems.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Limits/BoundedMap.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Limits/CallerBudget.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Live/IRunsAfterSave.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Live/LiveState.cs",
       "category": "Shared"
     },
     {
@@ -1003,6 +1507,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Mdblist/MdblistRatings.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Media/SettledFile.cs",
       "category": "Shared"
     },
     {
@@ -1122,6 +1630,14 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/PureMemo.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/SavedStreamData.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/SeriesQualityAggregation.cs",
       "category": "Shared"
     },
@@ -1135,6 +1651,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/TagCacheEntry.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/TagCacheFacetPatch.cs",
       "category": "Shared"
     },
     {
@@ -1162,7 +1682,27 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Parental/ParentalTitleBatch.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Parental/SeerrCertificationExtractor.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Parental/SeerrParentalFilter.Lists.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Parental/SeerrParentalFilter.Lookup.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Parental/SeerrParentalFilter.Paths.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Parental/SeerrParentalFilter.Title.cs",
       "category": "Shared"
     },
     {
@@ -1171,6 +1711,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Parental/SeerrTagSignatureExtractor.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Reviews/OrphanedReviewAuthors.cs",
       "category": "Shared"
     },
     {
@@ -1202,6 +1746,14 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrAddresses.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrAvatarPath.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrCaches.cs",
       "category": "Shared"
     },
@@ -1210,7 +1762,51 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrLibraryItems.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrLinkedUsers.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrMainSettings.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrOwnRequests.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrPendingRequestCount.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrPeople.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrQuotas.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrRequestLists.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrRequestOutcome.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrRequestPages.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrResponseCache.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrServices.cs",
       "category": "Shared"
     },
     {
@@ -1218,11 +1814,27 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrUserListDownloads.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrUserLookup.cs",
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrUserPages.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/ServiceAnswerSource.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Sessions/ActiveSessionsService.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Settings/ConfigurationPageFields.cs",
       "category": "Shared"
     },
     {
@@ -1238,7 +1850,39 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/ArrivingTitles.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/ImageTagDecoration.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/MovieGuardEntries.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/MovieScopeBatch.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/MovieVersionIndex.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SeriesAnswers.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SeriesPage.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SeriesProgressReader.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SpoilerFieldStripFilter.ActivityLog.cs",
       "category": "Shared"
     },
     {
@@ -1246,7 +1890,23 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SpoilerFieldStripFilter.Download.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SpoilerFieldStripFilter.ItemUpdate.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SpoilerFieldStripFilter.MediaSources.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SpoilerFieldStripFilter.Seasons.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SpoilerFieldStripFilter.WatchedState.cs",
       "category": "Shared"
     },
     {
@@ -1286,7 +1946,15 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SpoilerUserResolver.GuardedTitles.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SpoilerUserResolver.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/StackedParts.cs",
       "category": "Shared"
     },
     {
@@ -1294,7 +1962,23 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Text/LocaleFiles.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Text/PluralRules.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Tmdb/TmdbApiPath.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Tmdb/TmdbId.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Tmdb/TmdbPersonData.cs",
       "category": "Shared"
     },
     {
@@ -1304,6 +1988,10 @@
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Tmdb/WatchProvidersBatch.cs",
       "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/StartAhead.cs",
+      "category": "StartAhead.cs"
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Transport/BookmarkDocument.cs",
@@ -1342,6 +2030,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-entry.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-init.js",
       "category": "js"
     },
@@ -1358,6 +2050,26 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/arrival.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-cards.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-core.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-details.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-styles.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-custom-tab.js",
       "category": "js"
     },
@@ -1367,6 +2079,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-data.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-entry.js",
       "category": "js"
     },
     {
@@ -1387,6 +2103,26 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-styles.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-tab-badge.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-core.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-interactive.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-manage.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-menu.js",
       "category": "js"
     },
     {
@@ -1538,6 +2274,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-entry.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-init.js",
       "category": "js"
     },
@@ -1643,6 +2383,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/hiddencontent/hidden-content-page-cards.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/hiddencontent/hidden-content-page-entry.js",
       "category": "js"
     },
     {
@@ -1870,6 +2614,14 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/extras/leavingsoon-custom-tab.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/extras/leavingsoon-page.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/extras/login-image.js",
       "category": "js"
     },
@@ -1895,6 +2647,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-base.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-entry.js",
       "category": "js"
     },
     {
@@ -1935,6 +2691,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/modal.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-entry.js",
       "category": "js"
     },
     {
@@ -1983,6 +2743,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-data.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-entry.js",
       "category": "js"
     },
     {
@@ -2340,7 +3104,7 @@
       "method": "GetHostCompatibility",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Admin/JeAdminController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2349,7 +3113,7 @@
       "method": "GetJellyfinNetworkUrls",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Admin/JeAdminController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2358,7 +3122,18 @@
       "method": "PatchConfiguration",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Admin/JeAdminController.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
+        "RequestSizeLimit(PluginConfigurationPatch.MaxRequestBytes)",
+        "Produces(\"application/json\")"
+      ]
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/admin/settings",
+      "method": "PatchSettings",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Admin/JeAdminController.cs",
+      "following_attributes": [
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "RequestSizeLimit(PluginConfigurationPatch.MaxRequestBytes)",
         "Produces(\"application/json\")"
       ]
@@ -2369,7 +3144,7 @@
       "method": "GetWhatsNew",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Admin/JeAdminController.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -2379,7 +3154,7 @@
       "method": "DismissWhatsNew",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Admin/JeAdminController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2388,7 +3163,7 @@
       "method": "ValidateSonarr",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Admin/JeAdminController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2397,7 +3172,7 @@
       "method": "ValidateRadarr",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Admin/JeAdminController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2412,7 +3187,9 @@
       "path": "/JellyfinEnhanced/MaintenanceMode/Enable",
       "method": "EnableMaintenanceMode",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Admin/JeAdminController.cs",
-      "following_attributes": []
+      "following_attributes": [
+        "RequestSizeLimit(BodyLimits.List)"
+      ]
     },
     {
       "verb": "POST",
@@ -2436,6 +3213,90 @@
       "following_attributes": []
     },
     {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/progress",
+      "method": "GetProgress",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.Progress.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/progress/rev",
+      "method": "GetProgressRevision",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.Progress.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/progress/item/{id}",
+      "method": "GetItemProgress",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.Progress.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/progress/arrival",
+      "method": "GetArrival",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.Progress.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/search/context",
+      "method": "GetContext",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/search/auto",
+      "method": "AutoSearch",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/search/releases",
+      "method": "ListReleases",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/search/grab",
+      "method": "Grab",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/search/monitor",
+      "method": "Monitor",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/search/add-options",
+      "method": "GetAddOptions",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/search/add",
+      "method": "Add",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/search/status",
+      "method": "GetStatus",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/ArrSearch/JeArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
       "verb": "GET",
       "path": "/JellyfinEnhanced/user-settings/{userId}/bookmark-document",
       "method": "GetBookmarkDocument",
@@ -2451,7 +3312,8 @@
       "method": "MutateBookmarkDocument",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Bookmarks/JeBookmarksController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize",
+        "RequestSizeLimit(BodyLimits.UserDocument)"
       ]
     },
     {
@@ -2472,7 +3334,8 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Bookmarks/JeBookmarksController.cs",
       "following_attributes": [
         "Authorize",
-        "Produces(\"application/json\")"
+        "Produces(\"application/json\")",
+        "RequestSizeLimit(BodyLimits.UserDocument)"
       ]
     },
     {
@@ -2510,7 +3373,8 @@
       "method": "GetCalendarUserDataForEvents",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Calendar/JeCalendarController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize",
+        "RequestSizeLimit(BodyLimits.CalendarView)"
       ]
     },
     {
@@ -2526,7 +3390,8 @@
       "method": "PostEvent",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Catchup/JeCatchupController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize",
+        "RequestSizeLimit(BodyLimits.Event)"
       ]
     },
     {
@@ -2535,7 +3400,7 @@
       "method": "GetEvents",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Catchup/JeCatchupController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2544,7 +3409,7 @@
       "method": "GetSummary",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Catchup/JeCatchupController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2553,7 +3418,9 @@
       "method": "UploadBrandingImage",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Chrome/JeChromeController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
+        "RequestSizeLimit(BodyLimits.BrandingUpload)",
+        "RequestFormLimits(MultipartBodyLengthLimit = BodyLimits.BrandingUpload)"
       ]
     },
     {
@@ -2589,7 +3456,7 @@
       "method": "DeleteBrandingImage",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Chrome/JeChromeController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2607,7 +3474,7 @@
       "method": "BroadcastMessage",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Chrome/JeChromeController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2616,7 +3483,7 @@
       "method": "IdentifyUrl",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.Arr.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2625,7 +3492,7 @@
       "method": "GetSeriesSlug",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.Arr.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2634,7 +3501,7 @@
       "method": "GetSeriesSlugs",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.Arr.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2643,7 +3510,7 @@
       "method": "GetArrLinks",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.Arr.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2652,7 +3519,17 @@
       "method": "GetMovieInstances",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.Arr.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/item-page/{itemId}",
+      "method": "GetItemPage",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.ItemPage.cs",
+      "following_attributes": [
+        "Authorize",
+        "Produces(\"application/json\")"
       ]
     },
     {
@@ -2691,7 +3568,7 @@
       "method": "AdminUpsertReview",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.Reviews.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -2711,7 +3588,7 @@
       "method": "AdminListReviews",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.Reviews.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -2721,7 +3598,7 @@
       "method": "AdminDeleteReview",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.Reviews.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -2785,7 +3662,7 @@
       "method": "GetDoesTheDogDieUsage",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2823,7 +3700,7 @@
       "method": "GetMdblistAccountStatus",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -2878,11 +3755,30 @@
     },
     {
       "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/requests/pending-count",
+      "method": "GetPendingRequestCount",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/JeDownloadsController.PendingCount.cs",
+      "following_attributes": [
+        "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)",
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "GET",
       "path": "/JellyfinEnhanced/arr/requests",
       "method": "GetRequests",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/JeDownloadsController.Requests.cs",
       "following_attributes": [
         "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)",
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/requests/{requestId}/options",
+      "method": "GetRequestOptions",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/JeDownloadsController.Requests.cs",
+      "following_attributes": [
         "Authorize"
       ]
     },
@@ -2910,6 +3806,25 @@
       "path": "/JellyfinEnhanced/arr/requests/{requestId}",
       "method": "RemoveRequest",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/JeDownloadsController.Requests.cs",
+      "following_attributes": [
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/requests/status-changes",
+      "method": "GetRequestStatusChanges",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/JeDownloadsController.StatusChanges.cs",
+      "following_attributes": [
+        "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)",
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/requests/status-changes/seen",
+      "method": "MarkRequestStatusChangesSeen",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/JeDownloadsController.StatusChanges.cs",
       "following_attributes": [
         "Authorize"
       ]
@@ -2950,7 +3865,8 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/HiddenContent/JeHiddenContentController.cs",
       "following_attributes": [
         "Authorize",
-        "Produces(\"application/json\")"
+        "Produces(\"application/json\")",
+        "RequestSizeLimit(BodyLimits.UserDocument)"
       ]
     },
     {
@@ -2959,7 +3875,7 @@
       "method": "GetHiddenContentUsers",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/HiddenContent/JeHiddenContentController.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -2969,7 +3885,7 @@
       "method": "GetUserHiddenContentForAdmin",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/HiddenContent/JeHiddenContentController.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -2979,8 +3895,9 @@
       "method": "AdminUnhideForUser",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/HiddenContent/JeHiddenContentController.cs",
       "following_attributes": [
-        "Authorize",
-        "Produces(\"application/json\")"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
+        "Produces(\"application/json\")",
+        "RequestSizeLimit(BodyLimits.List)"
       ]
     },
     {
@@ -2989,8 +3906,9 @@
       "method": "AdminHideForUser",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/HiddenContent/JeHiddenContentController.cs",
       "following_attributes": [
-        "Authorize",
-        "Produces(\"application/json\")"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
+        "Produces(\"application/json\")",
+        "RequestSizeLimit(BodyLimits.List)"
       ]
     },
     {
@@ -3048,7 +3966,7 @@
       "method": "RebuildTagCache",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Admin.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -3057,7 +3975,7 @@
       "method": "GetTagCacheSummary",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Admin.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3067,7 +3985,7 @@
       "method": "GetLeavingSoonStatus",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Admin.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3077,7 +3995,7 @@
       "method": "RefreshLeavingSoon",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Admin.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3087,7 +4005,7 @@
       "method": "ExportAdminMediaTags",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Admin.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)",
         "Produces(\"application/json\")"
       ]
@@ -3098,7 +4016,7 @@
       "method": "PreviewAdminMediaTags",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Admin.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "RequestSizeLimit(PluginConfigurationPatch.MaxRequestBytes)",
         "Produces(\"application/json\")"
       ]
@@ -3131,7 +4049,7 @@
       "method": "GetMaintainerrItemState",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Maintainerr.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3141,7 +4059,7 @@
       "method": "MarkForMaintainerrRemoval",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Maintainerr.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3151,7 +4069,7 @@
       "method": "KeepFromMaintainerrRemoval",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Maintainerr.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3161,7 +4079,7 @@
       "method": "PostponeMaintainerrRemoval",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Maintainerr.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3171,7 +4089,7 @@
       "method": "ListQualityTagImages",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.QualityImages.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)"
       ]
     },
@@ -3181,7 +4099,7 @@
       "method": "UploadQualityTagImage",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.QualityImages.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "RequestSizeLimit(QualityTagImageStore.MaxFileBytes + (64 * 1024))",
         "RequestFormLimits(MultipartBodyLengthLimit = QualityTagImageStore.MaxFileBytes + (64 * 1024))"
       ]
@@ -3192,7 +4110,7 @@
       "method": "RemoveQualityTagImage",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.QualityImages.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -3210,7 +4128,7 @@
       "method": "GetReclaimerrOverview",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Reclaimerr.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3230,7 +4148,7 @@
       "method": "MarkForReclaimerrRemoval",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Reclaimerr.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3240,7 +4158,7 @@
       "method": "GetReclaimerrItemCopies",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Reclaimerr.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3250,7 +4168,7 @@
       "method": "KeepFromReclaimerrRemoval",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Reclaimerr.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3260,7 +4178,7 @@
       "method": "PostponeReclaimerrRemoval",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Reclaimerr.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3280,7 +4198,7 @@
       "method": "ApproveReclaimerrRequest",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Reclaimerr.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3290,7 +4208,7 @@
       "method": "DenyReclaimerrRequest",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Reclaimerr.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3300,8 +4218,9 @@
       "method": "ImportReclaimerrUsers",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Reclaimerr.cs",
       "following_attributes": [
-        "Authorize",
-        "Produces(\"application/json\")"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
+        "Produces(\"application/json\")",
+        "RequestSizeLimit(BodyLimits.List)"
       ]
     },
     {
@@ -3310,7 +4229,7 @@
       "method": "GetReclaimerrUserAudit",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Reclaimerr.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -3340,7 +4259,8 @@
       "method": "GetTagStyles",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize",
+        "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)"
       ]
     },
     {
@@ -3439,7 +4359,7 @@
       "method": "PreviewNativePosterTags",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -3536,6 +4456,16 @@
     },
     {
       "verb": "GET",
+      "path": "/JellyfinEnhanced/live",
+      "method": "GetLive",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/JePlatformController.Bootstrap.cs",
+      "following_attributes": [
+        "Authorize",
+        "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)"
+      ]
+    },
+    {
+      "verb": "GET",
       "path": "/JellyfinEnhanced/bootstrap",
       "method": "GetBootstrap",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/JePlatformController.Bootstrap.cs",
@@ -3564,7 +4494,8 @@
       "method": "TrackUsage",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/JePlatformController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize",
+        "RequestSizeLimit(BodyLimits.Event)"
       ]
     },
     {
@@ -3573,7 +4504,7 @@
       "method": "GetUsageReportedFields",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/JePlatformController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -3582,7 +4513,7 @@
       "method": "PreviewUsageReport",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/JePlatformController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -4035,7 +4966,7 @@
       "method": "SetJellyseerrIssueStatus",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/JeSeerrController.Issues.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -4080,7 +5011,7 @@
       "method": "GetJellyseerrArrSettings",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/JeSeerrController.Requests.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -4134,7 +5065,7 @@
       "method": "ValidateJellyseerr",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/JeSeerrController.Status.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -4143,7 +5074,7 @@
       "method": "TriggerJellyseerrRecentlyAddedScan",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/JeSeerrController.Status.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -4162,7 +5093,7 @@
       "method": "GetPermissionAudit",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/JeSeerrController.Status.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -4189,7 +5120,7 @@
       "method": "GetJellyseerrUsers",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/JeSeerrController.Users.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -4216,7 +5147,8 @@
       "method": "AddJellyseerrWatchlist",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/JeSeerrController.Users.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize",
+        "RequestSizeLimit(BodyLimits.Event)"
       ]
     },
     {
@@ -4225,7 +5157,7 @@
       "method": "SyncJellyseerrWatchlist",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/JeSeerrController.Users.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -4234,7 +5166,7 @@
       "method": "ImportJellyseerrUsers",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/JeSeerrController.Users.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -4261,7 +5193,7 @@
       "method": "ValidateTmdb",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/JeSeerrController.Users.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -4290,7 +5222,8 @@
       "method": "SaveRevisionedSettings",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Settings/JeSettingsController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize",
+        "RequestSizeLimit(BodyLimits.List)"
       ]
     },
     {
@@ -4310,7 +5243,8 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Settings/JeSettingsController.cs",
       "following_attributes": [
         "Authorize",
-        "Produces(\"application/json\")"
+        "Produces(\"application/json\")",
+        "RequestSizeLimit(BodyLimits.List)"
       ]
     },
     {
@@ -4329,7 +5263,7 @@
       "method": "ResetAllUsersSettings",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Settings/JeSettingsController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -4338,7 +5272,7 @@
       "method": "ApplyUserSettings",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Settings/JeSettingsController.cs",
       "following_attributes": [
-        "Authorize"
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
       ]
     },
     {
@@ -4390,7 +5324,7 @@
       "method": "PreviewSpoilerApplyExisting",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/SpoilerGuard/JeSpoilerGuardController.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -4400,7 +5334,7 @@
       "method": "StartSpoilerApplyExisting",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/SpoilerGuard/JeSpoilerGuardController.cs",
       "following_attributes": [
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -4411,7 +5345,7 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/SpoilerGuard/JeSpoilerGuardController.cs",
       "following_attributes": [
         "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)",
-        "Authorize",
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
         "Produces(\"application/json\")"
       ]
     },
@@ -7001,6 +7935,54 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "ArrSearchEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrSearchManageEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrStatusArtworkProgressEnabled",
+      "type": "bool",
+      "initializer": "true",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrArrivalEnabled",
+      "type": "bool",
+      "initializer": "true",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrBridgeStableSeconds",
+      "type": "int",
+      "initializer": "3",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrBridgeMetadataWaitMinutes",
+      "type": "int",
+      "initializer": "10",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "SonarrInstances",
       "type": "string",
       "initializer": "\"[]\"",
@@ -7505,6 +8487,14 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "TrustedUsers",
+      "type": "string",
+      "initializer": "string.Empty",
+      "constructor_assignment": "string.Empty",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "ActivityFeedEnabled",
       "type": "bool",
       "initializer": null,
@@ -7685,6 +8675,38 @@
       "type": "bool",
       "initializer": null,
       "constructor_assignment": "true",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "DownloadsTabBadgeEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "DownloadsTabBadgeAccent",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "DownloadsStatusBadgeEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "DownloadsStatusBadgeAccent",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
     },
     {
@@ -8261,14 +9283,6 @@
       "type": "string",
       "initializer": "\"\"",
       "constructor_assignment": "\"\"",
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
-    },
-    {
-      "class": "PluginConfiguration",
-      "name": "SpoilerBlurStrictRefresh",
-      "type": "bool",
-      "initializer": "false",
-      "constructor_assignment": "false",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
     },
     {
@@ -9356,6 +10370,14 @@
       "name": "ShowItemBitrate",
       "type": "bool",
       "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
+      "name": "RequestsStatusBadgeEnabled",
+      "type": "bool",
+      "initializer": "true",
       "constructor_assignment": null,
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
     },
@@ -10616,34 +11638,34 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
     },
     {
-      "class": "PendingWatchlistItem",
-      "name": "TmdbId",
+      "class": "RequestsSeen",
+      "name": "SeerrUserId",
       "type": "int",
       "initializer": null,
       "constructor_assignment": null,
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
     },
     {
-      "class": "PendingWatchlistItem",
-      "name": "MediaType",
-      "type": "string",
-      "initializer": "string.Empty",
-      "constructor_assignment": null,
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
-    },
-    {
-      "class": "PendingWatchlistItem",
-      "name": "RequestedAt",
-      "type": "System.DateTime",
+      "class": "RequestsSeen",
+      "name": "Seerr",
+      "type": "string?",
       "initializer": null,
       "constructor_assignment": null,
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
     },
     {
-      "class": "PendingWatchlistItems",
-      "name": "Items",
-      "type": "List<PendingWatchlistItem>",
-      "initializer": "new List<PendingWatchlistItem>()",
+      "class": "RequestsSeen",
+      "name": "SeenUpTo",
+      "type": "System.DateTime?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "RequestsSeen",
+      "name": "States",
+      "type": "Dictionary<string, string>",
+      "initializer": "new Dictionary<string, string>()",
       "constructor_assignment": null,
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
     },
@@ -10698,6 +11720,22 @@
     {
       "class": "WatchlistSyncState",
       "name": "UpdatedAt",
+      "type": "System.DateTime?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "WatchlistSyncState",
+      "name": "Seerr",
+      "type": "string?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "WatchlistSyncState",
+      "name": "AccountMadeAt",
       "type": "System.DateTime?",
       "initializer": null,
       "constructor_assignment": null,
@@ -11078,6 +12116,10 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfigurationManager.cs"
     },
     {
+      "literal": "spoilerblur.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfigurationManager.cs"
+    },
+    {
       "literal": "watchlist-sync-state.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfigurationManager.cs"
     },
@@ -11151,6 +12193,14 @@
     },
     {
       "literal": "hidden-content.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/JeDownloadsController.StatusChanges.cs"
+    },
+    {
+      "literal": "requests-seen.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Downloads/Services/RequestStatusChanges.cs"
+    },
+    {
+      "literal": "hidden-content.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/HiddenContent/Events/ContinueWatchingPlaybackEvents.cs"
     },
     {
@@ -11215,23 +12265,15 @@
     },
     {
       "literal": "settings.json",
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheLogos.cs"
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheIdle.cs"
     },
     {
       "literal": "tag-cache.json",
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheService.cs"
-    },
-    {
-      "literal": "settings.json",
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheSourceRatings.cs"
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagCache/TagCacheSnapshot.cs"
     },
     {
       "literal": "tag-logos.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/TagLogoService.cs"
-    },
-    {
-      "literal": "settings.json",
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Tasks/RefreshLeavingSoonTagsTask.cs"
     },
     {
       "literal": "Jellyfin.Plugin.JellyfinEnhanced.js.locales.{baseLang}.json",
@@ -11290,6 +12332,10 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Services/ClientScriptBundle.cs"
     },
     {
+      "literal": "settings.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Services/FirstPageWarmUp.cs"
+    },
+    {
       "literal": "discovery-filter-profiles.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/Services/DiscoveryFilterProfiles.cs"
     },
@@ -11326,6 +12372,10 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/SpoilerGuard/Services/SpoilerBlurImageFilter.cs"
     },
     {
+      "literal": "/openapi.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Http/SilentServiceHandler.cs"
+    },
+    {
       "literal": "config.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.cs"
     },
@@ -11340,6 +12390,38 @@
     {
       "literal": "hidden-content.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/HiddenContent/HiddenContentResponseFilter.cs"
+    },
+    {
+      "literal": "bookmark.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Live/LiveState.cs"
+    },
+    {
+      "literal": "elsewhere.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Live/LiveState.cs"
+    },
+    {
+      "literal": "hidden-content.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Live/LiveState.cs"
+    },
+    {
+      "literal": "processed-watchlist-items.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Live/LiveState.cs"
+    },
+    {
+      "literal": "requests-seen.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Live/LiveState.cs"
+    },
+    {
+      "literal": "settings.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Live/LiveState.cs"
+    },
+    {
+      "literal": "shortcuts.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Live/LiveState.cs"
+    },
+    {
+      "literal": "watchlist-sync-state.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Live/LiveState.cs"
     },
     {
       "literal": "maintenance-state.json",
@@ -11438,10 +12520,6 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel.js"
     },
     {
-      "literal": "/JellyfinEnhanced/locales/en.json",
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/translations.js"
-    },
-    {
       "literal": "ddd-triggers.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/js/others/doesthedogdie.js"
     },
@@ -11450,7 +12528,11 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/js/others/doesthedogdie.js"
     },
     {
-      "literal": "bookmark.json",
+      "literal": "component-groups.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js"
+    },
+    {
+      "literal": "component-scripts.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js"
     },
     {
@@ -11459,10 +12541,6 @@
     },
     {
       "literal": "hidden-content.json",
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js"
-    },
-    {
-      "literal": "settings.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js"
     },
     {
@@ -11660,10 +12738,10 @@
   ],
   "counts": {
     "build_targets": 1,
-    "files": 578,
-    "routes": 237,
-    "configuration_properties": 815,
-    "storage_references": 101,
+    "files": 769,
+    "routes": 256,
+    "configuration_properties": 828,
+    "storage_references": 111,
     "scheduled_tasks": 17,
     "locales": 33
   }

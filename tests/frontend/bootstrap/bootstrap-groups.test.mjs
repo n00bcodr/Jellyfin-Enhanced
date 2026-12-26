@@ -46,18 +46,18 @@ test('the groups file is well formed and lists modules in manifest order', () =>
 
 test('every group has a loading rule, and every rule and initializer names a real group', t => {
   const catalog = loaderCatalog(t);
-  const ruled = catalog.groups.map(group => group.id);
+  const ruled = Object.keys(catalog.groups);
   const lazy = groups.map(group => group.id).filter(id => id !== 'core');
   assert.deepEqual([...ruled].sort(), [...lazy].sort(), 'FEATURE_GROUPS (client/src/bootstrap/loader/group-rules.ts) and js/component-groups.json must name the same groups');
-  for (const { group, path } of catalog.initializers) assert.ok(byId.has(group), `initializer ${path} names unknown group ${group}`);
+  for (const [group, path] of catalog.initializers) assert.ok(byId.has(group), `initializer ${path} names unknown group ${group}`);
   for (const page of catalog.pages) assert.ok(byId.has(page.group), `page ${page.group} is not a group`);
 });
 
 test('each stage-6 initializer and lazy export is defined by a module of its own group', async t => {
   const catalog = loaderCatalog(t);
   const wanted = new Map();
-  for (const { group, path } of catalog.initializers) wanted.set(path, group);
-  for (const group of catalog.groups) for (const path of group.exports) wanted.set(path, group.id);
+  for (const [group, path] of catalog.initializers) wanted.set(path, group);
+  for (const [id, { exports = [] }] of Object.entries(catalog.groups)) for (const path of exports) wanted.set(path, id);
   // The check is the same recording the ordering test uses: which module wrote the path.
   const { records, failures } = await recordEvalReads(manifest, { pluginConfig: everythingOnConfig() });
   assert.deepEqual(failures.filter(failure => !failure.startsWith('teardown')), []);
@@ -86,7 +86,7 @@ test('each stage-6 initializer and lazy export is defined by a module of its own
 const KNOWN_DIFFERENCES = new Map([
   // The tag preview builds its stylesheet from the awards chips' CSS when that module has run.
   // In the single bundle it had not (awardstags.js is later in the manifest), so the preview
-  // sheet lacked those rules; the settings group loads after the tags, so now it has them.
+  // sheet lacked those rules; its group (settings-media-tags) loads after the tags, so now it has them.
   ['enhanced/settingspanel/ui-panel-tag-preview.js', new Set(['awardsTags', 'awardsTags.CSS'])]
 ]);
 

@@ -12,44 +12,13 @@ export function createDisplayCards(m: DisplayCardsDeps) {
 
         // ==================== End Multi-Instance Arr Management ====================
 
-        // Cache of the four "JE owns this Custom Tabs entry" booleans from the
-        // most recently loaded config. Sync uses these to decide whether a
-        // matching CT entry was created by JE (safe to delete) or by the admin
-        // (must not touch). saveConfig writes the updated values back as part
-        // of its single config write.
-        var _jeCustomTabOwnedCache = Object.create(null);
-
-        // The last loaded configuration, for the Media Tags card and the
-        // Overview (Media Tags settings are edited on the Media Tags tab).
+        // The last loaded configuration, kept up to date with what the Media
+        // Tags tab saves: the Overview and the quick actions read it.
         var _jeMediaTagsConfig: AdminConfig | null = null;
 
-        /**
-         * Fill the Display tab's Media Tags card: tag types on for new users,
-         * the default look and the server tag cache state.
-         * @param {Object} config - The plugin configuration.
-         */
-        function renderMediaTagsCard(config: AdminConfig) : void {
+        /** @param {Object} config - The plugin configuration. */
+        function noteMediaTagsConfig(config: AdminConfig) : void {
             _jeMediaTagsConfig = config;
-            const facts = asHtml(document.getElementById('jeMediaTagsCardFacts'));
-            if (!facts) return;
-            var names: Readonly<Record<string, string>> = { QualityTagsEnabled: 'Quality', GenreTagsEnabled: 'Genre', LanguageTagsEnabled: 'Language', RatingTagsEnabled: 'Rating', AgeRatingTagsEnabled: 'Age rating', StatusTagsEnabled: 'Status', AwardsTagsEnabled: 'Awards', LogoTagsEnabled: 'Logos', CustomTagsEnabled: 'Custom', PeopleTagsEnabled: 'People' };
-            var on = Object.keys(names).filter(function (k) { return config[k] === true; }).map(function (k) { return names[k]; });
-            var layout = String(config.TagLayout || 'corners').toLowerCase();
-            var rows = [
-                ['On for new users', on.length ? on.join(', ') : 'None'],
-                ['Default look', layout.charAt(0).toUpperCase() + layout.slice(1) + ', ' + (String(config.TagLabelDensity || '').toLowerCase() === 'compact' ? 'compact' : 'full') + ' labels'],
-                ['Server tag cache', config.TagCacheServerMode !== false ? 'On' : 'Off'],
-                ['Native poster tags', config.NativePosterTagsEnabled === true ? 'On' : 'Off']
-            ];
-            facts.textContent = '';
-            rows.forEach(function (row) {
-                var dt = document.createElement('dt');
-                dt.textContent = row[0] ?? '';
-                var dd = document.createElement('dd');
-                dd.textContent = row[1] ?? '';
-                facts.appendChild(dt);
-                facts.appendChild(dd);
-            });
             m.actions.updateClearTagCachesQuickBtnVisibility();
         }
 
@@ -147,6 +116,7 @@ export function createDisplayCards(m: DisplayCardsDeps) {
                 checkbox.className = 'je-mdblist-source-toggle';
                 checkbox.checked = checked;
                 var img = document.createElement('img');
+                img.setAttribute('loading', 'lazy'); // two lists of them, each on a tab few visits open
                 img.src = cdnUrl('mdblist-logos/' + meta.logo);
                 img.alt = '';
                 img.style.cssText = 'height:16px;vertical-align:middle;margin:0 8px;';
@@ -211,6 +181,9 @@ export function createDisplayCards(m: DisplayCardsDeps) {
             });
         }
 
+        /** What computeMdblistRatingsSources reads with every source ticked in the built-in order; stored as '', which includes later sources. */
+        const ALL_RATING_SOURCES = MDBLIST_SOURCES.map(function (s) { return s.key; }).join(',');
+
         // Reads the current row order + checked state back into the
         // comma-separated MdblistRatingsSources string at save time.
         function computeMdblistRatingsSources() : string {
@@ -272,12 +245,11 @@ export function createDisplayCards(m: DisplayCardsDeps) {
 
     return {
         wire,
-        _jeCustomTabOwnedCache,
         get _jeMediaTagsConfig() { return _jeMediaTagsConfig; },
-        set _jeMediaTagsConfig(value) { _jeMediaTagsConfig = value; },
+        ALL_RATING_SOURCES,
         computeMdblistRatingsSources,
         computeMdblistRatingsSourceScales,
         renderMdblistSourcesAdmin,
-        renderMediaTagsCard,
+        noteMediaTagsConfig,
     };
 }

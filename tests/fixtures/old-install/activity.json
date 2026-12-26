@@ -1,0 +1,28 @@
+{
+  "Entries": {
+    "0000000000000000000000000abc0fff:0000000000000000000000000abc0001:Watched": {
+      "UserId": "0000000000000000000000000abc0fff",
+      "ItemId": "0000000000000000000000000abc0001",
+      "ActivityType": "Watched",
+      "OccurredAt": "2025-03-02T21:10:00.0000000Z",
+      "Completed": true,
+      "Progress": 1.0
+    },
+    "0000000000000000000000000abc0fff:0000000000000000000000000abc0001:Favorited": {
+      "UserId": "0000000000000000000000000abc0fff",
+      "ItemId": "0000000000000000000000000abc0001",
+      "ActivityType": "Favorited",
+      "OccurredAt": "2025-03-02T21:12:30.0000000Z",
+      "Completed": false,
+      "Progress": 0.0
+    },
+    "0000000000000000000000000abc0fff:0000000000000000000000000abc0002:Watched": {
+      "UserId": "0000000000000000000000000abc0fff",
+      "ItemId": "0000000000000000000000000abc0002",
+      "ActivityType": "Watched",
+      "OccurredAt": "2025-03-05T18:00:00.0000000Z",
+      "Completed": false,
+      "Progress": 0.4375
+    }
+  }
+}

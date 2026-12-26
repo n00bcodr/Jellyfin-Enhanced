@@ -4,10 +4,17 @@ import assert from 'node:assert/strict';
 import { createHarness } from '../helpers/harness.mjs';
 import { chromeJs, fakeClock } from './helpers.mjs';
 
+const FRAME = 16;
+/** Jellyfin 12's pages as they stand in the document (jellyfin-web 12.4). */
+const page = (id, content, classes = '') => `<div id="${id}" data-role="page" class="page mainAnimatedPage libraryPage ${classes}">${content}</div>`;
+const HOME = page('indexPage', '<div class="tabContent pageTabContent" id="homeTab"><div class="sections homeSectionsContainer"></div></div>', 'homePage');
 function splash(t, config = { EnableCustomSplashScreen: true }, html = '') {
-  const clock = fakeClock();
-  const h = createHarness({ html, JE: { pluginConfig: config }, globals: clock.globals });
+  const clock = fakeClock(), { setTimeout, clearTimeout } = clock.globals;
+  const frames = { requestAnimationFrame: step => setTimeout(() => step(0), FRAME), cancelAnimationFrame: clearTimeout };
+  const h = createHarness({ html, JE: { pluginConfig: config }, globals: { ...clock.globals, ...frames } });
   t.after(() => h.close());
+  // jsdom lays nothing out: an element has a place on the screen unless something around it is hidden.
+  Object.defineProperty(h.window.HTMLElement.prototype, 'offsetParent', { get() { return this.closest('.hide, [hidden]') ? null : this.parentElement; } });
   h.load(chromeJs('others/splashscreen.js'));
   return { ...h, clock, splash: () => h.document.querySelectorAll('.je-loading') };
 }
@@ -40,13 +47,57 @@ test('splash: shows until the UI appears, completes the bar, then removes itself
   h.document.body.insertAdjacentHTML('beforeend', '<div id="page-loader"></div>');
   await h.clock.advance(0);
   assert.equal(h.document.getElementById('page-loader'), null, 'media-bar loader is blocked');
-  h.document.body.insertAdjacentHTML('beforeend', '<div id="mainAnimatedPage"></div>');
-  await h.clock.advance(0);
+  h.document.body.insertAdjacentHTML('beforeend', HOME);
+  await h.clock.advance(FRAME);
   assert.equal(bar.style.width, '100%');
-  await h.clock.advance(300 + 400);
+  assert.equal(h.splash()[0].style.pointerEvents, 'none', 'a click reaches the page in the frame it is there');
+  assert.equal(h.splash()[0].style.opacity, '0');
+  await h.clock.advance(150);
   assert.equal(h.splash().length, 0);
   assert.equal(h.document.getElementById('je-splash-styles'), null);
   assert.equal(h.document.body.classList.contains('je-splash-active'), false);
+  assert.equal(h.clock.pending, 0, 'nothing goes on looking for other loaders');
+  h.document.body.insertAdjacentHTML('beforeend', '<div id="page-loader"></div>');
+  await h.clock.advance(0);
+  assert.equal(h.document.getElementById('page-loader'), null, 'one that comes later is still kept away');
+});
+
+// Only Home was known: on every other page the splash stayed over the finished page until all of JE had started.
+for (const [name, html, finish] of [
+  ['a film, whose tagline is an empty heading until the title is there', page('itemDetailPage', '<div class="nameContainer"></div><button class="btnPlay hide">Play</button><h3 class="tagline"></h3><div class="hide"><h2>Scenes</h2></div>', 'itemDetailPage'),
+    h => { h.document.querySelector('.nameContainer').innerHTML = '<h1 class="itemName">Big Buck Bunny</h1>'; }],
+  ['a library', page('moviesPage', '<div class="tabContent"></div>'), h => { h.document.querySelector('.tabContent').innerHTML = '<button type="button">Sort</button>'; }],
+  ['the search', page('searchPage', ''), h => { h.document.getElementById('searchPage').innerHTML = '<input type="text">'; }],
+  ['the preferences', page('myPreferencesMenuPage', '<div class="userMenu"></div>'), h => { h.document.querySelector('.userMenu').innerHTML = '<a href="#/mypreferencesdisplay">Display</a>'; }],
+  ['the list of users to sign in', page('loginPage', '<form class="manualLoginForm hide"><input></form><div id="divUsers"></div>'), h => { h.document.getElementById('divUsers').innerHTML = '<button class="card">alice</button>'; }],
+  ['the form to sign in, which is only no longer hidden', page('loginPage', '<form class="manualLoginForm hide"><input></form>'), h => { h.document.querySelector('form').classList.remove('hide'); }],
+  ['a page of JE opened by its address', page('fallbackPage', '<h1>Page not found</h1>'), h => { h.document.body.insertAdjacentHTML('beforeend', '<div id="je-calendar-page" class="page type-interior mainAnimatedPage"><div data-role="content"><h1>Calendar</h1></div></div>'); }]
+]) test(`splash: over ${name}, clicks go through in the frame the page is there, and not before`, async t => {
+  const h = splash(t);
+  h.JE.initializeSplashScreen();
+  h.document.body.insertAdjacentHTML('beforeend', html);
+  await h.clock.advance(FRAME * 4);
+  assert.equal(h.splash()[0].style.pointerEvents, '', 'there is nothing to see yet');
+  finish(h);
+  await h.clock.advance(FRAME);
+  assert.equal(h.splash()[0].style.pointerEvents, 'none');
+  await h.clock.advance(150);
+  assert.equal(h.splash().length, 0);
+});
+
+test('splash: whether the page is there is asked once per frame, however many steps it is built in', async t => {
+  const h = splash(t);
+  h.JE.initializeSplashScreen();
+  const { document } = h, { querySelector } = document;
+  let looks = 0;
+  document.querySelector = selector => { if (selector === '.homeSectionsContainer') looks++; return querySelector.call(document, selector); };
+  for (let step = 0; step < 40; step++) {
+    document.body.append(document.createElement('i'));
+    await h.clock.advance(0);
+  }
+  assert.equal(looks, 0);
+  await h.clock.advance(FRAME);
+  assert.equal(looks, 1);
 });
 
 test('splash: the 20 s hard timeout hides a splash whose UI never becomes ready', async t => {
@@ -60,7 +111,7 @@ test('splash: the 20 s hard timeout hides a splash whose UI never becomes ready'
 
 // CHR-SPLASH-1: plugin.js initializes on the early script load and again after config.
 test('CHR-SPLASH-1 splash: a second initialization after the splash completed does not leave a permanent overlay', async t => {
-  const h = splash(t, { EnableCustomSplashScreen: true }, '<div id="mainAnimatedPage"></div>');
+  const h = splash(t, { EnableCustomSplashScreen: true }, HOME);
   h.JE.initializeSplashScreen();
   await h.clock.advance(1000);
   assert.equal(h.splash().length, 0, 'first splash completed');
@@ -127,6 +178,15 @@ test('login image: cards load progressively once each and a signed-in page is le
   assert.equal(signedIn.document.querySelector('.progressive-blur-overlay'), null);
 });
 
+test('login image: a viewer who stays on the page keeps the pictures of the people they select', async t => {
+  const h = login(t);
+  await h.clock.advance(150);
+  // "Stay on this page": the browser asks before the viewer decides.
+  h.window.dispatchEvent(new h.window.Event('beforeunload', { cancelable: true }));
+  await h.select('alice');
+  assert.ok(h.image());
+});
+
 // CHR-LOGIN-1: usernames are matched exactly, not interpolated into a CSS selector.
 test('CHR-LOGIN-1 login image: a username with quotes or backslashes still shows its avatar', async t => {
   const name = 'Bob "The" \\Builder';
@@ -135,6 +195,16 @@ test('CHR-LOGIN-1 login image: a username with quotes or backslashes still shows
   await h.select(name);
   assert.ok(h.image(), 'avatar shown');
   assert.match(h.image().src, /Users\/u9\/Images\/Primary/);
+});
+
+test('login image: a card with the present address of a picture keeps the user in it, and one without a picture asks there', async t => {
+  const h = login(t, { html: loginHtml([['alice', 'u1', '/UserImage?userId=u1&tag=t&quality=40'], ['bob', 'u2', '']]) });
+  await h.clock.advance(150);
+  for (const [name, id] of [['alice', 'u1'], ['bob', 'u2']]) {
+    await h.select(name);
+    const url = new URL(h.image().src);
+    assert.deepEqual([url.pathname, url.searchParams.get('userId'), url.searchParams.has('tag')], ['/UserImage', id, false], name);
+  }
 });
 
 // CHR-LOGIN-2: Jellyfin renders a new login view after an in-app sign-out without reloading the script.

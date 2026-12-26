@@ -55,10 +55,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 return episode;
             }
 
+            // The key the first query found the episodes under (TagEpisodeSelector.ListInSeries).
+            string? seriesKey = null;
+            InternalItemsQuery InSeries()
+            {
+                var q = query();
+                q.SeriesPresentationUniqueKey = seriesKey;
+                return q;
+            }
+
             // The first episode in the given order, or null.
             Episode? First(Action<InternalItemsQuery> shape, params (ItemSortBy, JSortOrder)[] order)
             {
-                var q = query();
+                var q = InSeries();
                 shape(q);
                 q.OrderBy = order;
                 q.Limit = 1;
@@ -91,7 +100,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var head = query();
             head.OrderBy = new[] { (Added, desc) };
             head.Limit = smallContainer + 1;
-            var firstPage = library.GetItemList(head);
+            var firstPage = TagEpisodeSelector.ListInSeries(library, head, TagEpisodeSelector.SeriesKeyOf(container));
+            seriesKey = head.SeriesPresentationUniqueKey;
             var newest = firstPage.OfType<Episode>().FirstOrDefault();
             DateTime? latestAdded = newest != null && newest.DateCreated != default ? newest.DateCreated : null;
             if (firstPage.Count <= smallContainer)
@@ -146,7 +156,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 // an ancestor match, and a Season's episodes are not its children when the
                 // series has no season folders.
                 var oldest = Note(First(Any, (Added, asc)));
-                facts.UseAddedSpan(library.GetCount(query()), oldest?.DateCreated, latestAdded);
+                facts.UseAddedSpan(library.GetCount(InSeries()), oldest?.DateCreated, latestAdded);
             }
 
             return (TagCacheService.ToUnixMilliseconds(latestAdded), facts);

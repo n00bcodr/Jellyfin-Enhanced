@@ -5,8 +5,14 @@ import { bindToSession, filterOf, translate, type SeerrDiscoveryHost } from '../
 import { isAbortError } from '../discovery/domain';
 import type { FeedKind, GenreSliderEntry, ProfilesHost, SeerrResult } from '../discovery/types';
 import { FILTER_MODULE, LOG_PREFIX, PAGE_ID, part, recommendationsHost } from './stage';
-import type { CatalogEntry, RecommendationsStage, RenderOwner, RowResult } from './types';
+import type { LiveChange } from '../../../core/live';
+import type { CatalogEntry, RecommendationsStage, RenderOwner, RowDefinition, RowResult } from './types';
 import { createCustomElement } from '../../shared/dom';
+import { notUpdatedLine, outlasts } from '../../shared/last-shown';
+import { pageTitle } from '../../shared/page-chrome';
+import { tmdbImage } from '../../../core/tmdb-image';
+
+type RowsRenewal = (asks: boolean, quietly?: boolean) => Promise<boolean>;
 
 // Tile colour by genre name, shared across movie/TV since names overlap.
 const GENRE_COLORS: ReadonlyMap<string, string> = new Map([
@@ -19,6 +25,8 @@ const GENRE_COLORS: ReadonlyMap<string, string> = new Map([
     ['War', '#57534ecc'], ['War & Politics', '#57534ecc'], ['Western', '#b45309cc']
 ]);
 const GENRE_COLOR_FALLBACK = '#4338ca';
+/** What takes the keys in a row. */
+const FOCUSABLE = 'a, button:not([tabindex="-1"])';
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, parent?: Element): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
@@ -63,7 +71,8 @@ function trackStickyBar(JE: SeerrDiscoveryHost, bar: HTMLElement): () => void {
         bar.style.setProperty('--je-bleed-l', padding.paddingLeft);
         bar.style.setProperty('--je-bleed-r', padding.paddingRight);
         const stickyTop = parseFloat(getComputedStyle(bar).top) || 0;
-        bar.classList.toggle('je-stuck', bar.getBoundingClientRect().top <= stickyTop + 1);
+        // (Hidden behind a category it stands nowhere, and is shown again where it stood.)
+        if (!bar.closest('.hide')) bar.classList.toggle('je-stuck', bar.getBoundingClientRect().top <= stickyTop + 1);
     }
     // Capture: the scrolling element differs between Jellyfin layouts.
     document.addEventListener('scroll', schedule, { capture: true, passive: true });
@@ -72,6 +81,19 @@ function trackStickyBar(JE: SeerrDiscoveryHost, bar: HTMLElement): () => void {
     return stop;
 }
 
+// Rows waiting for their arrows: in the next frame all of them are measured, and only then changed. The page is laid out
+// once for that, not once for every row.
+const measuring = new Set<() => () => void>();
+let measureFrame = 0;
+function measureSoon(measure: () => () => void): void {
+    measuring.add(measure);
+    measureFrame ||= requestAnimationFrame(() => {
+        measureFrame = 0;
+        const changes = [...measuring].map(row => row());
+        measuring.clear();
+        for (const change of changes) change();
+    });
+}
 /**
  * Hover scroll arrows and edge fades for a horizontal row. Purely a mouse convenience: the row stays
  * natively scrollable (keyboard, touch, trackpad), so the buttons are hidden from AT and Tab.
@@ -92,21 +114,23 @@ function enableRowScroll(section: HTMLElement, scroller: HTMLElement, owner?: Re
     };
     const left = makeButton('left');
     const right = makeButton('right');
-    const update = () => {
+    const measure = () => {
         const canLeft = scroller.scrollLeft > 4;
         const canRight = scroller.scrollLeft < scroller.scrollWidth - scroller.clientWidth - 4;
-        scroller.classList.toggle('je-fade-l', canLeft);
-        scroller.classList.toggle('je-fade-r', canRight);
-        left.classList.toggle('show', canLeft);
-        right.classList.toggle('show', canRight);
         // Centre the arrows on the card images rather than the whole row.
         const items = scroller.firstElementChild;
         const image = scroller.querySelector('.cardScalable');
-        if (items instanceof HTMLElement && image instanceof HTMLElement) {
-            const middle = scroller.offsetTop + items.offsetTop + image.offsetTop + image.offsetHeight / 2;
-            left.style.top = right.style.top = `${Math.round(middle - 22)}px`;
-        }
+        const middle = items instanceof HTMLElement && image instanceof HTMLElement
+            ? scroller.offsetTop + items.offsetTop + image.offsetTop + image.offsetHeight / 2 : null;
+        return () => {
+            scroller.classList.toggle('je-fade-l', canLeft);
+            scroller.classList.toggle('je-fade-r', canRight);
+            left.classList.toggle('show', canLeft);
+            right.classList.toggle('show', canRight);
+            if (middle !== null) left.style.top = right.style.top = `${Math.round(middle - 22)}px`;
+        };
     };
+    const update = () => measureSoon(measure);
     scroller.addEventListener('scroll', update, { passive: true });
     if (typeof ResizeObserver !== 'undefined') {
         // Cards arrive after the row is built, so watch the content size too.
@@ -115,8 +139,8 @@ function enableRowScroll(section: HTMLElement, scroller: HTMLElement, owner?: Re
         if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
         owner?.disposers.push(() => observer.disconnect());
     }
-    const frame = requestAnimationFrame(update);
-    owner?.disposers.push(() => cancelAnimationFrame(frame));
+    update();
+    owner?.disposers.push(() => { measuring.delete(measure); });
 }
 interface RowShell { section: HTMLElement; scroller: HTMLElement; items: HTMLElement; finish(owner?: RenderOwner): HTMLElement }
 /** The horizontal row layout of the Seerr search-results row, with its scroller still to fill. */
@@ -185,15 +209,16 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
         part(P, 'showCategoryPage')(categoryKey).catch(error => console.error(`${LOG_PREFIX} Failed to open category`, error));
     };
     /**
-     * On the TV layout, makes a category tile a remote stop, opened by OK as by a click. Jellyfin's remote
-     * navigation only lands on links, buttons, form fields and `.focusable`; `show-focus` gives the tile
-     * Jellyfin's own card focus ring, as Jellyfin's cards have on a TV.
+     * Makes a category tile reachable with Tab, opened by Enter as by a click. Jellyfin's remote navigation
+     * only lands on links, buttons, form fields and `.focusable`; `show-focus` gives the tile Jellyfin's own
+     * card focus ring, as Jellyfin's cards have on a TV.
      */
     function makeTileFocusable(image: HTMLElement, open: () => void): void {
         const tile = image.closest<HTMLElement>('.card');
-        if (!tile || !JE.core?.ui?.isTvLayout?.()) return;
-        tile.classList.add('focusable', 'show-focus');
+        if (!tile) return;
+        if (JE.core?.ui?.isTvLayout?.()) tile.classList.add('focusable', 'show-focus');
         tile.tabIndex = 0;
+        tile.setAttribute('role', 'link');
         tile.addEventListener('keydown', event => {
             if (event.key !== 'Enter' && event.key !== ' ') return;
             event.preventDefault();
@@ -238,7 +263,8 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
             fallback.textContent = item.name;
             if (item.logo) {
                 const logo = element('img', 'je-tile-logo');
-                logo.src = `https://image.tmdb.org/t/p/w300${item.logo}`;
+                logo.referrerPolicy = 'no-referrer';
+                logo.src = tmdbImage('w300', item.logo);
                 logo.alt = item.name;
                 logo.loading = 'lazy';
                 logo.style.cssText = 'width: auto; height: auto; max-width: 90%; max-height: 90%; object-fit: contain;';
@@ -264,7 +290,8 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
             makeTileFocusable(image, open);
             if (backdrop) {
                 const img = element('img', 'je-genre-tile-backdrop', image);
-                img.src = `https://image.tmdb.org/t/p/w500${backdrop}`;
+                img.referrerPolicy = 'no-referrer';
+                img.src = tmdbImage('w500', backdrop);
                 img.alt = '';
                 img.loading = 'lazy';
                 img.onerror = () => img.remove();
@@ -301,27 +328,68 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
     /** The page's title bar: its heading, and at its end the page's filters (see toolbarControls). */
     function appendHeading(owner: RenderOwner): { bar: HTMLElement; tools: HTMLElement } {
         const bar = element('div', 'je-recommendations-title je-reco-header je-pad-left je-pad-right', owner.container);
-        const heading = element('h1', 'je-reco-heading', bar);
-        const logo = element('img', 'je-reco-logo', heading);
-        logo.alt = '';
-        logo.src = JE.cdn?.selfhst('svg/seerr.svg') ?? '';
-        element('span', '', heading).textContent = text('recommendations_title');
+        bar.append(pageTitle({ title: text('recommendations_title'), image: JE.cdn?.selfhst('svg/seerr.svg') ?? '' }));
         const tools = element('div', 'je-reco-tools', bar);
         owner.disposers.push(trackBar(bar));
         return { bar, tools };
     }
-    function appendRetry(owner: RenderOwner, box: HTMLElement): void {
-        const row = element('div', 'je-retry-row je-pad-left je-pad-right', box);
-        const button = element('button', 'raised emby-button', row);
+    function appendRetry(box: HTMLElement, signal: AbortSignal, retry: () => void): HTMLElement {
+        const row = element('div', 'je-retry-row jellyseerr-section-message je-pad-left je-pad-right', box);
+        const button = element('button', 'raised emby-button jellyseerr-section-message-action', row);
         button.type = 'button';
-        button.textContent = '⟳ Tap to retry';
-        button.addEventListener('click', () => { void renderInto(owner.container); }, { once: true, signal: owner.controller.signal });
+        button.textContent = text('discovery_retry');
+        button.addEventListener('click', retry, { signal });
+        return row;
+    }
+    // What came in the place of a row that had failed.
+    const cameAs = new WeakMap<Node, HTMLElement | Comment>();
+    /**
+     * A row that could not be loaded: its heading, and a button that asks for that row alone. `load` gives the row (null:
+     * nothing is in it) or rejects.
+     */
+    function failedRow(title: string, signal: AbortSignal, load: () => Promise<HTMLElement | null>): HTMLElement {
+        const section = element('div', 'verticalSection je-recommendations-section');
+        plainHeading(section, title);
+        let asking = false;
+        const retry = async (): Promise<void> => {
+            if (asking) return;
+            asking = true;
+            section.setAttribute('aria-busy', 'true');
+            // (Not disabled: a remote's focus would be lost.)
+            const spinner = element('span', 'jellyseerr-button-spinner', row.querySelector('button') ?? row);
+            try {
+                const loaded = await load();
+                if (signal.aborted) return;
+                const keyed = section.contains(document.activeElement);
+                const next = loaded ?? document.createComment('');
+                section.replaceWith(next);
+                cameAs.set(section, next);
+                // (The button went with the row it asked for: the keys go to what came in its place.)
+                if (keyed) loaded?.querySelector<HTMLElement>('a, button:not([tabindex="-1"]), .focusable')?.focus({ preventScroll: true });
+            } catch (error) {
+                if (signal.aborted) return;
+                console.warn(`${LOG_PREFIX} Failed to load a row again`, error);
+                if (JE.t) JE.toast?.(JE.t('discovery_load_failed'), 4000, { failed: true });
+            } finally {
+                asking = false;
+                spinner.remove();
+                section.removeAttribute('aria-busy');
+            }
+        };
+        const row = appendRetry(section, signal, () => { void retry(); });
+        row.setAttribute('role', 'status');
+        const message = element('span', '');
+        message.textContent = text('discovery_load_failed');
+        row.prepend(message);
+        return section;
     }
     function appendEmpty(owner: RenderOwner, box: HTMLElement, rowResults: readonly RowResult[]): void {
         const empty = element('div', 'je-recommendations-empty je-pad-left je-pad-right', box);
-        empty.textContent = text('recommendations_empty');
         // A failed load is not an empty catalogue, and this container won't be rendered again by itself.
-        if (rowResults.some(entry => entry.failed)) appendRetry(owner, box);
+        const failed = rowResults.some(entry => entry.failed);
+        const noAccount = rowResults.some(entry => entry.noAccount);
+        empty.textContent = text(noAccount ? 'jellyseerr_icon_no_user_tooltip' : failed ? 'discovery_load_failed' : 'recommendations_empty');
+        if (failed) appendRetry(box, owner.controller.signal, () => { void renderInto(owner.container); });
     }
     /** Says that the filters leave the page nothing, with the way back to everything (`onClear`). */
     function appendNothingMatches(box: HTMLElement, onClear: () => void): void {
@@ -332,61 +400,179 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
         note.classList.add('je-recommendations-empty', 'je-reco-filters-none', 'je-pad-left', 'je-pad-right');
         box.appendChild(note);
     }
-    /** The rows of the kinds All | Movies | Series shows, then the genre, studio and network tiles of those kinds. */
-    function appendRows(owner: RenderOwner, box: HTMLElement, rowResults: readonly RowResult[]): void {
-        const shows = (kind: FeedKind) => part(P, 'shownForType')(kind, filterOf(JE).getFilterMode(FILTER_MODULE));
-        for (const { row, results } of rowResults) {
-            if (results.length > 0) box.appendChild(rows.createMediaRow(text(row.titleKey), results, row.key, owner));
-        }
-        const movieGenres = part(P, 'MOVIE_GENRES');
-        const tvGenres = part(P, 'TV_GENRES');
-        if (movieGenres.length && shows('movie')) box.appendChild(rows.createGenreTileRow(text('recommendations_movie_genres'), movieGenres, 'movie', owner));
-        if (tvGenres.length && shows('tv')) box.appendChild(rows.createGenreTileRow(text('recommendations_tv_genres'), tvGenres, 'tv', owner));
-        if (shows('movie')) box.appendChild(rows.createTileRow(text('recommendations_studios'), part(P, 'STUDIOS'), 'studio', owner));
-        if (shows('tv')) box.appendChild(rows.createTileRow(text('recommendations_networks'), part(P, 'NETWORKS'), 'network', owner));
+    /**
+     * Brings a row drawn from an earlier visit's answer up to date where it is. One under the pointer, holding the keys or
+     * scrolled keeps its titles where they are and only shows their state anew (unless `anyway`: the settings changed, or the
+     * user asked for it). The keys stay in the row.
+     */
+    function correctRow(section: HTMLElement, results: SeerrResult[], anyway: boolean): HTMLElement {
+        const scroller = section.querySelector('.emby-scroller'), items = section.querySelector<HTMLElement>('.itemsContainer');
+        const keyed = section.contains(document.activeElement), inUse = keyed || section.matches(':hover') || (scroller?.scrollLeft ?? 0) > 0;
+        if (items) filterOf(JE).correctCards(items, results, { cardClass: 'overflowPortraitCard', whole: anyway || !inUse });
+        if (keyed && !section.contains(document.activeElement)) section.querySelector<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true });
+        return section;
+    }
+    /** A media row's answer as the page shows it: its titles, a retry of its own when it failed (`onAgain`: what that brought), nothing when it is empty. */
+    function drawRow({ row, results, failed }: RowResult, signal: AbortSignal, owner: RenderOwner, onAgain: (results: SeerrResult[], at: number) => void): HTMLElement | null {
+        const title = text(row.titleKey);
+        const build = (titles: SeerrResult[]) => titles.length > 0 ? rows.createMediaRow(title, titles, row.key, owner) : null;
+        return build(results) ?? (failed ? failedRow(title, signal, async () => {
+            const at = Date.now(), titles = await part(P, 'fetchRowResults')(row, signal);
+            onAgain(titles, at);
+            return build(titles);
+        }) : null);
+    }
+    /** The genre tiles of a kind (`list` null: they could not be read; `onAgain`: what the row's own retry brought). */
+    function drawGenres(kind: FeedKind, list: GenreSliderEntry[] | null, signal: AbortSignal, owner: RenderOwner, onAgain: (list: GenreSliderEntry[]) => void): HTMLElement | null {
+        const title = text(kind === 'movie' ? 'recommendations_movie_genres' : 'recommendations_tv_genres');
+        const build = (genres: GenreSliderEntry[]) => genres.length > 0 ? rows.createGenreTileRow(title, genres, kind, owner) : null;
+        return list ? build(list) : failedRow(title, signal, async () => {
+            const again = await part(P, 'fetchGenreSlider')(kind, true);
+            if (!again) throw new Error('The genres could not be read');
+            if (!signal.aborted) P[kind === 'movie' ? 'MOVIE_GENRES' : 'TV_GENRES'] = again;
+            onAgain(again);
+            return build(again);
+        });
     }
     /**
      * Fills the rows box under the page's filters: the rows of the kinds All | Movies | Series shows, each asked with the
-     * filters, then the tiles of those kinds. `signal` ends with the next fill and with the page's render; `onClear`:
-     * Clear filters, from the note when they leave nothing.
+     * filters, then the tiles of those kinds. Each row has its place from the start and is drawn there when its own answer
+     * comes. `signal` ends with the next fill and with the page's render; `onClear`: Clear filters, from the note when they
+     * leave nothing. Resolves with what brings the rows up to date where they are, when there are any: `asks` for the
+     * answers of now; false when nothing is left of them. `onAsk`: the rows are asked for under the filters of this moment;
+     * `end` ends that, whatever has no answer yet, and leaves what is there.
      */
-    async function fillRows(owner: RenderOwner, box: HTMLElement, signal: AbortSignal, onClear: () => void, wasConnected: boolean): Promise<void> {
+    async function fillRows(owner: RenderOwner, box: HTMLElement, signal: AbortSignal, onAsk: (end: () => void) => void, onClear: () => void, wasConnected: boolean): Promise<RowsRenewal | null> {
         const state = part(P, 'state');
         const { container } = owner;
         const superseded = () => signal.aborted || state.renders.get(container) !== owner;
+        const gone = () => superseded() || (wasConnected && !container.isConnected);
         JE.jellyseerrUI?.releasePosters?.(box);
         box.replaceChildren();
-        const shows = (kind: FeedKind) => part(P, 'shownForType')(kind, filterOf(JE).getFilterMode(FILTER_MODULE));
-        const loading = JE.core?.ui?.createSkeletonRows([
-            ...part(P, 'ROWS').filter(row => part(P, 'shownForType')(row.kind, filterOf(JE).getFilterMode(FILTER_MODULE))).map(row => text(row.titleKey)),
-            ...(shows('movie') ? [text('recommendations_movie_genres')] : []), ...(shows('tv') ? [text('recommendations_tv_genres')] : []),
-            ...(shows('movie') ? [text('recommendations_studios')] : []), ...(shows('tv') ? [text('recommendations_networks')] : [])
-        ]);
-        if (loading) {
-            loading.className = 'je-pad-left je-pad-right';
-            loading.setAttribute('aria-label', text('recommendations_loading'));
-            box.appendChild(loading);
-        }
-        let rowResults: RowResult[] = [];
-        let movieGenres: GenreSliderEntry[] = [];
-        let tvGenres: GenreSliderEntry[] = [];
-        try {
-            [rowResults, movieGenres, tvGenres] = await Promise.all([
-                part(P, 'fetchAllRows')(signal), part(P, 'fetchGenreSlider')('movie'), part(P, 'fetchGenreSlider')('tv')
-            ]);
-        } catch (error) {
-            if (isAbortError(error)) return;
-            console.error(`${LOG_PREFIX} Failed to load rows`, error);
-        }
-        if (superseded()) return;
-        if (wasConnected && !container.isConnected) { part(P, 'disposeRender')(container); return; }
-        P.MOVIE_GENRES = movieGenres;
-        P.TV_GENRES = tvGenres;
-        loading?.remove();
-        if (rowResults.some(entry => entry.results.length > 0)) appendRows(owner, box, rowResults);
-        // (Filters that leave nothing are said so, with the way back; a row that failed is not "nothing", it has its retry.)
-        else if (part(P, 'isNarrowed')() && !rowResults.some(entry => entry.failed)) appendNothingMatches(box, onClear);
-        else appendEmpty(owner, box, rowResults);
+        if (JE.pluginConfig?.JellyseerrEnabled === false) { appendEmpty(owner, box, []); return null; }
+        const loading = element('div', '', box);
+        loading.setAttribute('role', 'status');
+        loading.setAttribute('aria-label', text('recommendations_loading'));
+        // A page without a single title says so instead of its rows, so what is not titles waits for the first of them.
+        // (`refused`: titles that are up must go. That waits for nothing.)
+        let titled = false, refused = false;
+        const held: Array<() => void> = [];
+        // Rows whose answers come together are drawn together: Jellyfin measures each row as it comes into the page, and
+        // the page is laid out once for all of them then, not once for every row.
+        let drawFrame = 0;
+        const draw = () => {
+            cancelAnimationFrame(drawFrame);
+            drawFrame = 0;
+            if ((titled || refused) && !gone()) for (const show of held.splice(0)) show();
+        };
+        const drawSoon = () => { if (titled || refused) drawFrame ||= requestAnimationFrame(draw); };
+        /** Keeps the next place on the page, shimmering under its title, for what the returned function draws; it can draw again. */
+        const place = (title: string) => {
+            const spot = JE.core?.ui?.createSkeletonRows([title]) ?? element('div', '');
+            spot.className = 'je-pad-left je-pad-right';
+            spot.removeAttribute('role');
+            box.appendChild(spot);
+            let there: HTMLElement | Comment = spot;
+            return (build: (drawn: HTMLElement | null) => HTMLElement | null) => {
+                held.push(() => {
+                    there = cameAs.get(there) ?? there;
+                    let drawn: HTMLElement | null = null;
+                    try { drawn = build(there instanceof HTMLElement && there !== spot ? there : null); } catch (error) { console.error(`${LOG_PREFIX} Failed to draw a row`, error); }
+                    const next = drawn ?? document.createComment('');
+                    if (next !== there) there.replaceWith(next);
+                    there = next;
+                });
+                drawSoon();
+            };
+        };
+        const notUpdated = notUpdatedLine({ label: text('discovery_retry'), press: () => {
+            const keyed = notUpdated.line.contains(document.activeElement);
+            pressed = round + 1;
+            void read(true, true);
+            // (The line goes until Seerr has failed again: the keys go to the first row.)
+            if (keyed) box.querySelector('.je-recommendations-section')?.querySelector<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true });
+        } });
+        notUpdated.line.classList.add('je-pad-left', 'je-pad-right');
+        box.appendChild(notUpdated.line);
+        const shows = (kind: FeedKind | undefined) => part(P, 'shownForType')(kind, filterOf(JE).getFilterMode(FILTER_MODULE));
+        const places = new Map(part(P, 'ROWS').filter(row => shows(row.kind)).map(row => [row, place(text(row.titleKey))]));
+        const kinds = (['movie', 'tv'] as const).filter(shows);
+        const genrePlaces = kinds.map(kind => [kind, place(text(kind === 'movie' ? 'recommendations_movie_genres' : 'recommendations_tv_genres'))] as const);
+        if (shows('movie')) place(text('recommendations_studios'))(() => rows.createTileRow(text('recommendations_studios'), part(P, 'STUDIOS'), 'studio', owner));
+        if (shows('tv')) place(text('recommendations_networks'))(() => rows.createTileRow(text('recommendations_networks'), part(P, 'NETWORKS'), 'network', owner));
+        const last = new Map<RowDefinition, RowResult>(), genresDrawn = new Map<FeedKind, string>();
+        // (Only the latest read counts: an answer asked before the settings changed can come after those of now.)
+        let round = 0, renewing = false, unread = true;
+        /** The read the user asked for with Try again: its answers count for a row in use, too. */
+        let pressed = 0;
+        /** Over the rows of an earlier visit while Seerr does not say what they are now. */
+        const sayAway = (asked: number): void => { if (!gone() && asked === round && titled) notUpdated.say(text('discovery_load_failed')); };
+        const onRow = (result: RowResult, asked = round) => {
+            if (gone() || asked !== round) return;
+            const before = last.get(result.row);
+            // Only read again behind titles that are there: a read that fails takes none of them away, and the page says so.
+            if (result.error && !renewing && before?.results.length && outlasts(JE.live?.kept, result.error, before.at)) {
+                titled = true;
+                sayAway(asked);
+                return drawSoon();
+            }
+            last.set(result.row, result);
+            refused ||= result.failed && !!before?.results.length;
+            // The rows of before are up, and the account they were for is not linked any more: nothing of them stays.
+            if (result.noAccount && (titled || refused)) { round++; titled = false; box.replaceChildren(); appendEmpty(owner, box, [result]); return; }
+            const anyway = renewing || asked === pressed;
+            places.get(result.row)?.(drawn => drawn?.querySelector('.itemsContainer') && result.results.length > 0
+                ? correctRow(drawn, result.results, anyway) : drawRow(result, signal, owner, (results, at) => {
+                    if (last.get(result.row) === result) last.set(result.row, { row: result.row, results, failed: false, at });
+                }));
+            titled ||= result.results.length > 0;
+            drawSoon();
+        };
+        const readGenres = async (kind: FeedKind, asked: number): Promise<void> => {
+            const list = await part(P, 'fetchGenreSlider')(kind);
+            if (gone() || asked !== round) return;
+            P[kind === 'movie' ? 'MOVIE_GENRES' : 'TV_GENRES'] = list ?? [];
+            const read = JSON.stringify(list), anyway = renewing;
+            genrePlaces.find(([of]) => of === kind)?.[1](drawn => {
+                // (Only read again behind tiles that are there, those stay: they lead to the same genres.)
+                if (genresDrawn.get(kind) === read || (!anyway && drawn?.querySelector('.itemsContainer'))) return drawn;
+                genresDrawn.set(kind, read);
+                return drawGenres(kind, list, signal, owner, again => { genresDrawn.set(kind, JSON.stringify(again)); });
+            });
+        };
+        const read = async (asks: boolean, quietly = false): Promise<boolean> => {
+            const mine = ++round;
+            renewing = mine > 1 && (renewing || !quietly); // (Asked again before the new settings were answered.)
+            titled = refused = false;
+            unread ||= asks;
+            if (asks) notUpdated.say(null);
+            try {
+                if (asks || unread) {
+                    const reading = new AbortController(), end = () => { reading.abort(); };
+                    signal.addEventListener('abort', end, { once: true, signal: reading.signal });
+                    // (Not a read of what counts since a change of the settings: that goes on, or Back shows what was before it.)
+                    onAsk(() => { if (mine === round && !renewing) { round++; end(); } });
+                    // (The genres do not hear of the end, and may never answer: nothing waits for them then.)
+                    await Promise.race([new Promise(resolve => { reading.signal.addEventListener('abort', resolve, { once: true }); }),
+                        Promise.all([part(P, 'fetchAllRows')(reading.signal, row => onRow(row, mine), () => { sayAway(mine); }), readGenres('movie', mine), readGenres('tv', mine)])]);
+                } else for (const row of [...last.values()]) onRow(row);
+            } catch (error) {
+                if (isAbortError(error)) return false;
+                console.error(`${LOG_PREFIX} Failed to load rows`, error);
+            }
+            if (superseded()) return false;
+            if (mine !== round) return true;
+            renewing = unread = false;
+            if (gone()) { part(P, 'disposeRender')(container); return false; }
+            if (titled) { draw(); loading.remove(); return true; }
+            const rowResults = [...last.values()];
+            box.replaceChildren();
+            // (Filters that leave nothing are said so, with the way back; a row that failed is not "nothing", it has its retry.)
+            if (part(P, 'isNarrowed')() && !rowResults.some(entry => entry.failed)) appendNothingMatches(box, onClear);
+            else appendEmpty(owner, box, rowResults);
+            return false;
+        };
+        return await read(true) ? read : null;
     }
     /** The page's filters at the end of its title bar: All | Movies | Series, then the Filters button with its menu. */
     function toolbarControls(bar: HTMLElement, place: () => HTMLElement | null, onChange: () => void, profiles?: ProfilesHost): HTMLElement[] {
@@ -398,6 +584,16 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
     // Per rendered page: redraws its filters and, when they changed since its rows were filled, fills them again (the
     // filters are the category pages' too, which can change them).
     const syncs = new Map<HTMLElement, () => void>();
+    // Per rendered page: brings its rows up to date where they are, or fills them again where there are none.
+    const renewals = new Map<HTMLElement, (asks: boolean, quietly?: boolean) => Promise<void>>();
+    // Per rendered page: keeps its rows as they are for Back, when there are any.
+    const holds = new Map<HTMLElement, () => boolean>();
+    function renewRows({ answers, words }: LiveChange): void {
+        part(P, 'sweepRenders')();
+        for (const [container, renew] of [...renewals]) {
+            (words ? renderInto(container) : renew(answers)).catch(error => console.error(`${LOG_PREFIX} Failed to follow the settings`, error));
+        }
+    }
     /** After the filters changed elsewhere (a category page): every page shows them, with rows to match. */
     function syncFilters(): void {
         for (const [container, sync] of [...syncs]) {
@@ -437,13 +633,33 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
         });
         let filled = '';
         let rowsController: AbortController | null = null;
-        const fill = (): Promise<void> => {
-            filled = part(P, 'filterSignature')();
+        // (Null while the rows are on their way, or where there are none.)
+        let renewal: RowsRenewal | null = null, coming = false, endRead = () => {};
+        const fill = async (): Promise<void> => {
+            renewal = null;
+            coming = true;
             rowsController?.abort();
             const controller = rowsController = new AbortController();
             signal.addEventListener('abort', () => controller.abort(), { once: true, signal: controller.signal });
-            return fillRows(owner, rowsBox, controller.signal, clear, wasConnected);
+            const there = await fillRows(owner, rowsBox, controller.signal, end => { filled = part(P, 'filterSignature')(); endRead = end; }, clear, wasConnected);
+            if (rowsController !== controller) return;
+            renewal = there;
+            coming = false;
         };
+        // (An account that is not linked any more takes the rows away: nothing is left to keep, or to bring up to date.)
+        const stands = () => renewal !== null && !!rowsBox.querySelector('.je-recommendations-section');
+        // What is still on its way ends: the category goes first, and Back asks for it again. One slow row costs no other.
+        holds.set(container, () => {
+            if (!rowsBox.querySelector('.je-recommendations-section .itemsContainer')) return false;
+            endRead();
+            return true;
+        });
+        renewals.set(container, async (asks, quietly) => {
+            const renew = renewal, controller = rowsController;
+            if (quietly && coming) return; // (Filled again just now, for other filters.)
+            if (!renew || !stands() || JE.pluginConfig?.JellyseerrEnabled === false) return fill();
+            if (!await renew(asks, quietly) && rowsController === controller) renewal = null;
+        });
         const refill = () => { fill().catch(error => console.error(`${LOG_PREFIX} Failed to filter`, error)); };
         // The saved filters: what is set now (no order on this page), and a profile's applied as the address would be.
         const profiles: ProfilesHost | undefined = address ? {
@@ -475,16 +691,31 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
             paintTools();
             if (part(P, 'filterSignature')() !== filled) refill();
         });
-        owner.disposers.push(() => { syncs.delete(container); rowsController?.abort(); });
+        owner.disposers.push(() => { syncs.delete(container); renewals.delete(container); holds.delete(container); rowsController?.abort(); });
         paintTools();
         await fill();
+    }
+    /**
+     * The page coming back from a category it opened: its rows are there already, and are read again behind that when their
+     * answers are no longer fresh.
+     */
+    async function showRows(container: HTMLElement): Promise<void> {
+        const renew = renewals.get(container);
+        if (!renew) return renderInto(container);
+        // The filters are those of this page's address, not of the category it comes back from.
+        if (part(P, 'addressHoldsFilters')()) JE.discoveryAddress?.adopt(FILTER_MODULE, null, { withSort: false });
+        syncFilters();
+        await renew(true, true);
     }
     P.trackStickyBar = trackBar;
     P.createMediaRow = rows.createMediaRow;
     P.createTileRow = rows.createTileRow;
     P.createGenreTileRow = rows.createGenreTileRow;
     P.renderInto = renderInto;
+    P.showRows = showRows;
+    P.holdRows = container => holds.get(container)?.() ?? false;
     P.syncFilters = syncFilters;
+    P.renewRows = renewRows;
     P.renderForCustomTab = element => {
         if (!element) return;
         renderInto(element).catch(error => console.error(`${LOG_PREFIX} Failed to render`, error));

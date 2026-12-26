@@ -15,7 +15,7 @@ export type JsonObject = { [key: string]: JsonValue };
  * @param value
  * @returns {boolean}
  */
-export function isJson(value: unknown): value is JsonValue {
+function isJson(value: unknown): value is JsonValue {
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
     if (typeof value === 'number') return Number.isFinite(value);
     if (Array.isArray(value)) return value.every(isJson);
@@ -99,13 +99,6 @@ export function either(obj: JsonValue | undefined, key: string): JsonValue | und
     const pascal = key.charAt(0).toUpperCase() + key.slice(1);
     return Object.prototype.hasOwnProperty.call(obj, pascal) ? obj[pascal] : undefined;
 }
-
-/**
- * `String(value || '')` for a JSON value (falsy values read as empty).
- * @param value
- * @returns {string}
- */
-export const text = (value: JsonValue | undefined): string => (value ? String(value) : '');
 
 /**
  * An own member of a lookup table, else undefined (never an inherited one).

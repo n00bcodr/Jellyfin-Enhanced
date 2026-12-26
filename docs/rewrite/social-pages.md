@@ -36,13 +36,15 @@ gestures, season selection and rewind. The admin panel retains feed/user/action/
 title filters, summaries, relative times, docking preference and refresh polling.
 Server authorization is unchanged.
 
-Actions now remain pending on the current card until acknowledged. Repeated
-swipes and rewind are blocked while that action is pending. Failed actions and
-failed undo reload authoritative deck data instead of pretending success.
-Multi-season requests wait for every already-sent write to settle before reload;
-partial success is not presented as a reversible all-success entry. A late action
-from an earlier view reloads the current deck only while its original identity is
-still current. Results from old identities never log or write into the next
+Actions are on screen in the task of the press and are sent behind it, in order for
+each title (`core/answer-first.ts`). A swipe that is rewound before it was sent is not
+sent. A failed swipe puts its title back behind the card on top, a failed rewind takes
+it away again, and both say so, also on another page. After a write whose answer did
+not come, the server is asked whether it happened; when it does not say, the swipe
+stays and can be rewound. Multi-season requests wait for every already-sent write to
+settle; partial success is not presented as a reversible all-success entry. Piles are
+kept while the page is open, and what was watched meanwhile is taken out.
+Results from old identities never log or write into the next
 account. Logging remains best effort; an account switch can omit the completion
 log for an already-sent action, rather than attributing it to the new account.
 Rewind preserves the previous visible card order. Pointer cancellation cancels

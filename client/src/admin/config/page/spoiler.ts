@@ -1,11 +1,13 @@
 import type { PageModules } from './modules';
 import { asObject, asObjects, num, shown, text } from '../domain/config';
-import { requestFailureWithBody } from '../domain/http';
+import { isAbortError, requestFailureWithBody } from '../domain/http';
+import { notSavedReason } from './autosave';
 import { asControl, asHtml, asInput, needControl, needHtml } from './dom';
 import type { JsonObject } from '../domain/config';
+import { whenSeen } from './when-seen';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type SpoilerDeps = Pick<PageModules, 'context'>;
+export type SpoilerDeps = Pick<PageModules, 'context' | 'autosave'>;
 
 export function createSpoiler(m: SpoilerDeps) {
     const { ApiClient, Dashboard, lifecycle } = m.context;
@@ -19,9 +21,11 @@ export function createSpoiler(m: SpoilerDeps) {
         var _spoilerAutoEnableLibrariesRendered = false;
         // The latest library request: an older answer, success or failure, is ignored.
         var _spoilerAutoEnableLibrariesRequest = 0;
+        /** Ends the wait for the card to come on screen. */
+        let stopWaiting: (() => void) | null = null;
 
         /**
-         * Renders the Spoiler Guard auto-enable library allow-list as one
+         * Renders, once its card comes on screen, the Spoiler Guard auto-enable library allow-list as one
          * checkbox per movie / TV / mixed library, pre-ticking the ids stored
          * in SpoilerAutoEnableLibraryIds (comma-separated). Ids that no longer
          * resolve to a library are flagged and dropped on the next save.
@@ -33,6 +37,11 @@ export function createSpoiler(m: SpoilerDeps) {
             _spoilerAutoEnableLibrariesRaw = String(selectedRaw || '');
             _spoilerAutoEnableLibrariesRendered = false;
             var request = ++_spoilerAutoEnableLibrariesRequest;
+            stopWaiting?.();
+            stopWaiting = whenSeen(host.closest('fieldset') ?? host, lifecycle, () => readSpoilerLibraries(host, request));
+        }
+
+        function readSpoilerLibraries(host: HTMLElement, request: number): void {
             var selected = _spoilerAutoEnableLibrariesRaw.split(',').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
             ApiClient.getJSON(ApiClient.getUrl('Library/VirtualFolders')).then(function (folders) {
                 if (request !== _spoilerAutoEnableLibrariesRequest) return;
@@ -87,11 +96,12 @@ export function createSpoiler(m: SpoilerDeps) {
                     var note = document.createElement('div');
                     note.className = 'fieldDescription';
                     note.textContent = stale.length === 1
-                        ? '1 previously selected library no longer exists and will be dropped when you save.'
-                        : stale.length + ' previously selected libraries no longer exist and will be dropped when you save.';
+                        ? '1 previously selected library no longer exists and will be dropped when you change the selection.'
+                        : stale.length + ' previously selected libraries no longer exist and will be dropped when you change the selection.';
                     host.appendChild(note);
                 }
                 _spoilerAutoEnableLibrariesRendered = true;
+                m.autosave.listArrived('SpoilerAutoEnableLibraryIds');
             }).catch(function () {
                 if (request !== _spoilerAutoEnableLibrariesRequest) return;
                 host.innerHTML = '<div class="fieldDescription">Could not load the library list. Saving keeps the current selection.</div>';
@@ -212,9 +222,14 @@ export function createSpoiler(m: SpoilerDeps) {
             const btn = asControl(document.getElementById('spoilerApplyExistingBtn'));
             const statusEl = asHtml(document.getElementById('spoilerApplyExistingStatus'));
             if (!btn || !statusEl) return;
-            btn.addEventListener('click', function () {
-                if (asHtml(document.querySelector('.je-save-dock.je-dirty'))) {
-                    Dashboard.alert({ title: 'Save first', message: 'This uses the saved auto-enable settings. Save your changes, then try again.' });
+            btn.addEventListener('click', async function () {
+                btn.disabled = true;
+                try {
+                    // A change made just now is part of what this uses.
+                    await m.autosave.saveNow();
+                } catch (error) {
+                    btn.disabled = false;
+                    if (!isAbortError(error)) Dashboard.alert({ title: 'Not saved yet', message: 'This uses the saved auto-enable settings. ' + (notSavedReason(error) ?? 'The settings could not be saved.') });
                     return;
                 }
                 var skipStarted = !!(asInput(document.getElementById('spoilerApplyExistingSkipStarted')) || {}).checked;

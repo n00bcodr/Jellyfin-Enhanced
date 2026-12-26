@@ -2,6 +2,7 @@
   "js/jellyseerr/moreinfo/more-info-modal-styles.js": "client/src/features/seerr/details/moreinfo/styles-entry.ts",
   "js/jellyseerr/moreinfo/more-info-modal-data.js": "client/src/features/seerr/details/moreinfo/data-entry.ts",
   "js/jellyseerr/moreinfo/more-info-modal-seasons.js": "client/src/features/seerr/details/moreinfo/seasons-entry.ts",
+  "js/jellyseerr/moreinfo/more-info-entry.js": "client/src/features/seerr/details/moreinfo/more-info-entry.ts",
   "js/jellyseerr/moreinfo/more-info-modal-badges.js": "client/src/features/seerr/details/moreinfo/badges-entry.ts",
   "js/jellyseerr/moreinfo/more-info-modal-render.js": "client/src/features/seerr/details/moreinfo/render-entry.ts",
   "js/jellyseerr/moreinfo/more-info-modal-actions-tv.js": "client/src/features/seerr/details/moreinfo/actions-tv-entry.ts",

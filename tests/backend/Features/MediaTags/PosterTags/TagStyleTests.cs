@@ -9,13 +9,11 @@ namespace JE.Tests.Features.MediaTags;
 
 public class TagStyleTests
 {
-    private static string ThisFile([System.Runtime.CompilerServices.CallerFilePath] string path = "") => path;
-
     [Fact]
     public void EveryRatingTheWebColoursHasANativeColour()
     {
         // css/ratings.css is the web's source; age-rating-colours.json is generated from it (scripts/build_poster_assets.py).
-        var css = File.ReadAllText(Path.Combine(Path.GetDirectoryName(ThisFile())!, "..", "..", "..", "..", "..", "css", "ratings.css"));
+        var css = File.ReadAllText(Path.Combine(Architecture.Arch.RepoRoot, "css", "ratings.css"));
         css = System.Text.RegularExpressions.Regex.Replace(css, @"/\*.*?\*/", string.Empty, System.Text.RegularExpressions.RegexOptions.Singleline);
         var ratings = System.Text.RegularExpressions.Regex.Matches(css, @"\[rating=(['""])(.*?)\1\]").Select(m => m.Groups[2].Value).Distinct(StringComparer.Ordinal).ToArray();
         Assert.True(ratings.Length > 500, ratings.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -105,11 +103,12 @@ public class TagStyleTests
 
         // The old web and native paths: the stored field, else the built-in colour; rating chips had no
         // border, and status chips and flags were never styled.
+        var document = JsonNode.Parse(v1)!;
         TagColors Legacy(string group, string label)
         {
             var builtin = TagStylePalettes.Builtin(group, label);
             var section = group switch { "quality" => "quality", "ageRating" => "age", "rating" => "rating", "genre" => "genre", _ => null };
-            var node = section is null ? null : JsonNode.Parse(v1)![section];
+            var node = section is null ? null : document[section];
             var stored = group == "genre" ? node : node?[label];
             string? Field(string key) => stored?[key] is { } v ? TagStylePalettes.NormaliseColour((string)v!) : null;
             return new TagColors(

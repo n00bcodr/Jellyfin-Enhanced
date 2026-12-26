@@ -1,7 +1,8 @@
+import type { createMovieRequests } from './movie-requests';
 import type { createStatusFacade } from './status';
 import type {
-    AdvancedRequestData, IssuePage, MovieCollection, OverrideRule, QuotaSide, RelatedPage, RequestSettings,
-    RequestSettingsOverride, SearchPage, SeerrDetails, SeerrMediaItem, SonarrCandidate, UserQuota, UserStatus
+    AdvancedPreset, AdvancedRequestData, MediaIssuePage, MovieCollection, OverrideRule, QuotaSide, RelatedPage, RequestSettings,
+    RequestSettingsOverride, RequestedFor, SearchPage, SeerrDetails, SeerrMediaItem, SonarrCandidate, UserQuota, UserStatus
 } from './types';
 
 /**
@@ -23,37 +24,49 @@ export interface ReadOptions {
     headers?: Record<string, string>;
 }
 export interface SearchOptions { skipCache?: boolean; signal?: AbortSignal | null; throwOnError?: boolean }
+/** `throwOnError`: a failed read rejects with its reason instead of answering null. */
+export interface DetailsOptions extends ReadOptions { throwOnError?: boolean }
 export interface FollowUpOptions { skipCache: true; headers: Record<string, string> }
-export type PageOrOptions = number | (ReadOptions & { page?: number });
+export type PageOrOptions = number | (DetailsOptions & { page?: number });
 export interface IssueQuery { take?: number; skip?: number; filter?: string; sort?: string }
 
 export interface SeerrApiFacade {
     followUpOptions(details: unknown): FollowUpOptions | undefined;
-    checkUserStatus(): Promise<UserStatus>;
+    /** The person's Seerr account. With `again` it is asked anew when nobody could say a moment ago. */
+    checkUserStatus(options?: { again?: boolean }): Promise<UserStatus>;
     surfaceUserStatusBanner(status: unknown): void;
     shouldShowAdvanced(): boolean;
+    /** Whether Seerr approves this user's request of that type on its own, by their permissions; false while unknown. */
+    willAutoApprove(mediaType: string, is4k?: boolean): boolean;
     clearUserStatusCache(): void;
     search(query: string, page?: number, options?: SearchOptions): Promise<SearchPage>;
     fetchMovieCollection(tmdbId: number | string, options?: { signal?: AbortSignal | null }): Promise<MovieCollection | null>;
     replyToIssue(issueId: number | string, message: string): Promise<void>;
     setIssueStatus(issueId: number | string, status: 'open' | 'resolved'): Promise<void>;
     addCollections(results: SeerrMediaItem[], options?: { signal?: AbortSignal | null }): Promise<SeerrMediaItem[]>;
-    fetchTvShowDetails(tmdbId: number | string, options?: ReadOptions): Promise<SeerrDetails | null>;
+    fetchTvShowDetails(tmdbId: number | string, options?: DetailsOptions): Promise<SeerrDetails | null>;
     fetchSonarrLookup(tmdbId: number | string): Promise<SonarrCandidate[]>;
     fetchTvSeasonDetails(tmdbId: number | string, seasonNumber: number, options?: ReadOptions): Promise<SeerrDetails | null>;
     fetchTmdbTvDetails(tmdbId: number | string, options?: ReadOptions): Promise<SeerrDetails | null>;
     fetchOverrideRules(): Promise<OverrideRule[]>;
     getCurrentJellyseerrUserId(): Promise<string | null>;
+    /** Reads ahead what a request without chosen options waits for, so that the press sends it. */
+    readRequestDefaults?(mediaType: string): void;
     evaluateOverrideRules(mediaData: unknown, mediaType: string, is4k?: boolean): Promise<RequestSettingsOverride | null>;
     requestMedia(tmdbId: number | string, mediaType: string, advancedSettings?: object, is4k?: boolean,
         mediaData?: unknown, tvdbId?: number | null): Promise<unknown>;
+    /** For an answer that may be from before a request (core/movie-requests.ts). */
+    requestsFromNow?: ReturnType<typeof createMovieRequests>['requestsFromNow'];
+    answerFromNow?: ReturnType<typeof createMovieRequests>['answerFromNow'];
     requestTvSeasons(tmdbId: number | string, seasonNumbers: readonly number[], advancedSettings?: object,
         mediaData?: unknown, is4k?: boolean, tvdbId?: number | null): Promise<unknown>;
-    fetchIssuesForMedia(tmdbId: number | string, mediaType: string, options?: IssueQuery): Promise<IssuePage>;
+    fetchIssuesForMedia(tmdbId: number | string, mediaType: string, options?: IssueQuery): Promise<MediaIssuePage>;
     fetchIssueById(issueId: number | string): Promise<SeerrDetails | null>;
     fetchAdvancedRequestData(mediaType: string): Promise<AdvancedRequestData>;
     fetchUserQuota(options?: ReadOptions): Promise<UserQuota | null>;
     fetchRequestSettings(): Promise<RequestSettings>;
+    /** The settings as they were last read, for this user and this Seerr; null before that. */
+    knownRequestSettings(): RequestSettings | null;
     addToWatchlist(tmdbId: number | string, mediaType: string): Promise<boolean>;
     reportIssue(mediaId: number | string, mediaType: string, problemType: unknown, message?: string,
         problemSeason?: unknown, problemEpisode?: unknown): Promise<unknown>;
@@ -61,9 +74,13 @@ export interface SeerrApiFacade {
     fetchRecommendedMovies(tmdbId: number | string, pageOrOptions?: PageOrOptions): Promise<RelatedPage>;
     fetchSimilarTvShows(tmdbId: number | string, pageOrOptions?: PageOrOptions): Promise<RelatedPage>;
     fetchRecommendedTvShows(tmdbId: number | string, pageOrOptions?: PageOrOptions): Promise<RelatedPage>;
-    fetchMovieDetails(tmdbId: number | string, options?: ReadOptions): Promise<SeerrDetails | null>;
-    fetchCollectionDetails(collectionId: number | string): Promise<SeerrDetails | null>;
-    fetchGenreSlider(mediaType: string): Promise<unknown[]>;
+    fetchMovieDetails(tmdbId: number | string, options?: DetailsOptions): Promise<SeerrDetails | null>;
+    fetchCollectionDetails(collectionId: number | string, options?: Pick<DetailsOptions, 'throwOnError'>): Promise<SeerrDetails | null>;
+    /**
+     * The genres with their backdrops; null when they could not be read. With `onFresh` those the server still has from an
+     * earlier visit are the answer, at once, and Seerr's own go to it when they read differently.
+     */
+    fetchGenreSlider(mediaType: string, onFresh?: (slider: unknown) => void): Promise<unknown[] | null>;
     resolveJellyseerrBaseUrl(): string;
     /** The signed-in user's Seerr streaming region once read; null until then, or when Seerr names none. */
     streamingRegion: string | null;
@@ -94,13 +111,18 @@ export interface SeerrUiFacade {
     isQuotaError(error: unknown): boolean;
     showQuotaErrorDialog(error: unknown, mediaType: string): Promise<void>;
     buildQuotaChip(quota: unknown, mediaType: string): HTMLElement | null;
+    /** The line of what is left of the quota, on top of `mount` (ui/quota.ts). */
+    showQuotaLine(mount: HTMLElement, mediaType: string, wanted: () => boolean, className?: string): Promise<void>;
     updateJellyseerrIcon(isJellyseerrActive: boolean, jellyseerrUserFound: boolean, searchMode: SeerrSearchMode, onToggleFilter: (() => void) | null): void;
     clearInjectedSearchResults(): void;
+    /** A new search has no answer yet: keeps the last row, or the place of the first one. */
+    holdSearchRow(): void;
     renderJellyseerrResults(results: SeerrMediaItem[], query: string, isJellyseerrOnlyMode: boolean, isJellyseerrActive: boolean, jellyseerrUserFound: boolean): void;
     updateJellyseerrResults(newResults: readonly SeerrMediaItem[], isJellyseerrActive: boolean, jellyseerrUserFound: boolean, container?: ParentNode): void;
     showMovieRequestModal(tmdbId: number | string, title: string, searchResultItem: unknown, is4k?: boolean): Promise<void>;
-    showCollectionRequestModal(collectionId: number | string, collectionName: string, searchResultItem?: unknown): Promise<void>;
-    showSeasonSelectionModal(tmdbId: number | string, mediaType: string, showTitle: string, searchResultItem?: unknown, is4k?: boolean): Promise<void>;
+    showCollectionRequestModal(collectionId: number | string, collectionName: string): Promise<void>;
+    /** `onScreen`: `searchResultItem` is the title's whole details, as they are on screen now. */
+    showSeasonSelectionModal(tmdbId: number | string, mediaType: string, showTitle: string, searchResultItem?: unknown, is4k?: boolean, onScreen?: boolean): Promise<void>;
 }
 
 export interface SeerrUiState {
@@ -115,22 +137,26 @@ export interface SeerrUiState {
 export interface SeerrUiInternals {
     state: SeerrUiState;
     installed?: Set<string>;
+    /** Counts the request dialogs asked for (runtime.ts dialogTurn). */
+    dialogTurns?: number;
     viewOrigins?: WeakMap<Element, { readonly epoch: number | null; current(): boolean }>;
     icons?: SeerrIcons;
-    ensureHoverPopover?(): HTMLElement;
     formatEtaText?(downloadStatus: unknown): string | null;
     fillHoverPopover?(item: SeerrMediaItem): HTMLElement | null;
     positionHoverPopover?(element: HTMLElement, x: number, y: number): void;
     createInlineProgress?(downloadStatus: InlineProgressInput | null | undefined): HTMLElement | null;
     hide4KPopup?(): void;
     /** What each 4K popup was opened for: it lives on document.body, away from its card and button group. */
-    fourKSources?: WeakMap<Element, { group: HTMLElement; card: Element | null; item: SeerrMediaItem }>;
+    fourKSources?: WeakMap<Element, { group: HTMLElement; card: Element | null; item: SeerrMediaItem; openedAt: number }>;
+    /** Puts a 4K popup back under its button group (upstream 616ed621: a scroll just after it opened). */
+    position4KPopup?(popup: Element): void;
     show4KPopup?(buttonGroup: HTMLElement, item: SeerrMediaItem): void;
     addDownloadProgressHover?(button: HTMLElement, item: SeerrMediaItem): void;
     clearDownloadProgressHover?(button: HTMLElement): void;
     setStatusBadge?(card: HTMLElement, item: SeerrMediaItem, seasonAnalysis?: SeasonAnalysis | null): void;
     fetchProviderIcons?(container: HTMLElement, tmdbId: number, mediaType: string, signal?: AbortSignal): Promise<void>;
-    isSafeTmdbImagePath?(path: unknown): boolean;
+    /** Marks a card that has streaming services' icons, or has none. */
+    setHasIcons?(container: HTMLElement, hasIcons: boolean): void;
     addMediaTypeBadge?(card: HTMLElement, item: SeerrMediaItem, imageContainer?: HTMLElement, label?: string): void;
     addCollectionMembershipBadge?(card: HTMLElement, item: SeerrMediaItem, imageContainer?: HTMLElement): void;
     createJellyseerrCard?(item: unknown, isJellyseerrActive: boolean, jellyseerrUserFound: boolean): HTMLElement | null;
@@ -142,9 +168,13 @@ export interface SeerrUiInternals {
     formatNextReset?(resetAt: unknown): string;
     formatQuotaLine?(quota: QuotaSide | null | undefined, type: string): QuotaLine;
     buildQuotaChip?(quota: unknown, mediaType: string): HTMLElement | null;
+    showQuotaLine?(mount: HTMLElement, mediaType: string, wanted: () => boolean, className?: string): Promise<void>;
     showQuotaErrorDialog?(error: unknown, mediaType: string): Promise<void>;
-    handleRequestError?(error: unknown, mediaType: string, requestBtn: HTMLButtonElement | null, resetLabel: string): Promise<void>;
     markCardRequested?(tmdbId: string, mediaType: string, is4k?: boolean): void;
+    /** Marks what is drawn of a title in `root` while it is asked for (asked-marks.ts). */
+    markDrawn?(root: ParentNode, item: SeerrMediaItem): void;
+    /** Puts what Seerr has of a title by now on its cards. */
+    titleChanged?(mediaType: string, tmdbId: string, change: object): void;
     analyzeSeasonStatuses?(seasons: unknown): SeasonAnalysis;
     createJellyseerrSection?(results: SeerrMediaItem[], isJellyseerrOnlyMode: boolean, isJellyseerrActive: boolean, jellyseerrUserFound: boolean): HTMLElement;
     updateSeasonList?(seasonListElement: Element | null, tvDetails: unknown, partialRequestsEnabled?: boolean,
@@ -172,12 +202,29 @@ export interface ModalOptions {
     onSave: (modalElement: HTMLElement, requestBtn: HTMLButtonElement, close: () => void) => unknown;
     onClose?: (() => void) | undefined;
     buttonText?: string | undefined;
+    /** Stands in for a dialog whose content is still being asked for: places that shimmer, and nothing to submit. */
+    loading?: boolean | undefined;
 }
-/** A replaced facade (tests, themes) may return an instance without close. */
-export interface ModalInstance { modalElement: HTMLElement; show(): void; close?(): void }
+/**
+ * A replaced facade (tests, themes) may return an instance without close. `show(standIn)`: in the place of a `loading`
+ * dialog that is on the page, with its history entry and focus.
+ */
+export interface ModalInstance { modalElement: HTMLElement; show(standIn?: ModalInstance): void; close?(): void }
 /** JE.jellyseerrModal. */
 export interface SeerrModalFacade {
     create(options: ModalOptions): ModalInstance;
-    createAdvancedOptionsHTML(idPrefix: string): string;
-    populateAdvancedOptions(modalElement: HTMLElement, data: unknown, idPrefix: string, is4k?: boolean): void;
+    /** `showUser` adds "Request as" (administrators), `isAnime` the note that the series is an anime. */
+    createAdvancedOptionsHTML(idPrefix: string, options?: { showUser?: boolean; isAnime?: boolean }): string;
+    /** `preset` starts from an existing request's values instead of the server defaults, `isAnime` from Sonarr's anime ones. */
+    populateAdvancedOptions(modalElement: HTMLElement, data: unknown, idPrefix: string, is4k?: boolean, preset?: AdvancedPreset | null,
+        options?: { isAnime?: boolean }): void;
+    /** Whether Seerr's details of a title carry TMDB's anime keyword. */
+    isAnimeMedia(details: unknown): boolean;
+    /** The chosen options, or null while the server, quality profile or root folder is unset. Of a server that could not be read: only the server. */
+    readAdvancedOptions(root: ParentNode, idPrefix: string): ChosenAdvancedOptions | null;
+    /** The request dialogs' note that Seerr will approve the request on its own; empty otherwise. */
+    autoApproveNoticeHTML(mediaType: string, is4k?: boolean): string;
+    /** Callers outside the Seerr pages await this first: until the group loads it is a stand-in that loads it. */
+    ensureLoaded(): Promise<void>;
 }
+export interface ChosenAdvancedOptions { serverId: number; profileId?: number; rootFolder?: string; tags?: number[]; userId?: number; requestedFor?: RequestedFor }

@@ -246,7 +246,6 @@ export function createAgeRatingTags(ctx: MediaTagsContext) {
         },
         pipeline: {
             needsFirstEpisode: false,
-            needsParentSeries: false,
             render(ctx: TagCtx, el, item, extras) {
                 if (ctx.shouldIgnore(el)) return;
                 if (ctx.isTagged(el)) return;

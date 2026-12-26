@@ -1,8 +1,5 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const fs = require('node:fs');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
-const cases = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../fixtures/flush-edges.json')));
+const { test, expect, loadScripts } = require('./helpers/tag-page.cjs');
+const cases = require('../fixtures/flush-edges.json');
 
 /** Load production geometry with a fixed logical card and actual quality chips. */
 async function setup(page) {
@@ -17,13 +14,16 @@ async function setup(page) {
   </style><div class="card"><div class="cardBox"><div class="cardScalable"><div class="cardImageContainer"></div><div class="je-tag-host"></div></div><div class="cardText">Fixture</div></div></div>`);
   await page.evaluate(() => { window.JellyfinEnhanced = { pluginConfig:{}, currentSettings:{qualityTagsEnabled:true,tagLayoutSettingsVersion:1,tagEdgeSpacing:'flush',tagLayout:'corners'}, t:k=>k,
     tagPipeline:{registerRenderer(name, renderer){renderer.injectCss?.();},clearProcessed(){},scheduleScan(){}} }; });
-  for (const file of ['core/ui-kit.js','core/tag-renderer-base.js','core/tag-layout.js','tags/tag-layout-styles.js','tags/qualitytags.js']) await page.addScriptTag({path:path.join(root,file)});
+  await loadScripts(page, ['core/ui-kit.js','core/tag-renderer-base.js','core/tag-layout.js','tags/tag-layout-styles.js','tags/qualitytags.js']);
   await page.evaluate(() => { JellyfinEnhanced.initializeQualityTags(); });
 }
 
 /** Place a controlled quality label, with real Jellyfin-style indicator wrappers. */
-async function place(page, row, text = '4K') {
-  return page.evaluate(async ({ row, text }) => {
+const place = async (page, row, text) => (await placeAll(page, [row], text))[0];
+
+/** The same for each row in turn, in one round trip. */
+async function placeAll(page, rows, text = '4K') {
+  return page.evaluate(({ rows, text }) => rows.map((row) => {
     const JE=JellyfinEnhanced,L=JE.core.tagLayout,host=document.querySelector('.je-tag-host'),surface=host.parentElement;
     surface.querySelectorAll('.cardIndicators,.itemProgressBar').forEach(e=>e.remove());
     if(row.indicator){const box=document.createElement('div');box.className='cardIndicators';box.innerHTML='<div style="position:absolute;width:100%"><div class="countIndicator">2</div></div>';surface.append(box);}
@@ -31,21 +31,21 @@ async function place(page, row, text = '4K') {
     JE.currentSettings.tagLayouts={corners:{groups:[{group:'quality',slot:row.slot}]}};
     const group=document.createElement('div');group.className='quality-overlay-container';group.innerHTML=`<span class="quality-overlay-label resolution" data-quality="${text}">${text}</span>`;
     L.invalidateSettings();L.commitGroup(host,'quality',group);
-    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));L.flushFit();
+      L.flushFit();
     const chip=host.querySelector('.quality-overlay-label'),b=chip.getBoundingClientRect(),h=host.getBoundingClientRect(),s=getComputedStyle(chip);
     const clear=c=>c==='transparent'||c==='rgba(0, 0, 0, 0)';
     return {indicatorGap:host.dataset.jeIndicatorGap,slot:chip.closest('.je-tag-slot').outerHTML.slice(0,200),edges:(clear(s.borderLeftColor)?1:0)|(clear(s.borderTopColor)?2:0)|(clear(s.borderRightColor)?4:0)|(clear(s.borderBottomColor)?8:0),
       borderColors:[s.borderLeftColor,s.borderTopColor,s.borderRightColor,s.borderBottomColor],
       top:b.top-h.top,bottom:h.bottom-b.bottom,left:b.left-h.left,right:h.right-b.right,hidden:chip.hasAttribute('data-je-overflow'),clip:s.clipPath,
       tl:s.borderTopLeftRadius,tr:s.borderTopRightRadius,bl:s.borderBottomLeftRadius,br:s.borderBottomRightRadius};
-  }, {row,text});
+  }), {rows,text});
 }
 
 test('Flush shares edge masks with native at all nine anchors, indicators and progress bars', async ({ page }) => {
-  test.setTimeout(45000);
   await setup(page);
-  for(const row of cases){
-    const result=await place(page,row);
+  const results=await placeAll(page,cases);
+  for(const [i,row] of cases.entries()){
+    const result=results[i];
     expect(result.edges,JSON.stringify({row,result})).toBe(row.edges);
     if(row.slot==='tc')expect(result.top).toBeCloseTo(0,2);
     if(row.slot==='bc')expect(result.bottom).toBeCloseTo(row.progress,2);
@@ -78,7 +78,7 @@ async function topCentreStatus(page, edge, groups) {
       group.innerHTML=name==='status'?'<span class="status-tag" style="display:block;width:170px;height:20px">Leaving soon</span>':'<span class="quality-overlay-label resolution" data-quality="4K">4K</span>';
       L.commitGroup(host,name,group);
     }
-    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));L.flushFit();
+      L.flushFit();
     const chip=host.querySelector('.status-tag'),b=chip.getBoundingClientRect(),h=host.getBoundingClientRect(),badge=surface.querySelector('.countIndicator').getBoundingClientRect();
     return {top:b.top-h.top,hidden:chip.hasAttribute('data-je-overflow'),zIndex:getComputedStyle(host).zIndex,
       overBadge:b.right>badge.left&&b.bottom>badge.top&&b.top<badge.bottom};
@@ -122,7 +122,7 @@ test('Flush mixed-height centre rows align chips on the touching edge', async ({
       group.innerHTML='<span class="status-tag" style="display:block;width:40px;height:32px">Added</span>';
       JE.currentSettings.tagLayouts.corners.groups.push({group:'status',slot});JE.core.tagLayout.invalidateSettings();
       JE.core.tagLayout.commitGroup(host,'status',group);
-      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));JE.core.tagLayout.flushFit();
+      JE.core.tagLayout.flushFit();
       const h=host.getBoundingClientRect();
       return [...host.querySelectorAll('.quality-overlay-label,.status-tag')].map(c=>{const r=c.getBoundingClientRect();return {top:r.top-h.top,bottom:h.bottom-r.bottom};});
     },slot);
@@ -133,9 +133,8 @@ test('Flush mixed-height centre rows align chips on the touching edge', async ({
 
 
 test('scoped presets, Poster, group and label colours keep only inward Flush borders', async ({ page }) => {
-  test.setTimeout(60000);
   await setup(page);
-  await page.addScriptTag({ path: path.join(root, 'tags/tag-styles.js') });
+  await loadScripts(page, ['tags/tag-styles.js']);
   await page.evaluate(() => {
     const card = document.querySelector('.card'), scope = document.createElement('div');
     scope.id = 'jeTaPreviewBody'; scope.setAttribute('data-je-tag-styles-scope', '');
@@ -154,10 +153,10 @@ test('scoped presets, Poster, group and label colours keep only inward Flush bor
       sheet.textContent = JellyfinEnhanced.tagStyles.buildCss(model, '#jeTaPreviewBody');
       if (order === 'before') document.head.prepend(sheet); else document.head.append(sheet);
     }, {model,order});
-    for (const slot of ['tc', 'bc', 'tl', 'tr', 'bl', 'br']) {
-      const row = {slot,indicator:false,progress:0,edges: {tc:2,bc:8,tl:3,tr:6,bl:9,br:12}[slot]};
-      const result = await place(page, row);
-      expect(result.edges, JSON.stringify({model,order,slot,result})).toBe(row.edges);
+    const rows = ['tc', 'bc', 'tl', 'tr', 'bl', 'br'].map(slot => ({slot,indicator:false,progress:0,edges: {tc:2,bc:8,tl:3,tr:6,bl:9,br:12}[slot]}));
+    for (const [i, result] of (await placeAll(page, rows)).entries()) {
+      const row = rows[i];
+      expect(result.edges, JSON.stringify({model,order,slot:row.slot,result})).toBe(row.edges);
       const inward = result.borderColors.filter((_,i) => !(row.edges & [1,2,4,8][i]));
       expect(inward).toEqual(inward.map(() => model.quality ? 'rgb(255, 0, 0)' : 'rgb(0, 255, 0)'));
     }
@@ -167,7 +166,7 @@ test('scoped presets, Poster, group and label colours keep only inward Flush bor
 // More chips sit directly in the slot; they have no group wrapper.
 test('Flush tabs retain edge suppression beside scoped per-genre colours and Poster ancestry', async ({ page }) => {
   await setup(page);
-  for (const file of ['tags/tag-styles.js', 'tags/genretags.js']) await page.addScriptTag({ path: path.join(root, file) });
+  await loadScripts(page, ['tags/tag-styles.js', 'tags/genretags.js']);
   await page.evaluate(() => {
     JellyfinEnhanced.initializeGenreTags();
     const card = document.querySelector('.card'), scope = document.createElement('div');
@@ -185,7 +184,7 @@ test('Flush tabs retain edge suppression beside scoped per-genre colours and Pos
       const group = document.createElement('div'); group.className = 'genre-overlay-container';
       group.innerHTML = '<span class="genre-tag" data-je-genre="animation"><span class="genre-text">Animation</span></span>';
       L.invalidateSettings(); L.commitGroup(host, 'genre', group);
-      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); L.flushFit();
+      L.flushFit();
       const s = getComputedStyle(host.querySelector('.genre-tag'));
       return { bg: s.backgroundColor, borders: [s.borderLeftColor, s.borderTopColor, s.borderRightColor, s.borderBottomColor], shadow: s.boxShadow, clip: s.clipPath,
         radii: [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius] };
@@ -215,7 +214,7 @@ test('Flush lone labels stay visible and mixed centre rows treat +N as an edge c
       const group=document.createElement('div');group.className='quality-overlay-container';
       group.innerHTML=(mixed?'<span class="quality-overlay-label">4K</span>':'')+'<span class="quality-overlay-label">'+ 'W'.repeat(100)+'</span>';
       L.commitGroup(host,'quality',group);
-      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));L.flushFit();
+      L.flushFit();
       const more=host.querySelector('.je-tag-more'),chip=mixed?more:host.querySelector('.quality-overlay-label'),s=getComputedStyle(chip),b=chip.getBoundingClientRect(),h=host.getBoundingClientRect();
       return {text:more.textContent,hidden:more.hasAttribute('data-je-overflow'),chipHidden:chip.hasAttribute('data-je-overflow'),top:b.top-h.top,bottom:h.bottom-b.bottom,
         border:slot==='tc'?s.borderTopColor:s.borderBottomColor, radius:slot==='tc'?s.borderTopLeftRadius:s.borderBottomLeftRadius,clip:s.clipPath};
@@ -245,50 +244,64 @@ test('Flush direct overflow chips at corners keep the same side treatment as gro
 });
 
 test('Flush Rating and Awards keep inner rings at centre and remove only touching sides', async ({page}) => {
-  test.setTimeout(45000);
   await setup(page);
-  await page.addScriptTag({path:path.join(root,'tags/tag-styles.js')});
+  await loadScripts(page, ['tags/tag-styles.js']);
   await page.addStyleTag({content:'.rating-tag,.awards-tag{display:block;box-sizing:border-box;width:80px;height:24px;position:relative;border-radius:4px;background:#000}'});
-  for(const scoped of [false,true]) for(const group of ['rating','awards']) for(const slot of ['tl','tc','tr','ml','c','mr','bl','bc','br']) {
-    const rect=await page.evaluate(async ({scoped,group,slot})=>{
-      const JE=JellyfinEnhanced,L=JE.core.tagLayout,host=document.querySelector('.je-tag-host');
-      L.clearCard(host);const card=document.querySelector('.card');card.id='jeTaPreviewBody';
+  const slots=['tl','tc','tr','ml','c','mr','bl','bc','br'];
+  for(const scoped of [false,true]) for(const group of ['rating','awards']) {
+    // The nine placements, one after another on the live card; a copy of each finished card stays for one picture of all.
+    const rects=await page.evaluate(({scoped,group,slots})=>{
+      const JE=JellyfinEnhanced,L=JE.core.tagLayout;
+      const card=document.querySelector('.card');card.id='jeTaPreviewBody';
       if(scoped)card.setAttribute('data-je-tag-styles-scope','');else card.removeAttribute('data-je-tag-styles-scope');
       document.getElementById('ring-colours')?.remove();
       const sheet=document.createElement('style');sheet.id='ring-colours';
       const c={border:'rgba(255, 0, 0, 1)',background:'rgba(0, 0, 0, 1)'};
       sheet.textContent=JE.tagStyles.buildCss(group==='rating'?{rating:{community:c}}:{awards:{oscar:c}},scoped?'#jeTaPreviewBody':undefined);document.head.append(sheet);
-      JE.currentSettings.tagLayouts={corners:{groups:[{group,slot}]}};L.invalidateSettings();
-      const wrapper=document.createElement('div');wrapper.className=group+'-overlay-container';
-      wrapper.innerHTML=group==='rating'?'<span class="rating-tag rating-tag-tmdb"></span>':'<span class="awards-tag" data-je-award="oscar"></span>';
-      const nextHost=document.querySelector('.je-tag-host');L.commitGroup(nextHost||document.querySelector('.cardImageContainer'),group,wrapper);
-      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));L.flushFit();
-      const chip=document.querySelector('.'+(group==='rating'?'rating-tag':'awards-tag')),r=chip.getBoundingClientRect();
-      return {x:r.x,y:r.y,w:r.width,h:r.height,offset:getComputedStyle(chip).outlineOffset};
-    },{scoped,group,slot});
-    expect(rect.offset).toBe('-1px');
-    const screenshot = (await page.screenshot({scale: 'css'})).toString('base64');
-    const pixels = await page.evaluate(async ({screenshot, rect}) => {
+      document.getElementById('finished')?.remove();
+      const finished=document.createElement('div');finished.id='finished';document.body.append(finished);
+      const chipOf=root=>root.querySelector('.'+(group==='rating'?'rating-tag':'awards-tag'));
+      const boxOf=(chip,origin)=>{const r=chip.getBoundingClientRect(),o=origin.getBoundingClientRect();return [r.x-o.x,r.y-o.y,r.width,r.height];};
+      return slots.map((slot,i)=>{
+        const host=document.querySelector('.je-tag-host');
+        L.clearCard(host);
+        JE.currentSettings.tagLayouts={corners:{groups:[{group,slot}]}};L.invalidateSettings();
+        const wrapper=document.createElement('div');wrapper.className=group+'-overlay-container';
+        wrapper.innerHTML=group==='rating'?'<span class="rating-tag rating-tag-tmdb"></span>':'<span class="awards-tag" data-je-award="oscar"></span>';
+        const nextHost=card.querySelector('.je-tag-host');L.commitGroup(nextHost||card.querySelector('.cardImageContainer'),group,wrapper);
+        L.flushFit();
+        const copy=card.cloneNode(true);
+        copy.style.cssText+=`;position:absolute;width:180px;left:${200+i%3*200}px;top:${Math.floor(i/3)*300}px`;
+        finished.append(copy);
+        const chip=chipOf(copy),r=chip.getBoundingClientRect();
+        return {x:r.x,y:r.y,w:r.width,h:r.height,offset:getComputedStyle(chip).outlineOffset,
+          moved:boxOf(chip,copy).map((v,k)=>Math.abs(v-boxOf(chipOf(card),card)[k])).some(d=>d>.01)};
+      });
+    },{scoped,group,slots});
+    for(const rect of rects){expect(rect.offset).toBe('-1px');expect(rect.moved,'the copy lies as the live card does').toBe(false);}
+    const screenshot = (await page.screenshot({scale: 'css', clip: {x:0,y:0,width:820,height:900}})).toString('base64');
+    const pixels = await page.evaluate(async ({screenshot, rects}) => {
       const image = new Image();
       image.src = `data:image/png;base64,${screenshot}`;
       await image.decode();
       const canvas = document.createElement('canvas');
       canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
-      const context = canvas.getContext('2d');
+      const context = canvas.getContext('2d', { willReadFrequently: true });
       context.drawImage(image, 0, 0);
-      const {x, y, w, h} = rect;
       // Match Python's ties-to-even rounding at fractional chip boundaries.
       const round = value => {
         const floor = Math.floor(value);
         return value - floor === 0.5 ? floor + (floor % 2) : Math.round(value);
       };
-      return [[x,y+h/2],[x+w/2,y],[x+w-1,y+h/2],[x+w/2,y+h-1]].map(([a,b]) => {
+      return rects.map(({x, y, w, h}) => [[x,y+h/2],[x+w/2,y],[x+w-1,y+h/2],[x+w/2,y+h-1]].map(([a,b]) => {
         const [red, green] = context.getImageData(round(a), round(b), 1, 1).data;
         return red > 200 && green < 60;
-      });
-    }, {screenshot, rect});
-    const edges={tl:3,tc:2,tr:6,ml:1,c:0,mr:4,bl:9,bc:8,br:12}[slot];
-    expect(pixels,JSON.stringify({scoped,group,slot,rect})).toEqual([1,2,4,8].map(side=>!(edges&side)));
+      }));
+    }, {screenshot, rects});
+    for(const [i,slot] of slots.entries()){
+      const edges={tl:3,tc:2,tr:6,ml:1,c:0,mr:4,bl:9,bc:8,br:12}[slot];
+      expect(pixels[i],JSON.stringify({scoped,group,slot,rect:rects[i]})).toEqual([1,2,4,8].map(side=>!(edges&side)));
+    }
   }
 });
 
@@ -304,7 +317,7 @@ async function sideStatus(page, row, label = row.label) {
     const badge=document.createElement('span');badge.className='status-tag';badge.textContent=label;status.append(badge);
     L.commitGroup(host,'status',status);
     if(row.opposite){const q=document.createElement('div');q.className='quality-overlay-container';q.innerHTML='<span class="quality-overlay-label">Dolby Vision</span>';L.commitGroup(host,'quality',q);}
-    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      
     const passes=[];
     for(let i=0;i<3;i++){
       L.refreshPresentation(host);L.flushFit();
@@ -321,7 +334,7 @@ async function sideStatus(page, row, label = row.label) {
 test('Status at middle sides retains its label on a narrow poster and reserves the opposite side at 420', async ({page}) => {
   await setup(page);
   await page.setViewportSize({width:420,height:900});
-  for(const file of ['tags/status-vocabulary.js','tags/statustags.js']) await page.addScriptTag({path:path.join(root,file)});
+  await loadScripts(page, ['tags/status-vocabulary.js','tags/statustags.js']);
   await page.evaluate(()=>JellyfinEnhanced.initializeStatusTags());
   const rows=require('../fixtures/side-status-fit.json');
   for(const row of rows) for(const label of [row.label,'W'.repeat(100)]) {
@@ -339,7 +352,7 @@ test('Status at middle sides retains its label on a narrow poster and reserves t
 
 test('all nine anchors retain a lone oversized Status label without a +1 chip',async ({page})=>{
   await setup(page);await page.setViewportSize({width:420,height:900});
-  for(const file of ['tags/status-vocabulary.js','tags/statustags.js'])await page.addScriptTag({path:path.join(root,file)});
+  await loadScripts(page, ['tags/status-vocabulary.js','tags/statustags.js']);
   await page.evaluate(()=>JellyfinEnhanced.initializeStatusTags());
   for(const slot of ['tl','tc','tr','ml','c','mr','bl','bc','br']){
     await sideStatus(page,{slot,opposite:false,edge:'flush'},'W'.repeat(100));

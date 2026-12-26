@@ -10,8 +10,10 @@ export interface TagRulesBridge {
         mediaLanguage?: MediaLanguage;
         tagLook?: import('./layout/tag-look').TagLook;
         tagLayout?: import('./layout/tag-layout').TagLayout;
+        lifecycle?: Pick<import('../../core/lifecycle').Lifecycle, 'register'>;
         ui?: {
             injectCss(id: string, css: string): unknown;
+            isScrolling?(): boolean;
         };
         dom?: {
             afterNextPaint(callback: () => void): unknown;
@@ -36,6 +38,8 @@ export interface TagRulesBridge {
     };
     tagCacheStore?: import('./layout/poster-colours').PosterColourStore;
     tagPosterColours?: import('./layout/poster-colours').PosterColours;
+    statusTagBackdrop?: import('./types/status/backdrop/painter').StatusTagBackdrop;
+    tagPipeline?: Pick<import('./pipeline/contract').PipelineApi, 'scanIfDue'>;
     cdn: {
         flagSvg(code: string): string;
         url?(bucket: string, file: string): string;
@@ -56,15 +60,16 @@ export function tagRulesHost(): TagRulesBridge {
         throw new Error('Jellyfin Enhanced must load before tag rules');
     return host.JellyfinEnhanced;
 }
-export function localeCandidates(bridge: TagRulesBridge): unknown[] {
-    let saved: string | null = null;
+/** What this user picked in Jellyfin's display settings, for its texts or for its dates. */
+export function savedLanguage(bridge: TagRulesBridge, setting: 'language' | 'datetimelocale'): string | null {
     try {
         const id = bridge.session?.getUserId?.();
-        if (id)
-            saved = localStorage.getItem(`${id}-language`);
+        return id ? localStorage.getItem(`${id}-${setting}`) : null;
     }
-    catch { /* Browser storage may be disabled. */ }
-    return [saved, bridge.currentSettings?.displayLanguage, document.documentElement?.getAttribute('lang')];
+    catch { return null; /* Browser storage may be disabled. */ }
+}
+export function localeCandidates(bridge: TagRulesBridge): unknown[] {
+    return [savedLanguage(bridge, 'language'), bridge.currentSettings?.displayLanguage, document.documentElement?.getAttribute('lang')];
 }
 export function posterScope(bridge: TagRulesBridge): string {
     const host: Window & {

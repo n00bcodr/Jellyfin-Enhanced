@@ -1,21 +1,24 @@
 /** Links for the *arr-synced item tags ("JE Arr Tag: …") on item details. */
 import { bridge, serverId } from './host';
 import type { ArrTagLinksBridge } from './host';
+import type { Undo } from '../../core/live';
+import { flatLink } from '../shared/flat-link';
+import { liveFeature } from '../shared/live-feature';
 import { hashItemId, lookupDetailsItem, sessionLease, visibleDetailPage } from './page';
-import { navigateRoute, tagListRoute } from './links';
+import { onDetailsDrawn, onDetailsRedrawn } from '../shared/details-drawn';
+import { navigateRoute, placeLinks, removeLinks, tagListRoute } from './links';
 import { relevantArrTags, slugifyTagName } from './arr-domain';
 import { createCustomElement } from '../shared/dom';
 
 const JE = bridge<ArrTagLinksBridge>('Arr tag links');
 
-JE.initializeArrTagLinksScript = async function initializeArrTagLinksScript() {
-    const logPrefix = '🪼 Jellyfin Enhanced: Arr Tag Links:';
-    if (!JE.pluginConfig?.ArrTagsShowAsLinks) {
-        console.log(`${logPrefix} Tag links display disabled in plugin settings.`);
-        return;
-    }
-    console.log(`${logPrefix} Initializing...`);
+const LINKS = '.arr-tag-link';
 
+function initializeArrTagLinksScript(undo: Undo): () => void {
+    const logPrefix = '🪼 Jellyfin Enhanced: Arr Tag Links:';
+    let stopped = false;
+    /** The links on the page are from before a change of the settings: they stay until the new ones take their place. */
+    let outdated = false;
     let isAddingLinks = false;
     // A scan that arrived while another was running runs once it finishes.
     let rescan = false;
@@ -23,14 +26,9 @@ JE.initializeArrTagLinksScript = async function initializeArrTagLinksScript() {
     // that were rendered are found in the DOM instead, so a re-rendered
     // external-links row (revisiting the item) gets them back.
     const withoutTags = new Set<string>();
-    JE.session?.onUserChange('arr-tag-links', () => withoutTags.clear());
-
-    function removeLinks(container: Element): void {
-        container.querySelectorAll('.arr-tag-link').forEach(link => {
-            if (link.previousSibling?.nodeType === Node.TEXT_NODE) link.previousSibling.remove();
-            link.remove();
-        });
-    }
+    undo(JE.session?.onUserChange('arr-tag-links', () => withoutTags.clear()));
+    const style = document.head.appendChild(Object.assign(document.createElement('style'), { textContent: flatLink(LINKS) }));
+    undo(() => { style.remove(); });
 
     async function addTagLinks(itemId: string, externalLinksContainer: Element): Promise<void> {
         if (isAddingLinks) {
@@ -38,16 +36,16 @@ JE.initializeArrTagLinksScript = async function initializeArrTagLinksScript() {
             return;
         }
         // Already rendered for this item
-        const existing = externalLinksContainer.querySelector<HTMLElement>('.arr-tag-link');
-        if (existing && existing.dataset.itemId === itemId) return;
+        const existing = externalLinksContainer.querySelector<HTMLElement>(LINKS);
+        if (existing && existing.dataset.itemId === itemId && !outdated) return;
         // Another item's links (the view was reused)
-        removeLinks(externalLinksContainer);
+        if (existing?.dataset.itemId !== itemId) removeLinks(LINKS, externalLinksContainer);
         if (withoutTags.has(itemId)) return;
 
         isAddingLinks = true;
         const session = sessionLease(JE.session);
         // The lookup is asynchronous: apply only to the same item, row and account.
-        const stillValid = () => session() && hashItemId() === itemId && externalLinksContainer.isConnected
+        const stillValid = () => !stopped && session() && hashItemId() === itemId && externalLinksContainer.isConnected
             && visibleDetailPage()?.contains(externalLinksContainer) === true;
         try {
             const item = await lookupDetailsItem(JE.helpers, itemId, false);
@@ -56,22 +54,17 @@ JE.initializeArrTagLinksScript = async function initializeArrTagLinksScript() {
             const tagPrefix = JE.pluginConfig?.ArrTagsPrefix || 'JE Arr Tag: ';
             const relevantTags = tags.length === 0 ? [] : relevantArrTags(tags, tagPrefix,
                 JE.pluginConfig?.ArrTagsLinksFilter || '', JE.pluginConfig?.ArrTagsLinksHideFilter || '');
-            if (relevantTags.length === 0) {
-                // Remember the verdict: don't keep checking
-                withoutTags.add(itemId);
-                return;
-            }
-            if (externalLinksContainer.querySelector('.arr-tag-link')) return;
-            const server = serverId();
+            // Remember the verdict: don't keep checking
+            if (relevantTags.length === 0) withoutTags.add(itemId);
+            const server = serverId(), row = document.createDocumentFragment();
             for (const tag of relevantTags) {
-                externalLinksContainer.appendChild(document.createTextNode(' '));
                 const tagName = tag.slice(tagPrefix.length).trim();
                 const slug = slugifyTagName(tagName);
                 const route = tagListRoute(tag, server);
                 const link = createCustomElement('a', 'emby-linkbutton');
                 link.className = 'button-link emby-button arr-tag-link';
                 link.href = `#!/${route}`;
-                link.title = `View all items with tag: ${tag}`;
+                link.title = JE.t('arr_tag_links_tooltip', { tag });
                 link.addEventListener('click', event => {
                     event.preventDefault();
                     navigateRoute(route);
@@ -97,8 +90,10 @@ JE.initializeArrTagLinksScript = async function initializeArrTagLinksScript() {
                 label.textContent = tag;
 
                 link.append(icon, label);
-                externalLinksContainer.appendChild(link);
+                row.append(' ', link);
             }
+            placeLinks(externalLinksContainer, LINKS, row);
+            outdated = false;
         } catch (err) {
             console.error(`${logPrefix} Error adding tag links:`, err);
         } finally {
@@ -111,26 +106,31 @@ JE.initializeArrTagLinksScript = async function initializeArrTagLinksScript() {
     }
 
     function checkAndAddLinks(): void {
-        const externalLinksContainer = visibleDetailPage()?.querySelector('.itemExternalLinks');
+        const externalLinksContainer = stopped ? null : visibleDetailPage()?.querySelector('.itemExternalLinks');
         if (!externalLinksContainer) return;
         const itemId = hashItemId();
         if (itemId) void addTagLinks(itemId, externalLinksContainer);
     }
 
-    // One trailing-edge debounce shared by the observer and the navigation hook.
+    // For the row of links drawn again in place, and for another item in the same view.
     const scheduleCheck = JE.helpers.debounce(checkAndAddLinks, 100);
-    JE.helpers.createObserver('arr-tag-links', () => {
-        if (!JE.pluginConfig?.ArrTagsShowAsLinks) return;
-        scheduleCheck();
-    }, document.body, { childList: true, subtree: true });
+    undo(onDetailsRedrawn(JE.helpers, 'arr-tag-links', scheduleCheck));
+    undo(JE.core.navigation.onNavigate(scheduleCheck));
+    undo(onDetailsDrawn(JE.core.navigation, checkAndAddLinks));
+    undo(() => {
+        stopped = true;
+        removeLinks(LINKS);
+    });
+    return () => {
+        withoutTags.clear();
+        outdated = true;
+        removeLinks(`#itemDetailPage.hide ${LINKS}`);
+        checkAndAddLinks();
+    };
+}
 
-    // Also on navigation and view show (a cached detail page re-shown by a
-    // class toggle). Lifecycle-tracked for teardown.
-    const lifecycle = JE.core.lifecycle.register('arr-tag-links');
-    lifecycle.track(JE.core.navigation.onNavigate(scheduleCheck));
-    lifecycle.track(JE.core.navigation.onViewPage(scheduleCheck));
-
-    // Once now, in case we are already on an item detail page
-    setTimeout(checkAndAddLinks, 500);
-    console.log(`${logPrefix} Initialized successfully`);
-};
+JE.initializeArrTagLinksScript = liveFeature(JE, {
+    name: 'arr-tag-links', config: ['ArrTagsShowAsLinks', 'ArrTagsPrefix', 'ArrTagsLinksFilter', 'ArrTagsLinksHideFilter'], words: true,
+    enabled: () => !!JE.pluginConfig?.ArrTagsShowAsLinks,
+    start: initializeArrTagLinksScript
+});

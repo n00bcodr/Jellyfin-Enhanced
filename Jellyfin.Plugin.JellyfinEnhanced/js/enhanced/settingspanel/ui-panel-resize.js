@@ -111,6 +111,37 @@
     internal.buildPanelResizeHandlesHtml = function() {
       return `<div class="je-panel-edge je-panel-edge--y" data-je-resize="y" aria-hidden="true" hidden></div><button type="button" class="je-panel-grip" data-je-resize="both" aria-label="${escapeHtml(JE.t("panel_size_grip"))}" title="${escapeHtml(JE.t("panel_size_grip_hint"))}" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight" aria-describedby="jePanelSizeStatus" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M15 5 5 15M15 9.5 9.5 15M15 13.5 13.5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg></button><span id="jePanelSizeStatus" class="je-panel-size-status" role="status" aria-live="polite" aria-atomic="true"></span>`;
     };
+    const CONTENT_CSS = `
+        .layout-mobile #jellyfin-enhanced-panel .shortcuts-container { flex-direction: column; }
+        .layout-mobile #jellyfin-enhanced-panel .je-panel-main { padding: 4px 15px 20px 15px; }
+        #jellyfin-enhanced-panel .je-pause-delay-row, #jellyfin-enhanced-panel .je-subtitle-color-layout,
+        #jellyfin-enhanced-panel .je-subtitle-color-controls, #jellyfin-enhanced-panel .je-subtitle-color-control-row { min-width: 0; box-sizing: border-box; }
+        #jellyfin-enhanced-panel .je-subtitle-color-control-row > input[type="range"] { min-width: 0; width: 100%; }
+        @media (max-width: 768px) {
+            #jellyfin-enhanced-panel .shortcuts-container { flex-direction: column; gap: 14px; }
+            #jellyfin-enhanced-panel .shortcuts-container > div { min-width: 0 !important; flex: 1 1 auto !important; }
+            #jellyfin-enhanced-panel .je-panel-main { padding: 4px 15px 20px 15px; }
+        }
+        @media (max-width: 420px) {
+            #jellyfin-enhanced-panel .je-pause-delay-row { flex-wrap: wrap; padding-left: 0 !important; }
+            #jellyfin-enhanced-panel .je-pause-delay-row > label { flex: 1 1 120px; min-width: 0; white-space: normal !important; }
+            #jellyfin-enhanced-panel .je-pause-delay-row > input { flex: 0 0 60px; width: 60px !important; box-sizing: border-box; }
+            #jellyfin-enhanced-panel .je-subtitle-color-layout { flex-direction: column; }
+            #jellyfin-enhanced-panel .je-subtitle-color-controls, #jellyfin-enhanced-panel #subtitleColorPreview { width: 100%; max-width: 100%; }
+            #jellyfin-enhanced-panel #subtitleColorPreview { flex: 0 0 auto !important; align-self: stretch !important; box-sizing: border-box; }
+        }
+        #jellyfin-enhanced-panel kbd { background-color: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; padding: 2px 6px; font-size: 0.9em; font-family: inherit; box-shadow: 0 1px 1px rgba(0,0,0,0.2); }
+        #jellyfin-enhanced-panel .je-quality-cat-list { margin: 6px 0 0 30px; padding: 8px 10px; background: rgba(0,0,0,0.18); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; }
+        #jellyfin-enhanced-panel .je-quality-cat-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; }
+        #jellyfin-enhanced-panel .je-quality-cat-row + .je-quality-cat-row { border-top: 1px solid rgba(255,255,255,0.06); }
+        #jellyfin-enhanced-panel .je-quality-cat-label-wrap { flex: 1; display: flex; align-items: center; gap: 8px; cursor: pointer; min-width: 0; }
+        #jellyfin-enhanced-panel .je-quality-cat-label-wrap input[type="checkbox"] { width: 16px; height: 16px; flex-shrink: 0; cursor: pointer; }
+        #jellyfin-enhanced-panel .je-quality-cat-label { font-size: 13px; }
+        #jellyfin-enhanced-panel .je-cat-btn { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.15); color: rgba(255,255,255,0.85); border-radius: 4px; padding: 3px 6px; cursor: pointer; line-height: 1; display: inline-flex; align-items: center; justify-content: center; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+        #jellyfin-enhanced-panel .je-cat-btn .material-icons { font-size: 16px !important; }
+        #jellyfin-enhanced-panel .je-cat-btn:not([disabled]):hover { background: rgba(255,255,255,0.1); border-color: var(--primary-accent-color, rgba(255,255,255,0.35)); color: #fff; }
+        #jellyfin-enhanced-panel .je-cat-btn[disabled] { opacity: 0.35; cursor: not-allowed; }
+    `;
     const RESIZE_CSS = `
         #jellyfin-enhanced-panel .je-panel-size-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
         #jellyfin-enhanced-panel .je-panel-size { display: inline-flex; align-self: center; margin: 0 40px 0 auto; padding: 2px; gap: 2px; border-radius: 8px; background: rgba(255,255,255,0.08); }
@@ -118,6 +149,7 @@
         #jellyfin-enhanced-panel .je-panel-size-btn { min-height: 26px; padding: 3px 10px; border: 0; border-radius: 6px; background: transparent; color: rgba(255,255,255,0.75); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
         #jellyfin-enhanced-panel .je-panel-size-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
         #jellyfin-enhanced-panel .je-panel-size-btn[aria-pressed="true"] { background: rgba(255,255,255,0.2); color: #fff; }
+        @media (forced-colors: active) { #jellyfin-enhanced-panel .je-panel-size-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; } }
         #jellyfin-enhanced-panel .je-panel-size-btn[hidden] { display: none; }
         #jellyfin-enhanced-panel .je-panel-size-reset { margin-left: 4px; border: 1px dashed rgba(255,255,255,0.35); }
         #jellyfin-enhanced-panel .je-panel-size-btn:focus-visible, #jellyfin-enhanced-panel .je-panel-grip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
@@ -136,6 +168,7 @@
       const reset = queryElement(help, "[data-je-panel-size-reset]");
       const presetButtons = queryElements(help, "[data-je-panel-size]");
       const handles = queryElements(help, "[data-je-resize]");
+      JE.core.ui?.injectCss?.("je-panel-content", CONTENT_CSS);
       if (!controls && !handles.length) return;
       JE.core.ui?.injectCss?.("je-panel-resize", RESIZE_CSS);
       const desktop = window.matchMedia(DESKTOP_QUERY);
@@ -194,7 +227,7 @@
         presetButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.jePanelSize === size.preset)));
         if (reset) reset.hidden = size.preset !== "custom";
       };
-      const apply = () => {
+      const fit = () => {
         const wide = desktop.matches;
         if (controls) controls.hidden = !wide;
         handles.forEach((handle) => {
@@ -203,7 +236,7 @@
         if (!wide || size.preset === "default") {
           Object.assign(help.style, DEFAULT_STYLE);
           if (!wide) Object.assign(help.style, { top: "50%", left: "50%", transform: "translate(-50%, -50%)" });
-          if (wide) {
+          if (wide && isMoved()) {
             const rect = help.getBoundingClientRect();
             keepInView(rect.width, rect.height);
           }
@@ -211,6 +244,9 @@
           setBox(resolveSize2(size));
         }
         syncControls();
+      };
+      const apply = () => {
+        fit();
         announce(help.getBoundingClientRect());
       };
       const choose = (next) => {
@@ -312,7 +348,7 @@
       document.addEventListener("selectstart", blockSelection);
       const handleWindowResize = () => {
         endDrag(false);
-        apply();
+        if (help.isConnected) apply();
       };
       window.addEventListener("resize", handleWindowResize);
       desktop.addEventListener("change", handleWindowResize);
@@ -325,7 +361,13 @@
         desktop.removeEventListener("change", handleWindowResize);
         endDrag(false);
       });
-      apply();
+      fit();
+      const announceFirst = () => {
+        if (!closed && !pendingAnnouncement) announce(help.getBoundingClientRect());
+      };
+      if (typeof JE.core.dom?.afterNextPaint === "function") JE.core.dom.afterNextPaint(announceFirst);
+      else announceFirst();
+      ctx.onShowAgain?.(fit);
     };
   }
   installUiPanelResize(panelHost());

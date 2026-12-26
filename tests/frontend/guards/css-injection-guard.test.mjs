@@ -1,6 +1,7 @@
 // X2: every value interpolated into CSS text is numeric, constant or validated (css.mjs). escapeHtml does not count.
 // Ratcheted by css-injection-guard-baseline.json. Adapted from Jellyfin Canopy's src/test/css-injection-guard.test.ts
 // (GPL-3.0).
+// je-test: with client-sources
 import test from 'node:test';
 import { guard } from './guards.mjs';
 import { clientProject } from './lib.mjs';

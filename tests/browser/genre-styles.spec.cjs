@@ -1,7 +1,6 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect, loadScripts, finishTransitions } = require('./helpers/tag-page.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
 // Shared with the backend (native pixels) and frontend suites.
 const fixture = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../fixtures/genre-styles.json'), 'utf8'));
 
@@ -19,9 +18,7 @@ test.beforeEach(async ({ page }) => {
       tagPipeline: { registerRenderer(name, renderer) { this[name] = renderer; }, clearProcessed() {}, scheduleScan() {} }
     };
   });
-  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'tags/tag-styles.js', 'tags/genretags.js']) {
-    await page.addScriptTag({ path: path.join(root, file) });
-  }
+  await loadScripts(page, ['core/ui-kit.js', 'core/tag-renderer-base.js', 'tags/tag-styles.js', 'tags/genretags.js']);
   await page.evaluate((genres) => {
     const JE = window.JellyfinEnhanced;
     JE.initializeGenreTags();
@@ -33,28 +30,35 @@ test.beforeEach(async ({ page }) => {
   }, fixture.cases.map(c => c.genre));
 });
 
+/** What every case's chip draws, read at once: thousands of single reads would each be a round trip to the browser. */
+async function drawnChips(page) {
+  await finishTransitions(page);
+  return page.evaluate((count) => Array.from({ length: count }, (_, i) => {
+    const chips = document.querySelectorAll(`#c${i} .genre-tag`);
+    const chip = chips[0], icon = chip.querySelector('.je-msym-outlined'), name = chip.querySelector('.genre-text');
+    const s = getComputedStyle(chip), n = getComputedStyle(name);
+    return { chips: chips.length, label: chip.dataset.jeGenre, icon: icon.textContent.replace(/\s+/g, ' ').trim(), background: s.backgroundColor, border: s.borderTopColor, text: s.color,
+      nameBackground: n.backgroundColor, nameText: n.color };
+  }), fixture.cases.length);
+}
+
 test('each genre chip draws the colours native posters resolve for its label', async ({ page }) => {
   await page.evaluate((web) => {
     const JE = window.JellyfinEnhanced;
     JE.core.ui.injectCss('je-tag-style-overrides', JE.tagStyles.buildCss({ genre: web }));
   }, fixture.web);
+  const drawn = await drawnChips(page);
   for (const [i, c] of fixture.cases.entries()) {
-    const chip = page.locator(`#c${i} .genre-tag`);
-    await expect(chip).toHaveAttribute('data-je-genre', c.label);
-    await expect(chip.locator('.je-msym-outlined')).toHaveText(c.icon);
-    await expect(chip, c.genre).toHaveCSS('background-color', rgb(c.drawn.background));
-    await expect(chip, c.genre).toHaveCSS('border-top-color', rgb(c.drawn.border));
-    await expect(chip, c.genre).toHaveCSS('color', rgb(c.drawn.text));
+    expect(drawn[i], c.genre).toMatchObject({ chips: 1, label: c.label, icon: c.icon, background: rgb(c.drawn.background), border: rgb(c.drawn.border), text: rgb(c.drawn.text) });
   }
   // The name that floats out on hover takes the chip's colours when its genre has colours of its own.
   const horror = fixture.cases.findIndex(c => c.label === 'horror');
-  const name = page.locator(`#c${horror} .genre-text`);
-  await expect(name).toHaveCSS('background-color', rgb(fixture.cases[horror].drawn.background));
-  await expect(name).toHaveCSS('color', rgb(fixture.cases[horror].drawn.text));
+  expect(drawn[horror].nameBackground).toBe(rgb(fixture.cases[horror].drawn.background));
+  expect(drawn[horror].nameText).toBe(rgb(fixture.cases[horror].drawn.text));
   // Science fiction has none: the every-genre border only, and its name as it always was.
-  const scifi = page.locator(`#c${fixture.cases.findIndex(c => c.label === 'science fiction')} .genre-text`);
-  await expect(scifi).toHaveCSS('background-color', 'rgba(10, 10, 10, 0.85)');
-  await expect(scifi).toHaveCSS('color', 'rgb(224, 224, 224)');
+  const scifi = drawn[fixture.cases.findIndex(c => c.label === 'science fiction')];
+  expect(scifi.nameBackground).toBe('rgba(10, 10, 10, 0.85)');
+  expect(scifi.nameText).toBe('rgb(224, 224, 224)');
 });
 
 test('whole-group genre colours and presets colour every chip but leave the names as they were', async ({ page }) => {
@@ -70,22 +74,15 @@ test('whole-group genre colours and presets colour every chip but leave the name
       probe.remove();
       return drawn;
     }, entry);
-    for (const [i] of fixture.cases.entries()) {
-      const chip = page.locator(`#c${i} .genre-tag`);
-      await expect(chip, entry.name).toHaveCSS('background-color', background);
-      await expect(chip.locator('.genre-text'), entry.name).toHaveCSS('color', 'rgb(224, 224, 224)');
-      await expect(chip.locator('.genre-text'), entry.name).toHaveCSS('background-color', 'rgba(10, 10, 10, 0.85)');
+    for (const [i, chip] of (await drawnChips(page)).entries()) {
+      expect(chip, `${entry.name}, ${fixture.cases[i].genre}`).toMatchObject({ chips: 1, background, nameText: 'rgb(224, 224, 224)', nameBackground: 'rgba(10, 10, 10, 0.85)' });
     }
   }
 });
 
 test('without Tag Styles the genre chips keep their built-in colours', async ({ page }) => {
-  for (const [i] of fixture.cases.entries()) {
-    const chip = page.locator(`#c${i} .genre-tag`);
-    await expect(chip).toHaveCSS('background-color', rgb(fixture.builtin.background));
-    await expect(chip).toHaveCSS('color', rgb(fixture.builtin.text));
-    await expect(chip.locator('.genre-text')).toHaveCSS('color', 'rgb(224, 224, 224)');
-    await expect(chip.locator('.genre-text')).toHaveCSS('background-color', 'rgba(10, 10, 10, 0.85)');
+  for (const [i, chip] of (await drawnChips(page)).entries()) {
+    expect(chip, fixture.cases[i].genre).toMatchObject({ chips: 1, background: rgb(fixture.builtin.background), text: rgb(fixture.builtin.text), nameText: 'rgb(224, 224, 224)', nameBackground: 'rgba(10, 10, 10, 0.85)' });
   }
 });
 
@@ -106,4 +103,41 @@ test('the hover reveal writes the name inline in the chip colour without its own
   const name = page.locator('#reveal .genre-text');
   await expect(name).toHaveCSS('color', rgb(fixture.cases[0].drawn.text));
   await expect(name).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+});
+
+// The icons are words that a font draws as pictures. Until it is there, and for good when it cannot be fetched, the words
+// lay across the posters ("theater_comedy"), and pushed what stands beside an icon away.
+test('an icon whose font is not there keeps to its own square', async ({ page }) => {
+  await page.evaluate(() => { window.JellyfinEnhanced.cdn = { font: file => `about:invalid#${file}` }; });
+  await loadScripts(page, ['enhanced/ui-styles.js']);
+  const wide = await page.evaluate(() => {
+    window.JellyfinEnhanced.injectGlobalStyles();
+    const square = icon => Math.abs(icon.getBoundingClientRect().width - parseFloat(getComputedStyle(icon).fontSize)) < 0.5 && getComputedStyle(icon).overflowX === 'clip';
+    const wrong = [...document.querySelectorAll('.genre-tag .je-msym-outlined')].filter(icon => !square(icon)).map(icon => icon.textContent);
+    // The other icons of that font, in the element each of them is.
+    for (const name of ['je-msym-rounded', 'je-userreview-icon', 'je-release-date-icon', 'custom-tag-icon', 'je-mth-chip-glyph']) {
+      const chip = document.body.appendChild(Object.assign(document.createElement('div'), { style: 'display: flex' }));
+      const icon = chip.appendChild(Object.assign(document.createElement('span'), { className: name, textContent: 'person_heart' }));
+      if (!square(icon)) wrong.push(name);
+    }
+    return wrong;
+  });
+  expect(wide).toEqual([]);
+});
+
+// A browser reads a stylesheet anew when a width in it is crossed. With the fonts in it they were new ones, too, and all of the page was laid out again.
+test('turning a phone leaves the icon fonts the ones they were', async ({ page }) => {
+  await page.setViewportSize({ width: 412, height: 915 });
+  await page.evaluate(() => { window.JellyfinEnhanced.cdn = { font: file => `about:invalid#${file}` }; });
+  await loadScripts(page, ['enhanced/ui-styles.js']);
+  const fonts = () => page.evaluate(() => {
+    const before = window.fontsBefore, now = window.fontsBefore = [...document.fonts].filter(face => face.family.includes('Material Symbols'));
+    return { count: now.length, same: now.every((face, i) => face === before?.[i]) };
+  });
+  await page.evaluate(() => window.JellyfinEnhanced.injectGlobalStyles());
+  expect((await fonts()).count).toBe(4);
+  await page.setViewportSize({ width: 915, height: 412 });
+  expect(await fonts()).toEqual({ count: 4, same: true });
+  await page.setViewportSize({ width: 412, height: 915 });
+  expect(await fonts()).toEqual({ count: 4, same: true });
 });

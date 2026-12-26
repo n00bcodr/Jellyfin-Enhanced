@@ -1,6 +1,38 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/standalone-page.ts
+  var BEHIND = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-behind");
+  var TITLE = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-title");
+  var pageHeading = () => document.querySelector(".headerLeft .pageTitle");
+  var showsTitle = (name, heading = pageHeading()) => !!name && document.title === name && (!heading || heading.textContent === name);
+  function shownView(...own) {
+    const shown = [":not(.hide)", ...own.map((id) => `:not(#${id})`)].join("");
+    return document.querySelector(`.mainAnimatedPage${shown}, #displayPreferencesPage${shown}`);
+  }
+  function viewBehind(page, covered) {
+    const behind = covered[BEHIND] ?? covered;
+    if (behind === covered) {
+      const heading = pageHeading();
+      behind[TITLE] = heading?.classList.contains("pageTitleWithLogo") ? null : heading?.textContent ?? "";
+    }
+    return page[BEHIND] = behind;
+  }
+  function restoreView(previous, closing, detail) {
+    previous.classList.remove("hide");
+    const saved = previous[TITLE];
+    if (saved !== void 0 && showsTitle(closing?.getAttribute("data-title"))) {
+      window.LibraryMenu?.setTitle(saved);
+    }
+    previous.dispatchEvent(new CustomEvent("viewshow", { bubbles: true, detail: { type: "interior", isRestored: true, ...detail } }));
+  }
+  var DRAWER = ".mainDrawer-scrollContainer";
+  var pluginPageLink = (page) => `a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.${page}"]`;
+  var findPluginPageLink = (pluginPage) => document.querySelector(DRAWER)?.querySelector(pluginPageLink(pluginPage)) ?? null;
+  var onPluginPages = (page) => page.forPluginPages() && !!findPluginPageLink(page.pluginPage);
+  var hasAddress = (page) => page.enabled() && (page.opensBesideTab === true || !page.tabbed());
+  var opensAtAddress = (page) => hasAddress(page) && !onPluginPages(page);
+
   // client/src/host/context.ts
   function featureContext(feature, core, slots) {
     const shared = core.core?.featureContext;
@@ -36,7 +68,7 @@
   var LOG_PREFIX = "🪼 Jellyfin Enhanced: Recommendations:";
   var PAGE_ID = "je-recommendations-page";
   var CATEGORY_PAGE_ID = "je-recommendations-category-page";
-  var OTHER_PAGE = `.mainAnimatedPage:not(.hide):not(#${PAGE_ID}):not(#${CATEGORY_PAGE_ID})`;
+  var isPageHash = (hash) => /^#\/recommendations(?:\?[^#]*)?(?:#.*)?$/.test(String(hash || ""));
   function recommendationsHost() {
     const { JE } = discoveryHost();
     const own = discoveryContext(JE).own;
@@ -48,14 +80,34 @@
     return value;
   }
 
+  // client/src/features/seerr/recommendations/standalone.ts
+  function recommendationsStandalone(JE) {
+    return {
+      group: "recommendations",
+      watcher: "recommendations",
+      logPrefix: LOG_PREFIX,
+      pluginPage: "RecommendationsPage",
+      link: { className: "je-nav-recommendations-item", icon: "auto_awesome", title: () => translate(JE, "recommendations_title") },
+      enabled: () => !!JE.pluginConfig?.RecommendationsPageEnabled,
+      tabbed: () => !!(JE.pluginConfig?.RecommendationsUseCustomTabs || JE.pluginConfig?.RecommendationsUseNativeTab),
+      // (The server does not tell pages: that plugin's own list says so.)
+      forPluginPages: () => JE.pluginConfig?.RecommendationsUsePluginPages !== false,
+      opensBesideTab: true,
+      ownsAddress: (hash) => isPageHash(hash)
+    };
+  }
+
   // client/src/features/seerr/recommendations/recommendations-page.ts
   var HASH = "#/recommendations";
   var CONTAINER_ID = "je-recommendations-container";
-  var isPageHash = (hash) => /^#\/recommendations(?:\?[^#]*)?(?:#.*)?$/.test(String(hash || ""));
   (function() {
     "use strict";
     const { JE, P } = recommendationsHost();
     const title = () => translate(JE, "recommendations_title");
+    const address = recommendationsStandalone(JE);
+    let rowsKept = false;
+    let place = 0;
+    let focusAgain;
     function createPageContainer() {
       const existing = document.getElementById(PAGE_ID);
       if (existing) return existing;
@@ -80,49 +132,63 @@
       const state = part(P, "state");
       if (state.categoryPageVisible) part(P, "hideCategoryPage")();
       if (state.pageVisible) return;
-      const config = JE.pluginConfig;
-      if (!config?.RecommendationsPageEnabled) return;
-      if (P.pluginPagesExists && config.RecommendationsUsePluginPages) return;
+      if (!opensAtAddress(address)) return;
+      if (!isPageHash(window.location.hash)) history.pushState({ page: "recommendations" }, title(), HASH);
+      if (state.pageVisible) return;
       state.pageVisible = true;
       const page = createPageContainer();
-      if (!isPageHash(window.location.hash)) history.pushState({ page: "recommendations" }, title(), HASH);
-      const activePage = document.querySelector(`.mainAnimatedPage:not(.hide):not(#${PAGE_ID})`);
+      const activePage = shownView(PAGE_ID);
       if (activePage) {
-        state.previousPage = activePage;
+        state.previousPage = viewBehind(page, activePage);
         activePage.classList.add("hide");
         activePage.dispatchEvent(new CustomEvent("viewhide", { bubbles: true, detail: { type: "interior" } }));
       }
       page.classList.remove("hide");
       page.dispatchEvent(new CustomEvent("viewshow", { bubbles: true, detail: { type: "custom", isRestored: false, options: {} } }));
       page.dispatchEvent(new CustomEvent("pageshow", { bubbles: true, detail: {} }));
+      if (rowsKept) {
+        focusAgain?.();
+        window.scrollTo(0, place);
+      }
       const container = page.querySelector(`#${CONTAINER_ID}`);
       if (container) {
-        Promise.resolve(part(P, "renderInto")(container)).catch((error) => console.error(`${LOG_PREFIX} Failed to render`, error));
+        const show = rowsKept ? part(P, "showRows") : part(P, "renderInto");
+        rowsKept = false;
+        Promise.resolve(show(container)).catch((error) => console.error(`${LOG_PREFIX} Failed to render`, error));
       }
     }
-    function hidePage() {
+    function hidePage(keepRows = false) {
       const state = part(P, "state");
       if (!state.pageVisible) return;
       state.pageVisible = false;
       const page = document.getElementById(PAGE_ID);
+      place = window.scrollY;
+      focusAgain = JE.core?.ui?.isTvLayout?.() ? JE.core.ui.rememberFocus?.() : void 0;
       if (page) {
         page.classList.add("hide");
         page.dispatchEvent(new CustomEvent("viewhide", { bubbles: true, detail: { type: "custom" } }));
       }
       const previous = state.previousPage;
       state.previousPage = null;
-      if (previous && !document.querySelector(OTHER_PAGE)) {
-        previous.classList.remove("hide");
-        previous.dispatchEvent(new CustomEvent("viewshow", { bubbles: true, detail: { type: "interior", isRestored: true } }));
+      if (previous && !shownView(PAGE_ID, CATEGORY_PAGE_ID)) {
+        restoreView(previous, page);
       }
-      state.currentAbortController?.abort();
       const container = page?.querySelector(`#${CONTAINER_ID}`);
+      rowsKept = keepRows && !!container && !!P.holdRows?.(container);
+      if (rowsKept) return;
+      state.currentAbortController?.abort();
+      if (container) P.disposeRender?.(container);
+    }
+    function dropRows() {
+      const container = rowsKept && document.querySelector(`#${PAGE_ID} #${CONTAINER_ID}`);
+      rowsKept = false;
       if (container) P.disposeRender?.(container);
     }
     P.isPageHash = isPageHash;
     P.createPageContainer = createPageContainer;
     P.showPage = showPage;
     P.hidePage = hidePage;
+    P.dropRows = dropRows;
   })();
 })();
 })();

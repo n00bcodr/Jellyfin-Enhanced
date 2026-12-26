@@ -13,6 +13,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Assets;
 using Jellyfin.Plugin.JellyfinEnhanced.Transport;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 {
@@ -66,6 +67,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
     /// bundle.js.map still carries the TypeScript text. The readable js/** files
     /// are still what the per-file loader, dev tooling and tests read.
     ///
+    /// The twins are ASCII (esbuild writes any other character as an escape) and so
+    /// is the bundle's own text, so a browser can keep the script's source, for the
+    /// life of the page, at one byte per character: Chromium and WebKit store it as
+    /// two while a single character above U+00FF is anywhere in it.
+    ///
     /// Encoded on the wire (canopy K1): <see cref="ServedFile"/> keeps the bytes
     /// pre-compressed (brotli and gzip, computed once per build) with a strong
     /// ETag per representation, so the endpoint does not depend on Jellyfin's
@@ -102,25 +108,38 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         private const int MaxCachedCombinations = 24;
 
         // Group ids are interpolated into a JS string literal and a URL query.
-        private static readonly Regex SafeGroupId = new(@"^[a-z][a-z0-9-]{0,39}$", RegexOptions.Compiled);
+        private static readonly Regex SafeGroupId = new(@"^[a-z][a-z0-9-]{0,39}\z", RegexOptions.Compiled);
 
         // Manifest paths are interpolated into a block comment and a JS string
         // literal, so only plain relative paths are accepted.
-        private static readonly Regex SafePath = new(@"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.js$", RegexOptions.Compiled);
+        private static readonly Regex SafePath = new(@"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.js\z", RegexOptions.Compiled);
 
         private static readonly object _lock = new();
         private static string[]? _manifest;
         private static (string CacheKey, ServedBundle Bundle)? _cached;
         private static ComponentGroup[]? _groups;
+        private static IReadOnlyList<BootstrapComponentGroup>? _groupsDocument;
         private static string? _groupCacheKey;
         private static readonly Dictionary<string, GroupPiece> _groupPieces = new(StringComparer.Ordinal);
-        private static readonly Dictionary<string, ServedBundle> _groupCombinations = new(StringComparer.Ordinal);
+        private static readonly BoundedMap<string, ServedBundle> _groupCombinations = new(MaxCachedCombinations, comparer: StringComparer.Ordinal);
+
+        // A map is several times as large as its script, and only a browser's developer tools ask for it.
+        private static readonly BoundedMap<string, Lazy<ServedFile>> _groupMaps = new(2, comparer: StringComparer.Ordinal);
+
+        // Combinations put together: every page of every browser needs a handful, each once per version. A share for each
+        // address, so nobody's made-up ones cost the others their pages.
+        internal static readonly CallerBudget NewCombinations = new(300, TimeSpan.FromMinutes(1), together: 1200);
 
         /// <summary>
         /// One component group: its id, the groups whose modules must have run
         /// before its own, and its module paths (relative to js/) in manifest order.
         /// </summary>
         internal sealed record ComponentGroup(string Id, IReadOnlyList<string> After, IReadOnlyList<string> Scripts);
+
+        /// <summary>More combinations of groups were asked for in a while than the pages at one address need.</summary>
+        internal sealed class TooManyCombinationsException : Exception
+        {
+        }
 
         /// <summary>One group's statement, built once per cache key: its text, line count and per-module sections.</summary>
         private sealed class GroupPiece
@@ -184,9 +203,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// </summary>
         internal static IReadOnlyList<BootstrapComponentGroup> GetComponentGroupsDocument()
         {
+            // Part of every page start, and the same until JE is updated.
+            if (_groupsDocument is { } known) return known;
             GetComponentGroups();
             using var document = ReadGroupsFile();
-            return document.RootElement.GetProperty("groups").EnumerateArray().Select(entry => new BootstrapComponentGroup
+            return _groupsDocument = document.RootElement.GetProperty("groups").EnumerateArray().Select(entry => new BootstrapComponentGroup
             {
                 Id = entry.GetProperty("id").GetString()!,
                 After = entry.TryGetProperty("after", out var after) ? after.EnumerateArray().Select(name => name.GetString()!).ToArray() : null,
@@ -346,7 +367,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// assembled from those pieces and the most recent few are kept.
         /// <paramref name="rebuild"/> (dev mode) bypasses both caches.
         /// </summary>
-        internal static ServedBundle GetServedGroupBundle(string cacheKey, IReadOnlyList<string> groupIds, bool rebuild, Logger logger)
+        /// <exception cref="TooManyCombinationsException">The share of <paramref name="caller"/> is used up.</exception>
+        internal static ServedBundle GetServedGroupBundle(string cacheKey, IReadOnlyList<string> groupIds, bool rebuild, Logger logger, string caller = "")
         {
             var combination = string.Join(',', groupIds);
             lock (_lock)
@@ -355,6 +377,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 {
                     _groupPieces.Clear();
                     _groupCombinations.Clear();
+                    _groupMaps.Clear();
                     _groupCacheKey = cacheKey;
                 }
 
@@ -363,6 +386,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                     return assembled;
                 }
 
+                if (!NewCombinations.TryUse(caller, out _)) throw new TooManyCombinationsException();
                 var groups = GetComponentGroups();
                 var pieces = new List<GroupPiece>(groupIds.Count);
                 foreach (var id in groupIds)
@@ -379,17 +403,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 }
 
                 var (script, sections) = AssembleGroups(cacheKey, combination, pieces);
-                var bundle = new ServedBundle(
+                var bundle = new ServedGroupBundle(
                     new ServedFile(script, ServedFile.ScriptLevels, upgradeBrotli: !rebuild, logger),
-                    new Lazy<ServedFile>(() => new ServedFile(BuildSourceMap(cacheKey, sections), ServedFile.MapLevels, upgradeBrotli: false, logger)));
+                    () => _groupMaps.GetOrAdd(combination + "@" + cacheKey, _ => new Lazy<ServedFile>(() => new ServedFile(BuildSourceMap(cacheKey, sections), ServedFile.MapLevels, upgradeBrotli: false, logger))).Value);
                 if (rebuild)
                 {
                     return bundle;
-                }
-
-                if (_groupCombinations.Count >= MaxCachedCombinations)
-                {
-                    _groupCombinations.Clear();
                 }
 
                 _groupCombinations[combination] = bundle;
@@ -498,7 +517,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 {
                     logger.Warning($"Component bundle: '{path}' is listed in js/component-scripts.json but is not an embedded resource; skipping.");
                     Append($"/* ---- js/{path} (missing) ---- */\n");
-                    Append($"function () {{ console.error(\"🪼 Jellyfin Enhanced: Failed to load script '{path}' (not found in bundle)\"); }},\n");
+                    // The jellyfish is written as its escapes so the bundle stays ASCII.
+                    Append($"(function () {{ console.error(\"\\uD83E\\uDEBC Jellyfin Enhanced: Failed to load script '{path}' (not found in bundle)\"); }}),\n");
                     return;
                 }
 
@@ -523,7 +543,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             var assembly = Assembly.GetExecutingAssembly();
             var writer = new ScriptWriter(2 * 1024 * 1024);
 
-            writer.Append("/* Jellyfin Enhanced component bundle — generated from js/component-scripts.json */\n");
+            writer.Append("/* Jellyfin Enhanced component bundle - generated from js/component-scripts.json */\n");
             writer.Append($"window.__JE_BUNDLE_TOTAL = {scripts.Count};\n");
             writer.Append("window.__JE_BUNDLE_PROGRESS = 0;\n");
             writer.Append("window.__JE_BUNDLE_MODULES = [\n");
@@ -564,7 +584,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         private static (byte[] Script, IReadOnlyList<Section> Sections) AssembleGroups(string cacheKey, string combination, List<GroupPiece> pieces)
         {
             var text = new StringBuilder(pieces.Sum(piece => piece.Text.Length) + 256);
-            text.Append($"/* Jellyfin Enhanced component groups {combination} — generated from js/component-scripts.json and js/component-groups.json */\n");
+            text.Append($"/* Jellyfin Enhanced component groups {combination} - generated from js/component-scripts.json and js/component-groups.json */\n");
             var sections = new List<Section>();
             var line = 1; // the header is one line
             foreach (var piece in pieces)
@@ -694,9 +714,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
     }
 
     /// <summary>The served bundle script and its source map (built when first read; see <see cref="ClientScriptBundle"/>).</summary>
-    internal sealed record ServedBundle(ServedFile Script, Lazy<ServedFile> Map)
+    internal record ServedBundle(ServedFile Script, Lazy<ServedFile> Map)
     {
-        internal ServedFile SourceMap => Map.Value;
+        internal virtual ServedFile SourceMap => Map.Value;
+    }
+
+    /// <summary>The served script of some groups, whose source map is not kept with it.</summary>
+    internal sealed record ServedGroupBundle(ServedFile Script, Func<ServedFile> FindMap) : ServedBundle(Script, new Lazy<ServedFile>(FindMap))
+    {
+        internal override ServedFile SourceMap => FindMap();
     }
 
     /// <summary>One representation of a <see cref="ServedFile"/>: its bytes, Content-Encoding (null = identity) and strong ETag.</summary>
@@ -707,8 +733,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
     /// encoding is computed on first use and kept; its ETag is a hash of the bytes sent,
     /// so every representation has its own strong validator. The script's brotli form is
     /// computed at quality 9 (about 0.1 s for the bundle) and, unless disabled, replaced in
-    /// the background by quality 11 (several seconds of CPU, about 9% smaller), so the
-    /// first page load never waits for the slow level.
+    /// the background by quality 11 (several seconds of CPU, about 9% smaller; one file at a
+    /// time in the whole process), so the first page load never waits for the slow level.
     /// The bodies hold no secret and reflect no request input, so compressing them over
     /// HTTPS is safe (BREACH needs both).
     /// </summary>
@@ -721,16 +747,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         // The map is fetched only with developer tools open: quick levels, no upgrade.
         internal static readonly Levels MapLevels = new(5, 0, CompressionLevel.Optimal);
 
+        // Asking for the script needs no sign-in, and any combination of groups is a file of its own: with a gate only one
+        // slow recompression runs in the process, however many files are asked for.
+        private static readonly SemaphoreSlim ProcessUpgradeGate = new(1, 1);
+
         private const int BrotliWindow = 22;
         private readonly object _lock = new();
+        private readonly SemaphoreSlim _upgradeGate;
         private readonly Levels _levels;
         private readonly bool _upgradeBrotli;
         private readonly Logger _logger;
         private EncodedBody? _brotli;
         private EncodedBody? _gzip;
+        private bool _upgradeStarted;
 
-        internal ServedFile(byte[] bytes, Levels levels, bool upgradeBrotli, Logger logger)
+        /// <param name="upgradeGate">Tests give their own; null is the one the process shares.</param>
+        internal ServedFile(byte[] bytes, Levels levels, bool upgradeBrotli, Logger logger, SemaphoreSlim? upgradeGate = null)
         {
+            _upgradeGate = upgradeGate ?? ProcessUpgradeGate;
             Identity = new EncodedBody(bytes, null, ETagOf(bytes));
             _levels = levels;
             _upgradeBrotli = upgradeBrotli && levels.FinalBrotli > levels.Brotli;
@@ -739,7 +773,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 
         internal EncodedBody Identity { get; }
 
-        /// <summary>Completes when the background brotli upgrade (if any) has finished; for tests.</summary>
+        /// <summary>Completes when the background brotli upgrade has finished; completed while none was started. For tests.</summary>
         internal Task BrotliUpgrade { get; private set; } = Task.CompletedTask;
 
         internal EncodedBody Brotli
@@ -747,28 +781,45 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             get
             {
                 var current = Volatile.Read(ref _brotli);
-                if (current != null) return current;
-                lock (_lock)
+                if (current == null)
                 {
-                    if (_brotli != null) return _brotli;
-                    var body = Encode(BrotliBytes(Identity.Bytes, _levels.Brotli), "br");
-                    Volatile.Write(ref _brotli, body);
-                    if (_upgradeBrotli)
+                    lock (_lock)
                     {
-                        BrotliUpgrade = Task.Run(() =>
+                        current = _brotli;
+                        if (current == null)
                         {
-                            try
-                            {
-                                Volatile.Write(ref _brotli, Encode(BrotliBytes(Identity.Bytes, _levels.FinalBrotli), "br"));
-                            }
-                            catch (Exception ex)
-                            {
-                                _logger.Warning($"Component bundle: brotli quality {_levels.FinalBrotli} failed, keeping quality {_levels.Brotli}: {ex.Message}");
-                            }
-                        });
+                            current = Encode(BrotliBytes(Identity.Bytes, _levels.Brotli), "br");
+                            Volatile.Write(ref _brotli, current);
+                        }
                     }
-                    return body;
                 }
+                if (_upgradeBrotli && !Volatile.Read(ref _upgradeStarted)) TryStartUpgrade();
+                return current;
+            }
+        }
+
+        /// <summary>Starts the upgrade unless another file's is running; then a later read of this file tries again.</summary>
+        private void TryStartUpgrade()
+        {
+            lock (_lock)
+            {
+                if (_upgradeStarted || !_upgradeGate.Wait(0)) return;
+                Volatile.Write(ref _upgradeStarted, true);
+                BrotliUpgrade = Task.Run(() =>
+                {
+                    try
+                    {
+                        Volatile.Write(ref _brotli, Encode(BrotliBytes(Identity.Bytes, _levels.FinalBrotli), "br"));
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.Warning($"Component bundle: brotli quality {_levels.FinalBrotli} failed, keeping quality {_levels.Brotli}: {ex.Message}");
+                    }
+                    finally
+                    {
+                        _upgradeGate.Release();
+                    }
+                });
             }
         }
 
@@ -798,9 +849,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// preferred at least as much as gzip, else gzip when acceptable, else identity.
         /// A coding is acceptable when listed (or matched by "*") with a q above 0.
         /// </summary>
-        internal EncodedBody Select(string? acceptEncoding)
+        internal EncodedBody Select(string? acceptEncoding) => Preferred(acceptEncoding) switch { "br" => Brotli, "gzip" => Gzip, _ => Identity };
+
+        /// <summary>The coding <see cref="Select"/> goes by: "br", "gzip" or null.</summary>
+        internal static string? Preferred(string? acceptEncoding)
         {
-            if (string.IsNullOrWhiteSpace(acceptEncoding)) return Identity;
+            if (string.IsNullOrWhiteSpace(acceptEncoding)) return null;
             double? br = null, gzip = null, any = null;
             foreach (var part in acceptEncoding.Split(','))
             {
@@ -825,9 +879,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
             var brQ = br ?? any ?? 0;
             var gzipQ = gzip ?? any ?? 0;
-            if (brQ > 0 && brQ >= gzipQ) return Brotli;
-            if (gzipQ > 0) return Gzip;
-            return Identity;
+            if (brQ > 0 && brQ >= gzipQ) return "br";
+            return gzipQ > 0 ? "gzip" : null;
         }
 
         /// <summary>True when an If-None-Match header matches <paramref name="body"/>'s ETag (weak comparison, RFC 9110 13.1.2).</summary>

@@ -1,18 +1,51 @@
 import { engine, hostDashboard, apiClient, startup } from '../../../host/admin-config-host';
 import type { AdminEngine } from '../engine/api';
 import { MountLifecycle } from '../engine/lifecycle';
-import { startPage } from './page';
+import type { PageContext } from './context';
+import { PAGE_PARKED } from '../page-copy';
+import { PLUGIN_ID } from '../plugin-id';
+import { tabToOpen } from './links';
+import { createFrame, startFrame, startPage } from './page';
+import { shortenDescriptions } from './short-descriptions';
+import { inSlices } from './slices';
+import { keepRoom, ROOM } from '../whats-new-room';
 
-const PLUGIN_ID = 'f69e946a-4b3c-4e9a-8f0a-8d7c1b2c4d9b';
+/** One copy of the page. */
+interface View {
+    readonly page: HTMLElement;
+    /** Its content as it came from the server, before anything was built into it. */
+    readonly pristine: Node | null;
+    /** What the running mount registered; null until it starts. */
+    lifecycle: MountLifecycle | null;
+    /** Its content is set aside: another copy of the page is the live one, and lookups by id reach that. */
+    parked: boolean;
+    /** Whether it was shown since it was opened or last started anew. */
+    shown: boolean;
+}
 
-function start(admin: AdminEngine, page: HTMLElement, replayShow: boolean): void {
+const contentOf = (page: HTMLElement): HTMLElement | null => page.querySelector<HTMLElement>('[data-role="content"]');
+/** The empty What's New card. */
+const roomOf = (page: HTMLElement): HTMLElement | null => page.querySelector<HTMLElement>(ROOM);
+
+/** Show a tab, as the page's own script does once it runs. */
+function showTab(page: HTMLElement, id: string): void {
+    page.querySelectorAll<HTMLElement>('.jellyfin-tab-button').forEach(button => button.classList.toggle('active', button.dataset.tab === id));
+    page.querySelectorAll('.jellyfin-tab-content').forEach(tab => tab.classList.toggle('active', tab.id === id));
+}
+
+/**
+ * Put the page together: at once its frame and the cards of the tab it opens with, which the browser can then paint,
+ * and the rest in short tasks after that. Settings stay out of sight until they have their values (je-filling).
+ */
+function start(admin: AdminEngine, view: View): void {
+    const { page } = view;
     const lifecycle = new MountLifecycle();
-    admin.mount(document, { lifecycle });
+    view.lifecycle = lifecycle;
     const form = document.querySelector('#JellyfinEnhancedForm');
     if (!(form instanceof HTMLFormElement)) throw new Error('The Jellyfin Enhanced settings form is missing');
     // jellyfin-web fires this when it drops a view from its cache.
     page.addEventListener('viewdestroy', () => lifecycle.dispose(), { once: true, signal: lifecycle.signal });
-    startPage({
+    const context: PageContext = {
         pluginId: PLUGIN_ID,
         ApiClient: apiClient(),
         Dashboard: admin.dashboardShim(hostDashboard()),
@@ -20,17 +53,45 @@ function start(admin: AdminEngine, page: HTMLElement, replayShow: boolean): void
         page,
         form,
         lifecycle,
-    });
-    if (replayShow) page.dispatchEvent(new Event('pageshow'));
+    };
+    const frame = createFrame(context);
+    const content = contentOf(page);
+    if (content) content.style.display = '';
+    const first = tabToOpen();
+    page.classList.add('je-filling');
+    page.setAttribute('aria-busy', 'true');
+    showTab(page, first);
+    const [drawFirst, ...others] = admin.mountInParts(lifecycle, first);
+    drawFirst?.();
+    startFrame(frame, document.getElementById(first));
+    /** Whether the page was shown before its listeners were there to hear it. */
+    let missedShow = false;
+    inSlices(page, lifecycle, [
+        ...others,
+        () => {
+            startPage(context, frame);
+            missedShow = view.shown;
+        },
+        () => {
+            page.removeAttribute('aria-busy');
+            if (missedShow) page.dispatchEvent(new Event('pageshow'));
+        },
+        ...Array.from(form.children, tab => () => shortenDescriptions(tab)),
+    ], error => showLoadFailure(view, error));
 }
 
 /** Say in the page that the settings could not load, with Retry. */
-function showLoadFailure(page: HTMLElement, content: HTMLElement | null, error: unknown): void {
+function showLoadFailure(view: View, error: unknown): void {
+    const { page } = view;
+    const content = contentOf(page);
     console.error('🪼 Jellyfin Enhanced: the settings page could not load', error);
     const old = page.querySelector('.je-admin-load-error');
     if (old) old.remove();
-    if (content) content.style.visibility = '';
+    if (content) content.style.display = '';
+    // Nothing takes its place now.
+    roomOf(page)?.style.setProperty('display', 'none');
     page.removeAttribute('aria-busy');
+    page.classList.remove('je-filling');
     const banner = document.createElement('div');
     banner.className = 'je-note-banner je-admin-load-error';
     banner.setAttribute('role', 'alert');
@@ -47,7 +108,9 @@ function showLoadFailure(page: HTMLElement, content: HTMLElement | null, error: 
     retry.textContent = 'Retry';
     retry.addEventListener('click', () => {
         banner.remove();
-        waitForEngine(page, startup()?.retry());
+        if (view.lifecycle) reset(view);
+        else keepRoom(roomOf(page));
+        waitForEngine(view, startup()?.retry());
     }, { once: true });
     actions.appendChild(retry);
     text.append(title, hint, actions);
@@ -55,19 +118,51 @@ function showLoadFailure(page: HTMLElement, content: HTMLElement | null, error: 
     (page.querySelector('.content-primary') ?? page).prepend(banner);
 }
 
-function waitForEngine(page: HTMLElement, loading: Promise<AdminEngine> | undefined): void {
-    const content = page.querySelector<HTMLElement>('[data-role="content"]');
+function waitForEngine(view: View, loading: Promise<AdminEngine> | undefined): void {
+    const { page } = view;
+    const content = contentOf(page);
     page.setAttribute('aria-busy', 'true');
-    // Nothing is drawn yet: the sections, sidebar and controls arrive with the engine.
-    if (content) content.style.visibility = 'hidden';
+    // Nothing is drawn yet: the sections, sidebar and controls arrive with the engine. Not laid out either, for nobody to see.
+    if (content) content.style.display = 'none';
     const pending = loading ?? Promise.reject(new Error('the page startup script did not run'));
     pending.then(admin => {
-        // The view may have been dropped during the wait.
-        if (!page.isConnected) return;
-        page.removeAttribute('aria-busy');
-        if (content) content.style.visibility = '';
-        start(admin, page, startup()?.pageShown === true);
-    }).catch(error => showLoadFailure(page, content, error));
+        // The view may have been dropped during the wait, or set aside and even started anew since.
+        if (!page.isConnected || content?.isConnected === false) return;
+        start(admin, view);
+    }).catch(error => {
+        if (content?.isConnected !== false) showLoadFailure(view, error);
+    });
+}
+
+/** Put back the content the server sent. What was built into it is of no use to a new start. */
+function reset(view: View): void {
+    view.lifecycle?.dispose();
+    view.lifecycle = null;
+    if (view.pristine) contentOf(view.page)?.replaceWith(view.pristine.cloneNode(true));
+    keepRoom(roomOf(view.page));
+}
+
+/**
+ * Start a copy whose content was set aside. Its mount ended then, and the controls it had built are of no use without
+ * one, so it starts from the content the server sent and reads the settings again.
+ */
+function startAnew(view: View): void {
+    const { page } = view;
+    view.parked = false;
+    view.shown = false;
+    reset(view);
+    page.removeAttribute('aria-busy');
+    const running = engine();
+    if (!running || !Object.keys(running.sections).length) {
+        waitForEngine(view, startup()?.engine);
+        return;
+    }
+    // Started at once, so that its listeners hear the pageshow that follows.
+    try {
+        start(running, view);
+    } catch (error) {
+        showLoadFailure(view, error);
+    }
 }
 
 /**
@@ -80,6 +175,14 @@ export function bootPage(): void {
     if (!(page instanceof HTMLElement)) return;
     const loading = startup();
     const running = engine();
-    if (!loading && running && Object.keys(running.sections).length > 0) start(running, page, false);
-    else waitForEngine(page, loading?.engine);
+    const view: View = { page, pristine: contentOf(page)?.cloneNode(true) ?? null, lifecycle: null, parked: false, shown: loading?.pageShown === true };
+    page.addEventListener('pageshow', () => { view.shown = true; });
+    page.addEventListener(PAGE_PARKED, () => {
+        view.parked = true;
+        view.lifecycle?.dispose();
+    });
+    // The startup script's own listener, added before this one, has put the content back by now.
+    page.addEventListener('viewbeforeshow', () => { if (view.parked) startAnew(view); });
+    if (!loading && running && Object.keys(running.sections).length > 0) start(running, view);
+    else waitForEngine(view, loading?.engine);
 }

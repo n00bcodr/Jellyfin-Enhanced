@@ -1,31 +1,8 @@
 /** Pure logic for the admin *arr links and the *arr tag links. */
 import { field, int, isRecord, list, num, str } from './wire';
 import type { ArrInstanceConfig } from './host';
+import { mappedUrl, parseUrlMappings } from '../shared/arr-url-mappings';
 
-export interface UrlMapping { jellyfinUrl: string; arrUrl: string }
-/** `jellyfinUrl|arrUrl` lines. */
-export function parseUrlMappings(mappingsString: string | undefined): UrlMapping[] {
-    const mappings: UrlMapping[] = [];
-    if (!mappingsString) return mappings;
-    for (const line of mappingsString.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        const parts = trimmed.split('|').map(part => part.trim());
-        const [jellyfinUrl, arrUrl] = parts;
-        if (parts.length === 2 && jellyfinUrl && arrUrl) mappings.push({ jellyfinUrl, arrUrl });
-    }
-    return mappings;
-}
-/** The *arr URL for the address Jellyfin is being accessed through. */
-export function mappedUrl(mappings: readonly UrlMapping[], defaultUrl: string | undefined | null, serverAddress: string): string | null {
-    if (!defaultUrl) return null;
-    if (mappings.length === 0) return defaultUrl;
-    const currentUrl = serverAddress.replace(/\/+$/, '').toLowerCase();
-    for (const mapping of mappings) {
-        if (currentUrl === mapping.jellyfinUrl.replace(/\/+$/, '').toLowerCase()) return mapping.arrUrl.replace(/\/$/, '');
-    }
-    return defaultUrl;
-}
 export interface ArrInstance { name: string; url: string }
 /** Enabled configured instances with a usable URL. */
 export function enabledInstances(instances: readonly ArrInstanceConfig[] | undefined, fallbackName: string, serverAddress: string): ArrInstance[] {
@@ -35,31 +12,38 @@ export function enabledInstances(instances: readonly ArrInstanceConfig[] | undef
         .filter((instance): instance is ArrInstance => !!instance.url);
 }
 
-export function formatBytes(bytes: number): string {
+function formatBytes(bytes: number): string {
     if (!bytes || bytes <= 0) return '';
     if (bytes < 1073741824) return (bytes / 1048576).toFixed(0) + ' MB';
     return (bytes / 1073741824).toFixed(1) + ' GB';
 }
 export type ArrStatus = 'missing' | 'complete' | 'partial';
-export function episodeStatus(episodeFileCount: number, episodeCount: number): ArrStatus {
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+const episodesText = (match: SonarrMatch, t: Translate): string => t('arr_links_episodes', { have: match.episodeFileCount, total: match.episodeCount });
+const fileText = (match: RadarrMatch, t: Translate): string => t(match.hasFile ? 'arr_search_has_file' : 'arr_links_missing');
+function episodeStatus(episodeFileCount: number, episodeCount: number): ArrStatus {
     if (episodeFileCount === 0) return 'missing';
     if (episodeFileCount >= episodeCount) return 'complete';
     return 'partial';
 }
 
-export interface InstanceError { instanceName: string | undefined; reason: string | undefined }
-export interface SonarrMatch {
+/** `server`: which of the administrator's servers it is from. Two can have the same name, or the same address. */
+export interface FromServer { server: string }
+const serverOf = (value: unknown): string => JSON.stringify([str(field(value, 'instanceName')), str(field(value, 'instanceUrl'))]);
+export interface InstanceError extends FromServer { instanceName: string | undefined; reason: string | undefined }
+export interface SonarrMatch extends FromServer {
     instanceName: string | undefined; instanceUrl: string | null; titleSlug: string;
     episodeFileCount: number; episodeCount: number; sizeOnDisk: number; rootFolderPath: string;
 }
-export interface RadarrMatch { name: string | undefined; url: string | null; hasFile: boolean; sizeOnDisk: number; rootFolderPath: string }
+export interface RadarrMatch extends FromServer { name: string | undefined; url: string | null; hasFile: boolean; sizeOnDisk: number; rootFolderPath: string }
 export function decodeInstanceErrors(value: unknown): InstanceError[] | undefined {
     const errors = field(value, 'errors');
     if (!Array.isArray(errors)) return undefined;
-    return errors.map(error => ({ instanceName: str(field(error, 'instanceName')), reason: str(field(error, 'reason')) }));
+    return errors.map(error => ({ server: serverOf(error), instanceName: str(field(error, 'instanceName')), reason: str(field(error, 'reason')) }));
 }
 export function decodeSonarrMatches(value: unknown, serverAddress: string): SonarrMatch[] {
     return list(field(value, 'matches')).filter(isRecord).map(match => ({
+        server: serverOf(match),
         instanceName: str(match.instanceName),
         instanceUrl: mappedUrl(parseUrlMappings(str(match.urlMappings) || ''), str(match.instanceUrl), serverAddress),
         titleSlug: str(match.titleSlug) ?? '',
@@ -71,6 +55,7 @@ export function decodeSonarrMatches(value: unknown, serverAddress: string): Sona
 }
 export function decodeRadarrMatches(value: unknown, serverAddress: string): RadarrMatch[] {
     return list(field(value, 'matches')).filter(isRecord).map(match => ({
+        server: serverOf(match),
         name: str(match.instanceName),
         url: mappedUrl(parseUrlMappings(str(match.urlMappings) || ''), str(match.instanceUrl), serverAddress),
         hasFile: match.hasFile === true,
@@ -81,18 +66,18 @@ export function decodeRadarrMatches(value: unknown, serverAddress: string): Rada
 
 export interface DropdownItem { name: string; url: string; status: ArrStatus | null; badge: string; size: string; tip: string }
 const trimSlash = (url: string) => url.replace(/\/$/, '');
-export function sonarrSeriesUrl(match: SonarrMatch & { instanceUrl: string }): string {
+function sonarrSeriesUrl(match: SonarrMatch & { instanceUrl: string }): string {
     return `${trimSlash(match.instanceUrl)}/series/${match.titleSlug}`;
 }
-export function radarrMovieUrl(match: RadarrMatch & { url: string }, tmdbId: string): string {
+function radarrMovieUrl(match: RadarrMatch & { url: string }, tmdbId: string): string {
     return `${trimSlash(match.url)}/movie/${tmdbId}`;
 }
 /** The single Sonarr instance: status only when the admin opts in. */
-export function singleSonarrLink(match: SonarrMatch & { instanceUrl: string }, showStatusOnSingle: boolean) {
+export function singleSonarrLink(match: SonarrMatch & { instanceUrl: string }, showStatusOnSingle: boolean, t: Translate) {
     const haveStats = match.episodeFileCount >= 0;
     const size = formatBytes(match.sizeOnDisk);
     const tipParts = [match.instanceName ?? ''];
-    if (haveStats) tipParts.push(`${match.episodeFileCount}/${match.episodeCount} episodes`);
+    if (haveStats) tipParts.push(episodesText(match, t));
     if (size) tipParts.push(size);
     if (match.rootFolderPath) tipParts.push(match.rootFolderPath);
     return {
@@ -102,18 +87,18 @@ export function singleSonarrLink(match: SonarrMatch & { instanceUrl: string }, s
         tip: tipParts.join('\n')
     };
 }
-export function sonarrDropdownItems(matches: readonly (SonarrMatch & { instanceUrl: string })[]): DropdownItem[] {
+export function sonarrDropdownItems(matches: readonly (SonarrMatch & { instanceUrl: string })[], t: Translate): DropdownItem[] {
     return matches.map(match => {
         const status = match.episodeFileCount < 0 ? null : episodeStatus(match.episodeFileCount, match.episodeCount);
         const badge = match.episodeFileCount < 0 ? '' : `${match.episodeFileCount}/${match.episodeCount}`;
         const size = formatBytes(match.sizeOnDisk);
-        const tip = [badge ? `${badge} episodes` : null, size, match.rootFolderPath].filter(Boolean).join(' • ');
+        const tip = [badge ? episodesText(match, t) : null, size, match.rootFolderPath].filter(Boolean).join(' • ');
         return { name: match.instanceName ?? '', url: sonarrSeriesUrl(match), status, badge, size, tip };
     });
 }
-export function singleRadarrLink(match: RadarrMatch & { url: string }, tmdbId: string, showStatusOnSingle: boolean) {
+export function singleRadarrLink(match: RadarrMatch & { url: string }, tmdbId: string, showStatusOnSingle: boolean, t: Translate) {
     const statusValue: ArrStatus = match.hasFile ? 'complete' : 'missing';
-    const badgeValue = match.hasFile ? 'Downloaded' : 'Missing';
+    const badgeValue = fileText(match, t);
     return {
         url: radarrMovieUrl(match, tmdbId),
         status: showStatusOnSingle ? statusValue : null,
@@ -122,10 +107,10 @@ export function singleRadarrLink(match: RadarrMatch & { url: string }, tmdbId: s
         tip: [match.name, badgeValue, formatBytes(match.sizeOnDisk), match.rootFolderPath].filter(Boolean).join('\n')
     };
 }
-export function radarrDropdownItems(matches: readonly (RadarrMatch & { url: string })[], tmdbId: string): DropdownItem[] {
+export function radarrDropdownItems(matches: readonly (RadarrMatch & { url: string })[], tmdbId: string, t: Translate): DropdownItem[] {
     return matches.map(match => {
         const status: ArrStatus = match.hasFile ? 'complete' : 'missing';
-        const badge = match.hasFile ? 'Downloaded' : 'Missing';
+        const badge = fileText(match, t);
         const size = formatBytes(match.sizeOnDisk);
         return { name: match.name ?? '', url: radarrMovieUrl(match, tmdbId), status, badge, size, tip: [badge, size, match.rootFolderPath].filter(Boolean).join(' • ') };
     });
@@ -149,7 +134,7 @@ export function externalTmdbIds(hrefs: readonly string[]): { tmdb: string | null
 // ── *arr tag links ────────────────────────────────────────────────────────
 export function slugifyTagName(name: string): string {
     try {
-        return name.toString().normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
+        return name.toString().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
             .replace(/\s+/g, '-').replace(/[^a-z0-9-_]/g, '-').replace(/--+/g, '-').replace(/^-+|-+$/g, '');
     } catch {
         return name;

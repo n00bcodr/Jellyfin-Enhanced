@@ -38,7 +38,7 @@ export const CONTAINERS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Creates an element with an optional class and text.
+ * Creates an element with an optional class and text. An icon is a picture, not a word to read out.
  * @param tag
  * @param cls
  * @param text
@@ -47,6 +47,7 @@ export const CONTAINERS: Readonly<Record<string, string>> = {
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
+    if (cls?.startsWith('material-icons')) n.setAttribute('aria-hidden', 'true');
     if (text !== undefined) n.textContent = text;
     return n;
 }

@@ -23,6 +23,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
     public class TagLayoutProfile
     {
         public List<TagLayoutGroupSlot> Groups { get; set; } = new List<TagLayoutGroupSlot>();
+
+        [System.Runtime.Serialization.OnDeserialized]
+        private void WithoutNulls(System.Runtime.Serialization.StreamingContext context)
+            => Groups?.RemoveAll(slot => slot is null);
     }
 
     /// <summary>
@@ -141,7 +145,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
 
         // A kind id: a word as the web client spells its groups and quality categories. Anything else never reaches
         // a stylesheet or a cache key.
-        private static readonly Regex KindIdRegex = new Regex("^[a-z][A-Za-z0-9]{0,31}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly Regex KindIdRegex = new Regex("^[a-z][A-Za-z0-9]{0,31}\\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         /// <summary>Group ids in the default priority order.</summary>
         public static readonly IReadOnlyList<string> DefaultGroupOrder = new[] { "status", "quality", "rating", "ageRating", "language", "genre", "awards", "logos", "custom" };

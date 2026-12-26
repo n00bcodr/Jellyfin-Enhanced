@@ -55,7 +55,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Analytics
         /// <summary>Only letters/digits/dot/underscore, so a stray client can't spam arbitrary feature_key rows.</summary>
         public static bool IsValidKey(string key) =>
             !string.IsNullOrEmpty(key) && key.Length <= 64 &&
-            System.Text.RegularExpressions.Regex.IsMatch(key, @"^[a-z0-9_.]+$");
+            System.Text.RegularExpressions.Regex.IsMatch(key, @"^[a-z0-9_.]+\z");
 
         /// <summary>
         /// The finite set of per-period action counters the plugin actually
@@ -98,8 +98,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Analytics
         /// the payload snapshot and the send completing carry into the new
         /// period instead of being silently dropped. With no snapshot (the
         /// opt-in consent boundary), every counter is cleared outright. Saved
-        /// immediately (not debounced) since this runs at most once per
-        /// reporting cycle.
+        /// at once (not debounced) since this runs at most once per
+        /// reporting cycle, but in the background: a save of the settings or
+        /// an opt-out waits for whoever calls this.
         /// </summary>
         public void ResetForNewPeriod(string newPeriodStart, IReadOnlyDictionary<string, int>? sentCounters = null)
         {
@@ -128,7 +129,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Analytics
             }
 
             _periodStart = newPeriodStart;
-            SaveToDisk();
+            _dirty = true;
+            SaveIn(TimeSpan.Zero);
         }
 
         private void LoadFromDisk()
@@ -219,14 +221,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Analytics
         {
             _dirty = true;
             Interlocked.CompareExchange(ref _firstDirtyTicks, DateTime.UtcNow.Ticks, 0);
+            SaveIn(ComputeDelay(Interlocked.Read(ref _firstDirtyTicks)));
+        }
 
+        private void SaveIn(TimeSpan due)
+        {
             if (_disposed)
             {
                 SaveToDisk();
                 return;
             }
 
-            var due = ComputeDelay(Interlocked.Read(ref _firstDirtyTicks));
             var existing = _debounceSaveTimer;
             if (existing != null)
             {
@@ -267,7 +272,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Analytics
             _disposed = true;
             var timer = Interlocked.Exchange(ref _debounceSaveTimer, null);
             timer?.Dispose();
-            if (_dirty) SaveToDisk();
+            // A save that has begun is let finish, unless its folder does not answer.
+            if (!Monitor.TryEnter(_saveLock, TimeSpan.FromSeconds(5))) return;
+            try
+            {
+                if (_dirty) SaveToDisk();
+            }
+            finally
+            {
+                Monitor.Exit(_saveLock);
+            }
         }
     }
 }

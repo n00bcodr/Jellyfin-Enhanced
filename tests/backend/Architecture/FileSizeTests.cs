@@ -6,21 +6,16 @@ namespace JE.Tests.Architecture;
 // 1,500 lines, and any Je*Controller*.cs over 1,200 lines, fails. Generated *.g.cs files are exempt. Over-cap
 // controllers are split into partials Je<Feature>Controller.<Area>.cs (§7.9) and never allow-listed.
 //
-// AllowList holds the offenders that existed when S3 turned the gate on, each with its line count then. It may only
-// shrink: an allow-listed file fails when it grows past its recorded count, and a file back under the limit is a note
-// asking for its entry to be removed (lower the count when the file shrinks). Never add an entry.
+// AllowList held the offenders that existed when S3 turned the gate on, each with its line count then. It may only
+// shrink, and the last one (TagCacheService.cs) has been split, so it is empty. Never add an entry.
 public class FileSizeTests(ITestOutputHelper output)
 {
     public const int FeatureFileLimit = 1500;
     public const int ControllerFileLimit = 1200;
 
-    // §7.1 names TagCacheService.cs (4,123 at the plan's count) as the first allow-list entry; the other files it
-    // listed (PosterTagSettings, SpoilerFieldStripFilter, SpoilerBlurImageFilter, SeerrParentalFilter,
-    // PosterTagRenderer) are under 1,500 lines today and need no entry.
-    public static readonly IReadOnlyDictionary<string, int> AllowList = new Dictionary<string, int>(StringComparer.Ordinal)
-    {
-        ["Features/MediaTags/Services/TagCache/TagCacheService.cs"] = 4084,
-    };
+    // Every file §7.1 names (TagCacheService, PosterTagSettings, SpoilerFieldStripFilter, SpoilerBlurImageFilter,
+    // SeerrParentalFilter, PosterTagRenderer) is under 1,500 lines today and needs no entry.
+    public static readonly IReadOnlyDictionary<string, int> AllowList = new Dictionary<string, int>(StringComparer.Ordinal);
 
     internal static IEnumerable<(string Path, int Lines)> SourceFiles()
     {

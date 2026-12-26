@@ -25,8 +25,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         public static IReadOnlyList<ResolvedMediaStream> Resolve(
             MediaSourceInfo source,
             string? fallbackPath = null,
-            MatroskaLanguageCache? cache = null)
+            MatroskaLanguageCache? cache = null) => Resolve(source, fallbackPath, cache, out _);
+
+        /// <param name="source">The media source.</param>
+        /// <param name="fallbackPath">The file to read when the source names none.</param>
+        /// <param name="cache">What was read before, or null to read the file every time.</param>
+        /// <param name="unread">Whether the file could not be read now, so that a later try may give other languages.</param>
+        public static IReadOnlyList<ResolvedMediaStream> Resolve(
+            MediaSourceInfo source,
+            string? fallbackPath,
+            MatroskaLanguageCache? cache,
+            out bool unread)
         {
+            unread = false;
             if (source.MediaStreams == null || source.MediaStreams.Count == 0)
             {
                 return Array.Empty<ResolvedMediaStream>();
@@ -46,7 +57,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var hasMatroskaLanguages =
                 internalAudioCount > 0
                 && (cache != null
-                    ? cache.TryGetAudioLanguages(sourcePath, out matroskaAudioLanguages)
+                    ? cache.TryGetAudioLanguages(sourcePath, out matroskaAudioLanguages, out unread)
                     : MatroskaLanguageReader.TryReadAudioLanguages(sourcePath, out matroskaAudioLanguages));
 
             // Only align by ordinal when both views contain exactly the same

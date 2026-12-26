@@ -9,7 +9,7 @@ import { GUARDS, guard } from './guards.mjs';
 import { baselinePath, clientProject, countViolations, sortedMap } from './lib.mjs';
 
 const args = process.argv.slice(2);
-const project = clientProject();
+const scanned = g => g.scan(g.project ? g.project() : clientProject());
 
 const COMMENTS = {
   'escape-guard': 'X1: values interpolated into HTML that are not recognisably safe or escaped.',
@@ -18,6 +18,8 @@ const COMMENTS = {
   'leak-guard': 'L1-L6: unbounded long-lived collections, global listeners, observers and intervals without teardown, uncapped retries, unrevoked object URLs.',
   'performance-rules-guard': 'R3/R5/R6: body-wide MutationObservers, setInterval DOM polling, runtime loads of remote assets.',
   'config-control-guard': 'C1: PluginConfiguration properties with no control on the admin configuration page.',
+  'obsolete-address-guard': 'O1: requests to addresses that Jellyfin marks as obsolete.',
+  'waits-guard': 'W1-W4: tests that sleep, measure real time, set a limit a busy machine reaches, or are skipped without saying why.',
 };
 
 function write(name, counts) {
@@ -27,16 +29,16 @@ function write(name, counts) {
 
 if (args[0] === '--list') {
   for (const g of args[1] ? [guard(args[1])] : GUARDS) {
-    for (const v of g.scan(project)) console.log(`${g.name}\t${v.file}:${v.line}\t${v.key}\t${v.text}`);
+    for (const v of scanned(g)) console.log(`${g.name}\t${v.file}:${v.line}\t${v.key}\t${v.text}`);
   }
 } else if (args[0] === '--init') {
   const g = guard(args[1]);
   if (existsSync(baselinePath(g.name)) && !args.includes('--force')) throw new Error(`${baselinePath(g.name)} exists; lower it with record.mjs instead`);
-  write(g.name, countViolations(g.scan(project)));
+  write(g.name, countViolations(scanned(g)));
 } else {
   for (const g of GUARDS) {
     const raw = JSON.parse(readFileSync(baselinePath(g.name), 'utf8'));
-    const current = countViolations(g.scan(project));
+    const current = countViolations(scanned(g));
     const lowered = {};
     for (const [file, keys] of Object.entries(raw)) {
       if (file.startsWith('_')) continue;

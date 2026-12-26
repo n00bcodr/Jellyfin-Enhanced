@@ -16,9 +16,10 @@ import type { Group, Layout, LayoutSettings } from '../layout/layout-rules';
 import { panelHost, registry, type PanelBridge, type PanelTagLayout } from './host';
 import type { PanelContext } from '../../settings-panel/public-api';
 import { closestTarget, focusElement, isDisabled, queryButton, queryElement, queryElements, queryInput, querySelect, setDisabled, targetElement } from '../../shared/dom';
-import { clampCap, stepCap, type CapPolicy } from './tag-caps';
+import { clampCap, GROUP_RULES, stepCap, type CapPolicy, type GroupRule } from './tag-caps';
 import { isJson } from '../../shared/settings-values';
 import { QUALITY_CATS, type QualityCat } from './quality-cats';
+import { priorityLanguages } from './priority-languages';
 
 type Deps = Pick<PanelBridge, 'internals' | 'core' | 'currentSettings' | 'pluginConfig' | 't' | 'escapeHtml' | 'ratingSources'
     | 'saveUserSettings' | 'toast' | 'isSettingInherited' | 'inheritedSettingDefault' | 'reinitializeTagLayout' | 'reinitializeGenreTags'
@@ -27,20 +28,20 @@ type EditorContext = Pick<PanelContext, 'presetBoxBackground' | 'toggleAccentCol
 type WireContext = Partial<Pick<PanelContext, 'resetAutoCloseTimer' | 'onClose'>> & EditorContext;
 
 /**
- * Per group: its enable toggle (id and setting key, unchanged), the panel's
- * name and description strings, the swatch colour, and its cap rule.
+ * Per group: its shared rules (tag-caps.ts), and what only the panel shows:
+ * the id of its enable toggle, its description string and the swatch colour.
  */
-export interface GroupMeta extends CapPolicy { toggleId: string; settingKey: string; nameKey: string; descKey: string; color: string }
+export interface GroupMeta extends GroupRule { toggleId: string; descKey: string; color: string }
 export const GROUP_META: Readonly<Record<Group, GroupMeta>> = {
-    awards: { toggleId: 'awardsTagsToggle', settingKey: 'awardsTagsEnabled', nameKey: 'awards_label', descKey: 'awards_tags_description', color: '#d7ae52', capAll: true },
-    status: { toggleId: 'statusTagsToggle', settingKey: 'statusTagsEnabled', nameKey: 'panel_settings_ui_tag_group_status', descKey: 'panel_settings_ui_status_tags_desc', color: '#e53935', capFixed: true },
-    quality: { toggleId: 'qualityTagsToggle', settingKey: 'qualityTagsEnabled', nameKey: 'panel_settings_ui_tag_group_quality', descKey: 'panel_settings_ui_quality_tags_desc', color: '#1e88e5', capAll: true },
-    rating: { toggleId: 'ratingTagsToggle', settingKey: 'ratingTagsEnabled', nameKey: 'panel_settings_ui_tag_group_rating', descKey: 'panel_settings_ui_rating_tags_desc', color: '#ffb300', capAll: true },
-    ageRating: { toggleId: 'ageRatingTagsToggle', settingKey: 'ageRatingTagsEnabled', nameKey: 'panel_settings_ui_tag_group_age_rating', descKey: 'panel_settings_ui_age_rating_tags_desc', color: '#8e24aa', capFixed: true },
-    language: { toggleId: 'languageTagsToggle', settingKey: 'languageTagsEnabled', nameKey: 'panel_settings_ui_tag_group_language', descKey: 'panel_settings_ui_language_tags_desc', color: '#43a047' },
-    genre: { toggleId: 'genreTagsToggle', settingKey: 'genreTagsEnabled', nameKey: 'common_genre', descKey: 'panel_settings_ui_genre_tags_desc', color: '#00897b' },
-    logos: { toggleId: 'logoTagsToggle', settingKey: 'logoTagsEnabled', nameKey: 'common_logos', descKey: 'panel_settings_ui_logo_tags_desc', color: '#5e35b1', capAll: true },
-    custom: { toggleId: 'customTagsToggle', settingKey: 'customTagsEnabled', nameKey: 'common_custom', descKey: 'panel_settings_ui_custom_tags_desc', color: '#78909c' },
+    awards: { ...GROUP_RULES.awards, toggleId: 'awardsTagsToggle', descKey: 'awards_tags_description', color: '#d7ae52' },
+    status: { ...GROUP_RULES.status, toggleId: 'statusTagsToggle', descKey: 'panel_settings_ui_status_tags_desc', color: '#e53935' },
+    quality: { ...GROUP_RULES.quality, toggleId: 'qualityTagsToggle', descKey: 'panel_settings_ui_quality_tags_desc', color: '#1e88e5' },
+    rating: { ...GROUP_RULES.rating, toggleId: 'ratingTagsToggle', descKey: 'panel_settings_ui_rating_tags_desc', color: '#ffb300' },
+    ageRating: { ...GROUP_RULES.ageRating, toggleId: 'ageRatingTagsToggle', descKey: 'panel_settings_ui_age_rating_tags_desc', color: '#8e24aa' },
+    language: { ...GROUP_RULES.language, toggleId: 'languageTagsToggle', descKey: 'panel_settings_ui_language_tags_desc', color: '#43a047' },
+    genre: { ...GROUP_RULES.genre, toggleId: 'genreTagsToggle', descKey: 'panel_settings_ui_genre_tags_desc', color: '#00897b' },
+    logos: { ...GROUP_RULES.logos, toggleId: 'logoTagsToggle', descKey: 'panel_settings_ui_logo_tags_desc', color: '#5e35b1' },
+    custom: { ...GROUP_RULES.custom, toggleId: 'customTagsToggle', descKey: 'panel_settings_ui_custom_tags_desc', color: '#78909c' },
 };
 /** The groups in GROUP_META's declaration order. */
 const GROUP_IDS: readonly Group[] = ['awards', 'status', 'quality', 'rating', 'ageRating', 'language', 'genre', 'logos', 'custom'];
@@ -63,9 +64,9 @@ export interface TagGroupEditorData {
     stepCap(cap: number, dir: number, meta: CapPolicy): number | null;
 }
 /** The open editor (internal.tagGroupEditor). */
-export interface TagGroupEditorApi { sync(): void; nextCap(group: Group, cap: number, dir: number): number | null; dispose(): void }
+export interface TagGroupEditorApi { sync(): void; nextCap(group: Group, cap: number, dir: number): number | null; followLanguages(): void; dispose(): void }
 
-export function installUiPanelTagEditor(JE: Deps): void {
+function installUiPanelTagEditor(JE: Deps): void {
     const internal = registry(JE);
 
     const escapeHtml = (value: unknown) => JE.escapeHtml(String(value));
@@ -535,9 +536,7 @@ export function installUiPanelTagEditor(JE: Deps): void {
      * any change that can raise the genre cap.
      */
     function refillGenres() {
-        if (JE.currentSettings.genreTagsEnabled && typeof JE.reinitializeGenreTags === 'function') {
-            JE.reinitializeGenreTags();
-        }
+        if (JE.currentSettings.genreTagsEnabled) JE.reinitializeGenreTags?.();
     }
 
     /** Apply the default group editor's cap policy to a stepper press. */
@@ -554,9 +553,8 @@ export function installUiPanelTagEditor(JE: Deps): void {
 
     /**
      * Restore the administrator's layout defaults (layout, density, slot
-     * profiles, the corner positions, order, caps and edge spacing), as "apply defaults to
-     * all users" would. Enable toggles, include choices and personal rules
-     * are kept; rules are not layout defaults.
+     * profiles, the corner positions, order, caps and edge spacing). Kept: size and opacity
+     * per tag (its own Reset all does that), shape looks, enable toggles, include choices, rules.
      */
     function resetToDefaults() {
         promote();
@@ -587,7 +585,7 @@ export function installUiPanelTagEditor(JE: Deps): void {
         #jellyfin-enhanced-panel .je-tge-rating-includes > label { display: block; margin: 8px 0; }
 
         #jellyfin-enhanced-panel .je-language-priority { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 12px; border: 1px solid #666; border-radius: 6px; }
-        #jellyfin-enhanced-panel .je-language-priority [hidden] { display: none; }
+        #jellyfin-enhanced-panel .je-language-priority [hidden], #jellyfin-enhanced-panel .je-tge-body[hidden] { display: none; }
         #jellyfin-enhanced-panel .je-language-priority :is(input[type="search"], select) { box-sizing: border-box; width: 100%; min-width: 0; background: #222; color: #fff; border: 1px solid #777; border-radius: 6px; padding: 8px; }
         #jellyfin-enhanced-panel .je-language-priority ol { padding-left: 24px; margin: 6px 0; }
         #jellyfin-enhanced-panel .je-language-priority li { padding: 4px 0; }
@@ -652,7 +650,6 @@ export function installUiPanelTagEditor(JE: Deps): void {
             #jellyfin-enhanced-panel .je-tge-body { display: flex; flex-direction: column; }
             #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] { margin-right: 0; }
         }
-        #jellyfin-enhanced-panel .je-tge-body[hidden] { display: none; }
         /* Corners: the nine positions as a small poster-shaped grid, like the single-corner picker the panel always had:
            a tile per position, the chosen one filled with the accent (each tile's name is its tooltip and accessible
            name); Hidden is a plain button beside it. */
@@ -660,13 +657,15 @@ export function installUiPanelTagEditor(JE: Deps): void {
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"]) { display: block; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 3px; background: rgba(255,255,255,0.1); font-size: 0; line-height: 0; color: transparent; transition: background 0.2s; }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"]):hover { background: rgba(255,255,255,0.22); }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"])[aria-pressed="true"] { background: var(--je-tge-sel); }
+        @media (forced-colors: active) { #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"])[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; } }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"]):focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > [data-slot="off"] { position: absolute; left: calc(100% + 12px); top: 0; width: 40px; min-height: 40px; padding: 0; justify-content: center; border-radius: 8px; font-size: 0; }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > [data-slot="off"] .material-icons { font-size: 22px; line-height: 1; }
         #jellyfin-enhanced-panel .je-tge-pills, #jellyfin-enhanced-panel .je-tge-includes, #jellyfin-enhanced-panel .je-tge-cats { display: flex; flex-wrap: wrap; gap: 6px; }
         #jellyfin-enhanced-panel .je-tge-pill, #jellyfin-enhanced-panel .je-tge-toggle-pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid rgba(255,255,255,0.46); border-radius: 999px; min-height: 32px; box-sizing: border-box; padding: 4px 12px; background: transparent; color: rgba(255,255,255,0.88); font: inherit; font-size: 13px; cursor: pointer; }
         #jellyfin-enhanced-panel :is(.je-tge-pill, .je-tge-toggle-pill):hover { background: rgba(255,255,255,0.06); }
-        #jellyfin-enhanced-panel .je-tge-pill[aria-pressed="true"], #jellyfin-enhanced-panel .je-tge-toggle-pill:has(input:checked) { background: var(--je-tge-sel); border-color: var(--je-tge-sel); color: #fff; font-weight: 600; }
+        #jellyfin-enhanced-panel .je-tge-pill[aria-pressed="true"] { background: var(--je-tge-sel); border-color: var(--je-tge-sel); color: #fff; font-weight: 600; }
+        #jellyfin-enhanced-panel .je-tge-toggle-pill:has(input:checked) { background: var(--je-tge-sel); border-color: var(--je-tge-sel); color: #fff; font-weight: 600; }
         /* Keep the hidden focus target inside its scrolling pill, rather
            than absolutely positioning it against the fixed dialog frame. */
         #jellyfin-enhanced-panel .je-tge-toggle-pill { position: relative; }
@@ -679,7 +678,8 @@ export function installUiPanelTagEditor(JE: Deps): void {
         #jellyfin-enhanced-panel .je-tge-cats { flex-direction: column; flex-wrap: nowrap; gap: 0; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; overflow: hidden; }
         #jellyfin-enhanced-panel .je-tge-cats .je-tge-cat { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 4px; }
         #jellyfin-enhanced-panel .je-tge-cats .je-tge-cat + .je-tge-cat { border-top: 1px solid rgba(255,255,255,0.07); }
-        #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill, #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill:has(input:checked) { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 10px; border: 0; border-radius: 6px; padding: 4px 8px; background: transparent; color: #fff; font-weight: 400; }
+        #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 10px; border: 0; border-radius: 6px; padding: 4px 8px; background: transparent; color: #fff; font-weight: 400; }
+        #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill:has(input:checked) { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 10px; border: 0; border-radius: 6px; padding: 4px 8px; background: transparent; color: #fff; font-weight: 400; }
         #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill:hover { background: rgba(255,255,255,0.05); }
         #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill input { position: static; opacity: 1; width: 18px; height: 18px; margin: 0; flex-shrink: 0; accent-color: var(--je-tge-accent); cursor: pointer; }
         #jellyfin-enhanced-panel .je-tge-cats .je-tge-toggle-pill:has(input:not(:checked)) > span { color: rgba(255,255,255,0.68); }
@@ -702,8 +702,6 @@ export function installUiPanelTagEditor(JE: Deps): void {
             #jellyfin-enhanced-panel .je-tge:not(.je-tge--reorder-cats) .je-tge-cat .je-cat-btn { display: none; }
             #jellyfin-enhanced-panel .je-tge-cats { margin-top: 8px; }
             #jellyfin-enhanced-panel .je-tge-body { padding: 12px 10px 14px; }
-
-
             #jellyfin-enhanced-panel .je-tge-expand { min-height: 44px; }
             #jellyfin-enhanced-panel .je-tge-move, #jellyfin-enhanced-panel .je-tge-step, #jellyfin-enhanced-panel .je-tge-cat .je-cat-btn { width: 44px; height: 44px; }
             #jellyfin-enhanced-panel .je-tge-pill, #jellyfin-enhanced-panel .je-tge-toggle-pill, #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill { min-height: 44px; }
@@ -726,13 +724,15 @@ export function installUiPanelTagEditor(JE: Deps): void {
         const list = queryElement(root, '.je-tge-rows');
         if (!list) return;
         const touch = () => ctx.resetAutoCloseTimer?.();
-        let disposed = false;
+        /** The cards draw a tag type again after the control that was used has been painted. */
+        const cardsFollow = (type: string, draw: () => unknown) => { if (internal.cardsFollow) internal.cardsFollow(type, draw); else draw(); };
+        let disposed = false, followLanguages = () => {};
 
         // "Where to show": write the personal switch (or follow the server again), save, and redraw that group.
         const redrawScopes = (group: Group) => {
             const block = root.querySelector(`[data-je-scope-block="${group}"]`);
             if (block) block.outerHTML = scopeBlockHtml(group, ctx);
-            JE.core.tagRenderer?.reinitialize?.(group === 'ageRating' ? 'agerating' : group);
+            cardsFollow(group, () => JE.core.tagRenderer?.reinitialize?.(group === 'ageRating' ? 'agerating' : group));
             // The live preview redraws with the new switches (je:tag-layout-changed).
             document.dispatchEvent(new CustomEvent('je:tag-layout-changed'));
             touch();
@@ -760,9 +760,8 @@ export function installUiPanelTagEditor(JE: Deps): void {
         const priorityEditor = root.querySelector('.je-language-priority');
         // Standalone/partial editor mounts may contain only layout rows.
         if (priorityEditor instanceof HTMLFieldSetElement) {
-            const M = mediaLanguage();
-            // Choices are built once per panel; searching never requests metadata or lays out cards.
-            const priorityChoices = M.priorityChoices();
+            const M = mediaLanguage(); // Choices are built once per panel; searching never requests metadata or lays out cards.
+            const priorityChoices = priorityLanguages(M, JE.t('audio_language_no_dialogue'));
             const priorityNames = new Map(priorityChoices.map(c => [c.code, c.name]));
             let prioritySaving = false;
             const part = <T extends Element>(selector: string, type: new () => T): T => {
@@ -849,9 +848,9 @@ export function installUiPanelTagEditor(JE: Deps): void {
                     prioritySaving = false;
                     priorityEditor.disabled = false;
                 }
+                if (JE.currentSettings === settings) cardsFollow('language', () => { if (JE.currentSettings.languageTagsEnabled) JE.reinitializeLanguageTags?.(); }); // Also when the panel was closed meanwhile.
                 if (disposed || JE.currentSettings !== settings || !root.isConnected) return;
                 syncPriority();
-                if (JE.currentSettings.languageTagsEnabled) JE.reinitializeLanguageTags?.();
                 document.dispatchEvent(new CustomEvent('je:tag-layout-changed'));
                 part('[data-language-priority-status]', HTMLElement).textContent = JE.t(failed ? 'language_priority_save_failed' : 'language_priority_saved');
                 const row = queryElements(priorityEditor, '[data-language-priority-code]').find(el => el.dataset.languagePriorityCode === focus.code);
@@ -892,7 +891,7 @@ export function installUiPanelTagEditor(JE: Deps): void {
                 }
                 savePriority({ languageTagsPriority: own }, { code: action === 'remove' ? own[Math.min(i, own.length - 1)] : code, action });
             });
-            syncPriority();
+            (followLanguages = syncPriority)();
         }
 
         /** Bring every row (order, summary, pills, stepper, move buttons) in step with the settings. */
@@ -951,7 +950,7 @@ export function installUiPanelTagEditor(JE: Deps): void {
             JE.currentSettings.ratingTagsMinScore = Number(querySelect(box, '[data-rating-minimum]')?.value);
             JE.currentSettings.ratingTagsColorByScore = queryInput(box, '[data-rating-color]')?.checked;
             JE.saveUserSettings('settings.json', JE.currentSettings);
-            JE.reinitializeRatingTags?.();
+            cardsFollow('rating', () => JE.reinitializeRatingTags?.());
             internal.mediaTagsHub?.refreshPreview?.();
             document.dispatchEvent(new CustomEvent('je:tag-layout-changed'));
             touch();
@@ -1075,18 +1074,8 @@ export function installUiPanelTagEditor(JE: Deps): void {
                 JE.currentSettings[languageKey] = target instanceof HTMLInputElement && target.type === 'checkbox' ? target.checked
                     : target instanceof HTMLInputElement || target instanceof HTMLSelectElement ? target.value : undefined;
                 JE.saveUserSettings('settings.json', JE.currentSettings);
-                if (JE.currentSettings.languageTagsEnabled) JE.reinitializeLanguageTags?.();
+                cardsFollow('language', () => { if (JE.currentSettings.languageTagsEnabled) JE.reinitializeLanguageTags?.(); });
                 document.dispatchEvent(new CustomEvent('je:tag-layout-changed'));
-                touch();
-                return;
-            }
-            const includeKey = target.dataset?.includeKey;
-            if (includeKey) {
-                JE.currentSettings[includeKey] = target instanceof HTMLInputElement ? target.checked : undefined;
-                JE.saveUserSettings('settings.json', JE.currentSettings);
-                if (JE.currentSettings.ratingTagsEnabled && typeof JE.reinitializeRatingTags === 'function') {
-                    JE.reinitializeRatingTags();
-                }
                 touch();
             }
         });
@@ -1095,14 +1084,14 @@ export function installUiPanelTagEditor(JE: Deps): void {
         // another tab may change them): re-label the rows for the new layout.
         document.addEventListener('je:tag-layout-changed', sync);
 
-        /** Tear the editor down: stop following layout changes. The panel's markup goes with the panel. */
+        /** Tear the editor down, with its styles (their :has() rules cost every poster that comes later). The panel's markup goes with the panel. */
         const dispose = () => {
             if (disposed) return;
             disposed = true;
-            document.removeEventListener('je:tag-layout-changed', sync);
+            document.removeEventListener('je:tag-layout-changed', sync); JE.core.ui?.removeCss?.('je-tag-group-editor');
             if (internal.tagGroupEditor === api) internal.tagGroupEditor = null;
         };
-        const api: TagGroupEditorApi = { sync, nextCap, dispose };
+        const api: TagGroupEditorApi = { sync, nextCap, dispose, followLanguages: () => followLanguages() };
         internal.tagGroupEditor = api;
         ctx.onClose?.(dispose);
     };

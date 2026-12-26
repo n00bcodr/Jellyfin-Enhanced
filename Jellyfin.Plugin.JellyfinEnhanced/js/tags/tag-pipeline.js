@@ -20,68 +20,45 @@
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
   var export12 = /* @__PURE__ */ sharedExport(shared2, "errorStatus");
-  var export2 = /* @__PURE__ */ sharedExport(shared2, "finite");
-  var export3 = /* @__PURE__ */ sharedExport(shared2, "idText");
-  var export4 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
-  var export52 = /* @__PURE__ */ sharedExport(shared2, "memberRecord");
-  var export7 = /* @__PURE__ */ sharedExport(shared2, "members");
-  var export8 = /* @__PURE__ */ sharedExport(shared2, "normalizeItemId");
-  var export10 = /* @__PURE__ */ sharedExport(shared2, "record");
-  var export11 = /* @__PURE__ */ sharedExport(shared2, "records");
-  var export122 = /* @__PURE__ */ sharedExport(shared2, "stringList");
+  var export4 = /* @__PURE__ */ sharedExport(shared2, "idText");
+  var export52 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export6 = /* @__PURE__ */ sharedExport(shared2, "memberRecord");
+  var export8 = /* @__PURE__ */ sharedExport(shared2, "members");
+  var export9 = /* @__PURE__ */ sharedExport(shared2, "normalizeItemId");
+  var export11 = /* @__PURE__ */ sharedExport(shared2, "record");
+  var export122 = /* @__PURE__ */ sharedExport(shared2, "records");
+  var export13 = /* @__PURE__ */ sharedExport(shared2, "stringList");
+  var export14 = /* @__PURE__ */ sharedExport(shared2, "text");
 
   // client/src/features/media-tags/pipeline/state.ts
-  function entryPairs(items) {
-    return Object.entries(export10(items)).filter((pair) => export4(pair[1]));
-  }
-  var servedAtOf = (resp) => typeof resp.servedAt === "number" ? resp.servedAt : 0;
-  var textOrEmpty = (value) => typeof value === "string" ? value : "";
-  var cursorOf = (resp) => export2(resp.timestamp) ?? 0;
   function firstItem(response) {
     const first = Array.isArray(response.Items) ? response.Items[0] : null;
-    return export4(first) ? first : null;
+    return export52(first) ? first : null;
   }
   var MEDIA_TYPES = /* @__PURE__ */ new Set(["Movie", "Episode", "Series", "Season", "BoxSet", "Video"]);
+  var TAG_SETTING_KEYS = ["qualityTagsEnabled", "genreTagsEnabled", "ratingTagsEnabled", "ageRatingTagsEnabled", "statusTagsEnabled", "languageTagsEnabled", "awardsTagsEnabled", "logoTagsEnabled", "customTagsEnabled"];
   var isMediaType = (type) => typeof type === "string" && MEDIA_TYPES.has(type);
   var logPrefix = "🪼 Jellyfin Enhanced [TagPipeline]:";
-  var MEMORY_SOFT_CAP = 2e4;
+  var SERVER_BATCH_LIMIT = 200;
+  var CARD_IMAGE_SELECTOR = ".cardImageContainer:not(.cardOverlayContainer > *), div.listItemImage";
+  var OVERLAYS = ["quality", "rating", "genre", "language", "age-rating", "status", "awards", "logo", "custom"];
+  var TAGGED_ATTRIBUTES = OVERLAYS.map((name) => `data-je-${name}-tagged`);
   function createPipelineState(JE) {
-    const STORED_ENTRY_SCHEMA = JE.tagCacheStore?.ENTRY_SCHEMA ?? 53;
     let prefetchedStripRevision;
     try {
       prefetchedStripRevision = JE.takePrefetched?.("TagStripRevision");
     } catch {
     }
     return {
-      serverCache: null,
-      serverCacheComplete: false,
-      serverCacheVersion: 0,
-      serverCacheTimestamp: 0,
-      serverFilterRevision: null,
-      serverFilterBase: "",
-      cacheGeneration: 0,
-      storeGate: null,
-      openStoreGate: null,
-      deltaIds: /* @__PURE__ */ new Set(),
-      deltaInFlight: null,
-      storeBaseServedAt: 0,
-      storeScope: null,
-      persistGeneration: 0,
-      persistChain: Promise.resolve(),
-      storeMisses: /* @__PURE__ */ new Set(),
-      skipStoreThisSession: false,
-      perCardThisSession: false,
-      loadInFlight: null,
-      loadInFlightEpoch: 0,
-      refreshInFlight: null,
+      held: /* @__PURE__ */ new Map(),
+      entryGeneration: 0,
+      indexOff: false,
       serverCacheWait: 0,
       lastNavigationRoute: null,
-      lastNavRefreshAt: -Infinity,
-      navRefreshTimer: null,
       reviewRatings: null,
+      reviewRevision: null,
       reviewRatingsRequestedAt: 0,
       reviewRatingsListeners: /* @__PURE__ */ new Set(),
-      STORED_ENTRY_SCHEMA,
       renderers: /* @__PURE__ */ new Map(),
       processedCards: /* @__PURE__ */ new WeakSet(),
       firstEpisodeCache: /* @__PURE__ */ new Map(),
@@ -91,8 +68,6 @@
       fetchTimer: null,
       pipelineStarted: false,
       startWhenRendererRegisters: false,
-      deferredLoad: null,
-      loadStartedForEpoch: null,
       isProcessing: false,
       batchGeneration: 0,
       cancelBatchWait: null,
@@ -100,326 +75,210 @@
       requestQueue: [],
       cardReuse: /* @__PURE__ */ new WeakMap(),
       tagStripRevision: typeof prefetchedStripRevision === "string" ? prefetchedStripRevision : null,
-      scanScheduled: false,
-      msPerCard: 1.5,
-      scanGeneration: 0,
       lookFacts: null,
-      lookFactsSaveRegistered: false,
-      isInvalidating: false
+      lookFactsSaveRegistered: false
     };
   }
 
-  // client/src/features/media-tags/pipeline/delta-sync.ts
-  var NAV_REFRESH_MIN_INTERVAL_MS = 2e4;
-  function createDeltaSync(s, JE, deps) {
-    function navigationRoute() {
-      const url = new URL(window.location.href);
-      const [hashPath, hashQuery = ""] = url.hash.split("?");
-      const params = new URLSearchParams(hashQuery);
-      for (const [name, value] of url.searchParams) params.append(name, value);
-      params.delete("query");
-      params.sort();
-      return `${url.pathname}${hashPath}?${params}`;
+  // client/src/features/media-tags/pipeline/held-entries.ts
+  var BATCH_IDS = 100;
+  var MAX_REQUESTS = 2;
+  var WAIT_DELAYS = [2e3, 3e3, 5e3, 5e3, 1e4, 1e4, 15e3, 15e3, 3e4, 3e4, 3e4, 3e4, 6e4, 6e4];
+  var FRESH_MS = 2e4;
+  var REREAD_MS = 2e3;
+  var CONFIRM_MS = 5e3;
+  var HELD_MAX = 3e3;
+  var drawn = (entry) => JSON.stringify({ ...entry, LastUpdated: 0 });
+  var sameEntry = (a, b) => a && b ? drawn(a) === drawn(b) : a === b;
+  function createHeldEntries(s, JE, deps) {
+    let asking = /* @__PURE__ */ new Map();
+    let gathering = [];
+    let inFlight = 0;
+    const readAgain = /* @__PURE__ */ new Set();
+    const entriesServed = () => !!JE.pluginConfig?.TagCacheServerMode && !s.indexOff;
+    function held(id) {
+      const known = s.held.get(id);
+      if (known) return known;
+      const recent = deps.recentEntry(id);
+      if (!recent) return void 0;
+      const kept = { entry: recent, at: -Infinity, confirm: false };
+      s.held.set(id, kept);
+      return kept;
     }
-    function scheduleNavigationRefresh() {
-      if (!deps.anyTagTypeEnabled()) return;
-      const now = performance.now();
-      const elapsed = now - s.lastNavRefreshAt;
-      if (!s.serverCache || elapsed >= NAV_REFRESH_MIN_INTERVAL_MS) {
-        if (s.navRefreshTimer) {
-          clearTimeout(s.navRefreshTimer);
-          s.navRefreshTimer = null;
-        }
-        s.lastNavRefreshAt = now;
-        deps.refreshServerCache();
-        return;
-      }
-      if (s.navRefreshTimer) return;
-      s.navRefreshTimer = setTimeout(() => {
-        s.navRefreshTimer = null;
-        if (!deps.anyTagTypeEnabled()) return;
-        s.lastNavRefreshAt = performance.now();
-        deps.refreshServerCache();
-      }, Math.min(NAV_REFRESH_MIN_INTERVAL_MS, NAV_REFRESH_MIN_INTERVAL_MS - elapsed));
+    function drawableEntry(id) {
+      const known = held(id);
+      return !known || known.confirm && performance.now() - known.at >= CONFIRM_MS ? void 0 : known.entry;
     }
-    async function refreshServerCacheCore() {
-      if (!s.serverCache) {
-        if (s.loadInFlight) return;
-        await deps.loadServerCache();
-        if (s.serverCache) {
-          s.processedCards = /* @__PURE__ */ new WeakSet();
-          deps.runScan();
-        }
-        return;
-      }
-      await fetchDelta();
+    function entryDueAt(id) {
+      if (!entriesServed() || asking.has(id)) return Infinity;
+      const known = held(id);
+      return known ? known.at + (readAgain.has(id) ? REREAD_MS : known.confirm ? CONFIRM_MS : FRESH_MS) : -Infinity;
     }
-    function fetchDelta() {
-      const epoch = JE.session ? JE.session.getEpoch() : 0;
-      if (s.deltaInFlight && s.deltaInFlight.epoch === epoch && s.deltaInFlight.generation === s.cacheGeneration) {
-        return s.deltaInFlight.promise;
-      }
-      const entry = { epoch, generation: s.cacheGeneration, promise: fetchDeltaCore() };
-      s.deltaInFlight = entry;
-      entry.promise.finally(() => {
-        if (s.deltaInFlight === entry) s.deltaInFlight = null;
-      });
-      return entry.promise;
+    function itemReadAgain(id) {
+      readAgain.add(id);
     }
-    function unchangedEntries(before) {
-      return (id) => {
-        const [held, entry] = before.get(id) || [];
-        if (!held || !entry) return false;
-        try {
-          return JSON.stringify(held) === JSON.stringify(entry);
-        } catch {
-          return false;
-        }
-      };
-    }
-    async function reconcileAccess(resp, base, generation) {
-      const revision = textOrEmpty(resp.filterRevision);
-      if (!Array.isArray(resp.visible) || !s.serverFilterBase || resp.filterBase !== s.serverFilterBase || !revision || !s.serverCache) return false;
-      const visible = new Set(export122(resp.visible));
-      const newEntries = entryPairs(resp.items);
-      const carried = export10(resp.items);
-      const removed = export122(resp.removed).filter((id) => !(id in carried));
-      const next = { timestamp: cursorOf(resp), servedAt: servedAtOf(resp), filterRevision: revision, filterBase: s.serverFilterBase };
-      let dropped;
-      if (s.serverCacheComplete) {
-        const held = new Set(s.serverCache.keys());
-        for (const [id] of newEntries) held.add(id);
-        for (const id of visible) if (!held.has(id)) return false;
-        dropped = [...s.serverCache.keys()].filter((id) => !visible.has(id));
-        const scope = s.storeScope;
-        if (scope && JE.tagCacheStore?.available()) {
-          const store = JE.tagCacheStore;
-          const persistAt = s.persistGeneration;
-          deps.queuePersist(async () => {
-            if (persistAt !== s.persistGeneration) return;
-            await store.reconcileAccess(scope, base, next, newEntries, removed, visible);
-          });
-        }
-      } else {
-        const scope = s.storeScope;
-        if (!scope || !JE.tagCacheStore?.available()) return false;
-        const store = JE.tagCacheStore;
-        const outcome = await new Promise((resolve) => {
-          deps.queuePersist(async () => {
-            try {
-              resolve(await store.reconcileAccess(scope, base, next, newEntries, removed, visible));
-            } catch (err) {
-              resolve({ applied: false, dropped: [] });
-              throw err;
-            }
-          });
-        });
-        if (!outcome.applied || generation !== s.cacheGeneration || !s.serverCache) return false;
-        dropped = [.../* @__PURE__ */ new Set([...outcome.dropped, ...[...s.serverCache.keys()].filter((id) => !visible.has(id))])];
-      }
-      for (const id of dropped) {
-        deps.forgetItemFacts(id);
-        s.serverCache.delete(id);
-        s.deltaIds.delete(id);
-        s.storeMisses.add(id);
-      }
-      const before = /* @__PURE__ */ new Map();
-      for (const [id, entry] of newEntries) {
-        before.set(id, [s.serverCache.get(id), entry]);
-        deps.forgetItemFacts(id);
-        s.serverCache.set(id, entry);
-        s.storeMisses.delete(id);
-        s.deltaIds.add(id);
-      }
-      for (const id of removed) {
-        deps.forgetItemFacts(id);
-        s.serverCache.delete(id);
-        s.deltaIds.delete(id);
-        s.storeMisses.add(id);
-      }
-      s.serverCacheTimestamp = cursorOf(resp);
-      s.serverFilterRevision = revision;
-      const changedIds = newEntries.map((e) => e[0]).concat(removed, dropped);
-      if (changedIds.length > 0) {
-        for (const [, renderer] of s.renderers) {
-          if (renderer.onServerCacheRefresh) {
-            try {
-              renderer.onServerCacheRefresh(changedIds);
-            } catch {
-            }
-          }
-        }
-        deps.refreshVisibleCards(changedIds, dropped, unchangedEntries(before));
-      }
-      console.log(`${logPrefix} Access changed: +${newEntries.length} items, -${removed.length + dropped.length} no longer visible`);
-      return true;
-    }
-    async function fetchDeltaCore() {
-      const gate = s.storeGate;
-      const confirming = !!gate;
-      const startGeneration = s.cacheGeneration;
-      let settled = false;
-      try {
-        if (!s.serverCache || !s.serverCacheTimestamp) return;
-        const userId = deps.apiClient().getCurrentUserId();
-        if (!userId) return;
-        const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
-        const generation = s.cacheGeneration;
-        const base = { timestamp: s.serverCacheTimestamp, version: s.serverCacheVersion, filterRevision: s.serverFilterRevision };
-        const requestedAt = performance.now();
-        const resp = await deps.apiClient().ajax({
-          type: "GET",
-          url: deps.apiClient().getUrl(`/JellyfinEnhanced/tag-cache/${userId}?since=${base.timestamp}&known=${encodeURIComponent(base.filterRevision || "")}`),
-          dataType: "json"
-        });
-        if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
-        if (!export4(resp) || !resp.items || !s.serverCache || generation !== s.cacheGeneration) return;
-        deps.applyReviewRatings(resp, requestedAt);
-        const revision = textOrEmpty(resp.filterRevision);
-        const rolledBack = typeof resp.timestamp === "number" && resp.timestamp < base.timestamp;
-        if (resp.version === s.serverCacheVersion && !rolledBack && revision !== s.serverFilterRevision && await reconcileAccess(resp, base, generation)) {
-          settled = true;
-          if (confirming) console.log(`${logPrefix} Stored copy confirmed current after an access change`);
-          return;
-        }
-        if (resp.version !== s.serverCacheVersion || revision !== s.serverFilterRevision || rolledBack) {
-          const why = resp.version !== s.serverCacheVersion ? "Cache version changed" : rolledBack ? "Server cache went back in time" : "Access or Spoiler Guard filter changed";
-          if (confirming) {
-            console.log(`${logPrefix} ${why}; replacing the stored copy with a full download`);
-            settled = await deps.downloadFullCache({ fresh: true });
-            for (const [, renderer] of s.renderers) {
-              if (renderer.onServerCacheRefresh) {
-                try {
-                  renderer.onServerCacheRefresh(null, { replaced: true });
-                } catch {
-                }
-              }
-            }
-            deps.refreshVisibleCards();
-          } else if (revision !== s.serverFilterRevision) {
-            console.log(`${logPrefix} ${why}; reloading the full cache`);
-            setTimeout(() => {
-              deps.api.invalidateServerCache().catch(() => {
-              });
-            }, 0);
-          } else {
-            console.log(`${logPrefix} ${why}, reloading full cache`);
-            await deps.downloadFullCache({ fresh: true });
-            for (const [, renderer] of s.renderers) {
-              if (renderer.onServerCacheRefresh) {
-                try {
-                  renderer.onServerCacheRefresh(null, { replaced: true });
-                } catch {
-                }
-              }
-            }
-            deps.refreshVisibleCards();
-          }
-          return;
-        }
-        const newEntries = entryPairs(resp.items);
-        const carried = export10(resp.items);
-        const removed = export122(resp.removed).filter((id) => !(id in carried));
-        if (newEntries.length > 0 || removed.length > 0) {
-          const before = /* @__PURE__ */ new Map();
-          for (const [id, entry] of newEntries) {
-            before.set(id, [s.serverCache.get(id), entry]);
-            deps.forgetItemFacts(id);
-            s.serverCache.set(id, entry);
-            s.storeMisses.delete(id);
-            s.deltaIds.add(id);
-          }
-          for (const id of removed) {
-            deps.forgetItemFacts(id);
-            s.serverCache.delete(id);
-            s.deltaIds.delete(id);
-            s.storeMisses.add(id);
-          }
-          s.serverCacheTimestamp = cursorOf(resp);
-          deps.persistDelta(newEntries, base, cursorOf(resp), servedAtOf(resp), removed);
-          const changedIds = newEntries.map((e) => e[0]).concat(removed);
-          for (const [, renderer] of s.renderers) {
-            if (renderer.onServerCacheRefresh) {
-              try {
-                renderer.onServerCacheRefresh(changedIds);
-              } catch {
-              }
-            }
-          }
-          deps.refreshVisibleCards(changedIds, [], unchangedEntries(before));
-          console.log(`${logPrefix} Server cache updated: +${newEntries.length} items, -${removed.length} removed`);
-        }
-        settled = true;
-        if (confirming) console.log(`${logPrefix} Stored copy confirmed current`);
-      } catch (err) {
-        console.warn(`${logPrefix} Failed to refresh server cache:`, err);
-      } finally {
-        if (confirming) {
-          if (!settled && s.cacheGeneration === startGeneration) deps.dropServerCache();
-          deps.releaseStoreGate(gate);
-        }
-      }
-    }
-    function lookupServerEntries(ids) {
-      if (s.storeGate) return s.storeGate.then(() => lookupServerEntries(ids));
-      const found = /* @__PURE__ */ new Map();
-      if (!s.serverCache) return found;
-      let missing = null;
+    const entryDue = (id) => entryDueAt(id) <= performance.now();
+    async function askEntries(ids) {
+      const waits = /* @__PURE__ */ new Set();
       for (const id of ids) {
-        const entry = s.serverCache.get(id);
-        if (entry) {
-          found.set(id, entry);
-        } else if (!s.serverCacheComplete && s.storeScope && !s.storeMisses.has(id)) {
-          (missing = missing || []).push(id);
+        let batch = asking.get(id);
+        if (!batch) {
+          batch = gathering.find(({ ids: gathered }) => gathered.size < BATCH_IDS) ?? openBatch();
+          batch.ids.add(id);
+          asking.set(id, batch);
+          readAgain.delete(id);
+        }
+        waits.add(batch.done);
+      }
+      sendWaiting();
+      await Promise.all(waits);
+    }
+    function openBatch() {
+      let finish = () => {
+      };
+      const done = new Promise((resolve) => {
+        finish = resolve;
+      });
+      const batch = { ids: /* @__PURE__ */ new Set(), done, finish };
+      gathering.push(batch);
+      return batch;
+    }
+    function sendWaiting() {
+      while (inFlight < MAX_REQUESTS) {
+        const batch = gathering.shift();
+        if (!batch) return;
+        inFlight++;
+        void send(batch);
+      }
+    }
+    async function send(batch) {
+      const generation = s.entryGeneration;
+      const epoch = JE.session?.getEpoch();
+      const ids = [...batch.ids];
+      const requestedAt = performance.now();
+      let answer = null;
+      try {
+        const userId = deps.apiClient().getCurrentUserId();
+        if (userId) {
+          const url = deps.apiClient().getUrl(`/JellyfinEnhanced/tag-cache/${userId}`, { ids: ids.join(","), ...s.reviewRevision ? { knownReviews: s.reviewRevision } : {} });
+          const response = await (JE.core.api?.aside?.(url) ?? deps.apiClient().ajax({ type: "GET", url, dataType: "json" }));
+          if (export52(response) && export52(response.items) && response.ready !== false) answer = response;
+        }
+      } catch (err) {
+        if (generation === s.entryGeneration && export12(err) === 404) {
+          s.indexOff = true;
+          deps.dropRecent();
+        } else if (generation === s.entryGeneration) console.warn(`${logPrefix} Could not read tag entries, asking per item instead:`, err);
+      }
+      if (generation === s.entryGeneration && (epoch === void 0 || JE.session?.isCurrent(epoch))) {
+        inFlight--;
+        for (const id of ids) asking.delete(id);
+        try {
+          takeAnswer(ids, answer, requestedAt);
+        } finally {
+          sendWaiting();
         }
       }
-      if (!missing) return found;
-      const scope = s.storeScope;
-      const store = JE.tagCacheStore;
-      const generation = s.cacheGeneration;
-      if (!scope || !store) return found;
-      const wanted = missing;
-      return store.getMany(scope, wanted).then(({ entries: read, meta }) => {
-        if (s.storeScope !== scope || !s.serverCache || generation !== s.cacheGeneration) {
-          return lookupServerEntries(ids);
-        }
-        const usable = !!meta && !meta.pending && meta.version === s.serverCacheVersion && meta.filterRevision === s.serverFilterRevision && Number(meta.servedAt || 0) >= s.storeBaseServedAt;
-        const stored = usable ? read : /* @__PURE__ */ new Map();
-        if (s.serverCache.size + stored.size > MEMORY_SOFT_CAP) {
-          const keep = [];
-          for (const id of s.deltaIds) {
-            const entry = s.serverCache.get(id);
-            if (entry) keep.push([id, entry]);
-          }
-          s.serverCache.clear();
-          for (const [id, entry] of keep) s.serverCache.set(id, entry);
-        }
-        for (const id of wanted) {
-          const current = s.serverCache.get(id);
-          if (current) {
-            found.set(id, current);
-            continue;
-          }
-          if (s.storeMisses.has(id)) continue;
-          const entry = stored.get(id);
-          if (entry) {
-            found.set(id, entry);
-            s.serverCache.set(id, entry);
-          } else {
-            s.storeMisses.add(id);
-          }
-        }
-        return found;
-      }).catch((err) => {
-        console.warn(`${logPrefix} Stored server cache read failed:`, err);
-        return found;
-      });
+      batch.finish();
     }
-    return { navigationRoute, scheduleNavigationRefresh, refreshServerCacheCore, fetchDelta, lookupServerEntries };
+    function takeAnswer(ids, answer, requestedAt) {
+      const forgotten = answer ? noteStripRevision(export14(answer.stripRevision)) : false;
+      if (answer) deps.applyReviewRatings(answer, requestedAt);
+      const items = export52(answer?.items) ? answer.items : {};
+      const confirm = new Set(export13(answer?.confirm));
+      const changed = [];
+      let news = false;
+      for (const id of ids) {
+        const before = s.held.get(id);
+        if (!answer && before && !before.confirm) continue;
+        const found = items[id];
+        const entry = export52(found) ? found : null;
+        const same = !!before && sameEntry(before.entry, entry);
+        s.held.delete(id);
+        s.held.set(id, { entry: same ? before.entry : entry, at: requestedAt, confirm: confirm.has(id) });
+        if (same) continue;
+        news = true;
+        if (before) changed.push(id);
+      }
+      if (answer) deps.keepRecent(ids, news);
+      dropDerived([...changed, ...trimHeld()]);
+      if (forgotten) deps.scanPage();
+      else deps.entriesArrived(changed);
+    }
+    function dropDerived(ids) {
+      if (ids.length === 0) return;
+      for (const id of ids) deps.forgetItemFacts(id);
+      for (const renderer of s.renderers.values()) {
+        try {
+          renderer.onServerCacheRefresh?.(ids);
+        } catch (err) {
+          console.warn(`${logPrefix} A renderer could not drop changed tag data:`, err);
+        }
+      }
+    }
+    function trimHeld() {
+      const dropped = [];
+      for (const id of s.held.keys()) {
+        if (s.held.size <= HELD_MAX) break;
+        s.held.delete(id);
+        dropped.push(id);
+      }
+      return dropped;
+    }
+    function noteStripRevision(revision) {
+      const before = s.tagStripRevision;
+      const stale = before !== null && revision !== null && before !== revision && (s.held.size > 0 || asking.size > 0);
+      if (stale) deps.forgetDrawnTags();
+      s.tagStripRevision = revision;
+      return stale;
+    }
+    function forgetEntries() {
+      s.entryGeneration++;
+      s.held.clear();
+      readAgain.clear();
+      s.itemFacts.clear();
+      s.seasonFactIds.clear();
+      const dropped = /* @__PURE__ */ new Set([...asking.values(), ...gathering]);
+      asking = /* @__PURE__ */ new Map();
+      gathering = [];
+      inFlight = 0;
+      for (const batch of dropped) batch.finish();
+    }
+    async function asksAnswered() {
+      while (asking.size > 0) await Promise.all(new Set([...asking.values()].map(({ done }) => done)));
+    }
+    let anew = null;
+    function askAnew() {
+      const ask = () => {
+        anew = null;
+        for (const [id, known] of s.held) s.held.set(id, { ...known, at: -Infinity });
+        return entriesServed() ? askEntries(deps.idsNearScreen()) : Promise.resolve();
+      };
+      return anew ?? (anew = asking.size > 0 ? asksAnswered().then(ask) : ask());
+    }
+    function heldEntries() {
+      return [...s.held.values()].flatMap(({ entry }) => entry ? [entry] : []);
+    }
+    async function waitForServerCache(ready, options) {
+      if (!entriesServed()) return false;
+      const wait = ++s.serverCacheWait;
+      const epoch = JE.session ? JE.session.getEpoch() : 0;
+      const ended = () => wait !== s.serverCacheWait || JE.session && !JE.session.isCurrent(epoch);
+      for (const delay of options?.delays || WAIT_DELAYS) {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        if (ended()) return false;
+        await askEntries(deps.idsNearScreen());
+        if (ended()) return false;
+        if (ready(heldEntries())) return true;
+      }
+      return false;
+    }
+    return { entriesServed, heldEntries, waitForServerCache, heldEntry: held, drawableEntry, entryDue, entryDueAt, itemReadAgain, askEntries, askAnew, noteStripRevision, forgetEntries, asksAnswered };
   }
 
   // client/src/features/media-tags/pipeline/item-facts.ts
   var ITEM_FACTS_TTL_MS = 10 * 60 * 1e3;
+  var ITEM_FACTS_MAX = 5e3;
   function createItemFacts(s, JE, deps) {
     function advanceBatchGeneration() {
       s.batchGeneration++;
@@ -432,10 +291,10 @@
     }
     function rememberItemFacts(entry, id = entry.Id, fetchedAt = Date.now()) {
       if (!id || entry.Type !== "Series" && entry.Type !== "Season") return;
-      const itemId = export8(id);
+      const itemId = export9(id);
       if (!Number.isFinite(fetchedAt) || fetchedAt + ITEM_FACTS_TTL_MS <= Date.now() || (s.itemFacts.get(itemId)?.fetchedAt ?? -Infinity) > fetchedAt) return;
       forgetItemFacts(itemId);
-      const seriesId = entry.SeriesId ? export8(entry.SeriesId) : null;
+      const seriesId = entry.SeriesId ? export9(entry.SeriesId) : null;
       const seasonKey = entry.Type === "Season" && seriesId ? `${seriesId}:${entry.SeasonNumber ?? entry.IndexNumber}` : null;
       if (seasonKey) {
         const previousId = s.seasonFactIds.get(seasonKey);
@@ -444,47 +303,50 @@
       }
       s.itemFacts.set(itemId, { entry, fetchedAt, expires: fetchedAt + ITEM_FACTS_TTL_MS, seasonKey });
       for (const oldest of s.itemFacts.keys()) {
-        if (s.itemFacts.size <= MEMORY_SOFT_CAP) break;
+        if (s.itemFacts.size <= ITEM_FACTS_MAX) break;
         forgetItemFacts(oldest);
       }
       for (const [key, seasonId] of s.seasonFactIds) {
-        if (s.seasonFactIds.size <= MEMORY_SOFT_CAP) break;
+        if (s.seasonFactIds.size <= ITEM_FACTS_MAX) break;
         s.seasonFactIds.delete(key);
         forgetItemFacts(seasonId);
       }
     }
     function peekItemFacts(id) {
-      const entry = s.serverCache?.get(id);
-      if (entry) return entry;
+      const known = deps.heldEntry(id);
+      if (known?.entry && heldUntil(known) > Date.now()) return known.entry;
       const saved = s.itemFacts.get(id);
       if (saved && saved.expires > Date.now()) return saved.entry;
       forgetItemFacts(id);
       return null;
     }
+    function heldUntil(known) {
+      return known.confirm ? Date.now() + known.at + ITEM_FACTS_TTL_MS - performance.now() : Infinity;
+    }
     function itemFactsExpiry(id) {
-      if (s.serverCache?.get(id)) return Infinity;
+      const known = deps.heldEntry(id);
+      if (known?.entry && heldUntil(known) > Date.now()) return heldUntil(known);
       const saved = s.itemFacts.get(id);
       return saved && saved.expires > Date.now() ? saved.expires : 0;
     }
     async function lookupItemFacts(ids) {
-      const generation = s.cacheGeneration;
       const epoch = JE.session ? JE.session.getEpoch() : 0;
-      await deps.lookupServerEntries(ids);
-      if (generation !== s.cacheGeneration || JE.session && !JE.session.isCurrent(epoch)) return;
+      const generation = s.entryGeneration;
+      await deps.askEntries(ids.filter(deps.entryDue));
       const missing = [...new Set(ids)].filter((id) => !peekItemFacts(id));
       const userId = deps.apiClient().getCurrentUserId();
-      if (!userId) return;
-      for (let i = 0; i < missing.length; i += 200) {
+      for (let i = 0; i < missing.length; i += SERVER_BATCH_LIMIT) {
+        if (!userId || generation !== s.entryGeneration || JE.session && !JE.session.isCurrent(epoch)) return;
         try {
-          const response = export10(await deps.apiClient().ajax({
+          const response = export11(await deps.apiClient().ajax({
             type: "POST",
             url: deps.apiClient().getUrl(`/JellyfinEnhanced/tag-data/${userId}`, { latestEpisode: true }),
-            data: JSON.stringify(missing.slice(i, i + 200)),
+            data: JSON.stringify(missing.slice(i, i + SERVER_BATCH_LIMIT)),
             contentType: "application/json",
             dataType: "json"
           }));
-          if (generation !== s.cacheGeneration || JE.session && !JE.session.isCurrent(epoch)) return;
-          for (const entry of export7(response.Items)) rememberItemFacts(export52(entry));
+          if (generation !== s.entryGeneration || JE.session && !JE.session.isCurrent(epoch)) return;
+          for (const entry of export8(response.Items)) rememberItemFacts(export6(entry));
         } catch {
         }
       }
@@ -494,6 +356,232 @@
       return id ? peekItemFacts(id) : null;
     }
     return { advanceBatchGeneration, forgetItemFacts, rememberItemFacts, peekItemFacts, itemFactsExpiry, lookupItemFacts, peekSeasonFacts };
+  }
+
+  // client/src/features/media-tags/pipeline/player-on-page.ts
+  function playerOnPage() {
+    for (let element = document.body.firstElementChild; element; element = element.nextElementSibling) {
+      if (element.classList.contains("videoPlayerContainer")) return true;
+    }
+    return false;
+  }
+
+  // client/src/features/media-tags/pipeline/kept-cards.ts
+  var KEPT_MAX = 200;
+  function spotOf(card, holders) {
+    let path = holders.get(card.parentElement);
+    if (path === void 0) {
+      path = playerOnPage() ? "video" : "";
+      for (let at = card.parentElement; at && at !== document.body; at = at.parentElement) path += `>${at.id}.${at.getAttribute("class") ?? ""}`;
+      holders.set(card.parentElement, path);
+    }
+    return `${path}|${card.getAttribute("class") ?? ""}|${card.getAttribute("data-type") ?? ""}|${card.querySelector("a[href]")?.getAttribute("href") ?? ""}`;
+  }
+  function createKeptCards(s, JE, deps) {
+    const kept = /* @__PURE__ */ new Map();
+    const spots = /* @__PURE__ */ new WeakMap();
+    const drawn2 = /* @__PURE__ */ new WeakMap();
+    function noteSpots(images) {
+      if (!JE.core.tagLayout?.lift) return;
+      const holders = /* @__PURE__ */ new Map();
+      for (const image of images) {
+        const card = image.closest(".card");
+        if (card) spots.set(image, spotOf(card, holders));
+      }
+    }
+    function noteDrawn(image, host, itemId, entry) {
+      const spot = spots.get(image);
+      if (spot !== void 0) drawn2.set(host, { itemId, entry, spot, image });
+    }
+    function keepLeaving(records) {
+      const layout = JE.core.tagLayout;
+      if (!layout?.lift) return;
+      for (const record of records) {
+        for (const node of record.removedNodes) {
+          if (!(node instanceof HTMLElement) || !node.firstElementChild || node.isConnected) continue;
+          for (const host of node.querySelectorAll(".je-tag-host")) {
+            const was = drawn2.get(host);
+            if (!was || !s.processedCards.has(was.image) || deps.heldEntry(was.itemId)?.entry !== was.entry) continue;
+            const card = host.closest(".card");
+            const marks = card ? TAGGED_ATTRIBUTES.filter((name) => card.hasAttribute(name)) : [];
+            const lifted = layout.lift(host);
+            if (!lifted) continue;
+            drawn2.delete(host);
+            s.processedCards.delete(was.image);
+            const key = `${was.spot}|${was.itemId}`;
+            kept.delete(key);
+            kept.set(key, { lifted, entry: was.entry, marks });
+          }
+        }
+      }
+      for (const key of kept.keys()) {
+        if (kept.size <= KEPT_MAX) break;
+        kept.delete(key);
+      }
+    }
+    function putBack(image, itemId) {
+      if (kept.size === 0) return false;
+      const spot = spots.get(image), key = `${spot}|${itemId}`;
+      const was = spot === void 0 ? void 0 : kept.get(key);
+      if (!was || !deps.entriesServed()) return false;
+      const entry = deps.drawableEntry(itemId);
+      if (entry === void 0) return false;
+      kept.delete(key);
+      const scalable = image.closest(".cardScalable");
+      if (entry !== was.entry || !scalable || !JE.core.tagLayout?.land(was.lifted, scalable)) return false;
+      const { host } = was.lifted, card = image.closest(".card");
+      for (const name of was.marks) card?.setAttribute(name, "1");
+      noteDrawn(image, host, itemId, entry);
+      deps.drawWithRenderers((renderer) => renderer.returned?.(host, was.entry, itemId));
+      return true;
+    }
+    function dropKept() {
+      kept.clear();
+    }
+    return { noteSpots, noteDrawn, keepLeaving, putBack, dropKept };
+  }
+
+  // client/src/features/media-tags/layout/layout-setting.ts
+  var READ = /^[tT]ag(?!s|Style|Cache|Offered)|TagsPosition$|^[rR]atingTagsOn|^[lL]ogoTagsMaxLogos$|^QualityTagImages$/;
+  var decidesLayout = (name) => READ.test(name);
+
+  // client/src/features/media-tags/pipeline/live-tags.ts
+  var TYPES = [
+    ["Quality", "quality", /^(quality(?!TagsPosition)|seriesQuality|show\w+Tag$|\w+TagOrder$)/],
+    ["Genre", "genre", null],
+    ["Language", "language", /^(languageTags(?!Position)|tagHiddenValues)/],
+    ["Rating", "rating", /^(ratingTags(?!Position|On)|showUserR|mdblistRatings)/],
+    ["AgeRating", "agerating", null],
+    ["Status", "status", /^(statusTags(?!Position)|leavingSoonAvailable)/],
+    ["Awards", "awards", /^awardsTags(?!Position)/],
+    ["Logo", "logos", /^(logoTags(?!Position)|tagHiddenValues)/],
+    ["Custom", "custom", /^customTagRule/]
+  ];
+  var PLACES = /^(tagGroupScopes|ratingTagsOn|disableTagsOnSearchPage|tagLook|tagLayoutLocks)/;
+  var ANSWERS = /^(customTagRule|(awards|logo)Tags(?!Position)|showUserR|leavingSoonAvailable)/;
+  var SOURCE = /^(tagCacheServerMode|enableTagsLocal|tagsCacheTtl|clearLocalStorage)/;
+  var ANEW = /^(tagCacheServerMode|clearLocalStorage)/;
+  var lower = (name) => name.charAt(0).toLowerCase() + name.slice(1);
+  function followSettings(JE, sourceChanged) {
+    function apply({ config, settings, answers, words, user }) {
+      if (user) return;
+      const named = [...config, ...settings], names = named.map(lower);
+      const changed = (what) => names.some((name) => what.test(name));
+      const source = changed(SOURCE);
+      if (source) sourceChanged(changed(ANEW));
+      if (answers || changed(ANSWERS)) void JE.tagPipeline?.askAnew();
+      if (answers || changed(/^tagStyle/)) void JE.initializeTagStyles?.();
+      if (changed(/^showUserR/)) JE.initializeUserReviewTags?.();
+      for (const [type, renderer, shows] of TYPES) {
+        const key = `${lower(type)}TagsEnabled`, on = !!JE.currentSettings?.[key], switched = names.includes(key);
+        if (on && (source || switched && !JE.tagPipeline?.getRenderer(renderer))) JE[`initialize${type}Tags`]?.();
+        else if (switched || on && (words || shows && changed(shows))) JE[`reinitialize${type}Tags`]?.();
+        if (on && switched) JE.tagPipeline?.scheduleScan();
+      }
+      if (changed(PLACES)) JE.tagPipeline?.redraw([]);
+      if (changed(/^tagsHideOnHover$/)) document.body.classList.toggle("je-tags-hide-on-hover", !!JE.currentSettings?.tagsHideOnHover);
+      if (words || named.some(decidesLayout) || changed(/TagsEnabled$/)) JE.reinitializeTagLayout?.();
+    }
+    JE.live?.feature({
+      name: "media-tags",
+      apply,
+      answers: true,
+      words: true,
+      config: [
+        "AgeRatingTags*",
+        "AspectRatioTag*",
+        "AudioInfoTag*",
+        "AwardsTags*",
+        "BitrateTag*",
+        "ClearLocalStorageTimestamp",
+        "CustomTag*",
+        "DisableTags*",
+        "DynamicRangeTag*",
+        "EditionTag*",
+        "EnableTags*",
+        "FrameRateTag*",
+        "GenreTags*",
+        "LanguageTags*",
+        "LogoTags*",
+        "MdblistRatingsScale*",
+        "MdblistRatingsShowPercentSymbol",
+        "MdblistRatingsSourceScales",
+        "Quality*",
+        "RatingTags*",
+        "ResolutionTag*",
+        "RuntimeTag*",
+        "SeriesQuality*",
+        "ShowAspectRatioTag",
+        "ShowAudioInfoTag",
+        "ShowBitrateTag",
+        "ShowDynamicRangeTag",
+        "ShowEditionTag",
+        "ShowFrameRateTag",
+        "ShowLowQualitySourceTag",
+        "ShowResolutionTag",
+        "ShowRuntimeTag",
+        "ShowSourceTag",
+        "ShowSpecialFormatTag",
+        "ShowUserR*",
+        "ShowVersionsTag",
+        "ShowVideoCodecTag",
+        "SourceTag*",
+        "SpecialFormatTag*",
+        "StatusTags*",
+        "TagCacheServerMode",
+        "TagEdge*",
+        "TagG*",
+        "TagHidden*",
+        "TagK*",
+        "TagL*",
+        "TagScale",
+        "TagShape*",
+        "TagStyle*",
+        "TagText*",
+        "TagsCacheTtlDays",
+        "TagsHide*",
+        "VersionsTag*",
+        "VideoCodecTag*"
+      ],
+      settings: [
+        "ageRatingTags*",
+        "aspectRatioTag*",
+        "audioInfoTag*",
+        "awardsTags*",
+        "bitrateTag*",
+        "customTags*",
+        "dynamicRangeTag*",
+        "editionTag*",
+        "frameRateTag*",
+        "genreTags*",
+        "languageTags*",
+        "logoTags*",
+        "quality*",
+        "ratingTags*",
+        "resolutionTag*",
+        "runtimeTag*",
+        "seriesQuality*",
+        "showAspectRatioTag",
+        "showAudioInfoTag",
+        "showBitrateTag",
+        "showDynamicRangeTag",
+        "showEditionTag",
+        "showFrameRateTag",
+        "showLowQualitySourceTag",
+        "showResolutionTag",
+        "showRuntimeTag",
+        "showSourceTag",
+        "showSpecialFormatTag",
+        "showVersionsTag",
+        "showVideoCodecTag",
+        "sourceTag*",
+        "specialFormatTag*",
+        "statusTags*",
+        "tag*",
+        "versionsTag*",
+        "videoCodecTag*"
+      ]
+    });
   }
 
   // client/src/features/media-tags/pipeline/look-facts.ts
@@ -519,9 +607,9 @@
         }
         const stored = JSON.parse(localStorage.getItem(LOOK_FACTS_KEY) || "{}");
         const clearedAt = Number(JE.pluginConfig?.ClearLocalStorageTimestamp || 0);
-        if (export4(stored)) {
+        if (export52(stored)) {
           for (const [id, facts] of Object.entries(stored)) {
-            if (export4(facts) && Number(facts.at) > clearedAt) s.lookFacts.set(id, facts);
+            if (export52(facts) && Number(facts.at) > clearedAt) s.lookFacts.set(id, facts);
           }
           if (s.lookFacts.size !== Object.keys(stored).length) saveLookFacts();
         }
@@ -565,13 +653,15 @@
       return !!JE.core.tagLook?.read().rules.some((rule) => rule.enabled && rule.when.some((cond) => cond.field === "library"));
     }
     async function itemLookFacts(itemId) {
-      const serverEntry = s.serverCache?.get(itemId);
-      if (serverEntry) return serverEntry;
+      const epoch = JE.session?.getEpoch?.();
+      if (deps.entryDue(itemId)) await deps.askEntries([itemId]);
+      if (epoch !== JE.session?.getEpoch?.()) return null;
+      const entry = deps.drawableEntry(itemId);
+      if (entry) return entry;
       const known = lookFactsMap().get(itemId);
       if (known && enrichedLookFacts(known)) return known;
       const userId = deps.apiClient().getCurrentUserId();
-      const epoch = JE.session?.getEpoch?.();
-      const response = export10(await deps.apiClient().ajax({
+      const response = export11(await deps.apiClient().ajax({
         type: "POST",
         // With the episode and collection-member dates: the Status renderer draws (and keeps) this answer.
         url: deps.apiClient().getUrl(`/JellyfinEnhanced/tag-data/${userId}`, { latestEpisode: true }),
@@ -580,17 +670,23 @@
         dataType: "json"
       }));
       if (userId !== deps.apiClient().getCurrentUserId() || epoch !== JE.session?.getEpoch?.()) return null;
-      const item = export11(response.Items).find((i) => export8(i.Id ?? "") === itemId) || null;
+      const item = export122(response.Items).find((i) => export9(i.Id ?? "") === itemId) || null;
       if (item) rememberLookFacts(itemId, item);
       return item;
     }
     return { lookFactsMap, rememberLookFacts, enrichedLookFacts, needsLibraryFacts, itemLookFacts };
   }
 
+  // client/src/features/media-tags/pipeline/lookup-needs.ts
+  function neededSeriesId(item, needs) {
+    if (item.Type !== "Season" && item.Type !== "Episode") return null;
+    const seriesId = export4(item.SeriesId);
+    return seriesId && needs.some((renderer) => renderer.needsParentSeries?.(item)) ? seriesId : null;
+  }
+
   // client/src/features/media-tags/pipeline/queue.ts
-  var FETCH_DEBOUNCE_MS = 150;
+  var FETCH_DEBOUNCE_MS = 50;
   var RENDER_YIELD_CHUNK = 40;
-  var SERVER_BATCH_LIMIT = 200;
   function createQueue(s, JE, deps) {
     function scheduleFetch() {
       if (s.requestQueue.length === 0 || s.isProcessing) return;
@@ -599,6 +695,16 @@
         s.fetchTimer = null;
         processQueue();
       }, FETCH_DEBOUNCE_MS);
+    }
+    function queueInDocumentOrder() {
+      const rank = /* @__PURE__ */ new Map();
+      for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) rank.set(el, rank.size);
+      const gone = rank.size;
+      s.requestQueue.sort((a, b) => (rank.get(a.el) ?? gone) - (rank.get(b.el) ?? gone));
+    }
+    function clearOld(card) {
+      card.clear?.();
+      card.clear = void 0;
     }
     async function processQueue() {
       if (s.isProcessing || s.requestQueue.length === 0) return;
@@ -613,6 +719,7 @@
         const myGeneration = s.batchGeneration;
         while (s.requestQueue.length > 0) {
           if (myGeneration !== s.batchGeneration) break;
+          if (s.requestQueue.length > SERVER_BATCH_LIMIT) queueInDocumentOrder();
           const batch = s.requestQueue.splice(0, SERVER_BATCH_LIMIT).filter((entry) => entry.el.isConnected && deps.stillShows(entry));
           if (batch.length === 0) continue;
           s.activeBatch = batch;
@@ -620,6 +727,7 @@
           if (myGeneration !== s.batchGeneration) break;
           s.activeBatch = [];
           for (const entry of batch) {
+            if (deps.stillShows(entry)) clearOld(entry);
             if (entry.awaiting) JE.core.tagLayout?.releaseCardContext?.(entry.renderTarget, entry.awaiting);
           }
         }
@@ -650,54 +758,42 @@
         }
       }
       try {
-        const response = export10(await deps.apiClient().ajax({
+        const response = export11(await deps.apiClient().ajax({
           type: "POST",
           url: deps.apiClient().getUrl(`/JellyfinEnhanced/tag-data/${userId}`, needsLatestEpisode ? { latestEpisode: true } : void 0),
           data: JSON.stringify(ids),
           contentType: "application/json",
           dataType: "json"
         }));
-        const answered = export7(response.Items);
+        const answered = export8(response.Items);
         if (!isCurrent()) return;
-        if (needsLatestEpisode) answered.forEach((item) => deps.rememberItemFacts(export52(item)));
-        const items = answered.map(export52);
+        if (needsLatestEpisode) answered.forEach((item) => deps.rememberItemFacts(export6(item)));
+        const items = answered.map(export6);
         const stripRevision = typeof response.StripRevision === "string" ? response.StripRevision : null;
-        s.tagStripRevision = stripRevision;
-        const parentSeriesNeeded = /* @__PURE__ */ new Set();
-        for (const item of items) {
-          const seriesId = export3(item.SeriesId);
-          if ((item.Type === "Season" || item.Type === "Episode") && seriesId && !item.CommunityRating && !item.CriticRating) {
-            parentSeriesNeeded.add(seriesId);
-          }
-          if (item.Type === "Season" && seriesId) {
-            parentSeriesNeeded.add(seriesId);
-          }
+        if (deps.noteStripRevision(stripRevision)) {
+          deps.scanPage();
+          return;
         }
-        const parentSeriesMap = /* @__PURE__ */ new Map();
+        const answeredItems = /* @__PURE__ */ new Map();
         for (const item of items) {
           if (item.Id === void 0 || item.Id === null) throw new TypeError("A tag-data item has no id");
-          parentSeriesMap.set(export8(item.Id), item);
+          answeredItems.set(export9(item.Id), item);
         }
-        for (const seriesId of parentSeriesNeeded) {
-          const normalizedId = export8(seriesId);
-          if (!parentSeriesMap.has(normalizedId)) {
-            try {
-              const parent = await deps.getParentSeries(userId, seriesId);
-              if (!isCurrent()) return;
-              if (parent) parentSeriesMap.set(normalizedId, parent);
-            } catch {
-            }
-          }
+        const enabled = [...s.renderers.values()].filter((renderer) => renderer.isEnabled());
+        const anyNeedsFirstEp = enabled.some((renderer) => renderer.needsFirstEpisode);
+        const firstEpisodeIds = /* @__PURE__ */ new Map();
+        const seriesIds = /* @__PURE__ */ new Map();
+        for (const item of items) {
+          const firstEpisode = export52(item.FirstEpisode) ? item.FirstEpisode : null;
+          if (anyNeedsFirstEp && firstEpisode?.NeedsStreamFetch) firstEpisodeIds.set(item, export4(firstEpisode.Id));
+          const seriesId = neededSeriesId(item, enabled);
+          if (seriesId && !answeredItems.has(export9(seriesId))) seriesIds.set(item, seriesId);
         }
-        let pendingHosts = [];
-        const stackPendingHosts = () => {
-          if (pendingHosts.length === 0) return;
-          JE.core.tagRenderer.applyCornerStacking(pendingHosts);
-          pendingHosts = [];
-        };
-        const renderItem = (item, firstEpisode) => {
+        deps.warmFirstEpisodes(userId, [...firstEpisodeIds].flatMap(([item, episodeId]) => episodeId ? [{ parentId: String(item.Id), episodeId }] : []));
+        deps.warmParentSeries(userId, [...new Set(seriesIds.values())]);
+        const renderItem = (item, firstEpisode, lookedUpSeries = null) => {
           if (!isCurrent()) return;
-          const itemId = export8(item.Id);
+          const itemId = export9(item.Id);
           const batchEntries = elMap.get(itemId);
           if (!batchEntries || batchEntries.length === 0) return;
           if (!isMediaType(item.Type)) return;
@@ -705,8 +801,7 @@
           let parentSeries = null;
           let ratingParentSeries = null;
           if (item.SeriesId) {
-            const parentId = export8(item.SeriesId);
-            parentSeries = parentSeriesMap.get(parentId) || null;
+            parentSeries = answeredItems.get(export9(item.SeriesId)) ?? lookedUpSeries;
             if ((item.Type === "Season" || item.Type === "Episode") && !item.CommunityRating && !item.CriticRating) {
               ratingParentSeries = parentSeries;
             }
@@ -719,50 +814,44 @@
               renderTarget = deps.resolveRenderTarget(el);
             }
             const extras = { firstEpisode, parentSeries, ratingParentSeries, renderTarget, stripRevision };
+            clearOld(entry);
             if (JE.core.tagLayout?.setCardContext?.(renderTarget, item, itemId, entry.cardId) === false) continue;
-            for (const [name, renderer] of s.renderers) {
-              if (!renderer.isEnabled()) continue;
-              try {
-                renderer.render(renderTarget, item, extras);
-              } catch (err) {
-                console.warn(`${logPrefix} Renderer "${name}" failed for item ${itemId}:`, err);
-              }
-            }
-            pendingHosts.push(renderTarget);
+            deps.drawWithRenderers((renderer) => renderer.render(renderTarget, item, extras));
           }
         };
-        let anyNeedsFirstEp = false;
-        for (const [, r] of s.renderers) {
-          if (r.isEnabled() && r.needsFirstEpisode) {
-            anyNeedsFirstEp = true;
-            break;
-          }
-        }
-        const pendingFirstEps = [];
         let renderedSinceYield = 0;
+        let yielding = null;
+        const countRender = () => {
+          if (++renderedSinceYield < RENDER_YIELD_CHUNK) return;
+          renderedSinceYield = 0;
+          yielding = deps.idleYield().then(() => {
+            yielding = null;
+          });
+        };
+        const renderWhenLookedUp = async (item) => {
+          const episodeId = firstEpisodeIds.get(item);
+          const seriesId = seriesIds.get(item);
+          const [firstEpisode, series] = await Promise.all([
+            episodeId !== void 0 ? deps.getFirstEpisode(userId, String(item.Id), episodeId) : export52(item.FirstEpisode) ? item.FirstEpisode : null,
+            seriesId ? deps.getParentSeries(userId, seriesId) : null
+          ]);
+          while (yielding) await yielding;
+          if (!isCurrent()) return;
+          renderItem(item, firstEpisode, series);
+          countRender();
+        };
+        const waiting = [];
         for (const item of items) {
-          const firstEpisode = export4(item.FirstEpisode) ? item.FirstEpisode : null;
-          if (anyNeedsFirstEp && firstEpisode?.NeedsStreamFetch) {
-            pendingFirstEps.push(
-              deps.getFirstEpisode(userId, String(item.Id), export3(firstEpisode.Id)).then((ep) => renderItem(item, ep)).catch(() => renderItem(item, null)).then(() => {
-                for (const host of pendingHosts) JE.core.tagRenderer.scheduleCornerStacking(host);
-                pendingHosts = [];
-              })
-            );
-          } else {
-            renderItem(item, firstEpisode);
-            if (++renderedSinceYield >= RENDER_YIELD_CHUNK) {
-              renderedSinceYield = 0;
-              stackPendingHosts();
-              await deps.idleYield();
-              if (!isCurrent()) return;
-            }
+          if (firstEpisodeIds.has(item) || seriesIds.has(item)) {
+            waiting.push(renderWhenLookedUp(item).catch((err) => console.warn(`${logPrefix} Drawing item ${String(item.Id)} failed:`, err)));
+            continue;
           }
+          renderItem(item, export52(item.FirstEpisode) ? item.FirstEpisode : null);
+          countRender();
+          while (yielding) await yielding;
+          if (!isCurrent()) return;
         }
-        stackPendingHosts();
-        if (pendingFirstEps.length > 0) {
-          await Promise.all(pendingFirstEps);
-        }
+        await Promise.all(waiting);
       } catch (err) {
         if (!isCurrent()) return;
         console.warn(`${logPrefix} Batch fetch failed, falling back to individual fetches:`, err);
@@ -772,7 +861,7 @@
           try {
             const item = JE.helpers?.getItemCached ? await JE.helpers.getItemCached(itemId, { userId }) : await deps.apiClient().getItem(userId, itemId);
             if (!isCurrent()) return;
-            if (!export4(item) || !isMediaType(item.Type)) continue;
+            if (!export52(item) || !isMediaType(item.Type)) continue;
             deps.rememberLookFacts(itemId, item, "item");
             const firstEpisode = item.Type === "Series" || item.Type === "Season" ? await deps.getFirstEpisode(userId, String(item.Id)) : null;
             if (!isCurrent()) break;
@@ -785,15 +874,9 @@
             const extras = { firstEpisode, parentSeries: null, ratingParentSeries: null, renderTarget, stripRevision: null };
             const layout = JE.core.tagLayout;
             if (layout?.cardIdentity && layout.cardIdentity(renderTarget) !== cardId) continue;
+            clearOld(queued);
             if (!deps.needsLibraryFacts() && layout?.setCardContext?.(renderTarget, item, itemId, cardId) === false) continue;
-            for (const [, renderer] of s.renderers) {
-              if (!renderer.isEnabled()) continue;
-              try {
-                renderer.render(renderTarget, item, extras);
-              } catch {
-              }
-            }
-            JE.core.tagRenderer.applyCornerStacking(renderTarget);
+            deps.drawWithRenderers((renderer) => renderer.render(renderTarget, item, extras));
           } catch {
           }
         }
@@ -802,8 +885,102 @@
     return { scheduleFetch };
   }
 
+  // client/src/features/media-tags/pipeline/recent-entries.ts
+  var KEY = "JellyfinEnhanced-recentTags";
+  var ENTRY_SCHEMA = 55;
+  var RECENT_MAX = 120;
+  var RECENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
+  var RECENT_MAX_REVIEWS = 2e3;
+  var SAVE_DELAY_MS = 2e3;
+  var isEntry = (value) => Array.isArray(value) && typeof value[0] === "string" && export52(value[1]);
+  var isAverage = (value) => Array.isArray(value) && typeof value[0] === "string" && typeof value[1] === "number";
+  function createRecentEntries(s, JE, deps) {
+    const recent = /* @__PURE__ */ new Map();
+    let scope = null;
+    let saveTimer = null;
+    const terms = () => ({ scope, schema: ENTRY_SCHEMA, strip: s.tagStripRevision, stamp: Number(JE.pluginConfig?.ClearLocalStorageTimestamp || 0) });
+    const recentEntry = (id) => recent.get(id) ?? null;
+    function loadRecent() {
+      if (!deps.entriesServed()) {
+        dropRecent();
+        return;
+      }
+      const userId = JE.session?.getUserId() || (deps.hasApiClient() ? deps.apiClient().getCurrentUserId() : null);
+      if (!userId) return;
+      scope = `${JE.session?.getServerId() || ""}:${userId}`;
+      if (JE.tagCacheStore?.available()) JE.tagCacheStore.clearOtherScopes(scope).catch(() => {
+      });
+      try {
+        const text = localStorage.getItem(KEY);
+        if (!text) return;
+        const kept = JSON.parse(text);
+        const usable = export52(kept) && s.tagStripRevision !== null && Object.entries(terms()).every(([name, value]) => kept[name] === value) && Date.now() - Number(kept.savedAt) < RECENT_MAX_AGE_MS && Array.isArray(kept.entries);
+        if (!usable) {
+          localStorage.removeItem(KEY);
+          return;
+        }
+        for (const [id, entry] of kept.entries.filter(isEntry)) recent.set(id, entry);
+        if (typeof kept.reviewRevision === "string" && Array.isArray(kept.reviews) && s.reviewRatingsRequestedAt === 0) {
+          s.reviewRatings = new Map(kept.reviews.filter(isAverage));
+          s.reviewRevision = kept.reviewRevision;
+        }
+      } catch (err) {
+        console.warn(`${logPrefix} Could not read the tags of the last visit:`, err);
+      }
+    }
+    function keepRecent(ids, news) {
+      for (const id of ids) {
+        const known = s.held.get(id);
+        recent.delete(id);
+        if (known?.entry && !known.confirm) recent.set(id, known.entry);
+      }
+      for (const id of recent.keys()) {
+        if (recent.size <= RECENT_MAX) break;
+        recent.delete(id);
+      }
+      if (!news || !scope) return;
+      stopSaving();
+      saveTimer = setTimeout(() => {
+        void deps.idleYield().then(saveRecent);
+      }, SAVE_DELAY_MS);
+      document.addEventListener("visibilitychange", saveWhenHidden);
+    }
+    function saveWhenHidden() {
+      if (document.visibilityState === "hidden") saveRecent();
+    }
+    function stopSaving() {
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = null;
+      document.removeEventListener("visibilitychange", saveWhenHidden);
+    }
+    function deleteKept() {
+      try {
+        localStorage.removeItem(KEY);
+      } catch {
+      }
+    }
+    function saveRecent() {
+      if (!saveTimer) return;
+      stopSaving();
+      if (!scope || s.tagStripRevision === null) return;
+      const reviews = s.reviewRatings && s.reviewRatings.size <= RECENT_MAX_REVIEWS ? [...s.reviewRatings] : null;
+      try {
+        localStorage.setItem(KEY, JSON.stringify({ ...terms(), savedAt: Date.now(), entries: [...recent], reviews, reviewRevision: reviews ? s.reviewRevision : null }));
+      } catch (err) {
+        deleteKept();
+        console.warn(`${logPrefix} Could not keep the tags of this visit:`, err);
+      }
+    }
+    function dropRecent(signedOut = false) {
+      stopSaving();
+      recent.clear();
+      deleteKept();
+      if (signedOut) scope = null;
+    }
+    return { recentEntry, loadRecent, keepRecent, dropRecent };
+  }
+
   // client/src/features/media-tags/pipeline/renderers.ts
-  var TAG_SETTING_KEYS = ["qualityTagsEnabled", "genreTagsEnabled", "ratingTagsEnabled", "ageRatingTagsEnabled", "statusTagsEnabled", "languageTagsEnabled", "awardsTagsEnabled", "logoTagsEnabled", "customTagsEnabled"];
   var PIPELINE_SKIP_SELECTORS = [
     ".chapterCardImageContainer",
     // Scenes / chapters
@@ -831,10 +1008,12 @@
         render: config.render,
         renderFromCache: config.renderFromCache || null,
         renderFromServerCache: config.renderFromServerCache || null,
+        returned: config.returned || null,
         onServerCacheRefresh: config.onServerCacheRefresh || null,
+        undraw: config.undraw || null,
         isEnabled: config.isEnabled,
         needsFirstEpisode: config.needsFirstEpisode || false,
-        needsParentSeries: config.needsParentSeries || false,
+        needsParentSeries: config.needsParentSeries || null,
         needsLatestEpisode: config.needsLatestEpisode || false,
         injectCss: config.injectCss || null,
         cleanup: config.cleanup || null
@@ -848,20 +1027,26 @@
       }
       console.log(`${logPrefix} Renderer registered: ${name} (total: ${s.renderers.size})`);
       if (s.startWhenRendererRegisters && anyTagTypeEnabled()) {
-        s.loadStartedForEpoch = JE.session?.getEpoch?.() ?? null;
         deps.initialize();
         return;
       }
-      if (s.deferredLoad && anyTagTypeEnabled()) {
-        const { forceDownload } = s.deferredLoad;
-        s.deferredLoad = null;
-        s.loadStartedForEpoch = JE.session?.getEpoch?.() ?? null;
-        deps.api.invalidateServerCache({ reuseStored: !forceDownload }).catch(() => {
-        });
-        return;
-      }
-      s.processedCards = /* @__PURE__ */ new WeakSet();
+      deps.resetCards();
       deps.scheduleScan();
+    }
+    function drawWithRenderers(draw) {
+      const drawAll = () => {
+        for (const [name, renderer] of s.renderers) {
+          if (!renderer.isEnabled()) continue;
+          try {
+            draw(renderer, name);
+          } catch (err) {
+            console.warn(`${logPrefix} Renderer "${name}" failed:`, err);
+          }
+        }
+      };
+      const layout = JE.core.tagLayout;
+      if (layout?.placeTogether) layout.placeTogether(drawAll);
+      else drawAll();
     }
     function anyTagTypeEnabled() {
       return TAG_SETTING_KEYS.some((key) => !!JE.currentSettings?.[key]) || hasAnyEnabledRenderer();
@@ -872,181 +1057,566 @@
       }
       return false;
     }
-    return { shouldSkipElement, registerRenderer, anyTagTypeEnabled, hasAnyEnabledRenderer };
+    return { shouldSkipElement, registerRenderer, drawWithRenderers, anyTagTypeEnabled, hasAnyEnabledRenderer };
+  }
+
+  // client/src/features/media-tags/pipeline/review-ratings.ts
+  function createReviewRatings(s) {
+    function applyReviewRatings(answer, requestedAt) {
+      const revision = export14(answer.reviewRevision);
+      const missing = revision !== null && revision !== s.reviewRevision && !export52(answer.reviewRatings);
+      if (requestedAt < s.reviewRatingsRequestedAt || missing) return;
+      s.reviewRatingsRequestedAt = requestedAt;
+      const previous = s.reviewRatings;
+      const unchanged = revision !== null && revision === s.reviewRevision && previous !== null;
+      if (!unchanged) {
+        const averages = export52(answer.reviewRatings) ? Object.entries(answer.reviewRatings) : [];
+        s.reviewRatings = revision === null ? null : new Map(averages.flatMap(([key, value]) => export52(value) && typeof value.average === "number" && Number.isFinite(value.average) ? [[key, value.average]] : []));
+        s.reviewRevision = revision;
+      }
+      notifyReviewRatingsChanged(previous, s.reviewRatings);
+    }
+    function notifyReviewRatingsChanged(previous, next) {
+      if (s.reviewRatingsListeners.size === 0 || !previous && !next) return;
+      let changed = null;
+      if (previous && next) {
+        changed = /* @__PURE__ */ new Set();
+        if (previous !== next) {
+          for (const [key, value] of next) if (previous.get(key) !== value) changed.add(key);
+          for (const key of previous.keys()) if (!next.has(key)) changed.add(key);
+        }
+      }
+      for (const listener of s.reviewRatingsListeners) {
+        try {
+          listener(changed);
+        } catch (err) {
+          console.warn(`${logPrefix} review ratings listener failed:`, err);
+        }
+      }
+    }
+    return { applyReviewRatings };
+  }
+
+  // client/src/features/media-tags/pipeline/after-layout.ts
+  function createAfterLayout() {
+    let waiting = [];
+    let running = false;
+    let observer = null;
+    if (typeof ResizeObserver === "function") observer = new ResizeObserver(run);
+    function run() {
+      observer?.disconnect();
+      const batch = waiting;
+      waiting = [];
+      running = true;
+      for (const callback of batch) try {
+        callback(true);
+      } catch (err) {
+        console.warn("🪼 Jellyfin Enhanced [TagPipeline]: something to do after a layout failed:", err);
+      }
+      queueMicrotask(() => {
+        running = false;
+      });
+    }
+    return (callback) => {
+      if (!observer || document.hidden && waiting.length === 0) {
+        callback(false);
+        return;
+      }
+      waiting.push(callback);
+      if (waiting.length > 1) return;
+      const watch = () => {
+        observer?.observe(document.documentElement);
+      };
+      if (running) requestAnimationFrame(watch);
+      else watch();
+    };
+  }
+
+  // client/src/features/media-tags/pipeline/scan-order.ts
+  var AROUND = 1;
+  var MEASURED_CARDS_MAX = 200;
+  var ROW_SELECTOR = ".emby-scroller";
+  var BELOW_SCREEN = 0.25;
+  function boxOf(el) {
+    try {
+      return el.getBoundingClientRect();
+    } catch {
+      return null;
+    }
+  }
+  function isLaidOut(box) {
+    return !!box && !(box.width === 0 && box.height === 0);
+  }
+  function besideRow(el, box, rows) {
+    const row = el.closest(ROW_SELECTOR);
+    if (!row) return false;
+    let clip = rows.get(row);
+    if (clip === void 0) {
+      clip = boxOf(row);
+      rows.set(row, clip);
+    }
+    return isLaidOut(clip) && (box.right <= clip.left || box.left >= clip.right);
+  }
+  function screenOf({ rootBounds: area }) {
+    if (!area) return { width: window.innerWidth, height: window.innerHeight };
+    const screens = 1 + 2 * AROUND;
+    return { width: area.width / screens, height: area.height / screens };
+  }
+  function isInView(box, { width, height }) {
+    return box.top < height * (1 + BELOW_SCREEN) && box.right > 0 && box.left < width;
+  }
+  function placeCards(cards) {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const rows = /* @__PURE__ */ new Map();
+    return new Map(cards.map((el, i) => {
+      if (!(vw > 0 && vh > 0)) return [el, "screen"];
+      const box = i < MEASURED_CARDS_MAX ? boxOf(el) : null;
+      if (!isLaidOut(box) || box.bottom < -vh || box.top >= 2 * vh || box.right <= -vw || box.left >= 2 * vw) return [el, "far"];
+      if (!isInView(box, { width: vw, height: vh }) || besideRow(el, box, rows)) return [el, "near"];
+      return [el, box.top < vh ? "screen" : "below"];
+    }));
   }
 
   // client/src/features/media-tags/pipeline/scan.ts
-  var CHUNK_BUDGET_MS = 8;
-  var CHUNK_MIN_CARDS = 4;
-  var CHUNK_MAX_CARDS = 40;
-  var CARD_IMAGE_SELECTOR = ".cardImageContainer, div.listItemImage";
+  var SCREEN_SLICE = { ms: 200, cards: 12 };
+  var IDLE_SLICE = { ms: 8, cards: 4 };
+  var IDLE_TIMEOUT_MS = 100;
+  var LOOK_EVERY_MS = 50;
+  var OPENING_MS = 3e3;
+  var ADDED_ROOTS_MAX = 256;
+  var OWN_TAG_NODES = ".je-tag-host, .je-tag-caption";
   var ARTWORK_WATCH = { attributes: true, attributeFilter: ["style"], attributeOldValue: true };
+  function addsOnlyOwnTagNodes(record) {
+    for (const node of record.addedNodes) {
+      if (node instanceof Element && node.matches(OWN_TAG_NODES)) continue;
+      return record.target instanceof Element && !!record.target.closest(OWN_TAG_NODES);
+    }
+    return true;
+  }
+  function addedCardImages(records) {
+    const images = /* @__PURE__ */ new Set();
+    let roots = 0;
+    for (const record of records) {
+      if (record.addedNodes.length === 0 || addsOnlyOwnTagNodes(record)) continue;
+      for (const node of record.addedNodes) {
+        if (!(node instanceof HTMLElement) || !node.isConnected) continue;
+        if (++roots > ADDED_ROOTS_MAX) return null;
+        if (node.matches(CARD_IMAGE_SELECTOR)) images.add(node);
+        if (node.firstElementChild) for (const image of node.querySelectorAll(CARD_IMAGE_SELECTOR)) images.add(image);
+      }
+    }
+    return images;
+  }
+  function isHiddenCard(el) {
+    return !!el.closest(".card")?.classList.contains("je-hidden") || !!el.closest(".listItem")?.classList.contains("je-hidden");
+  }
+  var ownerOf = (el) => el.closest(".cardScalable") || el;
+  var hasTagHost = (el) => Array.from(ownerOf(el).children).some((c) => c.classList.contains("je-tag-host"));
+  function imageItemId(style) {
+    const match = style ? /Items\/([a-f0-9]{32})\//i.exec(style) : null;
+    return match?.[1] ? match[1].toLowerCase() : "";
+  }
+  function getItemId(el) {
+    const parent = el.closest("[data-id]") || el.closest("[data-itemid]");
+    const attrId = parent?.getAttribute("data-id") || parent?.getAttribute("data-itemid");
+    const itemId = attrId ? attrId.replace(/-/g, "").toLowerCase() : null;
+    if (itemId && /^[a-f0-9]{32}$/.test(itemId)) return itemId;
+    return imageItemId(el.style?.backgroundImage) || itemId;
+  }
+  function getItemType(el) {
+    return el.closest("[data-type]")?.getAttribute("data-type") || null;
+  }
   function createScan(s, JE, deps) {
     let identityObserver = null;
     let artworkWatched = /* @__PURE__ */ new WeakSet();
     const awaitingIdentity = /* @__PURE__ */ new WeakSet();
-    function watchArtwork(el) {
-      if (!identityObserver || artworkWatched.has(el)) return;
-      artworkWatched.add(el);
-      identityObserver.observe(el, ARTWORK_WATCH);
-    }
-    function markProcessed(el) {
-      s.processedCards.add(el);
-      watchArtwork(el);
-    }
-    function adoptIdentityObserver(observer) {
-      identityObserver = observer;
-      artworkWatched = /* @__PURE__ */ new WeakSet();
-      for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) {
-        const owner = el.closest(".cardScalable") || el;
-        if (s.processedCards.has(el) || awaitingIdentity.has(el) || Array.from(owner.children).some((c) => c.classList.contains("je-tag-host"))) watchArtwork(el);
-      }
-    }
-    const scheduleIdle = typeof requestIdleCallback === "function" ? (fn) => requestIdleCallback(fn, { timeout: 500 }) : (fn) => setTimeout(fn, 16);
+    let nearObserver;
+    const near = /* @__PURE__ */ new Set();
+    const unplaced = /* @__PURE__ */ new Set();
+    const afterLayout = createAfterLayout();
+    const far = /* @__PURE__ */ new Set();
+    const waiting = /* @__PURE__ */ new Map();
+    const onScreen = /* @__PURE__ */ new Set();
+    const below = /* @__PURE__ */ new Set();
+    const soon = /* @__PURE__ */ new Set();
+    const outdated = /* @__PURE__ */ new WeakMap();
+    let redrawing = null;
+    const rechecks = /* @__PURE__ */ new Map();
+    let recheckTimer = null;
+    const foundAt = /* @__PURE__ */ new WeakMap();
+    let pageAt = 0;
+    const cardOnPage = /* @__PURE__ */ new Map();
+    let sliceScheduled = false, belowScheduled = false;
+    let drawingHeld = false;
+    let scanScheduled = false;
+    const scheduleIdle = typeof requestIdleCallback === "function" ? (fn) => requestIdleCallback(fn, { timeout: IDLE_TIMEOUT_MS }) : (fn) => setTimeout(fn, 16);
+    const nextFrame = typeof requestAnimationFrame === "function" ? (fn) => requestAnimationFrame(fn) : (fn) => setTimeout(fn, 16);
+    let paintIsNext = false;
+    const afterPaint = (fn) => {
+      if (paintIsNext) setTimeout(fn, 0);
+      else if (JE.core.dom?.afterNextPaint) JE.core.dom.afterNextPaint(fn);
+      else nextFrame(() => setTimeout(fn, 0));
+    };
     function idleYield() {
       return new Promise((resolve) => scheduleIdle(resolve));
     }
     function scheduleScan() {
-      if (s.scanScheduled) return;
-      s.scanScheduled = true;
-      scheduleIdle(() => {
-        s.scanScheduled = false;
-        runScan();
+      if (scanScheduled) return;
+      scanScheduled = true;
+      scheduleIdle(scanIfDue);
+    }
+    function scanIfDue() {
+      redrawNow();
+      if (!scanScheduled) return;
+      scanScheduled = false;
+      scanPage();
+    }
+    function onPageAdditions(mutations) {
+      deps.keepLeaving(mutations);
+      const images = addedCardImages(mutations);
+      if (!images) scanPage();
+      else if (images.size > 0) scan(images);
+    }
+    function holdDrawing(shown) {
+      drawingHeld = true;
+      void shown.then(() => {
+        drawingHeld = false;
+        scanPage();
       });
     }
-    function recordRenderCost(elapsedMs, cards) {
-      if (cards <= 0) return;
-      s.msPerCard = s.msPerCard * 0.5 + elapsedMs / cards * 0.5;
+    function scanPage() {
+      for (const el of far) if (!el.isConnected) far.delete(el);
+      scan(document.querySelectorAll(CARD_IMAGE_SELECTOR));
     }
-    function renderCard(card, serverEntry, hosts) {
+    function scan(images) {
+      if (!deps.hasAnyEnabledRenderer() || !deps.hasApiClient()) return;
+      if (drawingHeld) {
+        const cards = [...images].filter((el) => !isHiddenCard(el));
+        if (cards.length <= BATCH_IDS) askDue(cards);
+        return;
+      }
+      const found = [];
+      for (const el of images) {
+        if (s.processedCards.has(el)) JE.core.tagLayout?.resumePresentation?.(ownerOf(el));
+        else if (!isQueued(el) && identify(el)) found.push(el);
+        else continue;
+        watch(el);
+      }
+      const now = performance.now();
+      for (const el of found) {
+        foundAt.set(el, now);
+        noteCard(el);
+      }
+      if (found.length <= BATCH_IDS) askDue(found);
+      deps.noteSpots(found);
+      if (found.length === 0) return;
+      const asked = unplaced.size > 0;
+      for (const el of found) unplaced.add(el);
+      if (!asked) afterLayout(place);
+    }
+    function place(beforePaint) {
+      const found = unplaced.size > MEASURED_CARDS_MAX ? [...document.querySelectorAll(CARD_IMAGE_SELECTOR)].filter((el) => unplaced.has(el)) : [...unplaced].filter((el) => el.isConnected);
+      unplaced.clear();
+      const places = placeCards(found);
+      const close = [];
+      for (const el of found) {
+        if (nearObserver && places.get(el) === "far") {
+          far.add(el);
+          continue;
+        }
+        near.add(el);
+        close.push(el);
+      }
+      paintIsNext = beforePaint;
+      if (paintIsNext) afterPaint(() => {
+        JE.core.tagLayout?.flushFit?.();
+      });
+      take(close, (el) => places.get(el) ?? "near");
+      if (paintIsNext) drawSlice(onScreen, SCREEN_SLICE);
+      paintIsNext = false;
+    }
+    function noteCard(el) {
+      const itemId = taggedItemId(el);
+      if (!itemId) return;
+      const before = cardOnPage.get(itemId);
+      if (before && before !== el && !before.isConnected && performance.now() - pageAt >= OPENING_MS) deps.itemReadAgain(itemId);
+      cardOnPage.set(itemId, el);
+    }
+    function taggedItemId(el) {
+      const itemType = getItemType(el);
+      return deps.shouldSkipElement(el) || itemType && !isMediaType(itemType) ? null : getItemId(el);
+    }
+    function identify(el) {
+      if (isHiddenCard(el)) {
+        watch(el);
+        return null;
+      }
+      const itemId = taggedItemId(el);
+      if (itemId) return { el, itemId, itemType: getItemType(el), reuse: s.cardReuse.get(el) || 0 };
+      if (deps.shouldSkipElement(el) || getItemId(el)) markProcessed(el);
+      else {
+        awaitingIdentity.add(el);
+        watchArtwork(el);
+      }
+      return null;
+    }
+    function pageLeft(cancelled) {
+      for (const el of cancelled) s.processedCards.delete(el);
+      pageAt = performance.now();
+      cardOnPage.clear();
+      forgetRechecks();
+      const left = /* @__PURE__ */ new Set([...far, ...waiting.keys(), ...onScreen, ...below, ...soon, ...cancelled]);
+      for (const cards of [far, waiting, onScreen, below, soon]) cards.clear();
+      for (const el of left) {
+        if (!el.isConnected) continue;
+        far.add(el);
+        watch(el);
+      }
+      if (!nearObserver) take([...far], () => "near");
+    }
+    function watch(el) {
+      if (nearObserver === void 0) {
+        nearObserver = null;
+        const options = { rootMargin: `${AROUND * 100}%`, scrollMargin: "0px 100%", delay: LOOK_EVERY_MS };
+        if (typeof IntersectionObserver === "function") nearObserver = new IntersectionObserver(onNearChange, options);
+      }
+      nearObserver?.unobserve(el);
+      nearObserver?.observe(el);
+    }
+    function onNearChange(changes) {
+      const arrived = [];
+      const inView = /* @__PURE__ */ new Set();
+      let screen;
+      for (const change of changes) {
+        const { target } = change;
+        if (!(target instanceof HTMLElement)) continue;
+        if (!change.isIntersecting) near.delete(target);
+        else {
+          near.add(target);
+          arrived.push(target);
+          if (isInView(change.boundingClientRect, screen ?? (screen = screenOf(change)))) inView.add(target);
+        }
+      }
+      take(arrived, (el) => inView.has(el) ? "screen" : "near");
+    }
+    function askDue(cards) {
+      const due = new Set(cards.flatMap((el) => taggedItemId(el) ?? []).filter((id) => deps.entryDue(id)));
+      if (due.size > 0) void deps.askEntries(due);
+    }
+    function take(cards, placeOf) {
+      const due = /* @__PURE__ */ new Set();
+      let last = null;
+      let onScreenWaits = false;
+      for (const el of cards) {
+        const drawn2 = s.processedCards.has(el);
+        const itemId = drawn2 ? taggedItemId(el) : identify(el)?.itemId;
+        if (!itemId) continue;
+        if (drawn2 && !cardOnPage.has(itemId)) cardOnPage.set(itemId, el);
+        if (deps.entryDue(itemId)) {
+          due.add(itemId);
+          if (!drawn2) last = el;
+        } else {
+          const dueAt = deps.entryDueAt(itemId);
+          if (dueAt < Infinity && (deps.heldEntry(itemId)?.at ?? 0) < Math.max(foundAt.get(el) ?? 0, pageAt)) rechecks.set(itemId, dueAt);
+        }
+        if (drawn2 || isQueued(el)) continue;
+        far.delete(el);
+        if (deps.entriesServed() && deps.drawableEntry(itemId) === void 0) {
+          const place2 = placeOf(el), visible = place2 === "screen" || place2 === "below";
+          waiting.set(el, visible);
+          onScreenWaits || (onScreenWaits = visible);
+          JE.core.tagLayout?.prepareCard(ownerOf(el));
+        } else queueFor(placeOf(el)).add(el);
+      }
+      if (last && !onScreenWaits) addFollowing(due, last);
+      if (due.size > 0) void deps.askEntries(due);
+      askWhenDue();
+      drawOnScreen();
+    }
+    function askWhenDue() {
+      if (recheckTimer || rechecks.size === 0) return;
+      recheckTimer = setTimeout(() => {
+        recheckTimer = null;
+        const now = performance.now(), near2 = new Set(idsNearScreen()), due = [];
+        for (const [id, at] of rechecks) {
+          if (at > now) continue;
+          rechecks.delete(id);
+          if (near2.has(id) && deps.entryDue(id)) due.push(id);
+        }
+        if (due.length > 0) void deps.askEntries(due);
+        askWhenDue();
+      }, Math.max(0, Math.ceil(Math.min(...rechecks.values()) - performance.now())));
+    }
+    function forgetRechecks() {
+      rechecks.clear();
+      if (recheckTimer) clearTimeout(recheckTimer);
+      recheckTimer = null;
+    }
+    function addFollowing(due, last) {
+      const following = [...far];
+      for (const el of following.slice(following.findIndex((card) => !!(last.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING)))) {
+        if (due.size >= BATCH_IDS) return;
+        const itemId = getItemId(el);
+        if (itemId && deps.entryDue(itemId)) due.add(itemId);
+      }
+    }
+    function idsNearScreen() {
+      const cards = nearObserver ? near : document.querySelectorAll(CARD_IMAGE_SELECTOR);
+      return [...new Set([...cards].flatMap((el) => taggedItemId(el) ?? []))];
+    }
+    function entriesArrived(changed = []) {
+      for (const [el, visible] of waiting) {
+        const itemId = getItemId(el);
+        if (itemId && deps.entriesServed() && deps.drawableEntry(itemId) === void 0) continue;
+        waiting.delete(el);
+        (visible ? onScreen : soon).add(el);
+      }
+      if (changed.length > 0) {
+        const ids = new Set(changed);
+        for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) {
+          if (!s.processedCards.has(el) || !ids.has(getItemId(el) ?? "")) continue;
+          release(el);
+          outdated.set(el, null);
+          if (near.has(el) || !nearObserver) onScreen.add(el);
+          else far.add(el);
+        }
+      }
+      drawOnScreen();
+    }
+    function redraw(renderers) {
+      if (!redrawing) queueMicrotask(() => queueMicrotask(redrawNow));
+      redrawing = /* @__PURE__ */ new Set([...redrawing ?? [], ...renderers]);
+    }
+    function redrawNow() {
+      const renderers = redrawing;
+      redrawing = null;
+      if (!renderers || !s.pipelineStarted) return;
+      deps.dropKept();
+      const again = [];
+      for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) {
+        const drawn2 = s.processedCards.has(el);
+        if (!(drawn2 || hasTagHost(el)) || !(taggedItemId(el) || hasTagHost(el) && !getItemId(el) && !deps.shouldSkipElement(el))) continue;
+        const before = outdated.get(el);
+        if (before !== null) outdated.set(el, before ? /* @__PURE__ */ new Set([...before, ...renderers]) : renderers);
+        if (drawn2) again.push(el);
+      }
+      const places = placeCards(nearObserver ? again.filter((el) => near.has(el)) : again);
+      for (const el of again) {
+        release(el);
+        const place2 = places.get(el);
+        if (!place2 && deps.entriesServed() && deps.drawableEntry(getItemId(el) ?? "") === void 0) far.add(el);
+        else (place2 === "screen" || place2 === "below" ? onScreen : soon).add(el);
+      }
+      drawOnScreen();
+    }
+    function outdateAll() {
+      for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) {
+        if (!s.processedCards.has(el) && !hasTagHost(el)) continue;
+        release(el);
+        outdated.set(el, null);
+      }
+    }
+    const isQueued = (el) => unplaced.has(el) || waiting.has(el) || onScreen.has(el) || below.has(el) || soon.has(el);
+    const queueFor = (place2) => place2 === "screen" ? onScreen : place2 === "below" ? below : soon;
+    function drawOnScreen() {
+      drawSlice(onScreen, SCREEN_SLICE);
+      if (below.size > 0 && !belowScheduled) {
+        belowScheduled = true;
+        afterPaint(() => {
+          belowScheduled = false;
+          for (const el of below) onScreen.add(el);
+          below.clear();
+          drawOnScreen();
+        });
+      }
+      if (sliceScheduled || onScreen.size + soon.size === 0) return;
+      sliceScheduled = true;
+      const next = onScreen.size > 0 ? nextFrame : scheduleIdle;
+      next(() => {
+        sliceScheduled = false;
+        if (onScreen.size === 0) drawSlice(soon, IDLE_SLICE);
+        drawOnScreen();
+      });
+    }
+    function drawSlice(cards, slice) {
+      if (cards.size === 0) return;
+      const started = performance.now();
+      let drawn2 = 0;
+      for (const el of cards) {
+        cards.delete(el);
+        try {
+          drawCard(el);
+        } catch (err) {
+          console.warn(`${logPrefix} Could not draw a card's tags:`, err);
+        }
+        if (++drawn2 >= slice.cards && performance.now() - started >= slice.ms) break;
+      }
+      deps.scheduleFetch();
+    }
+    function drawCard(el) {
+      if (!el.isConnected || s.processedCards.has(el)) return;
+      const card = identify(el);
+      if (!card) return;
+      const entry = deps.entriesServed() ? deps.drawableEntry(card.itemId) : null;
+      if (entry === void 0) {
+        waiting.set(el, near.has(el));
+        if (deps.entryDue(card.itemId)) void deps.askEntries([card.itemId]);
+        return;
+      }
+      if (deps.putBack(el, card.itemId)) {
+        markProcessed(el);
+        return;
+      }
+      const again = outdated.get(el), later = again === null && !deps.entriesServed();
+      if (!later) outdated.delete(el);
+      if (again === null && !later) JE.core.tagLayout?.clearCard(ownerOf(el));
+      markProcessed(el);
+      renderCard(card, entry, again ?? null, later);
+    }
+    function renderCard(card, serverEntry, again, later) {
       const { el, itemId, itemType } = card;
       const renderTarget = resolveRenderTarget(el);
       const layout = JE.core.tagLayout;
+      if (later) {
+        s.requestQueue.push({
+          ...card,
+          renderTarget,
+          cardId: layout?.cardIdentity?.(renderTarget) ?? "",
+          awaiting: false,
+          clear: () => {
+            outdated.delete(el);
+            layout?.clearCard(ownerOf(el));
+            layout?.prepareCard(renderTarget);
+          }
+        });
+        return;
+      }
       const cardId = layout?.cardIdentity?.(renderTarget) ?? "";
       const remembered = deps.lookFactsMap().get(itemId);
       const known = serverEntry || (!deps.needsLibraryFacts() || deps.enrichedLookFacts(remembered) ? remembered : null);
       let awaiting = false;
       if (known) layout?.setCardContext?.(renderTarget, known, itemId, cardId);
       else awaiting = layout?.awaitCardContext?.(renderTarget, cardId, itemType);
-      JE.core.tagLayout?.prepareCard(renderTarget);
+      layout?.prepareCard(renderTarget);
       if (serverEntry) {
-        for (const [, renderer] of s.renderers) {
-          if (!renderer.isEnabled()) continue;
-          if (renderer.renderFromServerCache) {
-            try {
-              renderer.renderFromServerCache(renderTarget, serverEntry, itemId);
-            } catch {
-            }
-          }
-        }
-        hosts.push(renderTarget);
-        return true;
+        deps.drawWithRenderers((renderer, name) => {
+          if (again) renderer.undraw?.(renderTarget, again.has(name));
+          renderer.renderFromServerCache?.(renderTarget, serverEntry, itemId);
+        });
+        deps.noteDrawn(el, renderTarget, itemId, serverEntry);
+        return;
       }
-      let allCacheHits = true;
-      let anyCacheHit = false;
-      for (const [, renderer] of s.renderers) {
-        if (!renderer.isEnabled()) continue;
-        if (renderer.renderFromCache) {
-          if (renderer.renderFromCache(renderTarget, itemId)) anyCacheHit = true;
-          else allCacheHits = false;
-        } else {
-          allCacheHits = false;
-        }
-      }
-      hosts.push(renderTarget);
-      if (!allCacheHits || awaiting) {
+      let asked = 0;
+      let drawn2 = 0;
+      deps.drawWithRenderers((renderer, name) => {
+        asked++;
+        if (again) renderer.undraw?.(renderTarget, again.has(name));
+        if (renderer.renderFromCache?.(renderTarget, itemId)) drawn2++;
+      });
+      if (drawn2 < asked || awaiting) {
         s.requestQueue.push({ el, renderTarget, itemId, itemType, cardId, awaiting, reuse: card.reuse });
       }
-      return anyCacheHit;
-    }
-    function runScan() {
-      if (s.isInvalidating) return;
-      if (!deps.hasAnyEnabledRenderer()) return;
-      if (!deps.hasApiClient()) return;
-      const elements = document.querySelectorAll(".cardImageContainer, div.listItemImage");
-      const unprocessed = [];
-      for (const el of elements) {
-        if (!s.processedCards.has(el)) unprocessed.push(el);
-        else JE.core.tagLayout?.resumePresentation?.(el.closest(".cardScalable") || el);
-      }
-      if (unprocessed.length === 0) return;
-      const myGeneration = ++s.scanGeneration;
-      let index = 0;
-      function continueScan() {
-        if (index < unprocessed.length) {
-          scheduleIdle(processChunk);
-        } else {
-          deps.scheduleFetch();
-        }
-      }
-      function renderChunk(chunk, entries) {
-        const started = performance.now();
-        const hosts = [];
-        let drawn = 0;
-        for (const card of chunk) {
-          if (!card.el.isConnected) {
-            s.processedCards.delete(card.el);
-            continue;
-          }
-          if (!stillShows(card)) continue;
-          if (renderCard(card, entries.get(card.itemId), hosts)) drawn++;
-        }
-        JE.core.tagRenderer.applyCornerStacking(hosts);
-        if (drawn) recordRenderCost(performance.now() - started, drawn);
-        else if (!s.loadInFlight) recordRenderCost(performance.now() - started, chunk.length);
-        continueScan();
-      }
-      function processChunk() {
-        if (myGeneration !== s.scanGeneration) return;
-        const limit = Math.max(CHUNK_MIN_CARDS, Math.min(CHUNK_MAX_CARDS, Math.floor(CHUNK_BUDGET_MS / Math.max(s.msPerCard, 0.05))));
-        const chunk = [];
-        const ids = [];
-        for (; index < unprocessed.length && chunk.length < limit; index++) {
-          const el = unprocessed[index];
-          if (!el || s.processedCards.has(el)) continue;
-          if (!el.isConnected) continue;
-          const card = el.closest(".card");
-          if (card && card.classList.contains("je-hidden")) continue;
-          const listItem = el.closest(".listItem");
-          if (listItem && listItem.classList.contains("je-hidden")) continue;
-          if (deps.shouldSkipElement(el)) {
-            markProcessed(el);
-            continue;
-          }
-          const itemId = getItemId(el);
-          if (!itemId) {
-            awaitingIdentity.add(el);
-            watchArtwork(el);
-            continue;
-          }
-          const itemType = getItemType(el);
-          if (itemType && !isMediaType(itemType)) {
-            markProcessed(el);
-            continue;
-          }
-          markProcessed(el);
-          chunk.push({ el, itemId, itemType, reuse: s.cardReuse.get(el) || 0 });
-          ids.push(itemId);
-        }
-        if (chunk.length === 0) {
-          continueScan();
-          return;
-        }
-        const lookup = deps.lookupServerEntries(ids);
-        if (lookup instanceof Map) {
-          renderChunk(chunk, lookup);
-          return;
-        }
-        lookup.then((entries) => {
-          if (myGeneration !== s.scanGeneration) {
-            for (const card of chunk) if (stillShows(card)) s.processedCards.delete(card.el);
-            scheduleScan();
-            return;
-          }
-          renderChunk(chunk, entries);
-        });
-      }
-      processChunk();
     }
     function resolveRenderTarget(el) {
       const scalable = el.closest(".cardScalable");
@@ -1061,12 +1631,35 @@
       }
       return tagHost;
     }
+    function markProcessed(el) {
+      s.processedCards.add(el);
+      watchArtwork(el);
+    }
+    function release(el) {
+      s.processedCards.delete(el);
+      s.cardReuse.set(el, (s.cardReuse.get(el) || 0) + 1);
+    }
+    function resetCards() {
+      s.processedCards = /* @__PURE__ */ new WeakSet();
+      deps.dropKept();
+      for (const cards of [unplaced, near, far, waiting, onScreen, below, soon]) cards.clear();
+      forgetRechecks();
+      nearObserver?.disconnect();
+    }
     function stillShows(card) {
       return (s.cardReuse.get(card.el) || 0) === card.reuse;
     }
-    function imageItemId(text) {
-      const match = text ? /Items\/([a-f0-9]{32})\//i.exec(text) : null;
-      return match?.[1] ? match[1].toLowerCase() : "";
+    function watchArtwork(el) {
+      if (!identityObserver || artworkWatched.has(el)) return;
+      artworkWatched.add(el);
+      identityObserver.observe(el, ARTWORK_WATCH);
+    }
+    function adoptIdentityObserver(observer) {
+      identityObserver = observer;
+      artworkWatched = /* @__PURE__ */ new WeakSet();
+      for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) {
+        if (s.processedCards.has(el) || awaitingIdentity.has(el) || hasTagHost(el)) watchArtwork(el);
+      }
     }
     function isIdentityChange(record) {
       const target = record.target;
@@ -1081,551 +1674,127 @@
       return norm(target.getAttribute(record.attributeName)) !== norm(record.oldValue);
     }
     function releaseReusedCards(mutations) {
-      let released = false;
+      const released = /* @__PURE__ */ new Set();
       for (const record of mutations) {
         const target = record.target;
         if (!(target instanceof HTMLElement)) continue;
-        if (record.attributeName === "style" && awaitingIdentity.has(target) && getItemId(target)) {
-          awaitingIdentity.delete(target);
-          released = true;
-          continue;
-        }
-        if (!isIdentityChange(record)) continue;
+        const named = record.attributeName === "style" && awaitingIdentity.has(target);
+        if (!named && !isIdentityChange(record)) continue;
         const images = target.matches(CARD_IMAGE_SELECTOR) ? [target] : Array.from(target.querySelectorAll(CARD_IMAGE_SELECTOR));
         for (const el of images) {
-          const owner = el.closest(".cardScalable") || el;
-          const hasHost = Array.from(owner.children).some((c) => c.classList.contains("je-tag-host"));
-          if (!s.processedCards.has(el) && !hasHost) continue;
-          s.processedCards.delete(el);
-          s.cardReuse.set(el, (s.cardReuse.get(el) || 0) + 1);
-          JE.core.tagLayout?.clearCard(owner);
-          released = true;
+          if (awaitingIdentity.has(el) && getItemId(el)) awaitingIdentity.delete(el);
+          else if (!s.processedCards.has(el) && !hasTagHost(el)) continue;
+          else {
+            release(el);
+            JE.core.tagLayout?.clearCard(ownerOf(el));
+          }
+          released.add(el);
         }
       }
-      if (released) scheduleScan();
+      if (released.size > 0) scan(released);
     }
-    function refreshVisibleCards(updatedIds = null, hiddenIds = [], unchanged) {
-      const changed = updatedIds ? new Set(updatedIds) : null;
-      const hidden = new Set(hiddenIds);
-      let released = false;
-      for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) {
-        const itemId = getItemId(el);
-        if (!itemId || changed && !changed.has(itemId) || unchanged?.(itemId)) continue;
-        s.cardReuse.set(el, (s.cardReuse.get(el) || 0) + 1);
-        JE.core.tagLayout?.clearCard(el.closest(".cardScalable") || el);
-        if (hidden.has(itemId)) markProcessed(el);
-        else {
-          s.processedCards.delete(el);
-          released = true;
-        }
-      }
-      if (released) scheduleScan();
-    }
-    function getItemId(el) {
-      const parent = el.closest("[data-id]") || el.closest("[data-itemid]");
-      const attrId = parent?.getAttribute("data-id") || parent?.getAttribute("data-itemid");
-      const itemId = attrId ? attrId.replace(/-/g, "").toLowerCase() : null;
-      if (itemId && /^[a-f0-9]{32}$/.test(itemId)) return itemId;
-      return imageItemId(el.style?.backgroundImage) || itemId;
-    }
-    function getItemType(el) {
-      const parent = el.closest("[data-type]");
-      return parent?.getAttribute("data-type") || null;
-    }
-    return { idleYield, scheduleScan, runScan, resolveRenderTarget, stillShows, releaseReusedCards, refreshVisibleCards, adoptIdentityObserver };
+    return { idleYield, scheduleScan, scanIfDue, scanPage, holdDrawing, onPageAdditions, pageLeft, entriesArrived, redraw, outdateAll, idsNearScreen, resolveRenderTarget, stillShows, releaseReusedCards, resetCards, adoptIdentityObserver };
   }
 
   // client/src/features/media-tags/pipeline/series-lookup.ts
   function createSeriesLookup(s, JE, deps) {
-    async function getFirstEpisode(userId, parentId, firstEpisodeId = null) {
-      const cached = s.firstEpisodeCache.get(parentId);
-      if (cached) return cached;
-      const promise = (async () => {
-        if (firstEpisodeId) {
-          try {
-            const enriched = export10(await deps.apiClient().ajax({
-              type: "POST",
-              url: deps.apiClient().getUrl(`/JellyfinEnhanced/tag-data/${userId}`),
-              data: JSON.stringify([firstEpisodeId]),
-              contentType: "application/json",
-              dataType: "json"
-            }));
-            const episode = firstItem(enriched);
-            if (episode) return episode;
-          } catch {
-          }
-        }
-        try {
-          const response = export10(await deps.apiClient().ajax({
-            type: "GET",
-            url: deps.apiClient().getUrl("/Items", {
-              ParentId: parentId,
-              IncludeItemTypes: "Episode",
-              IsVirtualItem: false,
-              Recursive: true,
-              SortBy: "PremiereDate",
-              SortOrder: "Ascending",
-              Limit: 1,
-              Fields: "MediaStreams,MediaSources,Genres",
-              userId
-            }),
-            dataType: "json"
-          }));
-          const episode = firstItem(response);
-          if (!episode?.Id) return episode;
-          try {
-            const enriched = export10(await deps.apiClient().ajax({
-              type: "POST",
-              url: deps.apiClient().getUrl(`/JellyfinEnhanced/tag-data/${userId}`),
-              data: JSON.stringify([episode.Id]),
-              contentType: "application/json",
-              dataType: "json"
-            }));
-            return firstItem(enriched) || episode;
-          } catch {
-            return episode;
-          }
-        } catch {
-          return null;
-        }
-      })();
-      s.firstEpisodeCache.set(parentId, promise);
+    function keep(cache, key, lookup) {
+      const promise = lookup().catch(() => {
+        if (cache.get(key) === promise) cache.delete(key);
+        return null;
+      });
+      cache.set(key, promise);
       return promise;
+    }
+    function requestProjections(userId, ids) {
+      const wanted = [...new Map(ids.map((id) => [export9(id), id]))];
+      const answers = /* @__PURE__ */ new Map();
+      for (let i = 0; i < wanted.length; i += SERVER_BATCH_LIMIT) {
+        const chunk = wanted.slice(i, i + SERVER_BATCH_LIMIT);
+        const response = (async () => {
+          const items = /* @__PURE__ */ new Map();
+          try {
+            const answer = export11(await deps.apiClient().ajax({
+              type: "POST",
+              url: deps.apiClient().getUrl(`/JellyfinEnhanced/tag-data/${userId}`, { qualitySummary: false }),
+              data: JSON.stringify(chunk.map(([, id]) => id)),
+              contentType: "application/json",
+              dataType: "json"
+            }));
+            for (const item of export8(answer.Items).map(export6)) items.set(export9(item.Id), item);
+          } catch {
+          }
+          return items;
+        })();
+        for (const [id] of chunk) answers.set(id, response.then((items) => items.get(id) ?? null));
+      }
+      return answers;
+    }
+    async function nativeFirstEpisode(userId, parentId) {
+      const episode = firstItem(export11(await deps.apiClient().ajax({
+        type: "GET",
+        url: deps.apiClient().getUrl("/Items", {
+          ParentId: parentId,
+          IncludeItemTypes: "Episode",
+          IsVirtualItem: false,
+          Recursive: true,
+          SortBy: "PremiereDate",
+          SortOrder: "Ascending",
+          Limit: 1,
+          EnableTotalRecordCount: false,
+          Fields: "MediaStreams,MediaSources,Genres",
+          userId
+        }),
+        dataType: "json"
+      })));
+      if (!episode?.Id) return episode;
+      const id = String(episode.Id);
+      return await requestProjections(userId, [id]).get(export9(id)) ?? episode;
+    }
+    function warmFirstEpisodes(userId, containers) {
+      const missing = containers.filter(({ parentId }) => !s.firstEpisodeCache.has(parentId));
+      const answers = requestProjections(userId, missing.map(({ episodeId }) => episodeId));
+      for (const { parentId, episodeId } of missing) {
+        void keep(s.firstEpisodeCache, parentId, async () => await answers.get(export9(episodeId)) ?? nativeFirstEpisode(userId, parentId));
+      }
+    }
+    async function getFirstEpisode(userId, parentId, firstEpisodeId = null) {
+      if (firstEpisodeId) warmFirstEpisodes(userId, [{ parentId, episodeId: firstEpisodeId }]);
+      return s.firstEpisodeCache.get(parentId) ?? keep(s.firstEpisodeCache, parentId, () => nativeFirstEpisode(userId, parentId));
+    }
+    async function nativeSeries(userId, seriesId) {
+      const item = JE.helpers?.getItemCached ? await JE.helpers.getItemCached(seriesId, { userId }) : await deps.apiClient().getItem(userId, seriesId);
+      if (!export52(item)) throw new TypeError("A series lookup brought no item");
+      return item;
+    }
+    function warmParentSeries(userId, seriesIds) {
+      const missing = seriesIds.filter((seriesId) => !s.parentSeriesCache.has(seriesId));
+      const answers = requestProjections(userId, missing);
+      for (const seriesId of missing) {
+        void keep(s.parentSeriesCache, seriesId, async () => await answers.get(export9(seriesId)) ?? nativeSeries(userId, seriesId));
+      }
     }
     async function getParentSeries(userId, seriesId) {
-      const cached = s.parentSeriesCache.get(seriesId);
-      if (cached) return cached;
-      const promise = (async () => {
-        try {
-          const item = JE.helpers?.getItemCached ? await JE.helpers.getItemCached(seriesId, { userId }) : await deps.apiClient().getItem(userId, seriesId);
-          return export4(item) ? item : null;
-        } catch {
-          return null;
-        }
-      })();
-      s.parentSeriesCache.set(seriesId, promise);
-      return promise;
+      return s.parentSeriesCache.get(seriesId) ?? keep(s.parentSeriesCache, seriesId, () => nativeSeries(userId, seriesId));
     }
-    return { getFirstEpisode, getParentSeries };
-  }
-
-  // client/src/features/media-tags/pipeline/server-cache.ts
-  var SERVER_CACHE_WAIT_DELAYS = [2e3, 3e3, 5e3, 5e3, 1e4, 1e4, 15e3, 15e3, 3e4, 3e4, 3e4, 3e4, 6e4, 6e4];
-  var PERSIST_SLICE = 250;
-  var PERSIST_BUDGET_MS = 4;
-  var PERSIST_START_DELAY_MS = 1500;
-  var FULL_LOAD_PAGE = 2e3;
-  var FULL_LOAD_RESTARTS = 2;
-  var FULL_LOAD_RESTART_DELAYS = [0, 1500, 4e3];
-  function createServerCache(s, JE, deps) {
-    function cacheScope() {
-      const userId = JE.session?.getUserId() || deps.apiClient().getCurrentUserId();
-      if (!userId) return null;
-      return `${JE.session?.getServerId() || ""}:${userId}`;
-    }
-    function applyReviewRatings(resp, requestedAt) {
-      if (requestedAt < s.reviewRatingsRequestedAt) return;
-      s.reviewRatingsRequestedAt = requestedAt;
-      const previous = s.reviewRatings;
-      const raw = resp.reviewRatings;
-      if (!export4(raw)) {
-        s.reviewRatings = null;
-      } else {
-        const map = /* @__PURE__ */ new Map();
-        for (const key in raw) {
-          const value = raw[key];
-          if (export4(value) && typeof value.average === "number" && Number.isFinite(value.average)) {
-            map.set(key, value.average);
-          }
-        }
-        s.reviewRatings = map;
-      }
-      notifyReviewRatingsChanged(previous, s.reviewRatings);
-    }
-    function notifyReviewRatingsChanged(previous, next) {
-      if (s.reviewRatingsListeners.size === 0 || !previous && !next) return;
-      let changed = null;
-      if (previous && next) {
-        changed = /* @__PURE__ */ new Set();
-        for (const [key, value] of next) {
-          if (previous.get(key) !== value) changed.add(key);
-        }
-        for (const key of previous.keys()) {
-          if (!next.has(key)) changed.add(key);
-        }
-      }
-      for (const listener of s.reviewRatingsListeners) {
-        try {
-          listener(changed);
-        } catch (err) {
-          console.warn(`${logPrefix} review ratings listener failed:`, err);
-        }
-      }
-    }
-    function dropServerCache() {
-      s.itemFacts.clear();
-      s.seasonFactIds.clear();
-      s.serverCache = null;
-      s.serverCacheComplete = false;
-      s.serverCacheVersion = 0;
-      s.serverCacheTimestamp = 0;
-      s.serverFilterRevision = null;
-      s.cacheGeneration++;
-      s.storeBaseServedAt = 0;
-      s.storeScope = null;
-      s.storeMisses.clear();
-      s.deltaIds.clear();
-      s.persistGeneration++;
-      releaseStoreGate();
-    }
-    function releaseStoreGate(gate) {
-      if (gate !== void 0 && gate !== s.storeGate) return;
-      const open = s.openStoreGate;
-      s.storeGate = null;
-      s.openStoreGate = null;
-      if (open) open();
-    }
-    function queuePersist(work) {
-      s.persistChain = s.persistChain.then(work).catch((err) => {
-        console.warn(`${logPrefix} Could not persist the server cache; keeping it in memory only:`, err);
-      });
-    }
-    function persistFullCache(scope, resp, entries) {
-      const servedAt = servedAtOf(resp);
-      if (!JE.tagCacheStore?.available()) return;
-      const store = JE.tagCacheStore;
-      const memoryGeneration = s.cacheGeneration;
-      const meta = {
-        schema: s.STORED_ENTRY_SCHEMA,
-        version: resp.version,
-        timestamp: resp.timestamp,
-        filterRevision: textOrEmpty(resp.filterRevision),
-        filterBase: textOrEmpty(resp.filterBase),
-        count: entries.length,
-        clearStamp: JE.pluginConfig?.ClearLocalStorageTimestamp || 0,
-        servedAt,
-        savedAt: Date.now()
-      };
-      s.storeScope = scope;
-      const generation = ++s.persistGeneration;
-      queuePersist(async () => {
-        await new Promise((resolve) => setTimeout(resolve, PERSIST_START_DELAY_MS));
-        if (generation !== s.persistGeneration) return;
-        const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-        if (!await store.beginFullWrite(scope, token, { servedAt })) return;
-        for (let i = 0; i < entries.length; ) {
-          await deps.idleYield();
-          if (generation !== s.persistGeneration) return;
-          const slice = entries.slice(i, i + PERSIST_SLICE);
-          const wrote = await store.putManyIfOwner(scope, token, slice, PERSIST_BUDGET_MS);
-          if (!wrote) return;
-          i += wrote === true ? slice.length : wrote;
-        }
-        if (generation !== s.persistGeneration) return;
-        if (await store.commitFullWrite(scope, token, meta)) {
-          console.log(`${logPrefix} Server cache persisted: ${entries.length} items`);
-          if (generation === s.persistGeneration && memoryGeneration === s.cacheGeneration) releaseCompleteMemory(scope, servedAt);
-        }
-      });
-    }
-    function releaseCompleteMemory(scope, servedAt) {
-      if (!s.serverCacheComplete || !s.serverCache || s.serverCache.size <= MEMORY_SOFT_CAP || s.storeScope !== scope) return;
-      const keep = /* @__PURE__ */ new Map();
-      for (const id of s.deltaIds) {
-        const entry = s.serverCache.get(id);
-        if (entry) keep.set(id, entry);
-      }
-      s.serverCache = keep;
-      s.serverCacheComplete = false;
-      s.storeBaseServedAt = servedAt;
-      s.storeMisses.clear();
-      console.log(`${logPrefix} Server cache kept in the stored copy; memory holds ${keep.size} entries`);
-    }
-    function persistDelta(entries, base, timestamp, servedAt, removed = []) {
-      const scope = s.storeScope;
-      if (!scope || !JE.tagCacheStore?.available()) return;
-      const store = JE.tagCacheStore;
-      const generation = s.persistGeneration;
-      queuePersist(async () => {
-        if (generation !== s.persistGeneration) return;
-        await store.applyDelta(scope, base, entries, timestamp, servedAt, removed);
-      });
-    }
-    async function restoreStoredCache() {
-      const store = JE.tagCacheStore;
-      if (!store?.available() || s.skipStoreThisSession) return false;
-      const scope = cacheScope();
-      if (!scope) return false;
-      const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
-      try {
-        const meta = await store.getMeta(scope);
-        queuePersist(() => store.clearOtherScopes(scope));
-        if (JE.session && !JE.session.isCurrent(requestEpoch)) return false;
-        const storedCursor = meta ? export2(meta.timestamp) : null;
-        const storedFilter = meta?.filterRevision;
-        const storedAt = meta?.servedAt;
-        if (!meta || meta.pending || !(Number(meta.count) > 0) || !storedCursor || typeof storedFilter !== "string" || typeof storedAt !== "number") return false;
-        if (meta.entrySchema !== store.ENTRY_SCHEMA) return false;
-        const clearStamp = Number(JE.pluginConfig?.ClearLocalStorageTimestamp || 0);
-        if (clearStamp > Number(meta.clearStamp || 0)) {
-          console.log(`${logPrefix} Server triggered cache clear; dropping the stored copy`);
-          await store.clearScope(scope);
-          return false;
-        }
-        if (meta.schema !== s.STORED_ENTRY_SCHEMA) {
-          console.log(`${logPrefix} Stored copy has entry schema ${String(meta.schema ?? "none")}, expected ${s.STORED_ENTRY_SCHEMA}; dropping it`);
-          await store.clearScope(scope);
-          return false;
-        }
-        s.serverCache = /* @__PURE__ */ new Map();
-        s.serverCacheComplete = false;
-        s.serverCacheVersion = meta.version;
-        s.serverCacheTimestamp = storedCursor;
-        s.storeBaseServedAt = storedAt || 0;
-        s.serverFilterRevision = storedFilter;
-        s.serverFilterBase = textOrEmpty(meta.filterBase);
-        s.cacheGeneration++;
-        s.storeScope = scope;
-        s.storeMisses.clear();
-        s.deltaIds.clear();
-        releaseStoreGate();
-        s.storeGate = new Promise((resolve) => {
-          s.openStoreGate = resolve;
-        });
-        console.log(`${logPrefix} Server cache restored from IndexedDB: ${String(meta.count)} items (v${String(meta.version)}), awaiting confirmation`);
-        return true;
-      } catch (err) {
-        console.warn(`${logPrefix} Could not read the stored server cache:`, err);
-        return false;
-      }
-    }
-    async function downloadFullCache(options) {
-      const userId = deps.apiClient().getCurrentUserId();
-      if (!userId) return false;
-      const scope = cacheScope();
-      const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
-      const requestedAt = performance.now();
-      const fresh = options?.fresh || JE.tagCacheStore?.available() ? Date.now() : 0;
-      const loaded = await fetchFullPages(userId, fresh, requestEpoch, scope);
-      if (!loaded) return false;
-      if (JE.session && !JE.session.isCurrent(requestEpoch)) return false;
-      if (loaded.unbounded) {
-        console.log(`${logPrefix} Server cache too large to hold without a stored copy; tags load per card this session`);
-        dropServerCache();
-        s.perCardThisSession = true;
-        return false;
-      }
-      const { resp, entries, pages } = loaded;
-      applyReviewRatings(resp, requestedAt);
-      if (loaded.stored) {
-        s.persistGeneration++;
-        s.itemFacts.clear();
-        s.seasonFactIds.clear();
-        s.serverCache = /* @__PURE__ */ new Map();
-        s.serverCacheComplete = false;
-        s.serverCacheVersion = resp.version;
-        s.serverCacheTimestamp = cursorOf(resp);
-        s.serverFilterRevision = textOrEmpty(resp.filterRevision);
-        s.serverFilterBase = textOrEmpty(resp.filterBase);
-        s.storeScope = loaded.stored.scope;
-        s.storeBaseServedAt = loaded.stored.servedAt;
-        s.cacheGeneration++;
-        s.storeMisses.clear();
-        s.deltaIds.clear();
-        s.skipStoreThisSession = false;
-        releaseStoreGate();
-        console.log(`${logPrefix} Server cache loaded into the stored copy: ${loaded.stored.count} items (v${String(s.serverCacheVersion)}, ${pages} pages); memory holds what cards read`);
-        if (pages > 1) deps.fetchDelta().catch(() => {
-        });
-        return true;
-      }
-      if (!(entries.length > 0)) {
-        console.log(`${logPrefix} Server cache empty, using batch fallback`);
-        dropServerCache();
-        s.skipStoreThisSession = true;
-        return false;
-      }
-      s.persistGeneration++;
-      s.itemFacts.clear();
-      s.seasonFactIds.clear();
-      s.serverCache = new Map(entries);
-      s.serverCacheComplete = true;
-      s.serverCacheVersion = resp.version;
-      s.serverCacheTimestamp = cursorOf(resp);
-      s.serverFilterRevision = textOrEmpty(resp.filterRevision);
-      s.serverFilterBase = textOrEmpty(resp.filterBase);
-      s.cacheGeneration++;
-      s.storeMisses.clear();
-      s.deltaIds.clear();
-      s.skipStoreThisSession = false;
-      releaseStoreGate();
-      console.log(`${logPrefix} Server cache loaded: ${s.serverCache.size} items (v${String(s.serverCacheVersion)}${pages > 1 ? `, ${pages} pages` : ""})`);
-      if (scope) persistFullCache(scope, resp, entries);
-      if (pages > 1) deps.fetchDelta().catch(() => {
-      });
-      return true;
-    }
-    async function fetchFullPages(userId, fresh, requestEpoch, scope) {
-      const get = async (params) => {
-        const resp = await deps.apiClient().ajax({ type: "GET", url: deps.apiClient().getUrl(`/JellyfinEnhanced/tag-cache/${userId}`, params), dataType: "json" });
-        return JE.session && !JE.session.isCurrent(requestEpoch) || !export4(resp) ? null : resp;
-      };
-      const base = fresh ? { fresh } : {};
-      for (let attempt = 0; attempt <= FULL_LOAD_RESTARTS; attempt++) {
-        if (FULL_LOAD_RESTART_DELAYS[attempt]) await new Promise((resolve) => setTimeout(resolve, FULL_LOAD_RESTART_DELAYS[attempt]));
-        let entries = [];
-        let stream = null;
-        let first = null;
-        let last = null;
-        let pages = 0;
-        let after = "";
-        let consistent = true;
-        for (; ; ) {
-          const resp2 = await get({ ...base, limit: FULL_LOAD_PAGE, ...after ? { after } : {} });
-          if (resp2 === null) return null;
-          pages++;
-          if (!first) first = resp2;
-          else if (resp2.version !== first.version || resp2.filterRevision !== first.filterRevision) {
-            consistent = false;
-            break;
-          }
-          last = resp2;
-          const pairs = entryPairs(resp2.items);
-          if (stream) {
-            if (!await streamEntries(stream, pairs)) return { unbounded: true };
-          } else {
-            for (const pair of pairs) entries.push(pair);
-            if (entries.length > MEMORY_SOFT_CAP) {
-              stream = await beginStream(scope, first);
-              if (!stream || !await streamEntries(stream, entries)) return { unbounded: true };
-              entries = [];
-            }
-          }
-          if (typeof resp2.next !== "string" || !resp2.next) break;
-          after = resp2.next;
-        }
-        if (!consistent) continue;
-        const head = first ?? {};
-        const resp = { ...head, items: null, count: stream ? stream.count : entries.length, reviewRatings: last?.reviewRatings ?? first?.reviewRatings };
-        if (!stream) return { resp, entries, pages };
-        const committed = await commitStream(stream, head);
-        if (!committed) return { unbounded: true };
-        return { resp, entries: [], pages, stored: { scope: stream.scope, servedAt: servedAtOf(head), count: stream.count } };
-      }
-      return null;
-    }
-    async function beginStream(scope, first) {
-      const store = JE.tagCacheStore;
-      if (!scope || !store?.available() || s.skipStoreThisSession) return null;
-      s.persistGeneration++;
-      await s.persistChain;
-      const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-      try {
-        return await store.beginFullWrite(scope, token, { servedAt: servedAtOf(first) }) ? { scope, token, count: 0 } : null;
-      } catch (err) {
-        console.warn(`${logPrefix} Could not start the stored copy:`, err);
-        return null;
-      }
-    }
-    async function streamEntries(stream, pairs) {
-      try {
-        for (let i = 0; i < pairs.length; i += PERSIST_SLICE) {
-          if (!await JE.tagCacheStore?.putManyIfOwner(stream.scope, stream.token, pairs.slice(i, i + PERSIST_SLICE))) return false;
-        }
-        stream.count += pairs.length;
-        return true;
-      } catch (err) {
-        console.warn(`${logPrefix} Could not write the stored copy:`, err);
-        return false;
-      }
-    }
-    async function commitStream(stream, first) {
-      const servedAt = servedAtOf(first);
-      try {
-        const ok = !!await JE.tagCacheStore?.commitFullWrite(stream.scope, stream.token, {
-          schema: s.STORED_ENTRY_SCHEMA,
-          version: first.version,
-          timestamp: first.timestamp,
-          filterRevision: textOrEmpty(first.filterRevision),
-          filterBase: textOrEmpty(first.filterBase),
-          count: stream.count,
-          clearStamp: JE.pluginConfig?.ClearLocalStorageTimestamp || 0,
-          servedAt,
-          savedAt: Date.now()
-        });
-        if (ok) console.log(`${logPrefix} Server cache persisted: ${stream.count} items`);
-        return ok;
-      } catch (err) {
-        console.warn(`${logPrefix} Could not commit the stored copy:`, err);
-        return false;
-      }
-    }
-    function loadServerCache(options) {
-      if (!JE.pluginConfig?.TagCacheServerMode) {
-        console.log(`${logPrefix} Server cache mode disabled`);
-        return Promise.resolve();
-      }
-      if (s.perCardThisSession) return Promise.resolve();
-      const epoch = JE.session ? JE.session.getEpoch() : 0;
-      if (s.loadInFlight && !options?.forceDownload && s.loadInFlightEpoch === epoch) return s.loadInFlight;
-      const previous = s.loadInFlight;
-      const load = (async () => {
-        if (previous) await previous;
-        try {
-          if (!deps.apiClient().getCurrentUserId()) return;
-          if (!options?.forceDownload && await restoreStoredCache()) {
-            await deps.fetchDelta();
-            return;
-          }
-          await downloadFullCache({ fresh: !!options?.forceDownload });
-        } catch (err) {
-          releaseStoreGate();
-          console.warn(`${logPrefix} Failed to load server cache, using batch fallback:`, err);
-          if (!s.serverCache) s.skipStoreThisSession = true;
-          if (export12(err) === 404 && JE.tagCacheStore?.available()) {
-            const scope = cacheScope();
-            if (scope) JE.tagCacheStore.clearScope(scope).catch(() => {
-            });
-          }
-        }
-      })();
-      s.loadInFlight = load;
-      s.loadInFlightEpoch = epoch;
-      load.finally(() => {
-        if (s.loadInFlight === load) s.loadInFlight = null;
-      });
-      return load;
-    }
-    function refreshServerCache() {
-      if (s.refreshInFlight) return s.refreshInFlight;
-      const refresh = deps.refreshServerCacheCore();
-      s.refreshInFlight = refresh;
-      refresh.finally(() => {
-        if (s.refreshInFlight === refresh) s.refreshInFlight = null;
-      });
-      return refresh;
-    }
-    async function waitForServerCache(ready, options) {
-      if (!JE.pluginConfig?.TagCacheServerMode) return false;
-      const wait = ++s.serverCacheWait;
-      const epoch = JE.session ? JE.session.getEpoch() : 0;
-      const ended = () => wait !== s.serverCacheWait || JE.session && !JE.session.isCurrent(epoch);
-      for (const delay of options?.delays || SERVER_CACHE_WAIT_DELAYS) {
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        if (ended()) return false;
-        try {
-          await refreshServerCache();
-        } catch {
-        }
-        if (ended()) return false;
-        if (s.serverCache && ready(s.serverCache.values())) return true;
-      }
-      return false;
-    }
-    return { applyReviewRatings, dropServerCache, releaseStoreGate, queuePersist, persistDelta, downloadFullCache, loadServerCache, refreshServerCache, waitForServerCache };
+    return { getFirstEpisode, warmFirstEpisodes, getParentSeries, warmParentSeries };
   }
 
   // client/src/features/media-tags/pipeline/tag-pipeline.ts
+  var START_RETRY_MS = 100;
+  var MAX_POSTPONED_STARTS = 600;
+  var BODY_PRIORITY = 5;
+  var OVERLAY_SELECTOR = OVERLAYS.map((name) => `.${name}-overlay-container`).join(", ");
+  var TAGGED_SELECTOR = TAGGED_ATTRIBUTES.map((name) => `[${name}]`).join(", ");
+  function navigationRoute() {
+    const url = new URL(window.location.href);
+    const [hashPath, hashQuery = ""] = url.hash.split("?");
+    const params = new URLSearchParams(hashQuery);
+    for (const [name, value] of url.searchParams) params.append(name, value);
+    params.delete("query");
+    params.sort();
+    return `${url.pathname}${hashPath}?${params}`;
+  }
   function createTagPipeline(JE) {
     const s = createPipelineState(JE);
     const deps = {};
@@ -1635,16 +1804,24 @@
       createItemFacts(s, JE, deps),
       createRenderers(s, JE, deps),
       createSeriesLookup(s, JE, deps),
-      createServerCache(s, JE, deps),
-      createDeltaSync(s, JE, deps),
+      createHeldEntries(s, JE, deps),
+      createRecentEntries(s, JE, deps),
+      createReviewRatings(s),
       createLookFacts(s, JE, deps),
+      createKeptCards(s, JE, deps),
       createScan(s, JE, deps),
       createQueue(s, JE, deps)
     );
+    let postponedStarts = 0;
     function initialize() {
       if (!JE.helpers?.onBodyMutation) {
-        console.warn(`${logPrefix} helpers.onBodyMutation not available, retrying...`);
-        setTimeout(initialize, 100);
+        postponedStarts++;
+        if (postponedStarts > MAX_POSTPONED_STARTS) {
+          console.error(`${logPrefix} helpers.onBodyMutation never became available; tags stay off`);
+          return;
+        }
+        if (postponedStarts === 1) console.warn(`${logPrefix} helpers.onBodyMutation not available, retrying...`);
+        setTimeout(initialize, START_RETRY_MS);
         return;
       }
       if (s.pipelineStarted) return;
@@ -1655,14 +1832,7 @@
       }
       s.startWhenRendererRegisters = false;
       s.pipelineStarted = true;
-      JE.helpers.onBodyMutation("tag-pipeline", (mutations) => {
-        for (let i = 0; i < mutations.length; i++) {
-          if (mutations[i]?.addedNodes.length) {
-            deps.scheduleScan();
-            return;
-          }
-        }
-      }, { priority: 0 });
+      JE.helpers.onBodyMutation("tag-pipeline", deps.onPageAdditions, { priority: BODY_PRIORITY });
       const createObserver = JE.core?.dom?.createObserver || JE.helpers?.createObserver;
       if (typeof createObserver === "function") {
         const observer = createObserver("tag-pipeline-card-identity", deps.releaseReusedCards, document.body, {
@@ -1674,21 +1844,19 @@
         if (observer instanceof MutationObserver) deps.adoptIdentityObserver(observer);
       }
       if (JE.helpers.onNavigate) {
-        s.lastNavigationRoute = deps.navigationRoute();
+        s.lastNavigationRoute = navigationRoute();
         JE.helpers.onNavigate(() => {
-          const route = deps.navigationRoute();
+          const route = navigationRoute();
           if (route === s.lastNavigationRoute) return;
           s.lastNavigationRoute = route;
           deps.advanceBatchGeneration();
-          s.scanGeneration++;
-          for (const entry of [...s.requestQueue, ...s.activeBatch]) s.processedCards.delete(entry.el);
           s.firstEpisodeCache.clear();
           s.parentSeriesCache.clear();
+          const cancelled = [...s.requestQueue, ...s.activeBatch].map(({ el }) => el);
           s.requestQueue = [];
           if (s.fetchTimer) clearTimeout(s.fetchTimer);
           s.fetchTimer = null;
-          deps.scheduleNavigationRefresh();
-          deps.scheduleScan();
+          deps.pageLeft(cancelled);
         });
       }
       if (JE.helpers?.addCSS) {
@@ -1717,7 +1885,7 @@
                 @supports (container-type: inline-size) {
                     .je-tag-host { container-type: inline-size; }
                     html:not(.layout-mobile) .je-tag-host .quality-overlay-container { gap: calc(clamp(1px, 1.8cqw, 4px) * var(--je-tag-scale, 1) * var(--je-tag-gap, 1)); }
-                    html:not(.layout-mobile) .je-tag-host :is(.quality-overlay-label, .language-chip) {
+                    html:not(.layout-mobile) .je-tag-host .quality-overlay-label, html:not(.layout-mobile) .je-tag-host .language-chip {
                         font-size: calc(clamp(9px, 6.6cqw, 13.6px) * var(--je-tag-scale, 1));
                         padding: calc(clamp(0px, 0.6cqw, 2px) * var(--je-tag-scale, 1)) calc(clamp(4px, 4.2cqw, 10px) * var(--je-tag-scale, 1));
                         border-radius: calc(clamp(2px, 2.4cqw, 5px) * var(--je-tag-scale, 1));
@@ -1752,32 +1920,65 @@
           document.body.classList.add("je-tags-hide-on-hover");
         }
       }
-      deps.loadServerCache().then(() => {
-        s.processedCards = /* @__PURE__ */ new WeakSet();
-        deps.runScan();
-      });
+      const firstPosters = JE.loader?.firstView?.();
+      if (firstPosters) deps.holdDrawing(firstPosters);
+      start();
       console.log(`${logPrefix} Initialized`);
+    }
+    function start() {
+      deps.loadRecent();
+      deps.scanPage();
+    }
+    function forgetDrawnTags(signedOut = false) {
+      deps.dropRecent(signedOut);
+      forgetFacts();
+      clearProcessed();
+      try {
+        document.querySelectorAll(OVERLAY_SELECTOR).forEach((el) => el.remove());
+        document.querySelectorAll(TAGGED_SELECTOR).forEach((el) => {
+          for (const name of TAGGED_ATTRIBUTES) el.removeAttribute(name);
+        });
+        JE.core.tagLayout?.clearAll();
+      } catch (err) {
+        console.warn(`${logPrefix} Could not clear the tags on the page:`, err);
+      }
+    }
+    function forgetFacts() {
+      deps.forgetEntries();
+      for (const renderer of s.renderers.values()) {
+        try {
+          renderer.onServerCacheRefresh?.(null);
+        } catch (err) {
+          console.warn(`${logPrefix} A renderer could not drop its tag data:`, err);
+        }
+      }
+    }
+    function clearProcessed() {
+      deps.resetCards();
+      s.requestQueue = [];
+      deps.advanceBatchGeneration();
+      s.firstEpisodeCache.clear();
+      s.parentSeriesCache.clear();
     }
     const api = {
       registerRenderer: deps.registerRenderer,
       initialize,
       getFirstEpisode: deps.getFirstEpisode,
       getParentSeries: deps.getParentSeries,
-      lookupServerEntries: deps.lookupServerEntries,
       rememberItemFacts: deps.rememberItemFacts,
       peekItemFacts: deps.peekItemFacts,
       itemFactsExpiry: deps.itemFactsExpiry,
       lookupItemFacts: deps.lookupItemFacts,
       peekSeasonFacts: deps.peekSeasonFacts,
       /**
-       * The caller-filtered server tag-cache entry already in memory for an
+       * The user's tag entry already in memory for an
        * item, without fetching (the status renderer reads parent facts, the
        * tag look lock reads an item's library and genres). The shared entry
        * is read-only; a memory miss is null.
        * @param itemId - Normalised item id.
        * */
       peekServerEntry(itemId) {
-        return s.serverCache?.get(itemId) || null;
+        return deps.heldEntry(itemId)?.entry ?? null;
       },
       /** @param name - Renderer name (e.g. 'quality'). */
       getRenderer(name) {
@@ -1785,25 +1986,21 @@
       },
       /** The item data an item's cards are matched on by tag look rules (server entry, remembered, else fetched). */
       itemLookFacts: deps.itemLookFacts,
-      /**
-       * Every server tag-cache entry in memory (empty without one).
-       * */
-      serverEntries() {
-        return s.serverCache ? s.serverCache.values() : [];
-      },
+      /** Every tag entry in memory: those of the cards seen last. */
+      serverEntries: deps.heldEntries,
       waitForServerCache: deps.waitForServerCache,
       /** End the running waitForServerCache() (it resolves false). */
       stopWaitingForServerCache() {
         s.serverCacheWait++;
       },
       /**
-       * Review rating averages that came with the server cache, once the
-       * load or refresh in flight has settled: Map<"mediaType:tmdbKey",
-       * average>, or null when the server cache (or the poster chips) is
-       * off — the user review tags then ask /reviews/ratings themselves.
+       * Review rating averages that came with the tag entries, once the
+       * requests in flight are answered: Map<"mediaType:tmdbKey",
+       * average>, or null when none came (the server's index or the poster chips are
+       * off) — the user review tags then ask /reviews/ratings themselves.
        * */
       getReviewRatings() {
-        return (s.loadInFlight || s.refreshInFlight || Promise.resolve()).then(() => s.reviewRatings);
+        return deps.asksAnswered().then(() => s.reviewRatings);
       },
       /**
        * The review rating averages already at hand, without waiting.
@@ -1811,7 +2008,6 @@
       peekReviewRatings() {
         return s.reviewRatings;
       },
-      /** @returns Bumped each time the review rating averages are replaced. */
       /** @returns performance.now() when the request behind the current review averages started (0 = none). */
       getReviewRatingsRequestedAt() {
         return s.reviewRatingsRequestedAt;
@@ -1833,108 +2029,46 @@
         s.reviewRatingsListeners.add(listener);
       },
       // For reinitialize support
-      clearProcessed() {
-        s.processedCards = /* @__PURE__ */ new WeakSet();
-        s.requestQueue = [];
-        deps.advanceBatchGeneration();
-        s.scanGeneration++;
-        s.firstEpisodeCache.clear();
-        s.parentSeriesCache.clear();
-      },
-      // Bust the server cache so the next scan re-fetches everything through the
-      // spoiler-strip pipeline. Used after toggling Spoiler Guard so newly-eligible
-      // items lose their cached unstripped tag data.
+      clearProcessed,
       /**
-       * @param [options] - reuseStored keeps the
-       *   browser's stored copy as the source (a user switch: the incoming
-       *   user's own copy is still theirs); by default the copy is dropped
-       *   and rewritten from a full download, because its per-user strip is
-       *   what a Spoiler Guard toggle just changed.
+       * Ask for every card's tags anew, and take the ones on the page off meanwhile: this user just changed what
+       * Spoiler Guard strips from them.
        */
-      async invalidateServerCache(options) {
+      async invalidateServerCache() {
         s.tagStripRevision = null;
         if (!s.pipelineStarted) return;
-        s.isInvalidating = true;
-        try {
-          deps.dropServerCache();
-          s.tagStripRevision = null;
-          s.processedCards = /* @__PURE__ */ new WeakSet();
-          s.requestQueue = [];
-          deps.advanceBatchGeneration();
-          s.scanGeneration++;
-          s.firstEpisodeCache.clear();
-          s.parentSeriesCache.clear();
-          for (const [, renderer] of s.renderers) {
-            if (renderer.onServerCacheRefresh) {
-              try {
-                renderer.onServerCacheRefresh(null);
-              } catch {
-              }
-            }
-          }
-          try {
-            document.querySelectorAll(
-              ".quality-overlay-container, .rating-overlay-container, .genre-overlay-container, .language-overlay-container, .age-rating-overlay-container, .status-overlay-container, .awards-overlay-container, .logo-overlay-container, .custom-overlay-container"
-            ).forEach(function(el) {
-              el.remove();
-            });
-            document.querySelectorAll(
-              "[data-je-quality-tagged], [data-je-rating-tagged], [data-je-genre-tagged], [data-je-language-tagged], [data-je-age-rating-tagged], [data-je-status-tagged], [data-je-awards-tagged], [data-je-logo-tagged], [data-je-custom-tagged]"
-            ).forEach(function(el) {
-              delete el.dataset.jeQualityTagged;
-              delete el.dataset.jeRatingTagged;
-              delete el.dataset.jeGenreTagged;
-              delete el.dataset.jeLanguageTagged;
-              delete el.dataset.jeAgeRatingTagged;
-              delete el.dataset.jeStatusTagged;
-              delete el.dataset.jeAwardsTagged;
-              delete el.dataset.jeLogoTagged;
-              delete el.dataset.jeCustomTagged;
-            });
-            JE.core.tagLayout?.clearAll();
-          } catch (domErr) {
-            console.warn(`${logPrefix} overlay cleanup during invalidate failed:`, domErr);
-          }
-          const forceDownload = !options?.reuseStored;
-          if (deps.anyTagTypeEnabled()) {
-            s.deferredLoad = null;
-            await deps.loadServerCache({ forceDownload });
-            s.processedCards = /* @__PURE__ */ new WeakSet();
-          } else {
-            s.deferredLoad = { forceDownload: forceDownload || !!s.deferredLoad?.forceDownload };
-          }
-        } catch (e) {
-          console.warn(`${logPrefix} invalidateServerCache failed:`, e);
-        } finally {
-          s.isInvalidating = false;
-        }
-        try {
-          deps.runScan();
-        } catch (e) {
-          console.warn(`${logPrefix} post-invalidate scan failed:`, e);
-        }
+        forgetDrawnTags();
+        deps.scanPage();
       },
-      scheduleScan: deps.scheduleScan
+      scheduleScan: deps.scheduleScan,
+      scanIfDue: deps.scanIfDue,
+      redraw: deps.redraw,
+      askAnew: deps.askAnew
     };
-    Object.assign(deps, { initialize, api });
+    Object.assign(deps, { initialize, forgetDrawnTags, api });
     JE.tagPipeline = api;
+    followSettings(JE, (anew) => {
+      s.indexOff = false;
+      if (!s.pipelineStarted) return;
+      if (anew) {
+        forgetFacts();
+        s.lookFacts = null;
+        deps.outdateAll();
+      }
+      deps.loadRecent();
+    });
     JE.session?.onUserChange("tag-pipeline", () => {
-      deps.dropServerCache();
+      forgetDrawnTags(true);
       s.tagStripRevision = null;
+      s.indexOff = false;
       s.lookFacts = null;
       s.reviewRatings = null;
+      s.reviewRevision = null;
       s.reviewRatingsRequestedAt = 0;
-      s.skipStoreThisSession = false;
-      s.perCardThisSession = false;
-      api.clearProcessed();
     });
     document.addEventListener("je:user-data-loaded", () => {
       JE.reinitializeTagLayout?.();
-      const startedThisSwitch = s.loadStartedForEpoch !== null && s.loadStartedForEpoch === JE.session?.getEpoch?.();
-      s.loadStartedForEpoch = null;
-      if (startedThisSwitch) return;
-      api.invalidateServerCache({ reuseStored: true }).catch(() => {
-      });
+      if (s.pipelineStarted) start();
     });
     console.log(`${logPrefix} Module loaded`);
   }

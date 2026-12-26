@@ -1,6 +1,8 @@
 /** Color-coded backgrounds for official media ratings on the item details page. */
 import { bridge } from './host';
-import type { ColoredRatingsBridge, ObserverHandleLike, Unregister } from './host';
+import type { ColoredRatingsBridge } from './host';
+import type { Undo } from '../../core/live';
+import { liveFeature } from '../shared/live-feature';
 import { normalizeRating } from './rating-domain';
 
 const JE = bridge<ColoredRatingsBridge>('Colored ratings');
@@ -12,14 +14,11 @@ const CONFIG = {
     cssId: 'jellyfin-ratings-style'
 };
 
-let observer: ObserverHandleLike | null = null;
-let navigationUnsubscribers: (Unregister | undefined | void)[] = [];
+/** What Jellyfin had written on a rating before it was coloured. */
+interface Before { text: string; label: boolean; title: boolean }
+const before = new WeakMap<Element, Before>();
 let debounceTimer: number | null = null;
-let processedElements = new WeakSet<Element>();
-
-function isFeatureEnabled(): boolean {
-    return Boolean(JE.pluginConfig?.ColoredRatingsEnabled);
-}
+let running = false;
 
 function injectCSS(): void {
     if (document.getElementById(CONFIG.cssId)) return;
@@ -36,64 +35,73 @@ function injectCSS(): void {
 }
 
 function processRatingElements(): void {
+    if (!running) return;
     try {
         document.querySelectorAll(CONFIG.targetSelector).forEach(element => {
-            if (processedElements.has(element) && element.textContent?.trim() === element.getAttribute(CONFIG.attributeName)) return;
             const ratingText = element.textContent?.trim();
             if (!ratingText) return;
             const normalizedRating = normalizeRating(ratingText);
             if (element.getAttribute(CONFIG.attributeName) === normalizedRating) return;
+            const was = before.get(element);
+            const label = was?.label ?? !!element.getAttribute('aria-label'), title = was?.title ?? !!element.getAttribute('title');
+            before.set(element, { text: ratingText, label, title });
             element.setAttribute(CONFIG.attributeName, normalizedRating);
             if (normalizedRating.startsWith('FSK-')) element.textContent = normalizedRating;
-            processedElements.add(element);
-            if (!element.getAttribute('aria-label')) element.setAttribute('aria-label', `Content rated ${normalizedRating}`);
-            if (!element.getAttribute('title')) element.setAttribute('title', `Rating: ${normalizedRating}`);
+            if (!label) element.setAttribute('aria-label', JE.t('age_rating_label', { rating: normalizedRating }));
+            if (!title) element.setAttribute('title', JE.t('age_rating_tooltip', { rating: normalizedRating }));
         });
     } catch (error) {
         console.error('🪼 Jellyfin Enhanced: Error processing rating elements', error);
     }
 }
+/** The ratings as Jellyfin wrote them. */
+function restoreRatingElements(): void {
+    document.querySelectorAll(`${CONFIG.targetSelector}[${CONFIG.attributeName}]`).forEach(element => {
+        const was = before.get(element);
+        if (was && element.textContent?.trim() === element.getAttribute(CONFIG.attributeName)) element.textContent = was.text;
+        if (!was?.label) element.removeAttribute('aria-label');
+        if (!was?.title) element.removeAttribute('title');
+        element.removeAttribute(CONFIG.attributeName);
+        before.delete(element);
+    });
+}
 
 function debouncedProcess(): void {
+    if (!running) return;
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(processRatingElements, CONFIG.debounceDelay);
 }
 
-function setupMutationObserver(): boolean {
-    if (!window.MutationObserver) return false;
-    try {
-        // Any added element may be (or contain) a rating box, so the cheap,
-        // idempotent pass runs for any of them. Jellyfin writes the rating via
-        // textContent: a childList mutation on the element itself.
-        const callback = (mutations: MutationRecord[]) => {
-            for (const mutation of mutations) {
-                if (mutation.type !== 'childList') continue;
-                for (const added of mutation.addedNodes) {
-                    if (added.nodeType === Node.ELEMENT_NODE) {
-                        debouncedProcess();
-                        return;
-                    }
-                }
-                const target = mutation.target;
-                if (target instanceof Element && (target.matches(CONFIG.targetSelector) || target.closest(CONFIG.targetSelector))) {
+function setupMutationObserver(undo: Undo): void {
+    if (!window.MutationObserver) return;
+    // Any added element may be (or contain) a rating box, so the cheap,
+    // idempotent pass runs for any of them. Jellyfin writes the rating via
+    // textContent: a childList mutation on the element itself.
+    const callback = (mutations: MutationRecord[]) => {
+        for (const mutation of mutations) {
+            if (mutation.type !== 'childList') continue;
+            for (const added of mutation.addedNodes) {
+                if (added.nodeType === Node.ELEMENT_NODE) {
                     debouncedProcess();
                     return;
                 }
             }
-        };
-        // childList + subtree on body routes through the shared multiplexed observer.
-        const createObserver = JE.helpers?.createObserver;
-        if (createObserver) {
-            observer = createObserver.call(JE.helpers, 'colored-ratings', callback, document.body, { childList: true, subtree: true }) || null;
-        } else {
-            const native = new MutationObserver(callback);
-            native.observe(document.body, { childList: true, subtree: true });
-            observer = native;
+            const target = mutation.target;
+            if (target instanceof Element && (target.matches(CONFIG.targetSelector) || target.closest(CONFIG.targetSelector))) {
+                debouncedProcess();
+                return;
+            }
         }
-        return true;
-    } catch (error) {
-        console.error('🪼 Jellyfin Enhanced: Failed to setup ratings observer', error);
-        return false;
+    };
+    // Jellyfin writes them on item pages and in list rows, never in a card.
+    const helpers = JE.helpers;
+    if (helpers?.onBodyMutation) {
+        const watching = helpers.onBodyMutation('colored-ratings', callback, { outsideCards: true });
+        undo(() => { watching?.unsubscribe(); });
+    } else {
+        const native = new MutationObserver(callback);
+        native.observe(document.body, { childList: true, subtree: true });
+        undo(native);
     }
 }
 
@@ -101,58 +109,36 @@ function setupMutationObserver(): boolean {
  * Re-check after navigation and view show: a cached detail page re-shown by
  * a class toggle alone produces no childList mutation.
  */
-function setupNavigationTriggers(): void {
+function watchNavigation(undo: Undo): void {
     const helpers = JE.helpers;
     if (!helpers?.onNavigate) return;
-    navigationUnsubscribers.push(helpers.onNavigate(() => {
-        if (!isFeatureEnabled()) return;
-        setTimeout(processRatingElements, 500);
-    }));
-    navigationUnsubscribers.push(helpers.onViewPage?.(() => {
-        if (isFeatureEnabled()) debouncedProcess();
-    }));
+    undo(helpers.onNavigate(() => { setTimeout(processRatingElements, 500); }));
+    undo(helpers.onViewPage?.(debouncedProcess));
+    const shown = () => { if (document.visibilityState === 'visible') setTimeout(processRatingElements, 100); };
+    document.addEventListener('visibilitychange', shown);
+    undo(() => { document.removeEventListener('visibilitychange', shown); });
 }
 
-/** Kept for the pause screen, which pauses/resumes the (removed) polling; a resume re-checks. */
-function pausePolling(): void {}
-function resumePolling(): void {
-    if (isFeatureEnabled()) debouncedProcess();
-}
-
-function cleanup(): void {
-    if (observer) {
-        observer.disconnect();
-        observer = null;
+JE.initializeColoredRatings = liveFeature(JE, {
+    name: 'colored-ratings', config: ['ColoredRatingsEnabled'], words: true,
+    enabled: () => Boolean(JE.pluginConfig?.ColoredRatingsEnabled),
+    start(undo) {
+        running = true;
+        injectCSS();
+        undo(() => {
+            running = false;
+            if (debounceTimer) clearTimeout(debounceTimer);
+            debounceTimer = null;
+            restoreRatingElements();
+            document.getElementById(CONFIG.cssId)?.remove();
+        });
+        processRatingElements();
+        setupMutationObserver(undo);
+        watchNavigation(undo);
     }
-    for (const unsubscribe of navigationUnsubscribers) {
-        try { if (typeof unsubscribe === 'function') unsubscribe(); } catch { /* ignore */ }
-    }
-    navigationUnsubscribers = [];
-    if (debounceTimer) {
-        clearTimeout(debounceTimer);
-        debounceTimer = null;
-    }
-    processedElements = new WeakSet();
-}
-
-function initialize(): void {
-    cleanup();
-    if (!isFeatureEnabled()) return;
-    injectCSS();
-    processRatingElements();
-    setupMutationObserver();
-    setupNavigationTriggers();
-}
-
-if (typeof document.visibilityState !== 'undefined') {
-    document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && isFeatureEnabled()) setTimeout(processRatingElements, 100);
-    });
-}
-window.addEventListener('beforeunload', cleanup);
-JE.initializeColoredRatings = initialize;
+});
 // Shared with poster age-rating badges, so they pick the same [rating=...] colour key.
 JE.normalizeOfficialRating = normalizeRating;
-// The pause screen controls these
-JE.pauseRatingsPolling = pausePolling;
-JE.resumeRatingsPolling = resumePolling;
+// For the pause screen, which pauses and resumes the (removed) polling: a resume checks again.
+JE.pauseRatingsPolling = () => {};
+JE.resumeRatingsPolling = debouncedProcess;

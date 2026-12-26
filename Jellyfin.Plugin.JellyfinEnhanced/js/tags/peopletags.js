@@ -30,6 +30,21 @@
     return host.ApiClient;
   }
 
+  // client/src/features/media-tags/types/people/people-live.ts
+  function followPeopleTags({ core: JE }) {
+    JE.live?.feature({
+      name: "people-tags",
+      config: ["PeopleTagsEnabled"],
+      settings: ["peopleTagsEnabled"],
+      words: true,
+      apply() {
+        for (const el of document.querySelectorAll(".je-people-place-banner, .je-people-age-container")) el.remove();
+        for (const el of document.querySelectorAll(".je-deceased-poster")) el.classList.remove("je-deceased-poster");
+        JE.initializePeopleTags?.();
+      }
+    });
+  }
+
   // client/src/features/media-tags/pipeline/dto.ts
   var EMPTY = Object.freeze({});
   function isRecord(value) {
@@ -311,8 +326,8 @@
   function isHotPerson(value) {
     return isRecord(value) && isRecord(value.data) && typeof value.timestamp === "number";
   }
-  function createPeopleTags(ctx) {
-    const JE = ctx.core;
+  function createPeopleTags(ctx2) {
+    const JE = ctx2.core;
     JE.initializePeopleTags = function() {
       if (!JE.currentSettings?.peopleTagsEnabled) {
         console.log("🪼 Jellyfin Enhanced: People Tags: Feature is disabled in settings.");
@@ -326,7 +341,7 @@
         "JellyfinEnhanced-peopleTagsCacheIdentityOwner"
       ];
       const MAX_CACHED_PEOPLE = 3e3;
-      const CACHE_TTL = Number(JE.pluginConfig?.TagsCacheTtlDays || 30) * 24 * 60 * 60 * 1e3;
+      const cacheTtl = () => Number(JE.pluginConfig?.TagsCacheTtlDays || 30) * 24 * 60 * 60 * 1e3;
       const BATCH_SIZE = 100;
       const FIRST_CHUNK_SIZE = 8;
       const RETRY_DELAYS_MS = [1e3, 3e3];
@@ -336,14 +351,14 @@
       let peopleStore = /* @__PURE__ */ new Map();
       try {
         for (const key of LEGACY_KEYS) localStorage.removeItem(key);
-        const loaded = loadPeopleStore(localStorage.getItem(CACHE_KEY), storeOwner, Date.now(), CACHE_TTL, MAX_CACHED_PEOPLE);
+        const loaded = loadPeopleStore(localStorage.getItem(CACHE_KEY), storeOwner, Date.now(), cacheTtl(), MAX_CACHED_PEOPLE);
         peopleStore = loaded.people;
         if (loaded.rewrite) persistPeopleStore();
       } catch (e) {
         console.warn(`${logPrefix} Could not read people cache`, e);
         peopleStore = /* @__PURE__ */ new Map();
       }
-      const Hot = JE._hotCache = JE._hotCache || { ttl: CACHE_TTL };
+      const Hot = JE._hotCache = JE._hotCache || { ttl: cacheTtl() };
       const sharedHot = Hot.peopleTags;
       const hotPeople = typeof sharedHot === "object" ? sharedHot : /* @__PURE__ */ new Map();
       Hot.peopleTags = hotPeople;
@@ -500,9 +515,9 @@
       }
       function getCachedFacts(personKey, now) {
         const hot = hotPeople.get(personKey);
-        if (isHotPerson(hot) && now - hot.timestamp < CACHE_TTL) return hot.data;
+        if (isHotPerson(hot) && now - hot.timestamp < cacheTtl()) return hot.data;
         const entry = peopleStore.get(personKey);
-        if (entry && now - entry.ts < CACHE_TTL) {
+        if (entry && now - entry.ts < cacheTtl()) {
           const data = { birthDate: entry.b, deathDate: entry.d, birthPlace: entry.p };
           hotPeople.set(personKey, { data, timestamp: entry.ts });
           return data;
@@ -692,6 +707,8 @@
             `;
         const icon = document.createElement("span");
         icon.className = "je-msym-rounded je-people-age-icon";
+        icon.setAttribute("aria-hidden", "true");
+        icon.setAttribute("translate", "no");
         icon.textContent = iconName;
         icon.style.cssText = "font-size: 13px;";
         ageChip.appendChild(icon);
@@ -753,6 +770,8 @@
           }
           const locationIcon = document.createElement("span");
           locationIcon.className = "je-msym-rounded je-people-place-icon";
+          locationIcon.setAttribute("aria-hidden", "true");
+          locationIcon.setAttribute("translate", "no");
           locationIcon.textContent = "place";
           locationIcon.style.cssText = "font-size: 14px; opacity: 0.9;";
           placeContainer.appendChild(locationIcon);
@@ -1056,7 +1075,7 @@
           }
         );
         handlePeopleTags();
-        ctx.own.peopleTags = JE.peopleTags = { prefetch, leave };
+        ctx2.own.peopleTags = JE.peopleTags = { prefetch, leave };
         console.debug(`${logPrefix} Initialization complete`);
       }
       initialize();
@@ -1064,7 +1083,9 @@
   }
 
   // client/src/features/media-tags/types/people/peopletags-entry.ts
-  createPeopleTags(mediaTagsContext());
+  var ctx = mediaTagsContext();
+  createPeopleTags(ctx);
+  followPeopleTags(ctx);
 })();
 })();
 //# sourceMappingURL=peopletags.js.map

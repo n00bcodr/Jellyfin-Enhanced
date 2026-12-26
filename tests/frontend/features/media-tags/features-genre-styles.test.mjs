@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHarness } from '../../helpers/harness.mjs';
+import { sharedWindow } from '../../helpers/shared-window.mjs';
 import { repositoryRoot } from '../../helpers/discovery.mjs';
 
 // Per-genre Tag Styles: each genre chip carries its canonical genre (data-je-genre), the
@@ -16,20 +17,26 @@ const rgb = (css) => {
   return a === undefined || a === 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${a})`;
 };
 
+const clientPage = sharedWindow({
+  open() {
+    const h = createHarness({
+      JE: {
+        currentSettings: { genreTagsEnabled: true }, pluginConfig: {}, t: key => key,
+        tagPipeline: { registerRenderer(name, renderer) { this[name] = renderer; }, clearProcessed() {}, scheduleScan() {} }
+      }
+    });
+    for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'tags/tag-styles.js', 'tags/genretags.js']) h.load(file);
+    return h;
+  },
+  reset: h => h.JE.initializeGenreTags(),
+});
+
 /**
  * genretags.js and tag-styles.js as the client loads them, with a captured pipeline.
  * @returns {Object} The harness, plus render(genres) → the chip elements.
  */
 function client(t) {
-  const h = createHarness({
-    JE: {
-      currentSettings: { genreTagsEnabled: true }, pluginConfig: {}, t: key => key,
-      tagPipeline: { registerRenderer(name, renderer) { this[name] = renderer; }, clearProcessed() {}, scheduleScan() {} }
-    }
-  });
-  t.after(() => h.close());
-  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'tags/tag-styles.js', 'tags/genretags.js']) h.load(file);
-  h.JE.initializeGenreTags();
+  const h = clientPage(t);
   // The module's own stylesheet (the built-in colours), as the pipeline injects it.
   h.JE.tagPipeline.genre.injectCss();
   // Each render gets a card of its own (a card is tagged once).
@@ -72,6 +79,23 @@ test('every genre chip carries its canonical genre, aliases and translations inc
   }
 });
 
+test('drawing genres does not search the page for a video player on every poster, and draws none while one is there', t => {
+  const h = client(t), { document } = h;
+  const query = document.querySelector;
+  const searched = [];
+  document.querySelector = selector => { searched.push(selector); return query.call(document, selector); };
+  t.after(() => { delete document.querySelector; });
+  for (let i = 0; i < 10; i++) assert.equal(h.render(['Horror']).length, 1);
+  assert.deepEqual(searched.filter(selector => selector.includes('videoPlayerContainer')), []);
+  // jellyfin-web: document.body.insertBefore(the player's container, document.body.firstChild).
+  const player = document.createElement('div');
+  player.className = 'videoPlayerContainer videoPlayerContainer-onTop';
+  document.body.insertBefore(player, document.body.firstChild);
+  assert.equal(h.render(['Horror']).length, 0);
+  player.remove();
+  assert.equal(h.render(['Horror']).length, 1);
+});
+
 test('the stylesheet colours each genre by its label, over the group colour and the built-in one', t => {
   const h = client(t);
   const chips = fixture.cases.map(c => h.render([c.genre])[0]);
@@ -94,12 +118,14 @@ test('the stylesheet colours each genre by its label, over the group colour and 
 test('documents without colours of a single genre draw exactly the stylesheet 832dffb7 drew, genre names included', t => {
   // fixture.legacy: the server's genre model for each (GenreStyleTests checks it) and 832dffb7's stylesheet for it.
   assert.equal(fixture.legacy.length, 9);
+  // The rule for the icons of a rating is two since: the browser looks each up by its class (tag-styles-indexed.test.mjs).
+  const icons = ':is(.rating-star-icon, .je-userreview-icon)', apart = css => css.split('\n').flatMap(rule => rule.includes(icons) ? ['.rating-star-icon', '.je-userreview-icon'].map(icon => rule.replace(icons, icon)) : rule).join('\n');
   for (const entry of fixture.legacy) {
     // Flush-only ring variables do not change this legacy non-Flush stylesheet's paint.
     const css = client(t).JE.tagStyles.buildCss({ preset: entry.preset, genre: entry.genre })
       .replace(/ --je-tag-ring-color: [^;]+; outline-color: [^;]+;/g, '')
       .split('\n').filter(rule => !rule.includes('.language-chip')).join('\n');
-    assert.equal(css, entry.css, entry.name);
+    assert.equal(css, apart(entry.css), entry.name);
   }
   const h = client(t);
   const [horror] = h.render(['Horror']);
@@ -161,19 +187,25 @@ const catalog = {
   genreIcons: Object.fromEntries(genreLabels.map(l => [l.key, l.key === 'other' ? table.defaultIcon : table.names.English[l.key]]))
 };
 
+const editorPage = sharedWindow({
+  open() {
+    const h = createHarness({
+      JE: { t: (key, params) => `«${key}${params ? ` ${Object.values(params).join(" ")}` : ""}»` },
+      apiClient: { ajax: async () => catalog }, globals: { jeCdnUrl: path => path }
+    });
+    h.window.HTMLCanvasElement.prototype.getContext = () => {
+      let fill = '#000000';
+      return { get fillStyle() { return fill; }, set fillStyle(v) { if (/^(#[0-9a-f]{6}|rgba?\([\d.,\s]+\))$/i.test(String(v).trim())) fill = String(v).trim().toLowerCase(); } };
+    };
+    h.load('tags/tag-styles.js');
+    h.load('enhanced/admintags/tag-styles-editor.js');
+    return h;
+  },
+  reset(h) { h.document.body.innerHTML = '<div id="jeTaRoot"><input id="tagStylesEnabled" type="checkbox" checked><div id="tagStylesBody"></div></div>'; },
+});
+
 async function editor(t, json = '', preset = 'default') {
-  const h = createHarness({
-    html: '<div id="jeTaRoot"><input id="tagStylesEnabled" type="checkbox" checked><div id="tagStylesBody"></div></div>',
-    JE: { t: (key, params) => `«${key}${params ? ` ${Object.values(params).join(" ")}` : ""}»` },
-    apiClient: { ajax: async () => catalog }, globals: { jeCdnUrl: path => path }
-  });
-  t.after(() => h.close());
-  h.window.HTMLCanvasElement.prototype.getContext = () => {
-    let fill = '#000000';
-    return { get fillStyle() { return fill; }, set fillStyle(v) { if (/^(#[0-9a-f]{6}|rgba?\([\d.,\s]+\))$/i.test(String(v).trim())) fill = String(v).trim().toLowerCase(); } };
-  };
-  h.load('tags/tag-styles.js');
-  h.load('enhanced/admintags/tag-styles-editor.js');
+  const h = editorPage(t);
   h.document.querySelector('#tagStylesBody').innerHTML = h.JE.adminTags.EDITOR_HTML;
   const ed = h.JE.adminTags.createTagStylesEditor(h.document.querySelector('#jeTaRoot'));
   ed.load(json, preset);
@@ -372,4 +404,28 @@ test('a season card shows its own genres, else its series\', from the cache and 
   h.JE.tagPipeline.genre.renderFromServerCache(cachedInherited, { Type: 'Season', Genres: ['Drama'] });
   assert.deepEqual(names(inherited), names(cachedInherited), 'a genre-less season shows its series\' genres');
   assert.notDeepEqual(names(own), names(inherited));
+  const episodes = host();
+  h.JE.tagPipeline.genre.render(episodes, { Type: 'Season', Id: 's3', Genres: [] }, { parentSeries: { Type: 'Series', Genres: [] }, firstEpisode: { Type: 'Episode', Genres: ['Comedy'] } });
+  assert.deepEqual(names(episodes), names(cached), 'and its first episode\'s where the series has none, as the cache says');
+});
+
+test('a genre icon is as wide as its glyph while the icon font is still on its way: its name would push the chip wide, then snap it back', t => {
+  const { render, window } = client(t);
+  const [chip] = render(['Horror']);
+  const { width, overflow } = window.getComputedStyle(chip.querySelector('.je-msym-outlined'));
+  assert.deepEqual([width, overflow], ['1em', 'hidden']);
+});
+
+test('once the icon font is there a card\'s genre icons are not clipped: a clip on each is gone through again in every scrolled frame', t => {
+  const { render, window, document } = client(t);
+  const [chip] = render(['Horror']);
+  const icon = () => { const { width, overflow } = window.getComputedStyle(chip.querySelector('.je-msym-outlined')); return [width, overflow]; };
+  t.after(() => { delete document.documentElement.dataset.jeGlyphs; });
+  document.documentElement.dataset.jeGlyphs = 'rounded';
+  assert.deepEqual(icon(), ['1em', 'hidden'], 'another font tells nothing of this one');
+  document.documentElement.dataset.jeGlyphs = 'outlined rounded';
+  assert.deepEqual(icon(), ['1em', 'visible'], 'as wide as before');
+  // The Caption layout puts tags in a strip under the poster, outside the poster's host.
+  document.body.insertAdjacentHTML('beforeend', '<div class="je-tag-caption"><div class="genre-tag"><span class="je-msym-outlined">skull</span></div></div>');
+  assert.equal(window.getComputedStyle(document.querySelector('.je-tag-caption .je-msym-outlined')).overflow, 'visible', 'in the strip of the Caption layout too');
 });

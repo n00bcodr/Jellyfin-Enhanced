@@ -29,7 +29,7 @@ public class NativeScenesInvalidationTests
 
         // A settings pass and an already-fresh gathered pass are also no-ops.
         h.Cache.OnScenesSettingsChanged();
-        await h.Cache.ScenesWorkQueue.WaitAsync(TimeSpan.FromSeconds(5));
+        await h.Cache.ScenesWorkQueue.WaitAsync(Until.Hang);
         await h.RefreshAsync(h.A);
         h.AssertUnchanged(before);
         Assert.Equal(4, h.Transport.Calls);
@@ -85,7 +85,7 @@ public class NativeScenesInvalidationTests
         if (change == "provider") { config.TMDB_API_KEY = "other-key"; h.Changed = true; }
         else config.StatusTagsScenes = change == "enable";
         h.Cache.OnScenesSettingsChanged();
-        await h.Cache.ScenesWorkQueue.WaitAsync(TimeSpan.FromSeconds(5));
+        await h.Cache.ScenesWorkQueue.WaitAsync(Until.Hang);
         var ids = Assert.Single(h.Publications);
         Assert.Contains(h.A.Id, ids);
         Assert.False(h.Memo.Contains(h.A.Id));
@@ -105,40 +105,43 @@ public class NativeScenesInvalidationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ScenesDisabledRetainsZeroProjectionsAfterManyReadsAndTenThousandNativeBuilds(bool statusEnabled)
+    public async Task ScenesDisabledRetainsNothingPerReadAndNoScenesInNativeBuilds(bool statusEnabled)
     {
         using var h = new Harness(false);
         h.Fixture.Plugin.Configuration.StatusTagsEnabled = statusEnabled;
         h.Fixture.Plugin.Configuration.StatusTagsScenes = false;
-        for (var i = 0; i < 20_000; i++) Assert.Null(h.Cache.GetScenes(NewMovie()));
-        Assert.Equal(0, h.ReadProjectionCount);
-        for (var i = 0; i < 10_000; i++) Assert.Null((await h.BuildAsync(NewMovie())).Scenes);
-        Assert.Equal(0, h.ReadProjectionCount);
-        Assert.InRange(h.Memo.Count, 1, 4096);
+        var retained = h.Retained;
+        for (var i = 0; i < 50; i++) Assert.Null(h.Cache.GetScenes(NewMovie()));
+        for (var i = 0; i < 50; i++) Assert.Null((await h.BuildAsync(NewMovie())).Scenes);
+        Assert.Equal(retained, h.Retained);
+        Assert.Equal(50, h.Memo.Count);
         Assert.Equal(0, h.Transport.Calls);
     }
 
     [Fact]
-    public async Task EnabledScenesBaselinesStayWithLiveSnapshotsAcrossTenThousandBuildsAndItemDeletion()
+    public async Task EnabledScenesBaselinesStayWithLiveSnapshotsPastTheMemoLimitAndItemDeletion()
     {
         using var h = new Harness(false);
         await h.SeedAsync();
-        for (var i = 0; i < 20_000; i++) Assert.Equal(new TagScenes(true, false), h.Cache.GetScenes(NewMovie()));
-        Assert.Equal(0, h.ReadProjectionCount);
-        for (var i = 0; i < 10_000; i++)
+        var retained = h.Retained;
+        for (var i = 0; i < 50; i++) Assert.Equal(new TagScenes(true, false), h.Cache.GetScenes(NewMovie()));
+        // Real builds take the snapshots past their limit of 4,096, three times over; what fills them up to it is synthetic.
+        for (var round = 0; round < 3; round++)
         {
-            Assert.Equal(new TagScenes(true, false), (await h.BuildAsync(NewMovie())).Scenes);
-            Assert.InRange(h.Memo.Count, 1, 4096);
-            Assert.True(h.ReadProjectionCount <= h.Memo.Count);
+            while (h.Memo.Count < 4090) h.AddMemo(Guid.NewGuid(), "Movie", Guid.Empty);
+            for (var i = 0; i < 20; i++)
+            {
+                Assert.Equal(new TagScenes(true, false), (await h.BuildAsync(NewMovie())).Scenes);
+                Assert.InRange(h.Memo.Count, 1, 4096);
+            }
         }
         Assert.False(h.Memo.Contains(h.A.Id)); // its baseline went out with the oldest quarter
-        Assert.Equal(0, h.ReadProjectionCount); // no separate read-history retention
         var last = NewMovie();
         await h.BuildAsync(last);
         Assert.True(h.Memo.Contains(last.Id));
         h.Library.Raise(x => x.ItemRemoved += null, h.Library.Object, new ItemChangeEventArgs { Item = last });
         Assert.False(h.Memo.Contains(last.Id));
-        Assert.Equal(0, h.ReadProjectionCount);
+        Assert.Equal(retained, h.Retained); // no separate read-history retention
         await h.RefreshAsync(last);
         Assert.Empty(h.Publications); // a deleted snapshot is no longer a dependent
     }
@@ -188,12 +191,12 @@ public class NativeScenesInvalidationTests
         h.A.ReadSources = () =>
         {
             started.Set();
-            Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+            Assert.True(release.Wait(Until.Hang));
         };
         var build = h.BuildAsync(h.A);
         try
         {
-            Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
+            Assert.True(started.Wait(Until.Hang));
             h.Changed = true;
             h.Clock.Now = h.Clock.Now.AddDays(1);
             await h.RefreshAsync(h.A);
@@ -245,14 +248,15 @@ public class NativeScenesInvalidationTests
         private readonly TmdbResponseCache _responses;
         private readonly StatusTagsScenesService _scenes;
         private readonly bool _bulkCache;
-        internal IDictionary Memo => (IDictionary)Field(Native, "_memo");
+        // Bound once: the tests below build thousands of times.
+        private readonly Func<BaseItem, Task<(TagCacheEntry? Entry, string CustomTags)>> _build;
+        internal readonly IDictionary Memo;
         internal System.Collections.Concurrent.ConcurrentDictionary<string, TagCacheEntry> Entries =>
             (System.Collections.Concurrent.ConcurrentDictionary<string, TagCacheEntry>)Field(Cache, "_cache");
-        // Count any separate per-read baseline map as well as checking the actual memo.
-        // A removed map contributes zero; this also detects the historical retention regression.
-        internal int ReadProjectionCount => typeof(TagCacheService)
-            .GetField("_scenesProjections", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(Cache) is IDictionary projections
-                ? projections.Count : 0;
+        // Every entry in any collection of the cache and the scenes service, whatever its name: reads and builds may add none.
+        internal int Retained => new object[] { Cache, _scenes }.Sum(owner => owner.GetType()
+            .GetFields(BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
+            .Sum(f => f.GetValue(owner) is IEnumerable entries and not string ? entries.Cast<object>().Count() : 0));
         private long Generation => (long)Field(Native, "_memoGeneration");
         private long _generation, _version;
 
@@ -271,12 +275,13 @@ public class NativeScenesInvalidationTests
             _responses = new TmdbResponseCache(Transport, Clock);
             _scenes = new StatusTagsScenesService(_responses, Fixture.Core.Logger, Clock) { RequestInterval = TimeSpan.Zero };
             var library = Library;
-            library.Setup(x => x.GetItemById(A.Id)).Returns(A);
-            library.Setup(x => x.GetItemById(B.Id)).Returns(B);
-            library.Setup(x => x.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([A, B]);
+            library.Holds([A, B]);
             Cache = new TagCacheService(library.Object, Fixture.Core.Paths.Object, Mock.Of<ILocalizationManager>(), Fixture.Core.Logger,
                 new MatroskaLanguageCache(Fixture.Core.Paths.Object, Fixture.Core.Logger), scenesService: _scenes) { ScenesRefreshDelay = TimeSpan.Zero };
             Native = new PosterTagDataProvider(Cache, library.Object, null!, null!, null!, Fixture.Core.Logger);
+            _build = typeof(PosterTagDataProvider).GetMethod("BuildAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .CreateDelegate<Func<BaseItem, Task<(TagCacheEntry? Entry, string CustomTags)>>>(Native);
+            Memo = (IDictionary)Field(Native, "_memo");
             Cache.ScenesRefreshed += ids => Publications.Add(ids.Order().ToArray());
         }
 
@@ -301,10 +306,9 @@ public class NativeScenesInvalidationTests
             _version = Cache.Version;
         }
 
-        internal async Task<TagCacheEntry> BuildAsync(BaseItem item) => Assert.IsType<TagCacheEntry>((await (Task<(TagCacheEntry? Entry, string CustomTags)>)
-            typeof(PosterTagDataProvider).GetMethod("BuildAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(Native, [item])!).Entry);
+        internal async Task<TagCacheEntry> BuildAsync(BaseItem item) => Assert.IsType<TagCacheEntry>((await _build(item)).Entry);
 
-        private void AddMemo(Guid id, string type, Guid owner)
+        internal void AddMemo(Guid id, string type, Guid owner)
         {
             var memoType = typeof(PosterTagDataProvider).GetNestedType("MemoEntry", BindingFlags.NonPublic)!;
             Memo[id] = Activator.CreateInstance(memoType, new TagCacheEntry { Type = type, SeriesId = owner.ToString("N") }, DateTime.UtcNow, Cache.CustomTagMatchFingerprint)!;
@@ -313,7 +317,7 @@ public class NativeScenesInvalidationTests
         internal async Task RefreshAsync(params BaseItem[] items)
         {
             Cache.QueueScenesRefresh(items);
-            await Cache.ScenesWorkQueue.WaitAsync(TimeSpan.FromSeconds(5));
+            await Cache.ScenesWorkQueue.WaitAsync(Until.Hang);
         }
 
         internal Dictionary<Guid, object> Memos() => Memo.Keys.Cast<Guid>().ToDictionary(id => id, id => Memo[id]!);

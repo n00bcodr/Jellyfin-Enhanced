@@ -1,11 +1,31 @@
 (() => {
 "use strict";
 (() => {
-  // client/src/features/shared/wire.ts
-  function currentLease(session, getApi) {
-    const epoch = session?.getEpoch(), user = getApi?.()?.getCurrentUserId(), server = getApi?.()?.getUrl("/");
-    return () => (epoch === void 0 || session?.isCurrent(epoch) === true) && user === getApi?.()?.getCurrentUserId() && server === getApi?.()?.getUrl("/");
+  // client/src/features/shared/tab-container.ts
+  var isHomeAddress = (hash) => /^(?:#!?\/home(?:\.html)?(?:[?#].*)?)?$/.test(hash);
+  var KEEP_MS = 30 * 6e4;
+
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
+    }
+    return shared(feature, core, slots);
   }
+
+  // client/src/features/catchup/host.ts
+  function catchupHost() {
+    const host = window, JE = host.JellyfinEnhanced;
+    const ctx = JE && featureContext("catchup", JE, {
+      facades: ["catchUpPage"],
+      internalSlots: ["catchUp"],
+      internalsObject: () => JE.internals ?? (JE.internals = {})
+    });
+    return { host, ctx, getApi: () => host.ApiClient, Emby: host.Emby };
+  }
+
+  // client/src/features/shared/wire.ts
   function errorMessage(error) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -59,42 +79,212 @@
     return array(object(value).Items, readItem);
   }
 
-  // client/src/host/context.ts
-  function featureContext(feature, core, slots) {
-    const shared = core.core?.featureContext;
-    if (typeof shared !== "function") {
-      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
-    }
-    return shared(feature, core, slots);
+  // client/src/features/catchup/catchup-seasons.ts
+  var KEEP_MS2 = 5 * 6e4;
+  function createSeasons(S) {
+    const asked = /* @__PURE__ */ new Map();
+    return {
+      /** `now` is there once the answer is. */
+      of(item) {
+        const known = asked.get(item.Id);
+        if (known && performance.now() - known.at < KEEP_MS2) return known;
+        const entry = { at: performance.now(), answer: S.jf(`/Shows/${item.Id}/Seasons?userId=${S.userId()}&Fields=ChildCount`).then((value) => entry.now = readItems(value).flatMap((one) => one.IndexNumber !== void 0 && one.IndexNumber > 0 ? [{ ...one, IndexNumber: one.IndexNumber }] : []).sort((a, b) => a.IndexNumber - b.IndexNumber)) };
+        asked.set(item.Id, entry);
+        entry.answer.catch(() => {
+          if (asked.get(item.Id) === entry) asked.delete(item.Id);
+        });
+        return entry;
+      },
+      forget(item) {
+        if (item) asked.delete(item.Id);
+        else asked.clear();
+      }
+    };
   }
 
-  // client/src/features/catchup/host.ts
-  function catchupHost() {
-    const host = window, JE = host.JellyfinEnhanced;
-    const ctx = JE && featureContext("catchup", JE, {
-      facades: ["catchUpPage"],
-      internalSlots: ["catchUp"],
-      internalsObject: () => JE.internals ?? (JE.internals = {})
-    });
-    return { host, ctx, getApi: () => host.ApiClient, Emby: host.Emby };
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/features/shared/page-chrome.ts
+  var CSS_ID = "je-page-chrome-css";
+  var CSS = `
+.je-page-topbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 20px; }
+.je-page-title { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px; margin: 0; font-size: 32px; font-weight: 700; line-height: 1.25; letter-spacing: normal; }
+.je-page-title .material-icons.je-page-icon { font-size: 36px; opacity: 0.85; flex: none; }
+.je-page-title img.je-page-icon { height: 40px; width: auto; flex: none; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.4)); }
+.je-page-name { min-width: 0; overflow-wrap: anywhere; }
+.je-page-count { font-size: 17px; font-weight: 400; opacity: 0.6; }
+.je-page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; margin-inline-start: auto; }
+.je-page-refresh { background: none; border: 0; cursor: pointer; color: inherit; opacity: 0.75; padding: 8px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+.je-page-refresh:hover:not([aria-disabled="true"]), .je-page-refresh:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 10%, transparent); }
+.je-page-refresh[aria-disabled="true"] { cursor: default; }
+.je-page-refresh .material-icons { font-size: 22px; }
+.je-page-refresh.je-page-refresh-spin .material-icons { animation: je-page-spin 0.8s linear infinite; }
+@keyframes je-page-spin { to { transform: rotate(360deg); } }
+.je-page-state { text-align: center; padding: 32px 16px; font-size: 15px; opacity: 0.7; }
+.je-page-state button { margin-top: 12px; background: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 6px; padding: 6px 16px; cursor: pointer; font: inherit; }
+.je-page-state button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+@media (max-width: 600px) { .je-page-topbar { margin-bottom: 14px; } .je-page-title { font-size: 26px; min-height: 40px; } .je-page-title .material-icons.je-page-icon { font-size: 30px; } .je-page-title img.je-page-icon { height: 32px; } }
+@media (prefers-reduced-motion: reduce) { .je-page-refresh.je-page-refresh-spin .material-icons { animation: none; } }
+`;
+  function ensurePageChromeCss() {
+    if (document.getElementById(CSS_ID)) return;
+    const style = document.createElement("style");
+    style.id = CSS_ID;
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  }
+  function titleHtml({ title, icon, image, count }) {
+    ensurePageChromeCss();
+    const picture = image ? `<img class="je-page-icon" alt="" src="${escapeHtml(image)}">` : icon ? `<span class="material-icons je-page-icon" aria-hidden="true">${escapeHtml(icon)}</span>` : "";
+    const counted = count === void 0 ? "" : `<span class="je-page-count">${escapeHtml(count)}</span>`;
+    return `<h1 class="je-page-title">${picture}<span class="je-page-name">${escapeHtml(title)}</span>${counted}</h1>`;
+  }
+  function elementOf(markup) {
+    const template = document.createElement("template");
+    template.innerHTML = markup;
+    return template.content.firstElementChild;
+  }
+  var pageTitle = (title) => elementOf(titleHtml(title));
+
+  // client/src/core/answer-first.ts
+  var FAILURE_MS = 6e3;
+  function createAnswerFirst(say, report) {
+    const lines = /* @__PURE__ */ new Map();
+    let told = 0;
+    function attempt(step) {
+      try {
+        step();
+      } catch (error) {
+        report(error);
+      }
+    }
+    const givesState = ({ press }) => press.state !== void 0;
+    function both({ takeBack: later }, { takeBack: earlier }) {
+      return () => {
+        attempt(later);
+        attempt(earlier);
+      };
+    }
+    async function send(key, line) {
+      while (lines.get(key) === line) {
+        const [entry] = line;
+        if (!entry) {
+          lines.delete(key);
+          return;
+        }
+        const { press } = entry;
+        try {
+          const answer = await press.send();
+          if (lines.get(key) !== line) return;
+          line.shift();
+          attempt(() => {
+            press.done?.(answer);
+          });
+        } catch (error) {
+          if (lines.get(key) !== line) return;
+          line.shift();
+          const next = givesState(entry) && line.find(givesState);
+          if (next) {
+            next.takeBack = both(next, entry);
+            continue;
+          }
+          told = Date.now() + FAILURE_MS;
+          attempt(entry.takeBack);
+          attempt(() => {
+            const text = press.failed(error);
+            if (text) say(text);
+          });
+        }
+      }
+    }
+    return {
+      press(press) {
+        const running = lines.get(press.key), line = running ?? [];
+        const before = line.filter(givesState).pop();
+        if (before && before.press.state === press.state) return;
+        const entry = { press, takeBack() {
+        } };
+        line.push(entry);
+        lines.set(press.key, line);
+        try {
+          entry.takeBack = press.show();
+        } catch (error) {
+          line.pop();
+          if (!running) lines.delete(press.key);
+          throw error;
+        }
+        if (givesState(entry) && before && before !== line[0] && before === line[line.length - 2]) {
+          line.splice(-2, 1);
+          entry.takeBack = both(entry, before);
+          const sent = line.slice(0, -1).filter(givesState).pop();
+          if (sent && sent.press.state === press.state) {
+            line.pop();
+            sent.takeBack = both(entry, sent);
+          }
+        }
+        if (!running) void send(press.key, line);
+      },
+      unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
+      busy: () => lines.size > 0 || Date.now() < told,
+      /** Another user: nothing of the one before is sent, shown or said any more. */
+      forget() {
+        lines.clear();
+        told = 0;
+      }
+    };
+  }
+  function answerFirst(JE) {
+    const core = JE.core ?? (JE.core = {});
+    if (core.answerFirst) return core.answerFirst;
+    const { press, forget, ...rest } = createAnswerFirst(
+      (text) => {
+        JE.toast?.(escapeHtml(text), FAILURE_MS, { failed: true });
+      },
+      (error) => {
+        console.error("🪼 Jellyfin Enhanced: after a press:", error);
+      }
+    );
+    JE.session?.onUserChange?.("answer-first", forget);
+    return core.answerFirst = {
+      ...rest,
+      press(what) {
+        JE.session?.checkNow?.("answer-first");
+        press(what);
+      }
+    };
+  }
+
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
   }
 
   // client/src/features/catchup/catchup-deck.ts
   (function() {
     "use strict";
-    const { ctx: context, getApi } = catchupHost();
+    const { ctx: context } = catchupHost();
     if (!context) return;
     const ctx = context, JE = ctx.core;
     if (!JE?.pluginConfig?.CatchUpEnabled) return;
     const runtime = ctx.own.catchUp;
     if (!runtime) return;
     const S = runtime;
-    const { state, tt, h, icon, ACTIONS, ACT_NAME } = S;
+    const { state, tt, h, icon, ACT_NAME, newest, rewinding } = S;
+    const seasonsOf = createSeasons(S);
+    const onTv = () => document.documentElement.classList.contains("layout-tv");
     const THRESHOLD = 110;
     const TAP_SLOP = 8;
     const TAP_MS = 400;
     const REFILL_AT = 6;
+    const TOLD_MS = 6e3;
+    const DOUBLE_MS = 300;
     const FLY = { right: [1, 0], left: [-1, 0], up: [0, -1] };
+    const OVER = "#jellyfin-enhanced-panel, .dialogContainer .dialog:not(.hide), .dialog.opened, .actionSheet:not(.hide)";
     const store = {
       get: (k) => {
         try {
@@ -110,24 +300,27 @@
         }
       }
     };
+    const lastMode = () => store.get("je-catchup-mode") === "Series" ? "Series" : "Movie";
     let ui = null;
     let observer;
     let removeKeys;
-    let busy = false;
     function dispose() {
       S.activity?.dispose();
       observer?.disconnect();
       observer = void 0;
       removeKeys?.();
       removeKeys = void 0;
+      putAside();
+      clearTimeout(resting);
+      seasonsOf.forget();
       S.reset();
       ui?.root.replaceChildren();
       ui = null;
-      busy = false;
     }
+    const address = () => isHomeAddress(window.location.hash) ? "home" : window.location.hash;
     function viewLease() {
-      const mounted = ui, route = window.location.hash, current = S.lease();
-      return () => route === window.location.hash && !!mounted && ui === mounted && mounted.root.isConnected && current();
+      const mounted = ui, route = address(), current = S.lease();
+      return () => !!mounted && ui === mounted && mounted.root.isConnected && route === address() && current();
     }
     const cards = /* @__PURE__ */ new WeakMap();
     const liveCards = () => ui ? [...ui.stage.querySelectorAll(".je-catchup-card:not(.leaving)")].flatMap((el) => {
@@ -138,9 +331,12 @@
       const c = liveCards();
       return c[c.length - 1];
     };
-    const toast = (msg) => {
+    const putAside = () => {
+      if (ui) S.keep(liveCards().map((c) => c.item).reverse());
+    };
+    const tellFailed = (msg, ms) => {
       try {
-        JE.toast(msg);
+        JE.toast(msg, ms, { failed: true });
       } catch (_) {
       }
     };
@@ -182,6 +378,11 @@
         new Image().src = url;
       });
     }
+    const askAhead = (item) => {
+      if (state.mode === "Series" && item.ChildCount !== 1 && !rewinding.has(item.Id)) seasonsOf.of(item).answer.catch(() => {
+      });
+    };
+    let resting = 0;
     function render() {
       if (!ui) return;
       liveCards().forEach((c) => {
@@ -196,8 +397,15 @@
       }
       liveCards().forEach((c, i, all) => c.classList.toggle("back", i < all.length - 1));
       ui.empty.style.display = liveCards().length ? "none" : "flex";
+      if (state.pickerOpen && topCard()?.item.Id !== askedFor) closePicker();
       preloadQueue();
+      clearTimeout(resting);
+      const top = topCard();
+      if (top) resting = window.setTimeout(() => {
+        if (topCard() === top) askAhead(top.item);
+      }, 300);
       if (state.queue.length < REFILL_AT) {
+        if (!liveCards().length) ui.empty.textContent = "";
         const current = viewLease();
         S.refill().then((n) => {
           if (current() && ui) {
@@ -220,104 +428,203 @@
         x.style.opacity = "0";
       });
     }
-    async function fire(dir, opts) {
+    const modeOf = (item) => item.Type === "Series" ? "Series" : "Movie";
+    const keyOf = (item) => `catchup:${item.SeriesId || item.Id}`;
+    const say = (key, fallback, item) => tt(key, fallback, { title: item.Name });
+    function flyAway(el, dir) {
+      const [x, y] = FLY[dir];
+      flash(el, dir.charAt(0));
+      el.style.transition = "transform .3s ease-in, opacity .3s";
+      el.style.transform = `translate(${x * innerWidth}px, ${y * innerHeight}px) rotate(${x * 25}deg)`;
+      el.style.opacity = "0";
+      el.classList.add("leaving");
+      el.classList.remove("back");
+      setTimeout(() => el.remove(), 300);
+    }
+    function takeOut(item, dir) {
+      if (!ui || state.mode !== modeOf(item)) {
+        S.shelve(modeOf(item), item, false);
+        return;
+      }
+      state.queue = state.queue.filter((q) => q.Id !== item.Id);
+      liveCards().filter((c) => c.item.Id === item.Id).forEach((c) => flyAway(c, dir));
+      render();
+    }
+    function putBack(item, onTop) {
+      if (!ui || state.mode !== modeOf(item)) {
+        S.shelve(modeOf(item), item, true);
+        return;
+      }
+      state.queue = state.queue.filter((q) => q.Id !== item.Id);
+      liveCards().filter((c) => c.item.Id === item.Id).forEach((c) => c.remove());
+      state.seen.add(item.Id);
+      const live = liveCards();
+      if (onTop) ui.stage.append(cardEl(item));
+      if (live.length > 1) {
+        const behind = live[0];
+        behind.remove();
+        state.queue.unshift(behind.item);
+      }
+      if (!onTop) state.queue.unshift(item);
+      render();
+    }
+    function fire(dir, opts) {
       const el = topCard();
-      const current = viewLease();
-      const identity = currentLease(JE.session, getApi);
-      if (!el || busy || !current() || state.pickerOpen && !opts) return;
-      if (dir === "right" && state.mode === "Series" && !opts) return pickSeasons(el);
+      if (!el || !ui?.root.isConnected || state.pickerOpen && !opts) return;
+      if (dir === "right" && state.mode === "Series" && !opts) {
+        pickSeasons(el);
+        return;
+      }
       if (dir === "down") {
         S.logSwipe(el.item, dir, null, true);
         S.navigateToItem(el.item.Id);
         resetCard(el);
         return;
       }
-      busy = true;
-      const item = el.item, act = ACTIONS[dir];
-      try {
-        const prior = await act.run(item, opts);
-        if (!current()) {
-          if (identity() && ui?.root.isConnected) await start();
-          return;
-        }
+      const item = el.item, stack = state.undoStack, swipe = { item, dir, opts, cancelled: false };
+      const show = () => {
+        newest.set(item.Id, swipe);
+        stack.push(swipe);
+        seasonsOf.forget(item);
+        flyAway(el, dir);
+        render();
+      };
+      if (dir === "left") {
+        state.dismissed.add(item.SeriesId || item.Id);
+        S.saveDismissed();
         S.logSwipe(item, dir, opts, true);
-        state.undoStack.push({ item, dir, opts, prior });
-        const [x, y] = FLY[dir];
-        flash(el, dir.charAt(0));
-        el.style.transition = "transform .3s ease-in, opacity .3s";
-        el.style.transform = `translate(${x * innerWidth}px, ${y * innerHeight}px) rotate(${x * 25}deg)`;
-        el.style.opacity = "0";
-        el.classList.add("leaving");
-        el.classList.remove("back");
-        setTimeout(() => el.remove(), 300);
-        render();
-      } catch (e) {
-        if (!current()) {
-          if (identity() && ui?.root.isConnected) await start();
-          return;
-        }
-        S.logSwipe(item, dir, opts, false);
-        toast(tt("catchup_failed", "Failed: {error}", { error: errorMessage(e) }));
-        await start();
-      } finally {
-        if (current()) busy = false;
+        show();
+        return;
       }
+      answerFirst(JE).press({
+        key: keyOf(item),
+        show() {
+          S.onTheWay.add(swipe);
+          show();
+          return () => {
+            S.onTheWay.delete(swipe);
+            const at = stack.lastIndexOf(swipe);
+            if (at >= 0) stack.splice(at, 1);
+            if (newest.get(item.Id) === swipe && !swipe.cancelled) putBack(item, false);
+          };
+        },
+        send: () => S.send(swipe),
+        done(known) {
+          S.onTheWay.delete(swipe);
+          if (!swipe.cancelled || swipe.prior) S.logSwipe(item, dir, opts, known);
+          if (known || swipe.cancelled) return;
+          const at = newest.get(item.Id) === swipe ? stack.lastIndexOf(swipe) : -1;
+          if (at >= 0) stack.push(...stack.splice(at, 1));
+          tellFailed(escapeHtml(at >= 0 && stack === state.undoStack ? say("catchup_not_known_rewind", "Your swipe of {title} may not have been saved, or only in part. Rewind takes it back.", item) : say("catchup_not_known", "Your swipe of {title} may not have been saved, or only in part.", item)), TOLD_MS);
+        },
+        failed() {
+          S.logSwipe(item, dir, opts, false);
+          if (swipe.cancelled) return null;
+          return dir === "right" ? say("catchup_not_watched", "{title} was not marked as watched. It is back in the pile.", item) : say("catchup_not_on_watchlist", "{title} was not put on the watchlist. It is back in the pile.", item);
+        }
+      });
     }
-    async function undo() {
-      const current = viewLease();
-      const identity = currentLease(JE.session, getApi);
-      if (busy || !current()) return;
-      const stack = state.undoStack, last = stack[stack.length - 1];
+    function undo() {
+      if (!ui?.root.isConnected || state.pickerOpen) return;
+      const stack = state.undoStack, last = stack.pop();
       if (!last) return;
-      busy = true;
-      try {
-        await ACTIONS[last.dir].undo(last.item, last.opts, last.prior);
-        const spent = stack.lastIndexOf(last);
-        if (spent >= 0) stack.splice(spent, 1);
-        if (!current()) {
-          if (identity() && ui?.root.isConnected) await start();
-          return;
-        }
-        S.logEvent({ type: "swipe", action: "undo", undoOf: ACT_NAME[last.dir], itemId: last.item.Id, ok: true });
-        state.queue = state.queue.filter((q) => q.Id !== last.item.Id);
-        liveCards().filter((c) => c.item.Id === last.item.Id).forEach((c) => c.remove());
-        state.seen.add(last.item.Id);
-        const live = liveCards();
-        state.queue.unshift(last.item, ...live.slice().reverse().map((c) => c.item));
-        live.forEach((c) => c.remove());
-        render();
-      } catch (e) {
-        if (!current()) {
-          if (identity() && ui?.root.isConnected) await start();
-          return;
-        }
-        S.logEvent({ type: "swipe", action: "undo", undoOf: ACT_NAME[last.dir], itemId: last.item.Id, ok: false });
-        toast(tt("catchup_failed", "Failed: {error}", { error: errorMessage(e) }));
-        await start();
-      } finally {
-        if (current()) busy = false;
+      const { item, dir } = last, log = (ok) => S.logEvent({ type: "swipe", action: "undo", undoOf: ACT_NAME[dir], itemId: item.Id, ok });
+      if (dir === "left") {
+        state.dismissed.delete(item.SeriesId || item.Id);
+        S.saveDismissed();
+        putBack(item, true);
+        log(true);
+        return;
       }
+      let ended = () => {
+      };
+      const running = new Promise((resolve) => {
+        ended = resolve;
+      });
+      const over = () => {
+        if (rewinding.get(item.Id) === running) rewinding.delete(item.Id);
+        seasonsOf.forget(item);
+        ended();
+      };
+      answerFirst(JE).press({
+        key: keyOf(item),
+        show() {
+          last.cancelled = true;
+          S.withdraw(last);
+          rewinding.set(item.Id, running);
+          seasonsOf.forget(item);
+          putBack(item, true);
+          return () => {
+            last.cancelled = false;
+            const now = newest.get(item.Id);
+            if (now === last) {
+              stack.push(last);
+              takeOut(item, dir);
+              return;
+            }
+            const at = now ? stack.lastIndexOf(now) : -1;
+            stack.splice(at < 0 ? stack.length : at, 0, last);
+          };
+        },
+        send: () => S.rewind(last),
+        done() {
+          over();
+          if (last.prior) log(true);
+        },
+        failed() {
+          over();
+          log(false);
+          return say("catchup_rewind_failed", "Rewind did not finish for {title}. Press it again to go on.", item);
+        }
+      });
     }
-    async function pickSeasons(el) {
-      const item = el.item;
-      const current = viewLease();
+    let asking = 0;
+    let askedFor = "", cameFrom = null;
+    let whenClosed;
+    function closePicker() {
+      asking++;
+      state.pickerOpen = false;
+      const waited = whenClosed;
+      whenClosed = void 0;
+      if (waited) void Promise.resolve().then(waited);
+      if (!ui) return;
+      const focused = ui.picker.root.contains(document.activeElement);
+      ui.picker.root.style.display = "none";
+      if (focused) cameFrom?.focus();
+    }
+    const ALL = { seasons: null, numbers: ["all"] };
+    function pickSeasons(el) {
+      if (!ui) return;
+      const item = el.item, current = viewLease(), p = ui.picker, turn = ++asking;
+      if (item.ChildCount === 1) return fire("right", ALL);
       state.pickerOpen = true;
+      askedFor = item.Id;
       resetCard(el);
-      let seasons = [];
-      try {
-        const r = await S.jf(`/Shows/${item.Id}/Seasons?userId=${S.userId()}&Fields=ChildCount`);
-        if (!current()) return;
-        seasons = readItems(r).flatMap((x) => x.IndexNumber !== void 0 && x.IndexNumber > 0 ? [{ ...x, IndexNumber: x.IndexNumber }] : []).sort((a, b) => a.IndexNumber - b.IndexNumber);
-      } catch (e) {
-        if (!current()) return;
-        state.pickerOpen = false;
-        return toast(tt("catchup_failed", "Failed: {error}", { error: errorMessage(e) }));
-      }
+      const at = document.activeElement;
+      cameFrom = at instanceof HTMLElement && ui.root.contains(at) ? at : null;
+      const rewound = rewinding.get(item.Id), known = rewound ? { answer: rewound.then(() => seasonsOf.of(item).answer) } : seasonsOf.of(item);
+      if ("now" in known && known.now) return offer(item, known.now);
+      p.title.textContent = item.Name;
+      p.grid.replaceChildren();
+      p.ok.disabled = true;
+      p.ok.textContent = tt("catchup_picker_select", "Select seasons");
+      p.cancel.onclick = closePicker;
+      p.root.style.display = "flex";
+      if (onTv()) p.cancel.focus();
+      known.answer.then((list) => {
+        if (current() && turn === asking) offer(item, list);
+      }, (e) => {
+        if (!current() || turn !== asking) return;
+        closePicker();
+        tellFailed(tt("catchup_failed", "Failed: {error}", { error: escapeHtml(errorMessage(e)) }));
+      });
+    }
+    function offer(item, seasons) {
+      if (!ui) return;
       if (seasons.length < 2) {
-        state.pickerOpen = false;
-        return fire("right", { seasons: null, numbers: ["all"] });
+        closePicker();
+        return fire("right", ALL);
       }
-      if (!current() || !ui) return;
       const p = ui.picker;
       p.title.textContent = item.Name;
       p.grid.replaceChildren();
@@ -340,18 +647,15 @@
         btns.push(b);
         p.grid.append(b);
       });
-      const close = () => {
-        p.root.style.display = "none";
-        state.pickerOpen = false;
-      };
       p.ok.onclick = () => {
         const picked = [...sel].sort((a, b) => a - b), all = picked.length === seasons.length;
-        close();
+        closePicker();
         fire("right", { seasons: all ? null : picked.map((k) => seasons[k].Id), numbers: all ? ["all"] : picked.map((k) => String(seasons[k].IndexNumber)) });
       };
-      p.cancel.onclick = close;
+      p.cancel.onclick = closePicker;
       paint();
       p.root.style.display = "flex";
+      if (onTv()) btns[0]?.focus();
     }
     function attachDrag(el) {
       let sx = 0, sy = 0, downAt = 0, dragging = false;
@@ -364,6 +668,7 @@
         downAt = performance.now();
         el.setPointerCapture(e.pointerId);
         el.style.transition = "none";
+        askAhead(el.item);
       });
       el.addEventListener("pointermove", (e) => {
         if (!dragging) return;
@@ -387,7 +692,7 @@
           return;
         }
         if (committed) fire(horiz ? dx > 0 ? "right" : "left" : dy > 0 ? "down" : "up");
-        if (!committed || !horiz && dy > 0 || horiz && dx > 0 && state.mode === "Series") resetCard(el);
+        if (!committed || !horiz && dy > 0 || horiz && dx > 0 && state.pickerOpen) resetCard(el);
       };
       el.addEventListener("pointerup", end);
       el.addEventListener("pointercancel", () => {
@@ -396,7 +701,7 @@
       });
     }
     function buildPicker() {
-      const root = h("div", "je-catchup-modal"), box = h("div", "box");
+      const root = h("div", "je-catchup-modal focuscontainer"), box = h("div", "box");
       const title = h("h3"), grid = h("div", "je-catchup-grid");
       const ok = h("button", "primary"), cancel = h("button", "ghost", tt("catchup_picker_cancel", "Cancel"));
       box.append(title, h("p", "", tt("catchup_picker_help", "Select the seasons you have watched. Selecting a later season selects all the earlier ones too; select a selected season again to untick just that one.")), grid, ok, cancel);
@@ -407,17 +712,21 @@
       dispose();
       const head = h("div", "je-catchup-head");
       const headActions = h("div", "je-catchup-headbtns");
-      head.append(h("div", "je-catchup-title", tt("catchup_title", "Catch Up")), headActions);
+      head.append(pageTitle({ title: tt("catchup_title", "Catch Up"), icon: "style" }), headActions);
       const tabs = h("div", "je-catchup-tabs");
       [["Movie", tt("catchup_tab_movies", "Movies")], ["Series", tt("catchup_tab_shows", "Shows")]].forEach(([mode, label]) => {
         const b = h("button", "", label);
         b.dataset.mode = mode;
         b.onclick = () => {
           if (state.mode === mode) return;
+          putAside();
           state.mode = mode;
           store.set("je-catchup-mode", mode);
-          start();
+          void start();
         };
+        for (const type of ["pointerenter", "pointerdown", "focus"]) b.addEventListener(type, () => {
+          if (state.mode !== mode) S.ahead(mode);
+        });
         tabs.append(b);
       });
       const stage = h("div", "je-catchup-stage"), empty = h("div", "je-catchup-empty", tt("catchup_empty", "Nothing more to show here."));
@@ -434,58 +743,109 @@
         ["u", "bookmark", `${cap("catchup_stamp_watchlist", "WATCHLIST")} (↑)`, () => fire("up")],
         ["r", "check", `${cap("catchup_stamp_watched", "WATCHED")} (→)`, () => fire("right")]
       ];
-      controls.forEach(([cls, ic, title, fn]) => {
+      controls.forEach(([cls, ic, name, fn]) => {
+        const title = onTv() ? name.replace(/\s*[(\uff08][^()\uff08\uff09]*[)\uff09]$/, "") : name;
         const b = h("button", cls);
+        let last = -DOUBLE_MS;
         b.title = title;
         b.setAttribute("aria-label", title);
         b.append(icon(ic));
-        b.onclick = fn;
         buttons.append(b);
+        b.onclick = (e) => {
+          const twice = (e.detail > 1 || onTv()) && performance.now() - last < DOUBLE_MS;
+          last = performance.now();
+          if (!twice) fn();
+        };
       });
       const touchOnly = !!window.matchMedia?.("(hover: none) and (pointer: coarse)").matches;
-      const hint = h("div", "je-catchup-hint", touchOnly ? tt("catchup_hint_touch", "Swipe right = watched · left = dismiss · up = watchlist · down or tap = open") : tt("catchup_hint", "→ watched · ← dismiss · ↑ watchlist · ↓ open · Backspace = rewind"));
+      const hint = h("div", "je-catchup-hint", onTv() ? "" : touchOnly ? tt("catchup_hint_touch", "Swipe right = watched · left = dismiss · up = watchlist · down or tap = open") : tt("catchup_hint", "→ watched · ← dismiss · ↑ watchlist · ↓ open · Backspace = rewind"));
       const picker = buildPicker();
       main.append(head, tabs, stage, buttons, hint);
       root.append(picker.root);
       ui = { root, stage, empty, picker, tabs };
+      let byKeyboard = false;
+      try {
+        byKeyboard = !!document.activeElement?.matches(":focus-visible");
+      } catch (_) {
+      }
+      const onPointer = () => {
+        byKeyboard = false;
+      };
+      const elsewhere = () => {
+        const at = document.activeElement;
+        return byKeyboard && !!at && at !== document.body && !stage.contains(at) && !buttons.contains(at);
+      };
       const onKey = (e) => {
+        if (e.key === "Tab") byKeyboard = true;
         if (!document.contains(root)) {
-          document.removeEventListener("keydown", onKey);
-          if (ui && ui.root === root) ui = null;
+          if (ui?.root === root) dispose();
           return;
         }
+        if (e.ctrlKey || e.altKey || e.metaKey || e.repeat || e.defaultPrevented || onTv() || document.querySelector(OVER)) return;
         const activityModal = root.querySelector(".je-catchup-activity.open") && !root.classList.contains("docked");
-        if (e.target instanceof Element && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || state.pickerOpen || activityModal) return;
+        if (e.target instanceof Element && (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || e.target instanceof HTMLElement && e.target.isContentEditable) || state.pickerOpen || activityModal) return;
         const directions = { ArrowRight: "right", ArrowLeft: "left", ArrowUp: "up", ArrowDown: "down" };
         const dir = directions[e.key];
         if (dir) {
+          if (elsewhere()) return;
           e.preventDefault();
           fire(dir);
-        } else if (e.key === "Backspace" || e.key === "z") undo();
+        } else if (e.key === "Backspace" || (/^[a-z]$/i.test(e.key) ? e.key.toLowerCase() === "z" : e.code === "KeyZ")) undo();
       };
-      document.addEventListener("keydown", onKey);
+      const onKeyFirst = (e) => {
+        if (state.pickerOpen && isTvBackKey(e) && !e.defaultPrevented && !document.querySelector(OVER)) {
+          e.preventDefault();
+          closePicker();
+          JE.core.ui?.swallowTvBack?.();
+          return;
+        }
+        if (e.repeat && e.key === "Enter" && e.target instanceof Node && (buttons.contains(e.target) || picker.root.contains(e.target))) e.preventDefault();
+      };
+      const page = root.ownerDocument;
+      page.addEventListener("keydown", onKeyFirst, true);
+      page.addEventListener("keydown", onKey);
+      page.addEventListener("pointerdown", onPointer, true);
       observer = new MutationObserver(() => {
         if (ui?.root === root && !root.isConnected) dispose();
       });
       observer.observe(document.body, { childList: true, subtree: true });
-      const route = window.location.hash;
+      const route = address();
       const onRoute = () => {
-        if (window.location.hash !== route && ui?.root === root) dispose();
+        if (address() !== route && ui?.root === root) dispose();
       };
       window.addEventListener("hashchange", onRoute);
       removeKeys = () => {
-        document.removeEventListener("keydown", onKey);
+        page.removeEventListener("keydown", onKeyFirst, true);
+        page.removeEventListener("keydown", onKey);
+        page.removeEventListener("pointerdown", onPointer, true);
         window.removeEventListener("hashchange", onRoute);
       };
-      const saved = store.get("je-catchup-mode");
-      state.mode = saved === "Series" ? "Series" : "Movie";
+      state.mode = lastMode();
       return { start, headActions };
+    }
+    async function lookAgain(current) {
+      const shown = [...liveCards().map((c) => c.item), ...state.queue].filter((i) => !rewinding.has(i.Id)), before = new Map(newest);
+      if (!shown.length) return;
+      try {
+        const left = await S.unwatched(shown);
+        if (!current() || !ui) return;
+        const gone = new Set(shown.filter((i) => !left.has(i.Id) && newest.get(i.Id) === before.get(i.Id)).map((i) => i.Id));
+        if (!gone.size) return;
+        state.queue = state.queue.filter((i) => !gone.has(i.Id));
+        liveCards().filter((c) => gone.has(c.item.Id)).forEach((c) => c.remove());
+        render();
+      } catch (_) {
+        const anew = () => {
+          if (current()) void start();
+        };
+        if (state.pickerOpen && current()) whenClosed = anew;
+        else anew();
+      }
     }
     async function start() {
       if (!ui) return;
       ui.tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.mode === state.mode));
       S.reset();
-      busy = false;
       preloaded.clear();
       ui.picker.root.style.display = "none";
       const current = viewLease();
@@ -498,11 +858,24 @@
       } catch (_) {
       }
       if (state.undoUser !== uid) {
+        if (state.undoUser) S.forget();
         state.undoStacks = {};
         state.undoUser = uid;
       }
       state.undoStack = state.undoStacks[state.mode] || (state.undoStacks[state.mode] = []);
       ui.stage.querySelectorAll(".je-catchup-card").forEach((c) => c.remove());
+      ui.empty.textContent = "";
+      let there = S.take();
+      if (there instanceof Promise) {
+        await there;
+        if (!current()) return;
+        there = S.take();
+      }
+      if (there) {
+        render();
+        if (there === "old") void lookAgain(current);
+        return;
+      }
       try {
         await S.refill();
       } catch (e) {
@@ -517,7 +890,7 @@
         render();
       }
     }
-    S.deck = { mount, start, dispose };
+    S.deck = { mount, start, dispose, lastMode };
   })();
 })();
 })();

@@ -10,7 +10,6 @@ namespace JE.Tests.Features.MediaTags;
 /// Independent expected labels (tests/fixtures/quality-detection-truth.json), asserted on the native
 /// resolver from raw streams and from cached per-track facts; the web suite asserts the same table.
 /// </summary>
-[Collection("Plugin singleton")]
 public class QualityDetectionTruthTests
 {
     public static TheoryData<string> Cases()
@@ -57,7 +56,6 @@ public class QualityDetectionTruthTests
 }
 
 /// <summary>The Versions chip (a count of an item's versions) on native posters.</summary>
-[Collection("Plugin singleton")]
 public class QualityVersionsChipTests
 {
     private static TagCacheEntry Entry(string type, int versions) => new()

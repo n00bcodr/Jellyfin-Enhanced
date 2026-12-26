@@ -1,5 +1,6 @@
 // The guard suite itself: every guard has a baseline and a test file, baselines only hold the guard's own rules,
 // the ratchet notes a drop and fails a rise, and tests/frontend/run.mjs discovers this folder.
+// je-test: with client-sources
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';

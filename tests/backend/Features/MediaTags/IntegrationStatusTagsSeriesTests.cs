@@ -121,11 +121,12 @@ public class IntegrationStatusTagsSeriesTests
         using var env = new IntegrationEnvironment();
         var running = 0;
         var peak = 0;
-        using var transport = new IntegrationTransport(async (_, token) =>
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var transport = new IntegrationTransport(async (_, _) =>
         {
             var now = Interlocked.Increment(ref running);
             InterlockedMax(ref peak, now);
-            await Task.Delay(30, token);
+            await answer.Task;
             Interlocked.Decrement(ref running);
             return IntegrationTransport.Response(Show);
         });
@@ -133,7 +134,11 @@ public class IntegrationStatusTagsSeriesTests
         var service = new StatusTagsSeriesService(tmdbCache, env.Logger);
         var ids = Enumerable.Range(1, 20).ToDictionary(i => "item" + i, i => i.ToString());
 
-        var result = await service.GetAsync("key", ids, CancellationToken.None);
+        // The call comes back once every lookup has been sent or queues for its turn; none is answered before that.
+        var lookups = service.GetAsync("key", ids, CancellationToken.None);
+        Assert.Equal(StatusTagsSeriesService.MaxInFlight, Volatile.Read(ref running));
+        answer.SetResult();
+        var result = await lookups;
         Assert.Equal(20, result.Count);
         Assert.Equal(StatusTagsSeriesService.MaxInFlight, peak);
     }
@@ -142,27 +147,34 @@ public class IntegrationStatusTagsSeriesTests
     public async Task UpstreamLookupsBeyondTheWindowShareWaitForItToMoveOn()
     {
         using var env = new IntegrationEnvironment();
+        var clock = new VirtualClock(DateTimeOffset.UnixEpoch);
         var started = new List<DateTimeOffset>();
-        using var transport = new IntegrationTransport(async (_, token) =>
+        using var transport = new IntegrationTransport((_, _) =>
         {
-            lock (started) started.Add(DateTimeOffset.UtcNow);
-            await Task.Delay(5, token);
-            return IntegrationTransport.Response(Show);
+            lock (started) started.Add(clock.GetUtcNow());
+            return Task.FromResult(IntegrationTransport.Response(Show));
         });
-        using var tmdbCache = new TmdbResponseCache(transport, TimeProvider.System);
+        using var tmdbCache = new TmdbResponseCache(transport, clock);
         // Three upstream lookups per 300 ms window.
-        var service = new StatusTagsSeriesService(tmdbCache, env.Logger, TimeProvider.System, maxInFlight: 4, perWindow: 3, window: TimeSpan.FromMilliseconds(300));
+        var service = new StatusTagsSeriesService(tmdbCache, env.Logger, clock, maxInFlight: 4, perWindow: 3, window: TimeSpan.FromMilliseconds(300));
         var ids = Enumerable.Range(1, 6).ToDictionary(i => "item" + i, i => i.ToString());
 
-        var result = await service.GetAsync("key", ids, CancellationToken.None);
+        var lookups = service.GetAsync("key", ids, CancellationToken.None);
+        // The other three wait for the window to move on.
+        await clock.Waiting(3);
+        Assert.Equal(3, started.Count);
+        clock.Advance(TimeSpan.FromMilliseconds(299));
+        Assert.Equal(3, clock.Due.Length);
+        Assert.Equal(3, started.Count);
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        var result = await lookups;
         Assert.Equal(6, result.Count);
-        var ordered = started.Order().ToList();
-        Assert.True(ordered[3] - ordered[0] >= TimeSpan.FromMilliseconds(250), $"the fourth lookup started {(ordered[3] - ordered[0]).TotalMilliseconds} ms after the first");
+        Assert.Equal([0, 0, 0, 300, 300, 300], started.Select(at => (at - DateTimeOffset.UnixEpoch).TotalMilliseconds));
 
-        // Answers already in the response cache do not count against the window.
-        var timer = System.Diagnostics.Stopwatch.StartNew();
-        Assert.Equal(6, (await service.GetAsync("key", ids, CancellationToken.None)).Count);
-        Assert.True(timer.Elapsed < TimeSpan.FromMilliseconds(250));
+        // Answers already in the response cache do not count against the window: nothing waits for it.
+        var again = service.GetAsync("key", ids, CancellationToken.None);
+        Assert.Empty(clock.Due);
+        Assert.Equal(6, (await again).Count);
         Assert.Equal(6, started.Count);
     }
 
@@ -219,11 +231,15 @@ public class IntegrationStatusTagsSeriesTests
     {
         using var env = new IntegrationEnvironment();
         using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(Show)));
-        using var cache = new TmdbResponseCache(transport, TimeProvider.System);
-        var service = new StatusTagsSeriesService(cache, env.Logger, TimeProvider.System, 4, 2, TimeSpan.FromMilliseconds(150));
-        var timer = System.Diagnostics.Stopwatch.StartNew();
-        await service.GetAsync("key", Enumerable.Range(1, 3).ToDictionary(i => "item" + i, i => i.ToString()), CancellationToken.None);
-        Assert.True(timer.Elapsed >= TimeSpan.FromMilliseconds(140));
+        var clock = new VirtualClock(DateTimeOffset.UnixEpoch);
+        using var cache = new TmdbResponseCache(transport, clock);
+        var service = new StatusTagsSeriesService(cache, env.Logger, clock, 4, 2, TimeSpan.FromMilliseconds(150));
+        var lookups = service.GetAsync("key", Enumerable.Range(1, 3).ToDictionary(i => "item" + i, i => i.ToString()), CancellationToken.None);
+        await clock.Waiting();
+        Assert.Equal(2, transport.Calls);
+        Assert.Equal(DateTimeOffset.UnixEpoch.AddMilliseconds(150), Assert.Single(clock.Due));
+        clock.Advance(TimeSpan.FromMilliseconds(150));
+        await lookups;
         Assert.Equal(3, transport.Calls);
     }
 
@@ -248,10 +264,11 @@ public class IntegrationStatusTagsSeriesTests
         var service = new StatusTagsSeriesService(cache, env.Logger);
         using var caller = new CancellationTokenSource();
         var first = service.GetAsync("key", Enumerable.Range(1, 4).ToDictionary(i => "item" + i, i => i.ToString()), caller.Token);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await started.Task.WaitAsync(Until.Hang);
         caller.Cancel();
+        // Comes back once its lookup has been sent or queues for a slot.
         var next = service.GetAsync("key", new Dictionary<string, string> { ["next"] = "5" }, CancellationToken.None);
-        await Task.Delay(30);
+        Assert.False(next.IsCompleted);
         Assert.Equal(4, transport.Calls);
         finish.TrySetResult();
         await Task.WhenAll(first, next);

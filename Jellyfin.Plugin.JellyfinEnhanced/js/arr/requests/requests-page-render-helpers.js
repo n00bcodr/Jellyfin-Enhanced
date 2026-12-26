@@ -15,13 +15,63 @@
   var shared = /* @__PURE__ */ sharedModule("features/downloads/host");
   var export0 = /* @__PURE__ */ sharedExport(shared, "downloadsHost");
 
+  // client/src/features/downloads/status.ts
+  var ALL_TAB = "all";
+  var STATUS_ORDER = ["downloading", "queued", "paused", "importing", "completed", "warning", "failed", "unknown"];
+  function statusKey(status) {
+    const key = String(status || "unknown").toLowerCase();
+    return key === ALL_TAB ? "status-all" : key;
+  }
+  var own = (values, key) => Object.prototype.hasOwnProperty.call(values, key) ? values[key] : void 0;
+  function colorKey(colors, status) {
+    const key = statusKey(status);
+    return own(colors, key) === void 0 ? "unknown" : key;
+  }
+  function statusColor(STATUS_COLORS, status) {
+    return STATUS_COLORS[colorKey(STATUS_COLORS, status)] ?? "";
+  }
+  function statusLabel(labels, status) {
+    const sent = String(status || "unknown");
+    return own(labels, sent) ?? own(labels, sent.toLowerCase()) ?? sent;
+  }
+  function compareStatus(a, b) {
+    const rank = (key) => {
+      const at = STATUS_ORDER.indexOf(key);
+      return at === -1 ? STATUS_ORDER.length : at;
+    };
+    return rank(a) - rank(b);
+  }
+
   // client/src/features/downloads/domain.ts
+  function formatEpisodeRanges(numbers) {
+    const sorted = distinctEpisodes(numbers);
+    const label = (episode) => `E${String(episode).padStart(2, "0")}`;
+    const parts = [];
+    let start, end;
+    const close = () => {
+      if (start === void 0 || end === void 0) return;
+      parts.push(start === end ? label(start) : `${label(start)}-${label(end)}`);
+    };
+    for (const episode of sorted) {
+      if (end !== void 0 && episode === end + 1) {
+        end = episode;
+        continue;
+      }
+      close();
+      start = end = episode;
+    }
+    close();
+    return parts.join(", ");
+  }
+  function distinctEpisodes(numbers) {
+    return [...new Set(numbers.filter((n) => Number.isFinite(n)))].sort((a, b) => a - b);
+  }
   function groupDownloads(downloads) {
     const grouped = [];
     const seasonPackMap = /* @__PURE__ */ new Map();
     for (const item of downloads) {
       if (item.source === "Sonarr" && item.seasonNumber != null) {
-        const key = JSON.stringify([item.source, item.instanceId ?? item.instanceName, item.title, item.seasonNumber, item.progress]);
+        const key = JSON.stringify([item.source, item.instanceId ?? item.instanceName, item.title, item.seasonNumber, item.progress, statusKey(item.status)]);
         if (!seasonPackMap.has(key)) {
           seasonPackMap.set(key, []);
         }
@@ -35,15 +85,14 @@
       if (episodes.length >= 3) {
         const first = episodes[0];
         if (!first) continue;
-        const episodeNums = episodes.map((e) => e.episodeNumber).sort((a, b) => (a || 0) - (b || 0));
-        const minEp = episodeNums[0];
-        const maxEp = episodeNums[episodeNums.length - 1];
+        const numbers = episodes.map((e) => e.episodeNumber);
         grouped.push({
           type: "seasonPack",
           item: first,
           episodes,
-          episodeRange: `E${String(minEp).padStart(2, "0")}-E${String(maxEp).padStart(2, "0")}`,
-          episodeCount: episodes.length
+          episodeRange: formatEpisodeRanges(numbers),
+          // Distinct episodes, the same numbers the range label lists (a queue can repeat one). Rows without numbers count as rows.
+          episodeCount: distinctEpisodes(numbers).length || episodes.length
         });
       } else {
         for (const ep of episodes) {
@@ -58,9 +107,20 @@
   var shared2 = /* @__PURE__ */ sharedModule("features/downloads/runtime");
   var export02 = /* @__PURE__ */ sharedExport(shared2, "runtime");
 
+  // client/src/features/shared/host.ts
+  function bridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must initialize first");
+    return host.JellyfinEnhanced;
+  }
+
+  // client/src/features/shared/date-locale.ts
+  var dateLocale = () => bridge().core?.mediaLanguage?.dateLocale?.();
+  var shortDate = (date) => date.toLocaleDateString(dateLocale(), { day: "numeric", month: "short", year: "numeric" });
+
   // client/src/features/downloads/render-helpers.ts
   function install(deps) {
-    const { JE, P, host, ctx, getApi } = deps;
+    const { JE, P, ctx } = deps;
     const life = export02(deps);
     if (life.installed.has("render-helpers")) return;
     life.installed.add("render-helpers");
@@ -86,6 +146,7 @@
         declined: "#f44336",
         downloadclientunavailable: "#f44336",
         fallbackmode: "#ff9800",
+        fallback: "#ff9800",
         delay: "#ff9800"
       };
     };
@@ -99,40 +160,34 @@
         "completed": JE.t?.("downloads_status_completed") || "Completed",
         "warning": JE.t?.("downloads_status_warning") || "Warning",
         "failed": JE.t?.("downloads_status_failed") || "Failed",
-        "unknown": JE.t?.("downloads_status_unknown") || "Unknown"
+        "unknown": JE.t?.("downloads_status_unknown") || "Unknown",
+        "delay": JE.t?.("downloads_status_delayed") || "Delayed",
+        "downloadclientunavailable": JE.t?.("downloads_status_client_unavailable") || "Download client unavailable",
+        "fallback": JE.t?.("downloads_status_fallback") || "Fallback"
       };
-      return translations[status || "unknown"] || status || "Unknown";
+      return statusLabel(translations, status);
     }
     function getDownloadStatuses() {
       const statuses = /* @__PURE__ */ new Map();
-      const statusOrder = ["Downloading", "Queued", "Paused", "Importing", "Completed", "Warning", "Failed", "Unknown"];
-      const groupedDownloads = groupDownloads(state.downloads);
-      for (const group of groupedDownloads) {
-        const item = group.type === "seasonPack" ? group.item : group.item;
-        const status = item.status || "Unknown";
-        if (!statuses.has(status)) {
-          statuses.set(status, 0);
-        }
+      for (const group of groupDownloads(withoutHidden(state.downloads))) {
+        const status = statusKey(group.item.status);
         statuses.set(status, (statuses.get(status) || 0) + 1);
       }
-      const sorted = Array.from(statuses.entries()).sort((a, b) => {
-        const indexA = statusOrder.findIndex((s) => s.toLowerCase() === a[0].toLowerCase());
-        const indexB = statusOrder.findIndex((s) => s.toLowerCase() === b[0].toLowerCase());
-        return (indexA === -1 ? statusOrder.length : indexA) - (indexB === -1 ? statusOrder.length : indexB);
-      });
-      return sorted;
+      return Array.from(statuses.entries()).sort((a, b) => compareStatus(a[0], b[0]));
+    }
+    function withoutHidden(items) {
+      const hiddenContent = ctx.peer("hiddenContent");
+      return hiddenContent ? hiddenContent.filterRequestItems(items) : items;
     }
     function getFilteredDownloads() {
-      let filtered = state.downloads;
-      const hiddenContent = ctx.peer("hiddenContent");
-      if (hiddenContent) filtered = hiddenContent.filterRequestItems(filtered);
-      if (state.downloadsActiveTab !== "all") {
-        filtered = filtered.filter((d) => d.status === state.downloadsActiveTab);
+      let filtered = withoutHidden(state.downloads);
+      if (state.downloadsActiveTab !== ALL_TAB) {
+        filtered = filtered.filter((d) => statusKey(d.status) === state.downloadsActiveTab);
       }
       if (state.downloadsSearchQuery.trim()) {
         const query = state.downloadsSearchQuery.toLowerCase();
         filtered = filtered.filter(
-          (d) => d.title && d.title.toLowerCase().includes(query) || d.subtitle && d.subtitle.toLowerCase().includes(query) || d.instanceName && d.instanceName.toLowerCase().includes(query)
+          (d) => d.title && d.title.toLowerCase().includes(query) || d.subtitle && d.subtitle.toLowerCase().includes(query) || (d.instanceName || d.source || "").toLowerCase().includes(query)
         );
       }
       return filtered;
@@ -193,7 +248,7 @@
       if (minutes < 60) return JE.t?.("requests_minutes_ago")?.replace("{minutes}", String(minutes)) || `${minutes}m ago`;
       if (hours < 24) return JE.t?.("requests_hours_ago")?.replace("{hours}", String(hours)) || `${hours}h ago`;
       if (days < 30) return JE.t?.("requests_days_ago")?.replace("{days}", String(days)) || `${days}d ago`;
-      return date.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+      return shortDate(date);
     }
     const calendarDate = (value) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
     function formatFutureReleaseDate(dateStr) {
@@ -216,13 +271,10 @@
       } else if (diffDays <= 14) {
         return labelInDays.replace("{days}", String(diffDays));
       } else {
+        const locale = dateLocale() ?? navigator.language;
         const day = date.getDate();
-        const month = date.toLocaleString("default", { month: "long" });
-        const suffix = getOrdinalSuffix(day);
-        return {
-          isHtml: true,
-          text: labelOn.replace("{date}", `${day}${suffix} ${month}`)
-        };
+        const text = /^en\b/i.test(locale) ? `${day}${getOrdinalSuffix(day)} ${date.toLocaleString(locale, { month: "long" })}` : date.toLocaleDateString(locale, { day: "numeric", month: "long" });
+        return { text: labelOn.replace("{date}", () => text) };
       }
     }
     function getOrdinalSuffix(day) {
@@ -238,29 +290,18 @@
           return "<sup>th</sup>";
       }
     }
-    function hasFutureReleaseDate(item) {
-      if (item.type !== "tv" && !item.digitalReleaseDate && item.theatricalReleaseDate) return true;
-      const releaseDate = item.type === "tv" ? item.nextAirDate : item.digitalReleaseDate || item.theatricalReleaseDate;
-      if (!releaseDate) return false;
-      const date = calendarDate(releaseDate);
-      if (isNaN(date.getTime())) return false;
-      const now = /* @__PURE__ */ new Date();
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const releaseDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-      return releaseDay > today;
-    }
     function getReleaseDateLabel(item) {
       if (item.type === "tv") {
         const label = formatFutureReleaseDate(item.nextAirDate);
-        return label ? { label, icon: "tv", isHtml: false } : null;
+        return label ? { label, icon: "tv" } : null;
       }
       if (item.digitalReleaseDate) {
         const label = formatFutureReleaseDate(item.digitalReleaseDate);
-        return label ? { label, icon: "cloud", isHtml: false } : null;
+        return label ? { label, icon: "cloud" } : null;
       }
       if (item.theatricalReleaseDate) {
         const label = formatFutureReleaseDate(item.theatricalReleaseDate);
-        return label ? { label, icon: "local_movies", isHtml: false } : null;
+        return label ? { label, icon: "local_movies" } : null;
       }
       return null;
     }
@@ -283,13 +324,7 @@
       const labelComingSoon = JE.t?.("requests_coming_soon") || "Coming Soon";
       const labelOrphaned = JE.t?.("requests_orphaned") || "Orphaned";
       if (item?.isOrphaned) return { label: labelOrphaned, className: "je-chip-orphaned" };
-      if (item && hasFutureReleaseDate(item)) {
-        const isTV = item.type === "tv";
-        const allowedStatuses = isTV ? ["approved", "processing", "partially available"] : ["approved", "processing"];
-        if (allowedStatuses.includes(normalized)) {
-          return { label: labelComingSoon, className: "je-chip-coming-soon" };
-        }
-      }
+      if (item?.isComingSoon) return { label: labelComingSoon, className: "je-chip-coming-soon" };
       switch (normalized) {
         case "available":
           return { label: labelAvailable, className: "je-chip-available" };
@@ -313,6 +348,9 @@
     }
     P.getStatusColors = getStatusColors;
     P.translateStatus = translateStatus;
+    P.statusColor = statusColor;
+    P.statusKey = statusKey;
+    P.formatEpisodeRanges = formatEpisodeRanges;
     P.getDownloadStatuses = getDownloadStatuses;
     P.getFilteredDownloads = getFilteredDownloads;
     P.formatTimeRemaining = formatTimeRemaining;

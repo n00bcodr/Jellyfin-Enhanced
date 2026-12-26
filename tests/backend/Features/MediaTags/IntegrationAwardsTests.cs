@@ -75,14 +75,12 @@ public class IntegrationAwardsTests
         var path = Path.Combine(env.Root, "configurations/Jellyfin.Plugin.JellyfinEnhanced/awards.json");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var now = DateTimeOffset.UtcNow;
-        var items = Enumerable.Range(0, WikidataAwardsService.MaxCacheEntries).ToDictionary(
-            i => $"movie-{i}", i => new AwardsCacheEntry { Found = true, Confirmed = true, FetchedAtUnixMs = now.AddMinutes(-i).ToUnixTimeMilliseconds() });
-        for (var i = 0; i < 5; i++)
+        var expired = Enumerable.Range(0, 5).ToDictionary(i => $"tv-{i}", _ => new AwardsCacheEntry { Found = false, Confirmed = true, FetchedAtUnixMs = now.AddDays(-31).ToUnixTimeMilliseconds() });
+        ManyEntries.Write(path, (id, fetched) => new AwardsCacheDiskFormat
         {
-            items[$"tv-{i}"] = new AwardsCacheEntry { Found = false, Confirmed = true, FetchedAtUnixMs = now.AddDays(-31).ToUnixTimeMilliseconds() };
-        }
-
-        File.WriteAllText(path, JsonSerializer.Serialize(new AwardsCacheDiskFormat { SchemaVersion = 1, Items = items }));
+            SchemaVersion = 1,
+            Items = new(expired) { [id] = new() { Found = true, Confirmed = true, FetchedAtUnixMs = fetched } },
+        }, Enumerable.Range(0, WikidataAwardsService.MaxCacheEntries).Select(i => ($"movie-{i}", now.AddMinutes(-i))));
         using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(Body())));
         int idleGates;
         using (var service = new WikidataAwardsService(transport, env.Paths.Object, env.Logger))
@@ -92,25 +90,27 @@ public class IntegrationAwardsTests
                 .GetField("_inFlight", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(service)!).Count;
         }
 
-        var saved = JsonSerializer.Deserialize<AwardsCacheDiskFormat>(File.ReadAllText(path))!.Items;
+        var saved = ManyEntries.Ids(path);
         Assert.Equal(WikidataAwardsService.MaxCacheEntries, saved.Count);
-        Assert.Contains("movie-123456789", saved.Keys);
-        Assert.Contains("movie-0", saved.Keys);
-        Assert.DoesNotContain($"movie-{WikidataAwardsService.MaxCacheEntries - 1}", saved.Keys);
-        Assert.DoesNotContain(saved.Keys, k => k.StartsWith("tv-", StringComparison.Ordinal));
+        Assert.Contains("movie-123456789", saved);
+        Assert.Contains("movie-0", saved);
+        Assert.DoesNotContain($"movie-{WikidataAwardsService.MaxCacheEntries - 1}", saved);
+        Assert.DoesNotContain(saved, k => k.StartsWith("tv-", StringComparison.Ordinal));
         Assert.Equal(0, idleGates);
     }
 
     // The awards tag refresh asks for every movie and series in the library: a cache smaller than the library
-    // drops titles the same refresh fetched and fetches them again on every run.
+    // drops titles the same refresh fetched and fetches them again on every run. The test above shows a cache of
+    // MaxCacheEntries titles on disk and in memory; here nothing goes before that.
     [Fact]
     public async Task CacheKeepsEveryTitleOfALibraryOfTwentyThousand()
     {
+        Assert.True(WikidataAwardsService.MaxCacheEntries > 20_000);
         using var env = new IntegrationEnvironment();
         var path = Path.Combine(env.Root, "configurations/Jellyfin.Plugin.JellyfinEnhanced/awards.json");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var now = DateTimeOffset.UtcNow;
-        var items = Enumerable.Range(0, 20_000).ToDictionary(
+        var items = Enumerable.Range(0, 50).ToDictionary(
             i => $"movie-{i}", i => new AwardsCacheEntry { Found = true, Confirmed = true, FetchedAtUnixMs = now.AddMinutes(-i).ToUnixTimeMilliseconds() });
         File.WriteAllText(path, JsonSerializer.Serialize(new AwardsCacheDiskFormat { SchemaVersion = 1, Items = items }));
         using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(Body())));
@@ -120,8 +120,8 @@ public class IntegrationAwardsTests
         }
 
         var saved = JsonSerializer.Deserialize<AwardsCacheDiskFormat>(File.ReadAllText(path))!.Items;
-        Assert.Equal(20_001, saved.Count);
-        Assert.Contains("movie-19999", saved.Keys);
+        Assert.Equal(51, saved.Count);
+        Assert.Contains("movie-49", saved.Keys);
     }
 
     [Theory]

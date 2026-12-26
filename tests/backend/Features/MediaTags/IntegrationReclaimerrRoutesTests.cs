@@ -3,13 +3,17 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Models;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Globalization;
 using Microsoft.AspNetCore.Mvc;
@@ -25,7 +29,7 @@ namespace JE.Tests.Features.MediaTags;
 /// import and the audit. Upstream's own suite, <see cref="IntegrationReclaimerrTests"/>, covers the services.
 /// </summary>
 [Collection("Plugin singleton")]
-public sealed class IntegrationReclaimerrRoutesTests : IDisposable
+public sealed partial class IntegrationReclaimerrRoutesTests : IDisposable
 {
     private readonly ApiPluginFixture _f = new();
     private readonly Mock<ILibraryManager> _library = new();
@@ -55,28 +59,45 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
         public override bool IsVisibleStandalone(User user) => false;
     }
 
+    /// <summary>An episode in a library the user may open: for a video <see cref="BaseItem.IsVisibleStandalone"/> asks the server's live TV recordings.</summary>
+    private sealed class OpenEpisode : Episode
+    {
+        public override bool IsVisibleStandalone(User user) => true;
+        public override string GetClientTypeName() => nameof(Episode);
+    }
+
+    /// <summary>A film in a library the user may open, as <see cref="OpenEpisode"/>.</summary>
+    private sealed class OpenMovie : Movie
+    {
+        public override bool IsVisibleStandalone(User user) => true;
+        public override string GetClientTypeName() => nameof(Movie);
+    }
+
+    /// <summary>A series in a library the user may open: with a <see cref="BaseItem.Path"/>, <see cref="BaseItem.IsVisibleStandalone"/> asks for its folders.</summary>
+    private sealed class OpenSeries : Series
+    {
+        public override bool IsVisibleStandalone(User user) => true;
+        public override string GetClientTypeName() => nameof(Series);
+    }
+
     /// <summary>A request the loopback Reclaimerr saw.</summary>
     private sealed record Hit(string Method, string Path, string Body, string? Bearer, string? User);
 
     /// <summary>A loopback Reclaimerr 0.6.15: <see cref="Routes"/> answers by "METHOD path" (query included), else an empty page.</summary>
     private sealed class Reclaimerr : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
         public string Url { get; }
         public List<Hit> Seen { get; } = new();
         public Dictionary<string, (int Status, string Body)> Routes { get; } = new(StringComparer.Ordinal);
-        /// <summary>How long the answer to a request is held back (a slow Reclaimerr).</summary>
-        public Func<Hit, TimeSpan> Delay { get; set; } = _ => TimeSpan.Zero;
+        /// <summary>Requests that get no answer while the server lives (a slow Reclaimerr).</summary>
+        public Func<Hit, bool> Unanswered { get; set; } = _ => false;
+        /// <summary>What a request waits for before its answer, while others are answered.</summary>
+        public Func<Hit, Task> Before { get; set; } = _ => Task.CompletedTask;
 
         public Reclaimerr()
         {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            Url = $"http://127.0.0.1:{port}";
-            _listener.Prefixes.Add(Url + "/");
-            _listener.Start();
+            (_listener, Url) = Loopback.Listen();
             _ = Task.Run(async () =>
             {
                 while (true)
@@ -98,10 +119,11 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
 
                     var reply = hit.Path == "/openapi.json" ? (200, "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"reclaimerr API\",\"version\":\"0.6.15\"}}")
                         : Routes.TryGetValue(hit.Method + " " + hit.Path, out var route) ? route : (200, "{\"items\":[],\"total_pages\":1}");
-                    var wait = Delay(hit);
-                    // A slow answer is held back on its own, so the requests after it are answered meanwhile.
-                    if (wait > TimeSpan.Zero) _ = Task.Run(async () => { await Task.Delay(wait); await Respond(context, reply); });
-                    else await Respond(context, reply);
+                    // Its connection stays open; the requests after it are answered.
+                    if (Unanswered(hit)) continue;
+                    var before = Before(hit);
+                    if (before.IsCompleted) await Respond(context, reply);
+                    else _ = before.ContinueWith(_ => Respond(context, reply), TaskScheduler.Default);
                 }
             });
         }
@@ -144,17 +166,19 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
         var services = new ServiceCollection();
         LeavingSoonService.AddHttpClient(services);
         var clients = services.BuildServiceProvider().GetRequiredService<IHttpClientFactory>();
-        var leaving = new LeavingSoonService(clients, Path.Combine(_f.Core.Root, "leaving-soon-" + Guid.NewGuid().ToString("N") + ".json"), _library.Object, _f.Core.Logger) { Timeout = TimeSpan.FromSeconds(5) };
+        var leaving = new LeavingSoonService(clients, Path.Combine(_f.Core.Root, "leaving-soon-" + Guid.NewGuid().ToString("N") + ".json"), _library.Object, _f.Core.Logger) { Timeout = Until.Hang };
         // No Leaving soon service in the tag cache: an action's queued publish would otherwise write into the fixture's folder
         // while it is deleted (these tests read the facts from the Leaving soon service itself).
         var cache = new TagCacheService(_library.Object, _f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), _f.Core.Logger, new MatroskaLanguageCache(_f.Core.Paths.Object, _f.Core.Logger));
-        var actions = new ReclaimerrActions(clients, leaving, cache, _f.Core.Logger) { Timeout = TimeSpan.FromSeconds(5) };
+        var actions = new ReclaimerrActions(clients, leaving, cache, _f.Core.Logger) { Timeout = Until.Hang, ListBudget = Until.Hang };
         return (actions, leaving, cache);
     }
 
-    private JeMediaTagsController ControllerAs(User user, bool isAdmin, IUserManager users, TagCacheService cache)
+    private UserTable _people = new();
+
+    private JeMediaTagsController ControllerAs(User user, bool isAdmin, IUserManager users, TagCacheService cache, params object[] more)
     {
-        var controller = (JeMediaTagsController)ApiAssetTests.Controller(typeof(JeMediaTagsController), _f.Core, users, _library.Object, cache);
+        var controller = (JeMediaTagsController)ApiAssetTests.Controller(typeof(JeMediaTagsController), _f.Core, [users, _people, _library.Object, cache, .. more]);
         controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(user.Id, admin: isAdmin);
         return controller;
     }
@@ -191,7 +215,7 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
         var users = new Mock<IUserManager>();
         users.Setup(u => u.GetUserById(admin.Id)).Returns(admin);
         users.Setup(u => u.GetUserById(viewer.Id)).Returns(viewer);
-        users.Setup(u => u.GetUsers()).Returns(new List<User> { admin, viewer });
+        _people = new UserTable(admin, viewer);
         return (admin, viewer, users);
     }
 
@@ -204,7 +228,7 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
         var plain = new Series { Id = Guid.NewGuid(), Name = "Plain" };
         var shut = new PrivateSeries { Id = Guid.NewGuid(), Name = "Shut" };
         _items.AddRange(new BaseItem[] { sized, plain, shut });
-        var episodes = new List<BaseItem> { new Episode { Id = Guid.NewGuid(), Size = 1_000 }, new Episode { Id = Guid.NewGuid(), Size = 2_000 } };
+        var episodes = new List<BaseItem> { new Episode { Id = Guid.NewGuid(), SeriesId = plain.Id, Size = 1_000 }, new Episode { Id = Guid.NewGuid(), SeriesId = plain.Id, Size = 2_000 } };
         _library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.AncestorIds.Length > 0))).Returns(episodes);
         using var server = new Reclaimerr();
         server.Routes[Feed] = (200, Page(Entry(1, sized.Id, "series", 5_000), Entry(2, plain.Id, "series", null), Entry(3, shut.Id, "series", 7_000)));
@@ -216,6 +240,47 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
             var items = Answer(await ControllerAs(viewer, false, users.Object, cache).GetLeavingSoonList(leaving, actions, CancellationToken.None)).GetProperty("items").EnumerateArray().ToArray();
             var sizes = items.ToDictionary(i => i.GetProperty("name").GetString()!, i => i.GetProperty("size").ValueKind == JsonValueKind.Null ? (long?)null : i.GetProperty("size").GetInt64());
             Assert.Equal(new Dictionary<string, long?> { ["Sized"] = 5_000, ["Plain"] = 3_000 }, sizes);
+        }
+    }
+
+    // The list names an episode under its series. A viewer who guards the series gets an unwatched one named as Jellyfin's
+    // own lists name it for them; one they watched, and every one for a viewer without a guard, keeps its title.
+    [Fact]
+    public async Task A_guarded_series_keeps_its_unwatched_episode_titles_out_of_the_list()
+    {
+        var show = new Series { Id = Guid.NewGuid(), Name = "Show" };
+        Episode Numbered(int number, string name) => new OpenEpisode { Id = Guid.NewGuid(), Name = name, SeriesId = show.Id, SeriesName = show.Name, ParentIndexNumber = 1, IndexNumber = number };
+        var watched = Numbered(1, "Pilot");
+        var unwatched = Numbered(2, "The one where the hero dies");
+        // A file directly in a TV library belongs to no series, and Jellyfin throws when asked for the empty id.
+        var loose = new OpenEpisode { Id = Guid.NewGuid(), Name = "Loose file" };
+        // A season is named the same way: its own name says what happens in it.
+        var season = new Season { Id = Guid.NewGuid(), Name = "The Fall of the King", SeriesId = show.Id, SeriesName = show.Name, IndexNumber = 3 };
+        _items.AddRange(new BaseItem[] { show, watched, unwatched, loose, season });
+        _library.Setup(l => l.GetItemById(Guid.Empty)).Throws(new ArgumentException("Guid can't be empty"));
+        _library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => q.ItemIds.ToList());
+        _library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.ParentId == show.Id && q.IsPlayed == null))).Returns([watched, unwatched]);
+        _library.Setup(l => l.GetItemIds(It.Is<InternalItemsQuery>(q => q.IsPlayed == true))).Returns((InternalItemsQuery q) => q.ItemIds.Where(id => id == watched.Id).ToList());
+        using var server = new Reclaimerr();
+        server.Routes[Feed] = (200, Page(Entry(1, watched.Id, "series", null), Entry(2, unwatched.Id, "series", null), Entry(3, loose.Id, "series", null), Entry(4, season.Id, "series", null)));
+        var (actions, leaving, cache) = Services(server);
+        using (cache)
+        {
+            Assert.True(await leaving.RefreshAsync(_f.Plugin.Configuration, force: true, CancellationToken.None));
+            var (admin, viewer, users) = People();
+            _f.Plugin.Configuration.SpoilerBlurEnabled = true;
+            var state = new UserSpoilerBlur();
+            state.Series[show.Id.ToString("N")] = new();
+            _f.Core.Manager.SaveUserConfiguration(viewer.Id.ToString("N"), "spoilerblur.json", state);
+            var identities = new RequestIdentityService(Mock.Of<ISessionManager>(), users.Object, new SpoilerIdentityService(users.Object, _f.Core.Logger, _f.Core.Paths.Object), _f.Core.Logger);
+            var data = Mock.Of<IUserDataManager>();
+            var redactor = new SpoilerSeerrRedactor(new SpoilerUserResolver(_f.Core.Manager, _library.Object, _f.Core.Logger, identities), _library.Object, users.Object, data,
+                SeriesProgressFake.Service(_library.Object, users.Object, data, _f.Core.Logger));
+            async Task<string?[]> Details(User caller, bool isAdmin) => Answer(await ControllerAs(caller, isAdmin, users.Object, cache, redactor).GetLeavingSoonList(leaving, actions, CancellationToken.None))
+                .GetProperty("items").EnumerateArray().Select(i => i.GetProperty("name").GetString() + ": " + i.GetProperty("detail").GetString()).Order(StringComparer.Ordinal).ToArray();
+
+            Assert.Equal(["Loose file: Loose file", "Show: Pilot", "Show: Season 1, Episode 2", "Show: Season 3"], await Details(viewer, false));
+            Assert.Equal(["Loose file: Loose file", "Show: Pilot", "Show: The Fall of the King", "Show: The one where the hero dies"], await Details(admin, true));
         }
     }
 
@@ -247,6 +312,47 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
             Assert.Equal((false, (long?)3_000), items[show.Id.ToString("N")]);
             Assert.Equal((true, (long?)1_000), items[season.Id.ToString("N")]);
             Assert.Equal((false, (long?)null), items[alone.Id.ToString("N")]);
+        }
+    }
+
+    [Fact]
+    public async Task The_list_reads_the_episodes_of_all_its_shows_together_and_their_other_copies_too()
+    {
+        var shows = Enumerable.Range(1, 3).Select(n => new Series { Id = Guid.NewGuid(), Name = $"Show {n}", ProviderIds = new() { ["Tvdb"] = n.ToString() } }).ToArray();
+        var seasons = shows.SelectMany(show => Enumerable.Range(1, 4).Select(n => new Season { Id = Guid.NewGuid(), Name = $"Season {n}", SeriesId = show.Id, IndexNumber = n })).ToArray();
+        var secondCopy = new Series { Id = Guid.NewGuid(), Name = "Show 1 in 4K", ProviderIds = new() { ["Tvdb"] = "1" } };
+        _items.AddRange(shows);
+        _items.AddRange(seasons);
+        // Season n of each show holds one episode of n * 1,000 bytes.
+        var episodes = seasons.Select(season => (BaseItem)new Episode { Id = Guid.NewGuid(), SeasonId = season.Id, SeriesId = season.SeriesId, Size = season.IndexNumber * 1_000 }).ToList();
+        var asked = new List<InternalItemsQuery>();
+        _library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery query) =>
+        {
+            asked.Add(query);
+            if (query.AncestorIds.Length > 0) return episodes.Where(e => query.AncestorIds.Contains(((Episode)e).SeriesId)).ToList();
+            // For a user Jellyfin folds the copies of a show in one library into one, unless it is asked not to.
+            // Its database compares the provider's name letter by letter, whatever the dictionary of the question does.
+            var found = shows.Append(secondCopy).Where(show => query.HasAnyProviderIds?.Any(ids => ids.Key == "Tvdb" && ids.Value.Contains(show.ProviderIds["Tvdb"])) == true);
+            return query.User != null && query.GroupByPresentationUniqueKey ? found.DistinctBy(show => show.ProviderIds["Tvdb"]).ToArray() : found.ToArray();
+        });
+        using var server = new Reclaimerr();
+        var listed = shows.Cast<BaseItem>().Concat(seasons).ToArray();
+        server.Routes[Feed] = (200, Page(listed.Select((item, i) => Entry(i + 1, item.Id, "series", null)).ToArray()));
+        var (actions, leaving, cache) = Services(server);
+        using (cache)
+        {
+            Assert.True(await leaving.RefreshAsync(_f.Plugin.Configuration, force: true, CancellationToken.None));
+            asked.Clear();
+            var (_, viewer, users) = People();
+            var items = Answer(await ControllerAs(viewer, false, users.Object, cache).GetLeavingSoonList(leaving, actions, CancellationToken.None)).GetProperty("items").EnumerateArray()
+                .ToDictionary(i => i.GetProperty("id").GetString()!, i => (Copy: i.GetProperty("versionOnly").GetBoolean(), Size: i.GetProperty("size").GetInt64()));
+            Assert.Equal(15, items.Count);
+            foreach (var show in shows) Assert.Equal((show == shows[0], 10_000L), items[show.Id.ToString("N")]);
+            foreach (var season in seasons) Assert.Equal((season.SeriesId == shows[0].Id, season.IndexNumber!.Value * 1_000L), items[season.Id.ToString("N")]);
+            Assert.Single(asked, query => query.AncestorIds.Length > 0);
+            Assert.Single(asked, query => query.HasAnyProviderIds?.Count > 0);
+            // A second copy or an episode in a library this user does not have is not counted for them.
+            Assert.All(asked, query => Assert.Same(viewer, query.User));
         }
     }
 
@@ -284,12 +390,92 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
             // A Reclaimerr too slow for the page's budget: unknown, not none, and said so.
             server.Routes.Remove(Pending);
             server.Routes.Remove("GET /api/v1/delete-requests?per_page=200&page=1");
-            server.Delay = s => s.Path.StartsWith("/api/v1/delete-requests?status=pending", StringComparison.Ordinal) ? TimeSpan.FromSeconds(3) : TimeSpan.Zero;
-            actions.ListBudget = TimeSpan.FromMilliseconds(500);
+            server.Unanswered = s => s.Path.StartsWith("/api/v1/delete-requests?status=pending", StringComparison.Ordinal);
+            actions.ListBudget = TimeSpan.FromMilliseconds(1);
             var late = Answer(await ControllerAs(admin, true, users.Object, cache).GetLeavingSoonList(leaving, actions, CancellationToken.None));
             Assert.True(late.GetProperty("requestsUnavailable").GetBoolean());
             Assert.Equal("Reclaimerr did not answer in time", late.GetProperty("requestsError").GetString());
             Assert.Empty(late.GetProperty("requests").EnumerateArray());
+        }
+    }
+
+    [Fact]
+    public async Task No_token_address_or_folder_is_among_what_a_browser_keeps_of_the_list()
+    {
+        var film = new OpenSeries { Id = Guid.NewGuid(), Name = "Leaving", Path = "/marked/Leaving" };
+        _items.Add(film);
+        using var server = new Reclaimerr();
+        var (admin, viewer, users) = People();
+        server.Routes[Feed] = (200, Page(Entry(1, film.Id, "series", null)));
+        server.Routes[Pending] = (200, Page(Request(1, film.Id, viewer.Id).Replace("\"status\"", $"\"execution_error\":\"No answer from {server.Url}\",\"status\"")));
+        server.Routes[Grace] = (200, "{\"delete_request_grace_period_days\":14}");
+        var (actions, leaving, cache) = Services(server);
+        using (cache)
+        {
+            Assert.True(await leaving.RefreshAsync(_f.Plugin.Configuration, force: true, CancellationToken.None));
+            var list = Answer(await ControllerAs(admin, true, users.Object, cache).GetLeavingSoonList(leaving, actions, CancellationToken.None));
+            Assert.Equal(1, list.GetProperty("requests").GetArrayLength());
+            Assert.Contains(server.Url, list.GetRawText(), StringComparison.Ordinal);
+            await KeptAnswers.HoldNoneOf(["rcl_secret", "marked", new Uri(server.Url).Authority], "Leaving", list);
+        }
+    }
+
+    // A page that opens does not wait for Reclaimerr: what is leaving is in memory, and the requests come as they were last read,
+    // cut to what the caller may see now. The grace period is never remembered: it says when an approval deletes.
+    [Fact]
+    public async Task A_page_that_opens_gets_the_titles_and_the_last_read_requests_without_asking_Reclaimerr()
+    {
+        var film = new Series { Id = Guid.NewGuid(), Name = "Leaving" };
+        _items.Add(film);
+        using var server = new Reclaimerr();
+        var (admin, viewer, users) = People();
+        server.Routes[Feed] = (200, Page(Entry(1, film.Id, "series", null)));
+        server.Routes[Pending] = (200, Page(Request(1, film.Id, viewer.Id), Request(2, film.Id, admin.Id)));
+        server.Routes["GET /api/v1/delete-requests?per_page=200&page=1"] = server.Routes[Pending];
+        server.Routes[Grace] = (200, "{\"delete_request_grace_period_days\":14}");
+        var (actions, leaving, cache) = Services(server);
+        _f.Plugin.Configuration.ReclaimerrUserRequests = true;
+        using (cache)
+        {
+            Assert.True(await leaving.RefreshAsync(_f.Plugin.Configuration, force: true, CancellationToken.None));
+            async Task<JsonElement> List(User caller, bool opens)
+            {
+                var controller = ControllerAs(caller, caller == admin, users.Object, cache);
+                if (opens) controller.HttpContext.Request.QueryString = new("?last=true");
+                return Answer(await controller.GetLeavingSoonList(leaving, actions, CancellationToken.None));
+            }
+
+            static int[] Ids(JsonElement list, string which) => list.GetProperty(which).EnumerateArray().Select(r => r.GetProperty("id").GetInt32()).ToArray();
+            static bool Older(JsonElement list) => list.GetProperty("older").GetBoolean();
+
+            var asked = server.All.Count;
+            var first = await List(admin, opens: true);
+            Assert.Single(first.GetProperty("items").EnumerateArray());
+            Assert.True(Older(first));
+            Assert.False(first.GetProperty("requestsUnavailable").GetBoolean(), "not read yet is not a failure");
+            Assert.Empty(Ids(first, "requests"));
+            Assert.Equal(asked, server.All.Count);
+
+            var current = await List(admin, opens: false);
+            Assert.Equal([1, 2], Ids(current, "requests"));
+            Assert.Equal((false, 14), (Older(current), current.GetProperty("graceDays").GetInt32()));
+
+            asked = server.All.Count;
+            var again = await List(admin, opens: true);
+            Assert.Equal([1, 2], Ids(again, "requests"));
+            Assert.True(Older(again), "the grace period is asked for anew");
+            Assert.Equal(JsonValueKind.Null, again.GetProperty("graceDays").ValueKind);
+            var own = await List(viewer, opens: true);
+            Assert.Equal([1], Ids(own, "mine"));
+            Assert.Empty(Ids(own, "requests"));
+            Assert.False(Older(own), "read a moment ago");
+            actions.Now = () => DateTimeOffset.UtcNow.AddHours(2);
+            own = await List(viewer, opens: true);
+            Assert.Equal([1], Ids(own, "mine"));
+            Assert.True(Older(own));
+            actions.Now = () => DateTimeOffset.UtcNow.AddDays(2);
+            Assert.Empty(Ids(await List(viewer, opens: true), "mine"));
+            Assert.Equal(asked, server.All.Count);
         }
     }
 
@@ -318,6 +504,44 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
         }
     }
 
+    // What became of a user's own request: the note an administrator wrote for them, and that the removal failed. Who reviewed it
+    // and the failure's own words (addresses, folders, other programs) are for administrators, who see them on their own card.
+    [Fact]
+    public async Task A_requester_reads_the_note_and_the_failure_but_neither_the_reviewers_name_nor_the_technical_reason()
+    {
+        const string all = "GET /api/v1/delete-requests?per_page=200&page=1";
+        using var server = new Reclaimerr();
+        var (admin, viewer, users) = People();
+        string Mine(int id, Guid requester, string status, string note, string more) => Request(id, null, requester).Replace("\"status\":\"pending\"", $"\"status\":\"{status}\",\"admin_notes\":\"{note}\"{more}");
+        string Failed(int id, Guid requester) => Mine(id, requester, "approved", "After the holidays (Approved by jake in Jellyfin)", ",\"execution_error\":\"Radarr at http://10.0.0.5:7878 refused\"");
+        server.Routes[all] = (200, Page(
+            Failed(1, viewer.Id),
+            Mine(2, viewer.Id, "denied", "Denied by jake in Jellyfin", string.Empty),
+            Mine(3, viewer.Id, "denied", "We still watch this", string.Empty),
+            Failed(4, admin.Id),
+            // Called off after it had failed once: it leaves on no day.
+            Mine(5, viewer.Id, "approved", "Fine", ",\"execution_error\":\"Radarr at http://10.0.0.5:7878 refused\",\"schedule_state\":\"canceled\"")));
+        var (actions, leaving, cache) = Services(server);
+        _f.Plugin.Configuration.ReclaimerrUserRequests = true;
+        using (cache)
+        {
+            var mine = Answer(await ControllerAs(viewer, false, users.Object, cache).GetLeavingSoonList(leaving, actions, CancellationToken.None)).GetProperty("mine").EnumerateArray().ToArray();
+            Assert.Equal(["After the holidays", null, "We still watch this", "Fine"], mine.Select(r => r.GetProperty("adminNotes").GetString()));
+            Assert.Equal(["failed", null, null, "canceled"], mine.Select(r => r.GetProperty("scheduleState").GetString()));
+            Assert.All(mine, r => Assert.Equal(JsonValueKind.Null, r.GetProperty("executionError").ValueKind));
+
+            // Dev Mode tells everybody technical reasons. A name is none.
+            _f.Plugin.Configuration.DevMode = true;
+            mine = Answer(await ControllerAs(viewer, false, users.Object, cache).GetLeavingSoonList(leaving, actions, CancellationToken.None)).GetProperty("mine").EnumerateArray().ToArray();
+            Assert.Equal(("After the holidays", "Radarr at http://10.0.0.5:7878 refused"), (mine[0].GetProperty("adminNotes").GetString(), mine[0].GetProperty("executionError").GetString()));
+            _f.Plugin.Configuration.DevMode = false;
+
+            var own = Assert.Single(Answer(await ControllerAs(admin, true, users.Object, cache).GetLeavingSoonList(leaving, actions, CancellationToken.None)).GetProperty("mine").EnumerateArray());
+            Assert.Equal("After the holidays (Approved by jake in Jellyfin)", own.GetProperty("adminNotes").GetString());
+            Assert.Equal("Radarr at http://10.0.0.5:7878 refused", own.GetProperty("executionError").GetString());
+        }
+    }
+
     // Upstream da3d9ee9: a review carries the list's source; one read from another Reclaimerr address is refused (409) and
     // nothing is sent, and the grace period shown goes along.
     [Fact]
@@ -331,7 +555,7 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
             var (admin, _, users) = People();
             var asAdmin = ControllerAs(admin, true, users.Object, cache);
             var conflict = Assert.IsType<ConflictObjectResult>(await asAdmin.ApproveReclaimerrRequest(7, new ReclaimerrReviewRequest { Source = "0000000000000000" }, actions, CancellationToken.None));
-            Assert.Equal("The Reclaimerr address changed since this list was read. Reload it.", Error(conflict));
+            Assert.Equal("The Reclaimerr address changed since this list was read. Try again.", Error(conflict));
             Assert.Empty(server.Posts);
 
             var source = ReclaimerrApi.SourceId(_f.Plugin.Configuration);
@@ -370,7 +594,8 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
             // The item-menu actions are not needed: with them off, both still run.
             c.LeavingSoonMaintainerrActions = false;
             var audit = Answer(await asAdmin.GetReclaimerrUserAudit(actions, CancellationToken.None));
-            Assert.Equal(new[] { "admin", "viewer" }, audit.GetProperty("users").EnumerateArray().Select(u => u.GetProperty("jellyfinUsername").GetString()));
+            Assert.Equal(new[] { "admin", "viewer" }, audit.GetProperty("users").EnumerateArray().Select(u => u.GetProperty("jellyfinUsername").GetString()).Order());
+            users.Verify(m => m.GetUsers(), Times.Never);
             Assert.Equal("Reclaimerr has no Jellyfin server with this server's users. Add this server in Reclaimerr (Settings, Media servers) first.",
                 Error(Assert.IsType<BadRequestObjectResult>(await asAdmin.ImportReclaimerrUsers(picked, actions, CancellationToken.None))));
 
@@ -424,6 +649,61 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
             var services = new ServiceCollection();
             LeavingSoonService.AddHttpClient(services);
             Assert.IsType<NotFoundResult>(asAdmin.GetMaintainerrItemState(movie.Id, new MaintainerrActions(services.BuildServiceProvider().GetRequiredService<IHttpClientFactory>(), _library.Object, leaving, cache, _f.Core.Logger)));
+        }
+    }
+
+    // Why Reclaimerr failed is for administrators, everybody while Dev Mode is on, and the log; the person who asked for a removal
+    // reads that it did not work, from a code the page has a sentence for.
+    [Theory]
+    [InlineData(500, "sqlite3.OperationalError: /srv/reclaimerr.db is locked", "sqlite3.OperationalError", "removal_request_failed")]
+    [InlineData(401, "Not authenticated", "FORWARD_AUTH_ENABLED", "removal_request_failed")]
+    [InlineData(400, "Movie 31 is protected by rule keep-a24", "keep-a24", "removal_request_refused")]
+    public async Task Only_administrators_see_why_Reclaimerr_did_not_take_a_removal_request(int status, string detail, string technical, string code)
+    {
+        var movie = new OpenMovie { Id = Guid.NewGuid(), Name = "Film" };
+        movie.SetProviderId(MetadataProvider.Tmdb, "550");
+        _items.Add(movie);
+        using var server = new Reclaimerr();
+        var (admin, viewer, users) = People();
+        string Linked(int id, string name, User user) => $"{{\"id\":{id},\"username\":\"{name}\",\"is_active\":true,\"media_identities\":[{{\"source_service\":\"jellyfin\",\"source_user_id\":\"{user.Id:N}\"}}]}}";
+        server.Routes["GET /api/v1/users?limit=1000&offset=0"] = (200, $"[{Linked(3, "boss", admin)},{Linked(4, "sam_account", viewer)}]");
+        server.Routes["GET /api/v1/movies?tmdb_id=550&per_page=5"] = (200, $"{{\"items\":[{{\"id\":31,\"versions\":[{{\"id\":5,\"service_item_id\":\"{movie.Id:N}\",\"service_media_id\":\"{movie.Id:N}\"}}]}}]}}");
+        server.Routes["POST /api/delete-requests"] = (status, JsonSerializer.Serialize(new { detail }));
+        var (actions, _, cache) = Services(server);
+        using (cache)
+        {
+            _f.Plugin.Configuration.ReclaimerrUserRequests = true;
+            async Task<JsonElement> Ask(User who, bool isAdmin)
+            {
+                var answer = Assert.IsAssignableFrom<ObjectResult>(await ControllerAs(who, isAdmin, users.Object, cache).RequestReclaimerrRemoval(new ReclaimerrItemRequest { ItemId = movie.Id }, actions, CancellationToken.None));
+                Assert.Equal(status == 401 ? 400 : 502, answer.StatusCode);
+                return JsonSerializer.SerializeToElement(answer.Value);
+            }
+
+            Assert.Contains(technical, (await Ask(admin, true)).GetProperty("error").GetString());
+
+            var asked = await Ask(viewer, false);
+            Assert.Equal(code, asked.GetProperty("code").GetString());
+            foreach (var hidden in new[] { technical, detail, "sam_account", "HTTP", "FORWARD_AUTH" })
+                Assert.DoesNotContain(hidden, asked.GetRawText(), StringComparison.Ordinal);
+            var log = string.Concat(Directory.EnumerateFiles(_f.Core.Root, "*.log", SearchOption.AllDirectories).Select(ReadShared));
+            Assert.Contains(technical, log, StringComparison.Ordinal);
+            Assert.DoesNotContain("rcl_secret", log, StringComparison.Ordinal);
+
+            _f.Plugin.Configuration.DevMode = true;
+            Assert.Contains(technical, (await Ask(viewer, false)).GetProperty("error").GetString());
+
+            // What is about the person's own account is theirs to read.
+            _f.Plugin.Configuration.DevMode = false;
+            server.Routes["GET /api/v1/users?limit=1000&offset=0"] = (200, $"[{Linked(3, "boss", admin)}]");
+            var unlinked = Assert.IsType<BadRequestObjectResult>(await ControllerAs(viewer, false, users.Object, cache).RequestReclaimerrRemoval(new ReclaimerrItemRequest { ItemId = movie.Id }, actions, CancellationToken.None));
+            Assert.Contains("no Reclaimerr account yet", Error(unlinked));
+        }
+
+        static string ReadShared(string path)
+        {
+            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            return reader.ReadToEnd();
         }
     }
 

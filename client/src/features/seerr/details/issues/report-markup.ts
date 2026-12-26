@@ -27,7 +27,7 @@ const REPORT_STYLES = `
                 .jellyseerr-issue-reply .jellyseerr-modal-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 16px; }
                 .jellyseerr-issue-reply .jellyseerr-modal-button .material-icons { font-size: 18px; }
                 .jellyseerr-modal-button-danger { background: #b91c1c; color: #fff; border: 1px solid #ef4444; }
-                .jellyseerr-issues-empty { color: #9aa; padding: 8px 0; }
+                .jellyseerr-issues-empty, .jellyseerr-issues-unchecked { color: #9aa; padding: 8px 0; }
             </style>`;
 
 export interface IssueType { value: string; label: string; icon: string }

@@ -48,6 +48,16 @@ export function offeredFilters(scope: FilterScope, config: unknown): FilterId[] 
     return ids.filter(id => switches?.[FILTER_SWITCHES[id]] !== false);
 }
 
+/** A selection without the filters the admin turned off; the same one when nothing is dropped. */
+export function keepSwitchedOn(selection: FilterSelection, config: unknown): FilterSelection {
+    const isOn = ([id]: [string, unknown]): boolean => !isRecord(config) || config[FILTER_SWITCHES[id as FilterId]] !== false;
+    const { match, ...filters } = selection;
+    const kept = Object.entries(filters).filter(isOn);
+    const rules = Object.entries(match ?? {}).filter(isOn);
+    if (kept.length === Object.keys(filters).length && rules.length === Object.keys(match ?? {}).length) return selection;
+    return { ...Object.fromEntries(kept), ...(rules.length > 0 ? { match: Object.fromEntries(rules) } : {}) };
+}
+
 /** Whether a range has either bound typed. */
 const isRangeSet = (range: Range | undefined): boolean => !!range && (range[0] !== '' || range[1] !== '');
 
@@ -82,7 +92,9 @@ export function routeFeed(path: string, kind: FeedKind, selection: FilterSelecti
         if (ticked.length > 0) {
             asked = asked.replace(/&genre=[^&]*/, '');
             // Ticked, but none of this kind's genres: nothing of this kind is in any of them (see feedFilterQuery).
-            if (others.length === 0) asked += `&${kind === 'tv' ? 'firstAirDate' : 'primaryReleaseDate'}Lte=1800-01-01`;
+            // (In place of the period's own end, or of the same date already asked for: Seerr reads one.)
+            const until = `${kind === 'tv' ? 'firstAirDate' : 'primaryReleaseDate'}Lte`;
+            if (others.length === 0) asked = `${asked.replace(new RegExp(`&${until}=[^&]*`), '')}&${until}=1800-01-01`;
             else keep = item => Array.isArray(item?.genreIds) && item.genreIds.some(id => others.includes(String(id)));
         }
     }
@@ -127,10 +139,12 @@ export function checkableOnLoaded(selection: FilterSelection | null | undefined)
 export function dayOf(text: string, last: boolean): string | null {
     const typed = String(text ?? '').trim();
     if (/^\d{4}$/.test(typed)) return `${typed}-${last ? '12-31' : '01-01'}`;
-    const month = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(typed);
+    const [, month, day] = /^(\d{4}-(?:0[1-9]|1[0-2]))(?:-(\d\d))?$/.exec(typed) ?? [];
+    if (!month) return null;
     // (Day 0 of the next month is the last day of this one.)
-    if (month) return `${typed}-${last ? String(new Date(Date.UTC(Number(month[1]), Number(month[2]), 0)).getUTCDate()).padStart(2, '0') : '01'}`;
-    return /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(typed) ? typed : null;
+    const end = String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate());
+    if (!day) return `${month}-${last ? end : '01'}`;
+    return day >= '01' && day <= end ? typed : null;
 }
 
 /** A typed number within a filter's own limits, or null: a score is 0 to 10 and may have a decimal, the others are whole. */

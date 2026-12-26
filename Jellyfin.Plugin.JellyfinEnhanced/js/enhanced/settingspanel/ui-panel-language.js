@@ -107,12 +107,10 @@
         const serverId = () => typeof client.serverId === "function" ? client.serverId() : client.serverId;
         const server = serverId();
         let closed = false;
-        let reloadTimer = null;
         const sameDocument = () => apiClient() === client && client.getCurrentUserId() === userId && client.getUrl("/") === serverRoot && client.accessToken?.() === token && serverId() === server && JE.session?.getEpoch() === epoch && JE.userConfig === origin && JE.currentSettings === settings;
         const current = () => !closed && displayLanguageSelect.isConnected && sameDocument();
         const dispose = () => {
           closed = true;
-          if (reloadTimer !== null) clearTimeout(reloadTimer);
           displayLanguageSelect.removeEventListener("change", saveLanguage);
         };
         ctx.onClose?.(dispose);
@@ -121,7 +119,7 @@
         const savedLanguage = typeof fromSettings === "string" && fromSettings || localStorageLang || "";
         let userChanged = false;
         let saving = false;
-        let localeCodes = [];
+        let localeCodes = savedLanguage ? [savedLanguage] : [];
         let cultures = [];
         const renderOptions = () => {
           if (!current()) return;
@@ -140,20 +138,25 @@
           const normalized = normalizeSavedLanguage(selected, Array.from(displayLanguageSelect.options, (option) => option.value));
           displayLanguageSelect.value = Array.from(displayLanguageSelect.options).find((option) => option.value.toLowerCase() === normalized.toLowerCase())?.value ?? "";
         };
-        void client.ajax({ type: "GET", url: client.getUrl("/JellyfinEnhanced/locales"), dataType: "json" }).then((response) => {
-          if (current()) {
-            localeCodes = decodeLocaleCodes(response);
-            renderOptions();
-          }
-        }).catch((err) => {
-          if (current()) console.warn("🪼 Jellyfin Enhanced: Failed to load language options:", err);
-        });
-        void client.ajax({ type: "GET", url: client.getUrl("/Localization/Cultures"), dataType: "json" }).then((response) => {
-          if (current()) {
-            cultures = decodeCultures(response);
-            renderOptions();
-          }
-        }).catch(() => void 0);
+        const askForChoices = () => {
+          renderOptions();
+          void client.ajax({ type: "GET", url: client.getUrl("/JellyfinEnhanced/locales"), dataType: "json" }).then((response) => {
+            if (current()) {
+              localeCodes = decodeLocaleCodes(response);
+              renderOptions();
+            }
+          }).catch((err) => {
+            if (current()) console.warn("🪼 Jellyfin Enhanced: Failed to load language options:", err);
+          });
+          void client.ajax({ type: "GET", url: client.getUrl("/Localization/Cultures"), dataType: "json" }).then((response) => {
+            if (current()) {
+              cultures = decodeCultures(response);
+              renderOptions();
+            }
+          }).catch(() => void 0);
+        };
+        if (ctx.whenWanted) ctx.whenWanted("language", askForChoices);
+        else askForChoices();
         async function saveLanguage() {
           if (!current() || saving) return;
           userChanged = true;
@@ -173,11 +176,9 @@
             await JE.saveUserSettings("settings.json", settings, { throwOnError: true, isCurrent: sameDocument, notifyOnError: current, onError: rollback });
             if (!sameDocument()) return;
             localStorage.setItem(languageKey, normalizeLangCode(newLang) || "");
-            if (!current()) return;
-            JE.toast(JE.t("toast_language_changed"));
-            reloadTimer = setTimeout(() => {
-              if (current()) window.location.reload();
-            }, 1500);
+            const seen = current();
+            await JE.live?.changed(/* @__PURE__ */ new Set(["displayLanguage"]));
+            if (seen && sameDocument()) JE.toast(JE.t("toast_language_switched"));
           } catch (_) {
             rollback();
           } finally {
@@ -189,7 +190,7 @@
       }
       const clearTranslationCacheButton = document.getElementById("clearTranslationCacheButton");
       if (clearTranslationCacheButton) {
-        clearTranslationCacheButton.addEventListener("click", () => {
+        clearTranslationCacheButton.addEventListener("click", async () => {
           const cacheKeys = [];
           for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i);
@@ -198,9 +199,10 @@
             }
           }
           cacheKeys.forEach((key) => localStorage.removeItem(key));
-          JE.toast(JE.t("toast_translation_cache_cleared", { count: cacheKeys.length }));
-          setTimeout(() => window.location.reload(), 2e3);
           resetAutoCloseTimer();
+          const epoch = JE.session?.getEpoch();
+          await JE.live?.changed(/* @__PURE__ */ new Set(["displayLanguage"]));
+          if (epoch === JE.session?.getEpoch()) JE.toast(JE.t("toast_translation_cache_emptied", { count: cacheKeys.length }));
         });
       }
     };

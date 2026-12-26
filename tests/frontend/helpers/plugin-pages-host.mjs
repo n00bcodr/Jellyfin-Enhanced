@@ -1,8 +1,10 @@
+import './runtime/setup.mjs';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { repositoryRoot } from './discovery.mjs';
 import { provideFeatureContext } from './harness.mjs';
+import { evaluate } from './runtime/scripts.mjs';
 
 export const pageNames = ['ActivityPage', 'BookmarksPage', 'CalendarPage', 'CatchUpPage', 'DownloadsPage', 'HiddenContentPage', 'RecommendationsPage'];
 const pluginRoot = resolve(repositoryRoot, 'Jellyfin.Plugin.JellyfinEnhanced');
@@ -149,7 +151,7 @@ export function createPluginHost(t, { JE, client, seedDom = '', globals = {} } =
             // core/ui-kit.js publishes it in production (canopy K1), and the shared modules' providers publish those
             // (canopy K1b); these tests load feature modules on their own.
             provideFeatureContext(window, source, path);
-            window.eval(`[function () {\n${source}\n}][0]();`);
+            evaluate(window, `[function () {\n${source}\n}][0]();`, resolve(pluginRoot, 'js', path));
         }
     };
 }

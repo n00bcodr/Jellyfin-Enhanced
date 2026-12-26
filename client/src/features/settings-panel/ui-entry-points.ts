@@ -4,12 +4,14 @@
  * Strict TypeScript replacement of the module split from ui.js (same markup, ids and behaviour).
  */
 import { panelHost, type PanelBridge } from './host';
+import { escapeHtml } from '../../core/ui/escape-html';
 import { createCustomElement } from '../shared/dom';
+import { osdElement } from '../shared/osd-playback';
 
 /** Opens the panel through the facade at click time (the panel module loads later). */
 const openPanel = (JE: Pick<PanelBridge, 'showEnhancedPanel'>): void => { void JE.showEnhancedPanel?.(); };
 
-export function installUiEntryPoints(JE: Pick<PanelBridge, 'helpers' | 'core' | 'showEnhancedPanel' | 'isVideoPage' | 'isDetailsPage' | 'addPluginMenuButton' | 'addOsdSettingsButton' | 'addUserMenuLink' | 'addUserPreferencesLink'>): void {
+function installUiEntryPoints(JE: Pick<PanelBridge, 't' | 'live' | 'helpers' | 'core' | 'showEnhancedPanel' | 'isVideoPage' | 'isDetailsPage' | 'addPluginMenuButton' | 'addOsdSettingsButton' | 'addUserMenuLink' | 'addUserPreferencesLink'>): void {
 
     /**
      * Helper function to determine if the current page is the video player.
@@ -54,7 +56,7 @@ export function installUiEntryPoints(JE: Pick<PanelBridge, 'helpers' | 'core' | 
                 jellyfinEnhancedLink.id = 'jellyfinEnhancedSettingsLink';
                 jellyfinEnhancedLink.innerHTML = `
                     <span class="material-icons navMenuOptionIcon" aria-hidden="true">tune</span>
-                    <span class="sectionName navMenuOptionText">Enhanced Panel</span>
+                    <span class="sectionName navMenuOptionText">${escapeHtml(JE.t('panel_menu_link'))}</span>
                 `;
 
                 jellyfinEnhancedLink.addEventListener('click', (e) => {
@@ -88,15 +90,15 @@ export function installUiEntryPoints(JE: Pick<PanelBridge, 'helpers' | 'core' | 
             menuLink = document.getElementById('jellyfinEnhancedSettingsLink');
             if (menuLink) return;
             addMenuButtonDebounced();
-        });
+        }, { outsideCards: true });
     };
 
     /**
      * Injects the "Jellyfin Enhanced" settings button into the video player OSD.
      */
     JE.addOsdSettingsButton = () => {
-        if (document.getElementById('enhancedSettingsBtn')) return;
-        const controlsContainer = document.querySelector('.videoOsdBottom .buttons.focuscontainer-x');
+        if (osdElement('#enhancedSettingsBtn')) return;
+        const controlsContainer = osdElement('.videoOsdBottom .buttons.focuscontainer-x');
         if (!controlsContainer) return;
         const nativeSettingsButton = controlsContainer.querySelector('.btnVideoOsdSettings');
         if (!nativeSettingsButton) return;
@@ -158,7 +160,7 @@ export function installUiEntryPoints(JE: Pick<PanelBridge, 'helpers' | 'core' | 
         };
 
         inject();
-        JE.helpers.onBodyMutation('user-menu-link', inject);
+        JE.helpers.onBodyMutation('user-menu-link', inject, { outsideCards: true });
     };
 
     /**
@@ -189,7 +191,7 @@ export function installUiEntryPoints(JE: Pick<PanelBridge, 'helpers' | 'core' | 
                 <div class="listItem">
                     <span class="material-icons listItemIcon listItemIcon-transparent tune" aria-hidden="true"></span>
                     <div class="listItemBody">
-                        <div class="listItemBodyText">Jellyfin Enhanced - User Settings</div>
+                        <div class="listItemBodyText">${escapeHtml(JE.t('panel_menu_link_user_settings'))}</div>
                     </div>
                 </div>
             `;
@@ -220,6 +222,16 @@ export function installUiEntryPoints(JE: Pick<PanelBridge, 'helpers' | 'core' | 
             if (!addLinkToMenu()) JE.core.dom.afterNextPaint(addLinkToMenu);
         });
     };
+
+    /** The two entries stay where they are in another language. */
+    const rename = (selector: string, key: string): void => { for (const text of document.querySelectorAll(selector)) text.textContent = JE.t(key); };
+    JE.live?.feature({
+        name: 'settings-menu-links', words: true,
+        apply() {
+            rename('#jellyfinEnhancedSettingsLink .navMenuOptionText', 'panel_menu_link');
+            rename('#jellyfinEnhancedUserPrefsLink .listItemBodyText', 'panel_menu_link_user_settings');
+        }
+    });
 }
 
 installUiEntryPoints(panelHost());

@@ -12,13 +12,11 @@ import calendarPageCss from './calendar-page.css';
   // CSS Styles
   const CSS_STYLES = calendarPageCss;
 
-  // Inject CSS styles into page
-  function injectStyles() {
-    if (document.getElementById("je-calendar-styles")) return;
-    JE.core.ui.injectCss("je-calendar-styles", CSS_STYLES);
-
-    // Inject dynamic theme colors
-    injectThemeColors();
+  // Inject CSS styles into page. `opened` is false while JE starts and nobody has opened the page: the theme is not
+  // read then, because reading it makes the browser style the whole page there and then.
+  function injectStyles(opened = true) {
+    if (!document.getElementById("je-calendar-styles")) JE.core.ui.injectCss("je-calendar-styles", CSS_STYLES);
+    if (opened && !document.getElementById("je-calendar-theme-colors")) injectThemeColors();
   }
 
   // Inject dynamic theme colors
@@ -41,6 +39,14 @@ import calendarPageCss from './calendar-page.css';
       .je-calendar-day.je-calendar-today .je-calendar-day-number,
       .je-calendar-day.je-calendar-today .je-calendar-day-name {
         color: ${primaryAccent} !important;
+        /* Towards the theme's text, or it cannot be read on a light theme. */
+        color: color-mix(in srgb, ${primaryAccent} 60%, currentColor) !important;
+        opacity: 1;
+      }
+      @media (forced-colors: active) {
+        .je-calendar-view-btn.active, .je-calendar-mode-btn.active, .je-calendar-filter-btn.active,
+        .je-calendar-filter-invert.active, .je-calendar-legend-item.active { forced-color-adjust: none; background: Highlight !important; color: HighlightText; }
+        .je-calendar-legend-item.active > * { color: inherit !important; }
       }
     `);
   }

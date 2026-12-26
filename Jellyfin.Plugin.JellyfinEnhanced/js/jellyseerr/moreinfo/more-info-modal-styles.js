@@ -11,6 +11,7 @@
   // client/src/features/seerr/details/moreinfo/more-info.css
   var more_info_default = `
         .je-more-info-modal {
+            outline: none; /* it has the focus only until Tab or the remote reaches a control */
             position: fixed;
             top: 0;
             left: 0;
@@ -26,8 +27,10 @@
             overflow: hidden;
         }
 
+        /* It leaves slowly, and is there at once: a click is answered by what it opens. */
         .je-more-info-modal.active {
             opacity: 1;
+            transition-duration: 0.08s;
         }
 
         .je-more-info-modal .modal-overlay {
@@ -340,13 +343,6 @@
             gap: 0.5rem;
         }
 
-        .je-more-info-actions-column {
-            display: flex;
-            flex-direction: column;
-            gap: 0.35rem;
-            align-items: flex-start;
-        }
-
         .je-more-info-button-group {
             display: inline-flex;
             align-items: stretch;
@@ -402,7 +398,7 @@
             overflow: hidden;
         }
 
-        .je-download-row {
+        .je-download-bars .je-download-row {
             background: rgba(255, 255, 255, 0.05);
             border: 1px solid rgba(255, 255, 255, 0.08);
             border-radius: 8px;
@@ -413,7 +409,7 @@
             width: 100%;
         }
 
-        .je-download-title {
+        .je-download-bars .je-download-title {
             font-weight: 600;
             font-size: 0.9rem;
             margin-bottom: 0.2rem;
@@ -421,7 +417,7 @@
             white-space: normal;
         }
 
-        .je-download-progress {
+        .je-download-bars .je-download-progress {
             position: relative;
             height: 6px;
             background: rgba(255, 255, 255, 0.08);
@@ -429,14 +425,14 @@
             overflow: hidden;
         }
 
-        .je-download-progress .fill {
+        .je-download-bars .je-download-progress .fill {
             position: absolute;
             inset: 0;
             background: linear-gradient(90deg, #31bcd1, #4450df);
             border-radius: inherit;
         }
 
-        .je-download-meta {
+        .je-download-bars .je-download-meta {
             display: flex;
             justify-content: space-between;
             gap: 0.35rem;
@@ -447,7 +443,7 @@
             word-break: break-word;
         }
 
-        .je-download-eta {
+        .je-download-bars .je-download-eta {
             margin-left: auto;
             color: #cbd5e1;
             opacity: 0.9;
@@ -649,6 +645,28 @@
         .je-phone button:focus, .je-more-info-modal button[data-qr]:focus {
             outline: 3px solid white; outline-offset: 2px; opacity: 1;
         }
+        .je-more-info-modal .je-tv-clip {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            width: 96vw; max-height: 98vh; color: white; text-align: center; overflow-y: auto;
+        }
+        /* 16:9 inside 96vw by 88vh, without min(), which older TV engines lack. */
+        .je-tv-clip .je-clip-screen {
+            width: 96vw; max-width: 156.44vh; height: 54vw; max-height: 88vh; min-width: 200px; min-height: 200px;
+        }
+        .je-tv-clip .je-clip-screen[hidden] { display: none; }
+        .je-clip-screen iframe { display: block; width: 100%; height: 100%; border: 0; }
+        .je-tv-clip .je-clip-controls { display: flex; flex-wrap: nowrap; align-items: center;
+            justify-content: center; gap: .3em; max-width: 100%; white-space: nowrap; }
+        .je-tv-clip .je-clip-controls svg { display: block; width: 1.2em; height: 1.2em; fill: currentColor; }
+        .je-tv-clip .je-clip-controls label { display: inline-flex; align-items: center; gap: .3em; padding: .5em; cursor: pointer; }
+        .je-tv-clip .je-clip-controls input:focus { outline: 3px solid white; outline-offset: 3px; }
+        .je-tv-clip button { background: #30343c; color: white; border: 0; border-radius: .4em;
+            font: inherit; margin: .25em 0; padding: .45em .7em; cursor: pointer; }
+        .je-tv-clip button:disabled { opacity: .45; cursor: default; }
+        .je-tv-clip button:focus, .je-more-info-modal button.trailer-item:focus {
+            outline: 3px solid white; outline-offset: -3px; background: #005479;
+        }
+        .je-more-info-modal button.trailer-item { font: inherit; text-align: left; padding: 0; }
         .je-more-info-modal .je-clip-unavailable { max-width: 18em; flex-shrink: 0; }
         .je-more-info-modal span.je-more-info-fact.imdb,
         .je-more-info-modal span[title="IMDb Rating"] {
@@ -761,28 +779,6 @@
             opacity: 0.7;
         }
 
-        .je-more-info-modal .stats-section {
-            margin-bottom: 1rem;
-        }
-
-        .je-more-info-modal .stats-section h3 {
-            font-size: 1rem;
-            margin: 0 0 0.75rem;
-        }
-
-        .je-more-info-modal .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-            gap: 0.75rem;
-        }
-
-        .je-more-info-modal .stat-item {
-            background: rgba(255, 255, 255, 0.08);
-            padding: 0.75rem;
-            border-radius: 6px;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
         .je-more-info-modal .seasons-section {
             margin-bottom: 2rem;
         }
@@ -885,11 +881,6 @@
         @keyframes je-skel-shimmer {
             0% { background-position: 100% 0; }
             100% { background-position: 0 0; }
-        }
-
-        .je-more-info-ratings-cell {
-            display: flex;
-            justify-content: flex-end;
         }
 
         /* Collection Card (Jellyseerr-style) */
@@ -1225,17 +1216,17 @@
                 gap: 0.25rem;
             }
 
-            .je-download-row {
+            .je-download-bars .je-download-row {
                 padding: 0.4rem 0.6rem;
                 width: 100%;
             }
 
-            .je-download-title {
+            .je-download-bars .je-download-title {
                 font-size: 0.8rem;
                 word-break: break-word;
             }
 
-            .je-download-meta {
+            .je-download-bars .je-download-meta {
                 font-size: 0.65rem;
                 gap: 0.25rem;
             }

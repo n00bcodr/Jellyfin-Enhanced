@@ -140,6 +140,8 @@ public class ApiMiddlewareTests
         Assert.Equal(bytes, ((MemoryStream)get.Response.Body).ToArray());
         Assert.Equal("no-cache", get.Response.Headers.CacheControl);
         Assert.NotEmpty(get.Response.Headers.ETag.ToString());
+        Assert.Equal("nosniff", get.Response.Headers.XContentTypeOptions);
+        Assert.Contains("sandbox", get.Response.Headers.ContentSecurityPolicy.ToString());
         var head = await Invoke(filter, path, "HEAD", fail);
         Assert.Equal(4, head.Response.ContentLength);
         Assert.Empty(Body(head));
@@ -154,6 +156,7 @@ public class ApiMiddlewareTests
         conditional.Response.Body = new MemoryStream();
         await app.Build()(conditional);
         Assert.Equal(304, conditional.Response.StatusCode);
+        Assert.Equal("nosniff", conditional.Response.Headers.XContentTypeOptions);
         Assert.Empty(Body(conditional));
     }
 

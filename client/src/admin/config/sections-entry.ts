@@ -34,7 +34,6 @@ import { defineAllSections } from './sections';
  *  { id: 'spoilerKeepSeasonPosters', type: 'toggle' }
  *  { id: 'spoilerKeepEpisodeThumbnails', type: 'toggle' }
  *  { id: 'spoilerBlurTrickplay', type: 'toggle' }
- *  { id: 'spoilerBlurStrictRefresh', type: 'toggle' }
  *  { id: 'spoilerAutoEnableOnFirstPlay', type: 'toggle' }
  *  { id: 'spoilerAutoEnableOnSeerrRequest', type: 'toggle' }
  *  { id: 'spoilerAutoEnableOnLibraryAdd', type: 'toggle' }
@@ -125,6 +124,10 @@ import { defineAllSections } from './sections';
  *  { id: 'downloadsPageShowIssues', type: 'toggle' }
  *  { id: 'downloadsShowHistory', type: 'toggle' }
  *  { id: 'downloadsHistoryAdminOnly', type: 'toggle' }
+ *  { id: 'downloadsTabBadgeEnabled', type: 'toggle' }
+ *  { id: 'downloadsTabBadgeAccent', type: 'toggle' }
+ *  { id: 'downloadsStatusBadgeEnabled', type: 'toggle' }
+ *  { id: 'downloadsStatusBadgeAccent', type: 'toggle' }
  *  { id: 'downloadsPagePollingEnabled', type: 'toggle' }
  *  { id: 'downloadsPollIntervalSeconds', type: 'number' }
  *  { id: 'calendarPageEnabled', type: 'toggle' }
@@ -251,6 +254,12 @@ import { defineAllSections } from './sections';
  *  { id: 'arrLinksEnabled', type: 'toggle' }
  *  { id: 'showArrLinksAsText', type: 'toggle' }
  *  { id: 'arrLinksShowStatusSingle', type: 'toggle' }
+ *  { id: 'arrSearchEnabled', type: 'toggle' }
+ *  { id: 'arrSearchManageEnabled', type: 'toggle' }
+ *  { id: 'arrStatusArtworkProgressEnabled', type: 'toggle' }
+ *  { id: 'arrArrivalEnabled', type: 'toggle' }
+ *  { id: 'arrBridgeStableSeconds', type: 'number' }
+ *  { id: 'arrBridgeMetadataWaitMinutes', type: 'number' }
  *  { id: 'arrTagsSyncEnabled', type: 'toggle' }
  *  { id: 'arrTagsPrefix', type: 'text' }
  *  { id: 'arrTagsClearOldTags', type: 'toggle' }

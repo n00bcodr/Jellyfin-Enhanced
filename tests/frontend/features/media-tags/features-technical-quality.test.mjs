@@ -3,27 +3,26 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createHarness } from '../../helpers/harness.mjs';
+import { tagRenderers } from '../../helpers/tag-renderers.mjs';
 
 const cases = JSON.parse(readFileSync(new URL('../../../fixtures/technical-quality.json', import.meta.url)));
 const onlyTechnical = { showResolutionTag: false, showVideoCodecTag: false, showRuntimeTag: true, showAspectRatioTag: true, showFrameRateTag: true };
 const en = JSON.parse(readFileSync(new URL('../../../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json', import.meta.url)));
 
+const page = layout => tagRenderers({
+  files: ['core/ui-kit.js', 'core/tag-renderer-base.js', ...layout, 'tags/qualitytags.js'],
+  start: ['Quality'],
+  html: '<div class="card" data-id="a"><div class="cardBox"><div class="cardScalable"><div class="je-tag-host"></div></div><div class="cardText">Film</div></div></div>',
+  settings: { qualityTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none', tagLabelDensity: 'full' }, plugin: { TagCacheServerMode: false },
+  JE: { t: key => en[key] || key }, pipeline: { tagStripRevision: () => 'none' },
+});
+const factoryPage = page([]), layoutPage = page(['core/tag-layout.js']);
+
 /** Register the real quality factory; optionally exercise its real layout presentation. */
-function setup(t, settings = {}, layout = false) {
-  const renderers = new Map();
-  const h = createHarness({ html: '<div class="card" data-id="a"><div class="cardBox"><div class="cardScalable"><div class="je-tag-host"></div></div><div class="cardText">Film</div></div></div>',
-    JE: { currentSettings: { qualityTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none', tagLabelDensity: 'full', ...settings },
-      t: key => en[key] || key, pluginConfig: { TagCacheServerMode: false },
-      session: { getUserId: () => 'a', getServerId: () => 's', onUserChange() {} },
-      _cacheManager: { register() {}, markDirty() {} },
-      tagPipeline: { tagStripRevision: () => 'none', registerRenderer: (name, renderer) => renderers.set(name, renderer), clearProcessed() {}, scheduleScan() {} } } });
-  t.after(() => h.close());
-  h.load('core/ui-kit.js'); h.load('core/tag-renderer-base.js');
-  if (layout) h.load('core/tag-layout.js');
-  h.load('tags/qualitytags.js'); h.JE.initializeQualityTags();
+function setup(t, settings, layout = false) {
+  const h = (layout ? layoutPage : factoryPage)(t, { settings });
   const host = h.document.querySelector('.je-tag-host');
-  return { ...h, host, renderer: renderers.get('quality'),
+  return { ...h, host, renderer: h.renderers.get('quality'),
     labels: () => Array.from(h.document.querySelectorAll('.quality-overlay-label')).map(el => el.textContent) };
 }
 
@@ -59,14 +58,15 @@ test('technical categories default off, reorder independently, and batch uses th
 test('a runtime reads in the user\'s own hour and minute abbreviations, the label staying its identity', async t => {
   const h = setup(t, { ...onlyTechnical, showAspectRatioTag: false, showFrameRateTag: false, tagLayoutSettingsVersion: 1, tagGroupCaps: { quality: 0 } }, true);
   const forms = { quality_runtime_hours: '{hours} h {minutes} min', quality_runtime_hours_compact: '{hours}:{minutes}', quality_runtime_minutes: '{minutes} min' };
-  h.JE.t = (key, params = {}) => Object.entries(params).reduce((text, [name, value]) => text.replace(`{${name}}`, value), forms[key] || en[key] || key);
+  const words = (key, params = {}) => Object.entries(params).reduce((text, [name, value]) => text.replace(`{${name}}`, value), forms[key] || en[key] || key);
+  h.JE.t = words;
   h.renderer.renderFromServerCache(h.host, { Type: 'Movie', StreamData: { RunTimeTicks: 112 * 600000000, Streams: [cases[0].video] } }, 'a');
   assert.deepEqual(h.labels(), ['1 h 52 min']);
   h.JE.currentSettings.tagLabelDensity = 'compact';
   await h.JE.reinitializeTagLayout();
   assert.deepEqual(h.labels(), ['1:52']);
   const m = setup(t, { ...onlyTechnical, showAspectRatioTag: false, showFrameRateTag: false, tagLayoutSettingsVersion: 1, tagGroupCaps: { quality: 0 } }, true);
-  m.JE.t = h.JE.t;
+  m.JE.t = words;
   m.renderer.renderFromServerCache(m.host, { Type: 'Movie', StreamData: { RunTimeTicks: 47 * 600000000, Streams: [cases[0].video] } }, 'a');
   assert.deepEqual(m.labels(), ['47 min']);
 });

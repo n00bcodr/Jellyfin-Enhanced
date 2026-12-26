@@ -28,7 +28,7 @@ export const BITRATE_MODES = {
 export type BitrateMode = keyof typeof BITRATE_MODES;
 
 /** Ticks (100 ns) as "1h 5m", or in the "long" format "1y 2mo" / "3d 4h". */
-export function timeString(ticks: number, format: string): string {
+function timeString(ticks: number, format: string): string {
     const seconds = ticks / 10_000_000;
     const totalMinutes = Math.floor(seconds / 60);
     const totalHours = Math.floor(totalMinutes / 60);

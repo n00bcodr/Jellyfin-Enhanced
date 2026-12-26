@@ -19,8 +19,8 @@
 
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
-  var export4 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
-  var export10 = /* @__PURE__ */ sharedExport(shared2, "record");
+  var export52 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export11 = /* @__PURE__ */ sharedExport(shared2, "record");
 
   // client/src/features/media-tags/types/logo/logotags.ts
   function createLogoTags(JE) {
@@ -45,7 +45,7 @@
     function shortName(name) {
       const text = String(name || "").trim();
       if (text.length <= TEXT_MAX_LENGTH) return text;
-      const words = text.split(/[\s\-–—/&+]+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+      const words = text.split(/[\s\-\u2013\u2014/&+]+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
       if (words.length >= 2) {
         return words.slice(0, 4).map((w) => (w.match(/[\p{L}\p{N}]/u) || [""])[0].toUpperCase()).join("");
       }
@@ -60,7 +60,7 @@
       if (!Array.isArray(raw)) return [];
       const out = [];
       for (const entry of raw) {
-        const fact = export10(entry);
+        const fact = export11(entry);
         const kind = String(fact.kind ?? fact.Kind ?? "");
         const name = String(fact.name ?? fact.Name ?? "").trim();
         if (!KINDS.has(kind) || !name) continue;
@@ -205,7 +205,6 @@
       },
       pipeline: {
         needsFirstEpisode: false,
-        needsParentSeries: false,
         render(ctx, el, item) {
           if (ctx.shouldIgnore(el)) return;
           if (ctx.isTagged(el)) return;
@@ -220,7 +219,7 @@
           if (ctx.shouldIgnore(el)) return true;
           if (el.closest(".je-hidden")) return true;
           const cached = ctx.getPersistent(itemId) ?? ctx.hot?.get(itemId);
-          if (!export4(cached) || !Array.isArray(cached.l)) return false;
+          if (!export52(cached) || !Array.isArray(cached.l)) return false;
           applyLogoTags(ctx, el, readLogos(cached.l));
           return true;
         },

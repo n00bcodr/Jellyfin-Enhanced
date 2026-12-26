@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { createHarness, deferred } from './harness.mjs';
 
 /** The eight more-info scripts, in the order component-scripts.json loads them. */
@@ -44,8 +45,10 @@ export function moreInfoHarness(t, { details = async id => movie(id), config = {
     html,
     JE: {
       pluginConfig: { TmdbEnabled: true, ...config }, userConfig: {}, t: key => key, escapeHtml: strictEscape, session,
+      toast: message => errors.push(message),
       cdn: { flagPng: code => `/flag/${code}.png`, selfhst: path => `/cdn/${path}` },
-      core: { ui: { injectCss() {}, isTvLayout: () => false }, api: { plugin: async () => ({ results: [] }), fetch: async () => ({ Items: [] }) } },
+      core: { ui: { injectCss() {}, isTvLayout: () => false }, api: { plugin: async () => ({ results: [] }), fetch: async () => ({ Items: [] }) },
+        lifecycle: { register: () => ({ addListener: (target, type, listener) => target.addEventListener(type, listener) }) } },
       helpers: { hydrateAvatarImages() {} },
       requestManager: { fetchWithRetry: async () => ({ json: async () => (ratings ? await ratings() : {}) }) },
       jellyseerrAPI: {
@@ -64,7 +67,7 @@ export function moreInfoHarness(t, { details = async id => movie(id), config = {
   });
   t.after(() => h.close());
   h.window.CSS = { escape: value => String(value) };
-  h.window.alert = message => errors.push(message);
+  h.window.alert = () => assert.fail('a browser alert blocks the page, and a TV app shows none');
   const clock = manualClock(h);
   h.load('jellyseerr/seerr-status.js');
   for (const script of MORE_INFO_SCRIPTS) h.load(script);
@@ -77,6 +80,14 @@ export function moreInfoHarness(t, { details = async id => movie(id), config = {
     popup: () => h.document.querySelector('.je-4k-popup'),
     async settle() { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); }
   };
+}
+
+/** More Info over JE's own request path: `answer` gives what Seerr says to each request. The other calls stay the harness's. */
+export function realRequests(h, answer) {
+  const { requestMedia: _stub, ...stubs } = h.JE.jellyseerrAPI;
+  h.JE.core.api.plugin = async (path, options) => (path.endsWith('/request') ? answer(options.body) : { results: [] });
+  h.load('jellyseerr/api.js');
+  return Object.assign(h.JE.jellyseerrAPI, stubs);
 }
 
 export { deferred };

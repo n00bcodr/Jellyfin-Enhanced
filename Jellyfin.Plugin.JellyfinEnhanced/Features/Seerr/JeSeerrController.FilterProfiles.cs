@@ -22,7 +22,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         {
             var authorizationResult = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
             if (authorizationResult != null) return authorizationResult;
-            var store = _userConfigurationManager.GetUserConfiguration<DiscoveryFilterProfiles.Store>(authorizedUserId, DiscoveryFilterProfiles.File);
+            if (!_userConfigurationManager.TryReadUserConfiguration<DiscoveryFilterProfiles.Store>(authorizedUserId, DiscoveryFilterProfiles.File, out var store)) return StatusCode(500, new { error = "unreadable" });
             return Ok(new
             {
                 max = DiscoveryFilterProfiles.MaxProfiles,

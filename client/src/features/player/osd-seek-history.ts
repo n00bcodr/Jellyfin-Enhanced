@@ -346,4 +346,3 @@ export function installOsdSeekHistory(context: PlayerContext, history: SeekHisto
 
     return { jumpToLast, noteRate };
 }
-export type OsdSeekHistory = ReturnType<typeof installOsdSeekHistory>;

@@ -24,7 +24,7 @@ export function videoSrc(video: HTMLVideoElement | null): string {
 }
 
 /** jellyfin-web's current subtitle offset, read from its sync slider; null when the player has no sync control. */
-export function currentOffset(): number | null {
+function currentOffset(): number | null {
     const slider = syncSlider();
     if (!slider || typeof slider.updateOffset !== 'function') return null;
     const v = parseFloat(slider.value);

@@ -1,7 +1,8 @@
 import { KIND_LOOKS_ATTR, type KindLooks, kindLooksCss, kindLooksOf, pinKindLooks } from './kind-looks';
 import * as rules from './layout-rules';
+import { decidesLayout } from './layout-setting';
 import { DEFAULT_ORDER, ENABLED_SETTING, type Group, type LayoutDocument, type LayoutSettings, type ShapeLook, TAG_GAPS, TAG_SCALES } from './layout-rules';
-import type { LayoutHost } from './layout-runtime-types';
+import type { LayoutHost, SettingsNow } from './layout-runtime-types';
 import type { LayoutFns, LayoutState } from './state';
 
 /**
@@ -79,14 +80,29 @@ export function createLooks(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
     }
 
     function settingsSource() {
-        const s = JE.currentSettings;
-        return { settings: s, plugin: JE.pluginConfig, enabled: DEFAULT_ORDER.map((g) => (s?.[ENABLED_SETTING[g]] ? '1' : '0')).join('') };
+        const s = JE.currentSettings, plugin = JE.pluginConfig;
+        // (Awards have an administrator's switch besides the user's.)
+        return { settings: s, plugin, enabled: DEFAULT_ORDER.map((g) => (s?.[ENABLED_SETTING[g]] && (g !== 'awards' || plugin?.AwardsTagsEnabled !== false) ? '1' : '0')).join('') };
+    }
+
+    let now: SettingsNow | null = null;
+    /** The settings in force, as text, written once for each revision: to tell what a change of them was about. */
+    function settingsNow(): SettingsNow {
+        currentSettings();
+        if (now?.revision !== s.settingsRevision) {
+            const { settings, plugin, enabled } = settingsSource();
+            const read = (document: LayoutDocument | undefined) => Object.entries(document ?? {}).filter(([name]) => decidesLayout(name));
+            now = { revision: s.settingsRevision, types: enabled, rest: JSON.stringify([read(settings), read(plugin)]) };
+        }
+        return now;
     }
 
     function currentSettings() {
         const source = settingsSource();
         if (!s.cachedSettings || !s.cachedSource || s.cachedSource.settings !== source.settings
             || s.cachedSource.plugin !== source.plugin || s.cachedSource.enabled !== source.enabled) {
+            // (Not when they are only read again after invalidateSettings, which has counted.)
+            if (s.cachedSettings) s.settingsRevision++;
             s.cachedSettings = normalizeSettings();
             s.cachedSource = source;
         }
@@ -95,6 +111,7 @@ export function createLooks(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
 
     function invalidateSettings() {
         lookSettingsCache.clear();
+        s.settingsRevision++;
         s.cachedSettings = null;
         s.cachedLooks = null;
         deps.forgetPageCss();
@@ -157,5 +174,5 @@ export function createLooks(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         });
     }
 
-    return { requireLook, normalizeSettings, isLegacySettings, singleChipGroup, promoteLegacySettings, lookSettings, applySize, settingsSource, currentSettings, invalidateSettings, currentLooks, injectStyles };
+    return { requireLook, normalizeSettings, isLegacySettings, singleChipGroup, promoteLegacySettings, lookSettings, applySize, settingsNow, settingsSource, currentSettings, invalidateSettings, currentLooks, injectStyles };
 }

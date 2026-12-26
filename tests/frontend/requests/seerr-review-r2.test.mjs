@@ -15,7 +15,7 @@ function load(h, file) {
     else h.load('jellyseerr/' + file);
 }
 function details(requestStatus, mode, has4k = true) {
-    return { seasons: [{ seasonNumber: 1, episodeCount: 10, airDate: '2020-01-01' }], externalIds: { tvdbId: 123 },
+    return { id: 42, seasons: [{ seasonNumber: 1, episodeCount: 10, airDate: '2020-01-01' }], externalIds: { tvdbId: 123 },
         mediaInfo: { jellyfinMediaId: 'regular-series', ...(has4k ? { jellyfinMediaId4k: 'fourk-series' } : {}),
             seasons: [{ seasonNumber: 1, status: 5, status4k: 5 }],
             requests: requestStatus === null ? [] : [{ is4k: mode, seasons: [{ seasonNumber: 1, status: requestStatus }] }] } };
@@ -38,7 +38,8 @@ function seasonHarness(t, data, present = () => false) {
     for (const file of ['seerr-status.js', 'api.js', 'ui/ui-icons.js', 'ui/ui-results.js', 'ui/ui-quota.js', 'modal.js', 'ui/ui-season-modal.js']) load(h, file);
     return { ...h, posts, lookups };
 }
-for (const mode of [false, true]) for (const request of [1, 2]) {
+// A failed request (4) counts as active: Seerr skips only declined and completed requests (upstream 616ed621).
+for (const mode of [false, true]) for (const request of [1, 2, 4]) {
     test('R2 active season request blocks duplicate submission after missing library season: ' + request + ' 4K=' + mode, async t => {
         const h = seasonHarness(t, details(request, mode));
         await h.JE.jellyseerrUI.showSeasonSelectionModal(42, 'tv', 'Show', null, mode);
@@ -49,7 +50,7 @@ for (const mode of [false, true]) for (const request of [1, 2]) {
         assert.deepEqual(h.posts, []);
     });
 }
-for (const mode of [false, true]) for (const request of [3, 4, 5]) {
+for (const mode of [false, true]) for (const request of [3, 5]) {
     test('R2 historical request does not block missing season: ' + request + ' 4K=' + mode, async t => {
         const h = seasonHarness(t, details(request, mode));
         await h.JE.jellyseerrUI.showSeasonSelectionModal(42, 'tv', 'Show', null, mode);

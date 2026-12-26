@@ -1,14 +1,13 @@
 using System;
 using System.IO;
-using System.Linq;
 using System.Threading.Tasks;
-using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Events;
 using MediaBrowser.Controller.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Events
 {
@@ -16,8 +15,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Events
     // never played any episode of before, automatically add the series to
     // the user's UserSpoilerBlur.Series. Gated by the admin toggle
     // SpoilerAutoEnableOnFirstPlay AND the master SpoilerBlurEnabled kill
-    // switch. The "played before" check queries the user's played episodes
-    // of the series (IsPlayed=true) rather than a series-level UserData row —
+    // switch. The "played before" check counts the user's played episodes
+    // of the series rather than a series-level UserData row —
     // Jellyfin never aggregates play state onto the Series row, so that field
     // is always empty and would make the guard a no-op (auto-enabling shows
     // the user already knows, and re-enabling after a manual opt-out on every
@@ -28,17 +27,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Events
         private readonly UserConfigurationManager _configManager;
         private readonly ILibraryManager _libraryManager;
         private readonly IUserManager _userManager;
+        private readonly SpoilerNextUnwatchedService _progress;
         private readonly Logger _logger;
 
         public SpoilerAutoEnableOnFirstPlayConsumer(
             UserConfigurationManager configManager,
             ILibraryManager libraryManager,
             IUserManager userManager,
+            SpoilerNextUnwatchedService progress,
             Logger logger)
         {
             _configManager = configManager;
             _libraryManager = libraryManager;
             _userManager = userManager;
+            _progress = progress;
             _logger = logger;
         }
 
@@ -78,21 +80,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Events
                 if (user == null) return Task.CompletedTask;
 
                 // Has the user played ANY episode of this series before?
-                // IsPlayed reflects per-episode UserData, which Jellyfin
-                // does maintain (unlike the Series row). A hit means either a
-                // rewatch of S1E1 or a user who watched later episodes first —
-                // both are "already knows the show", so skip auto-enable.
+                // A hit means either a rewatch of S1E1 or a user who watched later
+                // episodes first — both are "already knows the show", so skip auto-enable.
                 // PlaybackStart fires before this S1E1 is marked played, so a
                 // genuine first play correctly returns zero here.
-                var playedProbe = new InternalItemsQuery(user)
-                {
-                    AncestorIds = new[] { seriesId },
-                    IncludeItemTypes = new[] { BaseItemKind.Episode },
-                    IsPlayed = true,
-                    Recursive = true,
-                    Limit = 1,
-                };
-                if (_libraryManager.GetItemList(playedProbe).Any())
+                if (_progress.Reader.CountEpisodes(user, seriesId).Count > 0)
                 {
                     return Task.CompletedTask;
                 }

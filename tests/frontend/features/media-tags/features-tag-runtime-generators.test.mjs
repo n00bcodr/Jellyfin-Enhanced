@@ -1,11 +1,12 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { pythonSession } from '../../helpers/python.mjs';
 
 // The tag tables have one authoritative source each. Generators project them into typed modules, client-build alone
 // emits the browser scripts, and the poster assets are derived from those typed tables.
@@ -13,6 +14,7 @@ const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const plugin = 'Jellyfin.Plugin.JellyfinEnhanced';
 const types = 'client/src/features/media-tags/types';
 const read = path => readFileSync(resolve(root, path), 'utf8');
+const python = pythonSession();
 
 /** A throwaway tree holding only `paths`; generators resolve their root from their own location. */
 function sandbox(t, paths) {
@@ -26,7 +28,7 @@ function sandbox(t, paths) {
     path: file => join(dir, file),
     read: file => readFileSync(join(dir, file), 'utf8'),
     write: (file, text) => writeFileSync(join(dir, file), text),
-    run: (script, ...args) => spawnSync('python3', [join(dir, script), ...args], { encoding: 'utf8' })
+    run: (script, ...args) => python({ script: join(dir, script) }, ...args)
   };
 }
 
@@ -63,57 +65,60 @@ for (const [name, generator, edit, projected] of [
     text => text.replace(/\[\] Ratios =([\s\S]*?)\(([\d.d /]+),\s*([\d.]+),\s*"([^"]+)"\)/, (all, head, value, tolerance) => `[] Ratios =${head}(1.111d, ${tolerance}, "Probe")`),
     '[1.111,']
 ]) {
-  test(`the ${name} generator projects its source into the typed table and leaves emitted scripts to client-build`, t => {
+  test(`the ${name} generator projects its source into the typed table and leaves emitted scripts to client-build`, async t => {
     const box = sandbox(t, Object.values(generator));
     const script = box.read(generator.emitted);
-    assert.equal(box.run(generator.script, '--check').status, 0, 'the published table is current');
+    assert.equal((await box.run(generator.script, '--check')).status, 0, 'the published table is current');
 
     const edited = edit(box.read(generator.source));
     assert.notEqual(edited, box.read(generator.source), 'the fixture edit applies');
     box.write(generator.source, edited);
-    const stale = box.run(generator.script, '--check');
+    const stale = await box.run(generator.script, '--check');
     assert.equal(stale.status, 1, 'an edited source makes the typed table stale');
     assert.match(stale.stderr, /stale/);
 
-    const written = box.run(generator.script);
+    const written = await box.run(generator.script);
     assert.equal(written.status, 0, written.stderr);
     assert.ok(box.read(generator.table).includes(projected), 'the source edit reaches the typed table');
     assert.equal(box.read(generator.emitted), script, 'emitted output stays with client-build');
-    assert.equal(box.run(generator.script, '--check').status, 0);
+    assert.equal((await box.run(generator.script, '--check')).status, 0);
 
     const once = box.read(generator.table);
-    assert.equal(box.run(generator.script).status, 0);
+    assert.equal((await box.run(generator.script)).status, 0);
     assert.equal(box.read(generator.table), once, 'regenerating is deterministic');
   });
 
-  test(`the ${name} generator refuses a typed table without its markers`, t => {
+  test(`the ${name} generator refuses a typed table without its markers`, async t => {
     const box = sandbox(t, Object.values(generator));
     box.write(generator.table, box.read(generator.table).replace(/\/\/ End generated[^\n]*\n/, ''));
-    const result = box.run(generator.script, '--check');
+    const result = await box.run(generator.script, '--check');
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Missing or duplicate/);
   });
 }
 
-test('the generators leave the published typed tables unchanged', t => {
+test('the generators leave the published typed tables unchanged', async t => {
   for (const generator of [genre, ratios]) {
     const box = sandbox(t, Object.values(generator));
     const before = box.read(generator.table);
-    assert.equal(box.run(generator.script).status, 0);
+    assert.equal((await box.run(generator.script)).status, 0);
     assert.equal(box.read(generator.table), before, generator.table);
   }
 });
 
 // Python reads and writes text in the machine's default encoding unless told otherwise (cp1252 and \r\n on Windows):
-// the table names genres in many scripts, so the generator must say UTF-8 and \n itself.
-test('the genre generator reads and writes UTF-8 with \\n line ends whatever the default encoding is', t => {
-  const box = sandbox(t, Object.values(genre));
-  const published = readFileSync(resolve(root, genre.table));
-  assert.ok(published.some(byte => byte > 0x7f) && !published.includes(13), 'the table has non-ASCII names and no \\r');
+// the files name genres in many scripts and hold typographic characters, so a generator must say UTF-8 and \n itself.
+test('the generators read and write UTF-8 with \\n line ends whatever the default encoding is', t => {
   const env = { ...process.env, PYTHONUTF8: '0', PYTHONCOERCECLOCALE: '0', LC_ALL: 'C', LANG: 'C' };
-  const written = spawnSync('python3', [box.path(genre.script)], { encoding: 'utf8', env });
-  assert.equal(written.status, 0, written.stderr);
-  assert.deepEqual(readFileSync(box.path(genre.table)), published, 'the same bytes as with a UTF-8 default');
+  for (const generator of [genre, ratios]) {
+    const box = sandbox(t, Object.values(generator));
+    const published = readFileSync(resolve(root, generator.table));
+    assert.ok([generator.table, generator.source].some(file => readFileSync(resolve(root, file)).some(byte => byte > 0x7f)), 'its files have non-ASCII text');
+    assert.ok(!published.includes(13), 'the table has no \\r');
+    const written = spawnSync('python3', [box.path(generator.script)], { encoding: 'utf8', env });
+    assert.equal(written.status, 0, written.stderr);
+    assert.deepEqual(readFileSync(box.path(generator.table)), published, 'the same bytes as with a UTF-8 default');
+  }
 });
 
 test('the emitted genre tables are exactly what genre-icons.json describes', () => {
@@ -169,8 +174,10 @@ print(json.dumps({
 }))
 `;
 
-test('every poster asset table comes from its typed module, including the ones a reader could silently skip', () => {
-  const probes = JSON.parse(execFileSync('python3', ['-c', assetProbe, resolve(root, 'scripts/build_poster_assets.py')], { encoding: 'utf8' }));
+test('every poster asset table comes from its typed module, including the ones a reader could silently skip', async () => {
+  const probe = await python({ code: assetProbe }, resolve(root, 'scripts/build_poster_assets.py'));
+  assert.equal(probe.status, 0, probe.stderr);
+  const probes = JSON.parse(probe.stdout);
   assert.deepEqual(probes, {
     chinese: true, base: true, region: true, artwork: true,
     quality: { background: '#123456', color: '#654321' },
@@ -179,8 +186,10 @@ test('every poster asset table comes from its typed module, including the ones a
   });
 });
 
-test('the committed poster assets match the typed tables and the check catches a stale copy', t => {
-  execFileSync('python3', [resolve(root, 'scripts/build_poster_assets.py'), '--check'], { encoding: 'utf8' });
+test('the committed poster assets match the typed tables and the check catches a stale copy', async t => {
+  const script = resolve(root, 'scripts/build_poster_assets.py');
+  const current = await python({ script }, '--check');
+  assert.equal(current.status, 0, current.stdout + current.stderr);
   const dir = mkdtempSync(join(tmpdir(), 'je-poster-assets-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const out = join(dir, 'PosterTags');
@@ -188,7 +197,7 @@ test('the committed poster assets match the typed tables and the check catches a
   const colours = JSON.parse(readFileSync(join(out, 'quality-colours.json'), 'utf8'));
   colours.labels['4K'].background = '#000001';
   writeFileSync(join(out, 'quality-colours.json'), JSON.stringify(colours));
-  const stale = spawnSync('python3', [resolve(root, 'scripts/build_poster_assets.py'), '--check', '--out', out], { encoding: 'utf8' });
+  const stale = await python({ script }, '--check', '--out', out);
   assert.equal(stale.status, 1);
   assert.match(stale.stdout, /quality-colours\.json: stale/);
 });

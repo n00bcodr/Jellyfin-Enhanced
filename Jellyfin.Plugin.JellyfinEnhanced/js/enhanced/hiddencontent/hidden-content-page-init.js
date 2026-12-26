@@ -1,10 +1,28 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/tab-container.ts
+  var KEEP_MS = 30 * 6e4;
+
+  // client/src/host/context.ts
+  function sharedModule(id) {
+    const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
+    if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
+    return namespace;
+  }
+  function sharedExport(namespace, name) {
+    return namespace[name];
+  }
+
   // client/src/features/hidden-content/host.ts
   var browser = window;
   if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
-  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard, Emby: browser.Emby };
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
+  function getApi() {
+    const api = browser.ApiClient;
+    if (!api) throw new Error("Hidden Content API unavailable");
+    return api;
+  }
   function registry(JE, name) {
     const internals = JE.internals ?? (JE.internals = {});
     if (name === "features") return internals.features ?? (internals.features = {});
@@ -50,6 +68,32 @@
     modules.add(name);
     return true;
   }
+  function lease(JE, view = false) {
+    JE.session?.checkNow?.("hidden-content-operation");
+    const state = runtime(JE), version = state.view, api = getApi();
+    const epoch = JE.session?.getEpoch(), userId = api.getCurrentUserId(), root = api.getUrl("/"), token = api.accessToken?.(), route = location.hash;
+    return { api, destination: JSON.stringify([root, userId]), current: () => {
+      try {
+        return !!browser.document && browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || state.view === version && browser.location.hash === route);
+      } catch {
+        return false;
+      }
+    } };
+  }
+
+  // client/generated-shared/stub/client/src/features/hidden-content/model.ts
+  var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
+  var export9 = /* @__PURE__ */ sharedExport(shared, "isNamedByGuard");
+
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
 
   // client/src/features/hidden-content/hidden-content-page-init.ts
   (function() {
@@ -59,59 +103,94 @@
     const internal = registry(JE, "hiddenContentPage");
     const {
       state,
-      pluginPagesExists,
       injectStyles,
       renderPage,
       showPage,
       hidePage,
-      interceptNavigation,
       handleNavigation,
       handleViewShow,
       handleNavClick,
-      injectNavigation,
-      setupNavigationWatcher,
       renderForCustomTab
     } = internal;
     const logPrefix = "🪼 Jellyfin Enhanced: Hidden Content Page:";
-    let initialized = false;
-    function initialize() {
-      if (initialized) return;
-      console.log(`${logPrefix} Initializing hidden content page module`);
-      const config = JE.pluginConfig || {};
-      if (!config.HiddenContentEnabled) {
-        console.log(`${logPrefix} Hidden content is disabled`);
-        return;
+    const NOT_SEEN = ".hide, .tabContent:not(.is-active)";
+    const closeOverList = () => {
+      document.querySelector(".je-hidden-admin-add-overlay .je-hidden-management-close")?.click();
+    };
+    const shownContainer = () => state._customTabContainer || document.getElementById("je-hidden-content-container");
+    const initialize = liveFeature(JE, {
+      name: "hidden-content-page",
+      config: ["HiddenContentEnabled"],
+      first: true,
+      enabled: () => !!JE.pluginConfig?.HiddenContentEnabled && !!JE.hiddenContent,
+      start(undo) {
+        const listen = (target, type, callback) => {
+          target.addEventListener(type, callback);
+          undo(() => {
+            target.removeEventListener(type, callback);
+          });
+        };
+        undo(() => {
+          closeOverList();
+          state.adminLoadToken++;
+          shownContainer()?.replaceChildren();
+          if (!state.pageVisible) return;
+          hidePage();
+          window.location.hash = "#/home";
+        });
+        injectStyles();
+        listen(window, "je-hidden-content-changed", onOwnListChanged);
+        listen(window, "je:spoiler-state-changed", () => {
+          state.guardChangedAt = Date.now();
+          void readOtherListAgain();
+        });
+        listen(document, "viewshow", handleViewShow);
+        listen(document, "click", handleNavClick);
+        listen(window, "hashchange", handleNavigation);
+        listen(window, "popstate", handleNavigation);
+        handleNavigation();
+        const container = shownContainer();
+        if (container?.isConnected && !state.pageVisible && !container.closest(NOT_SEEN)) renderPage(container);
+        console.log(`${logPrefix} Hidden content page module initialized`);
+        return () => void 0;
       }
-      if (!JE.hiddenContent) {
-        console.log(`${logPrefix} Hidden content not initialized, skipping page module`);
-        return;
+    });
+    JE.live?.feature({ name: "hidden-content-page-words", words: true, apply() {
+      internal.sayAgain(shownContainer());
+    } });
+    function onOwnListChanged() {
+      if (state.adminIsAdmin === true && !state.selectedAdminUserId) {
+        state.adminUsers = null;
       }
-      initialized = true;
-      injectStyles();
-      window.addEventListener("je-hidden-content-changed", () => {
-        if (state.adminIsAdmin === true && !state.selectedAdminUserId) {
-          state.adminUsers = null;
-        }
-        const container = state._customTabContainer || document.getElementById("je-hidden-content-container");
-        if (container && document.contains(container) && !state.selectedAdminUserId) {
-          renderPage(container);
-        }
-      });
-      const usingPluginPages = pluginPagesExists && config.HiddenContentUsePluginPages;
-      if (usingPluginPages) {
-        console.log(`${logPrefix} Hidden content page is injected via Plugin Pages`);
-        return;
+      const container = shownContainer();
+      if (container?.closest(NOT_SEEN)) return;
+      if (container && document.contains(container) && !state.selectedAdminUserId) {
+        renderPage(container);
       }
-      injectNavigation();
-      setupNavigationWatcher();
-      window.addEventListener("hashchange", interceptNavigation, true);
-      window.addEventListener("popstate", interceptNavigation, true);
-      document.addEventListener("viewshow", handleViewShow);
-      document.addEventListener("click", handleNavClick);
-      window.addEventListener("hashchange", handleNavigation);
-      window.addEventListener("popstate", handleNavigation);
-      handleNavigation();
-      console.log(`${logPrefix} Hidden content page module initialized`);
+    }
+    let rereads = 0;
+    async function readOtherListAgain() {
+      const userId = state.selectedAdminUserId;
+      if (!userId || state.adminItems && !state.adminItems.some(export9)) return;
+      if (!state.adminItems) {
+        closeOverList();
+        state.adminLoadToken++;
+      }
+      const user = lease(JE), token = state.adminLoadToken, reread = ++rereads;
+      const draw = () => {
+        const container = shownContainer();
+        if (container?.isConnected && !container.closest(NOT_SEEN)) renderPage(container);
+      };
+      Object.assign(state, { adminItemsUserId: null, adminLoadError: false });
+      draw();
+      let known, items;
+      do {
+        known = state.adminItems;
+        items = await JE.hiddenContent.fetchUserHiddenItemsForAdmin(userId);
+        if (!user.current() || token !== state.adminLoadToken || reread !== rereads) return;
+      } while (items && known !== state.adminItems);
+      Object.assign(state, items ? { adminItems: items, adminItemsUserId: userId } : { adminItems: null, adminLoadError: true });
+      draw();
     }
     JE.hiddenContentPage = {
       initialize,

@@ -16,8 +16,27 @@
       "client": ["client/src/features/activity"],
       "backend": "Activity",
       "controller": "JeActivityController",
-      "tests": { "frontend": ["tests/frontend/pages"], "backend": ["tests/backend/Features/Activity"] },
-      "notes": "Its frontend tests (pages-activity, pages-social-*, pages-plugin-pages-features) stay in the cross-cutting pages/ folder, which F1 kept. Backend: tests/backend/Features/Activity holds the ActivityFeedBuilder tests (round 13 moved them out of DetailsProviders/ReviewActivityVisibilityTests.cs). The activity store itself is Configuration/UserConfigurationManager, tested in tests/backend/Core/CoreSharedStoresTests.cs."
+      "tests": { "frontend": ["tests/frontend/features/activity", "tests/frontend/pages"], "backend": ["tests/backend/Features/Activity"] },
+      "notes": "What its page asks for and redraws is counted in tests/frontend/features/activity; its other frontend tests (pages-activity, pages-social-*, pages-plugin-pages-features) stay in the cross-cutting pages/ folder, which F1 kept. Backend: tests/backend/Features/Activity holds the ActivityFeedBuilder tests (round 13 moved them out of DetailsProviders/ReviewActivityVisibilityTests.cs). The activity store itself is Configuration/UserConfigurationManager, tested in tests/backend/Core/CoreSharedStoresTests.cs."
+    },
+    {
+      "name": "arr-progress",
+      "kind": "feature",
+      "client": ["client/src/features/arr-progress"],
+      "backend": null,
+      "backendServedBy": "ArrSearch",
+      "controller": null,
+      "tests": { "frontend": ["tests/frontend/features/arr-progress"], "backend": [] },
+      "notes": "Download progress on artwork and arrival pickup (upstream 05e8b337). Its outputs are keyed in client/entries/downloads.json. The routes (arr/progress*) are in ArrSearch's JeArrSearchController.Progress.cs; their tests are in arr-search's backend folder."
+    },
+    {
+      "name": "arr-search",
+      "kind": "feature",
+      "client": ["client/src/features/arr-search"],
+      "backend": "ArrSearch",
+      "controller": "JeArrSearchController",
+      "tests": { "frontend": ["tests/frontend/features/arr-search"], "backend": ["tests/backend/Features/ArrSearch"] },
+      "notes": "Search, Interactive Search and Manage in the item menu (upstream 05e8b337). Its outputs are keyed in client/entries/downloads.json."
     },
     {
       "name": "bookmarks",
@@ -33,8 +52,8 @@
       "client": ["client/src/features/calendar"],
       "backend": "Calendar",
       "controller": "JeCalendarController",
-      "tests": { "frontend": ["tests/frontend/pages"], "backend": ["tests/backend/Features/Calendar"] },
-      "notes": "Its frontend tests (pages-calendar*) stay in the cross-cutting pages/ folder, which F1 kept."
+      "tests": { "frontend": ["tests/frontend/features/calendar", "tests/frontend/pages"], "backend": ["tests/backend/Features/Calendar"] },
+      "notes": "What its page asks for and redraws is counted in tests/frontend/features/calendar; its other frontend tests (pages-calendar*) stay in the cross-cutting pages/ folder, which F1 kept."
     },
     {
       "name": "catchup",
@@ -42,8 +61,8 @@
       "client": ["client/src/features/catchup"],
       "backend": "Catchup",
       "controller": "JeCatchupController",
-      "tests": { "frontend": ["tests/frontend/pages"], "backend": [] },
-      "notes": "Its frontend tests (pages-social-*) stay in the cross-cutting pages/ folder, which F1 kept. Backend: no tests/backend/Features/Catchup folder; JeCatchupController is covered only by tests/backend/Architecture/ControllerActivationTests.cs and the route/auth snapshots."
+      "tests": { "frontend": ["tests/frontend/features/catchup", "tests/frontend/pages"], "backend": ["tests/backend/Features/Catchup"] },
+      "notes": "What its page asks for is counted in tests/frontend/features/catchup; its other frontend tests (pages-social-*) stay in the cross-cutting pages/ folder, which F1 kept."
     },
     {
       "name": "chrome",

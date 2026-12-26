@@ -1,9 +1,4 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const { readFileSync } = require('node:fs');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
-const iconFont = readFileSync(path.join(root, 'fonts/materialsymbolsoutlined-subset.woff2')).toString('base64');
-const english = require('../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json');
+const { test, expect, loadScripts, give, finishTransitions, TOOLS } = require('./helpers/tag-page.cjs');
 const errorsFor = new WeakMap();
 
 test.beforeEach(async ({ page }) => {
@@ -13,8 +8,7 @@ test.beforeEach(async ({ page }) => {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
 });
 
-test.afterEach(async ({ page }, info) => {
-  await page.screenshot({ path: info.outputPath('geometry.png'), animations: 'disabled' });
+test.afterEach(async ({ page }) => {
   expect(errorsFor.get(page)).toEqual([]);
 });
 
@@ -26,25 +20,28 @@ async function setup(page, request, settings = {}) {
     await page.route('**/je-centres-regression', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' }));
     await page.goto('/je-centres-regression');
   }
-  await page.setContent(`<style>
-    @font-face { font-family: 'JE Material Symbols Outlined'; src: url(data:font/woff2;base64,${iconFont}); }
+  // With a doctype, as Jellyfin's page: without one a bare :hover matches links only.
+  await page.setContent(`<!doctype html><style>
     body { background: #222; color: white; font-family: Arial, sans-serif; }
     #cards { display: flex; flex-wrap: wrap; gap: 30px; padding: 20px; }
     .cardScalable { position: relative; height: 260px; background: #444; }
     .je-tag-host { position: absolute !important; inset: 0; pointer-events: none; overflow: visible; }
   </style><div id="cards"></div>`);
-  await page.evaluate(({ english, settings }) => {
+  await page.evaluate(TOOLS);
+  await give(page, ['icons']);
+  await page.evaluate((settings) => {
+    window.jeTest.icons();
+    let texts;
+    const en = key => (texts ??= JSON.parse(window.jeSources.english))[key];
     window.JellyfinEnhanced = {
       currentSettings: { tagLayoutSettingsVersion: 1, tagLayout: 'corners', tagLabelDensity: 'full', qualityTagsEnabled: true,
         showResolutionTag: false, showSourceTag: false, showDynamicRangeTag: true, showSpecialFormatTag: false,
         showVideoCodecTag: false, showAudioInfoTag: false, ...settings },
-      pluginConfig: {}, t: key => english[key] || key, helpers: {},
+      pluginConfig: {}, t: key => en(key) || key, helpers: {},
       tagPipeline: { renderers: {}, registerRenderer(name, renderer) { this.renderers[name] = renderer; renderer.injectCss?.(); }, clearProcessed() {}, scheduleScan() {} },
     };
-  }, { english, settings });
-  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/qualitytags.js']) {
-    await page.addScriptTag({ path: path.join(root, file) });
-  }
+  }, settings);
+  await loadScripts(page, ['english', 'core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/qualitytags.js']);
   await page.evaluate(() => JellyfinEnhanced.initializeQualityTags());
 }
 
@@ -116,7 +113,7 @@ test('top centre fits whole chips plus +N between occupied corners and refits wh
 for (const slot of ['ml', 'mr']) {
   test(`${slot} shows its genre name on hover while excess icons stay hidden`, async ({ page, request }) => {
     await setup(page, request, { genreTagsEnabled: true, genreTagsPosition: slot === 'ml' ? 'center-left' : 'center-right' });
-    await page.addScriptTag({ path: path.join(root, 'tags/genretags.js') });
+    await loadScripts(page, ['tags/genretags.js']);
     await page.evaluate(() => {
       const JE = JellyfinEnhanced;
       JE.initializeGenreTags();
@@ -127,6 +124,7 @@ for (const slot of ['ml', 'mr']) {
     await expect(page.locator('.genre-tag:not([data-je-overflow])')).toHaveCount(1);
     await expect(page.locator('.je-tag-more')).toHaveText('+2');
     await page.locator('.card').hover();
+    await finishTransitions(page);
     const label = page.locator('.genre-tag:not([data-je-overflow]) .genre-text');
     await expect(label).toHaveCSS('opacity', '1');
     const visibleFraction = await label.evaluate(label => {
@@ -146,7 +144,7 @@ for (const slot of ['ml', 'mr']) {
 for (const slot of ['ml', 'mr']) {
   test(`${slot} bounds a long hover name before the opposite Status badge`, async ({page,request}) => {
     await setup(page,request,{genreTagsEnabled:true,genreTagsPosition:slot==='ml'?'center-left':'center-right'});
-    await page.addScriptTag({path:path.join(root,'tags/genretags.js')});
+    await loadScripts(page, ['tags/genretags.js']);
     await page.evaluate(slot=>{
       const JE=JellyfinEnhanced,L=JE.core.tagLayout;
       JE.initializeGenreTags();
@@ -157,8 +155,9 @@ for (const slot of ['ml', 'mr']) {
       const status=document.createElement('div');status.innerHTML='<span class="status-tag" style="width:70px;height:20px;display:block">Added</span>';L.commitGroup(host,'status',status);L.flushFit();
     },slot);
     await page.locator('.card').hover();
+    // The name is bounded and shown once the pointer has rested on the card.
+    await expect(page.locator('.genre-text')).toHaveCSS('opacity','1');
     const distance=await page.evaluate(slot=>{const name=document.querySelector('.genre-text').getBoundingClientRect(),status=document.querySelector('.status-tag').getBoundingClientRect();return slot==='ml'?status.left-name.right:name.left-status.right;},slot);
     expect(distance).toBeGreaterThanOrEqual(3.9);
-    await expect(page.locator('.genre-text')).toHaveCSS('opacity','1');
   });
 }

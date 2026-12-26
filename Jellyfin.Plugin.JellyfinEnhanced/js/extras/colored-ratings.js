@@ -15,6 +15,16 @@
   var shared = /* @__PURE__ */ sharedModule("features/details-providers/host");
   var export1 = /* @__PURE__ */ sharedExport(shared, "bridge");
 
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE2, feature) {
+    let started = false;
+    return JE2.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
+
   // client/src/features/details-providers/rating-domain.ts
   var RATING_MAPPINGS = {
     "NOT RATED": "NR",
@@ -55,13 +65,9 @@
     cssUrl: JE.cdn.url("je-css", "ratings.css"),
     cssId: "jellyfin-ratings-style"
   };
-  var observer = null;
-  var navigationUnsubscribers = [];
+  var before = /* @__PURE__ */ new WeakMap();
   var debounceTimer = null;
-  var processedElements = /* @__PURE__ */ new WeakSet();
-  function isFeatureEnabled() {
-    return Boolean(JE.pluginConfig?.ColoredRatingsEnabled);
-  }
+  var running = false;
   function injectCSS() {
     if (document.getElementById(CONFIG.cssId)) return;
     try {
@@ -76,112 +82,109 @@
     }
   }
   function processRatingElements() {
+    if (!running) return;
     try {
       document.querySelectorAll(CONFIG.targetSelector).forEach((element) => {
-        if (processedElements.has(element) && element.textContent?.trim() === element.getAttribute(CONFIG.attributeName)) return;
         const ratingText = element.textContent?.trim();
         if (!ratingText) return;
         const normalizedRating = normalizeRating(ratingText);
         if (element.getAttribute(CONFIG.attributeName) === normalizedRating) return;
+        const was = before.get(element);
+        const label = was?.label ?? !!element.getAttribute("aria-label"), title = was?.title ?? !!element.getAttribute("title");
+        before.set(element, { text: ratingText, label, title });
         element.setAttribute(CONFIG.attributeName, normalizedRating);
         if (normalizedRating.startsWith("FSK-")) element.textContent = normalizedRating;
-        processedElements.add(element);
-        if (!element.getAttribute("aria-label")) element.setAttribute("aria-label", `Content rated ${normalizedRating}`);
-        if (!element.getAttribute("title")) element.setAttribute("title", `Rating: ${normalizedRating}`);
+        if (!label) element.setAttribute("aria-label", JE.t("age_rating_label", { rating: normalizedRating }));
+        if (!title) element.setAttribute("title", JE.t("age_rating_tooltip", { rating: normalizedRating }));
       });
     } catch (error) {
       console.error("🪼 Jellyfin Enhanced: Error processing rating elements", error);
     }
   }
+  function restoreRatingElements() {
+    document.querySelectorAll(`${CONFIG.targetSelector}[${CONFIG.attributeName}]`).forEach((element) => {
+      const was = before.get(element);
+      if (was && element.textContent?.trim() === element.getAttribute(CONFIG.attributeName)) element.textContent = was.text;
+      if (!was?.label) element.removeAttribute("aria-label");
+      if (!was?.title) element.removeAttribute("title");
+      element.removeAttribute(CONFIG.attributeName);
+      before.delete(element);
+    });
+  }
   function debouncedProcess() {
+    if (!running) return;
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(processRatingElements, CONFIG.debounceDelay);
   }
-  function setupMutationObserver() {
-    if (!window.MutationObserver) return false;
-    try {
-      const callback = (mutations) => {
-        for (const mutation of mutations) {
-          if (mutation.type !== "childList") continue;
-          for (const added of mutation.addedNodes) {
-            if (added.nodeType === Node.ELEMENT_NODE) {
-              debouncedProcess();
-              return;
-            }
-          }
-          const target = mutation.target;
-          if (target instanceof Element && (target.matches(CONFIG.targetSelector) || target.closest(CONFIG.targetSelector))) {
+  function setupMutationObserver(undo) {
+    if (!window.MutationObserver) return;
+    const callback = (mutations) => {
+      for (const mutation of mutations) {
+        if (mutation.type !== "childList") continue;
+        for (const added of mutation.addedNodes) {
+          if (added.nodeType === Node.ELEMENT_NODE) {
             debouncedProcess();
             return;
           }
         }
-      };
-      const createObserver = JE.helpers?.createObserver;
-      if (createObserver) {
-        observer = createObserver.call(JE.helpers, "colored-ratings", callback, document.body, { childList: true, subtree: true }) || null;
-      } else {
-        const native = new MutationObserver(callback);
-        native.observe(document.body, { childList: true, subtree: true });
-        observer = native;
+        const target = mutation.target;
+        if (target instanceof Element && (target.matches(CONFIG.targetSelector) || target.closest(CONFIG.targetSelector))) {
+          debouncedProcess();
+          return;
+        }
       }
-      return true;
-    } catch (error) {
-      console.error("🪼 Jellyfin Enhanced: Failed to setup ratings observer", error);
-      return false;
+    };
+    const helpers = JE.helpers;
+    if (helpers?.onBodyMutation) {
+      const watching = helpers.onBodyMutation("colored-ratings", callback, { outsideCards: true });
+      undo(() => {
+        watching?.unsubscribe();
+      });
+    } else {
+      const native = new MutationObserver(callback);
+      native.observe(document.body, { childList: true, subtree: true });
+      undo(native);
     }
   }
-  function setupNavigationTriggers() {
+  function watchNavigation(undo) {
     const helpers = JE.helpers;
     if (!helpers?.onNavigate) return;
-    navigationUnsubscribers.push(helpers.onNavigate(() => {
-      if (!isFeatureEnabled()) return;
+    undo(helpers.onNavigate(() => {
       setTimeout(processRatingElements, 500);
     }));
-    navigationUnsubscribers.push(helpers.onViewPage?.(() => {
-      if (isFeatureEnabled()) debouncedProcess();
-    }));
-  }
-  function pausePolling() {
-  }
-  function resumePolling() {
-    if (isFeatureEnabled()) debouncedProcess();
-  }
-  function cleanup() {
-    if (observer) {
-      observer.disconnect();
-      observer = null;
-    }
-    for (const unsubscribe of navigationUnsubscribers) {
-      try {
-        if (typeof unsubscribe === "function") unsubscribe();
-      } catch {
-      }
-    }
-    navigationUnsubscribers = [];
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
-    processedElements = /* @__PURE__ */ new WeakSet();
-  }
-  function initialize() {
-    cleanup();
-    if (!isFeatureEnabled()) return;
-    injectCSS();
-    processRatingElements();
-    setupMutationObserver();
-    setupNavigationTriggers();
-  }
-  if (typeof document.visibilityState !== "undefined") {
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && isFeatureEnabled()) setTimeout(processRatingElements, 100);
+    undo(helpers.onViewPage?.(debouncedProcess));
+    const shown = () => {
+      if (document.visibilityState === "visible") setTimeout(processRatingElements, 100);
+    };
+    document.addEventListener("visibilitychange", shown);
+    undo(() => {
+      document.removeEventListener("visibilitychange", shown);
     });
   }
-  window.addEventListener("beforeunload", cleanup);
-  JE.initializeColoredRatings = initialize;
+  JE.initializeColoredRatings = liveFeature(JE, {
+    name: "colored-ratings",
+    config: ["ColoredRatingsEnabled"],
+    words: true,
+    enabled: () => Boolean(JE.pluginConfig?.ColoredRatingsEnabled),
+    start(undo) {
+      running = true;
+      injectCSS();
+      undo(() => {
+        running = false;
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = null;
+        restoreRatingElements();
+        document.getElementById(CONFIG.cssId)?.remove();
+      });
+      processRatingElements();
+      setupMutationObserver(undo);
+      watchNavigation(undo);
+    }
+  });
   JE.normalizeOfficialRating = normalizeRating;
-  JE.pauseRatingsPolling = pausePolling;
-  JE.resumeRatingsPolling = resumePolling;
+  JE.pauseRatingsPolling = () => {
+  };
+  JE.resumeRatingsPolling = debouncedProcess;
 })();
 })();
 //# sourceMappingURL=colored-ratings.js.map

@@ -91,6 +91,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
 
         /// <summary>When the item was locked, Unix milliseconds (the oldest locks go first past the limit).</summary>
         public long LockedAt { get; set; }
+
+        [System.Runtime.Serialization.OnDeserialized]
+        private void WithoutNulls(System.Runtime.Serialization.StreamingContext context)
+            => Slots?.RemoveAll(slot => slot is null);
     }
 
     /// <summary>
@@ -132,8 +136,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
 
         private static readonly string[] Fields = { "library", "type", "genre", "ageRating" };
         private static readonly string[] Densities = { "full", "compact" };
-        private static readonly Regex RuleIdPattern = new Regex("^[A-Za-z0-9_-]{1,40}$", RegexOptions.CultureInvariant);
-        private static readonly Regex PresetPattern = new Regex("^[a-z0-9_-]{1,64}$", RegexOptions.CultureInvariant);
+        private static readonly Regex RuleIdPattern = new Regex("^[A-Za-z0-9_-]{1,40}\\z", RegexOptions.CultureInvariant);
+        private static readonly Regex PresetPattern = new Regex("^[a-z0-9_-]{1,64}\\z", RegexOptions.CultureInvariant);
 
         /// <summary>
         /// An item or library id in N format (32 lowercase hex), or null when

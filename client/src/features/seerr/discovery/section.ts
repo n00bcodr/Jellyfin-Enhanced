@@ -16,9 +16,10 @@
 import type { SeerrDiscoveryHost } from '../host-discovery';
 import type { DiscoverySectionFacade, MessageRowOptions, SectionPage } from './types';
 import { createCustomElement } from '../../shared/dom';
+import { buildPlaceholderCards } from '../core/ui/placeholder-cards';
 
 /** How many cards hold a section's place while its first page loads (about a row and a half on a desktop). */
-export const PLACEHOLDER_CARDS = 10;
+const PLACEHOLDER_CARDS = 10;
 const RAIL_FLAG = 'data-jellyseerr-rail';
 const STUCK_FLAG = 'data-stuck';
 const TYPE_WORD_OFF = 'data-type-word-off';
@@ -38,24 +39,6 @@ function buildSection({ key, page, header }: { readonly key: string; readonly pa
     itemsContainer.className = 'itemsContainer vertical-wrap';
     section.appendChild(itemsContainer);
     return section;
-}
-
-/**
- * Cards that hold the grid's place while the first page loads: Jellyfin's own card box with its
- * placeholder surface and two empty text lines. Not focusable, not announced.
- */
-function buildPlaceholderCards(count: number, cardClass: string): DocumentFragment {
-    const fragment = document.createDocumentFragment();
-    const shape = cardClass === 'portraitCard' ? 'portrait' : 'overflowPortrait';
-    for (let index = 0; index < count; index++) {
-        const card = document.createElement('div');
-        card.className = `card ${cardClass} jellyseerr-card-placeholder`;
-        card.setAttribute('aria-hidden', 'true');
-        card.innerHTML = `<div class="cardBox cardBox-bottompadded"><div class="cardScalable"><div class="cardPadder cardPadder-${shape}"></div></div>`
-            + '<div class="cardText cardTextCentered cardText-first">&nbsp;</div><div class="cardText cardTextCentered cardText-secondary">&nbsp;</div></div>';
-        fragment.appendChild(card);
-    }
-    return fragment;
 }
 
 /** Takes the held places out once the cards are in. */
@@ -130,7 +113,7 @@ function buildJump(header: HTMLElement): HTMLButtonElement {
     lead.appendChild(go);
     jump.appendChild(lead);
     const note = header.getAttribute('data-jump-note') ?? '';
-    const mark = /^[\s]*[,;:.،؛、，]+/.exec(note)?.[0] ?? '';
+    const mark = /^[\s]*[,;:.\u060c\u061b\u3001\uff0c]+/.exec(note)?.[0] ?? '';
     if (mark) lead.append(mark.trim());
     if (note.length > mark.length) jump.append(note.slice(mark.length));
     return jump;
@@ -320,8 +303,8 @@ export function createDiscoverySection(JE: SeerrDiscoveryHost): DiscoverySection
             if (stuck) fitTitle();
             // The rail is fixed to the screen: it is beside the section once the section's top is above the rail's end.
             const rail = page?.querySelector('.alphaPicker-fixed');
-            if (rail && top < rail.getBoundingClientRect().bottom) section.setAttribute(RAIL_FLAG, 'away');
-            else section.removeAttribute(RAIL_FLAG);
+            if (rail && top < rail.getBoundingClientRect().bottom) rail.setAttribute(RAIL_FLAG, 'away');
+            else rail?.removeAttribute(RAIL_FLAG);
             // Long: at the top of the page the section starts below the screen. On a detail page the line
             // is further down, at the page's lists, and long means the section starts more than a screen
             // below it. Measured without the line's own height, so showing it cannot change the answer.
@@ -350,7 +333,7 @@ export function createDiscoverySection(JE: SeerrDiscoveryHost): DiscoverySection
             sizes?.disconnect();
             watcher?.disconnect();
             jump.remove();
-            section.removeAttribute(RAIL_FLAG);
+            page?.querySelector(`[${RAIL_FLAG}]`)?.removeAttribute(RAIL_FLAG);
             header.removeAttribute(STUCK_FLAG);
             header.removeAttribute(TYPE_WORD_OFF);
             header.style.removeProperty('--jellyseerr-header-tuck');

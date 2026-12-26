@@ -30,6 +30,48 @@
   var shared = /* @__PURE__ */ sharedModule("features/calendar/host");
   var export0 = /* @__PURE__ */ sharedExport(shared, "calendarHost");
 
+  // client/src/core/http-url.ts
+  function parseHttpUrl(value, base) {
+    try {
+      const url = new URL(value, base);
+      return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // client/src/features/shared/arr-url-mappings.ts
+  function parseUrlMappings(mappingsString) {
+    const mappings = [];
+    if (!mappingsString) return mappings;
+    for (const line of mappingsString.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const parts = trimmed.split("|").map((part) => part.trim());
+      const [jellyfinUrl, arrUrl] = parts;
+      if (parts.length === 2 && jellyfinUrl && arrUrl) mappings.push({ jellyfinUrl, arrUrl });
+    }
+    return mappings;
+  }
+  function mappedUrl(mappings, defaultUrl, serverAddress) {
+    if (!defaultUrl) return null;
+    const currentUrl = serverAddress.replace(/\/+$/, "").toLowerCase();
+    for (const mapping of mappings) {
+      if (currentUrl === mapping.jellyfinUrl.replace(/\/+$/, "").toLowerCase()) return mapping.arrUrl.replace(/\/$/, "");
+    }
+    return defaultUrl;
+  }
+
+  // client/src/features/shared/host.ts
+  function bridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must initialize first");
+    return host.JellyfinEnhanced;
+  }
+
+  // client/src/features/shared/date-locale.ts
+  var dateLocale = () => bridge().core?.mediaLanguage?.dateLocale?.();
+
   // client/src/features/calendar/calendar-page-render-events.ts
   (function() {
     "use strict";
@@ -37,7 +79,7 @@
     const state = P.state;
     const STATUS_COLORS = P.STATUS_COLORS;
     const escapeHtml = JE.escapeHtml;
-    const locale = () => JE.core.mediaLanguage?.uiLocale?.() || void 0;
+    const locale = dateLocale;
     const SONARR_ICON_URL = JE.cdn.selfhst("svg/sonarr.svg");
     const RADARR_ICON_URL = JE.cdn.selfhst("svg/radarr-light-hybrid-light.svg");
     const SHOKO_ICON_URL = JE.cdn.selfhst("svg/shoko-server.svg");
@@ -117,15 +159,24 @@
       if (event.releaseType === "PhysicalRelease") return JE.t("calendar_physical_release");
       if (event.releaseType === "Episode") return JE.t("calendar_episode");
       if (event.releaseType === "Anime") return JE.t("calendar_anime");
-      return "Release";
+      return JE.t("calendar_release");
     }
     function formatEventTime(releaseDate2) {
       if (!releaseDate2) return null;
       const date = releaseDate(releaseDate2);
       if (Number.isNaN(date.getTime())) return null;
       if (date.getHours() === 0 && date.getMinutes() === 0) return null;
-      const hour12 = state.settings.timeFormat === "5pm/5:30pm";
-      return date.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit", hour12 });
+      return clock().format(date);
+    }
+    let clockNow;
+    function clock() {
+      if (!clockNow) {
+        clockNow = new Intl.DateTimeFormat(locale(), { hour: "numeric", minute: "2-digit", hour12: state.settings.timeFormat === "5pm/5:30pm" });
+        queueMicrotask(() => {
+          clockNow = void 0;
+        });
+      }
+      return clockNow;
     }
     function formatRangeLabel() {
       if (!state.rangeStart || !state.rangeEnd) {
@@ -144,7 +195,7 @@
         const relativeLabel = getRelativeDayLabel(state.rangeStart);
         return `${dayLabel} • ${relativeLabel}`;
       }
-      return `${JE.t("calendar_agenda")} • ${startLabel} → ${endLabel}`;
+      return `${JE.t("calendar_agenda")} • ${startLabel} <span class="je-calendar-to">${document.documentElement.dir === "rtl" ? "←" : "→"}</span> ${endLabel}`;
     }
     function getRelativeDayLabel(date) {
       const d = new Date(date);
@@ -158,9 +209,7 @@
       return targetStart.toLocaleDateString(locale(), { month: "short", day: "numeric" });
     }
     function formatHourLabel(hour) {
-      const hour12 = state.settings.timeFormat === "5pm/5:30pm";
-      const base = new Date(2e3, 0, 1, hour, 0, 0, 0);
-      return base.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit", hour12 });
+      return clock().format(new Date(2e3, 0, 1, hour));
     }
     function buildEventTooltip(event) {
       let tooltip = event.title;
@@ -175,10 +224,10 @@
       const watchedLabel = JE.t?.("calendar_watched") || "Watched";
       const icons = [];
       if (state.settings.highlightFavorites && userData?.isFavorite) {
-        icons.push(`<span class="je-calendar-status-icon je-status-watchlist je-msym-rounded" title="${watchlistLabel}" aria-label="${watchlistLabel}">bookmark</span>`);
+        icons.push(`<span class="je-calendar-status-icon je-status-watchlist je-msym-rounded" role="img" title="${watchlistLabel}" aria-label="${watchlistLabel}">bookmark</span>`);
       }
       if (state.settings.highlightWatchedSeries && userData?.isWatched) {
-        icons.push(`<span class="je-calendar-status-icon je-status-watched je-msym-rounded" title="${watchedLabel}" aria-label="${watchedLabel}">visibility</span>`);
+        icons.push(`<span class="je-calendar-status-icon je-status-watched je-msym-rounded" role="img" title="${watchedLabel}" aria-label="${watchedLabel}">visibility</span>`);
       }
       if (!icons.length) return "";
       return `<span class="je-calendar-status-icons">${icons.join("")}</span>`;
@@ -208,42 +257,19 @@
       return timeLabel ? `<span style="opacity: 0.85; font-size: 1em;">${escapeHtml(timeLabel)}</span>` : "";
     }
     function normalizeImageUrl(url) {
-      return encodeURI(url).replace(/'/g, "%27");
-    }
-    function parseUrlMappings(mappingsString) {
-      const mappings = [];
-      if (!mappingsString) return mappings;
-      mappingsString.split("\n").forEach((line) => {
-        const trimmed = line.trim();
-        if (!trimmed) return;
-        const parts = trimmed.split("|").map((p) => p.trim());
-        if (parts.length === 2 && parts[0] && parts[1]) {
-          mappings.push({ jellyfinUrl: parts[0], arrUrl: parts[1] });
-        }
-      });
-      return mappings;
-    }
-    function getMappedUrl(urlMappings, defaultUrl) {
-      const ApiClient = host.ApiClient;
-      if (!defaultUrl) return null;
-      if (!urlMappings || urlMappings.length === 0) return defaultUrl.replace(/\/$/, "");
-      const serverAddress = typeof ApiClient !== "undefined" && ApiClient.serverAddress ? ApiClient.serverAddress() : window.location.origin;
-      const currentUrl = serverAddress.replace(/\/+$/, "").toLowerCase();
-      for (const mapping of urlMappings) {
-        const normalizedJellyfinUrl = mapping.jellyfinUrl.replace(/\/+$/, "").toLowerCase();
-        if (currentUrl === normalizedJellyfinUrl) {
-          return mapping.arrUrl.replace(/\/$/, "");
-        }
-      }
-      return defaultUrl.replace(/\/$/, "");
+      if (!url) return "";
+      const address = parseHttpUrl(url, window.location.href);
+      return address ? escapeHtml(address.href.replace(/'/g, "%27").replace(/\\/g, "%5C")) : "";
     }
     function getShokoWebUiUrl(event) {
       if (event.source !== "Shoko" || !event.shokoSeriesId) return null;
-      const baseUrl = getMappedUrl(
-        parseUrlMappings(JE.pluginConfig?.ShokoUrlMappings || ""),
-        JE.pluginConfig?.ShokoUrl
+      const ApiClient = host.ApiClient;
+      const baseUrl = mappedUrl(
+        parseUrlMappings(JE.pluginConfig?.ShokoUrlMappings),
+        JE.pluginConfig?.ShokoUrl?.replace(/\/$/, ""),
+        ApiClient?.serverAddress ? ApiClient.serverAddress() : window.location.origin
       );
-      if (!baseUrl) return null;
+      if (!baseUrl || !parseHttpUrl(baseUrl)) return null;
       return `${baseUrl}/webui/collection/series/${event.shokoSeriesId}`;
     }
     function renderTypeIconHtml(event, typeIcon, iconClass) {
@@ -261,10 +287,11 @@
       return ApiClient.getImageUrl(matchedItemId, { type: "Primary", quality: 90 });
     }
     function getEventPosterUrl(event) {
-      return event.posterUrl || event.backdropUrl || getShokoPosterUrl(event);
+      return normalizeImageUrl(event.posterUrl || event.backdropUrl || getShokoPosterUrl(event) || "");
     }
     function eventHasTime(event) {
-      return !!formatEventTime(event.releaseDate);
+      const date = releaseDate(event.releaseDate);
+      return !Number.isNaN(date.getTime()) && (date.getHours() !== 0 || date.getMinutes() !== 0);
     }
     function compareEventsWithinDay(a, b) {
       const aHasTime = eventHasTime(a);
@@ -276,12 +303,11 @@
       if (state.settings.displayMode !== "backdrop") {
         return `background: ${color}20;`;
       }
-      const imageUrl = event.backdropUrl || getShokoPosterUrl(event) || event.posterUrl;
-      if (!imageUrl) {
+      const safeUrl = normalizeImageUrl(event.backdropUrl || getShokoPosterUrl(event) || event.posterUrl || "");
+      if (!safeUrl) {
         return `background: ${color}20;`;
       }
       const overlay = "rgba(0, 0, 0, 0.6)";
-      const safeUrl = normalizeImageUrl(imageUrl);
       return `background-image: linear-gradient(${overlay}, ${overlay}), url('${safeUrl}'); background-size: cover; background-position: center; background-repeat: no-repeat;`;
     }
     function collapseEpisodes(events) {
@@ -328,10 +354,15 @@
       const pad = (n) => String(n).padStart(2, "0");
       return `S${pad(event.seasonNumber)}E${pad(m[0]?.episodeNumber)}-${pad(m[m.length - 1]?.episodeNumber)}`;
     }
+    const TITLE_LINK = `focusable" role="link" tabindex="0" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.click(); }"`;
     function groupToggleHtml(event) {
       if (!event.groupKey) return "";
       const expanded = !!event.groupExpanded;
-      return `<button class="je-calendar-group-toggle" data-group-key="${escapeHtml(event.groupKey)}" aria-expanded="${expanded}"><span class="material-icons">${expanded ? "expand_less" : "expand_more"}</span></button>`;
+      return `<button class="je-calendar-group-toggle" data-group-key="${escapeHtml(event.groupKey)}" aria-expanded="${expanded}" aria-label="${escapeHtml(`${event.title} ${groupSubtitle(event)}`)}"><span class="material-icons" aria-hidden="true">${expanded ? "expand_less" : "expand_more"}</span></button>`;
+    }
+    function rowOf(event) {
+      const id = escapeHtml(event.id);
+      return `data-event-id="${id}" data-row="${id}"`;
     }
     function renderEvent(event) {
       const color = getEventColor(event);
@@ -348,12 +379,12 @@
       const statusIcons = renderStatusIcons(event);
       const statusTop = statusIcons ? `<div class="je-calendar-event-status-top">${statusIcons}</div>` : "";
       const timeText = formatTimeText(event);
-      const playButton = event.hasFile && !event.groupMembers ? `<button class="je-calendar-play-btn" title="${JE.t?.("jellyseerr_btn_available")}" aria-label="${JE.t?.("jellyseerr_btn_available")}" data-event-id="${escapeHtml(event.id)}"><span class="material-icons">play_arrow</span></button>` : "";
+      const playButton = event.hasFile && !event.groupMembers ? `<button class="je-calendar-play-btn" title="${JE.t?.("jellyseerr_btn_available")}" aria-label="${JE.t?.("jellyseerr_btn_available")}" data-event-id="${escapeHtml(event.id)}"><span class="material-icons" aria-hidden="true">play_arrow</span></button>` : "";
       const backgroundStyle = getEventBackgroundStyle(event, color);
       return `
-      <div class="je-calendar-event${hasFileClass}${hasBackdropClass}" style="border-left-color: ${color}; ${backgroundStyle}" title="${escapeHtml(tooltip)}" data-event-id="${escapeHtml(event.id)}">
+      <div class="je-calendar-event${hasFileClass}${hasBackdropClass}" style="border-left-color: ${color}; ${backgroundStyle}" title="${escapeHtml(tooltip)}" ${rowOf(event)}>
         ${statusTop}
-        <span class="je-calendar-event-title">${escapeHtml(event.title)}</span>
+        <span class="je-calendar-event-title ${TITLE_LINK}>${escapeHtml(event.title)}</span>
         ${subtitle}
         <div class="je-calendar-event-type">
           ${renderTypeIconHtml(event, typeIcon, iconClass)}
@@ -376,7 +407,7 @@
       const hasFileClass = event.hasFile ? " je-has-file" : "";
       const indicators = [];
       if (event.hasFile && !event.groupMembers) {
-        indicators.push(`<button class="je-calendar-play-btn" title="${JE.t("jellyseerr_btn_available")}" aria-label="${JE.t("jellyseerr_btn_available")}" data-event-id="${escapeHtml(event.id)}"><span class="material-icons">play_arrow</span></button>`);
+        indicators.push(`<button class="je-calendar-play-btn" title="${JE.t("jellyseerr_btn_available")}" aria-label="${JE.t("jellyseerr_btn_available")}" data-event-id="${escapeHtml(event.id)}"><span class="material-icons" aria-hidden="true">play_arrow</span></button>`);
       }
       const statusIcons = renderStatusIcons(event);
       if (statusIcons) {
@@ -390,15 +421,15 @@
       else if (event.releaseType === "Anime") materialIcon = "animation";
       const subtitleHtml = subtitle ? `<span class="je-calendar-agenda-subtitle">${escapeHtml(subtitle)}</span>` : "";
       return `
-      <div class="je-calendar-agenda-event${hasFileClass}" data-event-id="${escapeHtml(event.id)}">
+      <div class="je-calendar-agenda-event${hasFileClass}" ${rowOf(event)}>
         <div class="je-calendar-agenda-indicators">
           ${indicators.join("")}
         </div>
-        <span class="je-msym-rounded" style="font-size: 20px;">${materialIcon}</span>
+        <span class="je-msym-rounded" aria-hidden="true" style="font-size: 20px;">${materialIcon}</span>
         <div class="je-calendar-agenda-event-marker" style="background: ${color};"></div>
         <div class="je-calendar-agenda-event-content">
           <div class="je-calendar-agenda-event-title">
-            <span class="je-calendar-agenda-title-text">${escapeHtml(event.title)}</span>
+            <span class="je-calendar-agenda-title-text ${TITLE_LINK}>${escapeHtml(event.title)}</span>
             ${subtitleHtml}
           </div>
           <div class="je-calendar-agenda-event-meta">
@@ -416,7 +447,7 @@
     function renderCardItems(events) {
       if (!events.length) return "";
       return events.map((event) => {
-        const poster = getEventPosterUrl(event);
+        const safePoster = getEventPosterUrl(event);
         const releaseTypeLabel = formatReleaseLabel(event);
         const typeIcon = event.source === "Shoko" ? SHOKO_ICON_URL : event.type === "Series" ? SONARR_ICON_URL : RADARR_ICON_URL;
         const sourceLabelRaw = buildInstanceLabel(event);
@@ -424,23 +455,23 @@
         const iconClass = event.source === "Sonarr" ? "je-calendar-sonarr-icon" : event.source === "Shoko" ? "je-calendar-shoko-icon" : "je-calendar-radarr-icon";
         const statusIcons = renderStatusIcons(event);
         const timePill = buildTimePill(event);
-        const playButton = event.hasFile && !event.groupMembers ? `<button class="je-calendar-play-btn je-calendar-play-btn-card" title="${JE.t?.("jellyseerr_btn_available")}" aria-label="${JE.t?.("jellyseerr_btn_available")}" data-event-id="${escapeHtml(event.id)}"><span class="material-icons">play_arrow</span></button>` : "";
+        const playButton = event.hasFile && !event.groupMembers ? `<button class="je-calendar-play-btn je-calendar-play-btn-card" title="${JE.t?.("jellyseerr_btn_available")}" aria-label="${JE.t?.("jellyseerr_btn_available")}" data-event-id="${escapeHtml(event.id)}"><span class="material-icons" aria-hidden="true">play_arrow</span></button>` : "";
         const timeRow = timePill || playButton ? `<div class="je-calendar-card-time-row">${timePill}${playButton}</div>` : "";
         const statusTop = statusIcons ? `<div class="je-calendar-card-status-top">${statusIcons}</div>` : "";
         const color = getEventColor(event);
         const cardSubtitle = withFinale(event, event.groupMembers ? groupSubtitle(event) : event.subtitle);
         const toggle = groupToggleHtml(event);
-        if (poster) {
+        if (safePoster) {
           return `
-          <div class="je-calendar-card" data-event-id="${escapeHtml(event.id)}" style="border-bottom-color: ${color};">
+          <div class="je-calendar-card" ${rowOf(event)} style="border-bottom-color: ${color};">
             <div class="je-calendar-card-image-wrap">
-              <img src="${normalizeImageUrl(poster)}" alt="" class="je-calendar-card-image">
+              <img referrerpolicy="no-referrer" src="${safePoster}" alt="" class="je-calendar-card-image" loading="lazy" decoding="async">
               ${statusTop}
               ${toggle}
               <div class="je-calendar-card-overlay">
                 ${timeRow}
                 <div class="je-calendar-card-title">
-                  <span class="je-calendar-card-title-text">${escapeHtml(event.title)}</span>
+                  <span class="je-calendar-card-title-text ${TITLE_LINK}>${escapeHtml(event.title)}</span>
                 </div>
                 ${cardSubtitle ? `<div class="je-calendar-card-subtitle">${escapeHtml(cardSubtitle)}</div>` : `<div class="je-calendar-card-subtitle"></div>`}
                 <div class="je-calendar-card-meta">
@@ -455,12 +486,12 @@
         `;
         }
         return `
-        <div class="je-calendar-card" data-event-id="${escapeHtml(event.id)}" style="border-bottom-color: ${color};">
+        <div class="je-calendar-card" ${rowOf(event)} style="border-bottom-color: ${color};">
           ${statusTop}
           ${toggle}
           ${timeRow}
           <div class="je-calendar-card-title">
-            <span class="je-calendar-card-title-text">${escapeHtml(event.title)}</span>
+            <span class="je-calendar-card-title-text ${TITLE_LINK}>${escapeHtml(event.title)}</span>
           </div>
           ${cardSubtitle ? `<div class="je-calendar-card-subtitle">${escapeHtml(cardSubtitle)}</div>` : `<div class="je-calendar-card-subtitle"></div>`}
           <div class="je-calendar-card-meta">

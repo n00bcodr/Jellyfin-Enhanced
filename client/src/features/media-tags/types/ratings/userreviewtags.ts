@@ -1,5 +1,5 @@
 import type { TagRuntimeBridge, TagRuntimeCore } from '../../host';
-import { isRecord, record, type JsonRecord } from '../../pipeline/dto';
+import { isRecord, record, tmdbIdOf, type JsonRecord } from '../../pipeline/dto';
 import type { RenderExtras } from '../../pipeline/contract';
 
 type Rating = number | null | undefined;
@@ -264,6 +264,14 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
         return pending;
     }
 
+    /** What the chip says: the 1-5 float average as a mark out of 10 without a trailing .0, or a dash. */
+    function chipText(rating: number | null): string {
+        if (rating === null) return '—';
+        const raw = rating * 2;
+        const number = Number.isInteger(raw) ? `${raw}` : `${raw.toFixed(1)}`;
+        return JE.core?.mediaLanguage?.formatNumberText?.(number) ?? number;
+    }
+
     /**
      * Append a person_heart chip to a rating overlay container.
      */
@@ -273,22 +281,18 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
         const showDash = JE.pluginConfig?.ShowUserRatingDash !== false;
         if (rating === null && !showDash) return;
 
-        // rating is a 1-5 float average — convert to /10, drop trailing .0
-        const raw = rating !== null ? rating * 2 : null;
-        const localNumber = JE.core?.mediaLanguage?.formatNumberText;
-        const number = raw === null ? '' : Number.isInteger(raw) ? `${raw}` : `${raw.toFixed(1)}`;
-        const displayText = raw === null ? '—' : localNumber ? localNumber(number) : number;
-
         const tag = document.createElement('div');
         tag.className = 'rating-tag rating-tag-userreview je-userreview-tag';
 
         const icon = document.createElement('span');
         icon.className = 'je-userreview-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.setAttribute('translate', 'no');
         icon.textContent = 'person_heart';
 
         const text = document.createElement('span');
         text.className = 'rating-text';
-        text.textContent = displayText;
+        text.textContent = chipText(rating);
 
         tag.appendChild(icon);
         tag.appendChild(text);
@@ -307,6 +311,9 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
      */
     function applyChipToGroup(layout: LayoutApi, target: HTMLElement, rating: number | null): void {
         const existing = layout.getGroup(target, 'rating');
+        // (Tags carried over from an earlier page mostly have it already.)
+        const chip = existing?.querySelector('.je-userreview-tag');
+        if (chip && chip.querySelector('.rating-text')?.textContent === chipText(rating)) return;
         if (rating === null && JE.pluginConfig?.ShowUserRatingDash === false) {
             const stale = existing?.querySelector('.je-userreview-tag');
             if (!existing || !stale) return;
@@ -328,14 +335,8 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
      * Put the chip for a resolved rating on a card, creating the rating
      * overlay container when the card has no TMDB/RT rating of its own.
      * @param containerOrEl - .rating-overlay-container or the render target.
-     * @param restack - true when the chip lands after the pipeline's
-     *   corner-stacking pass for this card (an async lookup): the
-     *   bottom-anchored container grows upward as the chip is added, so any
-     *   overlay sharing the corner (e.g. the age rating badge) is re-measured
-     *   — in one batched frame with every other late chip. Not needed when the
-     *   chip is added during the render itself; the pipeline stacks afterwards.
      */
-    function applyChip(containerOrEl: HTMLElement, rating: number|null, restack: boolean) {
+    function applyChip(containerOrEl: HTMLElement, rating: number|null) {
         if (!containerOrEl.isConnected) return; // card gone while the rating was looked up
         const layout = JE.core?.tagLayout;
         if (layout && !containerOrEl.classList.contains('rating-overlay-container')) {
@@ -354,9 +355,7 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
             stale.remove();
             if (staleContainer && staleContainer.childElementCount === 0) staleContainer.remove();
             // The corner shrank: re-measure whatever shares it (e.g. the age badge).
-            if (restack && host && typeof JE.core?.tagRenderer?.scheduleCornerStacking === 'function') {
-                JE.core.tagRenderer.scheduleCornerStacking(host);
-            }
+            JE.core?.tagRenderer?.scheduleCornerStacking?.(host);
             return;
         }
 
@@ -377,12 +376,8 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
 
         appendUserRatingChip(container, rating);
 
-        if (restack) {
-            const host = container.parentElement;
-            if (host && typeof JE.core?.tagRenderer?.scheduleCornerStacking === 'function') {
-                JE.core.tagRenderer.scheduleCornerStacking(host);
-            }
-        }
+        // The bottom-anchored container grows upward with the chip.
+        JE.core?.tagRenderer?.scheduleCornerStacking?.(container.parentElement);
     }
 
     /** render target → its latest appendUserRatingToContainer call */
@@ -430,10 +425,7 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
         if (type === 'Season' || type === 'Episode') {
             // The batch path supplies the parent series in extras; the server-cache path puts its
             // TMDB id on the item itself (SeriesProviderIds, from the entry's SeriesTmdbId).
-            const series = record(extras?.parentSeries?.ProviderIds);
-            const own = record(item.SeriesProviderIds);
-            const seriesTmdbId = series.Tmdb || series.tmdb || own.Tmdb || own.tmdb;
-            if (typeof seriesTmdbId !== 'string' && typeof seriesTmdbId !== 'number') return null;
+            const seriesTmdbId = tmdbIdOf(extras?.parentSeries) ?? tmdbIdOf({ ProviderIds: item.SeriesProviderIds });
             if (!seriesTmdbId) return null;
 
             if (type === 'Season') {
@@ -472,6 +464,9 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
                 letter-spacing: normal;
                 text-transform: none;
                 display: inline-block;
+                /* The glyph's own width, also before the font is there. */
+                width: 1em;
+                overflow: hidden;
                 white-space: nowrap;
                 word-wrap: normal;
                 direction: ltr;
@@ -481,6 +476,9 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
                 color: #e91e8c !important;
                 vertical-align: middle;
             }
+            /* The font is there (layout/fonts-refit.ts): nothing to clip. */
+            html[data-je-glyphs~="rounded"] .je-tag-host .je-userreview-icon,
+            html[data-je-glyphs~="rounded"] .je-tag-caption .je-userreview-icon { overflow: visible; }
         `;
         JE.core.ui.injectCss('je-userreview-tags-css', JE.core.tagLayout?.preserveLegacySizing?.(css) || css);
 
@@ -498,8 +496,9 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
      * Update chips already on cards when the server cache's averages change
      * (a navigation's delta, another viewer's review): cards rendered before
      * the change would otherwise keep the old value until they are rebuilt.
-     * Only cards whose key changed are touched, and their corners re-stack in
-     * one batched frame.
+     * Only cards whose key changed are touched. When an answer came without
+     * averages (the server still looks for the titles they belong to), each
+     * card's own is asked for.
      * @param changed - Changed "mediaType:tmdbKey" keys, or null for all.
      */
     function refreshChangedChips(changed: Set<string> | null): void {
@@ -529,19 +528,41 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
             // bare never gets a chip from here either.
             if (typeof JE.isRatingTagExcludedByScope === 'function' && JE.isRatingTagExcludedByScope(host, null)) continue;
             const sep = key.indexOf(':');
-            const rating = peekUserRating(key.slice(sep + 1), key.slice(0, sep));
-            if (rating === undefined) continue;
-            applyChip(host, rating, true);
+            const [mediaType, tmdbKey] = [key.slice(0, sep), key.slice(sep + 1)];
+            const rating = peekUserRating(tmdbKey, mediaType);
+            if (rating !== undefined) applyChip(host, rating);
+            else if (!changed) lookUpChip(host, tmdbKey, mediaType, true);
         }
+    }
+
+    /**
+     * Look a card's average up and show it when it arrives.
+     * @param el - Render target whose data-je-review-key is this key.
+     * @param drawn - The card may already show an average: a failed lookup leaves it.
+     */
+    function lookUpChip(el: HTMLElement, tmdbKey: string, mediaType: string, drawn = false): void {
+        const reviewKey = `${mediaType}:${tmdbKey}`;
+        const generation = _renderGeneration.get(el);
+        fetchUserRating(tmdbKey, mediaType).then((rating) => {
+            if (rating === undefined || (drawn && _failedUntil.has(reviewKey))) return; // lookup aborted or failed — render nothing
+            // The card may have been rendered again, cleared, or reused for
+            // another item (a virtualised list) while the lookup was out: the
+            // answer only belongs on the card if it still shows this item,
+            // with this key, from this render.
+            if (_renderGeneration.get(el) !== generation || el.dataset.jeReviewKey !== reviewKey || !reviewKeyBelongs(el)) return;
+            // Averages that arrived while this lookup was out are newer than
+            // its answer (and may already be on the chip): resolve again.
+            const current = peekUserRating(tmdbKey, mediaType);
+            applyChip(el, current !== undefined ? current : rating);
+        });
     }
 
     /**
      * Called by ratingtags.js after applying a rating overlay, OR directly
      * for items with no TMDB/RT rating. Creates the overlay container if needed.
      * Adds the chip synchronously when the rating is already known (the
-     * server cache's averages, or the session cache) so it takes part in the
-     * pipeline's corner-stacking pass for the card; otherwise looks it up and
-     * adds it when it arrives.
+     * server cache's averages, or the session cache); otherwise looks it up
+     * and adds it when it arrives.
      * @param containerOrEl - .rating-overlay-container or cardImageContainer.
      * @param item - The Jellyfin item object.
      * @param [extras] - Pipeline extras (parentSeries, etc.).
@@ -552,8 +573,7 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
         if (!JE.currentSettings?.ratingTagsEnabled) return;
 
         // A newer render of this card supersedes any lookup still out for it.
-        const generation = (_renderGeneration.get(containerOrEl) || 0) + 1;
-        _renderGeneration.set(containerOrEl, generation);
+        _renderGeneration.set(containerOrEl, (_renderGeneration.get(containerOrEl) || 0) + 1);
         const resolved = resolveTmdbKey(item, extras);
         if (!resolved) {
             // This item has no review key: drop the previous item's, so a
@@ -571,24 +591,11 @@ export function createUserReviewTags(JE: TagRuntimeBridge) {
         _reviewKeyOwner.set(containerOrEl, cardIdentity(containerOrEl));
         const known = peekUserRating(tmdbKey, mediaType);
         if (known !== undefined) {
-            applyChip(containerOrEl, known, false);
+            applyChip(containerOrEl, known);
             return;
         }
 
-        fetchUserRating(tmdbKey, mediaType).then((rating) => {
-            if (rating === undefined) return; // lookup aborted — render nothing
-            // The card may have been rendered again, cleared, or reused for
-            // another item (a virtualised list) while the lookup was out: the
-            // answer only belongs on the card if it still shows this item,
-            // with this key, from this render.
-            if (_renderGeneration.get(containerOrEl) !== generation
-                || containerOrEl.dataset.jeReviewKey !== reviewKey
-                || !reviewKeyBelongs(containerOrEl)) return;
-            // Averages that arrived while this lookup was out are newer than
-            // its answer (and may already be on the chip): resolve again.
-            const current = peekUserRating(tmdbKey, mediaType);
-            applyChip(containerOrEl, current !== undefined ? current : rating, true);
-        });
+        lookUpChip(containerOrEl, tmdbKey, mediaType);
     };
 
     /**

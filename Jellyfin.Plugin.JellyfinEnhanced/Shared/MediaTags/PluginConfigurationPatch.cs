@@ -6,12 +6,13 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Jellyfin.Extensions.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Settings;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
 {
     /// <summary>
     /// Writes a few configuration fields on top of the configuration the server holds at that moment, so a page
-    /// that saves field by field (the Media Tags tab) never writes back a stale copy of fields it did not change.
+    /// that saves field by field (the Media Tags tab, the configuration page) never writes back a stale copy of fields it did not change.
     /// Each changed field may carry the value the page read before it was edited; when the server's value has moved
     /// on since (another administrator saved it) and is not already the requested value, nothing is written and the
     /// fields are reported as conflicts with the server's value. Values use the JSON shape of the plugin
@@ -19,13 +20,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
     /// </summary>
     public static class PluginConfigurationPatch
     {
-        /// <summary>
-        /// Whether a credential is never sent back to the page after a save. Every credential is: the Maintainerr
-        /// key belongs to the Services tab's form now, not to a field of the Media Tags page
-        /// (<see cref="MediaTagsPortable.IsSecret"/>).
-        /// </summary>
-        private static bool IsWriteOnly(string key) => MediaTagsPortable.IsSecret(key);
-
         /// <summary>
         /// The largest request body the patch endpoint reads. The page usually sends a few fields at a time; an
         /// imported settings document (<see cref="MediaTagsPortable"/>) sends every field it changes in one patch,
@@ -48,6 +42,44 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
             public Dictionary<string, JsonNode?> Values { get; init; } = new(StringComparer.Ordinal);
         }
 
+        /// <summary>What an endpoint lets its page write, and how it reads and reports each field.</summary>
+        /// <param name="Allowed">The fields the endpoint saves.</param>
+        /// <param name="NotAllowed">What a refusal of any other field says after its name.</param>
+        /// <param name="Read">Reads and checks one value.</param>
+        /// <param name="ComparesSecrets">Whether a credential is part of the conflict check. The Media Tags page never
+        /// holds one it could have read; the configuration page does.</param>
+        /// <param name="IsWriteOnly">Whether a field's stored value is never sent back, in a conflict or after a save.</param>
+        /// <param name="Refuse">Checks the whole configuration about to be stored (next, stored, changed names); null accepts it.</param>
+        private sealed record Contract(
+            IReadOnlySet<string> Allowed,
+            string NotAllowed,
+            ValueReader Read,
+            bool ComparesSecrets,
+            Func<string, bool> IsWriteOnly,
+            Func<PluginConfiguration, PluginConfiguration, IEnumerable<string>, string?>? Refuse = null);
+
+        private delegate bool ValueReader(PropertyInfo property, JsonElement value, out object? normalized, out string? error);
+
+        private static readonly Contract ConfigurationPage = new(
+            ConfigurationPageFields.Allowed,
+            "is not a setting this endpoint saves.",
+            ConfigurationPageFields.TryRead,
+            ComparesSecrets: true,
+            ConfigurationPageFields.HoldsSecret,
+            ConfigurationPageFields.Refuse);
+
+        /// <summary>
+        /// Applies settings of the configuration page (<see cref="ConfigurationPageFields"/>), exactly as
+        /// <see cref="Apply"/> applies the Media Tags page's: same lock, conflict check and side effects. A credential
+        /// that moved on is reported as a conflict by name; its value is sent back neither then nor after a save.
+        /// </summary>
+        /// <param name="plugin">The plugin.</param>
+        /// <param name="changes">Field (PluginConfiguration property name) → new value.</param>
+        /// <param name="expected">Field → the value the caller read before editing it (optional per field).</param>
+        /// <returns>The result.</returns>
+        public static Result ApplyPageSettings(JellyfinEnhanced plugin, IReadOnlyDictionary<string, JsonElement> changes, IReadOnlyDictionary<string, JsonElement>? expected)
+            => Apply(plugin, changes, expected, ConfigurationPage);
+
         /// <summary>
         /// Applies <paramref name="changes"/> to the plugin's current configuration and saves it through
         /// the plugin's <c>UpdateConfiguration</c> (the same side effects as a full save, in the same critical section).
@@ -58,13 +90,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
         /// <param name="allowed">The fields the caller may write (<see cref="MediaTagsPageFields.Allowed"/>); any other refuses the request.</param>
         /// <returns>The result.</returns>
         public static Result Apply(JellyfinEnhanced plugin, IReadOnlyDictionary<string, JsonElement> changes, IReadOnlyDictionary<string, JsonElement>? expected, IReadOnlySet<string> allowed)
+            => Apply(plugin, changes, expected, new Contract(allowed, "is not a Media Tags setting; this endpoint saves only those.", TryRead, ComparesSecrets: false, MediaTagsPortable.IsSecret));
+
+        private static Result Apply(JellyfinEnhanced plugin, IReadOnlyDictionary<string, JsonElement> changes, IReadOnlyDictionary<string, JsonElement>? expected, Contract contract)
         {
             var options = JsonDefaults.Options;
             var properties = new Dictionary<string, PropertyInfo>(StringComparer.Ordinal);
             // Every name is checked before anything is read or written.
             foreach (var key in changes.Keys)
             {
-                if (!allowed.Contains(key)) return new Result { Error = $"'{key}' is not a Media Tags setting; this endpoint saves only those." };
+                if (!contract.Allowed.Contains(key)) return new Result { Error = $"'{key}' {contract.NotAllowed}" };
             }
 
             foreach (var key in changes.Keys)
@@ -90,7 +125,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
                     continue;
                 }
 
-                if (!TryRead(property, changes[key], out var normalized, out var problem))
+                if (!contract.Read(property, changes[key], out var normalized, out var problem))
                 {
                     return new Result { Error = problem == null ? $"Invalid value for '{key}'." : $"Invalid value for '{key}': {problem}." };
                 }
@@ -103,19 +138,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
             // the configuration as it is at that moment, never from one another save has replaced since.
             var conflicts = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
             var stored = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
-            string? mutationError = null;
+            string? refusal = null;
             plugin.UpdateConfiguration(
                 current =>
                 {
                     foreach (var (key, property) in properties)
                     {
                         if (key == nameof(PluginConfiguration.TagLookItemOverrides) && itemMutation != null) continue;
-                        if (IsWriteOnly(key) || expected == null || !expected.TryGetValue(key, out var before)) continue;
+                        if ((!contract.ComparesSecrets && contract.IsWriteOnly(key)) || expected == null || !expected.TryGetValue(key, out var before)) continue;
                         var now = ToNode(property.GetValue(current), property.PropertyType, options);
                         if (!JsonNode.DeepEquals(now, JsonNode.Parse(before.GetRawText()))
                             && !JsonNode.DeepEquals(now, JsonNode.Parse(changes[key].GetRawText())))
                         {
-                            conflicts[key] = now;
+                            conflicts[key] = contract.IsWriteOnly(key) ? null : now;
                         }
                     }
 
@@ -138,7 +173,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
                         var merged = now.Where(e => !targets.Contains(e.ItemId)).Concat(itemMutation.Set!).ToList();
                         if (merged.Count > TagLookValidation.MaxItemOverrides)
                         {
-                            mutationError = "The item look list is full (500 entries). Remove an entry before adding one.";
+                            refusal = "The item look list is full (500 entries). Remove an entry before adding one.";
                             return null;
                         }
 
@@ -154,14 +189,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
                     // the named ones are replaced, never mutated, so the live configuration is untouched until the swap.
                     var next = (PluginConfiguration)MemberwiseCloneMethod.Invoke(current, null)!;
                     foreach (var (key, value) in values) properties[key].SetValue(next, value);
-                    return next;
+                    refusal = contract.Refuse?.Invoke(next, current, values.Keys);
+                    return refusal == null ? next : null;
                 },
                 // The stored values, as the save normalised them, before any later save.
                 saved =>
                 {
-                    foreach (var (key, property) in properties) stored[key] = IsWriteOnly(key) ? JsonValue.Create(string.Empty) : ToNode(property.GetValue(saved), property.PropertyType, options);
+                    foreach (var (key, property) in properties) stored[key] = contract.IsWriteOnly(key) ? JsonValue.Create(string.Empty) : ToNode(property.GetValue(saved), property.PropertyType, options);
                 });
-            if (mutationError != null) return new Result { Error = mutationError };
+            if (refusal != null) return new Result { Error = refusal };
             if (conflicts.Count > 0) return new Result { Conflicts = conflicts };
 
             return new Result { Values = stored };

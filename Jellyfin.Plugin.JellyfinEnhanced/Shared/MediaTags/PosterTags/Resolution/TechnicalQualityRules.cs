@@ -75,14 +75,14 @@ internal static class TechnicalQualityRules
     /// </summary>
     internal static string RuntimeText(string label, bool compact, CultureInfo culture)
     {
-        var hours = Regex.Match(label, @"^(\d+)h (\d+)m$", RegexOptions.CultureInvariant);
+        var hours = Regex.Match(label, @"^(\d+)h (\d+)m\z", RegexOptions.CultureInvariant);
         if (hours.Success)
         {
             return StatusRules.Text(compact ? "quality_runtime_hours_compact" : "quality_runtime_hours", culture)
                 .Replace("{hours}", hours.Groups[1].Value, StringComparison.Ordinal).Replace("{minutes}", hours.Groups[2].Value, StringComparison.Ordinal);
         }
 
-        var minutes = Regex.Match(label, @"^(\d+)m$", RegexOptions.CultureInvariant);
+        var minutes = Regex.Match(label, @"^(\d+)m\z", RegexOptions.CultureInvariant);
         return minutes.Success
             ? StatusRules.Text("quality_runtime_minutes", culture).Replace("{minutes}", minutes.Groups[1].Value, StringComparison.Ordinal)
             : compact ? Compact(label, QualityTagRules.Runtime) : label;

@@ -47,7 +47,7 @@ JE is an independent project that integrates with Seerr. Report JE integration p
 You can choose a JE language independently of Jellyfin's language.
 
 1. In your personal **Settings**, open **Language Settings** → **Display Language**.
-2. Select a language. JE saves your preference and reloads the page.
+2. Select a language. JE saves your preference, and the page speaks it at once.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ You can choose a JE language independently of Jellyfin's language.
 
 ??? info "How it works"
 
-    With **Auto** in your personal settings, JE follows Jellyfin's language and uses English if that translation is unavailable. **Clear Translation Cache** clears this browser's saved translations and reloads. It normally reloads the translation included with your installed plugin. See [Contributing Translations](contributing-translations.md) for languages, loading order, and release timing.
+    With **Auto** in your personal settings, JE follows Jellyfin's language and uses English if that translation is unavailable. **Clear Translation Cache** clears this browser's saved translations and fetches them again, normally from your installed plugin. See [Contributing Translations](contributing-translations.md) for languages, loading order, and release timing.
 
 ### Where is the userscript version?
 
@@ -138,7 +138,7 @@ See [Playback controls](../enhanced/enhanced-features.md#playback-controls) for 
 
     An authenticated request to Jellyfin's `/MediaSegments/{itemId}` can confirm the item's segments; a signed-out request may return 401. Do not share API keys in reports. JE does not need a visible native skip button or English button text.
 
-    Direct play/stream and HLS support the intended local seek. Progressive transcodes can stall or fail to seek ahead, and this local seek does not synchronize a SyncPlay group. Seeking backward into a skipped segment suppresses immediate re-skipping.
+    Direct play/stream and HLS support the intended local seek. Progressive transcodes can stall or fail to seek ahead. In a SyncPlay group a skip moves everybody. Seeking backward into a skipped segment suppresses immediate re-skipping.
 
 ### Seerr integration not connecting?
 
@@ -168,16 +168,16 @@ Open **Media Tags** in the Enhanced panel, turn on the tag groups you want on it
 
 ### Bookmarks not syncing across devices?
 
-Sign in with the same Jellyfin account and reload the other device. JE saves bookmarks, main Enhanced preferences, and shortcut overrides on the server for that account.
+Sign in with the same Jellyfin account on both devices. A page that is open follows by itself. JE saves bookmarks, main Enhanced preferences, and shortcut overrides on the server for that account.
 
-1. Reload the page to pick up changes to bookmarks and other saved data. Reopen the personal panel to reload your main settings.
+1. Check that both devices reach the server; an open page takes changes over within a few seconds.
 2. If a bookmark still does not save or appear, check its failed request and the server log for storage errors.
 
 See [Smart Bookmarks](../enhanced/enhanced-features.md#smart-bookmarks) for bookmarks and [Settings Overview](../getting-started/settings-overview.md) for user-data storage and backups.
 
 ??? info "How it works"
 
-    Reopening the personal panel reloads your main settings from `settings.json`. Browser storage also holds caches and local UI state.
+    The server tells open pages that your saved data changed, and they fetch it. Without a connection they look again when you change the page or come back to the tab. Browser storage also holds caches and local UI state.
 
 ### Why did changing an administrator default not change my settings?
 
@@ -190,7 +190,7 @@ To change only some settings for existing users, change them in the admin page a
 
 !!! warning
 
-    This action replaces personal choices. Back up first and have users reload their clients afterward. See [Settings Overview](../getting-started/settings-overview.md) for its scope and recovery instructions.
+    This action replaces personal choices. Back up first. Open pages take the new settings over by themselves. See [Settings Overview](../getting-started/settings-overview.md) for its scope and recovery instructions.
 
 ??? note "Details"
 
@@ -332,7 +332,7 @@ See [Playback controls](../enhanced/enhanced-features.md#playback-controls) for 
 Enable **Disable Custom Styles** to use Jellyfin's own subtitle styles.
 
 1. Open personal **Settings** → **Subtitle Settings**.
-2. Turn on **Disable Custom Styles** and reload.
+2. Turn on **Disable Custom Styles**.
 
 Personal setting:
 
@@ -370,9 +370,9 @@ Collect evidence promptly. Then follow [Report issues](report-issues.md) for the
 
 ??? note "Details"
 
-    Look for the `Jellyfin.Plugin.JellyfinEnhanced` logger category and the dedicated `JellyfinEnhanced_yyyy-mm-dd.log` file. JE's dedicated logs are in Jellyfin's configured log directory; its messages also appear in Jellyfin's main log.
+    Look for the `Jellyfin.Plugin.JellyfinEnhanced` logger category and the dedicated `JellyfinEnhanced_yyyy-mm-dd.log` file. JE's dedicated logs are in Jellyfin's configured log directory; its messages also appear in Jellyfin's main log. API keys, tokens and passwords in a message are written as `***`. A day's file stops at 50 MB; Jellyfin's own log has the rest of the day, debug lines only if it is set to keep them.
 
-    When JE starts, it removes dedicated log files created more than three days ago. It checks the file's creation time, not the date in its name, and only performs this cleanup when starting.
+    JE keeps the dedicated log files of today and the three days before, by the date in their names. It removes older ones when it starts and with the first line of each new day.
 
     A proxy login page returned instead of JSON or a script is useful evidence. Leave **Dev Mode** off unless you need to check which individual script fails to load. See [Scripts Not Loading](../installation/troubleshooting.md#scripts-not-loading) for that diagnostic option.
 
@@ -384,6 +384,7 @@ Collect evidence promptly. Then follow [Report issues](report-issues.md) for the
 | `index.html` access denied | [Check whether JE was removing an old script or writing a new one](../installation/troubleshooting.md#permission-issues). |
 | Plugin loaded but panel missing | [Inspect HTML and client requests](../installation/troubleshooting.md#scripts-not-loading). |
 | Bookmarks/settings fail to save | [Check the failing storage operation](../installation/troubleshooting.md#permission-issues). |
+| `The settings in … could not be read`, or every administrator setting is back at its default | The plugin XML file is damaged, often after an edit by hand (a bare `&` is enough). JE kept your file beside it with `.corrupt-` and the time in its name. Stop Jellyfin, correct that copy, put it back as `Jellyfin.Plugin.JellyfinEnhanced.xml`, and start Jellyfin. |
 | Seerr search/account/permission failure | [Check Seerr setup](../seerr/seerr-settings.md) and [Permission Audit](../seerr/permission-audit.md). |
 | Calendar or Requests is blank | [Use *arr troubleshooting](../arr/troubleshooting-support.md), including source and proxy checks. |
 | Administrator tabs do nothing | [Compare local and proxy access](../installation/troubleshooting.md#admin-config-page-tabs-not-switching). |

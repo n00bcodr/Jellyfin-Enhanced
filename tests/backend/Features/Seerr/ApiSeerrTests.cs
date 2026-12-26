@@ -31,44 +31,75 @@ public class ApiSeerrTests
         public Guid OtherUserId { get; } = Guid.NewGuid();
         public JellyseerrPermission Permissions { get; set; } = JellyseerrPermission.REQUEST;
         public ConcurrentQueue<(string Path, string Method, string? User, string? Body)> Calls { get; } = new();
-        public Func<HttpRequestMessage, HttpResponseMessage> Reply { get; set; } = _ => IntegrationTransport.Response("{\"id\":99}");
+        public Func<HttpRequestMessage, HttpResponseMessage> Reply { get; set; } = Shaped;
+        // When set, answers instead of Reply, for upstream calls that have to stay open for a while.
+        public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? ReplyAsync { get; set; }
+        // Awaited before Reply, so a test can keep a call open while others arrive.
+        public Func<HttpRequestMessage, Task> Hold { get; set; } = _ => Task.CompletedTask;
+        // Called when Seerr's user list is asked for, before it is answered.
+        public Action OnUserList { get; set; } = () => { };
+        // The number UserId has in the Seerr at an address: 27 or 38. OtherUserId has the other one.
+        public Func<Uri, int> Number { get; set; } = _ => 27;
         public IntegrationTransport Transport { get; }
         public JeSeerrController Controller { get; }
         private readonly object[] services;
+        private readonly TimeSpan batchWindow = SeerrUserListDownloads.UserListBatchWindow;
         public SeerrFixture(Func<SeerrFixture, IUserManager, object[]>? extraServices = null)
         {
             SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+            // Each user lookup is sent at once; how lookups share a download is ApiSeerrUserLookupTests' subject.
+            SeerrUserListDownloads.UserListBatchWindow = TimeSpan.Zero;
             Plugin.Plugin.Configuration.JellyseerrEnabled = true;
             Plugin.Plugin.Configuration.JellyseerrAutoImportUsers = false;
             Plugin.Plugin.Configuration.JellyseerrUrls = "http://private-seerr.invalid";
             Plugin.Plugin.Configuration.JellyseerrApiKey = "test-secret";
             Plugin.Plugin.Configuration.SpoilerAutoEnableOnSeerrRequest = false;
-            Transport = new IntegrationTransport(async (request, _) =>
+            Transport = new IntegrationTransport(async (request, ct) =>
             {
                 var path = request.RequestUri!.PathAndQuery;
                 var body = request.Content == null ? null : await request.Content.ReadAsStringAsync();
                 var user = request.Headers.TryGetValues("X-Api-User", out var values) ? values.Single() : null;
                 Calls.Enqueue((path, request.Method.Method, user, body));
                 Assert.Equal("test-secret", Assert.Single(request.Headers.GetValues("X-Api-Key")));
+                if (path.StartsWith("/api/v1/user?")) OnUserList();
                 if (path.StartsWith("/api/v1/user?")) return IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] {
-                    new { id = 27, jellyfinUserId = UserId.ToString("N"), permissions = (int)Permissions },
-                    new { id = 38, jellyfinUserId = OtherUserId.ToString("N"), permissions = (int)Permissions }
+                    new { id = Number(request.RequestUri), jellyfinUserId = UserId.ToString("N"), permissions = (int)Permissions },
+                    new { id = 27 + 38 - Number(request.RequestUri), jellyfinUserId = OtherUserId.ToString("N"), permissions = (int)Permissions }
                 } }));
-                return Reply(request);
+                await Hold(request);
+                return ReplyAsync != null ? await ReplyAsync(request, ct) : Reply(request);
             });
             var users = Mock.Of<IUserManager>();
             var server = Mock.Of<IServerConfigurationManager>(s => s.Configuration == new MediaBrowser.Model.Configuration.ServerConfiguration());
             var filter = new SeerrParentalFilter(Transport, users, Mock.Of<ILocalizationManager>(), server, Plugin.Core.Logger);
-            var services = new List<object> { Transport, users, filter };
+            var services = new List<object> { Transport, users, filter, Plugin.Core.Manager };
             if (extraServices != null) services.AddRange(extraServices(this, users));
             this.services = services.ToArray();
             Controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), Plugin.Core, this.services);
             SetUser(UserId);
         }
+        /// <summary>The least that has the shape of Seerr's answer at an address: JE hands nothing else on.</summary>
+        internal static HttpResponseMessage Shaped(HttpRequestMessage request)
+        {
+            var path = request.RequestUri!.AbsolutePath["/api/v1/".Length..];
+            var parts = path.Split('/');
+            return IntegrationTransport.Response(request.Method != HttpMethod.Get ? "{\"id\":99}" : parts switch
+            {
+                ["genres" or "languages" or "watchproviders" or "overrideRule", ..] or ["discover", "genreslider", _] or ["service", _] or ["service", _, "lookup", _] => "[{\"id\":99}]",
+                ["service", ..] => "{\"id\":99,\"server\":{\"id\":99}}",
+                ["certifications", ..] => "{\"id\":99,\"certifications\":{}}",
+                ["discover" or "search", ..] or ["user" or "request" or "issue"] or [.., "similar" or "recommendations"] => "{\"id\":99,\"results\":[]}",
+                [.., "combined_credits"] => "{\"id\":99,\"cast\":[]}",
+                [.., "ratingscombined"] => "{\"id\":99,\"rt\":{}}",
+                [.., "ratings"] => "{\"id\":99,\"title\":\"Film\"}",
+                [.., "quota"] => "{\"id\":99,\"movie\":{},\"tv\":{}}",
+                _ => "{\"id\":99}"
+            });
+        }
         // The calendar actions live on JeCalendarController (restructure S2.5); same services, same HTTP context.
         public JeCalendarController Calendar()
         {
-            var calendar = (JeCalendarController)ApiAssetTests.Controller(typeof(JeCalendarController), Plugin.Core, services);
+            var calendar = (JeCalendarController)ApiAssetTests.Controller(typeof(JeCalendarController), Plugin.Core, [.. services, Mock.Of<ILibraryManager>()]);
             calendar.ControllerContext = Controller.ControllerContext;
             return calendar;
         }
@@ -93,19 +124,35 @@ public class ApiSeerrTests
             downloads.ControllerContext = Controller.ControllerContext;
             return downloads;
         }
-        public void SetUser(Guid user, bool admin = false) => Controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
-            new Claim("Jellyfin-UserId", user.ToString()), new Claim(ClaimTypes.Role, admin ? "Administrator" : "User")], "test"));
-        // Another request to the same plugin, as another user (upstream 1764418f's helper; that commit is not ported here).
-        public JeSeerrController NewController(Guid user, bool admin = false)
+        public void SetUser(Guid user, bool admin = false) => SetUser(Controller, user, admin);
+        // Another request to the same plugin, for calls that overlap the main controller's.
+        public JeSeerrController NewController(Guid user, bool admin = false) => NewRequest<JeSeerrController>(user, admin);
+        public JeDownloadsController NewDownloads(Guid user, bool admin = false) => NewRequest<JeDownloadsController>(user, admin);
+        private T NewRequest<T>(Guid user, bool admin) where T : ControllerBase
         {
-            var controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), Plugin.Core, services);
-            controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
-                new Claim("Jellyfin-UserId", user.ToString()), new Claim(ClaimTypes.Role, admin ? "Administrator" : "User")], "test"));
+            var controller = (T)ApiAssetTests.Controller(typeof(T), Plugin.Core, services);
+            SetUser(controller, user, admin);
             return controller;
         }
-        public void Dispose() { Transport.Dispose(); SeerrCaches.ClearAllSeerrCachesOnConfigChange(); Plugin.Dispose(); }
+        private static void SetUser(ControllerBase controller, Guid user, bool admin) => controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("Jellyfin-UserId", user.ToString()), new Claim(ClaimTypes.Role, admin ? "Administrator" : "User")], "test"));
+        public void Dispose()
+        {
+            Transport.Dispose();
+            SeerrUserListDownloads.UserListBatchWindow = batchWindow;
+            SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+            Plugin.Dispose();
+        }
     }
     private static JsonElement Body(string json) => JsonSerializer.Deserialize<JsonElement>(json);
+
+    internal static int Status(IActionResult result) => result switch
+    {
+        OkObjectResult => 200,
+        ObjectResult o => o.StatusCode ?? 200,
+        StatusCodeResult s => s.StatusCode,
+        _ => 0
+    };
 
     [Theory]
     [InlineData(JellyseerrPermission.REQUEST, false, false)]
@@ -192,6 +239,20 @@ public class ApiSeerrTests
         Assert.DoesNotContain(f.Calls, c => c.Path.StartsWith("/api/v1/overrideRule"));
     }
 
+    // A non-admin's proxied title used to read the caller from the database twice: for the admin
+    // check and again for the parental check. A request (one controller) now reads each user once.
+    [Fact]
+    public async Task ANonAdminSeerrTitleReadsTheCallerOnce()
+    {
+        IUserManager? users = null;
+        using var f = new SeerrFixture((_, u) => { users = u; return []; });
+        Mock.Get(users!).Setup(u => u.GetUserById(f.UserId)).Returns(new Jellyfin.Database.Implementations.Entities.User("caller", "default", "default") { Id = f.UserId });
+        f.Reply = _ => IntegrationTransport.Response("{\"id\":603,\"title\":\"Film\"}");
+        var result = Assert.IsType<ContentResult>(await f.Controller.GetMovie(603));
+        Assert.Equal(603, Body(result.Content!).GetProperty("id").GetInt32());
+        Mock.Get(users!).Verify(u => u.GetUserById(f.UserId), Times.Once);
+    }
+
     // Upstream 2e1f123d (#1032): POST jellyseerr/watchlist.
     [Fact]
     public async Task AddingToTheSeerrWatchlistSendsOnlyTheTwoFieldsAsTheCallingUser()
@@ -261,7 +322,7 @@ public class ApiSeerrTests
     {
         using var f = new SeerrFixture();
         var sequence = 0;
-        f.Reply = request => IntegrationTransport.Response(JsonSerializer.Serialize(new { sequence = ++sequence, user = request.Headers.GetValues("X-Api-User").Single() }));
+        f.Reply = request => IntegrationTransport.Response(JsonSerializer.Serialize(new { id = 1, sequence = ++sequence, user = request.Headers.GetValues("X-Api-User").Single() }));
         var first = Assert.IsType<ContentResult>(await f.Controller.GetTvSeason(101, 1)).Content;
         Assert.Equal(first, Assert.IsType<ContentResult>(await f.Controller.GetTvSeason(101, 1)).Content);
         f.SetUser(f.OtherUserId);
@@ -278,6 +339,88 @@ public class ApiSeerrTests
         Assert.Equal(unrelated, Assert.IsType<ContentResult>(await f.Controller.GetTvShow(1010)).Content);
         Assert.Equal(4, f.Calls.Count(c => c.Path == "/api/v1/tv/101/season/1"));
         Assert.Single(f.Calls, c => c.Path == "/api/v1/tv/1010");
+    }
+
+    // Which proxied Seerr reads the server keeps, and for whom. How the cache stores them must not change any of it.
+    [Fact]
+    public async Task ResponseCacheKeepsAnAnswerPerUserSkipsMutableOnesAndFollowsTheSwitchAndConfigSaves()
+    {
+        using var f = new SeerrFixture();
+        var sequence = 0;
+        // (A genre list is a list: anything else is not kept.)
+        f.Reply = r => IntegrationTransport.Response(r.RequestUri!.AbsolutePath.Contains("/genres/", StringComparison.Ordinal)
+            ? JsonSerializer.Serialize(new[] { new { id = ++sequence } })
+            : JsonSerializer.Serialize(new { id = 1, sequence = ++sequence }));
+        int Upstream(string path) => f.Calls.Count(c => c.Path == path);
+
+        // Every path is fetched once per user: Seerr answers even a genre list in the caller's own language.
+        var genres = Assert.IsType<ContentResult>(await f.Controller.GetTmdbTvGenres()).Content;
+        var movie = Assert.IsType<ContentResult>(await f.Controller.GetMovie(603)).Content;
+        Assert.Equal(movie, Assert.IsType<ContentResult>(await f.Controller.GetMovie(603)).Content);
+        f.SetUser(f.OtherUserId);
+        genres = Assert.IsType<ContentResult>(await f.Controller.GetTmdbTvGenres()).Content;
+        Assert.Equal(genres, Assert.IsType<ContentResult>(await f.Controller.GetTmdbTvGenres()).Content);
+        Assert.NotEqual(movie, Assert.IsType<ContentResult>(await f.Controller.GetMovie(603)).Content);
+        Assert.Equal(2, Upstream("/api/v1/genres/tv"));
+        Assert.Equal(2, Upstream("/api/v1/movie/603"));
+
+        // Mutable per-user state is never kept.
+        await f.Controller.GetJellyseerrWatchlist(1);
+        await f.Controller.GetJellyseerrWatchlist(1);
+        Assert.Equal(2, Upstream("/api/v1/discover/watchlist?page=1"));
+
+        // A configuration save drops every kept response.
+        SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+        Assert.NotEqual(genres, Assert.IsType<ContentResult>(await f.Controller.GetTmdbTvGenres()).Content);
+        Assert.Equal(3, Upstream("/api/v1/genres/tv"));
+
+        // With the cache switched off every read goes to Seerr.
+        f.Plugin.Plugin.Configuration.JellyseerrDisableCache = true;
+        await f.Controller.GetTmdbTvGenres();
+        await f.Controller.GetTmdbTvGenres();
+        Assert.Equal(5, Upstream("/api/v1/genres/tv"));
+    }
+
+    // Seerr answers these in the display language of the account that asks, and credits with that account's watchlist state.
+    [Fact]
+    public async Task GenreAndPersonAnswersAreNotSharedBetweenUsers()
+    {
+        using var f = new SeerrFixture();
+        f.Reply = request =>
+        {
+            var language = request.Headers.GetValues("X-Api-User").Single() == "27" ? "de" : "en";
+            return IntegrationTransport.Response(request.RequestUri!.AbsolutePath.EndsWith("/combined_credits", StringComparison.Ordinal)
+                ? $$"""{"cast":[],"language":"{{language}}"}""" : $$"""[{"id":1,"name":"{{language}}"}]""");
+        };
+        foreach (var read in new Func<Task<IActionResult>>[]
+        {
+            () => f.Controller.GetTmdbTvGenres(), () => f.Controller.GetTvGenreSlider(), () => f.Controller.GetMovieGenreSlider(),
+            () => f.Controller.GetJellyseerrPersonCredits(287),
+        })
+        {
+            f.SetUser(f.UserId);
+            Assert.Contains("\"de\"", Assert.IsType<ContentResult>(await read()).Content!);
+            f.SetUser(f.OtherUserId);
+            Assert.Contains("\"en\"", Assert.IsType<ContentResult>(await read()).Content!);
+        }
+    }
+
+    [Fact]
+    public async Task OnlyVerifiedJsonSeerrAnswersAreKept()
+    {
+        using var f = new SeerrFixture();
+        var replies = new Queue<HttpResponseMessage>(new[]
+        {
+            IntegrationTransport.Response("{\"message\":\"missing\"}", 404),
+            IntegrationTransport.Response("<html>challenge</html>", 200, "text/html"),
+            IntegrationTransport.Response("{\"id\":603}")
+        });
+        f.Reply = _ => replies.Dequeue();
+        Assert.Equal(404, Status(await f.Controller.GetMovie(603)));
+        Assert.Equal(502, Status(await f.Controller.GetMovie(603)));
+        Assert.Equal("{\"id\":603}", Assert.IsType<ContentResult>(await f.Controller.GetMovie(603)).Content);
+        Assert.Equal("{\"id\":603}", Assert.IsType<ContentResult>(await f.Controller.GetMovie(603)).Content);
+        Assert.Equal(3, f.Calls.Count(c => c.Path == "/api/v1/movie/603"));
     }
 
     [Fact]
@@ -299,6 +442,50 @@ public class ApiSeerrTests
         Assert.Equal(JsonValueKind.Null, quota.RootElement.GetProperty("tv").ValueKind);
         Assert.Contains(f.Calls, c => c.Path == "/api/v1/user/27/quota" && c.User == "27");
         Assert.Contains(f.Calls, c => c.Path.Contains("requestedBy=27") && c.Path.Contains("mediaType=movie") && c.User == "27");
+    }
+
+    // Seerr's request list for one user: newest first unless asked otherwise, a page at a time, of any age and status.
+    private static HttpResponseMessage RequestPage(HttpRequestMessage request, IReadOnlyList<object> newestFirst)
+    {
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(request.RequestUri!.Query);
+        var rows = query["sortDirection"] == "asc" ? newestFirst.Reverse() : newestFirst;
+        return IntegrationTransport.Response(JsonSerializer.Serialize(new { results = rows.Skip(int.Parse(query["skip"]!)).Take(int.Parse(query["take"]!)) }));
+    }
+
+    [Theory]
+    [InlineData(3, 25)]    // more old requests than one page used to hold
+    [InlineData(250, 25)]  // the oldest that counts is some pages in
+    [InlineData(300, 0)]   // nothing older than the window at all
+    public async Task QuotaResetIsFoundHoweverManyRequestsTheUserMade(int inWindow, int older)
+    {
+        using var f = new SeerrFixture();
+        var now = DateTime.UtcNow;
+        // The oldest three do not count: declined, made outside the quota, and declined again.
+        var rows = Enumerable.Range(1, inWindow).Select(n => (object)new { status = 2, ignoreQuota = false, createdAt = now.AddMinutes(-n).ToString("o") })
+            .Append(new { status = 3, ignoreQuota = false, createdAt = now.AddMinutes(-inWindow - 1).ToString("o") })
+            .Append(new { status = 2, ignoreQuota = true, createdAt = now.AddMinutes(-inWindow - 2).ToString("o") })
+            .Append(new { status = 3, ignoreQuota = false, createdAt = now.AddMinutes(-inWindow - 3).ToString("o") })
+            .Concat(Enumerable.Range(1, older).Select(n => (object)new { status = 2, ignoreQuota = false, createdAt = now.AddDays(-30 - n).ToString("o") }))
+            .ToList();
+        f.Reply = request => request.RequestUri!.AbsolutePath.EndsWith("/quota")
+            ? IntegrationTransport.Response("{\"movie\":{\"limit\":4,\"used\":4,\"days\":7},\"tv\":null}")
+            : RequestPage(request, rows);
+        var result = Assert.IsType<ContentResult>(await f.Controller.GetJellyseerrQuota());
+        using var quota = JsonDocument.Parse(result.Content!);
+        Assert.Equal(now.AddMinutes(-inWindow).AddDays(7), quota.RootElement.GetProperty("movie").GetProperty("nextResetAt").GetDateTime());
+    }
+
+    [Fact]
+    public async Task AQuotaHistoryTooLongToReadGivesNoResetTimeRatherThanAWrongOne()
+    {
+        using var f = new SeerrFixture();
+        var now = DateTime.UtcNow;
+        var rows = Enumerable.Range(1, 3000).Select(n => (object)new { status = 2, createdAt = now.AddSeconds(-n).ToString("o") }).ToList();
+        f.Reply = request => request.RequestUri!.AbsolutePath.EndsWith("/quota")
+            ? IntegrationTransport.Response("{\"movie\":{\"limit\":4,\"used\":4,\"days\":7},\"tv\":null}")
+            : RequestPage(request, rows);
+        using var quota = JsonDocument.Parse(Assert.IsType<ContentResult>(await f.Controller.GetJellyseerrQuota()).Content!);
+        Assert.False(quota.RootElement.GetProperty("movie").TryGetProperty("nextResetAt", out _));
     }
 
     [Theory]
@@ -323,7 +510,7 @@ public class ApiSeerrTests
     [InlineData(JellyseerrPermission.ADMIN, true)]
     public async Task ServiceReadRequiresRequestOrAdvancedPermission(JellyseerrPermission permission, bool allowed)
     {
-        using var f = new SeerrFixture { Permissions = permission };
+        using var f = new SeerrFixture { Permissions = permission, Reply = _ => IntegrationTransport.Response("[{\"id\":0,\"name\":\"Sonarr\"}]") };
         var result = await f.Controller.GetSonarrInstances();
         if (allowed) Assert.IsType<ContentResult>(result);
         else Assert.Equal(403, Assert.IsType<ObjectResult>(result).StatusCode);
@@ -344,12 +531,23 @@ public class ApiSeerrTests
         if (read) Assert.IsType<ContentResult>(detail);
         else Assert.Equal(403, Assert.IsType<ObjectResult>(detail).StatusCode);
         var report = await f.Controller.ReportJellyseerrIssue(Body("{\"issueType\":1,\"mediaId\":42,\"message\":\"test\"}"));
-        if (write) Assert.IsType<ContentResult>(report);
+        if (write) Assert.IsType<OkObjectResult>(report);
         else Assert.Equal(403, Assert.IsType<ObjectResult>(report).StatusCode);
         Assert.Equal(read, f.Calls.Any(c => c.Path == "/api/v1/issue/42"));
         Assert.Equal(write, f.Calls.Any(c => c.Path == "/api/v1/issue" && c.Method == "POST"));
         Assert.IsType<BadRequestObjectResult>(await f.Controller.GetJellyseerrIssueById(0));
         Assert.IsType<BadRequestObjectResult>(await f.Controller.GetJellyseerrIssueById(-1));
+    }
+
+    // Seerr answers a new issue with the whole record, media included, which has passed none of the filters a read does.
+    [Fact]
+    public async Task ReportingAnIssueReturnsOnlySuccess()
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.CREATE_ISSUES };
+        f.Reply = _ => IntegrationTransport.Response("{\"id\":42,\"media\":{\"title\":\"upstream-only\"}}", 201);
+        var result = await f.Controller.ReportJellyseerrIssue(Body("{\"issueType\":1,\"mediaId\":42,\"message\":\"test\"}"));
+        Assert.Equal("{\"success\":true}", JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(result).Value));
+        Assert.Single(f.Calls, c => c.Path == "/api/v1/issue" && c.Method == "POST");
     }
 
     [Theory]
@@ -375,6 +573,31 @@ public class ApiSeerrTests
         Assert.Equal("/api/v1/issue/42/comment", post.Path);
         Assert.Equal("27", post.User);
         Assert.Equal("{\"message\":\"fixed now\"}", post.Body);
+    }
+
+    // The issue is read before it is changed: a failure of that read is no change that may have gone through.
+    [Theory]
+    [InlineData(null, 502)]
+    [InlineData(500, 500)]
+    [InlineData(404, 404)]
+    public async Task AnIssueThatCannotBeReadIsNotChangedAndTheAnswerSaysSo(int? upstream, int expected)
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.ADMIN };
+        f.SetUser(f.UserId, admin: true);
+        f.Reply = _ => upstream is { } status
+            ? new HttpResponseMessage((System.Net.HttpStatusCode)status) { Content = new StringContent("{\"message\":\"no\"}", System.Text.Encoding.UTF8, "application/json") }
+            : throw new HttpRequestException("refused");
+        foreach (var result in new[] { await f.Controller.ReplyToJellyseerrIssue(42, Body("{\"message\":\"hi\"}")), await f.Controller.SetJellyseerrIssueStatus(42, Body("{\"status\":\"open\"}")) })
+        {
+            var failure = Assert.IsType<ObjectResult>(result);
+            Assert.Equal(expected, failure.StatusCode);
+            var body = JsonSerializer.SerializeToElement(failure.Value);
+            Assert.Equal("not_sent", body.GetProperty("requestOutcome").GetString());
+            Assert.True(body.GetProperty("error").GetBoolean());
+            Assert.False(string.IsNullOrEmpty(body.GetProperty("message").GetString()));
+        }
+
+        Assert.DoesNotContain(f.Calls, c => c.Method == "POST");
     }
 
     [Theory]
@@ -494,7 +717,7 @@ public class ApiSeerrTests
     public async Task DiscoveryFilterListsAskSeerrOnlyForAKnownTypeAndRegion()
     {
         using var f = new SeerrFixture();
-        f.Reply = _ => IntegrationTransport.Response("[]");
+        f.Reply = r => IntegrationTransport.Response(r.RequestUri!.AbsolutePath.Contains("/certifications/", StringComparison.Ordinal) ? "{\"certifications\":{}}" : "[]");
         f.Plugin.Plugin.Configuration.DEFAULT_REGION = " gb ";
         Assert.IsType<ContentResult>(await f.Controller.GetSeerrFilterLanguages());
         Assert.IsType<ContentResult>(await f.Controller.GetSeerrFilterCertifications("movie"));
@@ -547,6 +770,22 @@ public class ApiSeerrTests
         Assert.DoesNotContain("watch_region", query);
     }
 
+    // Series by studio read the caller for its library lookup and again for the parental filter:
+    // both now go through the request's one read.
+    [Fact]
+    public async Task SeriesByStudioReadTheCallerOnce()
+    {
+        IUserManager? users = null;
+        using var tmdb = new TmdbResponseCache(new IntegrationTransport((_, _) =>
+            Task.FromResult(IntegrationTransport.Response("{\"page\":1,\"total_pages\":1,\"total_results\":1,\"results\":[{\"id\":1399,\"name\":\"Show\"}]}"))), TimeProvider.System);
+        using var f = new SeerrFixture((_, u) => { users = u; return [tmdb]; });
+        f.Plugin.Plugin.Configuration.TMDB_API_KEY = "tmdb-secret";
+        Mock.Get(users!).Setup(u => u.GetUserById(f.UserId)).Returns(new Jellyfin.Database.Implementations.Entities.User("caller", "default", "default") { Id = f.UserId });
+        var result = Assert.IsType<ContentResult>(await f.Controller.DiscoverTvByStudio(3, 1, null));
+        Assert.Equal(1399, Body(result.Content!).GetProperty("results")[0].GetProperty("id").GetInt32());
+        Mock.Get(users!).Verify(u => u.GetUserById(f.UserId), Times.Once);
+    }
+
     private const string TmdbBody = "{\"id\":603,\"title\":\"Film\",\"overview\":\"Secret plot\"}";
 
     internal static SeerrFixture GuardedSeerr(out Guid movieId)
@@ -564,7 +803,7 @@ public class ApiSeerrTests
             var identities = new RequestIdentityService(Mock.Of<MediaBrowser.Controller.Session.ISessionManager>(), users,
                 new SpoilerIdentityService(users, fixture.Plugin.Core.Logger, fixture.Plugin.Core.Paths.Object), fixture.Plugin.Core.Logger);
             var resolver = new SpoilerUserResolver(fixture.Plugin.Core.Manager, library.Object, fixture.Plugin.Core.Logger, identities);
-            return [fixture.Plugin.Core.Manager, resolver, new JE.Tests.Features.Calendar.IntegrationCalendarTests.CalendarDatabase(), new SpoilerSeerrRedactor(resolver, library.Object, users, Mock.Of<IUserDataManager>(), new SpoilerNextUnwatchedService(library.Object, users, Mock.Of<IUserDataManager>(), fixture.Plugin.Core.Logger)), new TmdbResponseCache(new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(TmdbBody))), TimeProvider.System)];
+            return [fixture.Plugin.Core.Manager, resolver, new JE.Tests.Features.Calendar.IntegrationCalendarTests.CalendarDatabase(), new SpoilerSeerrRedactor(resolver, library.Object, users, Mock.Of<IUserDataManager>(), SeriesProgressFake.Service(library.Object, users, Mock.Of<IUserDataManager>(), fixture.Plugin.Core.Logger)), new TmdbResponseCache(new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(TmdbBody))), TimeProvider.System)];
         });
         f.Plugin.Plugin.Configuration.SpoilerBlurEnabled = true;
         var state = new Jellyfin.Plugin.JellyfinEnhanced.Configuration.UserSpoilerBlur();
@@ -633,6 +872,25 @@ public class ApiSeerrTests
         f.SetUser(f.UserId);
         var again = Body(Assert.IsType<ContentResult>(await f.Controller.GetMovie(603)).Content!);
         Assert.Equal("Spoiler Guard activated", again.GetProperty("overview").GetString());
+    }
+
+    // Fresh or from the cache: a failure that says so, never the body, and no further question to Seerr.
+    [Fact]
+    public async Task ASeerrAnswerTheGuardCannotCheckIsAnUnexpectedResponse()
+    {
+        using var f = GuardedSeerr(out _);
+        f.Reply = request => IntegrationTransport.Response(request.RequestUri!.AbsolutePath == "/api/v1/movie/603"
+            ? "{\"id\":603,\"overview\":\"Secret plot\",\"overview\":\"Secret plot\"}" : "{\"results\":[]}");
+        for (var time = 0; time < 2; time++)
+        {
+            var answer = Assert.IsType<ObjectResult>(await f.Controller.GetMovie(603));
+            Assert.Equal(502, answer.StatusCode);
+            var text = JsonSerializer.Serialize(answer.Value);
+            Assert.Contains("ParseError", text);
+            Assert.DoesNotContain("Secret", text);
+        }
+
+        Assert.Single(f.Calls, c => c.Path == "/api/v1/movie/603");
     }
 
     [Fact]

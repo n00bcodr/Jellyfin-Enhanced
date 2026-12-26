@@ -1,24 +1,20 @@
 import { seerrCoreContext, type Deduplicator, type ScrollHint, type ScrollState, type SeerrCoreHost } from '../host-core';
 import type { SeerrApiFacade, SeerrSearchMode, SeerrUiFacade } from './contract';
-import { parseItemAttribute } from './decode';
 import {
-    TMDB_MAX_PAGE, filterResultsByYear, pagesToLoad, parseYearedQuery, withCollectionCards
+    TMDB_MAX_PAGE, createTypingRhythm, filterResultsByYear, pagesToLoad, parseYearedQuery, withCollectionCards
 } from './search-query';
 import type { SearchPage, SeerrMediaItem } from './types';
-import {
-    isViewCurrent, captureOrigin, classifyFailure, errorBody, errorStatus, escapeWith, firstInstall, groupInternals, hashQuery,
-    isAbortError, uncertainMessage
-} from './runtime';
-import { ICONS } from './ui/icon-markup';
+import { firstInstall, isAbortError } from './runtime';
+import { installRequestClicks } from './request-clicks';
+import type { LiveChange, Undo } from '../../../core/live';
+import { liveFeature } from '../../shared/live-feature';
+import { escapeHtml } from '../../../core/ui/escape-html';
 
 const LOG = '🪼 Jellyfin Enhanced: Seerr:';
 // How long a rendered query must stand before its collection lookup starts.
 const COLLECTION_SETTLE_MS = 300;
 // A search starts once the box has been quiet this long.
 const SEARCH_DEBOUNCE_MS = 200;
-// Page-1 results wait for the viewer's own key gap plus this margin; a longer gap is a pause.
-const TYPING_GAP_MAX_MS = 450;
-const RENDER_HOLD_MARGIN_MS = 30;
 const USER_WAIT_TIMEOUT_MS = 20000;
 // The Seerr icon's double-click moves on to the next mode, and says which one it is now.
 const NEXT_SEARCH_MODE: Record<SeerrSearchMode, SeerrSearchMode> = { all: 'seerr', seerr: 'library', library: 'all' };
@@ -35,34 +31,30 @@ export function installSearch(host: SeerrCoreHost): void {
     const { JE, document, window } = host;
     if (!firstInstall(JE, 'search')) return;
     const seerr = seerrCoreContext(JE);
-    let initialized = false;
+    installRequestClicks(host);
 
-    JE.initializeJellyseerrScript = function initializeJellyseerrScript(): void {
-        if (!JE.pluginConfig?.JellyseerrEnabled) {
-            console.log('🪼 Jellyfin Enhanced: Seerr Search: Integration is disabled in plugin settings.');
-            return;
-        }
-        if (JE.pluginConfig.JellyseerrShowSearchResults === false) {
-            console.log('🪼 Jellyfin Enhanced: Seerr Search: Search results are disabled in plugin settings.');
-            return;
-        }
-        // One integration per page: a second call would duplicate every listener.
-        if (initialized) return;
-        const api0 = JE.jellyseerrAPI;
-        const ui0 = JE.jellyseerrUI;
-        if (!api0 || !ui0) {
+    JE.initializeJellyseerrScript = liveFeature(JE, {
+        name: 'seerr-search', answers: true, words: true,
+        config: ['JellyseerrEnabled', 'JellyseerrShowSearchResults', 'JellyseerrAutoImportUsers', 'JellyseerrSearchExcludeLibraryItems', 'ShowCollectionsInSearch'],
+        enabled: () => !!JE.pluginConfig?.JellyseerrEnabled && JE.pluginConfig.JellyseerrShowSearchResults !== false,
+        start(undo) {
+            const { jellyseerrAPI: api, jellyseerrUI: ui } = JE;
+            if (api && ui) return start(api, ui, undo);
             console.warn(`${LOG} Seerr API/UI not loaded; search integration unavailable.`);
-            return;
+            return undefined;
         }
-        initialized = true;
-        start(api0, ui0);
-    };
+    });
 
-    function start(api: SeerrApiFacade, ui: Partial<SeerrUiFacade>): void {
+    function start(api: SeerrApiFacade, ui: Partial<SeerrUiFacade>, undo: Undo): (change: LiveChange) => void {
         console.log(`${LOG} Initializing...`);
-        const escapeHtml = escapeWith(JE);
-        const internals = groupInternals(JE);
-        const icons = () => internals.icons ?? ICONS;
+        let stopped = false;
+        /** Takes the listeners off the search box they are on: the last one that the page had. */
+        let detachInput: () => void = () => undefined;
+        undo(() => { detachInput(); });
+        const listen = (target: EventTarget, type: string, listener: () => void): void => {
+            target.addEventListener(type, listener);
+            undo(() => { target.removeEventListener(type, listener); });
+        };
         const session = JE.session;
         const epochNow = () => session ? session.getEpoch() : 0;
         const epochCurrent = (epoch: number) => !session || session.isCurrent(epoch);
@@ -70,11 +62,11 @@ export function installSearch(host: SeerrCoreHost): void {
         let lastProcessedQuery: string | null = null;
         // The query whose page-1 fetch is in flight, so a navigation rebuild does not search it twice.
         let fetchingQuery: string | null = null;
+        // The query the row on the page answers; the row of the one before stays until the next answer is here.
+        let rowQuery: string | null = null;
         let pendingRender: { query: string; apply: () => void } | null = null;
         let pendingRenderTimer: number | null = null;
-        let lastInputAt = 0;
-        let lastInputGapMs = 0;
-        let typingGapMs = 0;
+        const typing = createTypingRhythm();
         let collectionsSettleAt = 0;
         let collectionQueue: Promise<void> = Promise.resolve();
         // The row a collection lookup belongs to: bumped whenever a search starts or the row is rebuilt.
@@ -84,8 +76,10 @@ export function installSearch(host: SeerrCoreHost): void {
         let debounceTimeout: number | null = null;
         let isJellyseerrActive = false;
         let jellyseerrUserFound = false;
+        // Nobody could say so far whether Seerr is there and has the account: that is not a no.
+        let statusUnanswered = false;
         let searchMode: SeerrSearchMode = 'all';
-        // Bumped on every account change: no answer from before it renders afterwards.
+        // Bumped on every change of the account or of Seerr's settings: no answer from before it renders afterwards.
         let generation = 0;
 
         let searchCurrentPage = 0;
@@ -112,6 +106,9 @@ export function installSearch(host: SeerrCoreHost): void {
         };
         const abortSignal = (): AbortSignal | null => JE.requestManager?.getAbortSignal?.('jellyseerr-search') || null;
         const createCard = (item: SeerrMediaItem) => ui.createJellyseerrCard?.(item, isJellyseerrActive, jellyseerrUserFound) ?? null;
+
+        /** Adds to an answer that is asked for now what is requested until it is drawn, so that no film is offered twice. */
+        const requestsFromNow = () => api.requestsFromNow?.() ?? ((results: SeerrMediaItem[]) => results);
 
         /** Back to mixed results: a new query, an emptied box, navigation away or an account change. */
         function resetSearchMode(): void {
@@ -191,19 +188,6 @@ export function installSearch(host: SeerrCoreHost): void {
                 }
             });
         }
-        function noteTyping(): void {
-            const now = performance.now();
-            const gap = now - lastInputAt;
-            const steadyGap = gap <= TYPING_GAP_MAX_MS ? gap : 0;
-            // The longer of the last two gaps; a pause resets it.
-            typingGapMs = steadyGap && lastInputGapMs ? Math.max(steadyGap, lastInputGapMs) : steadyGap;
-            lastInputGapMs = steadyGap;
-            lastInputAt = now;
-        }
-        function renderHoldRemaining(): number {
-            if (!typingGapMs) return 0;
-            return Math.max(0, lastInputAt + typingGapMs + RENDER_HOLD_MARGIN_MS - performance.now());
-        }
         function renderWhenQuiet(query: string, apply: () => void): void {
             pendingRender = { query, apply };
             flushPendingRender();
@@ -214,10 +198,10 @@ export function installSearch(host: SeerrCoreHost): void {
             const pending = pendingRender;
             if (!pending) return;
             if (lastProcessedQuery !== pending.query) { pendingRender = null; return; }
-            let wait = renderHoldRemaining();
+            let wait = typing.holdRemaining();
             // Moved on since: its debounce replaces these results, or keeps them if typed back.
             const input = searchInput();
-            if (input && input.value !== pending.query) wait = Math.max(wait, lastInputAt + SEARCH_DEBOUNCE_MS + RENDER_HOLD_MARGIN_MS - performance.now());
+            if (input && input.value !== pending.query) wait = Math.max(wait, typing.holdFor(SEARCH_DEBOUNCE_MS));
             if (wait > 0) { pendingRenderTimer = window.setTimeout(flushPendingRender, wait); return; }
             pendingRender = null;
             pending.apply();
@@ -228,7 +212,7 @@ export function installSearch(host: SeerrCoreHost): void {
             pendingRender = null;
         }
         function isRowMissing(query: string): boolean {
-            return fetchingQuery !== query && pendingRender?.query !== query && !document.querySelector('.jellyseerr-section');
+            return fetchingQuery !== query && pendingRender?.query !== query && (rowQuery !== query || !document.querySelector('.jellyseerr-section'));
         }
         /**
          * The signal follow-up requests (more pages, collection lookups) run under,
@@ -310,33 +294,48 @@ export function installSearch(host: SeerrCoreHost): void {
         /** Page 1 for a query, rendered once the viewer pauses typing. */
         async function fetchAndRenderResults(query: string, options: { skipCache?: boolean } = {}): Promise<void> {
             const { skipCache = false } = options;
+            // (After a request: the same row again. When that fails its cards stay, as they were already marked.)
+            if (skipCache && rowQuery === query && document.querySelector('.jellyseerr-section .card')) return manualRefreshJellyseerrData(query, true);
             lastProcessedQuery = query;
             fetchingQuery = query;
             dropPendingRender();
             forgetCollections();
             resetSearchPagination();
+            // Without a Seerr account every search is refused, so none is sent; it may have been linked since (checkUserStatus
+            // asks again after a minute, and straight away when nobody could say).
+            if (!isJellyseerrActive || !jellyseerrUserFound) {
+                await refreshStatus();
+                updateIcon();
+                if (!jellyseerrUserFound || lastProcessedQuery !== query) { if (fetchingQuery === query) fetchingQuery = null; return; }
+            }
             searchDeduplicator = JE.seamlessScroll?.createDeduplicator?.() || null;
             const { title, year } = parseYearedQuery(query);
             // Cancels the previous keystroke's search and collection requests.
             const signal = abortSignal();
             searchSignal = signal;
             const startedGeneration = generation;
-            let data: SearchPage;
+            const withRequests = requestsFromNow();
+            let data: SearchPage | null = null;
+            // (An answer kept from before comes sooner than this and is drawn straight away.)
+            const holding = window.setTimeout(() => { if (lastProcessedQuery === query) ui.holdSearchRow?.(); }, 0);
             try {
-                data = await api.search(title, 1, { skipCache, signal });
+                data = await api.search(title, 1, { skipCache, signal, throwOnError: true });
             } catch (error) {
                 if (isAbortError(error)) return;
-                throw error;
+                console.warn(`${LOG} Search failed:`, error);
             } finally {
+                window.clearTimeout(holding);
                 if (fetchingQuery === query) fetchingQuery = null;
             }
             if (lastProcessedQuery !== query || startedGeneration !== generation) return;
-            renderWhenQuiet(query, () => renderFirstPage(query, data, year));
+            renderWhenQuiet(query, () => renderFirstPage(query, data && { ...data, results: withRequests(data.results) }, year));
         }
-        function renderFirstPage(query: string, data: SearchPage, yearFilter: string | null): void {
-            let results = filterResultsByYear(data.results || [], yearFilter);
-            searchCurrentPage = data.page || 1;
-            searchTotalPages = Math.min(data.totalPages || 1, TMDB_MAX_PAGE);
+        /** (Without `data` page 1 failed: the scroll engine asks for it again in an empty row, then offers a retry.) */
+        function renderFirstPage(query: string, data: SearchPage | null, yearFilter: string | null): void {
+            let results = filterResultsByYear(data?.results || [], yearFilter);
+            rowQuery = query;
+            searchCurrentPage = data ? data.page || 1 : 0;
+            searchTotalPages = Math.min(data?.totalPages || 1, TMDB_MAX_PAGE);
             searchHasMore = searchCurrentPage < searchTotalPages;
             searchYield.fetched += results.length;
             results = applyFilters(results);
@@ -344,6 +343,7 @@ export function installSearch(host: SeerrCoreHost): void {
             searchYield.rendered += results.length;
             // Even an empty first page gets a row while pages remain: filtering may have removed it all.
             if (results.length > 0 || searchHasMore) ui.renderJellyseerrResults?.(results, query, searchMode === 'seerr', isJellyseerrActive, jellyseerrUserFound);
+            else ui.clearInjectedSearchResults?.();
             if (results.length > 0) {
                 collectionsSettleAt = performance.now() + COLLECTION_SETTLE_MS;
                 collectionQueue = Promise.resolve();
@@ -363,6 +363,10 @@ export function installSearch(host: SeerrCoreHost): void {
             const firstPage = searchCurrentPage + 1;
             const { title, year } = parseYearedQuery(query);
             const startedGeneration = generation;
+            // (The same search can have started anew: the paging is the new row's then.)
+            const rowId = collectionRowId;
+            const isCurrent = () => rowId === collectionRowId && lastProcessedQuery === query && startedGeneration === generation;
+            const withRequests = requestsFromNow();
             try {
                 const found = document.querySelector('.jellyseerr-section .itemsContainer');
                 const itemsContainer = found instanceof HTMLElement ? found : null;
@@ -373,7 +377,7 @@ export function installSearch(host: SeerrCoreHost): void {
                 const pages: number[] = [];
                 for (let page = firstPage; page < firstPage + count; page++) pages.push(page);
                 const settled = await Promise.allSettled(pages.map(page => api.search(title, page, { signal, throwOnError: true })));
-                if (lastProcessedQuery !== query || startedGeneration !== generation) return undefined;
+                if (!isCurrent()) return undefined;
                 // Pages commit in order up to the first failure; a flaky page does not discard the others.
                 let results: SeerrMediaItem[] = [];
                 let committed = 0;
@@ -395,7 +399,7 @@ export function installSearch(host: SeerrCoreHost): void {
                 searchHasMore = searchCurrentPage < searchTotalPages;
                 results = filterResultsByYear(results, year);
                 searchYield.fetched += results.length;
-                results = applyFilters(results);
+                results = applyFilters(withRequests(results));
                 if (searchDeduplicator) results = searchDeduplicator.filter(results);
                 searchYield.rendered += results.length;
                 // Keep the cache warm once the viewer reads the row, within the empty-page budget.
@@ -405,14 +409,14 @@ export function installSearch(host: SeerrCoreHost): void {
                     if (prefetch > 0) prefetchSearchPages(query, prefetch, signal);
                 }
                 if (results.length > 0 && itemsContainer) {
-                    const slices = JE.discoveryFilter?.appendInSlices;
+                    const slices = JE.seamlessScroll?.appendInSlices;
                     if (slices) {
+                        const withRequest = (item: SeerrMediaItem): SeerrMediaItem => Object.assign(item, withRequests([item])[0]);
                         // Cards in view go in at once; the rest in short slices, dropped by a new search.
-                        const rowId = collectionRowId;
-                        const isCurrent = () => rowId === collectionRowId && lastProcessedQuery === query && itemsContainer.isConnected && startedGeneration === generation;
-                        const rendering = slices(itemsContainer, results, createCard, {
-                            syncCount: JE.discoveryFilter?.cardsInView?.(itemsContainer, { horizontal: true }) ?? 0,
-                            isCurrent
+                        const wanted = () => isCurrent() && itemsContainer.isConnected;
+                        const rendering = slices(itemsContainer, results, item => createCard(withRequest(item)), {
+                            syncCount: JE.seamlessScroll?.cardsInView?.(itemsContainer, { horizontal: true }) ?? 0,
+                            isCurrent: wanted
                         });
                         batchRendering = rendering;
                         try {
@@ -420,7 +424,9 @@ export function installSearch(host: SeerrCoreHost): void {
                         } finally {
                             if (batchRendering === rendering) batchRendering = null;
                         }
-                        if (!isCurrent()) return undefined;
+                        if (!wanted()) return undefined;
+                        // (Confirmed while the cards were built: it found neither their results nor all of them on the page.)
+                        results.forEach(withRequest);
                     } else {
                         const fragment = document.createDocumentFragment();
                         for (const item of results) {
@@ -431,17 +437,19 @@ export function installSearch(host: SeerrCoreHost): void {
                     }
                     enrichWithCollections(results, query);
                 }
+                // (A first page that was asked for again and has nothing: no row, as when it says so at once.)
+                if (!searchHasMore && firstPage === 1 && results.length === 0) ui.clearInjectedSearchResults?.();
                 return { pages: committed, rendered: itemsContainer ? results.length : 0 };
             } catch (error) {
-                if (!isAbortError(error)) {
-                    console.warn(`${LOG} Failed to load more search results:`, error);
-                    // Roll back so the retry fetches the same pages.
+                if (!isAbortError(error)) console.warn(`${LOG} Failed to load more search results:`, error);
+                // Roll back so the next load fetches the same pages; a newer search has its own.
+                if (isCurrent()) {
                     searchCurrentPage = firstPage - 1;
                     searchHasMore = true;
                 }
                 throw error; // seamlessScroll's retry handling
             } finally {
-                searchIsLoading = false;
+                if (rowId === collectionRowId) searchIsLoading = false;
             }
         }
         function setupSearchInfiniteScroll(query: string): void {
@@ -449,25 +457,32 @@ export function installSearch(host: SeerrCoreHost): void {
                 hint => loadMoreSearchResults(query, hint), () => searchHasMore && !searchSuspended, () => searchIsLoading,
                 { horizontal: true, trackSelector: '.itemsContainer', scrollerSelector: '.emby-scroller' });
         }
-        /** The refresh button: fresh page 1, cards rebuilt in place. */
-        async function manualRefreshJellyseerrData(query: string | null): Promise<void> {
+        /**
+         * The refresh button: fresh page 1, cards rebuilt in place. Until it is in, and when it fails, the row stays as it is
+         * (`outdated`: when it fails the cards go, they are what another Seerr said).
+         */
+        async function manualRefreshJellyseerrData(query: string | null, quiet = false, outdated = false): Promise<void> {
             const section = document.querySelector('.jellyseerr-section');
             const itemsContainer = section?.querySelector('.itemsContainer');
             if (!query || !(itemsContainer instanceof HTMLElement)) return;
             console.log(`${LOG} Refreshing data for query: "${query}"`);
+            const shown = { query: lastProcessedQuery, page: searchCurrentPage, more: searchHasMore };
             const startedGeneration = generation;
+            // (Ends a further page still being asked for; the engine waits.)
+            JE.seamlessScroll?.cleanupInfiniteScroll(searchScrollState);
+            const signal = searchSignal = abortSignal();
+            const superseded = () => startedGeneration !== generation || searchSignal !== signal || lastProcessedQuery !== shown.query || !itemsContainer.isConnected;
             try {
+                const { title, year } = parseYearedQuery(query);
+                const withRequests = requestsFromNow();
+                const data = await api.search(title, 1, { signal, skipCache: true, throwOnError: true });
+                let results = await prepareResultsWithCollections(filterResultsByYear(data.results || [], year), signal);
+                if (superseded()) return;
                 // The rebuilt row carries page 1's collections itself.
                 forgetCollections();
                 resetSearchPagination();
                 searchDeduplicator = JE.seamlessScroll?.createDeduplicator?.() || null;
-                const signal = abortSignal();
-                searchSignal = signal;
-                const { title, year } = parseYearedQuery(query);
-                const data = await api.search(title, 1, { signal, skipCache: true });
-                let results = await prepareResultsWithCollections(filterResultsByYear(data.results || [], year), signal);
-                if (startedGeneration !== generation || !itemsContainer.isConnected) return;
-                results = applyFilters(results);
+                results = applyFilters(withRequests(results));
                 searchCurrentPage = data.page || 1;
                 searchTotalPages = Math.min(data.totalPages || 1, TMDB_MAX_PAGE);
                 searchHasMore = searchCurrentPage < searchTotalPages;
@@ -480,8 +495,17 @@ export function installSearch(host: SeerrCoreHost): void {
                 }
                 ui.updateJellyseerrResults?.(results, isJellyseerrActive, jellyseerrUserFound, itemsContainer);
                 if (searchHasMore) setupSearchInfiniteScroll(query);
+                else if (results.length === 0) ui.clearInjectedSearchResults?.(); // no row, as for a search that finds nothing
             } catch (error) {
-                if (!isAbortError(error)) console.warn(`${LOG} Failed to refresh Seerr data:`, error);
+                if (superseded()) return;
+                if (outdated && !isAbortError(error)) { forgetCollections(); resetSearchPagination(); renderFirstPage(query, null, null); return; }
+                searchCurrentPage = shown.page;
+                searchHasMore = shown.more;
+                if (searchHasMore && shown.query) setupSearchInfiniteScroll(shown.query);
+                resumeCollections();
+                if (isAbortError(error)) return;
+                console.warn(`${LOG} Failed to refresh Seerr data:`, error);
+                if (!quiet) JE.toast?.(JE.t('discovery_load_failed'), 4000, { failed: true });
             }
         }
 
@@ -492,40 +516,39 @@ export function installSearch(host: SeerrCoreHost): void {
             dropPendingRender();
             forgetCollections();
             lastProcessedQuery = null;
+            rowQuery = null;
             resetSearchMode();
             resetSearchPagination();
             ui.clearInjectedSearchResults?.();
             updateIcon();
         }
         function initializePageObserver(): void {
+            const search = (input: HTMLInputElement) => {
+                if (!isJellyseerrActive && !statusUnanswered) {
+                    teardownRow();
+                    return;
+                }
+                const latestQuery = input.value;
+                // Already processed and its row is here or on its way: finish its skipped collections.
+                if (latestQuery === lastProcessedQuery && !isRowMissing(latestQuery)) {
+                    resumeCollections();
+                    return;
+                }
+                if (searchMode !== 'all') {
+                    resetSearchMode();
+                    updateIcon();
+                }
+                void fetchAndRenderResults(latestQuery).catch(error => console.warn(`${LOG} Search failed:`, error));
+            };
             const handleSearch = () => {
                 const input = searchInput();
                 const currentQuery = input ? input.value : null;
-                noteTyping();
+                typing.note();
                 // Typed past a query whose first page is on its way: abort it now.
                 if (fetchingQuery !== null && fetchingQuery !== currentQuery) JE.requestManager?.abortRequest?.('jellyseerr-search');
                 if (input && currentQuery?.trim()) {
                     clearTimer(debounceTimeout);
-                    debounceTimeout = window.setTimeout(() => {
-                        if (!isJellyseerrActive) {
-                            teardownRow();
-                            return;
-                        }
-                        const latestQuery = input.value;
-                        // Already processed and its row is here or on its way: finish its skipped collections.
-                        if (latestQuery === lastProcessedQuery && !isRowMissing(latestQuery)) {
-                            resumeCollections();
-                            return;
-                        }
-                        if (searchMode !== 'all') {
-                            resetSearchMode();
-                            updateIcon();
-                        }
-                        lastProcessedQuery = latestQuery;
-                        resetSearchPagination();
-                        ui.clearInjectedSearchResults?.();
-                        void fetchAndRenderResults(latestQuery).catch(error => console.warn(`${LOG} Search failed:`, error));
-                    }, SEARCH_DEBOUNCE_MS);
+                    debounceTimeout = window.setTimeout(() => search(input), SEARCH_DEBOUNCE_MS);
                 } else {
                     teardownRow();
                 }
@@ -536,17 +559,27 @@ export function installSearch(host: SeerrCoreHost): void {
                 const input = searchInput();
                 if (!input || input.dataset.jellyseerrListener) return;
                 console.debug(`${LOG} Search input found, attaching listener.`);
+                detachInput();
                 input.addEventListener('input', handleSearch);
                 input.dataset.jellyseerrListener = 'true';
                 // The alphabet picker updates the box shortly after its click.
-                document.querySelector('.alphaPicker')?.addEventListener('click', () => window.setTimeout(handleSearch, 100));
-                // A page that loads with a query already in the box.
-                handleSearch();
+                const picker = document.querySelector('.alphaPicker');
+                const picked = () => { window.setTimeout(() => { if (!stopped) handleSearch(); }, 100); };
+                picker?.addEventListener('click', picked);
+                detachInput = () => {
+                    input.removeEventListener('input', handleSearch);
+                    delete input.dataset.jellyseerrListener;
+                    picker?.removeEventListener('click', picked);
+                };
+                // A page that loads with a query already in the box: nobody is typing, so there is nothing to wait for.
+                if (input.value.trim()) search(input);
+                else teardownRow();
             };
             /** Every navigation: tear the row down off the (visible) search page, else rebuild a lost row. */
             const handleNavigate = () => {
                 const input = searchInput(true);
-                if (!input) { teardownRow(); return; }
+                // (Jellyfin empties the box itself, with no input event, when its address loses the search.)
+                if (!input?.value.trim()) { teardownRow(); if (!input) return; }
                 tryAttachSearchListener();
                 // A view re-render removed the row while the query is unchanged: no input event rebuilds it.
                 if (isJellyseerrActive && input.value.trim() && input.value === lastProcessedQuery && isRowMissing(input.value)) {
@@ -556,10 +589,11 @@ export function installSearch(host: SeerrCoreHost): void {
                 }
                 resumeCollections();
             };
-            document.addEventListener('jellyseerr-manual-refresh', () => {
-                void manualRefreshJellyseerrData(searchInput()?.value ?? null);
+            listen(document, 'jellyseerr-manual-refresh', () => {
+                // (While a search is on its way the row still is the last one's; that answer is fresh.)
+                if (fetchingQuery === null) void manualRefreshJellyseerrData(searchInput()?.value ?? null);
             });
-            JE.helpers?.onBodyMutation?.('jellyseerr-search-listener', tryAttachSearchListener);
+            undo(JE.helpers?.onBodyMutation?.('jellyseerr-search-listener', tryAttachSearchListener, { outsideCards: true }));
             // The search page may already be rendered (direct navigation before init).
             tryAttachSearchListener();
             const onNav = () => {
@@ -573,35 +607,38 @@ export function installSearch(host: SeerrCoreHost): void {
                 }, 200);
             };
             if (JE.helpers?.onNavigate) {
-                JE.helpers.onNavigate(onNav);
+                undo(JE.helpers.onNavigate(onNav));
             } else {
-                window.addEventListener('popstate', onNav);
-                window.addEventListener('hashchange', onNav);
+                listen(window, 'popstate', onNav);
+                listen(window, 'hashchange', onNav);
             }
         }
 
         /** Seerr reachability and the account link for the current user; a stale answer is dropped. */
         async function refreshStatus(): Promise<void> {
             const startedGeneration = generation;
-            const status = await api.checkUserStatus();
+            const status = await api.checkUserStatus({ again: statusUnanswered });
             if (startedGeneration !== generation) return;
             isJellyseerrActive = status.active;
             jellyseerrUserFound = status.userFound;
+            statusUnanswered = status.reason === 'unreachable';
             console.debug(`${LOG} Status: active=${isJellyseerrActive}, userFound=${jellyseerrUserFound}`);
         }
         function waitForUserAndInitialize(): void {
             const startTime = Date.now();
             const checkForUser = async () => {
+                if (stopped) return;
                 const client = host.apiClient();
                 if (client?.getCurrentUserId?.() && client.accessToken?.()) {
                     console.log(`${LOG} User session found. Initializing...`);
                     await refreshStatus();
+                    if (stopped) return;
                     initializePageObserver();
                     // Genre lists for instant discovery (no request when this tab keeps fresh copies).
                     if (isJellyseerrActive && JE.pluginConfig?.JellyseerrShowGenreDiscovery !== false) {
                         void Promise.all([
-                            JE.discoveryFilter?.fetchTmdbGenreList?.('tv', {})?.catch(() => undefined),
-                            JE.discoveryFilter?.fetchTmdbGenreList?.('movie', {})?.catch(() => undefined)
+                            JE.discoveryEntry?.fetchTmdbGenreList?.('tv', {})?.catch(() => undefined),
+                            JE.discoveryEntry?.fetchTmdbGenreList?.('movie', {})?.catch(() => undefined)
                         ]).catch(() => undefined);
                     }
                 } else if (Date.now() - startTime > USER_WAIT_TIMEOUT_MS) {
@@ -613,154 +650,42 @@ export function installSearch(host: SeerrCoreHost): void {
             };
             void checkForUser();
         }
+        /** What the search in the box finds, under the account and the settings of now. */
+        async function follow(change?: LiveChange): Promise<void> {
+            const mine = ++generation;
+            await refreshStatus();
+            if (mine !== generation) return;
+            updateIcon();
+            const query = searchInput(true)?.value;
+            if (!isJellyseerrActive || !jellyseerrUserFound || !query?.trim()) { if (change) teardownRow(); return; }
+            // The row that is there stays until the new one is: in place, so that it does not scroll back. (New words are in all of it.)
+            if (change && !change.words && rowQuery === query && document.querySelector('.jellyseerr-section .card')) await manualRefreshJellyseerrData(query, true, change.answers);
+            else await fetchAndRenderResults(query);
+        }
         // Another account (or server): the row, the filter and the Seerr status are not its own.
-        session?.onUserChange('jellyseerr-search', () => {
+        undo(session?.onUserChange('jellyseerr-search', () => {
             generation++;
             isJellyseerrActive = false;
             jellyseerrUserFound = false;
+            statusUnanswered = false;
             teardownRow();
             // After the transition completes (leases taken inside the reset callback are already stale).
-            window.setTimeout(() => {
-                void refreshStatus().then(() => {
-                    updateIcon();
-                    const input = searchInput(true);
-                    if (isJellyseerrActive && input?.value.trim()) void fetchAndRenderResults(input.value).catch(() => undefined);
-                });
-            }, 0);
+            window.setTimeout(() => { if (!stopped) void follow().catch(() => undefined); }, 0);
+        }));
+        undo(() => {
+            stopped = true;
+            generation++;
+            clearTimer(navigateSettleTimer);
+            JE.requestManager?.abortRequest?.('jellyseerr-search');
+            teardownRow();
+            document.getElementById('jellyseerr-search-icon')?.remove();
+            Reflect.deleteProperty(JE, 'jellyseerr');
         });
 
         ui.addMainStyles?.();
         ui.addSeasonModalStyles?.();
         waitForUserAndInitialize();
 
-        // Touching outside a request button, or scrolling, hides (and unlocks) the popover.
-        document.addEventListener('touchstart', event => {
-            if (!(event.target instanceof Element) || !event.target.closest('.jellyseerr-request-button')) {
-                ui.toggleHoverPopoverLock?.(false);
-                ui.hideHoverPopover?.();
-            }
-        }, { passive: true });
-        document.addEventListener('scroll', () => {
-            ui.toggleHoverPopoverLock?.(false);
-            ui.hideHoverPopover?.();
-        }, true);
-        document.body.addEventListener('touchstart', event => {
-            if (!(event.target instanceof Element) || !event.target.closest('.jellyseerr-card')) {
-                document.querySelectorAll('.jellyseerr-card.is-touch').forEach(card => card.classList.remove('is-touch'));
-            }
-        }, { passive: true });
-        /** Closes the 4K popup through the shared helper, so the arrow's toggle forgets it too. */
-        const closeFourKPopup = (popup?: Element | null): void => {
-            if (internals.hide4KPopup) internals.hide4KPopup();
-            else (popup ?? document.querySelector('.jellyseerr-4k-popup'))?.remove();
-        };
-        document.body.addEventListener('click', event => {
-            const target = event.target instanceof Element ? event.target : null;
-            if (!target?.closest('.jellyseerr-button-group') && !target?.closest('.jellyseerr-4k-popup')) closeFourKPopup();
-        });
-
-        const titleFor = (card: Element | null, item: SeerrMediaItem | null, fallback: string): string =>
-            card?.querySelector('.cardText-first bdi')?.textContent || item?.name || item?.title || item?.originalName || item?.originalTitle || fallback;
-        /** The failure text of a request a body-level button made (the server's message escaped by the caller). */
-        const failureText = (error: unknown, fallback: string, userNotFound: string): string => {
-            const kind = classifyFailure(error, JE.pluginConfig?.JellyseerrShowQuotaInfo !== false);
-            if (kind === 'uncertain') return uncertainMessage(JE);
-            if (errorStatus(error) === 404) return userNotFound;
-            return errorBody(error).message || fallback;
-        };
-        async function onPopupItem(item: HTMLButtonElement, event: MouseEvent): Promise<void> {
-            if (!isViewCurrent(host, item)) return;
-            const action = item.dataset.action;
-            const tmdbId = item.dataset.tmdbId;
-            const mediaType = String(item.dataset.mediaType || 'movie').toLowerCase();
-            if (action !== 'request4k' || !tmdbId) return;
-            const popup = item.closest('.jellyseerr-4k-popup');
-            item.disabled = true;
-            item.innerHTML = `<span>${JE.t('jellyseerr_btn_requesting')}</span><span class="jellyseerr-button-spinner"></span>`;
-            // The item the popup was opened for; the button's JSON in the card only as a fallback.
-            const source = popup ? internals.fourKSources?.get(popup) : undefined;
-            const card = source?.card ?? (event.target instanceof Element ? event.target.closest('.jellyseerr-card') : null);
-            const resultItem = source?.item ?? parseItemAttribute(card?.querySelector<HTMLElement>('.jellyseerr-request-button')?.dataset.searchResultItem);
-            const title = titleFor(card, resultItem, mediaType === 'tv' ? 'this show' : 'this movie');
-            if (mediaType === 'tv') {
-                closeFourKPopup(popup);
-                void ui.showSeasonSelectionModal?.(tmdbId, 'tv', title, resultItem, true);
-                return;
-            }
-            if (api.shouldShowAdvanced()) {
-                closeFourKPopup(popup);
-                void ui.showMovieRequestModal?.(tmdbId, title, resultItem, true);
-                return;
-            }
-            const origin = captureOrigin(host);
-            try {
-                const response = await api.requestMedia(tmdbId, 'movie', {}, true, resultItem);
-                if (!origin.current()) return;
-                console.debug(`${LOG} Seerr 4K request response:`, response);
-                JE.toast?.('4K request submitted successfully!', 3000);
-                closeFourKPopup(popup);
-                // The results row shows the new 4K status once the box still shows this query.
-                const query = hashQuery(window.location);
-                if (query) {
-                    window.setTimeout(() => {
-                        if (origin.current() && searchInput(true)?.value === query) void fetchAndRenderResults(query, { skipCache: true }).catch(() => undefined);
-                    }, 1000);
-                }
-            } catch (error) {
-                if (!origin.current()) return;
-                if (ui.isQuotaError?.(error)) await ui.showQuotaErrorDialog?.(error, 'movie');
-                else JE.toast?.(escapeHtml(failureText(error, 'Failed to request 4K version', 'User not found')), 4000);
-                item.disabled = false;
-                item.innerHTML = `<span>${JE.t('jellyseerr_btn_request_4k')}</span>`;
-            }
-        }
-        async function onRequestButton(button: HTMLButtonElement): Promise<void> {
-            if (!isViewCurrent(host, button)) return;
-            const mediaType = button.dataset.mediaType;
-            const tmdbId = button.dataset.tmdbId;
-            const collectionId = button.dataset.collectionId;
-            const resultItem = parseItemAttribute(button.dataset.searchResultItem);
-            const card = button.closest('.jellyseerr-card');
-            const title = titleFor(card, resultItem, mediaType === 'movie' ? 'this movie' : mediaType === 'collection' ? 'this collection' : 'this show');
-            if (mediaType === 'collection' && collectionId) { void ui.showCollectionRequestModal?.(collectionId, title, resultItem); return; }
-            if (mediaType === 'tv' && tmdbId) { void ui.showSeasonSelectionModal?.(tmdbId, mediaType, title, resultItem); return; }
-            if (mediaType !== 'movie' || !tmdbId) return;
-            if (api.shouldShowAdvanced()) { void ui.showMovieRequestModal?.(tmdbId, title, resultItem); return; }
-            const origin = captureOrigin(host);
-            button.disabled = true;
-            button.innerHTML = `<span>${JE.t('jellyseerr_btn_requesting')}</span><span class="jellyseerr-button-spinner"></span>`;
-            const idle = () => `${icons().request}<span>${JE.t('jellyseerr_btn_request')}</span>`;
-            try {
-                await api.requestMedia(tmdbId, mediaType, {}, false, resultItem);
-                if (!origin.current()) { button.disabled = false; button.innerHTML = idle(); return; }
-                button.innerHTML = `<span>${JE.t('jellyseerr_btn_requested')}</span>${icons().requested}`;
-                button.classList.remove('jellyseerr-button-request');
-                button.classList.add('jellyseerr-button-pending');
-            } catch (error) {
-                button.disabled = false;
-                if (!origin.current()) { button.innerHTML = idle(); return; }
-                if (ui.isQuotaError?.(error)) {
-                    await ui.showQuotaErrorDialog?.(error, 'movie');
-                    button.innerHTML = idle();
-                    return;
-                }
-                const message = failureText(error, JE.t('jellyseerr_btn_error'), JE.t('jellyseerr_btn_user_not_found'));
-                button.innerHTML = `<span>${escapeHtml(message)}</span>${icons().error}`;
-                button.classList.add('jellyseerr-button-error');
-            }
-        }
-        // Request buttons without a handler of their own (TV, collections) and 4K popup items.
-        document.body.addEventListener('click', event => {
-            const target = event.target instanceof Element ? event.target : null;
-            if (!target) return;
-            const popupItem = target.closest('.jellyseerr-4k-popup-item');
-            if (popupItem) {
-                if (popupItem instanceof HTMLButtonElement) void onPopupItem(popupItem, event);
-                return;
-            }
-            const button = target.closest('.jellyseerr-request-button');
-            if (button instanceof HTMLButtonElement && !button.disabled) void onRequestButton(button);
-        });
-        console.log(`${LOG} Initialization complete.`);
+        return change => { void follow(change).catch(error => console.warn(`${LOG} Search failed:`, error)); };
     }
 }

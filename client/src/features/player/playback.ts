@@ -3,18 +3,25 @@ import { createPlayerLifetime } from './lifetime';
 import { getActiveMediaSourceId, getCurrentVideoItemId } from './identity';
 import { installFrameSeek } from './frame-seek';
 import { installSegmentControls } from './segment-controls';
+import { installReadAhead } from './read-ahead';
 import { createTrackMenu } from './native-track-menu';
 import { installTrackControls } from './track-controls';
 import { installAspect } from './normal-aspect';
+import { toggleEpisodePreview } from './episode-preview';
 import { installPlaybackInfo } from './playback-info';
 import { installLongPress } from './long-press';
 import { installPlayerButtons } from './player-buttons';
 import { installOsdSeekHistory, type SeekHistory } from './osd-seek-history';
 import { createOsdSettingsMenu } from './osd-settings-menu';
-import { osdPlayback } from '../shared/osd-playback';
+import { refusedInGroup } from './context';
+import { osdElement, osdPlayback, playerVideo } from '../shared/osd-playback';
+import { createGroupPlayback } from '../shared/group-playback';
+import { createHostPlayback } from '../shared/host-playback';
 const { JE, ApiClient, ctx } = playerHost();
 const lifetime = createPlayerLifetime(JE, 'playback');
-const getVideo = () => document.querySelector('video');
+const getVideo = playerVideo;
+const { manager, playing } = createHostPlayback('je-player-group');
+const group = createGroupPlayback({ manager });
 const _tFallbackWarned = new Set<string>();
     function tWithFallback(key: string, fallback: string, params?: Record<string, string | number>) {
         let result;
@@ -43,7 +50,7 @@ const _tFallbackWarned = new Set<string>();
      * Finds the main settings button in the video player OSD.
      * @returns {HTMLElement|null} The settings button element.
      */
-    const settingsBtn = () => document.querySelector<HTMLElement>(
+    const settingsBtn = () => osdElement(
     '.videoOsdBottom .btnVideoOsdSettings, .videoOsdBottom button[title="Settings"], .videoOsdBottom button[aria-label="Settings"]'
     );
 
@@ -57,6 +64,7 @@ const _tFallbackWarned = new Set<string>();
      * @param {string} direction Either 'increase' or 'decrease'.
      */
     JE.adjustPlaybackSpeed = (direction) => {
+        if (refusedInGroup(context)) return;
         const video = getVideo();
         if (!video) {
             osdMenu.stepPlaybackRate(direction === 'increase' ? 'increase' : 'decrease');
@@ -101,23 +109,28 @@ const _tFallbackWarned = new Set<string>();
     };
 
 
-const context = { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback };
+const context = { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback, group, playing };
 // A player without a <video> (mpv in Jellyfin Desktop) is read and driven through jellyfin-web's OSD.
 ctx.own.osdPlayback = osdPlayback;
 const seekHistory: SeekHistory = { position: null };
 const menu = createTrackMenu(context);
 const osdSeek = installOsdSeekHistory(context, seekHistory);
 const osdMenu = createOsdSettingsMenu(context, menu, osdSeek.noteRate);
-installFrameSeek(context, seekHistory, osdSeek.jumpToLast);
-installSegmentControls(context, async shown => await ctx.own.nowPlaying?.itemIdFromSession?.(shown) ?? null);
-const tracks = installTrackControls(context, menu.cycleTrackMenu);
+installFrameSeek(context, seekHistory, osdSeek.jumpToLast,
+    async video => await ctx.own.nowPlaying?.resolveItemId?.(video) ?? getCurrentVideoItemId());
+const segments = installSegmentControls(context, async shown => await ctx.own.nowPlaying?.itemIdFromSession?.(shown) ?? null);
+installReadAhead(context, segments.readAhead);
+const tracks = installTrackControls(context, menu);
 installAspect(context, osdMenu.cycleAspect);
+JE.toggleEpisodePreview = toggleEpisodePreview;
 installPlaybackInfo(context, tracks.probeOwnSession, tracks.trackDisplayName, menu);
 installLongPress(context);
 installPlayerButtons(context);
-// Shared with the sibling player modules (auto-skip.ts, subtitle-sync/) so the video-element lookup, the
-// video-page item-id parse and the own-session probe live in exactly one place.
+// chrome/events.ts does not pause a hidden tab in a group.
+JE.watchingTogether = group.active;
+// Shared with the sibling player scripts (auto-skip.ts, subtitle-sync/, now-playing.ts). The last two request the
+// sessions themselves: auto-skip for the user its engine was built for, now-playing to compare the runtime.
 ctx.own.player = Object.assign(ctx.own.player || {}, {
     getVideo, getCurrentVideoItemId, probeOwnSession: tracks.probeOwnSession,
-    readActiveSubtitleIndex: menu.readActiveSubtitleIndex, getActiveMediaSourceId,
+    readActiveSubtitleIndex: menu.readActiveSubtitleIndex, getActiveMediaSourceId, group, playing, keepSegments: segments.keepSegments,
 });

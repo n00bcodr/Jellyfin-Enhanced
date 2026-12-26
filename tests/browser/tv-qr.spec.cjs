@@ -2,10 +2,11 @@
 // rewrite's ui-kit keeps a core.ui it finds instead of extending it, so the page leaves core.ui to ui-kit (whose
 // isTvLayout reads the layout-tv class) rather than stubbing isTvLayout, which would hide its injectCss.
 const { test, expect } = require('@playwright/test');
-const path = require('node:path');
+const { openPage, runScripts } = require('./helpers/shared-page.cjs');
 
-test('TV QR badges clear the default button fill without losing remote focus', async ({ page }) => {
-  await page.setContent(`
+// A television is no phone.
+test('TV QR badges clear the default button fill without losing remote focus', { tag: '@desktop-only' }, async ({ page }) => {
+  await openPage(page, `
     <style>body { background: black; color: white; } button { background: white; }</style>
     <div class="je-more-info-modal active"><div id="ratings"></div></div>`);
   await page.evaluate(() => {
@@ -14,11 +15,7 @@ test('TV QR badges clear the default button fill without losing remote focus', a
       escapeHtml: String, t: key => key
     };
   });
-  const dir = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
-  for (const file of ['core/ui-kit.js', 'jellyseerr/moreinfo/more-info-modal-styles.js',
-    'jellyseerr/moreinfo/more-info-modal-badges.js']) {
-    await page.addScriptTag({ path: path.join(dir, file) });
-  }
+  await runScripts(page, ['core/ui-kit.js', 'jellyseerr/moreinfo/more-info-modal-styles.js', 'jellyseerr/moreinfo/more-info-modal-badges.js']);
   await page.evaluate(() => {
     document.documentElement.classList.add('layout-tv');
     const ratings = {

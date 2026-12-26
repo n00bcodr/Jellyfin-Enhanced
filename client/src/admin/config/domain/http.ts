@@ -15,6 +15,11 @@ function isResponse(value: unknown): value is Response {
     return typeof Response === 'function' && value instanceof Response;
 }
 
+/** A response read from a copy, or anything else that keeps its body the same way. */
+function readsJson(value: unknown): value is { json(): Promise<unknown> } {
+    return typeof value === 'object' && value !== null && 'json' in value && typeof value.json === 'function';
+}
+
 function shapeOf(error: unknown): FailureShape {
     return typeof error === 'object' && error !== null ? error : {};
 }
@@ -47,9 +52,10 @@ export function requestFailure(error: unknown): RequestFailure {
  */
 export async function requestFailureWithBody(error: unknown): Promise<RequestFailure> {
     const failure = requestFailure(error);
-    if (isResponse(error)) {
+    const answer = isResponse(error) ? error.clone() : error;
+    if (readsJson(answer)) {
         try {
-            const body: unknown = await error.clone().json();
+            const body = await answer.json();
             if (isObject(body)) failure.body = body;
         } catch {
             // Not JSON: the status alone describes the failure.

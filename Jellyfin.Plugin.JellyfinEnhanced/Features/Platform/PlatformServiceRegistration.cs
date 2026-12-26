@@ -1,6 +1,8 @@
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence;
 using Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Services;
+using MediaBrowser.Common.Configuration;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -29,6 +31,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             serviceCollection.AddTransient<AnalyticsReportTask>();
             serviceCollection.AddTransient<RefreshCdnAssetsTask>();
             return serviceCollection;
+        }
+
+        /// <summary>
+        /// Tells open pages what changed. Last of the hosted services: the others keep their start order. The secret is what a
+        /// page's note of its last answers is keyed with (LiveState.Kept); it is read with the first page load.
+        /// </summary>
+        public static IServiceCollection AddJeLive(this IServiceCollection serviceCollection)
+        {
+            serviceCollection.AddSingleton(services => new PluginSecretFile(
+                PluginSecretFile.DefaultPath(services.GetRequiredService<IApplicationPaths>()), services.GetRequiredService<Logger>().Warning));
+            return serviceCollection.AddHostedService<LivePushService>();
         }
     }
 }

@@ -61,5 +61,6 @@ full suites and Jellyfin 12 Modern/Legacy layouts, real audio/subtitle remote
 commands and menus, SyncPlay, HLS/native Safari cues, progressive transcodes,
 next-episode transitions, mobile gesture/autoplay restrictions, fullscreen/PiP,
 TV remote devices and real server/user changes. Segment seeks still use the local
-media element: progressive transcodes can stall outside produced data and SyncPlay
-peers do not follow the local seek. Those baseline limits are preserved.
+media element: progressive transcodes can stall outside produced data. That
+baseline limit is preserved. In a SyncPlay group a seek goes through Jellyfin's
+own player control instead and moves every member (`shared/group-playback.ts`).

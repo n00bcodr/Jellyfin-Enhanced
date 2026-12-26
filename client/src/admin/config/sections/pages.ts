@@ -1,3 +1,4 @@
+import { escapeHtml } from '../../../core/ui/escape-html';
 import type { DefineSections, NoteItem, SectionItem, ToggleField } from '../engine/schema';
 
 interface PlacementOptions { p: string; en: string; name: string; ppLabel: string; ppIntro: string; ctLabel: string; noun: string; hint: string; cls: string; text: string }
@@ -9,11 +10,10 @@ export function definePages(define: DefineSections): void {
  * saved by configPage.html's hand-written code (Custom Tabs sync, plugin detection, v12 hints), so they are not schema fields. */
     const PP = 'https://github.com/IAmParadox27/jellyfin-plugin-pages';
     const CT = 'https://github.com/IAmParadox27/jellyfin-plugin-custom-tabs';
-    const ppLink = `<a class="sectionTitle" href="${PP}" target="_blank">Plugin Pages</a>`;
+    const ppLink = `<a class="sectionTitle" href="${PP}" target="_blank" rel="noopener noreferrer">Plugin Pages</a>`;
     const PP_NOTE = '<strong>Note:</strong> Plugin Pages 3.0 or newer applies this without a Jellyfin restart. Older versions need one after enabling this option for the first time.';
     const PP_BADGE = '<span class="je-installed-badge" data-plugin="pluginpages"><i class="material-icons" aria-hidden="true">check_circle</i>Plugin Pages detected</span>';
     const CT_BADGE = '<span class="je-installed-badge" data-plugin="customtabs"><i class="material-icons" aria-hidden="true">check_circle</i>Custom Tabs detected</span>';
-    const escAttr = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
     /* o: p id prefix, en master toggle id, name, ppLabel, ppIntro, ctLabel, noun, hint (v12 hint id suffix), cls (embed div class), text (display text) */
     function placement(o: PlacementOptions): SectionItem {
@@ -21,15 +21,15 @@ export function definePages(define: DefineSections): void {
         const gate = `${o.p}UseCustomTabs,${o.en}`;
         const guide = `<details class="jea-howto"><summary>Custom Tabs setup guide ${CT_BADGE}</summary>`
             + `<p class="fieldDescription">Display the ${o.noun} in a Custom Tabs tab instead of the sidebar link.</p>`
-            + `<p class="fieldDescription je-needs-customtabs">You need the <a class="sectionTitle" href="${CT}" target="_blank">Custom Tabs</a> plugin.</p>`
+            + `<p class="fieldDescription je-needs-customtabs">You need the <a class="sectionTitle" href="${CT}" target="_blank" rel="noopener noreferrer">Custom Tabs</a> plugin.</p>`
             + `<ol class="fieldDescription">`
             + `<li class="je-needs-customtabs">Install the <strong>Custom Tabs</strong> plugin and all its prerequisites.</li>`
             + `<li>Navigate to Dashboard &gt; Plugins &gt; Custom Tabs and add a new tab.</li>`
             + `<li>Add "Display Text" according to your preference (e.g., "${o.text}").</li>`
             + `<li>Copy the code below and paste it into the 'HTML Content' field.</li></ol>`
-            + `<div class="je-copy-code-wrapper"><button class="je-copy-html-btn jea-btn" data-copy-text='${escAttr(code)}' type="button">`
-            + `<i class="material-icons je-copy-icon">content_copy</i><span class="copy-btn-text je-copy-btn-text">Copy</span></button>`
-            + `<pre class="je-code-pre"><code>${escAttr(code)}</code></pre></div>`
+            + `<div class="je-copy-code-wrapper"><button class="je-copy-html-btn jea-btn" data-copy-text='${escapeHtml(code)}' type="button">`
+            + `<i class="material-icons je-copy-icon" aria-hidden="true">content_copy</i><span class="copy-btn-text je-copy-btn-text">Copy</span></button>`
+            + `<pre class="je-code-pre"><code>${escapeHtml(code)}</code></pre></div>`
             + `<div class="fieldDescription">Already have Custom Tabs installed? <a class="sectionTitle je-custom-tabs-link" href="#/configurationpage?name=Custom%20Tabs">Click here to configure it.</a></div>`
             + `</details>`;
         // Placement toggles are rendered here but loaded and saved by configPage.html (Custom Tabs sync, plugin detection, v12 hints).
@@ -39,16 +39,16 @@ export function definePages(define: DefineSections): void {
                   desc: `Adds ${o.name} as its own tab on the Home page, no external plugin needed.<br/><strong>Recommended on Jellyfin 12's experimental layout</strong> (the default).` },
                 { id: `${o.p}UsePluginPages`, type: 'toggle', manual: true, label: o.ppLabel, desc: `${o.ppIntro}<br/>${PP_NOTE} ${PP_BADGE}` },
                 { id: `${o.p}UseCustomTabs`, type: 'toggle', manual: true, label: o.ctLabel, desc: guide },
-                { type: 'html', html: `<div class="je-note-banner je-v12-tab-hint-banner" id="je-v12-hint-${o.hint}" style="display:none;"><i class="material-icons je-note-icon">info</i>`
+                { type: 'html', html: `<div class="je-note-banner je-v12-tab-hint-banner" id="je-v12-hint-${o.hint}" style="display:none;"><i class="material-icons je-note-icon" aria-hidden="true">info</i>`
                     + `<div>On Jellyfin 12, <strong>"Add ${o.name} as a native Home tab"</strong> is more reliable than Custom Tabs. The two cannot be enabled together.</div></div>` },
                 { id: `${o.p}AutoCreateCustomTab`, type: 'toggle', manual: true, label: 'Add the Custom Tabs entry for me',
                   rowClass: 'je-customtabs-automanage', rowAttrs: { 'data-gated-by': gate }, descAttrs: { 'data-gated-by': gate },
-                  desc: `Jellyfin Enhanced will create the matching Custom Tabs entry on save. Turning off "${o.ctLabel}" removes the entry; turning it back on re-creates it. Leave unchecked to manage the Custom Tabs entry yourself.` }
+                  desc: `Jellyfin Enhanced will create the matching Custom Tabs entry. Turning off "${o.ctLabel}" removes the entry; turning it back on re-creates it. Leave unchecked to manage the Custom Tabs entry yourself.` }
             ]
         };
     }
 
-    const note = (html: string, icon?: string): NoteItem => ({ type: 'note', html: icon ? `<i class="material-icons je-info-icon">${icon}</i> ` + html : html });
+    const note = (html: string, icon?: string): NoteItem => ({ type: 'note', html: icon ? `<i class="material-icons je-info-icon" aria-hidden="true">${icon}</i> ` + html : html });
     const T = (id: string, prop: string, label: string, desc?: string, extra?: Partial<ToggleField>): ToggleField => ({ id, prop, type: 'toggle', label, ...(desc === undefined ? {} : { desc }), ...extra });
     const HC_DEFAULT = (id: string, label: string, desc: string, on?: boolean): ToggleField => T(id, id.charAt(0).toUpperCase() + id.slice(1), label, desc, on ? { default: true } : {});
 
@@ -143,11 +143,19 @@ export function definePages(define: DefineSections): void {
                 T('downloadsShowHistory', 'DownloadsShowHistory', 'Show Download History Section',
                     'Shows a bounded history of recently imported (or failed-to-import) Sonarr/Radarr downloads beneath Requests, so items that vanish from the active queue after finishing are still visible.', { default: true }),
                 T('downloadsHistoryAdminOnly', 'DownloadsHistoryAdminOnly', 'Restrict Download History to Admins',
-                    'When enabled, only Jellyfin administrators see the Download History section. Regular users won\'t see it at all.', { showIf: 'downloadsShowHistory' }),
+                    'When enabled, only Jellyfin administrators and Trusted users see the Download History section. Other users won\'t see it at all.', { showIf: 'downloadsShowHistory' }),
+                T('downloadsTabBadgeEnabled', 'DownloadsTabBadgeEnabled', 'Show Pending Count on the Requests Tab',
+                    'Shows the number of requests waiting for approval on the Requests tab of the Home page. Only people who can approve requests (Jellyfin administrators and Seerr users with Admin or Manage Requests) see it. Needs the Requests tab (native or Custom Tabs).'),
+                T('downloadsTabBadgeAccent', 'DownloadsTabBadgeAccent', 'Colour the Requests Tab While Requests Are Waiting',
+                    'Also colours the Requests tab with the theme accent while at least one request is waiting.', { showIf: 'downloadsTabBadgeEnabled' }),
+                T('downloadsStatusBadgeEnabled', 'DownloadsStatusBadgeEnabled', 'Show Request Updates on the Requests Tab',
+                    'Shows each user how many of their own requests were approved, declined or became available since they last opened the Requests page. Opening the page clears it. People who see the pending count keep that number instead. Users can turn it off for themselves in their Enhanced settings. Needs the Requests tab (native or Custom Tabs).'),
+                T('downloadsStatusBadgeAccent', 'DownloadsStatusBadgeAccent', 'Colour the Requests Tab While There Are Updates',
+                    'Also colours the Requests tab with the theme accent until the user opens the page.', { showIf: 'downloadsStatusBadgeEnabled' }),
                 T('downloadsPagePollingEnabled', 'DownloadsPagePollingEnabled', 'Enable Auto-Refresh',
                     'Periodically refresh the Requests page so download progress updates without manual reload.', { default: true }),
                 { id: 'downloadsPollIntervalSeconds', prop: 'DownloadsPollIntervalSeconds', type: 'number', min: 30, max: 300, default: 30, label: 'Poll Interval (seconds)',
-                  desc: 'How often to refresh download status automatically. Minimum is 30 seconds and applies only when auto-refresh is enabled.',
+                  desc: 'How often the Requests page refreshes download status while auto-refresh is on. It also sets how often the download ring and import pickup (under Search &amp; Manage) check Sonarr/Radarr, with or without auto-refresh. Minimum is 30 seconds.',
                   showIf: 'downloadsPagePollingEnabled',
                   toConfig: (v) => { const n = Math.floor(Number(v)); return n >= 30 ? n : 30; } }
             ]
@@ -206,7 +214,7 @@ export function definePages(define: DefineSections): void {
                     ]
                 },
                 T('activityFeedOwnOnlyForNonAdmins', 'ActivityFeedOwnOnlyForNonAdmins', 'Non-admins only see their own activity',
-                    'When enabled, regular users only see their own watched, favorited and reviewed entries. Administrators still see everyone.')
+                    'When enabled, regular users only see their own watched, favorited and reviewed entries. Administrators and Trusted users still see everyone.')
             ]
         },
         'pages-leaving-soon': {

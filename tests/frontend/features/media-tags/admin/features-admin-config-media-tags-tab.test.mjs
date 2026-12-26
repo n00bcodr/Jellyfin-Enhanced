@@ -5,150 +5,184 @@
 // whole-configuration writes and the tab's field saves never undo each other.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { createHarness, jsRoot } from '../../../helpers/harness.mjs';
-import { BASE, catalog, serverPatch } from '../../../helpers/admin-tags-page.mjs';
+import { createApiClient, createHarness, jsRoot } from '../../../helpers/harness.mjs';
+import { BASE, catalog, endView, keepSections, serverPatch } from '../../../helpers/admin-tags-page.mjs';
+import { servedEngine } from '../../../helpers/admin-config-page.mjs';
+import { sharedWindow } from '../../../helpers/shared-window.mjs';
+import { advance, settle, until as eventually } from '../../../helpers/runtime/clock.mjs';
+import { evaluate } from '../../../helpers/runtime/scripts.mjs';
 
 const config = resolve(jsRoot, '../Configuration');
 const html = readFileSync(join(config, 'configPage.html'), 'utf8');
+const PAGE_SCRIPT = html.slice(html.lastIndexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
+// The page as it is put into the document. Its script does not run from there (boot() runs it), so its element stays empty.
+const MARKUP = html.slice(html.indexOf('<div class="page'), html.lastIndexOf('</body>')).replace(PAGE_SCRIPT, () => '');
+// Drawing the form is most of what a visit costs, and most tests here never load or save it: their page has only the cards
+// the page script cannot start without, Apply all plugin settings, the first Display cards, and no documentation frame.
+// JE_TEST_WHOLE_ADMIN_PAGE=1 gives every test the whole form, to show that no result depends on it.
+const FORM_CARDS = ['overview-actions', 'ui-preferences', 'seerr-connection', 'seerr-sync', 'seerr-users', 'arr-sonarr', 'arr-radarr', 'elsewhere-tmdb', 'extras-metadata-icons', 'maintenance', 'keyboard'];
+const SMALL_MARKUP = MARKUP.replace(/<iframe id="docsFrame"[^>]*><\/iframe>/, '')
+  .replace(/<div data-je-section="([^"]*)"><\/div>/g, (card, name) => (FORM_CARDS.includes(name) ? card : ''));
 const DEFAULTS = JSON.parse(readFileSync(resolve(jsRoot, '../../docs/advanced/config-flag-groups.json'), 'utf8')).defaults;
 const PAGE_URL = 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced';
 const SECTIONS = ['overview', 'layout', 'groups', 'rules', 'colours', 'badges', 'server'];
 
 const clone = (v) => structuredClone(v);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** The settings search runs this long after the last keystroke (upstream 1952fa31; 150 ms before). */
-const SEARCH_DEBOUNCE = 300;
+const SEARCH_DEBOUNCE = 50;
 
-/**
- * Closes the page when the test ends. node:test keeps every hook until the file ends, and a hook made inside boot()
- * would share boot's scope (the window, the document, the tab), keeping each test's whole page in memory; this one
- * holds only the harness, and lets it go once closed.
- */
-function closeAfter(t, h) {
-  t.after(() => {
-    const page = h;
-    h = null;
-    const ctx = page.JE.adminTags?.current?.();
-    if (ctx) ctx.dispose();
-    page.close();
-  });
-}
-
-/**
- * Boot the configuration page with the Media Tags tab available.
- * @param {import('node:test').TestContext} t
- * @param {{url?: string, config?: object, patch?: Function, put?: Function, lazy?: boolean, session?: Object<string, string>, whatsNew?: object}} [options]
- *   patch(body, server): the field patch's answer (default: the plugin's). put(body, server): the PUT's.
- *   lazy: the tab's scripts load only when the page asks for them, as in production (default: already loaded).
- *   session: sessionStorage entries the browser kept (the tab shown last).
- *   whatsNew: what GET whats-new answers (default: nothing new).
- */
-function boot(t, { url = PAGE_URL, config: extra = {}, patch, put, lazy = false, session = {}, whatsNew } = {}) {
-  const server = clone({ ...DEFAULTS, ...BASE, ...extra });
-  const calls = [];
-  const markup = html.slice(html.indexOf('<div class="page'), html.lastIndexOf('</body>'));
+/** The JE client bundle the dashboard runs, then (unless lazy) the tab's own modules. */
+function openDashboard({ lazy = false, script } = {}) {
   const h = createHarness({
-    html: markup,
-    url,
-    // The page's own fetches (branding status, the locale list): answered empty.
-    fetch: async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' }),
+    // The page's own fetches (branding status, the locale list): answered empty. The tab's files are only fetched past what the browser has kept.
+    fetch: async (address, request) => { const file = /\/js\/(enhanced\/admintags\/[^?]+)/.exec(address)?.[1]; if (file) script?.(file, address, request?.cache === 'reload'); return ({ ok: true, status: 200, json: async () => ({}), text: async () => '' }); },
     JE: { t: (key, params) => (params ? `${key}:${Object.values(params).join('|')}` : key), pluginConfig: {}, currentSettings: {} },
-    apiClient: {
-      // Jellyfin's real ApiClient rejects an empty URL name (as the harness does).
-      getUrl: (path, query) => {
-        if (!path) throw new Error('Url name cannot be empty');
-        return `http://jellyfin.test/${path.replace(/^\//, '')}${query ? `?${new URLSearchParams(query)}` : ''}`;
-      },
-      getPluginConfiguration: async () => clone(server),
-      updatePluginConfiguration: async (id, body) => {
-        calls.push({ kind: 'put', body: clone(body) });
-        return put ? put(body, server) : (Object.keys(server).forEach((k) => delete server[k]), Object.assign(server, clone(body)), {});
-      },
-      ajax: async (request) => {
-        const path = new URL(request.url).pathname;
-        const body = typeof request.data === 'string' ? (() => { try { return JSON.parse(request.data); } catch { return request.data; } })() : request.data;
-        if (request.type === 'POST' && path.endsWith('/JellyfinEnhanced/admin/configuration')) {
-          calls.push({ kind: 'patch', body: clone(body) });
-          return (patch || ((b) => serverPatch(server, b)))(body, server);
-        }
-        if (request.type === 'POST') {
-          calls.push({ kind: 'post', path, body });
-          if (path.endsWith('/apply-user-settings')) return { applied: (body.properties || []).length, userCount: 1, unsupported: [] };
-          return {};
-        }
-        if (path.endsWith('/tag-cache/summary')) return { enabled: true, entries: 12, lastModified: 0, rebuilding: false };
-        if (path.endsWith('/tag-styles/catalog')) return catalog;
-        if (path.endsWith('/Localization/Cultures')) return [{ TwoLetterISOLanguageName: 'en', DisplayName: 'English' }];
-        if (path.endsWith('/tag-styles')) return {};
-        if (whatsNew && path.endsWith('/JellyfinEnhanced/whats-new')) return clone(whatsNew);
-        // Lists (plugins, users, libraries) come back empty; everything else as an empty object.
-        return request.type === 'GET' || !request.type ? [] : {};
-      },
-      getJSON: async () => [],
-      fetch: async () => ({}),
-      serverAddress: () => 'http://jellyfin.test',
-      getCurrentUser: async () => ({ Id: 'user-a', Policy: { IsAdministrator: true } }),
-      getUsers: async () => [],
-      getServerConfiguration: async () => ({}),
-      getInstalledPlugins: async () => [],
-      getPluginConfigurationPages: async () => [],
-      getPlugins: async () => [],
-    },
-    globals: {
-      jeCdnUrl: (p) => `http://jellyfin.test/JellyfinEnhanced/cdn/${p}`,
-      Dashboard: { showLoadingMsg() {}, hideLoadingMsg() {}, processPluginConfigurationUpdateResult() {}, alert() {}, confirm() {}, navigate() {} },
-    },
   });
-  closeAfter(t, h);
-  const { window, document } = h;
+  const { window } = h;
   window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   window.scrollTo = () => {};
   window.Element.prototype.scrollIntoView = function () {};
   window.HTMLCanvasElement.prototype.getContext = () => ({ fillStyle: '#000000' });
-  // The page's network-dependent diagnostics (no plugins, no Seerr) may log; the tab's own errors may not.
-  h.allowConsoleError(/^\[JE\]/);
-  // The tab's stylesheet is in place; scripts the tab asks for are already loaded below (report them as loaded).
-  const css = document.createElement('link');
-  css.id = 'jeTagAdminCss';
-  document.head.appendChild(css);
-  for (const [key, value] of Object.entries(session)) window.sessionStorage.setItem(key, value);
-  const append = document.head.appendChild.bind(document.head);
-  document.head.appendChild = (node) => {
-    const r = append(node);
-    if (node.tagName !== 'SCRIPT') return r;
-    // Lazy: the script the page appends is evaluated now (admin-tags.js, then each section module), then reports loaded.
-    const src = lazy && /\/js\/(enhanced\/admintags\/[\w/.-]+\.js)/.exec(node.src || '');
-    window.setTimeout(() => { if (src) h.load(src[1]); if (node.onload) node.onload(); }, 0);
-    return r;
-  };
-  // The JE client bundle the dashboard runs, then (unless lazy) the tab's own modules.
+  window.jeCdnUrl = (p) => `http://jellyfin.test/JellyfinEnhanced/cdn/${p}`;
   for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js', 'tags/rating-sources.js', 'enhanced/settingspanel/ui-panel-tag-editor.js']) h.load(file);
   h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
   if (!lazy) {
     h.load('enhanced/admintags/admin-tags.js');
     for (const file of h.JE.adminTags.SECTION_FILES) h.load(`enhanced/admintags/${file}`);
   }
-  h.JE.internals = h.JE.internals || {};
-  h.JE.internals.enhancedUi = h.JE.internals.enhancedUi || {};
-  // The configuration page: its engine, its section definitions, then its own script.
-  window.eval(readFileSync(join(config, 'jeAdmin.js'), 'utf8'));
-  for (const name of readdirSync(join(config, 'admin')).filter((f) => f.endsWith('.js')).sort()) window.eval(readFileSync(join(config, 'admin', name), 'utf8'));
+  h.JE.internals ||= {};
+  h.JE.internals.enhancedUi ||= {};
+  return h;
+}
+
+/** Jellyfin's dashboard stays one document: the page is opened in it anew, by a new session, for each test. */
+const dashboard = sharedWindow({ open: () => openDashboard() });
+let views = 0;
+
+/** The mocked server's answers; every write is recorded in `calls`. */
+const serverClient = ({ server, calls, patch, settings, whatsNew }) => ({
+    // Jellyfin's real ApiClient rejects an empty URL name (as the harness does).
+    getUrl: (path, query) => {
+      if (!path) throw new Error('Url name cannot be empty');
+      return `http://jellyfin.test/${path.replace(/^\//, '')}${query ? `?${new URLSearchParams(query)}` : ''}`;
+    },
+    getPluginConfiguration: async () => clone(server),
+    updatePluginConfiguration: async (id, body) => {
+      calls.push({ kind: 'put', body: clone(body) });
+      Object.keys(server).forEach((k) => delete server[k]);
+      Object.assign(server, clone(body));
+      return {};
+    },
+    ajax: async (request) => {
+      const path = new URL(request.url).pathname;
+      const body = typeof request.data === 'string' ? (() => { try { return JSON.parse(request.data); } catch { return request.data; } })() : request.data;
+      if (request.type === 'POST' && path.endsWith('/JellyfinEnhanced/admin/configuration')) {
+        calls.push({ kind: 'patch', body: clone(body) });
+        return (patch || ((b) => serverPatch(server, b)))(body, server);
+      }
+      // The main page saves each change through admin/settings.
+      if (request.type === 'POST' && path.endsWith('/JellyfinEnhanced/admin/settings')) {
+        calls.push({ kind: 'settings', body: clone(body) });
+        await settings?.(body);
+        Object.assign(server, clone(body.Changes));
+        return { values: clone(body.Changes) };
+      }
+      if (request.type === 'POST') {
+        calls.push({ kind: 'post', path, body });
+        if (path.endsWith('/apply-user-settings')) return { applied: (body.properties || []).length, userCount: 1, unsupported: [] };
+        return {};
+      }
+      if (path.endsWith('/tag-cache/summary')) return { enabled: true, entries: 12, lastModified: 0, rebuilding: false };
+      if (path.endsWith('/tag-styles/catalog')) return catalog;
+      if (path.endsWith('/Localization/Cultures')) return [{ TwoLetterISOLanguageName: 'en', DisplayName: 'English' }];
+      if (path.endsWith('/tag-styles')) return {};
+      if (whatsNew && path.endsWith('/JellyfinEnhanced/whats-new')) return clone(whatsNew);
+      // Lists (plugins, users, libraries) come back empty; everything else as an empty object.
+      return request.type === 'GET' || !request.type ? [] : {};
+    },
+    getJSON: async () => [],
+    fetch: async () => ({}),
+    serverAddress: () => 'http://jellyfin.test',
+    getCurrentUser: async () => ({ Id: 'user-a', Policy: { IsAdministrator: true } }),
+    getUsers: async () => [],
+    getServerConfiguration: async () => ({}),
+    getInstalledPlugins: async () => [],
+    getPluginConfigurationPages: async () => [],
+    getPlugins: async () => [],
+});
+
+/**
+ * Open the configuration page with the Media Tags tab available. A second page of the same test replaces the first.
+ * @param {import('node:test').TestContext} t
+ * @param {{url?: string, config?: object, patch?: Function, settings?: Function, lazy?: boolean, session?: Object<string, string>, whatsNew?: object, loader?: object, script?: Function, sections?: string[]|null, wholeForm?: boolean}} [options]
+ *   patch(body, server): the field patch's answer (default: the plugin's).
+ *   settings(body): awaited before the main page's own save is stored.
+ *   lazy: the tab's scripts load only when the page asks for them, as in production (default: already loaded).
+ *   session: sessionStorage entries the browser kept (the tab shown last).
+ *   whatsNew: what GET whats-new answers (default: nothing new).
+ *   loader: the component-group loader (JE.loader) the page finds; none by default.
+ *   script(file, address, past): how a lazy tab's script (and its stylesheet, 'admin-tags.css') is answered: 'page' (a proxy's web page, with success), 'refused' (one that
+ *     says nosniff: the browser does not run it), 'other' (the server runs another
+ *     build and sends its stand-in), or as it should be. `past`: only fetched, past the browser's copy; the answer to that is not used.
+ *   sections: the tab's cards this test concerns (keepSections; null: all of them). A lazy tab has all of them.
+ *   wholeForm: the page's form has all its cards, for a test that loads or saves the configuration (default: FORM_CARDS).
+ */
+function boot(t, { url = PAGE_URL, config: extra = {}, patch, settings, lazy = false, session = {}, whatsNew, loader, script, sections = ['overview', 'layout-display'], wholeForm = false } = {}) {
+  const server = clone({ ...DEFAULTS, ...BASE, ...extra });
+  const calls = [];
+  const h = lazy ? openDashboard({ lazy, script }) : dashboard(t);
+  const { window, document } = h;
+  if (!lazy) keepSections(h, sections);
+  window.ApiClient = createApiClient(serverClient({ server, calls, patch, settings, whatsNew }));
+  window.Dashboard = { showLoadingMsg() {}, hideLoadingMsg() {}, processPluginConfigurationUpdateResult() {}, alert() {}, confirm() {}, navigate() {} };
+  // The tab opens the section an address names once per address, so no two pages have the same one.
+  window.history.replaceState(null, '', url === PAGE_URL ? url : `${url}&view=${++views}`);
+  document.body.innerHTML = wholeForm || process.env.JE_TEST_WHOLE_ADMIN_PAGE === '1' ? MARKUP : SMALL_MARKUP;
+  // The page's network-dependent diagnostics (no plugins, no Seerr) may log; the tab's own errors may not.
+  h.allowConsoleError(/^\[JE\]/);
+  // The tab's stylesheet is in place; scripts the tab asks for are already loaded (report them as loaded).
+  const css = document.createElement('link');
+  css.id = 'jeTagAdminCss';
+  if (!script) document.head.appendChild(css);
+  for (const [key, value] of Object.entries(session)) window.sessionStorage.setItem(key, value);
+  const append = document.head.appendChild.bind(document.head);
+  document.head.appendChild = (node) => {
+    const r = append(node);
+    if (script && node.id === 'jeTagAdminCss') window.setTimeout(() => (script('admin-tags.css', node.href) === 'page' ? node.onerror() : node.onload()), 0); // A page is no stylesheet.
+    if (node.tagName !== 'SCRIPT') return r;
+    // Lazy: the script the page appends is evaluated now (admin-tags.js, then each section module), then reports loaded.
+    const src = lazy && /\/js\/(enhanced\/admintags\/[\w/.-]+\.js)/.exec(node.src || '');
+    window.setTimeout(() => {
+      const answer = src && script?.(src[1], node.src);
+      if (answer === 'other') window.__JE_OTHER_BUILD = '99.0';
+      else if (src && !['page', 'refused'].includes(answer)) h.load(src[1]);
+      if (answer === 'refused') node.onerror(); else if (node.onload) node.onload();
+    }, 0);
+    return r;
+  };
+  if (loader) h.JE.loader = loader;
+  // The configuration page: its engine with its section definitions, then its own script, as on every visit.
+  evaluate(window, servedEngine());
   window.JEAdmin.confirm = async () => true;
   window.JEAdmin.alert = async () => {};
-  const script = html.slice(html.lastIndexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
-  window.eval(script);
+  evaluate(window, PAGE_SCRIPT);
   const page = document.getElementById('JellyfinEnhancedPage');
   const tab = document.getElementById('media-tags');
   const root = tab.querySelector('.je-tag-admin');
-  const settle = async (n = 20) => { for (let i = 0; i < n; i++) await new Promise((r) => window.setTimeout(r, 0)); };
+  /** The visit ends: Jellyfin destroys the view, and with it everything the page listens to. */
+  t.after(async () => {
+    await settle();                                   // a link the test followed last changes the address now, not on the next page
+    page.dispatchEvent(new window.Event('viewdestroy'));
+    await endView(h);
+    delete document.head.appendChild;
+    css.remove();
+    if (lazy) h.close();
+  });
   /** Wait until the tab is drawn (or `fn` holds). */
-  const until = async (fn = () => root.querySelector('.je-ta-tabs'), what = 'the Media Tags tab drew') => {
-    for (let i = 0; i < 200 && !fn(); i++) await sleep(5);
-    assert.ok(fn(), what);
-  };
+  const until = (fn = () => root.querySelector('.je-ta-tabs'), what = 'the Media Tags tab drew') => eventually(fn, what);
   const change = (el, value) => {
     assert.ok(el, 'control exists');
     if (el.type === 'checkbox') el.checked = value === undefined ? !el.checked : value; else el.value = value;
@@ -159,10 +193,10 @@ function boot(t, { url = PAGE_URL, config: extra = {}, patch, put, lazy = false,
 }
 
 test('the tab: after the form, between Display and Elsewhere in the sidebar with its sections, drawn the first time it opens', async (t) => {
-  const h = boot(t);
+  const h = boot(t, { wholeForm: true });
   const { document } = h;
   await h.settle();
-  assert.equal(h.tab.closest('form'), null, 'not part of the form its Save reads');
+  assert.equal(h.tab.closest('form'), null, 'not part of the form its saves read');
   assert.equal(h.form.compareDocumentPosition(h.tab) & h.window.Node.DOCUMENT_POSITION_FOLLOWING, h.window.Node.DOCUMENT_POSITION_FOLLOWING);
   const order = Array.from(document.querySelectorAll('.jea-nav .jellyfin-tab-button'), (b) => b.dataset.tab);
   assert.deepEqual(order.slice(order.indexOf('display'), order.indexOf('display') + 3), ['display', 'media-tags', 'elsewhere']);
@@ -176,7 +210,7 @@ test('the tab: after the form, between Display and Elsewhere in the sidebar with
 
   h.tabButton('media-tags').click();
   await h.until();
-  assert.ok(h.page.classList.contains('je-mt-active'), 'the page knows the tab is shown (Save dock, refresh hint)');
+  assert.ok(h.page.classList.contains('je-mt-active'), 'the page knows the tab is shown (refresh hint)');
   assert.ok(h.tab.classList.contains('active'));
   assert.equal(h.root.querySelector('.je-ta-back'), null, 'no way "back": it is the page');
   // A sidebar section opens it there and is marked.
@@ -193,7 +227,7 @@ test('the tab: after the form, between Display and Elsewhere in the sidebar with
   await h.settle();
   assert.equal(h.page.classList.contains('je-mt-active'), false);
   h.tabButton('media-tags').click();
-  await h.settle(40);
+  await h.settle();
   assert.equal(h.root.dataset.tab, 'colours');
 });
 
@@ -211,14 +245,14 @@ test('the tab: modules loaded before a plugin update ask for a page reload inste
 });
 
 test('addresses open the tab at their section: the tab\'s own, older jeSection ids, and tab= for any tab', async (t) => {
-  const groups = boot(t, { url: `${PAGE_URL}&jeSection=media-tags&tab=groups&group=rating` });
+  const groups = boot(t, { sections: ['group-rating'], url: `${PAGE_URL}&jeSection=media-tags&tab=groups&group=rating` });
   await groups.until(() => groups.root.querySelector('.je-ta-grow[data-group="rating"][data-open="true"]'), 'Groups › Rating opened');
   assert.equal(groups.root.dataset.tab, 'groups');
   assert.ok(groups.tab.classList.contains('active'));
   // The phone menu's label names the tab shown, also when no one clicked it.
   await groups.until(() => groups.document.querySelector('.jea-nav-current').textContent === 'Media Tags', 'the phone menu says Media Tags');
 
-  const legacy = boot(t, { url: `${PAGE_URL}&jeSection=awardsTagsAdminDetails` });
+  const legacy = boot(t, { url: `${PAGE_URL}&jeSection=awardsTagsAdminDetails`, sections: ['group-awards'] });
   await legacy.until(() => legacy.root.querySelector('.je-ta-grow[data-group="awards"][data-open="true"]'), 'an older Awards link opens Groups › Awards');
 
   const display = boot(t, { url: `${PAGE_URL}&tab=display` });
@@ -270,7 +304,7 @@ test('showing the Media Tags tab again keeps its section in the address', async 
   const input = h.document.getElementById('settingsSearchInput');
   input.value = 'rating';
   input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
-  await sleep(SEARCH_DEBOUNCE + 100);
+  await advance(SEARCH_DEBOUNCE + 100);
   input.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   await h.settle();
   assert.ok(h.tab.classList.contains('active'));
@@ -281,7 +315,7 @@ test('showing the Media Tags tab again keeps its section in the address', async 
 
 test('an address naming a Media Tags section opens it, not the tab the session kept', async (t) => {
   // Restoring the session's tab writes the address too; the link that opened the page still decides.
-  const h = boot(t, { url: `${PAGE_URL}&jeSection=media-tags&tab=groups&group=rating`, session: { jellyfinEnhancedActiveTab: 'display' } });
+  const h = boot(t, { sections: ['group-rating'], url: `${PAGE_URL}&jeSection=media-tags&tab=groups&group=rating`, session: { jellyfinEnhancedActiveTab: 'display' } });
   await h.until(() => h.root.querySelector('.je-ta-grow[data-group="rating"][data-open="true"]'), 'Media Tags › Groups › Rating opened');
   await h.settle();
   assert.ok(h.tab.classList.contains('active'));
@@ -292,8 +326,8 @@ test('an address naming a Media Tags section opens it, not the tab the session k
   assert.equal(params.get('tab'), 'groups');
 });
 
-test('links to the page itself (the Display card, the tab\'s own links) open in place, without navigating', async (t) => {
-  const h = boot(t);
+test('links to the page itself (the sidebar, the tab\'s own links) open in place, without navigating', async (t) => {
+  const h = boot(t, { sections: ['overview', 'badges-tmdb'] });
   await h.settle();
   // Following a link fires hashchange and adds a history entry; the page instead opens the target and only rewrites
   // its address to name what is shown (upstream b0a8a963), which does neither.
@@ -305,12 +339,14 @@ test('links to the page itself (the Display card, the tab\'s own links) open in 
     assert.equal(h.window.history.length, historyLength, `${what}: no history entry was added`);
   };
   const address = () => Object.fromEntries(new URLSearchParams(h.window.location.hash.split('?')[1] || ''));
-  const link = h.document.querySelector('#mediaTagsCard .je-media-tags-card-link[href$="tab=colours"]');
-  assert.ok(link, 'the Display card links to the Colours section');
+  const link = h.document.querySelector('.jea-nav-leaf[data-je-mt-section="colours"]');
+  assert.ok(link, 'the sidebar links to the Colours section');
+  h.tabButton('media-tags').click();
+  await h.until();
   link.click();
-  await h.until(() => h.root.dataset.tab === 'colours', 'the card link opened Colours');
+  await h.until(() => h.root.dataset.tab === 'colours', 'the sidebar link opened Colours');
   await h.settle();
-  notNavigated('the Display card link');
+  notNavigated('the sidebar link');
   assert.deepEqual(address(), { name: 'Jellyfin Enhanced', jeSection: 'media-tags', tab: 'colours' });
   // The tab's link to a main-page setting (Status badges → TMDB key, in Connections › Services) opens there in place too.
   h.root.querySelector('#jeTaTab-badges').click();
@@ -348,54 +384,58 @@ test('links to the page itself (the Display card, the tab\'s own links) open in 
   assert.equal(event.defaultPrevented, false);
 });
 
-test('Save never puts an older Media Tags value back: a pending field save goes first, and one made during the write waits for it', async (t) => {
-  let release = null;
-  const h = boot(t, {
-    // The second whole-configuration write is held open until the test lets it finish.
-    put: async (body, server) => {
-      if (h.holdNextPut) { h.holdNextPut = false; await new Promise((r) => { release = r; }); }
-      Object.keys(server).forEach((k) => delete server[k]);
-      Object.assign(server, clone(body));
-      return {};
-    },
-  });
-  h.holdNextPut = false;
+test('a main-page change is saved by itself and never puts a Media Tags value back', async (t) => {
+  const h = boot(t, { wholeForm: true });
+  h.page.dispatchEvent(new h.window.Event('pageshow'));
+  await h.settle();
   h.tabButton('media-tags').click();
   await h.until();
   h.root.querySelector('#jeTaTab-layout').click();
-  // A Media Tags change, and Save pressed before the tab's own save went out (it waits 400 ms).
+  const wanted = !h.server.ShowFileSizes;
   h.change(h.root.querySelector('#tagsHideOnHover'), true);
-  h.change(h.document.getElementById('showFileSizes'), !h.server.ShowFileSizes);
-  h.form.dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
-  await h.until(() => h.calls.some((c) => c.kind === 'put'), 'Save wrote the configuration');
-  await h.settle();
-  const kinds = h.calls.filter((c) => c.kind !== 'post').map((c) => c.kind);
-  assert.deepEqual(kinds.slice(0, 2), ['patch', 'put'], 'the field was saved before Save read the configuration');
-  const put = h.calls.find((c) => c.kind === 'put').body;
-  assert.equal(put.TagsHideOnHover, true, 'Save carries the field the tab saved');
+  h.change(h.document.getElementById('showFileSizes'), wanted);
+  await h.until(() => h.calls.some((c) => c.kind === 'settings') && h.calls.some((c) => c.kind === 'patch'), 'both saved');
+  assert.deepEqual(Object.keys(h.calls.find((c) => c.kind === 'settings').body.Changes), ['ShowFileSizes']);
+  assert.equal(h.calls.filter((c) => c.kind === 'put').length, 0, 'the whole configuration is not written');
   assert.equal(h.server.TagsHideOnHover, true);
-  assert.equal(h.server.ShowFileSizes, put.ShowFileSizes);
+  assert.equal(h.server.ShowFileSizes, wanted);
+});
 
-  // A change made while Save's write is on its way waits for it, then saves on top of it.
-  h.calls.length = 0;
-  h.holdNextPut = true;
-  h.form.dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
-  await h.until(() => release, 'the second Save is writing');
+test('a Media Tags change made while a main-page change is being saved waits for it, and joins the same history', async (t) => {
+  let release = null;
+  const h = boot(t, { wholeForm: true, settings: (body) => ('ShowFileSizes' in body.Changes && !release ? new Promise((r) => { release = r; }) : undefined) });
+  h.page.dispatchEvent(new h.window.Event('pageshow'));
+  await h.settle();
+  h.tabButton('media-tags').click();
+  await h.until();
+  h.root.querySelector('#jeTaTab-layout').click();
+  h.change(h.document.getElementById('showFileSizes'), !h.server.ShowFileSizes);
+  await h.until(() => release, 'the main page is saving');
   h.change(h.root.querySelector('#disableTagsOnSearchPage'), true);
-  await sleep(600);
-  assert.deepEqual(h.calls.filter((c) => c.kind === 'patch'), [], 'no field save while the whole configuration is being written');
+  await advance(600);
+  assert.deepEqual(h.calls.filter((c) => c.kind === 'patch'), [], 'no field save while the main page is saving');
   assert.equal(h.root.querySelector('#jeTaSaved').dataset.state, 'saving');
   release();
   await h.until(() => h.calls.some((c) => c.kind === 'patch'), 'the held field save went out');
   await h.until(() => h.root.querySelector('#jeTaSaved').dataset.state === 'saved', 'and was accepted (no conflict)');
-  const patch = h.calls.find((c) => c.kind === 'patch').body;
-  assert.deepEqual(patch, { Changes: { DisableTagsOnSearchPage: true }, Expected: { DisableTagsOnSearchPage: false } });
+  assert.deepEqual(h.calls.find((c) => c.kind === 'patch').body, { Changes: { DisableTagsOnSearchPage: true }, Expected: { DisableTagsOnSearchPage: false } });
   assert.equal(h.server.DisableTagsOnSearchPage, true);
-  assert.equal(h.server.TagsHideOnHover, true, 'still the tab\'s value');
+  // Both changes are in the one list; undoing the Media Tags one also shows on its tab.
+  const count = () => h.document.querySelector('.je-changes-count').textContent;
+  await h.until(() => count() === '2', 'both are listed');
+  for (const left of ['1', '0']) {
+    h.document.getElementById('jeUndoBtn').click();
+    await h.until(() => count() === left, `${left} left after an undo`);
+  }
+  assert.equal(h.server.DisableTagsOnSearchPage, false, 'the Media Tags change was undone');
+  assert.equal(h.server.ShowFileSizes, ({ ...DEFAULTS, ...BASE }).ShowFileSizes, 'and the other one');
+  await h.until(() => h.root.querySelector('#disableTagsOnSearchPage')?.checked === false, 'the tab shows it');
 });
 
-test('the page\'s Save persists after the Media Tags tab has loaded, over Jellyfin\'s strict getUrl', async (t) => {
-  const h = boot(t);
+test('a main-page change saves after the Media Tags tab has loaded, over Jellyfin\'s strict getUrl', async (t) => {
+  const h = boot(t, { wholeForm: true });
+  h.page.dispatchEvent(new h.window.Event('pageshow'));
+  await h.settle();
   let reads = 0;
   const read = h.window.ApiClient.getPluginConfiguration;
   // Past a handful of reads the answer never comes, so a read loop cannot spin forever.
@@ -406,9 +446,9 @@ test('the page\'s Save persists after the Media Tags tab has loaded, over Jellyf
   assert.equal(reads, 1, 'the tab read the configuration once');
   const wanted = !h.server.ShowFileSizes;
   h.change(h.document.getElementById('showFileSizes'), wanted);
-  h.form.dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
-  await h.until(() => h.calls.some((c) => c.kind === 'put'), 'Save wrote the configuration');
-  assert.equal(h.calls.find((c) => c.kind === 'put').body.ShowFileSizes, wanted);
+  await h.until(() => h.calls.some((c) => c.kind === 'settings'), 'the change was sent');
+  assert.deepEqual(h.calls.find((c) => c.kind === 'settings').body.Changes, { ShowFileSizes: wanted });
+  await h.settle();
   assert.equal(h.server.ShowFileSizes, wanted, 'the server kept the saved value');
 });
 
@@ -420,64 +460,61 @@ for (const [name, unreadable] of [
     Object.defineProperty(h.window, 'ApiClient', { configurable: true, get: () => Object.assign(Object.create(client), { serverId: () => { throw new Error('server unreadable'); } }) });
   }],
 ]) {
-  test(`an account that cannot be read (${name}): the tab reads nothing and says so, and Save says it did not save`, async (t) => {
-    const h = boot(t);
+  test(`an account that cannot be read (${name}): the tab reads nothing and says so, and the page says nothing is saved`, async (t) => {
+    const h = boot(t, { wholeForm: true });
     h.expectConsoleError(/the Media Tags tab failed to load/);
-    const alerts = [];
-    // The page's Dashboard.alert is its engine's (JEAdmin.alert).
-    h.window.JEAdmin.alert = async (a) => { alerts.push(a); };
     let reads = 0;
     const read = h.window.ApiClient.getPluginConfiguration;
     // Past a handful of reads the answer never comes, so a read loop cannot spin forever.
     h.window.ApiClient.getPluginConfiguration = async (...args) => (++reads > 5 ? new Promise(() => {}) : read(...args));
+    h.page.dispatchEvent(new h.window.Event('pageshow'));
+    await h.settle();
+    reads = 0;
     unreadable(h);
     h.tabButton('media-tags').click();
     await h.until(() => h.root.querySelector('.je-ta-load-error'), 'the tab says its settings could not be loaded');
     await h.settle();
     assert.equal(reads, 0, 'no configuration read for an account that cannot be read');
     assert.equal(h.root.querySelector('.je-ta-tabs'), null, 'no settings drawn');
-    h.form.dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
-    await h.until(() => alerts.length, 'Save reported its outcome');
-    assert.equal(alerts[0].title, 'Save failed');
-    assert.equal(h.calls.filter((c) => c.kind === 'put').length, 0, 'nothing written');
+    h.expectConsoleError(/Could not save a change/);
+    h.change(h.document.getElementById('showFileSizes'), !h.server.ShowFileSizes);
+    await advance(600);
+    await h.until(() => /[Nn]ot saved/.test(h.document.getElementById('jeChangesText').textContent), 'the page says so');
+    assert.deepEqual(h.calls.filter((c) => c.kind === 'settings' || c.kind === 'put'), [], 'nothing written');
   });
 }
 
-test('Apply all plugin settings and Apply the above save a pending Media Tags change first and never write one', async (t) => {
-  const h = boot(t);
+test('Apply all plugin settings and Apply the above save a pending Media Tags change first', async (t) => {
+  const h = boot(t, { wholeForm: true });
+  h.page.dispatchEvent(new h.window.Event('pageshow'));
+  await h.settle();
   h.tabButton('media-tags').click();
   await h.until();
   h.root.querySelector('#jeTaTab-layout').click();
+  const posted = (end) => h.calls.findIndex((c) => c.kind === 'post' && c.path.endsWith(end));
   h.change(h.root.querySelector('#tagsHideOnHover'), true);
   h.document.getElementById('resetAllUserSettingsBtn').click();
-  await h.until(() => h.calls.some((c) => c.kind === 'post' && c.path.endsWith('/reset-all-users-settings')), 'Apply all plugin settings ran');
-  const order = h.calls.map((c) => c.kind);
-  assert.ok(order.indexOf('patch') >= 0 && order.indexOf('patch') < order.indexOf('put'), `the field save went first: ${order}`);
-  assert.equal(h.calls.find((c) => c.kind === 'put').body.TagsHideOnHover, true);
+  await h.until(() => posted('/reset-all-users-settings') >= 0, 'Apply all plugin settings ran');
+  const patched = () => h.calls.findIndex((c) => c.kind === 'patch');
+  assert.ok(patched() >= 0 && patched() < posted('/reset-all-users-settings'), 'the field save went first');
 
   h.calls.length = 0;
   h.change(h.root.querySelector('#disableTagsOnSearchPage'), true);
   h.document.dispatchEvent(new h.window.CustomEvent('jea-apply-selected', { detail: { props: ['ShowFileSizes'], labels: ['Show file sizes'] } }));
-  await h.until(() => h.calls.some((c) => c.kind === 'post' && c.path.endsWith('/apply-user-settings')), 'Apply the above ran');
-  const kinds = h.calls.map((c) => c.kind);
-  assert.ok(kinds.indexOf('patch') < kinds.indexOf('put'), `the field save went first: ${kinds}`);
-  assert.equal(h.calls.find((c) => c.kind === 'put').body.DisableTagsOnSearchPage, true);
-  assert.deepEqual(h.calls.find((c) => c.kind === 'post').body.properties, ['ShowFileSizes']);
+  await h.until(() => posted('/apply-user-settings') >= 0, 'Apply the above ran');
+  assert.ok(patched() >= 0 && patched() < posted('/apply-user-settings'), 'the field save went first');
+  assert.equal(h.calls.filter((c) => c.kind === 'put').length, 0);
+  assert.deepEqual(h.calls[posted('/apply-user-settings')].body.properties, ['ShowFileSizes']);
 });
 
-test('the sidebar marks a Media Tags change that is not saved, and a saved change updates the Display card', async (t) => {
+test('the sidebar marks a Media Tags change that is not saved, until it is saved', async (t) => {
   let refuse = true;
-  const h = boot(t, {
+  const h = boot(t, { sections: ['group-quality'],
     patch: (body, server) => {
       if (refuse && 'QualityTagsEnabled' in body.Changes) throw { status: 409, json: async () => ({ conflicts: { QualityTagsEnabled: true } }) };
       return serverPatch(server, body);
     },
   });
-  // Jellyfin shows the page: it loads the configuration (and fills the Display card).
-  h.page.dispatchEvent(new h.window.Event('pageshow'));
-  const facts = () => h.document.getElementById('jeMediaTagsCardFacts').textContent;
-  await h.until(() => facts(), 'the Display card shows its summary');
-  assert.match(facts(), /On for new users.*Quality/);
   h.tabButton('media-tags').click();
   await h.until();
   h.root.querySelector('#jeTaTab-groups').click();
@@ -491,7 +528,6 @@ test('the sidebar marks a Media Tags change that is not saved, and a saved chang
   assert.equal(button.hasAttribute('data-je-mt-state'), false, 'the mark is gone');
   assert.equal(button.querySelector('.je-mt-state-text').textContent, '');
   assert.equal(h.server.QualityTagsEnabled, false);
-  assert.doesNotMatch(facts(), /On for new users[^]*Quality/, 'the card summary follows the saved value');
 });
 
 test('searching and clearing the search leaves the Media Tags tab as it was', async (t) => {
@@ -512,7 +548,7 @@ test('searching and clearing the search leaves the Media Tags tab as it was', as
 
 // Upstream 23281542. The tab is drawn on demand outside the form, so the form's search never saw its settings.
 test('the settings search lists matching Media Tags settings under the form, and a hit opens the setting on its tab', async (t) => {
-  const h = boot(t, { config: { StatusTagsOnCollections: true } });
+  const h = boot(t, { wholeForm: true, sections: null, config: { StatusTagsOnCollections: true } });
   const { document } = h;
   await h.settle();
   const box = document.getElementById('jeMtSearchResults');
@@ -526,8 +562,8 @@ test('the settings search lists matching Media Tags settings under the form, and
   const search = async (value, done = () => !box.hidden) => {
     input.value = value;
     input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
-    await sleep(SEARCH_DEBOUNCE + 50);
-    for (let i = 0; i < 200 && !done(); i++) await sleep(5);
+    await advance(SEARCH_DEBOUNCE + 50);
+    await eventually(done, 'the search answered');
     await h.settle();
   };
 
@@ -536,8 +572,9 @@ test('the settings search lists matching Media Tags settings under the form, and
   h.window.ApiClient.getPluginConfiguration = async (...args) => { reads++; return readConfiguration(...args); };
   // A label only the Media Tags tab has: the form finds nothing, the list says where the setting lives.
   await search('badges on collections');
-  assert.equal(h.tab.classList.contains('active'), false, 'the tab is read for the search, not opened');
-  assert.equal(reads, 1, 'the first search draws the tab, which reads the settings once');
+  assert.equal(h.tab.classList.contains('active'), false, 'the tab is not opened for a search');
+  assert.equal(h.root.querySelector('[data-field-row]'), null, 'nor drawn: its declarations say what it holds');
+  assert.equal(reads, 0, 'and the configuration is not read');
   assert.equal(box.querySelector('.je-search-tab-label').textContent, 'Media Tags');
   assert.deepEqual(hits(), [['Show status badges on collections', 'Status badges › Collections']]);
   assert.equal(count.textContent, '1 in Media Tags', 'not "No results" when only Media Tags matches');
@@ -557,7 +594,7 @@ test('the settings search lists matching Media Tags settings under the form, and
   assert.equal(box.hidden, true);
   assert.deepEqual(hits(), []);
   assert.equal(count.textContent, 'No results');
-  assert.equal(reads, 1, 'later searches read the drawn tab\'s declarations: the configuration is not asked for again per query');
+  assert.equal(reads, 0, 'nor by a later search');
 
   // A hit in a group: the search is cleared and the tab opens at the group, on the setting.
   await search('letterboxd top 250 list');
@@ -593,9 +630,10 @@ test('a search answered after a newer one, or after the view is gone, draws noth
   await h.settle();
   const box = document.getElementById('jeMtSearchResults');
   const input = document.getElementById('settingsSearchInput');
-  const type = async (value) => { input.value = value; input.dispatchEvent(new h.window.Event('input', { bubbles: true })); await sleep(SEARCH_DEBOUNCE + 50); };
-  // The tab is still loading when the second query replaces the first: only the second is drawn.
+  const type = async (value) => { input.value = value; input.dispatchEvent(new h.window.Event('input', { bubbles: true })); await advance(SEARCH_DEBOUNCE); };
+  // The tab's settings are still loading when the second query replaces the first: only the second is drawn.
   await type('time windows');
+  assert.equal(box.hidden, true, 'still loading');
   await type('badges on collections');
   await h.until(() => !box.hidden, 'the list drew');
   assert.deepEqual(Array.from(box.querySelectorAll('strong'), (el) => el.textContent), ['Show status badges on collections']);
@@ -606,13 +644,77 @@ test('a search answered after a newer one, or after the view is gone, draws noth
   const goneInput = gone.document.getElementById('settingsSearchInput');
   goneInput.value = 'time windows';
   goneInput.dispatchEvent(new gone.window.Event('input', { bubbles: true }));
-  await sleep(SEARCH_DEBOUNCE + 10);
+  await advance(SEARCH_DEBOUNCE);
   gone.page.dispatchEvent(new gone.window.Event('viewdestroy'));
-  await sleep(400);
-  await gone.settle(40);
+  await advance(400);
+  await gone.settle();
   assert.equal(goneBox.hidden, true);
   assert.equal(goneBox.childElementCount, 0);
 });
+
+test('the tab asks for all its section scripts at once and runs them in order; one that fails is asked for again', async (t) => {
+  let times = 0;
+  const h = boot(t, { lazy: true, script: (file, _address, past) => { if (past || !times || !file.endsWith('sections/colours.js')) return undefined; times--; return 'refused'; } });
+  const { document } = h;
+  await h.settle();
+  const append = document.head.appendChild;
+  t.after(() => { delete document.head.appendChild; });
+  const asked = [], ran = [];
+  document.head.appendChild = (node) => {
+    const file = /admintags\/(?!admin-tags\.js)([\w./-]+\.js)/.exec(node.src || '')?.[1];
+    if (!file) return append(node);
+    asked.push(file);
+    const { onload } = node;
+    node.onload = () => {
+      ran.push([file, asked.length]);
+      onload();
+    };
+    return append(node);
+  };
+  times = 2;
+  h.expectConsoleError(/the Media Tags tab failed to load/);
+  h.tabButton('media-tags').click();
+  await h.until(() => ran.length && !times, 'one script failed twice');
+  await h.settle();
+  const files = [...h.JE.adminTags.SECTION_FILES];
+  assert.deepEqual(asked, [...files, ...files], 'once more, past what the browser may have kept');
+  assert.deepEqual(ran, [1, 2].flatMap((round) => files.filter((f) => f !== 'sections/colours.js').map((f) => [f, round * files.length])), 'none waited for the one before it to arrive');
+  assert.equal(h.root.querySelector('.je-ta-tabs'), null, 'not drawn without one of its sections');
+  asked.length = 0;
+  h.tabButton('media-tags').click();
+  await h.until();
+  assert.deepEqual(asked, files, 'asked for again');
+  h.JE.adminTags.current().openTab('colours');
+  assert.ok(h.root.querySelector('#tagStyleEditor'));
+});
+
+for (const [when, go] of [
+  ['the page has come to rest', () => advance(3100)],
+  ['somebody goes for its entry', (h) => h.tabButton('media-tags').dispatchEvent(new h.window.Event('pointerover'))],
+]) {
+  test(`the tab's files are fetched when ${when}, and opening it then asks for none`, async (t) => {
+    const h = boot(t, { lazy: true });
+    const { document } = h;
+    await h.settle();
+    const append = document.head.appendChild;
+    t.after(() => { delete document.head.appendChild; });
+    const asked = [];
+    document.head.appendChild = (node) => {
+      const file = /admintags\/([\w./-]+\.js)/.exec(node.src || '')?.[1];
+      if (file) asked.push(file);
+      return append(node);
+    };
+    assert.deepEqual(asked, []);
+    await go(h);
+    await h.until(() => h.JE.adminTags?.SECTION_FILES.length < asked.length, 'all files are there');
+    await h.settle();
+    assert.deepEqual(asked, ['admin-tags.js', ...h.JE.adminTags.SECTION_FILES]);
+    assert.equal(h.root.querySelector('.je-ta-tabs'), null, 'nothing is drawn for it');
+    h.tabButton('media-tags').click();
+    await h.until();
+    assert.equal(asked.length, h.JE.adminTags.SECTION_FILES.length + 1);
+  });
+}
 
 test('a new setting on the Media Tags tab gets its New badge on its row, keeps it when the tab redraws, and loses it on Dismiss', async (t) => {
   const whatsNew = {
@@ -620,7 +722,7 @@ test('a new setting on the Media Tags tab gets its New badge on its row, keeps i
     newSettings: { statusTagsOnCollections: '12.16.0.0', showFileSizes: '12.16.0.0' },
     mediaTags: { statusTagsOnCollections: { page: 'JellyfinEnhanced', tab: 'badges', group: null } },
   };
-  const h = boot(t, { config: { StatusTagsOnCollections: true }, whatsNew });
+  const h = boot(t, { wholeForm: true, sections: ['badges-families', 'badges-collections', 'badges-windows'], config: { StatusTagsOnCollections: true }, whatsNew });
   const { document } = h;
   h.page.dispatchEvent(new h.window.Event('pageshow'));
   await h.until(() => document.getElementById('je-whats-new-banner'), 'What\'s New answered');
@@ -657,7 +759,7 @@ test('a new setting on the Media Tags tab gets its New badge on its row, keeps i
 test('the Media Tags badge watcher ends with the view', async (t) => {
   const whatsNew = { pluginVersion: '12.16.0.0', newSettings: { statusTagsOnCollections: '12.16.0.0' }, mediaTags: { statusTagsOnCollections: { page: 'JellyfinEnhanced', tab: 'badges', group: null } } };
   const observers = [];
-  const h = boot(t, { config: { StatusTagsOnCollections: true }, whatsNew });
+  const h = boot(t, { wholeForm: true, sections: ['badges-collections'], config: { StatusTagsOnCollections: true }, whatsNew });
   const Real = h.window.MutationObserver;
   h.window.MutationObserver = class extends Real {
     constructor(callback) { super(callback); this.live = false; observers.push(this); }
@@ -669,7 +771,7 @@ test('the Media Tags badge watcher ends with the view', async (t) => {
   assert.equal(observers.filter((o) => o.live).length, 1, 'one watcher on the tab');
   // Asked again (the page is shown again): still one.
   h.page.dispatchEvent(new h.window.Event('pageshow'));
-  await h.settle(60);
+  await h.settle();
   assert.equal(observers.filter((o) => o.live).length, 1);
   h.page.dispatchEvent(new h.window.Event('viewdestroy'));
   assert.equal(observers.filter((o) => o.live).length, 0, 'released with the view');
@@ -683,6 +785,182 @@ test('an address naming a Media Tags section, with Media Tags the tab restored f
   await h.settle();
   assert.ok(h.tab.classList.contains('active'));
   assert.equal(h.root.dataset.tab, 'groups');
+  assert.deepEqual(h.errors.map(String), [], 'no page error');
+});
+
+test('the tab waits for the settings panel\'s Media Tags code (its own component group) before it draws', async (t) => {
+  // Its preview and editors are the panel's (component group settings-media-tags), which the page loads at boot
+  // with the panel's shell; the tab draws once that group has run, however late it is.
+  let release;
+  const arrived = new Promise((resolve) => { release = resolve; });
+  const asked = [];
+  const h = boot(t, { url: `${PAGE_URL}&jeSection=media-tags`, lazy: true, session: { jellyfinEnhancedActiveTab: 'media-tags' },
+    loader: { ensure: (ids) => { asked.push([...ids]); return arrived; } } });
+  await eventually(() => asked.length, 'the page asked for the panel code');
+  assert.deepEqual(asked, [['settings-media-tags']]);
+  await h.settle();
+  assert.equal(h.JE.adminTags, undefined, 'the tab\'s own scripts are not fetched yet');
+  assert.equal(h.root.querySelector('.je-ta-tabs'), null, 'not drawn yet');
+  release();
+  await h.until();
+  assert.deepEqual(h.errors.map(String), [], 'no page error');
+});
+
+/** The loader while the settings panel's Media Tags code does not arrive: `ensure` resolves all the same. `h` is set once the page is open. */
+function lateCode() {
+  const code = { h: null, asked: 0, states: { core: 'ready' }, arrives: false };
+  code.loader = { state: () => ({ ...code.states }), ensure: async () => {
+    code.asked++;
+    if (!code.arrives) return;
+    code.states['settings-media-tags'] = 'ready';
+    code.h.JE.internals.enhancedUi.createTagPreview = () => null;
+  } };
+  return code;
+}
+
+test('without the settings panel\'s Media Tags code the tab says so, and Retry asks for it again and draws the tab', async (t) => {
+  const code = lateCode();
+  const h = code.h = boot(t, { lazy: true, loader: code.loader });
+  h.expectConsoleError(/the Media Tags tab failed to load/);
+  h.tabButton('media-tags').click();
+  await h.until(() => h.root.querySelector('[role="alert"]'), 'the tab says that it cannot be shown');
+  assert.equal(h.root.querySelector('.je-ta-tabs'), null, 'not drawn without its preview and with buttons that do nothing');
+  assert.equal(code.asked, 1);
+  const retry = h.root.querySelector('[data-je-mt-retry]');
+  assert.equal(retry.textContent, 'Retry');
+  code.arrives = true;
+  retry.click();
+  await h.until();
+  assert.equal(code.asked, 2);
+  assert.equal(h.root.querySelector('[role="alert"]'), null);
+});
+
+test('code the search asked for in vain is asked for again when the tab opens; the search itself does without it', async (t) => {
+  const code = lateCode();
+  const h = code.h = boot(t, { lazy: true, wholeForm: true, loader: code.loader });
+  await h.settle();
+  const input = h.document.getElementById('settingsSearchInput');
+  input.value = 'poster';
+  input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  await advance(SEARCH_DEBOUNCE + 50);
+  await h.until(() => h.document.querySelector('#jeMtSearchResults:not([hidden]) *'), 'the search lists Media Tags settings');
+  assert.equal(code.asked, 1);
+  code.arrives = true;
+  h.tabButton('media-tags').click();
+  await h.until();
+  assert.equal(code.asked, 2);
+  assert.deepEqual(h.errors.map(String), [], 'no page error');
+});
+
+test('Media Tags code that will not come any more, the server runs another build: the tab offers Reload, not Retry', async (t) => {
+  const code = lateCode();
+  const h = code.h = boot(t, { lazy: true, loader: code.loader });
+  h.expectConsoleError(/the Media Tags tab failed to load/);
+  code.states['settings-media-tags'] = 'ready'; // As the loader calls a group whose files are another build's.
+  h.window.__JE_OTHER_BUILD = '99.0';
+  h.tabButton('media-tags').click();
+  await h.until(() => h.root.querySelector('[role="alert"]'), 'the tab says that it is outdated');
+  assert.equal(h.root.querySelector('[data-je-mt-retry]').textContent, 'Reload');
+});
+
+// Both come with success, so the browser says of the script that it has loaded.
+for (const [what, wrong] of [['its first script', /admin-tags\.js$/], ['its sections', /sections\//], ['one section', /sections\/server\.js$/], ['one of its editors', /tag-styles-editor\.js$/]]) {
+  test(`a web page that a proxy sends in place of ${what} is not taken for it: Retry asks again and draws the tab`, async (t) => {
+    let away = true;
+    const kept = new Set(); // The browser may keep such a page for the address it came from.
+    const h = boot(t, { lazy: true, script: (file, address, past) => { if (away && wrong.test(file)) kept.add(address); else if (past) kept.delete(address); return kept.has(address) ? 'page' : undefined; } });
+    h.expectConsoleError(/the Media Tags tab failed to load/);
+    h.tabButton('media-tags').click();
+    await h.until(() => h.root.querySelector('[role="alert"]'), 'the tab says that it cannot be shown');
+    away = false;
+    const retry = h.root.querySelector('[data-je-mt-retry]');
+    assert.equal(retry.textContent, 'Retry');
+    retry.click();
+    await h.until();
+    assert.equal(h.root.querySelector('[role="alert"]'), null);
+    assert.ok(h.JE.adminTags.sections.some((s) => s.id === 'server-cache') && h.JE.adminTags.createTagStylesEditor, 'whole');
+  });
+  // 'refused': many proxies forbid the browser to run such a page as a script; it then says that the script failed.
+  for (const page of ['page', 'refused']) test(`such a page (${page}) that the browser has kept in place of ${what} from an earlier visit is not seen by anybody`, async (t) => {
+    const fresh = new Set(), run = [];
+    const h = boot(t, { lazy: true, script: (file, address, past) => {
+      if (past) fresh.add(address); else if (wrong.test(file)) run.push(address);
+      return !past && wrong.test(file) && !/[?&]again=/.test(address) && !fresh.has(address) ? page : undefined;
+    } });
+    h.tabButton('media-tags').click();
+    await h.until();
+    assert.equal(h.root.querySelector('[role="alert"]'), null);
+    assert.ok(h.JE.adminTags.sections.some((s) => s.id === 'server-cache') && h.JE.adminTags.createTagStylesEditor, 'whole');
+    const [first, second] = [run[0], run[run.length / 2]];
+    assert.ok(fresh.has(first), 'the kept copy is replaced for the next visit');
+    assert.notEqual(second, first, 'and this visit asks by an address that no store on the way has an answer for');
+  });
+  test(`an updated server that answers for ${what} with its stand-in: the tab offers Reload`, async (t) => {
+    const h = boot(t, { lazy: true, script: (file) => (wrong.test(file) ? 'other' : undefined) });
+    h.expectConsoleError(/the Media Tags tab failed to load/);
+    h.tabButton('media-tags').click();
+    await h.until(() => h.root.querySelector('[role="alert"]'), 'the tab says that it is outdated');
+    assert.match(h.root.querySelector('[role="alert"]').textContent, /was updated since this browser tab was opened/);
+    assert.equal(h.root.querySelector('[data-je-mt-retry]').textContent, 'Reload');
+  });
+}
+
+test('the stylesheet that did not arrive with the first script is asked for again with it', async (t) => {
+  let away = true;
+  const h = boot(t, { lazy: true, script: (file) => (away && /admin-tags\.(js|css)$/.test(file) ? 'page' : undefined) });
+  h.expectConsoleError(/the Media Tags tab failed to load/);
+  h.tabButton('media-tags').click();
+  await h.until(() => h.root.querySelector('[role="alert"]'), 'the tab says that it cannot be shown');
+  assert.equal(h.document.getElementById('jeTagAdminCss'), null);
+  away = false;
+  h.root.querySelector('[data-je-mt-retry]').click();
+  await h.until();
+  assert.equal(h.document.querySelectorAll('#jeTagAdminCss').length, 1);
+});
+
+test('the search says that it did not look through the Media Tags settings when their files did not arrive, and leads to the tab', async (t) => {
+  let away = true;
+  const h = boot(t, { lazy: true, wholeForm: true, script: (file) => (away && /admin-tags\.js$/.test(file) ? 'page' : undefined) });
+  h.expectConsoleError(/could not load the Media Tags settings for the search/);
+  await h.settle();
+  const input = h.document.getElementById('settingsSearchInput'), count = h.document.getElementById('settingsSearchCount');
+  const said = [];
+  const heard = new h.window.MutationObserver(() => said.push(count.textContent));
+  heard.observe(count, { childList: true });
+  input.value = 'badges on collections';
+  input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  await advance(SEARCH_DEBOUNCE + 50);
+  await h.until(() => h.document.querySelector('#jeMtSearchResults:not([hidden]) button'), 'the search says something of Media Tags');
+  await h.settle();
+  heard.disconnect();
+  assert.deepEqual(said, ['Searching…', 'Not all searched'], 'and never that there is nothing while the files are on their way');
+  const lines = h.document.querySelectorAll('#jeMtSearchResults button');
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].querySelector('strong').textContent, 'The Media Tags settings were not searched');
+  input.value = 'badges on seasons';
+  input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  await h.until(() => count.textContent === 'Searching…', 'the next search began');
+  assert.equal(h.document.getElementById('jeMtSearchResults').hidden, true, 'without the line of the one before');
+  await h.until(() => !h.document.getElementById('jeMtSearchResults').hidden, 'the next search says so too');
+  away = false;
+  h.document.querySelector('#jeMtSearchResults button').click();
+  await h.until();
+  assert.equal(input.value, '');
+  assert.equal(h.document.getElementById('jeMtSearchResults').hidden, true);
+  assert.ok(h.tab.classList.contains('active'));
+});
+
+test('the search finds Media Tags settings in an old page too, when their files came from the updated server', async (t) => {
+  const code = lateCode();
+  const h = code.h = boot(t, { lazy: true, wholeForm: true, loader: code.loader });
+  code.states['settings-media-tags'] = 'ready'; // Answered with the stand-in: the page of before the update asked for it.
+  h.window.__JE_OTHER_BUILD = '99.0';
+  await h.settle();
+  const input = h.document.getElementById('settingsSearchInput');
+  input.value = 'poster';
+  input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  await advance(SEARCH_DEBOUNCE + 50);
+  await h.until(() => h.document.querySelector('#jeMtSearchResults:not([hidden]) *'), 'the search lists Media Tags settings');
   assert.deepEqual(h.errors.map(String), [], 'no page error');
 });
 
@@ -710,7 +988,7 @@ test('at a 1400px window (896px for the tab beside the drawer and the sidebar) t
 });
 
 test('the tab is a section of the page: the sidebar navigates it on a desktop, the page\'s chip row on a phone, no title row of its own', async (t) => {
-  const h = boot(t);
+  const h = boot(t, { sections: null });
   await h.settle();
   h.tabButton('media-tags').click();
   await h.until();
@@ -723,7 +1001,7 @@ test('the tab is a section of the page: the sidebar navigates it on a desktop, t
     assert.equal(title?.tagName, 'H2', `${id} is named by its heading`);
     assert.equal(title.closest('.je-ta-panel'), panel);
   }
-  // The save status sits beside the open section's heading; a change that is not saved floats where the page's Save dock does.
+  // The save status sits beside the open section's heading; a change that is not saved floats over the page.
   const saved = h.root.querySelector('#jeTaSaved');
   assert.equal(saved.closest('.je-ta-panel-head'), h.root.querySelector(`#jeTaPanel-${h.root.dataset.tab} > .je-ta-panel-head`), 'beside the open section\'s heading');
   const css = readFileSync(resolve(jsRoot, 'enhanced/admintags/admin-tags.css'), 'utf8');
@@ -817,7 +1095,7 @@ test('the tab\'s confirmations use the page\'s own dialog, not Jellyfin\'s, whic
   const resets = () => h.calls.filter((c) => c.kind === 'post' && c.path.endsWith('/reset-all-users-settings')).length;
   // Cancel: nothing is applied.
   h.root.querySelector('#jeTaApplyAll').click();
-  await h.settle(40);
+  await h.settle();
   assert.deepEqual(asked, ['Apply defaults to all users']);
   assert.equal(resets(), 0);
   // Confirmed: the defaults go to every user.
@@ -827,6 +1105,6 @@ test('the tab\'s confirmations use the page\'s own dialog, not Jellyfin\'s, whic
   // The other confirmations in the tab ask the same way.
   answer = false;
   h.root.querySelector('[data-ov="rebuild"]').click();
-  await h.settle(40);
+  await h.settle();
   assert.deepEqual(asked, ['Apply defaults to all users', 'Apply defaults to all users', 'Rebuild the server tag cache?']);
 });

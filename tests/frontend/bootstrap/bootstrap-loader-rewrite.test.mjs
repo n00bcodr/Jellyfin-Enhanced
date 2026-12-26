@@ -17,11 +17,15 @@ async function until(predicate, label = 'expected state') {
 const later = () => new Promise(resolve => setTimeout(resolve, 5));
 
 /** The actual emitted plugin.js and validator. Only script transport is simulated. */
-function boot(t, { ajax, data = payload(), hostUser, bundle = 'ok', modules, contract = 'real', html = '', storage = {}, idle, expectedConsoleErrors = [], server = 'server-a', fast = false } = {}) {
+function boot(t, { ajax, data = payload(), hostUser, bundle = 'ok', modules, contract = 'real', html = '', storage = {}, idle, expectedConsoleErrors = [], server = 'server-a', fast = false, route = '#!/home', MessageChannel } = {}) {
     const session = { userId: USER_A, serverId: server, token: 'token-a' };
     const calls = [], scripts = [];
-    const h = createHarness({ expectedConsoleErrors,
+    const h = createHarness({ expectedConsoleErrors, url: `http://jellyfin.test/web/index.html${route}`,
         html: `<script plugin="Jellyfin Enhanced" version="1.2.3-build123"></script>${html}`,
+        fetch: async address => {
+            if (/\/bundle\.js$|\/js\/.*\.js$/.test(new URL(address).pathname)) return new Response(''); // Brought into the browser's cache; the script tag below runs it.
+            throw new Error(`Unexpected network request: ${address}`);
+        },
         apiClient: {
             serverId: () => session.serverId, getCurrentUserId: () => session.userId, accessToken: () => session.token,
             getCurrentUser: async () => hostUser ? hostUser(session) : ({ Id: session.userId, Policy: { IsAdministrator: false } }),
@@ -35,6 +39,7 @@ function boot(t, { ajax, data = payload(), hostUser, bundle = 'ok', modules, con
         } });
     t.after(() => { h.errors.length = 0; h.close(); });
     for (const [key, value] of Object.entries(storage)) h.window.localStorage.setItem(key, value);
+    if (MessageChannel) h.window.MessageChannel = MessageChannel;
     h.window.requestIdleCallback = idle ?? (callback => { queueMicrotask(() => callback({ didTimeout: false, timeRemaining: () => 100 })); return 1; });
     if (fast) { const native = h.window.setTimeout.bind(h.window); h.window.setTimeout = callback => native(callback, 0); }
     const append = h.document.head.appendChild.bind(h.document.head);
@@ -261,6 +266,124 @@ test('the bundle waits for idle time and slices yield once the idle period is sp
     assert.deepEqual(ran, [1, 2, 3]);
 });
 
+test('on a device that is never idle, the modules wait for idle time three times at most', async t => {
+    // A phone drawing its first view: every wait runs out after its 100 ms, and each module spends a whole slice.
+    let clock = 0, waits = 0, h;
+    const ran = [], files = { 0: 'core/navigation.js', 1: 'core/session.js', 19: 'enhanced/config.js' };
+    const idle = (callback, { timeout }) => { waits++; queueMicrotask(() => { clock += timeout; callback({ didTimeout: true, timeRemaining: () => 0 }); }); return waits; };
+    const modules = Array.from({ length: 20 }, (_, index) => () => { if (!index) waits = 1; ran.push(index); clock += 10; if (files[index]) h.load(files[index]); });
+    h = boot(t, { idle, modules });
+    h.window.performance.now = () => clock;
+    await until(() => h.JE.initialized);
+    assert.deepEqual(ran, modules.map((_, index) => index), 'all of them, in order');
+    assert.equal(waits, 3);
+});
+
+const turns = async count => { for (let i = 0; i < count; i++) await later(); };
+/** jsdom has none. */
+class MessageChannel {
+    port1 = {};
+    port2 = { postMessage: data => { setTimeout(() => this.port1.onmessage({ data }), 0); } };
+}
+/** A page whose first view is still to come, on a device with no time left over: only a wait with a limit ends. */
+function busyPage(t, { route = '#/home', data } = {}) {
+    const ran = [], started = [];
+    const idle = (callback, options) => { if (options?.timeout) queueMicrotask(() => callback({ didTimeout: true, timeRemaining: () => 0 })); return 1; };
+    const h = boot(t, { idle, data, html: '<main></main>', route, MessageChannel, modules: [
+        () => { ran.push('navigation'); h.load('core/navigation.js'); }, () => { ran.push('session'); h.load('core/session.js'); }, () => { ran.push('config'); h.load('enhanced/config.js'); },
+        () => { ran.push('features'); h.JE.themer = { init: () => started.push('themer') }; h.JE.initializeEnhancedScript = () => started.push('enhanced'); }
+    ] });
+    const show = name => { const card = h.document.createElement('div'); card.className = name; h.document.querySelector('main').append(card); };
+    const bundleCame = async () => { await until(() => h.scripts.some(script => script.src.includes('/bundle.js')), 'the bundle'); await turns(40); };
+    return { h, ran, started, show, bundleCame };
+}
+
+for (const [route, first, other] of [['#/home', 'card', 'itemName'], ['#/movies?topParentId=a', 'card', 'itemName'], ['#/details?id=a', 'itemName', 'card']]) {
+    test(`nothing of JE runs between the sign-in and the first ${first} on ${route}, unless the browser has time left over`, async t => {
+        const { h, ran, started, show, bundleCame } = busyPage(t, { route });
+        await bundleCame();
+        show(other);
+        await turns(10);
+        assert.deepEqual([...ran, ...started], [], 'the page is not there yet');
+        show(first);
+        await until(() => h.JE.initialized);
+        assert.deepEqual([...ran, ...started], ['navigation', 'session', 'config', 'features', 'themer', 'enhanced'], 'then all of it, in order');
+        assert.equal(h.JE.loader.firstView(), null, 'and nothing waits for the view any more');
+    });
+}
+
+test('a page on which no poster comes gets JE after three seconds', async t => {
+    const { h, ran, bundleCame } = busyPage(t);
+    const started = Date.now();
+    await bundleCame();
+    assert.deepEqual(ran, []);
+    await new Promise(resolve => setTimeout(resolve, 3000 - (Date.now() - started)));
+    await until(() => h.JE.initialized);
+    assert.equal(ran.length, 4);
+});
+
+const guarding = list => ({ data: payload({ PublicConfig: { SpoilerBlurEnabled: true }, Prefetched: { SpoilerBlurSeries: list } }) });
+for (const [label, options, waits] of [
+    ['a user with hidden titles', { data: payload({ PublicConfig: { HiddenContentEnabled: true }, UserSettings: { HiddenContent: { Items: { a: { ItemId: 'a' } } } } }) }, false],
+    ['a user who hides nothing', { data: payload({ PublicConfig: { HiddenContentEnabled: true }, UserSettings: { HiddenContent: { Items: {} } } }) }, true],
+    ['a user who guards a series', guarding({ Series: { a: { SeriesId: 'a' } } }), false],
+    ['a user who guards a film', guarding({ Movies: { a: { MovieId: 'a' } } }), false],
+    ['a user whose guarded titles could not be read', guarding(null), false],
+    ['a user who guards nothing', guarding({ Series: {} }), true],
+    ['a page that shows no posters', { route: '#/search' }, false]
+]) {
+    test(`${label}: JE ${waits ? 'waits for the first posters' : 'does not wait for posters, and its features start in one go'}`, async t => {
+        const { h, ran, started, show, bundleCame } = busyPage(t, options);
+        await bundleCame();
+        assert.equal(ran.length, waits ? 0 : 4);
+        if (waits) show('card');
+        else assert.deepEqual(started, ['themer', 'enhanced'], 'without a poster on the page');
+        await until(() => h.JE.initialized);
+    });
+}
+
+test('a user change between two feature starts: the ones still to come go by the settings of whoever is there', async t => {
+    const started = [], idle = callback => { queueMicrotask(() => callback({ didTimeout: false, timeRemaining: () => 0 })); return 1; };
+    const h = boot(t, { idle, html: '<main></main>', route: '#/home', MessageChannel, data: payload({ UserSettings: { Settings: { QualityTagsEnabled: true, GenreTagsEnabled: true } } }), modules: [
+        () => { for (const file of ['core/navigation.js', 'core/session.js', 'enhanced/config.js']) h.load(file); },
+        () => {
+            h.JE.initializeQualityTags = () => { started.push('quality'); h.JE.currentSettings = { genreTagsEnabled: false }; };
+            h.JE.initializeGenreTags = () => started.push('genre');
+        }
+    ] });
+    await until(() => h.JE.initialized);
+    assert.deepEqual(started, ['quality']);
+});
+
+test('without a view to wait for, no frame comes between the features that start', async t => {
+    const order = [];
+    const h = boot(t, { MessageChannel, route: '#/search', modules: [
+        () => { for (const file of ['core/navigation.js', 'core/session.js', 'enhanced/config.js']) h.load(file); },
+        () => {
+            h.JE.initializeEnhancedScript = () => { order.push('first'); setTimeout(() => order.push('a turn'), 0); h.window.performance.now = () => 1e6; };
+            h.JE.initializePauseScreen = () => order.push('second');
+        }
+    ] });
+    await until(() => h.JE.initialized && order.includes('a turn'));
+    assert.deepEqual(order, ['first', 'second', 'a turn']);
+});
+
+test('in the time left over, JE runs beside the first view: slices of modules and of feature starts, each in its own idle time', async t => {
+    const order = [];
+    let left = 0;
+    const idle = (callback, options) => { queueMicrotask(() => { left = 100; if (!options?.timeout) order.push('idle'); callback({ didTimeout: false, timeRemaining: () => left }); }); return 1; };
+    const step = name => () => { order.push(name); left = 0; };
+    const h = boot(t, { idle, html: '<main></main>', route: '#/home', MessageChannel, modules: [
+        () => { step('core')(); for (const file of ['core/navigation.js', 'core/session.js', 'enhanced/config.js']) h.load(file); },
+        () => { step('features')(); h.JE.initializeEnhancedScript = () => { step('enhanced')(); h.JE.loader.starting().then(() => order.push('all started')); }; h.JE.initializePauseScreen = step('pause screen'); }
+    ] });
+    await until(() => h.JE.initialized);
+    assert.deepEqual(order.slice(0, 8), ['idle', 'core', 'idle', 'features', 'idle', 'enhanced', 'idle', 'pause screen'], 'one slice per idle time');
+    assert.ok(order.indexOf('all started') > order.indexOf('pause screen'), 'who waits for all of them is told after the last');
+    assert.equal(h.JE.loader.starting(), null);
+    assert.equal(h.document.querySelector('.card'), null, 'without waiting for a poster');
+});
+
 test('prefetched answers go out once, to the session that received them, while fresh', async t => {
     const data = payload();
     data.Prefetched = { ...data.Prefetched, SeerrStatus: { active: true }, SeerrUserStatus: { allowed: true }, ActiveStreamSessions: [{ Id: 'a' }] };
@@ -370,7 +493,8 @@ test('feature initializers run in order and only when enabled', async t => {
         await until(() => h.JE.initialized);
         return initialized;
     };
-    assert.deepEqual(await run(t, true), ['themer', 'PluginRevisions', 'EnhancedScript', 'ElsewhereScript', 'JellyseerrScript', 'issueReporter', 'PauseScreen', 'Bookmarks', 'QualityTags', 'GenreTags', 'RatingTags', 'AgeRatingTags', 'StatusTags', 'AwardsTags', 'CustomTags', 'TagStyles', 'UserReviewTags',
+    // (UserReviewTags: the rating tags start them.)
+    assert.deepEqual(await run(t, true), ['themer', 'PluginRevisions', 'EnhancedScript', 'ElsewhereScript', 'JellyseerrScript', 'issueReporter', 'PauseScreen', 'Bookmarks', 'QualityTags', 'GenreTags', 'RatingTags', 'AgeRatingTags', 'StatusTags', 'AwardsTags', 'CustomTags', 'TagStyles',
         'ArrLinksScript', 'ArrTagLinksScript', 'SeerrDetailLinkScript', 'LetterboxdLinksScript', 'ReviewsScript', 'AwardsScript', 'DoesTheDogDieScript', 'MdblistRatingsScript', 'LanguageTags', 'LogoTags', 'PeopleTags', 'tagPipeline', 'OsdRating', 'PlaybackRatingBadge', 'HiddenContent', 'spoilerBlur',
         'ColoredRatings', 'ThemeSelector', 'ActivityIcons', 'PluginIcons', 'activeStreams', 'DownloadsPage', 'CalendarPage', 'HiddenContentPage']);
     assert.deepEqual(await run(t, false), ['themer', 'PluginRevisions', 'EnhancedScript', 'PauseScreen', 'Bookmarks', 'tagPipeline', 'OsdRating']);

@@ -179,6 +179,7 @@
     "jellyseerr_modal_requesting": "Taotlemine…",
     "jellyseerr_modal_toast_request_success": "{{icon:tv}} Taotleti {count} hooaega sarjast \"{title}\"",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} Hooaegade taotlemine ebaõnnestus",
+    "jellyseerr_not_requested": "Pealkirja \"{title}\" ei taotletud.",
     "jellyseerr_modal_title_movie": "Taotle filmi",
     "jellyseerr_modal_requested_by": "Taotles",
     "jellyseerr_modal_overview": "Ülevaade",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "Järgmine treiler",
     "tv_clip_auto_next": "Automaatne järgmine",
     "tv_clip_pause": "Peata",
-    "tv_clip_other": "Vali teine treiler"
+    "tv_clip_other": "Vali teine treiler",
+    "requests_pending_badge_label": "{count} ootel taotlust",
+    "requests_pending_badge_label_one": "{count} ootel taotlus"
 }

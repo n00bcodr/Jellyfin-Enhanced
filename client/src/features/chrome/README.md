@@ -10,15 +10,15 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 
 | source | output | load position |
 |---|---|---|
-| `active-streams-entry.ts` | `js/extras/active-streams.js` | 180 |
+| `active-streams-entry.ts` | `js/extras/active-streams.js` | 197 |
 | `events-entry.ts` | `js/enhanced/events.js` | 38 |
 | `header-actions-entry.ts` | `js/enhanced/header-actions.js` | 14 |
 | `login-image-entry.ts` | `js/extras/login-image.js` | – |
 | `native-tabs-entry.ts` | `js/enhanced/native-tabs.js` | 15 |
-| `plugin-icons-entry.ts` | `js/extras/plugin-icons.js` | 177 |
-| `plugin-revisions-entry.ts` | `js/extras/plugin-revisions.js` | 178 |
+| `plugin-icons-entry.ts` | `js/extras/plugin-icons.js` | 194 |
+| `plugin-revisions-entry.ts` | `js/extras/plugin-revisions.js` | 195 |
 | `splashscreen-entry.ts` | `js/others/splashscreen.js` | – |
-| `theme-selector-entry.ts` | `js/extras/theme-selector.js` | 179 |
+| `theme-selector-entry.ts` | `js/extras/theme-selector.js` | 196 |
 
 ## Public API and global slots
 
@@ -26,6 +26,10 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 
 - Facades this feature publishes on `window.JellyfinEnhanced`: `canonicalCombo` (step C4; the same function as its `JE.internals.canonicalCombo` slot, read by the settings panel's shortcut editor).
 - `JE.internals` slots it owns (`tests/frontend/architecture/internals-owners.json`): `canonicalCombo`.
+
+## How a tab opens
+
+`native-tabs.ts` selects the tab in the turn of the press and sets the address after the first paint: jellyfin-web's router draws its header anew on every change of address, which would delay the tab. A page can therefore see itself open under another Home address for a moment (`isHomeAddress` in `shared/tab-container.ts`). When the pointer comes to the link or it gets the focus, the page's code and data are asked for (`prepare`).
 
 ## Settings / admin UI
 

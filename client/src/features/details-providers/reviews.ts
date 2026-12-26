@@ -1,39 +1,65 @@
 /** TMDB, AniList and Jellyfin Enhanced user reviews on item details pages. */
-import { api, bridge, browserTranslator, currentUserId, dashboard, detailsContext } from './host';
+import { api, bridge, currentUserId, detailsContext } from './host';
 import type { ReviewsBridge } from './host';
-import { detailsLease, hashItemId, lookupDetailsItem, visibleDetailPage } from './page';
+import type { LiveChange, Undo } from '../../core/live';
+import { liveFeature } from '../shared/live-feature';
+import { answerFirst } from '../../core/answer-first';
+import { drawRows, type DrawnRows } from '../shared/keyed-rows';
+import { pressedChanges, type PressedChange } from '../shared/pressed-changes';
+import { detailsLease, hashItemId, lookupDetailsItem, sessionLease, visibleDetailPage } from './page';
+import { lookupSeriesIds, type SeriesIds } from './series-ids';
+import { onDetailsDrawn } from '../shared/details-drawn';
 import { pathSegment } from './links';
-import { bool, decodeDetailsItem, errorShape, field, list, str } from './wire';
-import type { DetailsItem } from './wire';
+import { bool, decodeDetailsItem, errorShape, field, list, str, type DetailsItem } from './wire';
 import {
     averageUserRating, decodeAnilistReviews, decodeTmdbReviews, decodeUserReviews, extractLinks, interpolate,
-    memoUntilFailure, parseMarkdown, relink, renderUserStarRating, reviewDate, sameUser, starIconHtml, toPlainText, translationTargets
+    memoUntilFailure, outsideReviews, parseMarkdown, relink, renderUserStarRating, reviewDate, sameUser, toPlainText, translationTargets, withReview
 } from './review-domain';
 import type { ExternalReview, UserReview } from './review-domain';
+import { browserCanTranslate, translateInBrowser } from './review-browser-translator';
+import { jeAlert, jeConfirm } from './review-dialogs';
+import { createReviewForm, type ReviewDraft } from './review-form';
+import { focusReviews, holdPlace, placeReviews } from './review-place';
+import { REVIEWS_CSS } from './review-styles';
 
 const JE = bridge<ReviewsBridge>('Reviews'), ctx = detailsContext(JE);
 type ApiMediaType = 'movie' | 'tv';
 interface ReviewTarget { tmdbKey: string; apiMediaType: ApiMediaType }
-interface Viewer { id: string; isAdmin: boolean }
+interface Viewer { id: string; name: string | undefined; isAdmin: boolean }
+/** The reviews of one title on one page. */
+interface ReviewsSection {
+    readonly title: string;
+    /** The users' reviews as the server said them last. */
+    users: UserReview[];
+    draw(): void;
+    /** What was written was not saved: the form is there again with it. */
+    writeAgain(): void;
+}
 const REVIEW_PREVIEW_LENGTH = 350;
 
-JE.initializeReviewsScript = function initializeReviewsScript() {
-    const config = JE.pluginConfig;
-    const tmdbReviewsEnabled = config.ShowReviews && config.TmdbEnabled;
-    const userReviewsEnabled = config.ShowUserReviews;
-    const anilistReviewsEnabled = config.ShowAnilistReviews;
-    if (!tmdbReviewsEnabled && !userReviewsEnabled && !anilistReviewsEnabled) {
-        console.log('🪼 Jellyfin Enhanced: Reviews feature disabled.');
-        return;
-    }
+/** Which reviews there are to show. */
+const withTmdb = () => !!(JE.pluginConfig.ShowReviews && JE.pluginConfig.TmdbEnabled);
+const withUsers = () => !!JE.pluginConfig.ShowUserReviews;
+const withAnilist = () => !!JE.pluginConfig.ShowAnilistReviews;
+
+function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
     const logPrefix = '🪼 Jellyfin Enhanced: Reviews:';
-    let renderedOwners = new WeakMap<Element, ReturnType<typeof detailsLease>>();
+    let renderedOwners = new WeakMap<Element, { current(): boolean; item: DetailsItem }>();
     let pageLoads = new WeakMap<Element, object>();
-    JE.session?.onUserChange('details-reviews', () => {
+    const sections = new WeakMap<Element, ReviewsSection>();
+    /** Reviews written, changed and deleted here, and what was written and not saved, by title. */
+    const changes = pressedChanges<{ title: string; userId: string; review: UserReview | null }>();
+    const unsaved = new Map<string, ReviewDraft>(), /** The last change to each review. */ latest = new Map<string, object>();
+    const removeAll = () => {
+        changes.clear();
+        unsaved.clear();
+        latest.clear();
         document.querySelectorAll('.tmdb-reviews-section, .je-avg-user-rating-chip').forEach(section => section.remove());
         renderedOwners = new WeakMap();
         pageLoads = new WeakMap();
-    });
+    };
+    undo(removeAll);
+    undo(JE.session?.onUserChange('details-reviews', removeAll));
     const escapeHtml = (value: string) => JE.escapeHtml(value);
     const markdown = (value: string) => parseMarkdown(value, escapeHtml);
 
@@ -48,8 +74,13 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
             if (!JE.pluginConfig.SpoilerBlurEnabled) return false;
             // Default-on when the field is missing (older plugin XML).
             if (JE.pluginConfig.SpoilerStripReviews === false) return false;
+            // The guard's group can still be arriving. It is on, so without it nothing says the title is unguarded.
+            if (!ctx.peer('spoilerBlur')) await JE.loader?.ensure?.(['spoiler-guard']);
             const guard = ctx.peer('spoilerBlur');
-            if (!guard) return false;
+            if (!guard) {
+                console.warn(`${logPrefix} Spoiler Guard did not load; suppressing reviews fail-closed.`);
+                return true;
+            }
             if (typeof guard.whenLoaded === 'function') await guard.whenLoaded();
             if (typeof guard.isLoadOk === 'function' && !guard.isLoadOk()) {
                 console.warn(`${logPrefix} Spoiler Guard state load failed; suppressing reviews fail-closed.`);
@@ -96,11 +127,9 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
                 return null;
             });
     }
-    /** Needs the AniList id the AniList metadata provider sets. */
-    function fetchAnilistReviews(item: DetailsItem | null): Promise<ExternalReview[] | null> {
-        const ids = item?.ProviderIds;
-        const anilistId = parseInt(ids?.AniList || ids?.Anilist || '', 10);
-        if (!anilistId) return Promise.resolve(null);
+    /** The id the AniList metadata provider sets: only an anime has one. */
+    const anilistIdOf = (item: DetailsItem | null) => parseInt(item?.ProviderIds?.AniList || item?.ProviderIds?.Anilist || '', 10) || 0;
+    function fetchAnilistReviews(anilistId: number): Promise<ExternalReview[] | null> {
         const query = `anilistId=${anilistId}`;
         return JE.core.api.fetch(`${api().getUrl('/JellyfinEnhanced/anilist/reviews')}?${query}`, { cacheKey: `anilist:${query}` })
             .then(decodeAnilistReviews)
@@ -109,20 +138,22 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
                 return null;
             });
     }
-    async function fetchExternalReviews(item: DetailsItem | null, tmdbKey: string, mediaType: string): Promise<ExternalReview[] | null> {
-        if (mediaType !== 'Movie' && mediaType !== 'Series') return null;
-        const [tmdb, anilist] = await Promise.all([
-            tmdbReviewsEnabled ? fetchReviews(tmdbKey.split(':')[0] ?? '', mediaType) : null,
-            anilistReviewsEnabled ? fetchAnilistReviews(item) : null
-        ]);
-        return tmdb || anilist ? [...(tmdb || []), ...(anilist || [])] : null;
+    /** The outside services' reviews, each as soon as that service has answered. */
+    function fetchExternalReviews(item: DetailsItem | null, tmdbKey: string, mediaType: string): Promise<ExternalReview[] | null>[] {
+        if (mediaType !== 'Movie' && mediaType !== 'Series') return [];
+        const anilistId = withAnilist() ? anilistIdOf(item) : 0;
+        return [
+            ...(withTmdb() ? [fetchReviews(tmdbKey.split(':')[0] ?? '', mediaType)] : []),
+            ...(anilistId ? [fetchAnilistReviews(anilistId)] : [])
+        ];
     }
 
     /** The composite review key, encoded part by part for a request path. */
     const keyPath = (tmdbKey: string) => tmdbKey.split(':').map(pathSegment).join(':');
     /** All users' reviews for the title; null when they failed to load (a save upserts, so that is not "no review"). */
     function fetchUserReviews(tmdbKey: string, mediaType: ApiMediaType): Promise<UserReview[] | null> {
-        return JE.core.api.plugin(`/reviews/${mediaType}/${keyPath(tmdbKey)}`)
+        // With a change of this title: not the answer to a question that was asked before it (core/api joins equal ones).
+        return JE.core.api.plugin(`/reviews/${mediaType}/${keyPath(tmdbKey)}`, changes.list().some(change => change.title === titleOf({ apiMediaType: mediaType, tmdbKey })) ? { skipCache: true } : undefined)
             .then(decodeUserReviews)
             .catch((err: unknown) => {
                 console.error(`${logPrefix} Failed to fetch user reviews.`, err);
@@ -155,40 +186,9 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
         }
     }
 
-    /** Jellyfin's confirm dialog, else window.confirm with the title prepended. */
-    function jeConfirm(message: string, title: string): Promise<boolean> {
-        return new Promise(resolve => {
-            const host = dashboard();
-            if (host && typeof host.confirm === 'function') {
-                try {
-                    host.confirm(message, title, resolve);
-                    return;
-                } catch (err) {
-                    console.warn(`${logPrefix} Dashboard.confirm threw, falling back:`, err);
-                }
-            }
-            resolve(window.confirm(title ? `${title}\n\n${message}` : message));
-        });
-    }
-    function jeAlert(message: string, title: string): void {
-        const host = dashboard();
-        if (host && typeof host.alert === 'function') {
-            try {
-                host.alert({ title: title || '', message: message || '' });
-                return;
-            } catch (err) {
-                console.warn(`${logPrefix} Dashboard.alert threw, falling back:`, err);
-            }
-        }
-        window.alert(title ? `${title}\n\n${message}` : message);
-    }
-
-    // Keys already warned about, so a broken i18n system shows once per key.
+    // Keys already warned about, so a broken i18n system shows once per key and language.
     const tFallbackWarned = new Set<string>();
-    /**
-     * JE.t with an inline English fallback: the loader prefers remote en.json,
-     * so a brand-new key returns its literal name for one release cycle.
-     */
+    /** JE.t with an inline English fallback: the loader prefers remote en.json, so a brand-new key returns its literal name for one release cycle. */
     function tWithFallback(key: string, fallback: string, params?: Record<string, string | number>): string {
         let result: string | null;
         try {
@@ -222,13 +222,13 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
         // Every card keeps its own text for read-more (an author name is not an identity).
         reviewCard.dataset.fullContent = review.content || '';
 
-        const content = review.content || 'No content available';
+        const content = review.content || JE.t('reviews_no_text');
         const date = reviewDate(review.created_at);
         const ratingDisplay = review.rating ? `<span class="tmdb-review-rating">${JE.icon(JE.IconName.STAR)} ${review.rating}</span>` : '';
         reviewCard.innerHTML = `
                 <div class="tmdb-review-header">
                     <div class="tmdb-review-author-info">
-                        <strong class="tmdb-review-author">${escapeHtml(review.author || 'Anonymous')}</strong>
+                        <strong class="tmdb-review-author">${escapeHtml(review.author || JE.t('reviews_anonymous'))}</strong>
                         <span class="tmdb-review-date">${escapeHtml(date)}</span>
                     </div>
                     ${ratingDisplay}
@@ -266,32 +266,10 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
         try { language = localStorage.getItem(`${currentUserId()}-language`) || ''; } catch { /* storage unavailable */ }
         return translationTargets(language || document.documentElement.lang || '');
     }
-    /** Target languages the configured LibreTranslate offers, fetched once per page load; a failure is retried on the next render. */
-    const getTranslationLanguages = memoUntilFailure(() => JE.core.api.plugin('/translate/languages', { skipRetry: true })
+    /** Target languages the configured LibreTranslate offers, asked for once until its settings change; a failure is retried on the next render. */
+    const askTranslationLanguages = () => memoUntilFailure(() => JE.core.api.plugin('/translate/languages', { skipRetry: true })
         .then(response => list(field(response, 'languages')).filter((code): code is string => typeof code === 'string')));
-    /** Whether the browser's built-in translator can do English to the target (secure contexts only). */
-    async function browserCanTranslate(target: string): Promise<boolean> {
-        try {
-            const translator = browserTranslator();
-            if (!window.isSecureContext || !translator) return false;
-            return (await translator.availability({ sourceLanguage: 'en', targetLanguage: target })) !== 'unavailable';
-        } catch {
-            return false;
-        }
-    }
-    /** Line by line, so blank lines and paragraph breaks survive. */
-    async function translateInBrowser(value: string, target: string): Promise<string> {
-        const factory = browserTranslator();
-        if (!factory) throw new Error('Browser translator unavailable');
-        const translator = await factory.create({ sourceLanguage: 'en', targetLanguage: target });
-        try {
-            const lines: string[] = [];
-            for (const line of value.split('\n')) lines.push(line.trim() ? await translator.translate(line) : line);
-            return lines.join('\n');
-        } finally {
-            translator.destroy?.();
-        }
-    }
+    let getTranslationLanguages = askTranslationLanguages();
     /** 429 (with the wait, when given) means rate limited; translation_refused means LibreTranslate refused. */
     function translateFailedMessage(error: unknown): string {
         const shape = errorShape(error);
@@ -348,11 +326,12 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
                 return translated;
             };
             const translate = async () => {
-                const body = await translateText(toPlainText(original));
                 const links = extractLinks(original);
-                if (!links.length) return body;
-                const labels = await translateText(links.map(link => link.label.replace(/\s+/g, ' ')).join('\n'));
-                return relink(body, links, labels.split('\n'));
+                const [body, labels] = await Promise.all([
+                    translateText(toPlainText(original)),
+                    links.length ? translateText(links.map(link => link.label.replace(/\s+/g, ' ')).join('\n')) : ''
+                ]);
+                return links.length ? relink(body, links, labels.split('\n')) : body;
             };
             const show = (full: string) => {
                 textElement.innerHTML = previewHtml(full, textElement.classList.contains('expanded'));
@@ -370,15 +349,14 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
                 if (card.dataset.translatedContent === undefined) {
                     busy = true;
                     setLabel('reviews_translating');
+                    const samePerson = sessionLease(JE.session);
                     try {
                         card.dataset.translatedContent = await translate();
                     } catch (e) {
                         setLabel('reviews_translate');
-                        JE.toast(translateFailedMessage(e));
+                        if (samePerson()) JE.toast(translateFailedMessage(e), undefined, { failed: true });
                         return;
-                    } finally {
-                        busy = false;
-                    }
+                    } finally { busy = false; }
                 }
                 card.dataset.showTranslated = '1';
                 show(card.dataset.translatedContent ?? '');
@@ -399,8 +377,7 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
         const ratingDisplay = review.rating
             ? `<span class="tmdb-review-rating je-user-review-rating">${renderUserStarRating(review.rating)}</span>`
             : '';
-        // Jellyfin serves user images at /Users/{id}/Images/Primary (both id formats).
-        const avatarSrc = api().getUrl(`/Users/${pathSegment(review.userId)}/Images/Primary`) + '?width=48&quality=90';
+        const avatarSrc = api().getUrl('/UserImage', { userId: review.userId });
         const isOwn = sameUser(review.userId, viewer.id);
         const showModerationDelete = !isOwn && viewer.isAdmin;
         // tWithFallback: JE.t returns the (truthy) key on a miss.
@@ -426,7 +403,7 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
                         <img class="je-user-avatar" src="${escapeHtml(avatarSrc)}" alt="">
                     </div>
                     <div class="tmdb-review-author-info">
-                        <strong class="tmdb-review-author">${escapeHtml(review.userName || 'User')}</strong>
+                        <strong class="tmdb-review-author">${escapeHtml(review.userName || JE.t('reviews_user'))}</strong>
                         <span class="tmdb-review-date">${escapeHtml(date)}</span>
                     </div>
                     ${ratingDisplay}
@@ -452,89 +429,6 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
         return reviewCard;
     }
 
-    /** The inline add / edit form. */
-    function createReviewForm(existingReview: UserReview | null, onSave: (content: string, rating: number | null) => Promise<void>, onCancel: () => void): HTMLDivElement {
-        const form = document.createElement('div');
-        form.className = 'je-review-form';
-        let currentRating = existingReview?.rating || 0;
-        form.innerHTML = `
-                ${existingReview ? '' : `<h4 class="je-review-form-title">${JE.t('reviews_add')}</h4>`}
-                <div class="je-review-star-picker" role="radiogroup">
-                    ${[1, 2, 3, 4, 5].map(n => `<button class="je-star-btn" data-value="${n}" type="button" aria-label="${n} stars">${starIconHtml(0)}</button>`).join('')}
-                    <button class="je-star-clear-btn" type="button"><span class="material-icons" aria-hidden="true">close</span></button>
-                    <span class="je-star-label"></span>
-                </div>
-                <textarea class="je-review-textarea" maxlength="2000">${escapeHtml(existingReview?.content || '')}</textarea>
-                <div class="je-review-char-counter"><span class="je-review-char-count">${existingReview?.content?.length || 0}</span>/2000</div>
-                <div class="je-review-form-btns">
-                    <button class="je-review-btn je-review-submit-btn" type="button"><span class="material-icons" aria-hidden="true">save</span></button>
-                    <button class="je-review-btn je-review-cancel-btn" type="button"><span class="material-icons" aria-hidden="true">close</span></button>
-                </div>
-                <div class="je-review-form-error" aria-live="polite"></div>
-            `;
-        const starBtns = form.querySelectorAll<HTMLButtonElement>('.je-star-btn');
-        const required = <T extends Element>(selector: string): T => {
-            const found = form.querySelector<T>(selector);
-            if (!found) throw new Error(`Review form is missing ${selector}`);
-            return found;
-        };
-        const clearBtn = required<HTMLButtonElement>('.je-star-clear-btn');
-        const starLabel = required<HTMLElement>('.je-star-label');
-        const textarea = required<HTMLTextAreaElement>('.je-review-textarea');
-        const charCount = required<HTMLElement>('.je-review-char-count');
-        const submitBtn = required<HTMLButtonElement>('.je-review-submit-btn');
-        const cancelBtn = required<HTMLButtonElement>('.je-review-cancel-btn');
-        const errorEl = required<HTMLElement>('.je-review-form-error');
-
-        // The committed rating and the live hover preview.
-        const setFill = (value: number) => {
-            starBtns.forEach(btn => {
-                const n = parseInt(btn.dataset.value ?? '0', 10);
-                const pct = Math.round(Math.max(0, Math.min(1, value - (n - 1))) * 100);
-                const fillSvg = btn.querySelector<SVGElement>('.je-star-icon-fill');
-                if (fillSvg) fillSvg.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
-            });
-        };
-        const updateStars = (value: number) => {
-            currentRating = value;
-            setFill(value);
-            starLabel.textContent = currentRating > 0 ? `${currentRating}/5` : '';
-        };
-        // Left half of a star button = n - 0.5, right half = n.
-        const valueForPointer = (btn: HTMLButtonElement, clientX: number) => {
-            const n = parseInt(btn.dataset.value ?? '0', 10);
-            const rect = btn.getBoundingClientRect();
-            return (clientX - rect.left) < rect.width / 2 ? n - 0.5 : n;
-        };
-        updateStars(currentRating);
-        starBtns.forEach(btn => {
-            btn.addEventListener('click', event => updateStars(valueForPointer(btn, event.clientX)));
-            btn.addEventListener('mousemove', event => setFill(valueForPointer(btn, event.clientX)));
-            btn.addEventListener('mouseleave', () => setFill(currentRating));
-        });
-        clearBtn.addEventListener('click', () => updateStars(0));
-        textarea.addEventListener('input', () => { charCount.textContent = String(textarea.value.length); });
-        submitBtn.addEventListener('click', async () => {
-            const content = textarea.value.trim();
-            if (!content && !currentRating) {
-                errorEl.textContent = JE.t('reviews_form_error_empty');
-                return;
-            }
-            errorEl.textContent = '';
-            submitBtn.disabled = true;
-            submitBtn.innerHTML = '<span class="material-icons" aria-hidden="true">hourglass_empty</span>';
-            try {
-                await onSave(content, currentRating || null);
-            } catch {
-                errorEl.textContent = JE.t('reviews_form_error_save');
-                submitBtn.disabled = false;
-                submitBtn.innerHTML = '<span class="material-icons" aria-hidden="true">save</span>';
-            }
-        });
-        cancelBtn.addEventListener('click', onCancel);
-        return form;
-    }
-
     function insertAverageChip(contextPage: Element, userReviews: UserReview[]): void {
         const average = averageUserRating(userReviews);
         contextPage.querySelector('.je-avg-user-rating-chip')?.remove();
@@ -549,14 +443,49 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
         else contextPage.querySelector('.mediaInfoItems')?.appendChild(chip);
     }
 
-    function addReviewsToPage(reviews: ExternalReview[] | null, fetched: UserReview[] | null, contextPage: Element, target: ReviewTarget, viewer: Viewer): void {
+    const reviewsTitle = (count: number | string) => `${JE.t('reviews_title', { count })} <i class="material-icons expand-icon" aria-hidden="true">expand_more</i>`;
+    /** The closed section with its title alone, until the reviews are there: as high as the one that takes its place. */
+    function showTitle(contextPage: Element): void {
         removeReviewsSection(contextPage);
-        const userReviews = fetched ?? [], userReviewsFailed = userReviewsEnabled && fetched === null; // failed: never offer to write
-        // Average user rating next to the TMDB/RT rating chips
-        if (userReviewsEnabled && userReviews.length > 0) insertAverageChip(contextPage, userReviews);
-
-        const { tmdbKey, apiMediaType } = target;
-        const ownReview = userReviews.find(review => sameUser(review.userId, viewer.id));
+        placeReviews(contextPage, Object.assign(document.createElement('details'), { className: 'detailSection tmdb-reviews-section', innerHTML: `<summary class="sectionTitle focusable">${reviewsTitle('…')}</summary>` }), logPrefix);
+    }
+    const titleOf = ({ apiMediaType, tmdbKey }: ReviewTarget) => `${apiMediaType}:${tmdbKey}`;
+    const sectionsOf = (title: string) => [...document.querySelectorAll('.tmdb-reviews-section')].map(element => sections.get(element)).filter(section => section?.title === title);
+    /** Puts `review` in place of the one of that user (null: takes theirs away) wherever the title is shown, and sends it. `isLast`: it was not changed again since. */
+    function changeReview(target: ReviewTarget, userId: string, review: UserReview | null, send: () => Promise<unknown>, failed: (error: unknown, isLast: boolean) => string | null): void {
+        const title = titleOf(target), key = `review:${title}:${userId}`, press = {};
+        latest.set(key, press);
+        const draw = () => { for (const section of sectionsOf(title)) section?.draw(); };
+        let made: PressedChange | null = null;
+        answerFirst(JE).press({
+            key,
+            show() {
+                made = changes.add({ title, userId, review });
+                draw();
+                return () => { made?.drop(); draw(); };
+            },
+            send,
+            done() {
+                made?.agreed();
+                for (const section of sectionsOf(title)) if (section) section.users = withReview(section.users, userId, review);
+                dropTagRating(target);
+            },
+            failed: error => failed(error, latest.get(key) === press)
+        });
+    }
+    /** The rating on the title's posters is read again. */
+    function dropTagRating({ tmdbKey }: ReviewTarget): void {
+        const invalidateTags = ctx.peer('invalidateUserReviewTagCache');
+        if (typeof invalidateTags === 'function') invalidateTags(tmdbKey);
+    }
+    /** `outside` takes the outside services' reviews as they come; `arrivals`: when it has. */
+    function addReviewsToPage(outside: ReturnType<typeof outsideReviews>, arrivals: readonly Promise<void>[], fetched: UserReview[] | null, contextPage: Element, target: ReviewTarget, viewer: Viewer): void {
+        const userReviewsFailed = fetched === null; // failed: never offer to write
+        const { tmdbKey, apiMediaType } = target, title = titleOf(target);
+        const shownUsers = () => changes.list().reduce((users, change) => change.title === title ? withReview(users, change.userId, change.review) : users, section.users);
+        const ownReview = () => shownUsers().find(review => sameUser(review.userId, viewer.id));
+        const sameSession = sessionLease(JE.session);
+        let drawn: DrawnRows | undefined;
         // Always built, even with zero reviews, so users can add their own.
         const reviewsSection = document.createElement('details');
         reviewsSection.className = 'detailSection tmdb-reviews-section';
@@ -564,24 +493,18 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
         const current = () => reviewsSection.isConnected && owner.current();
         if (JE.currentSettings?.reviewsExpandedByDefault) reviewsSection.setAttribute('open', '');
 
-        const totalCount = (reviews ? reviews.length : 0) + userReviews.length;
         const summary = document.createElement('summary');
-        summary.className = 'sectionTitle';
-        summary.innerHTML = `${JE.t('reviews_title', { count: totalCount })} <i class="material-icons expand-icon">expand_more</i>`;
+        summary.className = 'sectionTitle focusable'; // `focusable`: where Jellyfin's TV remote stops, besides links and buttons
         reviewsSection.appendChild(summary);
 
         // "Write a Review" button bar
         const actionBar = document.createElement('div');
         actionBar.className = 'je-review-action-bar';
-        let writeBtn: HTMLButtonElement | null = null;
         if (userReviewsFailed) actionBar.appendChild(Object.assign(document.createElement('div'), { className: 'je-review-unavailable',
-            textContent: tWithFallback('reviews_user_unavailable', "User reviews couldn't be loaded. Reload the page to try again.") }));
-        else if (userReviewsEnabled && !ownReview) {
-            writeBtn = document.createElement('button');
-            writeBtn.className = 'je-review-btn je-review-write-btn';
-            writeBtn.textContent = JE.t('reviews_add');
-            actionBar.appendChild(writeBtn);
-        }
+            textContent: tWithFallback('reviews_user_unavailable', "User reviews couldn't be loaded. Leave this page and open it again to try once more.") }));
+        const writeBtn = document.createElement('button');
+        writeBtn.className = 'je-review-btn je-review-write-btn';
+        writeBtn.textContent = JE.t('reviews_add');
         reviewsSection.appendChild(actionBar);
 
         // Inline form placeholder (hidden until opened)
@@ -592,54 +515,91 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
         const swipeContainer = document.createElement('div');
         swipeContainer.className = 'tmdb-review-swipe-container';
 
-        const openForm = (existingReview: UserReview | null) => {
+        const openForm = (failed = false) => {
             if (!current()) return;
-            formPlaceholder.replaceChildren();
-            const form = createReviewForm(existingReview, async (content, rating) => {
-                if (!current()) return;
-                await saveUserReview(tmdbKey, apiMediaType, content, rating);
-                if (current()) void refreshReviews(contextPage);
-            }, () => { formPlaceholder.replaceChildren(); });
-            formPlaceholder.appendChild(form);
+            const own = ownReview();
+            const form = createReviewForm(JE, { start: unsaved.get(title) ?? own ?? null, adding: !own, unsaved: failed }, draft => {
+                if (current()) save(draft);
+            }, () => { const focusAgain = holdPlace(reviewsSection); unsaved.delete(title); formPlaceholder.replaceChildren(); focusAgain(); });
+            formPlaceholder.replaceChildren(form);
             // Open the details section so the form is visible
             reviewsSection.setAttribute('open', '');
-            form.querySelector<HTMLTextAreaElement>('.je-review-textarea')?.focus();
+            // (After a refusal only from the buttons the press left it on: this form has taken their place. The page may have been scrolled on.)
+            if (!failed || reviewsSection.contains(document.activeElement?.closest('.je-review-edit-btn, .je-review-write-btn') ?? null)) form.querySelector<HTMLElement>(failed ? '.je-review-submit-btn' : '.je-review-textarea')?.focus({ preventScroll: failed });
+        };
+        const save = (draft: ReviewDraft) => {
+            const own = ownReview(), now = new Date().toISOString(), focusAgain = holdPlace(reviewsSection);
+            unsaved.delete(title);
+            formPlaceholder.replaceChildren();
+            changeReview(target, viewer.id, { userId: viewer.id, userName: own?.userName ?? viewer.name, ...draft, createdAt: own?.createdAt ?? now, updatedAt: now },
+                () => saveUserReview(tmdbKey, apiMediaType, draft.content, draft.rating),
+                (error, isLast) => {
+                    console.warn(`${logPrefix} Review not saved:`, error);
+                    // Written anew by now: that one is sent next.
+                    if (!isLast) return null;
+                    unsaved.set(title, draft);
+                    for (const shown of sectionsOf(title)) shown?.writeAgain();
+                    return JE.t('reviews_form_error_save');
+                });
+            focusAgain();
         };
         const deleteReview = async (review: UserReview) => {
             if (!current()) return;
             const isOwn = sameUser(review.userId, viewer.id);
-            const userName = review.userName || 'user';
-            const title = isOwn
+            const userName = review.userName || JE.t('reviews_user');
+            const heading = isOwn
                 ? tWithFallback('reviews_delete_title', 'Delete review')
                 : tWithFallback('reviews_admin_delete_title', 'Delete review (admin)');
             const body = isOwn
                 ? tWithFallback('reviews_delete_confirm', 'Delete your review for this item?')
                 : tWithFallback('reviews_admin_delete_confirm', 'Delete this review by {user}? This cannot be undone.', { user: userName });
-            if (!(await jeConfirm(body, title)) || !current()) return;
-            try {
-                if (isOwn) await deleteUserReview(tmdbKey, apiMediaType);
-                else await adminDeleteUserReview(review.userId, tmdbKey, apiMediaType);
-                if (current()) void refreshReviews(contextPage);
-            } catch (e) {
-                if (!current()) return;
-                // A 403/404/500 must not leave the admin believing the content was moderated.
-                console.error(`${logPrefix} Delete failed`, e);
-                const errTitle = tWithFallback('reviews_delete_error_title', 'Delete failed');
-                const errBody = tWithFallback('reviews_delete_error_body', 'Could not delete the review: {err}', { err: errorShape(e).message || 'Unknown error' });
-                jeAlert(errBody, errTitle);
-                // Re-fetch so the actual current state shows.
-                void refreshReviews(contextPage);
-            }
+            if (!(await jeConfirm(logPrefix, body, heading)) || !current()) return;
+            changeReview(target, review.userId, null,
+                () => isOwn ? deleteUserReview(tmdbKey, apiMediaType) : adminDeleteUserReview(review.userId, tmdbKey, apiMediaType),
+                error => {
+                    // A 403/404/500 must not leave the admin believing the content was moderated.
+                    console.error(`${logPrefix} Delete failed`, error);
+                    const errTitle = tWithFallback('reviews_delete_error_title', 'Delete failed');
+                    const errBody = tWithFallback('reviews_delete_error_body', 'Could not delete the review: {err}', { err: errorShape(error).message || 'Unknown error' });
+                    jeAlert(logPrefix, errBody, errTitle, () => { if (document.activeElement === document.body) focusReviews(contextPage.querySelector('.tmdb-reviews-section')); });
+                    // Re-fetch so the actual current state shows.
+                    if (current()) void refreshReviews(contextPage);
+                    return null;
+                });
+            if (current() && isOwn) writeBtn.focus({ preventScroll: true });
         };
 
-        // User reviews first (distinct border colour), then TMDB/AniList
-        for (const userReview of userReviews) swipeContainer.appendChild(createUserReviewElement(userReview, viewer, review => openForm(review), deleteReview));
-        for (const review of (reviews ?? []).slice(0, 10)) swipeContainer.appendChild(createReviewElement(review));
+        const section: ReviewsSection = {
+            title, users: fetched ?? [],
+            /** User reviews first (distinct border colour), then the outside services' in the order they came. A card that says the same stays. */
+            draw() {
+                const users = shownUsers(), focusAgain = holdPlace(reviewsSection);
+                // (Put in again where it is, the button would lose the focus.)
+                const canWrite = withUsers() && !userReviewsFailed && !ownReview(), others = outside.count();
+                if (!canWrite) writeBtn.remove(); else if (!writeBtn.parentNode) actionBar.append(writeBtn);
+                const count = reviewsTitle(others === null ? '…' : users.length + Number(others));
+                if (summary.dataset.count !== count) summary.innerHTML = summary.dataset.count = count;
+                drawn = drawRows(swipeContainer, [
+                    ...users.map(review => ({ key: `user ${JSON.stringify(review)}`, make: () => createUserReviewElement(review, viewer, () => openForm(), deleteReview) })),
+                    ...outside.shown().map((review, i) => ({ key: `outside ${i}`, make: () => createReviewElement(review) }))
+                ], drawn);
+                focusAgain();
+                // Average user rating next to the TMDB/RT rating chips
+                if (reviewsSection.isConnected) insertAverageChip(contextPage, users);
+            },
+            writeAgain() { if (!formPlaceholder.firstChild) openForm(true); }
+        };
+        sections.set(reviewsSection, section);
+        section.draw();
+        for (const arrival of arrivals) void arrival.then(() => {
+            // (On a page that is hidden, too: it comes back as it is.)
+            if (sameSession() && reviewsSection.isConnected) section.draw();
+        });
         reviewsSection.appendChild(swipeContainer);
 
-        writeBtn?.addEventListener('click', () => {
+        writeBtn.addEventListener('click', () => {
             if (formPlaceholder.querySelector('.je-review-form')) formPlaceholder.replaceChildren();
-            else openForm(ownReview || null);
+            else openForm();
         });
 
         // Read-more toggle; a translated review expands to its translation.
@@ -670,15 +630,12 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
             }
         });
 
-        const insertionAnchor = contextPage.querySelector('.streaming-lookup-container')
-            || contextPage.querySelector('.itemExternalLinks')
-            || contextPage.querySelector('.tagline');
-        if (insertionAnchor?.parentNode) insertionAnchor.parentNode.insertBefore(reviewsSection, insertionAnchor.nextSibling);
-        else console.error(`${logPrefix} Could not find a suitable anchor to insert reviews.`);
+        placeReviews(contextPage, reviewsSection, logPrefix);
+        insertAverageChip(contextPage, shownUsers());
     }
 
     /** The review key for the item: title for Movie/Series, series + season/episode otherwise. */
-    async function resolveTarget(item: DetailsItem | null, mediaType: string | undefined, seriesLookup: (seriesId: string) => Promise<DetailsItem | null>): Promise<ReviewTarget | null> {
+    async function resolveTarget(item: DetailsItem | null, mediaType: string | undefined, seriesLookup: (seriesId: string) => Promise<SeriesIds | null>): Promise<ReviewTarget | null> {
         if (!item) return null;
         if (mediaType === 'Movie' || mediaType === 'Series') {
             const tmdbId = item.ProviderIds.Tmdb;
@@ -706,15 +663,17 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
         try { user = client.getCurrentUser ? await client.getCurrentUser() : null; } catch { user = null; }
         return {
             id: str(field(user, 'Id')) || client.getCurrentUserId() || '',
+            name: str(field(user, 'Name')),
             isAdmin: bool(field(field(user, 'Policy'), 'IsAdministrator')) === true
         };
     }
 
     /**
      * Loads and renders the item's reviews into `page`. Applied only while the
-     * same item's page is still the visible one for the same session.
+     * same item's page is still the visible one for the same session. `again`: what is there stays until this is known,
+     * the outside services' reviews included when it is 'whole'.
      */
-    async function loadInto(page: Element, seriesLookup: (userId: string, seriesId: string) => Promise<DetailsItem | null>, force = false): Promise<void> {
+    async function loadInto(page: Element, seriesLookup: (userId: string, seriesId: string, itemId: string) => Promise<SeriesIds | null>, again: 'users' | 'whole' | false = false): Promise<void> {
         const itemId = hashItemId();
         const userId = currentUserId();
         if (!itemId || !userId) return;
@@ -737,26 +696,32 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
             return;
         }
         if (!current()) return;
-        if (!force && renderedOwners.get(page)?.current() && page.querySelector('.tmdb-reviews-section')) return;
-        const target = await resolveTarget(item, mediaType, seriesId => seriesLookup(userId, seriesId));
+        if (!again && renderedOwners.get(page)?.current() && page.querySelector('.tmdb-reviews-section')) return;
+        const target = await resolveTarget(item, mediaType, seriesId => seriesLookup(userId, seriesId, itemId));
         if (!target || !mediaType || !current()) return;
-        const [externalReviews, userReviews, viewer] = await Promise.all([
-            // TMDB and AniList reviews are movie/series only
-            fetchExternalReviews(item, target.tmdbKey, mediaType),
-            userReviewsEnabled ? fetchUserReviews(target.tmdbKey, target.apiMediaType) : Promise.resolve([]),
-            fetchViewer()
+        // TMDB and AniList reviews are movie/series only, and can take their time: they join the section, whose place they do not change.
+        const services = fetchExternalReviews(item, target.tmdbKey, mediaType), outside = outsideReviews(services.length);
+        const arrivals = services.map(service => service.then(reviews => { outside.take(reviews); }));
+        if (!again) showTitle(page);
+        const known = changes.asking();
+        const [userReviews, viewer] = await Promise.all([
+            withUsers() ? fetchUserReviews(target.tmdbKey, target.apiMediaType) : Promise.resolve([]),
+            fetchViewer(),
+            ...(again === 'whole' ? arrivals : [])
         ]);
-        if (!current()) return;
-        addReviewsToPage(externalReviews, userReviews, page, target, viewer);
-        renderedOwners.set(page, lease);
-        // Bust the poster tag cache for this item so the overlay updates
-        const invalidateTags = ctx.peer('invalidateUserReviewTagCache'); if (typeof invalidateTags === 'function') invalidateTags(target.tmdbKey);
+        // Whoever began to write meanwhile goes on.
+        if (!current() || (again && page.querySelector('.je-review-form'))) return;
+        if (userReviews) known(change => change.title !== titleOf(target));
+        addReviewsToPage(outside, arrivals, userReviews, page, target, viewer);
+        // Reviews that could not be read are asked for again when the page is shown again.
+        if (userReviews) renderedOwners.set(page, { current: lease.current, item }); else renderedOwners.delete(page);
+        dropTagRating(target);
     }
 
     /** Re-fetches and re-renders after a mutation (series looked up directly, as before). */
-    async function refreshReviews(contextPage: Element): Promise<void> {
+    async function refreshReviews(contextPage: Element, again: 'users' | 'whole' = 'users'): Promise<void> {
         try {
-            await loadInto(visibleDetailPage() || contextPage, async (userId, seriesId) => decodeDetailsItem(await api().getItem(userId, seriesId)), true);
+            await loadInto(visibleDetailPage() || contextPage, async (userId, seriesId) => decodeDetailsItem(await api().getItem(userId, seriesId)), again);
         } catch (err) {
             console.error(`${logPrefix} Failed to refresh reviews:`, err);
         }
@@ -768,12 +733,37 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
             renderedOwners.delete(visiblePage);
         }
         try {
-            // Series lookups go through the shared item cache.
-            await loadInto(visiblePage, (userId, seriesId) => lookupDetailsItem(JE.helpers, seriesId, true, userId));
+            await loadInto(visiblePage, (userId, seriesId, itemId) => lookupSeriesIds(JE.helpers, itemId, seriesId, userId));
         } catch (error) {
             console.error(`${logPrefix} Error processing page:`, error);
         }
     }
+    /** Pages Jellyfin keeps hidden are filled again when they are shown. Returns the one on screen. */
+    function clearHiddenPages(): HTMLElement | null {
+        const page = visibleDetailPage();
+        for (const block of document.querySelectorAll('.tmdb-reviews-section, .je-avg-user-rating-chip')) if (!page?.contains(block)) block.remove();
+        return page;
+    }
+    /**
+     * A guard or a reveal choice changed. Reviews on their way were asked for under the old one, and what is on the page
+     * goes at once when it is guarded now. Else the page is read again, which leaves reviews already there as they are.
+     */
+    async function applyGuardChange(): Promise<void> {
+        const page = clearHiddenPages();
+        if (!page) return;
+        const shown = renderedOwners.get(page);
+        if (shown?.current() && await shouldSuppressForSpoilerMode(shown.item, shown.item.Type) && renderedOwners.get(page) === shown) {
+            removeReviewsSection(page);
+            renderedOwners.delete(page);
+        } else await processPage(visibleDetailPage());
+    }
+    const guardChanges = new AbortController();
+    undo(() => { guardChanges.abort(); });
+    window.addEventListener('je:spoiler-state-changed', () => {
+        pageLoads = new WeakMap();
+        // The event comes with the server's answer; a task later the guard has recorded the change.
+        setTimeout(() => { if (!guardChanges.signal.aborted) void applyGuardChange(); }, 0);
+    }, { signal: guardChanges.signal });
     function injectCss(): void {
         const styleId = 'tmdb-reviews-enhanced-styles';
         if (document.getElementById(styleId)) return;
@@ -781,226 +771,29 @@ JE.initializeReviewsScript = function initializeReviewsScript() {
         style.id = styleId;
         style.textContent = REVIEWS_CSS;
         document.head.appendChild(style);
+        undo(() => { style.remove(); });
     }
 
     injectCss();
-    // Emby.Page.onViewShow for reliable page navigation detection
-    const unregister = JE.helpers.onViewPage(async (_view, element, hash) => {
-        if (!JE.pluginConfig.ShowReviews && !JE.pluginConfig.ShowUserReviews && !JE.pluginConfig.ShowAnilistReviews) {
-            unregister?.();
-            return;
-        }
-        const hasItemId = window.location.hash.includes('id=') || (typeof hash === 'string' && hash.includes('id='));
-        const isItemDetailElement = !!element && (element.id === 'itemDetailPage' || element.classList.contains('itemDetailPage'));
-        if (!hasItemId && !isItemDetailElement) return;
-        // Wait for the page to be visible
-        await new Promise<void>(resolve => setTimeout(resolve, 150));
-        const visiblePage = visibleDetailPage();
-        if (visiblePage) void processPage(visiblePage);
-    }, { pages: null, fetchItem: false, immediate: true });
-};
+    undo(onDetailsDrawn(JE.helpers, page => { void processPage(page); }));
 
+    return ({ config, settings, answers, words }) => {
+        // Somebody who opens or closes the reviews chooses it for every page, on each of their devices.
+        if (settings.has('reviewsExpandedByDefault')) for (const section of document.querySelectorAll<HTMLDetailsElement>('.tmdb-reviews-section')) section.open = !!JE.currentSettings?.reviewsExpandedByDefault;
+        if (!config.size && !answers && !words) return;
+        getTranslationLanguages = askTranslationLanguages();
+        if (words) tFallbackWarned.clear();
+        const page = clearHiddenPages();
+        if (page) void refreshReviews(page, 'whole');
+    };
+}
 
-const REVIEWS_CSS = `
-                .je-msym-rounded {
-                    font-family: 'JE Material Symbols Rounded';
-                    font-weight: normal;
-                    font-style: normal;
-                    line-height: 1;
-                    letter-spacing: normal;
-                    text-transform: none;
-                    display: inline-block;
-                    white-space: nowrap;
-                    word-wrap: normal;
-                    direction: ltr;
-                    -webkit-font-feature-settings: 'liga';
-                    font-feature-settings: 'liga';
-                    -webkit-font-smoothing: antialiased;
-                }
-                /* Some themes style .detailSection as a grid, and a flex/grid
-                   item's default min-width is auto — so this section's
-                   horizontally-scrolling card row can report its full
-                   unscrolled width as intrinsic size and blow out past the
-                   viewport. width:100%+min-width:0 here and on the swipe
-                   container below keep both pinned to the available width. */
-                .tmdb-reviews-section { margin: 2em 0 1em 0; display: flex !important; flex-direction: column; width: 100%; min-width: 0;}
-                .tmdb-reviews-section summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; user-select: none; -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; -webkit-tap-highlight-color: transparent;}
-                .tmdb-reviews-section summary .expand-icon { color: rgba(255, 255, 255,.8);transition: transform 0.2s ease-in-out;}
-                .tmdb-reviews-section[open] summary .expand-icon { transform: rotate(180deg);}
-                .tmdb-review-swipe-container {
-                    display: flex;
-                    overflow-x: auto;
-                    gap: 1.2em;
-                    padding: 1em 0.5em;
-                    scroll-snap-type: x mandatory;
-                    width: 100%;
-                    min-width: 0;
-                }
-                .tmdb-review-card {
-                    flex: 0 0 85%;
-                    max-width: 500px;
-                    background: rgba(0, 0, 0, 0.3);
-                    border-radius: 8px;
-                    border-left: 4px solid rgb(1, 180, 228);
-                    padding: 1.5em;
-                    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-                    scroll-snap-align: start;
-                    display: flex;
-                    flex-direction: column;
-                }
-                .je-anilist-review-card { border-left-color: rgb(61, 180, 242); }
-                .je-review-source { color: rgb(1, 180, 228); display: inline-flex; align-items: center; gap: 0.3em; }
-                .je-anilist-review-card .je-review-source { color: rgb(61, 180, 242); }
-                .je-review-source-logo { width: 1.1em; height: 1.1em; border-radius: 3px; }
-                .je-user-review-card {
-                    border-left-color: rgb(94, 213, 95);
-                    background: rgba(10, 26, 10, 0.52);
-                }
-                @media (min-width: 768px) { .tmdb-review-card { flex-basis: 400px; } }
-                .tmdb-review-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1em; }
-                .je-user-review-header { align-items: center; gap: 0.75em; }
-                .tmdb-review-author-info { display: flex; flex-direction: column; gap: 0.3em; flex: 1; }
-                .tmdb-review-author { color: #fff; font-size: 1.1em; font-weight: 600; }
-                .tmdb-review-date { color: #aaa; font-size: 0.9em; display: flex; align-items: center; gap: 0.4em; }
-                .tmdb-review-rating { display: inline-flex; align-items: center; color: #ffd700; background: rgba(255, 215, 0, 0.1); padding: 0.2em 0.5em; border-radius: 4px; gap: 0.2em;}
-                .je-user-review-rating {
-                    white-space: nowrap;
-                    background: rgba(94, 213, 95, 0.12);
-                    color: #ffd700;
-                }
-                .je-user-star-rating { display: inline-flex; align-items: center; gap: 0.02em; }
-                .je-star-icon { position: relative; display: inline-block; width: 1em; height: 1em; color: rgba(255, 255, 255, 0.28); }
-                .je-star-icon svg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; }
-                .je-star-icon-fill { color: #ffd700; }
-                .je-user-star-rating .je-star-icon { width: 1.05em; height: 1.05em; vertical-align: middle; }
-                .tmdb-review-content-wrapper { flex-grow: 1; line-height: 1.7; overflow-y: auto; color: #ddd; font-size: 0.95em; }
-                .tmdb-review-text { word-wrap: break-word; }
-                .tmdb-review-text strong { color: #fff; font-weight: 600; }
-                .tmdb-review-text em { font-style: italic; color: #e0e0e0; }
-                .tmdb-review-text del { text-decoration: line-through; opacity: 0.7; }
-                .tmdb-review-text code { background: rgba(255, 255, 255, 0.1); padding: 2px 6px; border-radius: 3px; font-family: monospace; font-size: 0.9em; color: #ffa500; }
-                .tmdb-review-text blockquote { border-left: 3px solid rgb(1, 180, 228); padding-left: 1em; margin: 0.8em 0; color: #aaa; font-style: italic; }
-                .tmdb-review-text h1, .tmdb-review-text h2, .tmdb-review-text h3, .tmdb-review-text h4, .tmdb-review-text h5, .tmdb-review-text h6 { color: #fff; margin: 0.8em 0 0.4em 0; font-weight: 600; }
-                .tmdb-review-text h1 { font-size: 1.5em; }
-                .tmdb-review-text h2 { font-size: 1.3em; }
-                .tmdb-review-text h3 { font-size: 1.15em; }
-                .tmdb-review-text h4, .tmdb-review-text h5, .tmdb-review-text h6 { font-size: 1.05em; }
-                .tmdb-review-text ul, .tmdb-review-text ol { margin: 0.5em 0; padding-left: 1.5em; }
-                .tmdb-review-text li { margin: 0.3em 0; }
-                .tmdb-review-text hr { border: none; border-top: 1px solid rgba(255, 255, 255, 0.2); margin: 1em 0; }
-                .tmdb-review-text a { color: rgb(1, 180, 228); text-decoration: underline; }
-                .tmdb-review-text a:hover { color: rgb(50, 200, 250); }
-                /* emby-linkbutton gives links button padding, margin and weight, which breaks line spacing */
-                .tmdb-review-text a[is="emby-linkbutton"] { display: inline !important; padding: 0 !important; margin: 0 !important; min-width: 0 !important; font-weight: inherit !important; vertical-align: baseline !important; }
-                .tmdb-review-toggle { color: rgb(1, 180, 228); font-weight: bold; cursor: pointer; text-decoration: underline; margin-left: 0.3em; }
-                .je-review-translate { display: inline-flex; align-items: center; gap: 0.3em; margin-top: 0.5em; color: rgb(1, 180, 228); font-size: 0.9em; cursor: pointer; }
-                .je-review-translate .je-msym-rounded { font-size: 1.3em; }
-                .je-review-translate-label { text-decoration: underline; }
-
-                /* User avatar */
-                .je-user-avatar-wrapper { flex-shrink: 0; }
-                .je-user-avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; border: 2px solid rgb(94, 213, 95); display: block; }
-
-                /* Action bar */
-                .je-review-action-bar { padding: 0.5em 0.5em 0; display: flex; gap: 0.75em; } .je-review-unavailable { opacity: 0.75; font-size: 0.9em; }
-                .je-user-review-actions { display: flex; gap: 0.5em; flex-shrink: 0; }
-
-                /* Shared button style */
-                .je-review-btn {
-                    background: rgba(255,255,255,0.08);
-                    border: 1px solid rgba(255,255,255,0.15);
-                    border-radius: 6px;
-                    color: #fff;
-                    cursor: pointer;
-                    font-size: 0.85em;
-                    padding: 0.35em 0.9em;
-                    transition: background 0.15s;
-                }
-                .je-review-btn:hover { background: rgba(255,255,255,0.15); }
-                .je-review-write-btn { border-color: rgb(94, 213, 95); color: rgb(94, 213, 95); }
-                .je-review-write-btn:hover { background: rgba(94, 213, 95, 0.15); }
-                .je-review-edit-btn, .je-review-delete-btn, .je-review-submit-btn, .je-review-cancel-btn {
-                    width: 2.4em;
-                    height: 2.4em;
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: center;
-                    padding: 0;
-                }
-                .je-review-edit-btn .material-icons, .je-review-delete-btn .material-icons, .je-review-submit-btn .material-icons, .je-review-cancel-btn .material-icons, .je-star-clear-btn .material-icons { font-size: 18px; }
-                .je-review-edit-btn { border-color: rgb(94, 213, 95); color: rgb(94, 213, 95); }
-                .je-review-delete-btn { border-color: rgb(244, 67, 54); color: rgb(244, 67, 54); }
-                .je-review-delete-btn:hover { background: rgba(244, 67, 54, 0.15); }
-
-                /* Inline review form */
-                .je-review-form-placeholder { padding: 0 0.5em; }
-                .je-review-form {
-                    background: rgba(0,0,0,0.4);
-                    border: 1px solid rgba(94, 213, 95, 0.4);
-                    border-radius: 8px;
-                    padding: 1.2em;
-                    margin: 0.75em 0;
-                    display: flex;
-                    flex-direction: column;
-                    gap: 0.75em;
-                }
-                .je-review-form-title { margin: 0; font-size: 1em; color: #fff; font-weight: 600; }
-                .je-review-star-picker { display: flex; align-items: center; gap: 0.3em; }
-                .je-star-btn {
-                    display: inline-flex;
-                    align-items: center;
-                    background: none;
-                    border: none;
-                    cursor: pointer;
-                    padding: 0;
-                    line-height: 1;
-                    transition: transform 0.1s;
-                }
-                .je-star-btn .je-star-icon { width: 1.6em; height: 1.6em; pointer-events: none; }
-                .je-star-btn:hover { transform: scale(1.2); }
-                .je-star-clear-btn {
-                    background: rgba(255,255,255,0.08);
-                    border: 1px solid rgba(255,255,255,0.15);
-                    border-radius: 6px;
-                    cursor: pointer;
-                    color: rgba(255,255,255,0.7);
-                    width: 2.2em;
-                    height: 2.2em;
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: center;
-                    padding: 0;
-                }
-                .je-star-clear-btn:hover { background: rgba(255,255,255,0.15); }
-                .je-star-label { color: #ffd700; font-size: 0.9em; margin-left: 0.25em; min-width: 2.5em; }
-                .je-review-textarea {
-                    width: 100%;
-                    min-height: 100px;
-                    resize: vertical;
-                    background: rgba(255,255,255,0.06);
-                    border: 1px solid rgba(255,255,255,0.15);
-                    border-radius: 6px;
-                    color: #fff;
-                    font-size: 0.95em;
-                    padding: 0.6em 0.8em;
-                    box-sizing: border-box;
-                    font-family: inherit;
-                    line-height: 1.5;
-                }
-                .je-review-textarea:focus { outline: none; border-color: rgb(94, 213, 95); }
-                .je-review-char-counter { font-size: 0.8em; color: rgba(255,255,255,0.4); text-align: right; }
-                .je-review-form-btns { display: flex; gap: 0.75em; }
-                .je-review-submit-btn { border-color: rgb(94, 213, 95); color: rgb(94, 213, 95); }
-                .je-review-submit-btn:hover { background: rgba(94, 213, 95, 0.15); }
-                .je-review-submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-                .je-review-form-error { color: rgb(244, 67, 54); font-size: 0.85em; min-height: 1em; }
-
-                /* Average user rating chip in item details */
-                .je-avg-user-rating-chip .starIcon { color: #e91e8c !important; }
-                /* Remove the padding coming from using critic rating container */
-                .je-avg-user-rating-chip { padding-left: 0 !important; }
-                /* Remove the % added by ElegantFin Theme */
-                .mediaInfoCriticRating.mediaInfoItem.je-avg-user-rating-chip::after {
-                    content: "";
-                }
-            `;
+JE.initializeReviewsScript = liveFeature(JE, {
+    name: 'reviews',
+    config: ['ShowReviews', 'ShowUserReviews', 'ShowAnilistReviews', 'ReviewTranslation*'],
+    settings: ['reviewsExpandedByDefault'], answers: true, words: true,
+    enabled: () => withTmdb() || withUsers() || withAnilist(),
+    // A review is being written.
+    busy: () => !!document.querySelector('.je-review-form'),
+    start: initializeReviewsScript
+});

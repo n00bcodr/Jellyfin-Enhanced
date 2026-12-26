@@ -13,29 +13,43 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 | `features-remove-home.ts` | `js/enhanced/homeremoval/features-remove-home.js` | 36 |
 | `features-remove-multiselect.ts` | `js/enhanced/homeremoval/features-remove-multiselect.js` | 37 |
 | `hidden-content-buttons.ts` | `js/enhanced/hiddencontent/hidden-content-buttons.js` | 48 |
-| `hidden-content-custom-tab.ts` | `js/enhanced/hiddencontent/hidden-content-custom-tab.js` | 57 |
+| `hidden-content-custom-tab.ts` | `js/enhanced/hiddencontent/hidden-content-custom-tab.js` | 58 |
 | `hidden-content-data.ts` | `js/enhanced/hiddencontent/hidden-content-data.js` | 42 |
 | `hidden-content-dialogs.ts` | `js/enhanced/hiddencontent/hidden-content-dialogs.js` | 45 |
 | `hidden-content-filter.ts` | `js/enhanced/hiddencontent/hidden-content-filter.js` | 47 |
 | `hidden-content-init.ts` | `js/enhanced/hiddencontent/hidden-content-init.js` | 49 |
-| `hidden-content-page-admin.ts` | `js/enhanced/hiddencontent/hidden-content-page-admin.js` | 52 |
-| `hidden-content-page-cards.ts` | `js/enhanced/hiddencontent/hidden-content-page-cards.js` | 53 |
-| `hidden-content-page-init.ts` | `js/enhanced/hiddencontent/hidden-content-page-init.js` | 56 |
-| `hidden-content-page-nav.ts` | `js/enhanced/hiddencontent/hidden-content-page-nav.js` | 55 |
-| `hidden-content-page-render.ts` | `js/enhanced/hiddencontent/hidden-content-page-render.js` | 54 |
-| `hidden-content-page-state.ts` | `js/enhanced/hiddencontent/hidden-content-page-state.js` | 50 |
-| `hidden-content-page-styles.ts` | `js/enhanced/hiddencontent/hidden-content-page-styles.js` | 51 |
+| `hidden-content-page-admin.ts` | `js/enhanced/hiddencontent/hidden-content-page-admin.js` | 53 |
+| `hidden-content-page-cards.ts` | `js/enhanced/hiddencontent/hidden-content-page-cards.js` | 54 |
+| `hidden-content-page-entry.ts` | `js/enhanced/hiddencontent/hidden-content-page-entry.js` | 50 |
+| `hidden-content-page-init.ts` | `js/enhanced/hiddencontent/hidden-content-page-init.js` | 57 |
+| `hidden-content-page-nav.ts` | `js/enhanced/hiddencontent/hidden-content-page-nav.js` | 56 |
+| `hidden-content-page-render.ts` | `js/enhanced/hiddencontent/hidden-content-page-render.js` | 55 |
+| `hidden-content-page-state.ts` | `js/enhanced/hiddencontent/hidden-content-page-state.js` | 51 |
+| `hidden-content-page-styles.ts` | `js/enhanced/hiddencontent/hidden-content-page-styles.js` | 52 |
 | `hidden-content-panel.ts` | `js/enhanced/hiddencontent/hidden-content-panel.js` | 46 |
 | `hidden-content-save.ts` | `js/enhanced/hiddencontent/hidden-content-save.js` | 43 |
 | `hidden-content-styles.ts` | `js/enhanced/hiddencontent/hidden-content-styles.js` | 44 |
-| `settings/ui-panel-hidden-content.ts` | `js/enhanced/settingspanel/ui-panel-hidden-content.js` | 73 |
+| `settings/ui-panel-hidden-content.ts` | `js/enhanced/settingspanel/ui-panel-hidden-content.js` | 74 |
 
 ## Public API and global slots
 
 `public-api.ts` is the only module another feature may import, and only with `import type` (feature-boundaries rule 1). It holds types only, no runtime code.
 
-- Facades this feature publishes on `window.JellyfinEnhanced`: `hiddenContent`; `homeRemoval` (step C4: `buildNativeActionSheetItem`, forwarded from its `features` slot, for Media Tags' item menu).
+- Facades this feature publishes on `window.JellyfinEnhanced`: `hiddenContent`; `homeRemoval` (step C4), which forwards three members of its `features` slot: `buildNativeActionSheetItem` (Media Tags' and arr Search's item menus), `fitRemoveItemToMenu` (arr Search's item menu) and `showNotification` (arr Search's reports when toasts are off).
 - `JE.internals` slots it owns (`tests/frontend/architecture/internals-owners.json`): `features`, `hiddenContent`, `hiddenContentPage`, `hiddenContentRuntime`.
+
+## The page's long lists
+
+The page draws only the cards near the screen (`shared/grow-list.ts`) and keeps a drawn card for as long as its entry is unchanged, so typing in the search box and coming back make few new elements. A group's items are drawn when it is opened.
+
+## While the page starts
+
+The list of what is hidden is there a good while before these scripts. Until `hidden-content-init.ts` has gone over the page, the loader takes hidden titles off it
+(`bootstrap/loader/early-hiding.ts`): with the class `je-hidden`, by the same ids, rows and filters as `hidden-content-filter.ts`. A change to what the filter covers belongs in both.
+
+## On an open page
+
+`hidden-content-init.ts` follows the administrator's switch and the user's list before anything is drawn. `hidden-content-page-admin.ts` follows the switch for the administrators' view: another user's list leaves the page at once. When Hidden Content itself is switched off, `hidden-content-page-init.ts` empties the page; the one with its own address goes to Home.
 
 ## Settings / admin UI
 

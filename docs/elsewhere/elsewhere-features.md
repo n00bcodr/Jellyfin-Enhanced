@@ -8,7 +8,7 @@ You can set up provider lookup, TMDB reviews, release dates, and reviews from yo
 
 !!! note "API key requirements"
 
-    TMDB reviews and release dates need the **TMDB API Key**. Provider lookup uses the same key, or, if no TMDB key is set and the Seerr integration is enabled, Seerr's own streaming-provider data. Per-season providers need a TMDB key. User-written reviews stay on your server and need no API key.
+    TMDB reviews and release dates need the **TMDB API Key**. Provider lookup uses the same key, or, if no TMDB key is set and the Seerr integration is enabled, Seerr's own streaming-provider data, for users with a linked Seerr account; others do not see the panel. Per-season providers need a TMDB key. User-written reviews stay on your server and need no API key.
 
 ## Streaming Provider Lookup
 
@@ -21,7 +21,7 @@ See which subscription services carry a movie or series in your default search c
 1. After an admin completes [setup](elsewhere-settings.md#setup), open a movie or series detail page with a TMDB external link.
 2. Find the provider panel, normally just below the external links.
 3. Read **Also available in {region} on:** and its provider badges, or **Not available on any streaming services in {region}**. An admin can replace the unavailable heading with a custom message and optional icon.
-4. Use the gear icon to open **Search Settings**, choose countries and providers, and click **Save**. Reload or revisit the page to update automatic results.
+4. Use the gear icon to open **Search Settings**, choose countries and providers, and click **Save**. The automatic results update at once.
 5. Use the magnifying-glass icon to search manually. Available countries get separate blocks; unavailable countries share one block. Use the close icons to dismiss blocks. Searching again replaces the previous manual results.
 
 ![Custom Elsewhere heading above a manual search result with no streaming providers in United Kingdom](../images/elsewhere/providers-unavailable.webp)
@@ -55,7 +55,7 @@ Every option and default is in [Elsewhere settings → Configuration Options](el
 
 ??? info "Grouping and fallbacks"
 
-    Grouping uses integer-numbered Jellyfin seasons returned for you. Admin filtering happens first. Regular seasons without matching providers fall back to filtered series providers; specials without matching providers are left out of grouping. If every considered season has the same provider set, the display stays at series level.
+    Grouping uses integer-numbered Jellyfin seasons returned for you. Admin filtering happens first. Regular seasons without provider data fall back to filtered series providers; a season that is only on filtered-out providers shows none. Specials without matching providers are left out of grouping. If every considered season has the same provider set, it is shown without season labels.
 
     Alternate orders, manual searches, and Seerr cards use title-level availability. See [Per-season providers](elsewhere-settings.md#per-season-providers) for the requirements for showing the panel and its fallbacks.
 
@@ -66,8 +66,8 @@ Give the unavailable-provider heading your own message and optional icon. It app
 #### How to use
 
 1. As an admin, open [**Custom Branding** in the **Elsewhere & Reviews** tab](../open-in-jellyfin.md?tab=elsewhere&card=elsewhere-streaming-providers).
-2. Enter a message, then click **Save Settings**. For an icon, upload an image under **Upload Icon** or enter an image URL; an uploaded icon is used in place of the URL.
-3. Reload the detail page.
+2. Enter a message; it saves when you leave the box. For an icon, upload an image under **Upload Icon** or enter an image URL; an uploaded icon is used in place of the URL.
+3. Open a title that streams nowhere in your region to see it.
 
 Every option and default is in [Elsewhere settings → Configuration Options](elsewhere-settings.md#configuration-options).
 
@@ -81,9 +81,9 @@ Share your thoughts and star ratings with other viewers on your Jellyfin server.
 
 ### How to use
 
-1. An admin opens [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=user-reviews), turns on **Enable User Written Reviews**, and clicks **Save Settings**. Reload the client after changing the configuration.
+1. An admin opens [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=user-reviews), turns on **Enable User Written Reviews**.
 2. Open an eligible item and expand **Reviews ({count})**.
-3. Click **Write a Review** (shown only when you have no review for this item), enter text and/or choose a rating, then click the save icon. Click a star's left half for a half-star value or its right half for a full value. Use the close icon beside the stars to clear a rating, or the form's close icon to cancel.
+3. Click **Write a Review** (shown only when you have no review for this item), enter text and/or choose a rating, then click the save icon. Click a star's left half for a half-star value or its right half for a full value. From the keyboard, **Enter** on a star gives the full value and the arrow keys change it by half a star. Use the close icon beside the stars to clear a rating, or the form's close icon to cancel.
 4. Use your card's **Edit** icon to update the review or **Delete** to remove it after confirmation. You have one review per movie, series, season, or episode; saving again updates it.
 
 ![Write a Review form with a 4.5-star rating, review text, character counter, and save and cancel icons](../images/elsewhere/user-review-form.webp)
@@ -100,11 +100,7 @@ Your server's review cards appear before TMDB cards. They have green borders, au
 
 !!! note "Review requirements and limits"
 
-    Movies and series need TMDB IDs. Season and episode pages need the parent series' TMDB ID and the relevant season/episode numbers. Reviews accept up to 2,000 characters and/or a rating from 1–5 stars in half-star increments.
-
-!!! warning "Choose at least 1 star"
-
-    The picker offers 0.5 on the left half of the first star, but the server rejects that value. Choose at least 1 star or clear the rating for a text-only review.
+    Movies and series need TMDB IDs. Season and episode pages need the parent series' TMDB ID and the relevant season/episode numbers. Reviews accept up to 2,000 characters and/or a rating from half a star to 5 stars in half-star increments.
 
 ??? note "Visibility, moderation, and averages"
 
@@ -122,8 +118,8 @@ Read TMDB community reviews on movie and series detail pages. You can browse the
 
 1. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**, then the [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=tmdb-reviews) tab.
 2. Enter and test the shared **TMDB API Key**. Keep **Enable Elsewhere** on to edit the TMDB-review controls in the admin UI.
-3. Turn on **Show TMDB Reviews**, optionally turn on **Expand reviews by default**, and click **Save Settings**.
-4. Reload the client, open a movie or series with a TMDB ID, and expand **Reviews ({count})**. Scroll horizontally through the cards; use **Read More** or **Read Less** for long text.
+3. Turn on **Show TMDB Reviews** and optionally turn on **Expand reviews by default**.
+4. Open a movie or series with a TMDB ID, and expand **Reviews ({count})**. Scroll horizontally through the cards; use **Read More** or **Read Less** for long text.
 
 Admin settings in **Elsewhere & Reviews**; every option and default is in [Elsewhere settings → Configuration Options](elsewhere-settings.md#configuration-options).
 
@@ -155,8 +151,8 @@ Read the top AniList user reviews for anime on movie and series detail pages. Th
 ### How to use
 
 1. Make sure AniList is a metadata provider for your anime library (for example with the Jellyfin AniList plugin), so each item has an AniList ID.
-2. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**, then the [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=anilist) tab, turn on **Show AniList Reviews**, and click **Save Settings**.
-3. Reload the client, open an anime movie or series that has an AniList ID, and expand **Reviews ({count})**.
+2. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**, then the [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=anilist) tab, turn on **Show AniList Reviews**.
+3. Open an anime movie or series that has an AniList ID, and expand **Reviews ({count})**.
 
 Every option and default is in [Elsewhere settings → AniList Reviews](elsewhere-settings.md#anilist-reviews).
 
@@ -182,7 +178,7 @@ Translate English TMDB and AniList reviews into your Jellyfin language. Each rev
 
 !!! warning "Only shown when your display language is not English"
 
-    The **Translate** button appears only for users whose Jellyfin display language is **not English**. With an English display language there is nothing to translate into, so the button is never shown, even when the setting is on. To try it, switch your own display language to another language (for example French) and reload.
+    The **Translate** button appears only for users whose Jellyfin display language is **not English**. With an English display language there is nothing to translate into, so the button is never shown, even when the setting is on. To try it, switch your own display language to another language (for example French).
 
 | Original review (English) | After clicking **Translate** (French display language) |
 | --- | --- |
@@ -190,9 +186,9 @@ Translate English TMDB and AniList reviews into your Jellyfin language. Each rev
 
 ### How to use
 
-1. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**, then the [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=review-translation) tab, turn on **Enable Review Translation**, and click **Save Settings**.
+1. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**, then the [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=review-translation) tab, turn on **Enable Review Translation**.
 2. Optionally set a **LibreTranslate URL** so browsers without a built-in translator can translate too.
-3. Make sure your Jellyfin display language is **not English** (the button never shows for English), then reload the client and expand **Reviews ({count})** on a title that has reviews.
+3. Make sure your Jellyfin display language is **not English** (the button never shows for English), then expand **Reviews ({count})** on a title that has reviews.
 
 Every option and default is in [Elsewhere settings → Review Translation](elsewhere-settings.md#review-translation).
 
@@ -226,8 +222,8 @@ See movie release dates or television air dates beside the item's other metadata
 ### How to use
 
 1. In [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=tmdb), configure the shared **TMDB API Key**.
-2. Under [**Release Dates**](../open-in-jellyfin.md?tab=elsewhere&card=release-dates), turn on **Show Release/Air Date** and click **Save Settings**.
-3. Reload the client and open a movie, series, season, or episode with the required TMDB metadata. Hover over a movie chip to see **Cinema Release**, **Digital Release**, or **Physical Release**; television chips use **Episode**.
+2. Under [**Release Dates**](../open-in-jellyfin.md?tab=elsewhere&card=release-dates), turn on **Show Release/Air Date**.
+3. Open a movie, series, season, or episode with the required TMDB metadata. Hover over a movie chip to see **Cinema Release**, **Digital Release**, or **Physical Release**; television chips use **Episode**.
 
 Admin settings in **Elsewhere & Reviews**; every option and default is in [Elsewhere settings → Configuration Options](elsewhere-settings.md#configuration-options).
 
@@ -254,8 +250,8 @@ Provider logos on Jellyfin Enhanced's Seerr cards help you check subscription av
 
 1. Complete [Seerr connection setup](../seerr/seerr-settings.md).
 2. Configure the shared **TMDB API Key** in [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=tmdb).
-3. Open [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=discovery-ui-extras), turn on **Show Streaming Providers on Posters**, and click **Save Settings**.
-4. Reload the client and browse JE's Seerr cards.
+3. Open [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=discovery-ui-extras), turn on **Show Streaming Providers on Posters**.
+4. Browse JE's Seerr cards.
 
 Every option and default is in [Elsewhere settings → Integration with Seerr](elsewhere-settings.md#integration-with-seerr).
 

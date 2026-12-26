@@ -1,0 +1,42 @@
+{
+  "_comment": "W1-W4: tests that sleep, measure real time, set a limit a busy machine reaches, or are skipped without saying why. Ratchet recorded by tests/frontend/guards/record.mjs: {file: {\"<rule> <scope>[ <detail>]\": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead. Triage: artifacts/restructure-plan/step-logs/canopy-k2-triage.md.",
+  "tests/backend/Features/DetailsProviders/TitleGateScenario.cs": {
+    "W2-measure Leave": 3,
+    "W2-measure SpinUntilReleased": 2
+  },
+  "tests/backend/Features/MediaTags/PosterTags/TagCacheStringSharingTests.cs": {
+    "W2-measure Load": 1
+  },
+  "tests/browser/awards-navigation.spec.cjs": {
+    "W3-limit prepare": 1
+  },
+  "tests/browser/language-navigation.spec.cjs": {
+    "W3-limit prepare": 1
+  },
+  "tests/browser/settings-panel.spec.cjs": {
+    "W3-limit setup": 1
+  },
+  "tests/poster/parity/PosterTagParity/Program.cs": {
+    "W2-measure ControllerDefaults": 1
+  },
+  "tests/poster/parity/status-expected.mjs": {
+    "W1-sleep (module)": 1
+  },
+  "tests/poster/parity/web-expected.mjs": {
+    "W1-sleep sleep": 1
+  },
+  "tests/poster/pipeline/Program.cs": {
+    "W1-sleep TimeWait": 1,
+    "W1-sleep WaitUntil": 1,
+    "W2-measure TimeWait": 5,
+    "W2-measure WaitUntil": 2,
+    "W3-limit TimeWait": 1,
+    "W3-limit Tracked": 1
+  },
+  "tests/poster/rendering/Program.cs": {
+    "W1-sleep DisposeUnderLoad": 1,
+    "W2-measure FallbackChurn": 1,
+    "W2-measure LongText": 1,
+    "W2-measure Measure": 2
+  }
+}

@@ -1,6 +1,7 @@
 // L1–L6: long-lived collections are bounded, global listeners, observers and intervals are torn down, retries are
 // capped and object URLs are revoked (leaks.mjs). Ratcheted by leak-guard-baseline.json. Adapted from Jellyfin
 // Canopy's src/test/leak-guard.test.ts (GPL-3.0).
+// je-test: with client-sources
 import test from 'node:test';
 import { guard } from './guards.mjs';
 import { clientProject } from './lib.mjs';

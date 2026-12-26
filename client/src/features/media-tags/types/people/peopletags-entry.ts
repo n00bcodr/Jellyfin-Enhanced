@@ -1,4 +1,7 @@
 import { mediaTagsContext } from '../../host';
+import { followPeopleTags } from './people-live';
 import { createPeopleTags } from './peopletags';
 
-createPeopleTags(mediaTagsContext());
+const ctx = mediaTagsContext();
+createPeopleTags(ctx);
+followPeopleTags(ctx);

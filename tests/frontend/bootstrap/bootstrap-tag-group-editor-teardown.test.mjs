@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../helpers/harness.mjs';
+import { lostBesideHas, rules, selectors, watchesEverything, withoutHas } from '../helpers/css-rules.mjs';
+import { withoutIs } from '../helpers/old-selectors.mjs';
 
 /**
  * The real panel host (ui-panel.js) with the real Media Tags hub in it (its
@@ -54,6 +56,9 @@ function setup(t) {
   };
 }
 
+/** The style rules on the page that have the browser check every `:has()` again for each element that comes or goes, each poster's image too. */
+const watching = h => [...h.document.querySelectorAll('style')].flatMap(style => rules(style.textContent)).map(([, list]) => list).filter(list => watchesEverything(list).length);
+
 /** The ways a user closes the panel. */
 const closePaths = {
   escape: async h => { h.document.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); },
@@ -77,12 +82,15 @@ for (const [path, close] of Object.entries(closePaths)) {
     assert.equal(h.document.querySelector('.je-mtp-card'), null, 'nothing drawn before that');
     const firstHub = h.ui.mediaTagsHub;
     assert.ok(firstHub && h.ui.tagGroupEditor);
+    const styled = watching(h);
+    assert.ok(styled.length >= 3, `the section and its editor have such rules: ${styled}`);
 
     await close(h);
     assert.equal(h.panel(), null, 'panel removed');
     assert.equal(first.disconnected, true, 'observer disconnected');
     assert.equal(h.ui.mediaTagsHub, null, 'no hub retained after close');
     assert.equal(h.ui.tagGroupEditor, null, 'no editor (or its rows) retained after close');
+    assert.deepEqual(watching(h), [], 'their styles are gone with them');
     assert.equal(h.shortcutRestores(), 1, 'keyboard shortcuts restored');
     first.fire();
     assert.equal(h.document.querySelector('.je-mtp-card'), null, 'a late observer callback builds nothing');
@@ -91,6 +99,7 @@ for (const [path, close] of Object.entries(closePaths)) {
     const second = await h.open();
     assert.notEqual(second, first);
     assert.notEqual(h.ui.mediaTagsHub, firstHub);
+    assert.deepEqual(watching(h), styled, 'with its styles');
     second.fire();
     assert.equal(second.disconnected, true, 'the observer is released once the preview is built');
     assert.equal(h.panel().querySelectorAll('.je-mtp-card .je-tag-host').length, h.ui.tagPreviewData.SAMPLES.length, 'every preview sample is drawn');
@@ -127,4 +136,87 @@ test('wiring the hub or the editor again disposes the previous one even without 
   assert.notEqual(h.ui.mediaTagsHub, oldHub);
   h.ui.wireTagGroupEditor({ resetAutoCloseTimer() {} });
   assert.notEqual(h.ui.tagGroupEditor, oldEditor);
+});
+
+// Engines before Chrome 88 (older Tizen and webOS TVs) throw a SyntaxError for :is() in querySelector.
+test('the preview reads its chips where the browser has no :is(); chips of the hover slot stay out', async t => {
+  const h = setup(t);
+  withoutIs(t, h);
+  const card = h.document.createElement('div');
+  card.innerHTML = '<div class="je-tag-slot" data-je-slot="tl"><div data-je-group="quality"><span class="quality-overlay-label">4K</span></div></div>'
+    + '<div class="je-tag-slot" data-je-slot="bl"><div data-je-group="ageRating"><span class="age-rating-tag">TV-MA</span></div><span class="je-tag-more">+2</span></div>'
+    + '<div class="je-tag-slot" data-je-slot="hover"><div data-je-group="genre"><span class="genre-tag" title="Drama">Drama</span></div></div>';
+  assert.deepEqual([...h.ui.tagPreviewData.chipTexts(card, null)], ['4K', 'TV-MA', '+2']);
+});
+
+// ── A browser without :has() (Chrome before 105, Firefox before 121): the chosen labels are marked by script ──
+
+const sheets = h => ['je-media-tags-hub', 'je-tag-group-editor', 'je-media-tags-no-has'].map(id => h.document.getElementById(id)?.textContent || '').join('\n');
+
+test('without :has(), every selected, focused and open look of the hub and its editor has another rule', async t => {
+  const h = setup(t);
+  await h.open();
+  assert.deepEqual(lostBesideHas(sheets(h)), [], 'no rule is lost for one beside it in its list');
+  const all = rules(sheets(h));
+  const old = withoutHas(all);
+  let looked = 0;
+  for (const [, list, body] of all.filter(([, s]) => /:has\((?:input|\.je-tge-expand)/.test(s))) {
+    for (const s of selectors(list).filter(x => x.includes(':has('))) {
+      const group = /:is\(([^)]*)\)/.exec(s);
+      for (const one of group ? group[1].split(', ').map(x => s.replace(group[0], x)) : [s]) {
+        const mark = one.replace('#jellyfin-enhanced-panel ', '#jellyfin-enhanced-panel .je-no-has ')
+          .replace(':has(input:not(:checked))', ':not(.je-checked)').replace(':not(:has(input:checked))', ':not(.je-checked)').replace(':has(input:checked)', '.je-checked')
+          .replace(':has(input:focus-visible)', ':focus-within').replace(/:has\(\.je-tge-expand[^)]*\)/, '.je-open');
+        const rule = old.find(([, l, b]) => selectors(l).includes(mark) && body.split(';').every(d => b.includes(d.trim())));
+        assert.ok(rule, `${mark} { ${body} }`);
+        looked++;
+      }
+    }
+  }
+  assert.ok(looked >= 11, `${looked} looks compared`);
+});
+
+test('without :has(), the chosen labels and the open row carry a class that follows every change', async t => {
+  const h = setup(t);
+  await h.open();
+  const hub = h.document.getElementById('jeMediaTagsHub');
+  const rest = () => new Promise(resolve => setTimeout(resolve, 0));
+  const chosen = () => [...hub.querySelectorAll('.je-mth-tile.je-checked input')].map(el => el.value);
+  const agree = where => {
+    for (const el of hub.querySelectorAll('.je-mth-tile, .je-mth-pill, .je-mth-preset, .je-mth-badge, .je-tge-toggle-pill'))
+      assert.equal(el.classList.contains('je-checked'), !!el.querySelector('input:checked'), `${where}: ${el.textContent.trim().slice(0, 40)}`);
+  };
+  assert.ok(hub.classList.contains('je-no-has'));
+  agree('at first');
+  assert.equal(chosen().length, 1);
+
+  hub.querySelector('.je-mth-tile input[value="bands"]').click();
+  await rest();
+  agree('after a click');
+  assert.deepEqual(chosen(), ['bands']);
+
+  Object.assign(h.JE.currentSettings, { tagLayoutSettingsVersion: 1, tagLayout: 'caption' });
+  h.JE.core.tagLayout.invalidateSettings();
+  h.document.dispatchEvent(new h.window.CustomEvent('je:tag-layout-changed'));
+  await rest();
+  agree('after a change made elsewhere');
+  assert.deepEqual(chosen(), ['caption']);
+
+  const row = hub.querySelector('.je-tge-row');
+  row.querySelector('.je-tge-expand').click();
+  await rest();
+  assert.equal(row.classList.contains('je-open'), true);
+  row.querySelector('.je-tge-expand').click();
+  await rest();
+  assert.equal(row.classList.contains('je-open'), false);
+});
+
+test('a browser with :has() gets no marks and no extra stylesheet', async t => {
+  const h = setup(t);
+  h.window.CSS = { ...h.window.CSS, supports: condition => condition === 'selector(:has(*))' };
+  await h.open();
+  const hub = h.document.getElementById('jeMediaTagsHub');
+  assert.equal(hub.classList.contains('je-no-has'), false);
+  assert.equal(hub.querySelector('.je-checked'), null);
+  assert.equal(h.document.getElementById('je-media-tags-no-has'), null);
 });

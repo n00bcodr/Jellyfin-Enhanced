@@ -1,3 +1,4 @@
+using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Mvc;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
@@ -91,7 +92,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         [Authorize]
         public async Task<IActionResult> ReportJellyseerrIssue([FromBody] JsonElement issueBody)
         {
-            return await ProxyJellyseerrRequest("/api/v1/issue", HttpMethod.Post, issueBody.ToString());
+            // Seerr answers with the new issue and its media, which have not passed the filters a read does.
+            var posted = await ProxyJellyseerrRequest("/api/v1/issue", HttpMethod.Post, issueBody.ToString());
+            return posted is ContentResult ? Ok(new { success = true }) : posted;
         }
 
         [HttpPost("jellyseerr/issue/{id}/comment")]
@@ -110,7 +113,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         }
 
         [HttpPost("jellyseerr/issue/{id}/status")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> SetJellyseerrIssueStatus(int id, [FromBody] JsonElement statusBody)
         {
             // Closing and reopening is for administrators, although Seerr would also let the reporter.
@@ -128,11 +131,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             return await ChangeJellyseerrIssue(id, status, null);
         }
 
+        // The failure of a read that comes before a write, with the word that nothing was sent: the browser would take a 5xx
+        // without it for a change that may have gone through (docs/rewrite/seerr-proxy-outcomes.md).
+        private IActionResult NothingSent(IActionResult read)
+        {
+            if (read is not ObjectResult { Value: { } answer } failure) return read;
+            var body = JsonSerializer.SerializeToNode(answer) as System.Text.Json.Nodes.JsonObject
+                ?? new System.Text.Json.Nodes.JsonObject { ["error"] = true, ["message"] = answer.ToString() };
+            body[SeerrRequestOutcomes.PropertyName] = SeerrRequestOutcome.NotSent.ToWireValue();
+            return StatusCode(failure.StatusCode ?? 502, body);
+        }
+
         private async Task<IActionResult> ChangeJellyseerrIssue(int id, string action, string? content)
         {
             // Only an issue the caller may read can be changed: this applies the viewing permission and the parental limit.
             var issue = await GetJellyseerrIssueById(id);
-            if (issue is not ContentResult) return issue;
+            if (issue is not ContentResult) return NothingSent(issue);
 
             // Seerr has the last word on who may (the reporter, or anyone who manages issues). Its reply carries the
             // whole issue, which has not passed the filters a read does, so only success goes back.

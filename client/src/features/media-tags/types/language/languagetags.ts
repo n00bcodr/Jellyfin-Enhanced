@@ -2,7 +2,8 @@ import type { TagRuntimeBridge } from '../../host';
 import { isRecord, type JsonRecord, memberRecord, members, memberText, record } from '../../pipeline/dto';
 import type { TagCtx, TagSpec } from '../../pipeline/contract';
 
-interface LanguageFact { name?: string | null; code: string; partial?: boolean; sdh?: boolean }
+const DAY_MS = 86400000;
+
 interface NormalLanguage { name: string; code: string; partial?: boolean; sdh?: boolean }
 /** What a language named after an Object.prototype member resolves to: no flag, one token per name. */
 interface UnrenderableFlag { unrenderable: string }
@@ -95,6 +96,21 @@ export function createLanguageTags(JE: TagRuntimeBridge) {
         return normalizeLanguages(Array.from(languages, (fact): unknown => JSON.parse(fact)));
     }
 
+    /**
+     * What an entry of the server's cache says, and a Series/Season as /tag-data answers it: AudioLanguages is the union over all
+     * episodes and PartialAudioLanguages the ones missing from some of them.
+     */
+    function entryLanguages(entry: JsonRecord): { audio: unknown[]; subtitles: unknown[] } {
+        const partial = new Set(members(entry.PartialAudioLanguages)), sdhCodes = members(entry.SdhSubtitleLanguages);
+        return {
+            audio: members(entry.AudioLanguages).map(member => {
+                const code = memberText(member);
+                return { name: displayName(code), code, partial: partial.has(code) };
+            }),
+            subtitles: members(entry.SubtitleLanguages).map(code => ({ code, sdh: sdhCodes.some(sdh => JE.core.mediaLanguage.matchesLanguage(code, sdh, { requireRegion: true })) }))
+        };
+    }
+
     /** Merge batch language arrays with accessibility on the already-projected streams. */
     function subtitleFacts(sourceItem: JsonRecord, item: JsonRecord): readonly unknown[] {
         const tracks = extractLanguagesFromItem(sourceItem, 'Subtitle');
@@ -106,7 +122,7 @@ export function createLanguageTags(JE: TagRuntimeBridge) {
 
     // Normalize different shapes of language arrays into [{ name, code, partial }]
     // and de-duplicate. `partial` marks a language a Series/Season only carries
-    // on some episodes; it is only ever set by the server cache path.
+    // on some episodes.
     function normalizeLanguages(languages: unknown): NormalLanguage[] {
         if (!Array.isArray(languages)) return [];
         const norm: NormalLanguage[] = [];
@@ -126,8 +142,6 @@ export function createLanguageTags(JE: TagRuntimeBridge) {
                 const name = String(entry.name || entry.Name || '') || null;
                 if (code) {
                     obj = { name: name || displayName(code), code };
-                    // Only the server cache path sets it, so the localStorage
-                    // cache (legacy per-page mode) never carries the field.
                     if (entry.partial) obj.partial = true;
                     if (entry.sdh) obj.sdh = true;
                 }
@@ -355,13 +369,14 @@ export function createLanguageTags(JE: TagRuntimeBridge) {
         styleId: 'language-tags-styles',
         position: { userKey: 'languageTagsPosition', pluginKey: 'LanguageTagsPosition', fallback: 'bottom-left' },
         cache: {
+            // v5: a series or season keeps what all of its episodes have, not only the first.
             // v3: entries keep both audio and subtitle facts. v2 kept region subtags instead of stripped
             // base codes; the old key is cleaned up via legacyPrefix so stale
             // stripped entries can't pin the wrong flag for the 30-day TTL.
             // Both prior generations are listed — dropping the ancient
             // un-namespaced stem would leave its keys orphaned forever.
-            key: 'JellyfinEnhanced-languageTagsCache-v4',
-            legacyPrefix: ['JellyfinEnhanced-languageTagsCache-v3', 'JellyfinEnhanced-languageTagsCache-v2', 'JellyfinEnhanced-languageTagsCache', 'languageTagsCache'],
+            key: 'JellyfinEnhanced-languageTagsCache-v5',
+            legacyPrefix: ['JellyfinEnhanced-languageTagsCache-v4', 'JellyfinEnhanced-languageTagsCache-v3', 'JellyfinEnhanced-languageTagsCache-v2', 'JellyfinEnhanced-languageTagsCache', 'languageTagsCache'],
             hotBucket: 'language',
         },
         buildCss() {
@@ -378,6 +393,8 @@ export function createLanguageTags(JE: TagRuntimeBridge) {
                 .${flagClass} {
                     width: calc(clamp(24px, 6vw, 32px) * var(--je-tag-scale, 1));
                     height: auto;
+                    /* The shape of every flag image: its room is there before it has loaded, so the tags beside it stay where they are. */
+                    aspect-ratio: auto 4 / 3;
                     border-radius: 2px;
                     box-shadow: 0 1px 3px rgba(0,0,0,0.4);
                     flex-shrink: 0;
@@ -387,7 +404,7 @@ export function createLanguageTags(JE: TagRuntimeBridge) {
                    Its empty space remains pointer-transparent; only language
                    chips receive hover through native anchors supplied by the layout. */
                 .je-tag-host:has(.${containerClass}) { z-index: 2; }
-                .${containerClass} > * { pointer-events: auto; }
+                ${['language-chip', flagClass, 'language-link', 'je-tag-more'].map((name) => `:where(.${containerClass}) > .${name}`).join(', ')} { pointer-events: auto; }
                 .language-link { display: inline-flex; color: inherit; text-decoration: none; }
                 .je-tag-pill[href] { pointer-events: auto; text-decoration: none; }
                 .language-chip {
@@ -439,7 +456,6 @@ export function createLanguageTags(JE: TagRuntimeBridge) {
         },
         pipeline: {
             needsFirstEpisode: true,
-            needsParentSeries: false,
             render(ctx: TagCtx, el, item, extras) {
                 if (ctx.shouldIgnore(el)) return;
                 if (ctx.isTagged(el)) return;
@@ -454,22 +470,19 @@ export function createLanguageTags(JE: TagRuntimeBridge) {
                     return;
                 }
 
-                let sourceItem = item;
-                if (item.Type === 'Series' || item.Type === 'Season') {
-                    if (extras.firstEpisode) {
-                        sourceItem = extras.firstEpisode;
-                    } else {
-                        return; // No first episode available, skip
-                    }
-                }
-
-                const languages = { audio: extractLanguagesFromItem(sourceItem), subtitles: subtitleFacts(sourceItem, item) };
-
-                {
-                    ctx.setPersistent(itemId, languages);
-                    ctx.hot?.set(itemId, { value: languages, timestamp: Date.now() });
-                    insertLanguageTags(ctx, el, languages);
-                }
+                const container = item.Type === 'Series' || item.Type === 'Season';
+                // A server that could not read all episodes names the first one.
+                const sourceItem = container && !item.AudioLanguages ? extras.firstEpisode : item;
+                if (!sourceItem) return;
+                const languages = item.AudioLanguages ? entryLanguages(item)
+                    : { audio: extractLanguagesFromItem(sourceItem), subtitles: subtitleFacts(sourceItem, item) };
+                // A show without an episode to play says nothing yet: the next page asks again.
+                if (container && !item.FirstEpisode && !languages.audio.length && !languages.subtitles.length) return;
+                // Nobody tells the browser of a new episode, which can bring a language: what a show has is kept for a day.
+                const timestamp = Date.now() - (container ? Math.max(0, ctx.cacheTtl - DAY_MS) : 0);
+                ctx.setPersistent(itemId, { ...languages, timestamp });
+                ctx.hot?.set(itemId, { value: languages, timestamp });
+                insertLanguageTags(ctx, el, languages);
             },
             renderFromCache(ctx: TagCtx, el, itemId) {
                 if (ctx.isTagged(el)) return true;
@@ -490,16 +503,7 @@ export function createLanguageTags(JE: TagRuntimeBridge) {
             renderFromServerCache(ctx: TagCtx, el, entry) {
                 if (ctx.isTagged(el)) return;
                 if (ctx.shouldIgnore(el)) return;
-                const codes = members(entry.AudioLanguages);
-                // Series/Season: AudioLanguages is the union over all episodes and
-                // PartialAudioLanguages the ones missing from some of them.
-                const partial = new Set(members(entry.PartialAudioLanguages));
-                const languages = codes.map(function(member) {
-                    const code = memberText(member);
-                    return { name: displayName(code), code: code, partial: partial.has(code) };
-                });
-                const sdhCodes = members(entry.SdhSubtitleLanguages);
-                insertLanguageTags(ctx, el, { audio: languages, subtitles: members(entry.SubtitleLanguages).map(code => ({ code, sdh: sdhCodes.some(sdh => JE.core.mediaLanguage.matchesLanguage(code, sdh, { requireRegion: true })) })) });
+                insertLanguageTags(ctx, el, entryLanguages(entry));
             },
         },
     };

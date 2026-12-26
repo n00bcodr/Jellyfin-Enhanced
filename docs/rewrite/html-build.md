@@ -32,7 +32,7 @@ A page needs a template, a manifest entry and one TypeScript entry per script.
 Output keys are relative to `Jellyfin.Plugin.JellyfinEnhanced/`; the other paths are
 relative to the repository. The schema is `client/html-entry-manifest.schema.json`.
 
-Publish the template, manifest, TypeScript and generated HTML together, under
+Publish the template, manifest, TypeScript, generated HTML and source maps together, under
 `/home/jake/projects/je-v12-client-build.lock` on the Lenovo. Until then, stage work
 outside `client/html` and `client/html-entries`: the builder rejects any file under
 `client/html` that no manifest references.
@@ -51,7 +51,7 @@ the same way. Three things differ because of where the text ends up.
 | --- | --- |
 | Template literals lowered to `.concat` | Jellyfin 12's `ServerContentPage` runs `globalize.translateHtml` over the entire fetched page, rewriting every `${…}`. In a script that changes the code. `.concat` keeps `ToString` semantics, and esbuild's `__template` helper keeps `raw` for tagged templates |
 | ASCII output, escaped per token | Keeps the script independent of how the page is decoded and removes characters the HTML parser would change (NUL, CR). esbuild's `ascii` charset leaves raw characters in regular expressions, C0 controls in strings, and everything in comments, so these are escaped afterwards |
-| Inline `data:` source map | There is no separate file to link to. base64 cannot contain `<`, `$` or `{`, so embedded TypeScript never reaches the parser or `translateHtml` |
+| Source map in a file of its own, `client/html-maps/<page>.<script>.js.map`, that the script does not name | A map holds the TypeScript, about three times the size of the code, and every visitor of the page would download it. It is not in the plugin; load it in the debugger by hand ("Add source map") |
 
 ### What is rewritten
 
@@ -78,7 +78,7 @@ text into a new element, so the browser only ever sees that text. Chromium's deb
 reports `startLine: 0` for these scripts. The Plugin Pages plugin's own loader has not been
 inspected, so that path is unverified.
 
-Script text starts with a newline, so a document parser would differ only by whole lines,
+The scripts stay readable, with a `// client/src/…` line above each module. Script text starts with a newline, so a document parser would differ only by whole lines,
 never columns. The map composes esbuild's map, the wrapper line, that leading newline and
 every column shift from escaping. Moving a marker in its template changes neither the
 script nor the map. `sources` are repository-relative `client/src` paths and `file` is

@@ -26,7 +26,7 @@ public class IntegrationAnilistReviewsTests
             Assert.Contains("Media(id:$v", request.Content!.ReadAsStringAsync().Result);
             return Task.FromResult(IntegrationTransport.Response(Media()));
         });
-        var service = new AnilistReviewsService(transport, env.Logger);
+        var service = new AnilistReviewsService(transport);
         var result = await service.GetReviewsAsync(269, default);
         var review = Assert.Single(result.Reviews);
         Assert.Equal("Ann", review.Author);
@@ -42,7 +42,7 @@ public class IntegrationAnilistReviewsTests
         using var env = new IntegrationEnvironment();
         using var transport = new IntegrationTransport((request, _) => Task.FromResult(
             request.Content!.ReadAsStringAsync().Result.Contains("\"v\":1}") ? IntegrationTransport.Response("{}", 404) : IntegrationTransport.Response(Media())));
-        var service = new AnilistReviewsService(transport, env.Logger);
+        var service = new AnilistReviewsService(transport);
         // id 1 is a miss (2 h), so it expires before every found entry (12 h) and goes first.
         for (var id = 1; id <= AnilistReviewsService.MaxCacheEntries + 1; id++)
         {
@@ -62,9 +62,9 @@ public class IntegrationAnilistReviewsTests
     {
         using var env = new IntegrationEnvironment();
         using var missing = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("{}", 404)));
-        Assert.Empty((await new AnilistReviewsService(missing, env.Logger).GetReviewsAsync(1, default)).Reviews);
+        Assert.Empty((await new AnilistReviewsService(missing).GetReviewsAsync(1, default)).Reviews);
         using var down = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("{}", 503)));
-        await Assert.ThrowsAsync<HttpRequestException>(() => new AnilistReviewsService(down, env.Logger).GetReviewsAsync(1, default));
+        await Assert.ThrowsAsync<HttpRequestException>(() => new AnilistReviewsService(down).GetReviewsAsync(1, default));
     }
 
     // Upstream 79b9f611: one AniList request is shared by everyone asking for the same id at once.
@@ -78,7 +78,7 @@ public class IntegrationAnilistReviewsTests
             await release.Task;
             return IntegrationTransport.Response(Media());
         });
-        var service = new AnilistReviewsService(transport, env.Logger);
+        var service = new AnilistReviewsService(transport);
         var first = service.GetReviewsAsync(7, default);
         var second = service.GetReviewsAsync(7, default);
         release.SetResult();
@@ -96,13 +96,13 @@ public class IntegrationAnilistReviewsTests
             await release.Task;
             return IntegrationTransport.Response(Media());
         });
-        var service = new AnilistReviewsService(transport, env.Logger);
+        var service = new AnilistReviewsService(transport);
         using var leaving = new CancellationTokenSource();
         var cancelled = service.GetReviewsAsync(8, leaving.Token);
         var staying = service.GetReviewsAsync(8, default);
         leaving.Cancel();
         // (Bounded: a caller held by the shared lookup would otherwise wait for the release below, which comes after.)
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(Until.Hang));
         release.SetResult();
         Assert.Single((await staying).Reviews);
         Assert.Equal(1, transport.Calls);

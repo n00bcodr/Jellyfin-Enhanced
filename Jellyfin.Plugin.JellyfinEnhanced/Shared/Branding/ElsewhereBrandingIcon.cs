@@ -58,6 +58,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Branding
             return text.Contains("<svg", StringComparison.OrdinalIgnoreCase) ? "image/svg+xml" : null;
         }
 
+        /// <summary>Whether a file is written in tags (an SVG, a web page) rather than a picture made of points.</summary>
+        public static bool IsMarkup(Stream stream)
+        {
+            var head = new byte[256];
+            var read = stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+            return Encoding.UTF8.GetString(head, 0, read).TrimStart('\uFEFF', ' ', '\t', '\r', '\n').StartsWith('<');
+        }
+
         /// <summary>
         /// Sniffs a stored image's type. Returns false when the file vanished or cannot be read (for example deleted
         /// mid-request); <paramref name="contentType"/> is null when the content is not recognised.

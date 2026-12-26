@@ -1,14 +1,16 @@
 import type { SeerrCoreHost } from '../../host-core';
 import type { SeerrSearchMode, SeerrUiFacade } from '../contract';
-import { isRecord, isString } from '../decode';
+import { isRecord } from '../decode';
 import { analyzeSeasonStatuses } from '../display';
 import type { SeerrMediaItem } from '../types';
 import { LOG_UI, firstInstall, groupInternals } from '../runtime';
-import { ICONS } from './icon-markup';
+import { installAskedMarks } from './asked-marks';
+import { buildPlaceholderCards } from './placeholder-cards';
+import { createSearchRow } from './search-row';
 import { createCustomElement } from '../../../shared/dom';
 
-const PRIMARY_CARD_TYPES = ['movie', 'series'];
-const isTmdbId = (value: string): boolean => /^\d+$/.test(value);
+/** Enough empty cards to fill the row of a wide window. */
+const PLACEHOLDER_CARDS = 10;
 const MODE_TOOLTIPS: Record<SeerrSearchMode, string> = {
     all: 'jellyseerr_icon_active_tooltip', seerr: 'jellyseerr_icon_seerr_only_tooltip', library: 'jellyseerr_icon_library_only_tooltip'
 };
@@ -20,52 +22,9 @@ export function installResults(host: SeerrCoreHost): void {
     const ui: Partial<SeerrUiFacade> = JE.jellyseerrUI ||= {};
     const internals = groupInternals(JE);
     const state = internals.state;
-    const icons = () => internals.icons ?? ICONS;
-    // Only one reposition watcher may be live; a newer render cancels the previous one.
-    let pendingRepositionObserver: MutationObserver | null = null;
-    let pendingRepositionTimeout: number | null = null;
+    const searchRow = createSearchRow(host);
 
-    /**
-     * Shows a request made elsewhere (a modal, More Info) on this page's matching
-     * request buttons: every button for that TMDB id and media type (a movie and
-     * a show can share an id), and their cards' badges.
-     */
-    function markCardRequested(tmdbId: string, mediaType: string, is4k = false): void {
-        if (!isTmdbId(tmdbId)) return;
-        const type = mediaType.toLowerCase();
-        const requestedLabel = JE.t('jellyseerr_btn_requested') || 'Requested';
-        const buttons = [...document.querySelectorAll<HTMLButtonElement>(`.jellyseerr-request-button[data-tmdb-id="${tmdbId}"]`)]
-            .filter(button => !button.dataset.mediaType || button.dataset.mediaType.toLowerCase() === type);
-        for (const button of buttons) {
-            if (is4k) {
-                const arrow = button.parentElement?.querySelector<HTMLButtonElement>('.jellyseerr-split-arrow');
-                if (arrow) {
-                    arrow.classList.add('jellyseerr-4k-pending');
-                    arrow.disabled = true;
-                }
-                // The main button and status badge describe the regular copy.
-                continue;
-            }
-            button.innerHTML = `${icons().requested}<span>${requestedLabel}</span>`;
-            button.classList.remove('jellyseerr-button-request');
-            button.classList.add('jellyseerr-button-pending');
-            button.disabled = true;
-            const badge = button.closest('.jellyseerr-card')?.querySelector<HTMLElement>('.jellyseerr-status-badge');
-            if (badge) {
-                badge.innerHTML = icons().requested;
-                badge.className = 'jellyseerr-status-badge status-requested';
-                badge.style.display = 'flex';
-            }
-        }
-    }
-    document.addEventListener('jellyseerr-media-requested', event => {
-        const detail: unknown = event instanceof CustomEvent ? event.detail : null;
-        if (!isRecord(detail)) return;
-        const tmdbId = detail.tmdbId;
-        const mediaType = detail.mediaType;
-        if ((!isString(tmdbId) && typeof tmdbId !== 'number') || !tmdbId || !isString(mediaType) || !mediaType) return;
-        markCardRequested(String(tmdbId), mediaType, detail.is4k === true);
-    });
+    installAskedMarks(host);
 
     // Library-only mode shows the admin's custom branding icon when one was uploaded, else the icon
     // pack's Jellyfin logo. The branding routes need the auth header: loaded once, shown from a blob URL.
@@ -105,7 +64,7 @@ export function installResults(host: SeerrCoreHost): void {
         if (!(icon instanceof HTMLImageElement)) {
             const img = document.createElement('img');
             img.id = 'jellyseerr-search-icon';
-            img.className = 'jellyseerr-icon';
+            img.className = 'jellyseerr-icon focusable'; // for a TV remote, which stops only at these
             let tapCount = 0;
             let tapTimer: number | null = null;
             const toggle = (): (() => void) | null => iconState.active && iconState.userFound ? iconState.onToggle : null;
@@ -125,8 +84,8 @@ export function installResults(host: SeerrCoreHost): void {
             JE.core?.ui?.addTouchTapListener?.(img, event => { event.preventDefault(); handleIconInteraction(); });
             img.setAttribute('tabindex', '0');
             img.addEventListener('keydown', event => {
-                if (event.key !== 'Enter' && event.key !== ' ') return;
-                event.preventDefault();
+                if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'GamepadA') return;
+                event.preventDefault(); // or Jellyfin clicks as well for a game controller, and a click is half a double click
                 toggle()?.();
             });
             anchor.appendChild(img);
@@ -163,9 +122,8 @@ export function installResults(host: SeerrCoreHost): void {
 
     /** Removes the plugin's nodes from the search page and restores a native message it hid. */
     function clearInjectedSearchResults(): void {
-        document.querySelectorAll('.jellyseerr-section, .jellyseerr-no-results-message').forEach(el => el.remove());
+        searchRow.clear();
         ui.releasePosters?.();
-        document.querySelectorAll('.jellyseerr-native-message-hidden').forEach(el => el.classList.remove('jellyseerr-native-message-hidden'));
     }
 
     function createJellyseerrSection(results: SeerrMediaItem[], isJellyseerrOnlyMode: boolean, isJellyseerrActive: boolean, jellyseerrUserFound: boolean): HTMLElement {
@@ -177,12 +135,14 @@ export function installResults(host: SeerrCoreHost): void {
         title.textContent = isJellyseerrOnlyMode ? JE.t('jellyseerr_results_title') : JE.t('jellyseerr_discover_title');
         const refreshBtn = document.createElement('button');
         refreshBtn.className = 'jellyseerr-refresh-btn';
+        refreshBtn.setAttribute('aria-label', JE.t('common_refresh'));
         Object.assign(refreshBtn.style, {
             marginLeft: '0.5em', verticalAlign: 'middle', background: 'none', border: 'none', cursor: 'pointer',
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0'
         });
         const icon = document.createElement('span');
         icon.className = 'material-icons jellyseerr-refresh-icon';
+        icon.setAttribute('aria-hidden', 'true');
         icon.textContent = 'refresh';
         icon.style.transition = 'transform 0.5s cubic-bezier(.4,2,.6,1)';
         refreshBtn.appendChild(icon);
@@ -198,9 +158,9 @@ export function installResults(host: SeerrCoreHost): void {
             const style = document.createElement('style');
             style.id = 'jellyseerr-refresh-style';
             style.textContent = `
-            .jellyseerr-refresh-btn:focus { outline: none; }
-            .jellyseerr-refresh-icon { color: #fff; filter: opacity(0.6); }
-            .jellyseerr-refresh-btn:hover .jellyseerr-refresh-icon { color: #fff; filter: opacity(0.9); }
+            .jellyseerr-refresh-btn:focus:not(:focus-visible) { outline: none; }
+            .jellyseerr-refresh-icon { color: rgb(var(--jf-palette-text-primaryChannel, 255 255 255)); filter: opacity(0.6); }
+            .jellyseerr-refresh-btn:hover .jellyseerr-refresh-icon { color: rgb(var(--jf-palette-text-primaryChannel, 255 255 255)); filter: opacity(0.9); }
         `;
             document.head.appendChild(style);
         }
@@ -224,90 +184,20 @@ export function installResults(host: SeerrCoreHost): void {
     /** Renders the Seerr section after the last Movies/Shows section (or the no-results message). */
     function renderJellyseerrResults(results: SeerrMediaItem[], query: string, isJellyseerrOnlyMode: boolean, isJellyseerrActive: boolean, jellyseerrUserFound: boolean): void {
         console.log(`${LOG_UI} Rendering results for query: "${query}"`);
-        const found = document.querySelector('#searchPage');
-        if (!found) {
+        if (!document.querySelector('#searchPage')) {
             console.warn(`${LOG_UI} #searchPage not found. Cannot render results.`);
             return;
         }
-        const searchPage: Element = found;
-        pendingRepositionObserver?.disconnect();
-        pendingRepositionObserver = null;
-        if (pendingRepositionTimeout !== null) window.clearTimeout(pendingRepositionTimeout);
-        pendingRepositionTimeout = null;
-        searchPage.querySelectorAll('.jellyseerr-section').forEach(section => section.remove());
-        const sectionToInject = createJellyseerrSection(results, isJellyseerrOnlyMode, isJellyseerrActive, jellyseerrUserFound);
-
-        // Primary sections are identified by their cards' data-type, not the (localized) title.
-        const cardType = (el: Element | null): string | undefined => {
-            const typed = el?.querySelector('[data-type]');
-            return typed instanceof HTMLElement ? typed.dataset.type?.toLowerCase() : undefined;
-        };
-        const findLastPrimarySection = (): Element | null => {
-            const sections = [...searchPage.querySelectorAll('.verticalSection:not(.jellyseerr-section)')];
-            for (let i = sections.length - 1; i >= 0; i--) {
-                const type = cardType(sections[i] ?? null);
-                if (type && PRIMARY_CARD_TYPES.includes(type)) return sections[i] ?? null;
-            }
-            return null;
-        };
-        const isPrimarySection = (el: Element | null): boolean => {
-            if (!el || !el.classList.contains('verticalSection')) return false;
-            const type = cardType(el);
-            return !!type && PRIMARY_CARD_TYPES.includes(type);
-        };
-        // Other search scripts keep a permanent .noItemsMessage and hide it while there are results.
-        const isNoResultsMessageShown = (el: HTMLElement): boolean => {
-            if (el.style.display === 'none') return false;
-            if (el.classList.contains('jellyseerr-native-message-hidden')) return true;
-            // Look past the Seerr-only class to see what the page itself shows (the observer watches no attributes).
-            const filtered = searchPage.classList.contains('je-search-seerr');
-            if (filtered) searchPage.classList.remove('je-search-seerr');
-            const shown = getComputedStyle(el).display !== 'none';
-            if (filtered) searchPage.classList.add('je-search-seerr');
-            return shown;
-        };
-        function positionSection(): boolean {
-            const noResultsMessage = [...searchPage.querySelectorAll<HTMLElement>('.noItemsMessage:not(.jellyseerr-no-results-message)')].find(isNoResultsMessageShown);
-            if (noResultsMessage) {
-                // React owns that node (and reuses it): never touch its children, hide it and add our own.
-                noResultsMessage.classList.add('jellyseerr-native-message-hidden');
-                let message = searchPage.querySelector('.jellyseerr-no-results-message');
-                if (!message) {
-                    message = document.createElement('div');
-                    message.className = 'noItemsMessage centerMessage jellyseerr-no-results-message';
-                }
-                // Write only on change: the reposition observer watches this subtree.
-                const desiredText = JE.t('jellyseerr_no_results_jellyfin', { query });
-                if (message.textContent !== desiredText) message.textContent = desiredText;
-                if (message.previousElementSibling !== noResultsMessage) noResultsMessage.parentElement?.insertBefore(message, noResultsMessage.nextSibling);
-                if (sectionToInject.previousElementSibling !== message) message.parentElement?.insertBefore(sectionToInject, message.nextSibling);
-                return true;
-            }
-            searchPage.querySelectorAll('.jellyseerr-no-results-message').forEach(el => el.remove());
-            searchPage.querySelectorAll('.jellyseerr-native-message-hidden').forEach(el => el.classList.remove('jellyseerr-native-message-hidden'));
-            const lastPrimary = findLastPrimarySection();
-            if (lastPrimary) {
-                if (!isPrimarySection(sectionToInject.previousElementSibling)) lastPrimary.after(sectionToInject);
-                return true;
-            }
-            const resultsContainer = searchPage.querySelector('.searchResults, [class*="searchResults"], .padded-top.padded-bottom-page');
-            if (resultsContainer) {
-                if (sectionToInject.parentElement !== resultsContainer || resultsContainer.lastElementChild !== sectionToInject) resultsContainer.appendChild(sectionToInject);
-            } else if (searchPage.lastElementChild !== sectionToInject) {
-                searchPage.appendChild(sectionToInject);
-            }
-            return false;
-        }
-        positionSection();
-        const observer = new MutationObserver(records => {
-            if (!sectionToInject.isConnected) { observer.disconnect(); return; }
-            // Cards added inside the section change nothing about where it sits.
-            if (records.every(record => sectionToInject.contains(record.target))) return;
-            positionSection();
+        searchRow.show(createJellyseerrSection(results, isJellyseerrOnlyMode, isJellyseerrActive, jellyseerrUserFound), query);
+        ui.releasePosters?.();
+    }
+    /** A new search has no answer yet: the row of the one before stays, or empty cards hold the row's place. */
+    function holdSearchRow(): void {
+        searchRow.hold(() => {
+            const section = createJellyseerrSection([], false, false, false);
+            section.querySelector('.itemsContainer')?.append(buildPlaceholderCards(PLACEHOLDER_CARDS, 'overflowPortraitCard'));
+            return section;
         });
-        observer.observe(searchPage, { childList: true, subtree: true });
-        pendingRepositionObserver = observer;
-        pendingRepositionTimeout = window.setTimeout(() => observer.disconnect(), 5000);
     }
 
     /** Re-renders the buttons in `container` whose result changed (same id and media type). */
@@ -329,7 +219,9 @@ export function installResults(host: SeerrCoreHost): void {
             }
             if (JSON.stringify(oldMediaInfo) === JSON.stringify(newItem.mediaInfo)) continue;
             console.log(`${LOG_UI} Status change detected for TMDB ID ${tmdbId}. Updating button.`);
+            const place = button.parentElement;
             internals.configureRequestButton?.(button, newItem, isJellyseerrActive, jellyseerrUserFound);
+            if (place) internals.markDrawn?.(place, newItem);
             const popover = state.jellyseerrHoverPopover;
             if (popover?.classList.contains('show') && popover.dataset.tmdbId === tmdbId) {
                 console.log(`${LOG_UI} Active popover found for TMDB ID ${tmdbId}. Refreshing content.`);
@@ -343,8 +235,8 @@ export function installResults(host: SeerrCoreHost): void {
     ui.updateJellyseerrIcon = updateJellyseerrIcon;
     ui.clearInjectedSearchResults = clearInjectedSearchResults;
     ui.renderJellyseerrResults = renderJellyseerrResults;
+    ui.holdSearchRow = holdSearchRow;
     ui.updateJellyseerrResults = updateJellyseerrResults;
-    internals.markCardRequested = markCardRequested;
     internals.analyzeSeasonStatuses = seasons => analyzeSeasonStatuses(seasons, JE.t);
     internals.createJellyseerrSection = createJellyseerrSection;
 }

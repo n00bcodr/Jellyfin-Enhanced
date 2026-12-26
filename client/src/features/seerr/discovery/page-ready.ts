@@ -6,6 +6,8 @@ const DETAIL_GRACE_MS = 3000;
 const OVERALL_WAIT_MS = 30000;
 const POLL_MS = 100;
 const VISIBLE_DETAIL = '.itemDetailPage:not(.hide)';
+/** Jellyfin's own loading circle, while it turns. */
+const LOADING = '.docspinner.mdlSpinnerActive';
 
 /** The sections go in .detailPageSecondaryContainer, else the page itself. */
 function detailAnchor(page: HTMLElement): HTMLElement {
@@ -28,7 +30,7 @@ export function createPageReady(JE: SeerrDiscoveryHost) {
     /**
      * List page: prefer the view the router just showed. Otherwise take the visible list container,
      * but during a transition that is still the OLD page, so a page already visible when the
-     * navigation started is stale until a new one appears. The container merely existing is enough.
+     * navigation started is stale until a new one appears.
      */
     function findList(options: PageReadyOptions, allowStale: boolean): HTMLElement | null {
         const viewContainer = options.getView?.()?.querySelector<HTMLElement>('.itemsContainer');
@@ -44,13 +46,17 @@ export function createPageReady(JE: SeerrDiscoveryHost) {
     }
     return function waitForPageReady(signal?: AbortSignal, options: PageReadyOptions = {}): Promise<HTMLElement | null> {
         const type = options.type ?? 'list';
-        const find = (allowStale: boolean) => type === 'detail' ? findDetail(options, allowStale) : findList(options, allowStale);
+        const find = (stale: boolean) => type === 'detail' ? findDetail(options, stale) : findList(options, stale);
         return new Promise(resolve => {
             if (signal?.aborted) { resolve(null); return; }
-            const immediate = find(false);
-            if (immediate) { resolve(immediate); return; }
-
             let allowStale = false;
+            // A list page is ready once its own titles are drawn: they would push a section put in before them out of
+            // sight. A list without titles never draws any: it is ready when Jellyfin no longer says it is loading.
+            const isDrawn = (page: HTMLElement) => type === 'detail' || page.children.length > 0
+                || (allowStale && !document.querySelector(LOADING));
+            const immediate = find(false);
+            if (immediate && isDrawn(immediate)) { resolve(immediate); return; }
+
             let timeoutId: ReturnType<typeof setTimeout> | undefined;
             let pollId: ReturnType<typeof setInterval> | undefined;
             let subscription: { unsubscribe(): void } | undefined;
@@ -62,16 +68,19 @@ export function createPageReady(JE: SeerrDiscoveryHost) {
                 clearInterval(pollId);
                 clearTimeout(timeoutId);
                 signal?.removeEventListener('abort', abort);
+                document.removeEventListener('viewshow', recheck);
                 resolve(result);
             };
             const abort = () => finish(null);
             const recheck = () => {
                 const found = find(allowStale);
-                if (found) finish(found);
+                if (found && isDrawn(found)) finish(found);
             };
             signal?.addEventListener('abort', abort, { once: true });
             subscription = JE.helpers?.onBodyMutation?.(`jellyseerr-discovery-container-detect-${++sequence}`, recheck);
-            // The router hides the old page by toggling a class, which the body observer does not report.
+            // The router hides the old page by toggling a class, which the body observer does not report. It says so once the new
+            // one shows; the look every POLL_MS is for a page that says nothing.
+            document.addEventListener('viewshow', recheck);
             pollId = setInterval(recheck, POLL_MS);
             // Past the grace period a stale-looking visible page is accepted if it holds items. When NO
             // page is visible, the router is still loading the new one, which a cold list query can hold
@@ -84,14 +93,4 @@ export function createPageReady(JE: SeerrDiscoveryHost) {
             }, type === 'list' ? LIST_GRACE_MS : DETAIL_GRACE_MS);
         });
     };
-}
-
-/** Cheap signature of what a list shows; React may reuse child nodes, so compare content, not identity. */
-export function listSignature(page: Element | null): string {
-    const container = page?.querySelector('.itemsContainer');
-    if (!container) return '';
-    const first = container.firstElementChild;
-    const label = first?.getAttribute('data-id') || first?.getAttribute('data-index') ||
-        first?.textContent?.trim().slice(0, 40) || '';
-    return `${container.childElementCount}|${label}`;
 }

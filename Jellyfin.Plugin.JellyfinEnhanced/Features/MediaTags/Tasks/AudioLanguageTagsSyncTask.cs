@@ -10,11 +10,14 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 {
-    /// Scheduled task that writes each movie's and series' audio languages as prefixed Jellyfin tags.
-    public class AudioLanguageTagsSyncTask : IScheduledTask, IConfigurableScheduledTask
+    /// Scheduled task that writes each movie's and series' audio languages as prefixed Jellyfin tags. It also runs once after a save
+    /// that switched it on or changed the prefix.
+    public class AudioLanguageTagsSyncTask : IScheduledTask, IConfigurableScheduledTask, IRunsAfterSave
     {
         private readonly ILibraryManager _libraryManager;
         private readonly ILocalizationManager _localization;
@@ -49,6 +52,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
         public bool IsLogged => true;
 
+        string? IRunsAfterSave.Uses(Configuration.PluginConfiguration config)
+            => IsFeatureEnabled(config) ? IRunsAfterSave.Settings(AudioLanguageTagHelper.GetPrefix(config)) : null;
+
         public IEnumerable<TaskTriggerInfo> GetDefaultTriggers()
         {
             // No default triggers - run on demand only
@@ -71,12 +77,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             _logger.Info("Starting Audio Language Tags Sync task...");
             progress?.Report(0);
 
-            var allItems = _libraryManager.GetItemList(new InternalItemsQuery
+            var allItems = _libraryManager.GetItemIds(new InternalItemsQuery
             {
                 IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
                 IsVirtualItem = false,
                 Recursive = true
-            }).ToList();
+            });
 
             _logger.Info($"Found {allItems.Count} items in Jellyfin library");
 
@@ -85,7 +91,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             var processed = 0;
             var updatedItemNames = new List<string>();
 
-            foreach (var item in allItems)
+            foreach (var item in _libraryManager.ReadInPages(allItems, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -96,13 +102,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
                 if (entry != null)
                 {
-                    var updatedTags = AudioLanguageTagHelper.BuildUpdatedTags(
-                        item.Tags, entry.AudioLanguages, tagPrefix, _localization, nameCache);
+                    string[]? Updated(string[] tags) => AudioLanguageTagHelper.BuildUpdatedTags(tags, entry.AudioLanguages, tagPrefix, _localization, nameCache);
 
-                    if (updatedTags != null)
+                    // A title to change is loaded whole, and as it is now, right before it is saved: what this loop reads has
+                    // no images or locked fields, and may be minutes old.
+                    if (Updated(item.Tags) != null && _libraryManager.FindItem(item.Id) is { } title && Updated(title.Tags) is { } updatedTags)
                     {
-                        item.Tags = updatedTags;
-                        await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken);
+                        title.Tags = updatedTags;
+                        await title.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken);
                         updatedCount++;
                         updatedItemNames.Add(item.Name);
 

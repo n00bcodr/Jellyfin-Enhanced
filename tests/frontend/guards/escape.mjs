@@ -8,15 +8,13 @@
 //     `parseFromString(html, …)` and `JE.toast(html)` (core/ui/runtime.ts renders it with innerHTML).
 // A markup template or chain reached from a sink is checked once, at its own position.
 import { createChecker } from './taint.mjs';
-import { calleeName, lastName, lineOf, receiverOf, scopeName, snippet, ts, unwrap, walk } from './lib.mjs';
+import { calleeName, lastName, lineOf, receiverOf, scopeName, snippet, ts, unwrap, nodesOf } from './lib.mjs';
 
 /**
- * JE's HTML escapers, trusted by name: core/ui/runtime.ts escapeHtml (JE.escapeHtml, and the local aliases
- * escapeWith(JE)/escaper(JE) return), admin/config/engine/render.ts esc, media-tags/admin/format.ts escapeText,
- * admin/config/sections/pages.ts escAttr, and the URL encoders (their output holds no `<`, `>` or `"`).
+ * JE's HTML escaper, trusted by its names: core/ui/escape-html.ts escapeHtml (also JE.escapeHtml, JE.helpers.escHtml
+ * and local `esc`), and the URL encoders (their output holds no `<`, `>` or `"`).
  */
-export const HTML_ESCAPERS = new Set(['escapeHtml', 'escHtml', 'esc', 'escAttr', 'escapeText', 'escapeAttr',
-  'encodeURIComponent', 'encodeURI']);
+export const HTML_ESCAPERS = new Set(['escapeHtml', 'escHtml', 'esc', 'encodeURIComponent', 'encodeURI']);
 /** Translation lookups. Locale text is plugin-owned; the params are NOT escaped, so every argument must be safe. */
 export const TRANSLATIONS = new Set(['t', 'tx', 'tt', 'T', 'tWithFallback', 'translate', 'translatedOr']);
 
@@ -84,11 +82,11 @@ export function sinkArguments(node) {
 /** Everything X1 checks in one file: [expression, …] whose leaves must be safe. */
 function checkedExpressions(sf) {
   const out = [];
-  walk(sf, node => {
+  for (const node of nodesOf(sf, ts.SyntaxKind.TemplateExpression, ts.SyntaxKind.BinaryExpression, ts.SyntaxKind.CallExpression)) {
     if (templateHasMarkup(node)) out.push(...node.templateSpans.map(s => s.expression));
     else if (concatHasMarkup(node) && isChainRoot(node)) out.push(...plusOperands(node));
     out.push(...sinkArguments(node));
-  });
+  }
   return out;
 }
 

@@ -18,20 +18,18 @@ public class IntegrationDetailsCacheBoundsTests
     }
 
     [Fact]
-    public async Task MdblistCacheDropsExpiredMissesThenTheOldestButKeepsExpiredRatings()
+    public async Task MdblistCacheDropsExpiredMissesAndKeepsRatingsThroughAFailedLookup()
     {
         using var env = new IntegrationEnvironment();
         var path = CacheFile(env, "mdblist-ratings.json");
         var now = DateTimeOffset.UtcNow;
         // Ratings past their seven days are still what a failed refresh keeps and what rating tags show.
-        var items = Enumerable.Range(0, MdblistService.MaxCacheEntries).ToDictionary(
-            i => $"movie-{i}", i => new MdblistCacheEntry { Found = true, Confirmed = true, FetchedAtUnixMs = now.AddDays(-8).AddMinutes(-i).ToUnixTimeMilliseconds(), Ratings = [new() { Source = "tmdb", Score = 70 }] });
-        for (var i = 0; i < 5; i++)
+        var misses = Enumerable.Range(0, 5).ToDictionary(i => $"tv-{i}", _ => new MdblistCacheEntry { Found = false, Confirmed = true, FetchedAtUnixMs = now.AddDays(-4).ToUnixTimeMilliseconds() });
+        ManyEntries.Write(path, (id, fetched) => new MdblistCacheDiskFormat
         {
-            items[$"tv-{i}"] = new MdblistCacheEntry { Found = false, Confirmed = true, FetchedAtUnixMs = now.AddDays(-4).ToUnixTimeMilliseconds() };
-        }
-
-        File.WriteAllText(path, JsonSerializer.Serialize(new MdblistCacheDiskFormat { SchemaVersion = 2, Items = items }));
+            SchemaVersion = 2,
+            Items = new(misses) { [id] = new() { Found = true, Confirmed = true, FetchedAtUnixMs = fetched, Ratings = [new() { Source = "tmdb", Score = 70 }] } },
+        }, Enumerable.Range(0, MdblistService.MaxCacheEntries).Select(i => ($"movie-{i}", now.AddDays(-8).AddMinutes(-i))));
         using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("{}", 500)));
         using (var service = new MdblistService(transport, env.Paths.Object, env.Logger))
         {
@@ -39,39 +37,30 @@ public class IntegrationDetailsCacheBoundsTests
             Assert.True(service.GetCachedEntry("movie", "0")!.Found);
         }
 
-        var saved = JsonSerializer.Deserialize<MdblistCacheDiskFormat>(File.ReadAllText(path))!.Items;
-        Assert.Equal(MdblistService.MaxCacheEntries, saved.Count);
-        Assert.Contains("movie-123456789", saved.Keys);
-        Assert.DoesNotContain($"movie-{MdblistService.MaxCacheEntries - 1}", saved.Keys);
-        Assert.DoesNotContain(saved.Keys, k => k.StartsWith("tv-", StringComparison.Ordinal));
+        var saved = ManyEntries.Ids(path);
+        // The failed lookup is remembered, and pushes no ratings out.
+        Assert.Equal(MdblistService.MaxCacheEntries + 1, saved.Count);
+        Assert.Contains("movie-123456789", saved);
+        Assert.Contains($"movie-{MdblistService.MaxCacheEntries - 1}", saved);
+        Assert.DoesNotContain(saved, k => k.StartsWith("tv-", StringComparison.Ordinal));
     }
+}
 
+public class ProviderCacheTests
+{
     [Fact]
-    public async Task DoesTheDogDieCacheDropsExpiredEntriesThenTheOldest()
+    public void AnswersAndFailuresHaveTheirOwnLimits()
     {
-        using var env = new IntegrationEnvironment();
-        var path = CacheFile(env, "ddd-cache.json");
-        var now = DateTimeOffset.UtcNow;
-        var items = Enumerable.Range(0, DoesTheDogDieService.MaxCacheEntries).ToDictionary(
-            i => $"movie-{i}", i => new DddCacheEntry { Found = true, Confirmed = true, FetchedAtUnixMs = now.AddMinutes(-i).ToUnixTimeMilliseconds() });
-        for (var i = 0; i < 5; i++)
-        {
-            items[$"tv-{i}"] = new DddCacheEntry { Found = false, Confirmed = true, FetchedAtUnixMs = now.AddDays(-15).ToUnixTimeMilliseconds() };
-        }
+        var cache = new System.Collections.Concurrent.ConcurrentDictionary<string, (bool Found, bool Confirmed, long FetchedAt)>();
+        for (var i = 0; i < 5; i++) cache[$"answer-{i}"] = (i % 2 == 0, true, i);
+        for (var i = 0; i < ProviderCache.MaxFailures + 2; i++) cache[$"failure-{i}"] = (false, false, 100 + i);
 
-        File.WriteAllText(path, JsonSerializer.Serialize(new DddCacheDiskFormat { SchemaVersion = 1, Items = items }));
-        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("[]")));
-        using (var service = new DoesTheDogDieService(transport, env.Paths.Object, env.Logger))
-        {
-            await service.GetWarningsAsync("movie", "123456789", default);
-        }
+        ProviderCache.Trim(cache, 3, _ => false, entry => entry);
 
-        var saved = JsonSerializer.Deserialize<DddCacheDiskFormat>(File.ReadAllText(path))!.Items;
-        Assert.Equal(DoesTheDogDieService.MaxCacheEntries, saved.Count);
-        Assert.Contains("movie-123456789", saved.Keys);
-        Assert.Contains("movie-0", saved.Keys);
-        Assert.DoesNotContain($"movie-{DoesTheDogDieService.MaxCacheEntries - 1}", saved.Keys);
-        Assert.DoesNotContain(saved.Keys, k => k.StartsWith("tv-", StringComparison.Ordinal));
+        Assert.Equal(["answer-2", "answer-3", "answer-4"], cache.Keys.Where(k => k.StartsWith("answer", StringComparison.Ordinal)).Order());
+        Assert.Equal(ProviderCache.MaxFailures + 3, cache.Count);
+        Assert.False(cache.ContainsKey("failure-1"));
+        Assert.True(cache.ContainsKey("failure-2"));
     }
 }
 

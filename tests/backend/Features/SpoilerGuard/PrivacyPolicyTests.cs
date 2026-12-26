@@ -64,9 +64,20 @@ public class PrivacyPolicyTests
         Assert.Contains("family", remaining);
     }
 
+    // A pattern that says nothing about the tag must not run out of time either: on a busy server that hid titles from the
+    // people the exclusion is for. This one takes ages in an engine that tries every way.
+    [Fact]
+    public void ASeerrExclusionPatternNeedsNoTimeLimit()
+    {
+        var tags = ParentalTagDecision.ToTagSet(["requester", new string('a', 1000) + "!"]);
+        var remaining = new SeerrAllowedTagExclusions("^requester$\n^(a+)+$").Filter(tags, out var error);
+        Assert.Null(error);
+        Assert.Equal([new string('a', 1000) + "!"], remaining);
+    }
+
     [Theory]
     [InlineData("[", "line 2")]
-    [InlineData("^(a+)+$", "timed out")]
+    [InlineData("^(a+)+(?!b)$", "timed out")]
     public void AFailedSeerrExclusionRetainsEveryOriginalTag(string pattern, string reason)
     {
         var tags = ParentalTagDecision.ToTagSet(["requester", new string('a', 1000) + "!"]);

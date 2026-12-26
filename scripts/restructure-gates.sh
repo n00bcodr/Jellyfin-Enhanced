@@ -2,9 +2,9 @@
 # Gates for the v12 restructure (artifacts/restructure-plan/PLAN.md "Gates", backend.md §4 "Commands",
 # frontend.md §3 gate G). Each gate runs in a `set -e` subshell; the script exits non-zero on the first failure.
 #
-#   scripts/restructure-gates.sh be              backend B, G, T, F + INV + TOOL, as four concurrent lanes (run_lanes)
+#   scripts/restructure-gates.sh be              backend B, T, F + INV + TOOL, as two concurrent lanes (run_lanes)
 #   scripts/restructure-gates.sh fe              frontend gate G (includes INV and TOOL)
-#   scripts/restructure-gates.sh all             be's lanes plus fe's regeneration, each check once (merge points)
+#   scripts/restructure-gates.sh all             be's lanes plus fe's output keys, each check once (merge points)
 #   scripts/restructure-gates.sh browser         npm run test:browser, failures ratcheted vs baselines/browser-failures.txt
 #   scripts/restructure-gates.sh r <pattern>     no stale references: fails if `git grep -nE <pattern>` matches outside artifacts/
 #   scripts/restructure-gates.sh h               poster harness builds + gen-resolution-data --check
@@ -13,30 +13,27 @@
 #                                                + mutation/history path check vs baselines/mutation-check.txt
 #   scripts/restructure-gates.sh bundle <out.js> raw bytes of the in-process GET /JellyfinEnhanced/bundle.js; prints nothing on stdout
 #   scripts/restructure-gates.sh bundle-hash <f> prints `<stable sha256> <comment-stripped sha256>` of a bundle file
-#   scripts/restructure-gates.sh size            served bundle raw and gzip -9 bytes vs client/bundle-budget.json (ratchet)
+#   scripts/restructure-gates.sh size            served bundle raw and gzip -9 bytes vs client/bundle-budget.json (high on purpose)
 #   scripts/restructure-gates.sh image           the HOST image tag in baselines/jf12-digest.txt still has the recorded RepoDigest
-#   scripts/restructure-gates.sh quick [feature…] THE inner loop, not a merge gate: typecheck, client build, inventory,
-#                                                the features' node tests + architecture + guards (new failures only),
-#                                                their dotnet tests + Architecture when a .cs file changed, and, when an
-#                                                affected map is recorded, also the node test files and (chromium) specs
-#                                                whose traced inputs the change touches. Features default to those the
-#                                                diff from $JE_BASE_REF (else restructure/integration) touches.
-#   scripts/restructure-gates.sh affected record records the affected map for HEAD (tests/runner/affected.py; needs
-#                                                strace, ~5 min); `affected` alone is an alias of `quick`
+#   scripts/restructure-gates.sh quick [feature…] THE inner loop, not a merge gate: client build with its type check, inventory,
+#                                                the features' node tests + architecture + guards (new failures only), changed
+#                                                test files, and when a .cs file changed the features' dotnet tests + Architecture
+#                                                (JE_QUICK_DOTNET=0 leaves them out). Steps overlap: tests/runner/quick.mjs.
+#                                                Features default to those the diff from $JE_BASE_REF (else
+#                                                restructure/integration) touches; JE_BASE_REF=HEAD: uncommitted changes only.
+#   scripts/restructure-gates.sh affected record [suites] optional: records the affected map for HEAD (tests/runner/affected.py;
+#                                                needs strace; `frontend` ~45 s, everything ~5 min). `quick` then adds the
+#                                                tests whose traced inputs the change touches. `affected` alone = `quick`.
 #
 # Pre-existing test failures are ratcheted, not fixed: a dotnet or node test run passes when every failing test is
 # listed in baselines/{dotnet,npm}-failures.txt and the total and passed counts are >= baselines/{dotnet,npm}-tests.txt.
 # The browser suite passes when every failing test is listed in baselines/browser-failures.txt.
 #
 # Run dotnet gates one worktree at a time on the 16 GB worker (PLAN.md "Worktrees and parallelism"). Inside be and all
-# the lanes run at once: dotnet (B, one test build, G, T as several test hosts), frontend, contracts (its own tool build
-# and a fixture copy) and checks; at most the dotnet lane's build or test hosts and the contracts lane's tool run overlap
-# (peak about 6 GB). Tuning: JE_TEST_CONCURRENCY (node test files at once; default max(4, cores - 1)),
-# JE_DOTNET_SINGLETON_SHARDS (T's singleton test hosts; default 3, 0 = one process), JE_GATE_WIDE_NICE (priority of the
-# frontend and checks lanes; default 5), JE_GATE_FAIL_FAST=1 (stop the other lanes at the first failure),
-# JE_BROWSER_WORKERS (Playwright workers; default the cores up to 10, less those busy now, at least 6),
-# JE_BROWSER_LONG / JE_BROWSER_LONG_WORKERS (spec files run as a second Playwright run; default
-# tag-row-subpixel.spec.cjs with 1 worker, 2 from 12).
+# two lanes run at once: dotnet (B, one test build, T as several test hosts), and every other suite and check under one
+# budget of cores and free memory (tests/all.mjs). Tuning: JE_DOTNET_SINGLETON_SHARDS (T's singleton test hosts; default
+# 3, 0 = one process), JE_GATE_WIDE_NICE (priority of the suites lane; default 5), JE_GATE_FAIL_FAST=1 (stop the other lanes at the first failure), JE_GATE_LIMIT (seconds a lane may take; default 1800),
+# JE_BROWSER_WORKERS (browser tests at once; default tests/browser/run.cjs's own, one per hardware thread up to 24).
 # scripts/gate-timing.py times any gate: wall, CPU and parallelism per step, test file and class.
 set -euo pipefail
 
@@ -108,56 +105,29 @@ ratchet() {
   return "$rc"
 }
 
-# npm test == npm run test:frontend == node tests/frontend/run.mjs (package.json), so one ratcheted runner serves
-# both FE G (`npm test`) and BE F (`npm run test:frontend`). Counts come from the spec reporter's `ℹ tests|pass N` lines.
-frontend_tests() {
-  local dir rc=0 first='' early=''
-  dir=$(mktemp -d)
-  # Run the files the affected map says this change can reach (none when there is no map or the change is global) as a
-  # first part, then the rest: a broken change then fails in the first seconds. Every file runs once; the two parts'
-  # results and counts are added up. (`node --test` sorts the files it is given, so one command cannot set the order.)
-  if [ -s node_modules/.cache/je-affected/map.json ]; then
-    python3 tests/runner/affected.py select --json 2>/dev/null \
-      | python3 -c 'import json, sys; s = json.load(sys.stdin); print("\n".join([] if s["all"] else s["suites"].get("frontend", [])))' \
-      > "$dir/first" 2>/dev/null || true
-    if [ -s "$dir/first" ]; then echo "frontend tests: the $(wc -l < "$dir/first") file(s) the change can reach run first" >&2; first="$dir/first"; fi
-  fi
-  # In the lanes, every failing test is also written to a lane log the moment it fails, for the failure watcher.
-  if [ -n "${JE_LANE_LOG_DIR:-}" ]; then early="$JE_LANE_LOG_DIR/frontend-early.log"; fi
-  local part parts=all
-  [ -z "$first" ] || parts='first rest'
-  for part in $parts; do
-    JE_TESTS_FIRST=$first JE_TESTS_PART=${first:+$part} JE_EARLY_FAILURES=$early node tests/frontend/run.mjs \
-      --test-reporter=spec --test-reporter-destination=stdout \
-      --test-reporter="$ROOT/scripts/restructure-gates-reporter.mjs" --test-reporter-destination="$dir/results-$part" \
-      | tee "$dir/out-$part" || rc=$?
-  done
-  cat "$dir"/results-* > "$dir/results" 2>/dev/null || true
-  cat "$dir"/out-* > "$dir/out"
-  [ -s "$dir/results" ] || { echo "frontend tests: no results written (node exit $rc)" >&2; rm -rf "$dir"; return 1; }
-  keep_report "$dir/results" frontend-results.txt
-  rc=0
+# Every suite but the backend and browser tests, at the same time and under one budget of cores and memory (tests/all.mjs):
+# frontend, contracts, client build, client:check, both inventories, the runners' tests, the type checker's self-test.
+# Each must pass; the frontend tests' failures are ratcheted (npm test == npm run test:frontend, so this serves both FE G
+# and BE F). tests/all.mjs also fails a suite that did not run all the tests in the sources.
+suites() (
+  set -e
+  local results=artifacts/all/test-frontend.results summary=artifacts/all/summary.json rc=0 bad
+  rm -f "$summary"
+  # In the lanes, every failing frontend test is also written to a lane log the moment it fails, for the failure watcher.
+  if [ -n "${JE_LANE_LOG_DIR:-}" ]; then export JE_EARLY_FAILURES="$JE_LANE_LOG_DIR/frontend-early.log"; fi
+  node tests/all.mjs --without test:backend,test:browser || rc=$?
+  [ -s "$summary" ] || { echo "tests/all.mjs ended without a summary (exit $rc)" >&2; false; }
+  keep_report "$results" frontend-results.txt
+  bad=$(jq -r '.[] | select((.passed | not) and (.name != "test:frontend" or .problem)) | "\(.name) \(.problem // "")"' "$summary")
+  # It can fail although each suite passed, e.g. when it had to stop one of its processes for its memory.
+  if [ "$rc" != 0 ] && jq -e 'all(.[]; .passed)' "$summary" >/dev/null; then bad="the run itself (exit $rc, see above)"; fi
   ratchet "npm test" "$BASELINES/npm-failures.txt" \
     "$(awk '$1=="ℹ" && $2=="tests" {print $3}' "$BASELINES/npm-tests.txt")" \
     "$(awk '$1=="ℹ" && $2=="pass" {print $3}' "$BASELINES/npm-tests.txt")" \
-    "$dir/results" "$(awk '$1=="ℹ" && $2=="tests" {n++; s+=$3} END {if (n) print s}' "$dir/out")" \
-    "$(awk '$1=="ℹ" && $2=="pass" {n++; s+=$3} END {if (n) print s}' "$dir/out")" || rc=$?
-  rm -rf "$dir"
-  return "$rc"
-}
-
-# TRX -> first line `<total> <passed>`, then `PASS|FAIL|SKIP <testName>` per result.
-trx_results() { python3 - "$1" <<'PY'
-import sys, xml.etree.ElementTree as ET
-ns = '{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}'
-root = ET.parse(sys.argv[1]).getroot()
-c = root.find(f'{ns}ResultSummary/{ns}Counters')
-print(c.get('total'), c.get('passed'))
-for r in root.iter(f'{ns}UnitTestResult'):
-    o = r.get('outcome')
-    print('PASS' if o == 'Passed' else 'SKIP' if o == 'NotExecuted' else 'FAIL', r.get('testName'))
-PY
-}
+    "$results" "$(grep -cE '^(PASS|FAIL|SKIP) ' "$results")" "$(grep -c '^PASS ' "$results")" || rc=ratchet
+  if [ -n "$bad" ]; then echo "suites that did not pass:" >&2; printf '  %s\n' "$bad" >&2; fi
+  [ -z "$bad" ] && [ "$rc" != ratchet ]
+)
 
 # Build log -> sorted, de-duplicated `<code> <file relative to repo>` (no line numbers).
 build_warnings() { python3 -c '
@@ -206,20 +176,32 @@ gate_inv() (
   set -e
   step "INV: generate.py --check"
   python3 tests/inventory/generate.py --check
+  route_list
+)
+route_list() (
+  set -e
   step "INV: route list vs $BASELINES/inventory-routes.txt"
   inventory_routes | diff - "$BASELINES/inventory-routes.txt"
 )
 
-gate_tool() (
+tool_tests() ( set -e; step "TOOL: python3 tests/run.py tooling"; python3 tests/run.py tooling )
+tool_typecheck() (
   set -e
-  step "TOOL: python3 tests/run.py tooling"
-  python3 tests/run.py tooling
-  step "TOOL: no AI attribution in commit messages since the base"
-  attribution_check
   # The type checker (tsc-rs) must still catch every planted type error and report nothing on clean code
-  # (scripts/typecheck-selftest.mjs: 121 planted errors on their recorded tree, a fixture per strictness option, ~12 s).
+  # (scripts/typecheck-selftest.mjs: 129 planted errors on their recorded tree, a fixture per strictness option).
   step "TOOL: the type checker's self-test (tsc-rs: planted errors, strictness fixtures, the clean tree)"
   node scripts/typecheck-selftest.mjs
+)
+
+gate_tool() (
+  set -e
+  run_lanes tests=tool_tests typecheck=tool_typecheck
+  history_checks
+)
+history_checks() (
+  set -e
+  step "TOOL: no AI attribution in commit messages since the base"
+  attribution_check
   step "TOOL: mutation/history path check vs $BASELINES/mutation-check.txt"
   local out new
   out=$(mutation_check)
@@ -227,27 +209,22 @@ gate_tool() (
   if [ -n "$new" ]; then echo "New mutation/history path failures:" >&2; echo "$new"; false; fi
 )
 
-# B and G: plugin build (warning ratchet), then the Architecture gates.
-be_build_and_g() (
+# B: plugin build (warning ratchet) and test build.
+be_build() (
   set -e
   no_snapshot_updates
   step "B: build plugin (--no-incremental, so every warning is reported) + warnings vs $BASELINES/build-warnings.txt"
   local log new
   log=$(mktemp)
-  dotnet build "$PLUGIN" -c Release -p:JellyfinTarget=jf12 --no-restore --no-incremental -tl:off | tee "$log"
+  # The build itself also runs client:check (Directory.Build.targets); the suites lane runs that once for both.
+  dotnet build "$PLUGIN" -c Release -p:JellyfinTarget=jf12 -p:_JEClientPluginDirectory=checked-by-client-check --no-restore --no-incremental -tl:off | tee "$log"
   new=$(build_warnings <"$log" | LC_ALL=C comm -23 - "$BASELINES/build-warnings.txt")
   rm -f "$log"
   if [ -n "$new" ]; then echo "B: build warnings not in $BASELINES/build-warnings.txt (code file):" >&2; printf '  %s\n' "$new" >&2; false; fi
-  # One build serves G and T: the plugin was just built (B, same configuration), so the test project builds against
-  # its output without building it again (BuildProjectReferences=false), and both test runs use --no-build.
-  step "B: build the test project once against B's plugin build (G and T run --no-build)"
+  # The plugin was just built (B, same configuration), so the test project builds against its output without building it
+  # again (BuildProjectReferences=false).
+  step "B: build the test project once against B's plugin build (T runs --no-build)"
   dotnet build "$TESTS" -c Release --no-restore -p:JellyfinTarget=jf12 -p:BuildProjectReferences=false -tl:off
-  if [ -d tests/backend/Architecture ]; then
-    step "G: Architecture gates"
-    dotnet test "$TESTS" -c Release --no-restore --no-build -p:JellyfinTarget=jf12 --filter "FullyQualifiedName~Architecture"
-  else
-    step "G: skipped (tests/backend/Architecture does not exist yet; added by backend S0)"
-  fi
 )
 
 # T, plus the verify:rewrite backend part (coverage floors on T's results).
@@ -298,6 +275,8 @@ be_t() (
   done
   rm -rf "$shards_dir"
   python3 tests/runner/dotnet_shards.py merge "$res" "${names[@]}" > "$res/results"
+  # The Architecture gates are part of T. They have no known failures: listing one does not make it pass.
+  if grep -F .Architecture. "$BASELINES/dotnet-failures.txt" >&2; then echo "T: an Architecture test in $BASELINES/dotnet-failures.txt; those are never tolerated" >&2; false; fi
   ratchet "T (dotnet test)" "$BASELINES/dotnet-failures.txt" \
     "$(grep -oE 'Total: *[0-9]+' "$BASELINES/dotnet-tests.txt" | grep -oE '[0-9]+')" \
     "$(grep -oE 'Passed: *[0-9]+' "$BASELINES/dotnet-tests.txt" | grep -oE '[0-9]+')" \
@@ -314,38 +293,79 @@ be_t() (
 
 # T and the ratcheted frontend suite at the same time, each in its own subshell with its own log. The frontend suite
 # runs no dotnet, so dotnet still builds and tests one process at a time. Both tails are printed; either failing fails.
-# Lanes. be and all run four lanes at once, each in its own subshell with its own log:
-#   dotnet     B (plugin build, warning ratchet) -> test-project build -> G -> T (+ coverage floors on T's results)
-#   frontend   the ratcheted frontend suite (node only; needs no dotnet build)
-#   contracts  contracts:check -> test:contract-boundary (own tool project and fixture copy, no shared build output)
-#   checks     test:client-build -> client:check -> inventory:rewrite:check -> INV -> TOOL [-> all: fe's part]
+# Lanes. be and all run two lanes at once, each in its own subshell with its own log:
+#   dotnet     B (plugin build, warning ratchet) -> test-project build -> T (+ coverage floors on T's results)
+#   suites     every other suite and check at the same time (suites, tests/all.mjs), then the route list, the attribution
+#              and the mutation/history path checks [-> all: fe's output keys]
 # Each lane stops at its own first failure (set -e). A lane's result is printed the moment it ends, so the first
 # failure shows when it happens; then every lane's summary and tail (whole tail on failure). Any failed lane fails the
 # gate. JE_GATE_FAIL_FAST=1 also stops the other lanes at the first failure (default: they run to the end).
-lane_dotnet() ( set -e; be_build_and_g; be_t )
-lane_frontend() ( set -e; step "F: frontend suite (ratcheted)"; frontend_tests )
-lane_contracts() (
+lane_dotnet() ( set -e; be_build; be_t )
+lane_suites() (
   set -e
-  step "F: contracts"
-  npm run contracts:check
-  npm run test:contract-boundary
-)
-lane_checks() (
-  set -e
-  step "F: client-build tests + path readers"
-  npm run test:client-build
-  npm run client:check
-  npm run inventory:rewrite:check
-  gate_inv
-  gate_tool
-  if [ "${1:-}" = with-fe ]; then fe_checks in-all; fi
+  step "F, INV, TOOL: every suite but dotnet's and the browser's (tests/all.mjs; the frontend's failures ratcheted)"
+  suites
+  route_list
+  history_checks
+  if [ "${1:-}" = with-fe ]; then output_keys; fi
 )
 
+# stop_tree <pid>...: ends these processes and everything they started, and returns when all of it is gone. What does not
+# end by itself within JE_GATE_STOP_GRACE seconds (default 10) is killed. The gate's process group is left as it is, because
+# callers stop a whole gate by it. Each process is halted before its children are listed, so none can start another unseen.
+# Build servers go on, because other builds of this user use them too (SERVERS in tests/runner/all/processes.mjs). An ended
+# process that nobody collects (a zombie) counts as gone.
+stop_tree() {
+  local -a tree=("$@")
+  local -a left
+  local i pid deadline=$(( SECONDS + ${JE_GATE_STOP_GRACE:-10} ))
+  for ((i = 0; i < ${#tree[@]}; i++)); do
+    kill -STOP "${tree[i]}" 2>/dev/null || continue
+    for pid in $(pgrep -P "${tree[i]}"); do
+      tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | grep -qiE '^[^ ]*VBCSCompiler|^[^ ]*dotnet .*(VBCSCompiler|/nodemode:|nodeReuse)' || tree+=("$pid")
+    done
+  done
+  kill -TERM "${tree[@]}" 2>/dev/null
+  kill -CONT "${tree[@]}" 2>/dev/null
+  while :; do
+    mapfile -t left < <(ps -o pid= -o stat= -p "$(IFS=,; echo "${tree[*]}")" | awk '$2 !~ /^Z/ { print $1 }')
+    [ ${#left[@]} -gt 0 ] || return 0
+    if [ "$SECONDS" -ge "$deadline" ]; then kill -KILL "${left[@]}" 2>/dev/null; fi
+    sleep 0.1
+  done
+}
+
 # run_lanes <name>=<command> ...: runs each command (a function, with its arguments) as a lane.
+# A lane that has not ended after JE_GATE_LIMIT seconds (default 1800; a whole gate takes a few minutes on the slowest
+# machine) hangs: it is stopped and fails, and the programs it was still running are named with the end of what each test
+# host had said. The seconds are the watcher's own, so a run that is halted for a while and goes on later (a machine
+# somebody plays on) loses nothing.
 run_lanes() (
   set +e
-  local dir t0 spec name pid rc failed=0 done_pid
+  local dir t0 spec name rc failed=0 done_pid
   local -A lane_pid lane_rc lane_end
+  # What still runs below each lane, the longest first: the suites and test hosts, not the shells around them.
+  name_lanes() {
+    local name pid log
+    for name in "${!lane_pid[@]}"; do
+      [ -z "${lane_rc[$name]:-}" ] || continue
+      echo "lane $name was still running (seconds, program):" >&2
+      ps -eo pid=,ppid=,etimes=,args= | awk -v root="${lane_pid[$name]}" '
+        { pid[NR] = $1; up[$1] = $2; age[$1] = $3; $1 = $2 = $3 = ""; sub(/^ +/, ""); said[NR] = $0 }
+        END { for (i = 1; i <= NR; i++) { for (p = up[pid[i]]; p && p != root; p = up[p]); if (p == root) print age[pid[i]], said[i] } }' |
+        grep -vE '^[0-9]+ (bash |\(|\[|sleep [01]$|tail |tee )' | sort -rns | cut -c1-240 | head -n 30 | sed 's/^/  | /' >&2
+    done
+    for log in "$dir"/dotnet-T-*.log; do
+      [ -s "$log" ] && ! grep -qE '^(Passed|Failed)!' "$log" || continue
+      echo "test host $(basename "$log" .log) had no result; its last lines:" >&2
+      tail -n 8 "$log" | cut -c1-300 | sed 's/^/  | /' >&2
+    done
+  }
+  stop_lanes() {
+    local other running=()
+    for other in "${!lane_pid[@]}"; do if [ -z "${lane_rc[$other]:-}" ]; then running+=("${lane_pid[$other]}"); fi; done
+    if [ ${#running[@]} -gt 0 ]; then stop_tree "${running[@]}"; fi
+  }
   dir=$(mktemp -d)
   t0=$(date +%s)
   # Lanes that start their own processes' logs (T's test hosts) put them here, so the watcher below sees them too.
@@ -353,18 +373,18 @@ run_lanes() (
   step "lanes, concurrently: ${*%%=*} (separate logs; each result as it ends, then the tails)"
   for spec in "$@"; do
     name=${spec%%=*}
-    # Lanes that are one long chain (dotnet, contracts) bound the run; lanes that are many parallel files (frontend,
-    # checks) have slack. Under contention the chains should get the CPU first, so the wide lanes run at a lower
+    # The lane that is one long chain (dotnet) bounds the run; the one with many parallel files (suites) has slack.
+    # Under contention the chain should get the CPU first, so the wide lane runs at a lower
     # priority (JE_GATE_WIDE_NICE, default 5; 0 = all equal). Only the order in which the CPU is shared changes.
     # shellcheck disable=SC2086  # the command and its arguments are single words
-    ( case $name in frontend|checks) renice -n "${JE_GATE_WIDE_NICE:-5}" -p "$BASHPID" >/dev/null ;; esac; ${spec#*=} ) >"$dir/$name.log" 2>&1 &
+    ( case $name in suites) renice -n "${JE_GATE_WIDE_NICE:-5}" -p "$BASHPID" >/dev/null ;; esac; ${spec#*=} ) >"$dir/$name.log" 2>&1 &
     lane_pid[$name]=$!
   done
   # The first failing line of any lane, as soon as it is written (a failing test, a type or build error), so a broken
   # change is reported long before its lane, let alone the gate, ends. Reporting only: every lane still runs.
   (
     seen=''
-    while :; do
+    for ((tick = 0; tick < ${JE_GATE_LIMIT:-1800}; tick++)); do
       for f in "$dir"/*.log; do
         case " $seen " in *" $f "*) continue ;; esac
         line=$(grep -m1 -E '^[[:space:]]*(✖|✘) |^[[:space:]]+Failed [A-Za-z]|error (TS|CS|MSB|NETSDK)[0-9]+|^Client build failed|failing test\(s\) not in|^not ok ' "$f" 2>/dev/null) || continue
@@ -379,6 +399,12 @@ run_lanes() (
   while [ "$remaining" -gt 0 ]; do
     wait -n -p done_pid
     rc=$?
+    if [ "$done_pid" = "$watcher" ]; then
+      echo "TIMEOUT: no end after ${JE_GATE_LIMIT:-1800} s, stopping what still runs" >&2
+      name_lanes
+      stop_lanes
+      continue
+    fi
     for name in "${!lane_pid[@]}"; do
       if [ "${lane_pid[$name]}" = "$done_pid" ]; then
         remaining=$((remaining - 1))
@@ -392,7 +418,7 @@ run_lanes() (
           tail -n 25 "$dir/$name.log" | sed 's/^/  | /' >&2
           if [ "${JE_GATE_FAIL_FAST:-}" = 1 ]; then
             echo "JE_GATE_FAIL_FAST=1: stopping the other lanes" >&2
-            for pid in "${lane_pid[@]}"; do pkill -TERM -P "$pid" 2>/dev/null; kill -TERM "$pid" 2>/dev/null; done
+            stop_lanes
           fi
         fi
       fi
@@ -411,55 +437,48 @@ run_lanes() (
 
 gate_be() (
   set -e
-  run_lanes dotnet=lane_dotnet frontend=lane_frontend contracts=lane_contracts checks=lane_checks
+  run_lanes dotnet=lane_dotnet suites=lane_suites
 )
 
-gate_fe() ( set -e; fe_checks with-frontend-suite )
-
-# $1 = with-frontend-suite (`fe`) | in-all (`all`, after be). In `all`, be has already run on this same tree (gate_all
-# fails if fe's regeneration changes it) the frontend suite, test:client-build, client:check, inventory:rewrite:check,
-# INV and TOOL, so fe runs only what be does not: the regeneration itself (client:build, which type-checks exactly as
-# client:typecheck does before building, and inventory:rewrite), the bootstrap manifest test and the output keys.
-fe_checks() (
+# The regeneration, then every check on what it wrote. (client:build type-checks before it writes.)
+gate_fe() (
   set -e
-  if [ "$1" = in-all ]; then
-    step "FE G: build (includes the typecheck), inventory; be ran the checks, INV, TOOL and client-build tests on this tree"
-    npm run client:build
-    npm run inventory:rewrite
-    step "FE G: bootstrap manifest"
-    node --test tests/frontend/bootstrap/bootstrap-manifest.test.mjs
-  else
-    step "FE G: typecheck, build, inventory"
-    npm run client:typecheck
-    npm run client:build
-    npm run inventory:rewrite
-    npm run client:check
-    npm run inventory:rewrite:check
-    gate_inv
-    gate_tool
-    step "FE G: client-build tests, bootstrap manifest, npm test (ratcheted)"
-    npm run test:client-build
-    node --test tests/frontend/bootstrap/bootstrap-manifest.test.mjs
-    frontend_tests
+  local before stale
+  step "FE G: build (includes the typecheck), inventory"
+  before=$(tree_state)
+  npm run client:build
+  npm run inventory:rewrite
+  if [ "$before" != "$(tree_state)" ]; then
+    stale=$(git status --porcelain -uall -- $(jq -r '.outputs | keys[]' client/generated-manifest.json) client/generated-manifest.json docs/rewrite/migration-inventory.json | cut -c4-)
+    echo "fe: note: the committed generated files were not current and have been regenerated; commit them with their sources (be and all fail without them):" >&2
+    printf '%s\n' "$stale" | sed 's/^/  /' >&2
   fi
+  step "FE G, INV, TOOL: every suite but dotnet's and the browser's (tests/all.mjs; the frontend's failures ratcheted)"
+  run_lanes suites=suites    # as a lane, so that it has the lanes' time limit
+  route_list
+  history_checks
+  output_keys
+)
+output_keys() (
+  set -e
   step "FE G: component-scripts.json and client/entries output keys vs restructure-base plus the approved additions"
   # restructure-base's entries unchanged (no removal, rename or reordering), and nothing added that
   # scripts/component-outputs-approved.json does not list (each with its upstream commit and why).
   node scripts/check-component-outputs.mjs
 )
 
-# Merge points: be's lanes, with fe's part (which regenerates: client:build, inventory:rewrite) at the end of the checks
-# lane, so nothing is repeated. Everything be ran covers fe's tree only if the regeneration leaves the working tree as it
-# was: the tree is compared at the start and at the end of the whole run.
+# Merge points: be's lanes and fe's output keys. fe's regeneration is not repeated: client:check and both inventory checks
+# pass only when the committed files are what it would write. The tree is compared at the start and at the end, because
+# results that belong to two trees prove nothing.
 gate_all() (
   set -e
   local before after
   no_snapshot_updates
   before=$(tree_state)
-  run_lanes dotnet=lane_dotnet frontend=lane_frontend contracts=lane_contracts "checks=lane_checks with-fe"
+  run_lanes dotnet=lane_dotnet "suites=lane_suites with-fe"
   after=$(tree_state)
   if [ "$before" != "$after" ]; then
-    echo "all: the working tree changed during the run (fe's regeneration, or a step that writes outside ignored paths), so the results do not cover one tree:" >&2
+    echo "all: the working tree changed during the run (an edit, or a step that writes outside ignored paths), so the results do not cover one tree:" >&2
     git status --short >&2
     false
   fi
@@ -487,57 +506,31 @@ for file_suite in data['suites']:   # the top level is one suite per file; its t
 PY
 }
 
+# What else is wrong with a browser run, one line each: $1 its JSON report, $2 its browser_results, $3 its exit code. An error
+# outside a test, a spec file without a result, and a failed run that names no failing test: such a run did not test everything.
+browser_problems() (
+  set -e
+  jq -r '.errors[]? | "error outside a test: \(.message // tostring | split("\n")[0])"' "$1"
+  printf '%s\n' tests/browser/*.spec.cjs | LC_ALL=C sort |
+    LC_ALL=C comm -23 - <(sed -nE 's/^[A-Z]+ \[[^]]*\] › ([^:]*):.*/\1/p' "$2" | LC_ALL=C sort -u) | sed 's/^/no result for /'
+  if [ "$3" != 0 ] && ! grep -q '^FAIL ' "$2"; then echo "the run ended with exit $3 but named no failing test"; fi
+)
+
 # BROWSER (PLAN.md): npm run test:browser with a failure ratchet. New failures fail by name; a listed test that passes
-# is a note (remove it from the list). Never add a line to baselines/browser-failures.txt.
-# Workers: JE_BROWSER_WORKERS, default below. Playwright queues tests project by
-# project and file by file, so a test that alone takes half a minute and sits late in the queue ends the run on its
-# own. The spec files in JE_BROWSER_LONG (default tag-row-subpixel.spec.cjs; empty = one run) therefore run as a second
-# Playwright run at the same time, with JE_BROWSER_LONG_WORKERS (default 1, 2 from 12 workers) of the workers and its own port; the
-# results of both runs are ratcheted together. Every spec runs exactly once either way.
+# is a note (remove it from the list). Never add a line to baselines/browser-failures.txt. A run that did not test
+# everything fails whatever its results say (browser_problems).
+# tests/browser/run.cjs starts the longest tests first and has no deadline a busy machine can miss, so this is one run with
+# as many tests at once as the machine has hardware threads, whatever else is running.
 gate_browser() (
   set -e
-  local dir rc=0 rc2=0 new gone cores long=${JE_BROWSER_LONG-tag-row-subpixel.spec.cjs} pid
-  cores=$(nproc)
-  # Workers: the cores, at most 10, less the cores other processes keep busy right now (sampled over 1 s, not the
-  # lagging load average), at least 6. The long tests wait on frames, so on 10 real cores 10 workers beat 6 by a
-  # third; but on the 16-thread second worker (4 performance + 8 efficiency cores, power-limited) 16 workers pushed
-  # Firefox tests past their 15 s timeout, and a machine shared with other work gets the same.
-  local busy cap
-  busy=$(python3 -c '
-import time
-def snap():
-    v = list(map(int, open("/proc/stat").readline().split()[1:9]))
-    return sum(v) - v[3] - v[4], sum(v)
-b0, t0 = snap(); time.sleep(1); b1, t1 = snap()
-import os; print(round((b1 - b0) / max(1, t1 - t0) * os.cpu_count()))' 2>/dev/null || echo 0)
-  cap=$(( cores < 10 ? cores : 10 ))
-  export JE_BROWSER_WORKERS=${JE_BROWSER_WORKERS:-$(( cap - busy > 6 ? cap - busy : 6 ))}
+  local dir rc=0 problems new gone
   dir=$(mktemp -d)
-  if [ -z "$long" ]; then
-    step "BROWSER: npm run test:browser ($JE_BROWSER_WORKERS workers), failures vs $BASELINES/browser-failures.txt"
-    PLAYWRIGHT_JSON_OUTPUT_NAME="$dir/results.json" npm run test:browser -- --reporter=list,json || rc=$?
-    [ -s "$dir/results.json" ] || { echo "BROWSER: no JSON report written (exit $rc)" >&2; rm -rf "$dir"; false; }
-    keep_report "$dir/results.json" browser-results.json
-    browser_results "$dir/results.json" > "$dir/results"
-  else
-    # The long spec's 3 tests take ~100 test-seconds: 1 worker matches the rest's ~100 s below 12 workers; from 12, 2.
-    local lw=${JE_BROWSER_LONG_WORKERS:-$(( JE_BROWSER_WORKERS >= 12 ? 2 : 1 ))} port2
-    port2=$(free_port)
-    step "BROWSER: npm run test:browser as two runs at once: $long ($lw workers, port $port2) and the rest ($(( JE_BROWSER_WORKERS - lw )) workers), failures vs $BASELINES/browser-failures.txt"
-    JE_BROWSER_PART=long JE_BROWSER_LONG=$long JE_BROWSER_PORT=$port2 JE_BROWSER_WORKERS=$lw PLAYWRIGHT_JSON_OUTPUT_NAME="$dir/long.json" \
-      npm run test:browser -- --reporter=list,json >"$dir/long.log" 2>&1 &
-    pid=$!
-    JE_BROWSER_PART=rest JE_BROWSER_LONG=$long JE_BROWSER_WORKERS=$(( JE_BROWSER_WORKERS - lw )) PLAYWRIGHT_JSON_OUTPUT_NAME="$dir/rest.json" \
-      npm run test:browser -- --reporter=list,json || rc=$?
-    wait "$pid" || rc2=$?
-    step "BROWSER: the long run ($long), exit $rc2"
-    cat "$dir/long.log" >&2
-    [ -s "$dir/rest.json" ] && [ -s "$dir/long.json" ] || { echo "BROWSER: a JSON report is missing (exits $rc, $rc2)" >&2; rm -rf "$dir"; false; }
-    keep_report "$dir/rest.json" browser-results.json
-    keep_report "$dir/long.json" browser-results-long.json
-    { browser_results "$dir/rest.json"; browser_results "$dir/long.json"; } > "$dir/results"
-    if [ -n "$(cut -d' ' -f2- "$dir/results" | sort | uniq -d)" ]; then echo "BROWSER: a test ran in both runs" >&2; rm -rf "$dir"; false; fi
-  fi
+  step "BROWSER: npm run test:browser, failures vs $BASELINES/browser-failures.txt"
+  PLAYWRIGHT_JSON_OUTPUT_NAME="$dir/results.json" npm run test:browser -- --reporter=list,json || rc=$?
+  [ -s "$dir/results.json" ] || { echo "BROWSER: no JSON report written (exit $rc)" >&2; rm -rf "$dir"; false; }
+  keep_report "$dir/results.json" browser-results.json
+  browser_results "$dir/results.json" > "$dir/results"
+  problems=$(browser_problems "$dir/results.json" "$dir/results" "$rc")
   new=$(sed -n 's/^FAIL //p' "$dir/results" | LC_ALL=C sort -u | LC_ALL=C comm -23 - "$BASELINES/browser-failures.txt")
   gone=$(sed -n 's/^FAIL //p' "$dir/results" | LC_ALL=C sort -u | LC_ALL=C comm -13 - "$BASELINES/browser-failures.txt")
   echo "BROWSER: $(wc -l < "$dir/results") tests, passed $(grep -c '^PASS ' "$dir/results" || true), failed $(grep -c '^FAIL ' "$dir/results" || true) (baseline list $(wc -l < "$BASELINES/browser-failures.txt")), skipped $(grep -c '^SKIP ' "$dir/results" || true)" >&2
@@ -549,8 +542,9 @@ import os; print(round((b1 - b0) / max(1, t1 - t0) * os.cpu_count()))' 2>/dev/nu
   if [ -n "$new" ]; then
     echo "BROWSER: $(printf '%s\n' "$new" | wc -l) failing test(s) not in $BASELINES/browser-failures.txt:" >&2
     printf '  %s\n' "$new" >&2
-    false
   fi
+  if [ -n "$problems" ]; then echo "BROWSER: the run is not complete:" >&2; printf '  %s\n' "$problems" >&2; fi
+  [ -z "$new" ] && [ -z "$problems" ]
 )
 
 gate_r() (
@@ -638,13 +632,15 @@ gate_size() (
 # `browser` for client changes) still run once on the final tree. Node failures are ratcheted by name only against
 # baselines/npm-failures.txt, because a subset cannot meet the full-suite totals.
 quick_map() { python3 - "$@" <<'PY'
-import json, pathlib, sys
+import json, pathlib, re, sys
 mode, args = sys.argv[1], sys.argv[2:]
 features = json.load(open('docs/feature-map.json'))['features']
 root = json.load(open('docs/feature-map.json'))['backendRoot']
-if mode == 'features':                      # changed paths (arguments) -> feature names
+
+
+def touched(paths):                         # changed paths -> feature names
     hit = []
-    for p in args:
+    for p in paths:
         if p.endswith(('.md', '.js', '.js.map')) or p.startswith(('docs/', 'artifacts/')) or p in (
                 'client/generated-manifest.json', 'tests/docs/production-inventory.json'):
             continue
@@ -661,99 +657,100 @@ if mode == 'features':                      # changed paths (arguments) -> featu
             best = 'platform'
         if best and best not in hit:
             hit.append(best)
-    print(' '.join(hit))
-elif mode == 'tests':                       # feature names -> node test files
-    names = set(args)
-    unknown = names - {f['name'] for f in features}
+    return hit
+
+
+def node_tests(names):                      # feature names -> node test files
+    unknown = set(names) - {f['name'] for f in features}
     if unknown:
         sys.exit(f"quick: unknown feature(s) {sorted(unknown)}")
     dirs = {'tests/frontend/architecture', 'tests/frontend/guards'}
     for f in features:
         if f['name'] in names:
             dirs |= set((f.get('tests') or {}).get('frontend', []))
-    print('\n'.join(sorted(str(p) for d in dirs for p in pathlib.Path(d).rglob('*.test.mjs'))))
-elif mode == 'filter':                      # feature names -> dotnet filter
-    parts = ['FullyQualifiedName~JE.Tests.Architecture'] + [
-        f"FullyQualifiedName~JE.Tests.Features.{f['backend']}" for f in features if f['name'] in args and f.get('backend')]
-    print('|'.join(parts))
+    return sorted({str(p) for d in dirs for p in pathlib.Path(d).rglob('*.test.mjs')})
+
+
+def dotnet_tests(names):                    # feature names -> what their dotnet tests' full names start with
+    return ['JE.Tests.Architecture.'] + [
+        f"JE.Tests.Features.{f['backend']}." for f in features if f['name'] in names and f.get('backend')]
+
+
+def neighbours(paths):
+    """The test classes of a changed test file, those named after a changed plugin file (UrlPolicy.cs: UrlPolicy*Tests.cs), and
+    for a change in Shared/<Area>/ the tests of the feature of that name."""
+    tests = [p for p in pathlib.Path('tests/backend').rglob('*Tests.cs') if p.parts[2] not in ('bin', 'obj')]
+    stems = {pathlib.PurePath(p).stem for p in paths if p.endswith('.cs') and p.startswith('Jellyfin.Plugin.JellyfinEnhanced/')}
+    names = set()
+    for t in tests:
+        if str(t) in paths or any(t.name.startswith(s) for s in stems):
+            text = t.read_text(encoding='utf-8-sig')
+            space = re.search(r'^\s*namespace\s+([\w.]+)', text, re.M)
+            names |= {f'{space[1]}.{c}.' for c in re.findall(r'^\s*(?:(?:public|internal|sealed|partial|abstract)\s+)*class\s+(\w+)', text, re.M)} if space else set()
+    backends = {f['backend'] for f in features if f.get('backend')}
+    areas = {p.split('/')[2] for p in paths if p.endswith('.cs') and p.startswith('Jellyfin.Plugin.JellyfinEnhanced/Shared/')}
+    return sorted(names | {f'JE.Tests.Features.{area}.' for area in areas & backends})
+
+
+def not_run(paths):
+    """Changed tests of the suites that quick leaves to the gates."""
+    suites = {'npm run test:browser': r'tests/browser/.*\.spec\.cjs', 'python3 tests/run.py tooling': r'tests/runner/tests/.*\.py',
+              'npm run test:contract-boundary': r'tools/ClientContracts/boundary\.test\.mjs',
+              'npm run test:client-build': r'scripts/(client-build|tag-data|typecheck-tool)\.mjs|scripts/client/.*'}
+    for command, pattern in suites.items():
+        hit = [p for p in paths if re.fullmatch(pattern, p)]
+        if hit:
+            yield f"quick does not run what {', '.join(hit[:3])}{', ...' if len(hit) > 3 else ''} needs: {command}"
+
+
+if mode == 'features':
+    print(' '.join(touched(args)))
+elif mode == 'tests':
+    print('\n'.join(node_tests(args)))
+elif mode == 'backend':
+    print('\n'.join(dotnet_tests(args)))
+elif mode == 'plan':                        # base commit, given feature names (or ''), changed paths -> the plan for tests/runner/quick.mjs
+    base, given, paths = args[0], args[1].split(), args[2:]
+    names = given or touched(paths)
+    files = set(node_tests(names)) | {p for p in paths if re.fullmatch(r'tests/(frontend|client-build)/.*\.test\.mjs', p) and pathlib.Path(p).is_file()}
+    sources = {str(pathlib.PurePosixPath(p)) for p in re.findall(r'Compile Include="\.\./\.\./([^"]+)"', open('tools/ClientContracts/ClientContracts.csproj').read())}
+    sources |= {'contracts/bootstrap.schema.json', 'client/src/contracts/generated.ts', 'client/src/contracts/schema.ts', 'tools/ClientContracts/Program.cs'}
+    print(json.dumps({'base': base, 'features': names, 'changed': paths, 'files': sorted(files), 'specs': [], 'skipped': '',
+                      'dotnet': dotnet_tests(names) + neighbours(set(paths)) if any(p.endswith('.cs') for p in paths) else [],
+                      'contracts': bool(sources & set(paths)), 'notes': list(not_run(paths))}))
 PY
 }
 
+# The selection is made here; tests/runner/quick.mjs runs it, each step as early as its inputs allow.
 gate_quick() (
   set -e
   no_snapshot_updates
-  local base changed feats dir rc=0 new
+  local base dir rc=0
+  local -a changed
   base=$(change_base)
-  changed=$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u)
-  # (The paths go as arguments: quick_map's program is python's stdin, so a pipe into it would never be read.)
-  # shellcheck disable=SC2086  # one path per word
-  if [ $# -gt 0 ]; then feats="$*"; else feats=$(quick_map features $changed); fi
-  step "QUICK: features ${feats:-(none; architecture and guards only)}"
-  npm run client:typecheck
-  npm run client:build
-  npm run inventory:rewrite
+  mapfile -d '' -t changed < <({ git diff --name-only -z "$base"; git ls-files --others --exclude-standard -z; } | LC_ALL=C sort -zu)
   dir=$(mktemp -d)
-  # shellcheck disable=SC2086  # feature names are single words
-  quick_map tests $feats > "$dir/files"
-  # A recorded affected map adds the files whose traced inputs the change touches (a union: never fewer files than the
-  # feature map gives) and the Playwright specs; the contract-boundary test (it reads almost every source) is left
-  # to the gates. Without a map, or for a change the map calls global, the feature map alone decides.
-  : > "$dir/specs"
-  if [ -s node_modules/.cache/je-affected/map.json ]; then
-    python3 tests/runner/affected.py select --json 2>/dev/null | python3 -c '
-import json, sys
-s = json.load(sys.stdin)
-if s["all"]:
-    print("QUICK: the affected map selects everything (" + s["all"] + "); the feature map decides", file=sys.stderr)
-    sys.exit(0)
-node = s["suites"].get("frontend", []) + s["suites"].get("client-build", [])
-open(sys.argv[1], "a").write("".join(f + "\n" for f in node))
-open(sys.argv[2], "w").write("".join(f + "\n" for f in s["suites"].get("browser", [])))
-print(f"QUICK: the affected map adds {len(node)} node test file(s) and {len(s[\"suites\"].get(\"browser\", []))} spec(s)", file=sys.stderr)
-' "$dir/files" "$dir/specs" || echo "QUICK: the affected map could not be read; the feature map decides" >&2
-    LC_ALL=C sort -u -o "$dir/files" "$dir/files"
-  fi
-  step "QUICK: $(wc -l < "$dir/files") node test files (failures ratcheted by name vs $BASELINES/npm-failures.txt)"
-  # shellcheck disable=SC2046
-  env TZ=UTC LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 node --test --test-timeout=300000 \
-    --test-concurrency="${JE_TEST_CONCURRENCY:-$(( $(nproc) > 5 ? $(nproc) - 1 : 4 ))}" \
-    --test-reporter=spec --test-reporter-destination=stdout \
-    --test-reporter="$ROOT/scripts/restructure-gates-reporter.mjs" --test-reporter-destination="$dir/results" \
-    $(cat "$dir/files") || true
-  [ -s "$dir/results" ] || { echo "QUICK: node wrote no results" >&2; rm -rf "$dir"; false; }
-  new=$(sed -n 's/^FAIL //p' "$dir/results" | LC_ALL=C sort -u | LC_ALL=C comm -23 - "$BASELINES/npm-failures.txt")
-  echo "QUICK: node $(grep -c '^PASS ' "$dir/results" || true) passed, $(grep -c '^FAIL ' "$dir/results" || true) failed" >&2
-  if [ -n "$new" ]; then echo "QUICK: failing test(s) not in $BASELINES/npm-failures.txt:" >&2; printf '  %s\n' "$new" >&2; rc=1; fi
-  if [ -s "$dir/specs" ]; then
-    step "QUICK: $(wc -l < "$dir/specs") Playwright spec(s) the change can reach (chromium; failures vs $BASELINES/browser-failures.txt)"
-    # shellcheck disable=SC2046
-    JE_BROWSER_PORT="${JE_BROWSER_PORT:-$(free_port)}" node node_modules/.bin/playwright test --config tests/browser/playwright.config.cjs \
-      --project=chromium --reporter=line $(cat "$dir/specs") || rc=1
-  fi
-  rm -rf "$dir"
-  if printf '%s\n' "$changed" | grep -q '\.cs$'; then
-    step "QUICK: dotnet tests for ${feats:-Architecture}"
-    # shellcheck disable=SC2086
-    dotnet test "$TESTS" -c Release --no-restore -p:JellyfinTarget=jf12 --filter "$(quick_map filter $feats)" || rc=1
-  fi
+  trap 'rm -rf "$dir"' EXIT
+  quick_map plan "$base" "$*" "${changed[@]}" > "$dir/plan.json"
+  node tests/runner/quick.mjs "$dir/plan.json" || rc=$?
   return "$rc"
 )
 
 # affected record: (re)build the affected map for HEAD (every test file run once under strace; ~5 min on 10 cores), which
-# `quick` and the frontend lane of the gates then use. Do it on a clean base commit. `affected` alone runs `quick`.
+# `quick` then uses. Do it on a clean base commit. `affected` alone runs `quick`.
 gate_affected() (
   set -e
   no_snapshot_updates
   if [ "${1:-}" = record ]; then
-    step "AFFECTED: recording the map for $(git rev-parse --short HEAD) (every test file once, traced)"
-    python3 tests/runner/affected.py record
+    step "AFFECTED: recording the map for $(git rev-parse --short HEAD) (every test file of ${2:-every suite} once, traced)"
+    python3 tests/runner/affected.py record ${2:+--suites "$2"}
     return
   fi
   echo "affected: the inner loop is \`quick\`, which uses the affected map when one is recorded; running quick" >&2
   gate_quick
 )
 
-# baselines/jf12-digest.txt: `<tag> <RepoDigest>`; HOST runs `je up <name> <port> --image <tag>`.
+# baselines/jf12-digest.txt: `<tag> <RepoDigest>`; the image a Docker lab runs (`je12 up --image <tag>`).
 gate_image() (
   set -e
   local tag digest current
@@ -766,12 +763,12 @@ gate_image() (
   echo "image: $tag = $digest" >&2
 )
 
-usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 [ $# -ge 1 ] || usage
 cmd=$1; shift
 # One heavy gate at a time per machine. `all` keeps ~8.5 of 10 cores busy and needs up to ~6 GB, `browser` runs a
-# worker per core; started side by side on a 10-core, 15 GB machine they fail on timeouts (RESULTS.md §8 of
+# test per hardware thread; side by side on a 10-core, 15 GB machine they failed (RESULTS.md §8 of
 # artifacts/restructure-plan/test-speed). So a heavy gate started while another runs (in any checkout, e.g. a caller
 # that starts `all` and `browser` together) waits for it, then runs: the two finish in sequence instead of failing.
 # The slot is its own lock file, never JE12_GATE_LOCK, so callers that hold the gate lock cannot deadlock on it.
@@ -792,7 +789,7 @@ case "$cmd" in
   bundle-hash) [ $# -eq 1 ] && [ -n "$1" ] || usage; gate_bundle_hash "$1"; exit 0 ;;
   image) [ $# -eq 0 ] || usage; gate_image ;;
   quick) gate_quick "$@" ;;
-  affected) [ $# -le 1 ] || usage; gate_affected "$@" ;;
+  affected) [ $# -le 2 ] || usage; gate_affected "$@" ;;
   *) usage ;;
 esac
 echo "restructure-gates: $cmd passed" >&2

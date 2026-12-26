@@ -1,0 +1,50 @@
+{
+  "todoAtMost": 0,
+  "config": {
+    "atUse": {
+      "the default of those who have not set it: an open page gets it as their own setting, which is followed or read as below": [
+        "AutoPauseEnabled",
+        "AutoPipEnabled",
+        "AutoResumeEnabled",
+        "AutoSkipCommercial",
+        "AutoSkipIntro",
+        "AutoSkipOutro",
+        "AutoSkipPreview",
+        "AutoSkipRecap",
+        "DefaultSubtitleFont",
+        "DefaultSubtitleSize",
+        "DefaultSubtitleStyle",
+        "DefaultSubtitleTextEffect",
+        "DisableCustomSubtitleStyles",
+        "JumpBackButtonEnabled",
+        "LongPress2xEnabled",
+        "PauseScreenDelaySeconds",
+        "PauseScreenEnabled",
+        "PipButtonEnabled",
+        "SubtitleSyncButtonEnabled"
+      ]
+    }
+  },
+  "settings": {
+    "atUse": {
+      "read at each tab change, press, seek and piece of the video": [
+        "autoPauseEnabled",
+        "autoPipEnabled",
+        "autoResumeEnabled",
+        "autoSkipCommercial",
+        "autoSkipIntro",
+        "autoSkipOutro",
+        "autoSkipPreview",
+        "autoSkipRecap",
+        "longPress2xEnabled"
+      ],
+      "only the settings panel shows it, and an open one follows every setting: the colours it stands for are settings of their own": [
+        "selectedStylePresetIndex",
+        "usingCustomColors"
+      ],
+      "nothing reads it: the administrator's ShowRatingInPlayer decides": [
+        "showRatingInPlayer"
+      ]
+    }
+  }
+}

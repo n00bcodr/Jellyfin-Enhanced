@@ -39,7 +39,6 @@
     getButtonConfig: () => getButtonConfig,
     getChipConfig: () => getChipConfig,
     getDisplayInfo: () => getDisplayInfo,
-    hasStatus: () => hasStatus,
     isRequestable: () => isRequestable,
     resolve4kDisplayStatus: () => resolve4kDisplayStatus,
     resolveDisplayStatus: () => resolveDisplayStatus
@@ -214,28 +213,27 @@
     decodeAdvancedData: () => decodeAdvancedData,
     decodeBelongsToCollection: () => decodeBelongsToCollection,
     decodeCollectionParts: () => decodeCollectionParts,
+    decodeDetailedDefaults: () => decodeDetailedDefaults,
     decodeFolders: () => decodeFolders,
     decodeIssuePage: () => decodeIssuePage,
+    decodeListing: () => decodeListing,
     decodeOverrideRules: () => decodeOverrideRules,
     decodeProfiles: () => decodeProfiles,
     decodeRelatedPage: () => decodeRelatedPage,
     decodeRequestSettings: () => decodeRequestSettings,
     decodeSearchPage: () => decodeSearchPage,
+    decodeServer: () => decodeServer,
+    decodeServiceTags: () => decodeServiceTags,
     decodeSonarrCandidates: () => decodeSonarrCandidates,
     decodeTvDetails: () => decodeTvDetails,
-    isBoolean: () => isBoolean,
     isCollectionRef: () => isCollectionRef,
-    isMediaInfo: () => isMediaInfo,
     isMediaItem: () => isMediaItem,
     isMovieCollection: () => isMovieCollection,
     isNumber: () => isNumber,
     isRecord: () => isRecord,
-    isSafeTmdbImagePath: () => isSafeTmdbImagePath,
-    isServiceListing: () => isServiceListing,
     isString: () => isString,
     isUserQuota: () => isUserQuota,
     isUserStatus: () => isUserStatus,
-    mediaItems: () => mediaItems,
     parseItemAttribute: () => parseItemAttribute
   });
   function isRecord(value) {
@@ -243,7 +241,6 @@
   }
   var isNumber = (value) => typeof value === "number" && Number.isFinite(value);
   var isString = (value) => typeof value === "string";
-  var isSafeTmdbImagePath = (path) => typeof path === "string" && /^\/[A-Za-z0-9_\-.]+\.(jpg|jpeg|png|webp|avif)$/i.test(path);
   var isBoolean = (value) => typeof value === "boolean";
   var optional = (check) => (value) => value === void 0 || check(value);
   var nullable = (check) => (value) => value === void 0 || value === null || check(value);
@@ -274,6 +271,7 @@
   var isDownload = (value) => matches(value, downloadChecks);
   var requestSummaryChecks = {
     is4k: nullable(isBoolean),
+    status: nullable(isNumber),
     seasons: nullable(listOf((value) => matches(value, {
       seasonNumber: optional(isNumber),
       status: nullable(isNumber)
@@ -286,6 +284,8 @@
     status4k: nullable(isNumber),
     jellyfinMediaId: nullable(isString),
     jellyfinMediaId4k: nullable(isString),
+    jellyfinMediaIdHidden: nullable(isBoolean),
+    jellyfinMediaId4kHidden: nullable(isBoolean),
     seasons: nullable(listOf(isSeasonStatus)),
     downloadStatus: nullable(listOf(isDownload)),
     downloadStatus4k: nullable(listOf(isDownload)),
@@ -334,8 +334,8 @@
   };
   function decodeSearchPage(value) {
     if (!isRecord(value)) throw new SeerrDecodeError("search page");
-    if (value.results !== void 0 && !Array.isArray(value.results)) throw new SeerrDecodeError("search results");
-    const raw = Array.isArray(value.results) ? value.results : [];
+    if (!Array.isArray(value.results)) throw new SeerrDecodeError("search results");
+    const raw = value.results;
     const { items } = mediaItems(raw.filter((entry) => !(isRecord(entry) && entry.mediaType === "person")));
     const page = { totalResults: items.length, results: items };
     if (isNumber(value.page)) page.page = value.page;
@@ -343,7 +343,7 @@
     return page;
   }
   function decodeRelatedPage(value) {
-    if (!isRecord(value)) throw new SeerrDecodeError("related page");
+    if (!isRecord(value) || !Array.isArray(value.results)) throw new SeerrDecodeError("related page");
     const { items } = mediaItems(value.results);
     return {
       page: isNumber(value.page) ? value.page : 1,
@@ -352,13 +352,21 @@
       results: items
     };
   }
+  var autoApproveChecks = {
+    movie: optional(isBoolean),
+    tv: optional(isBoolean),
+    movie4k: optional(isBoolean),
+    tv4k: optional(isBoolean)
+  };
   var userStatusChecks = {
     active: isBoolean,
     userFound: isBoolean,
     reason: optional(isString),
     message: optional(isString),
     jellyseerrUserId: optional(either(isString, isNumber)),
-    canRequestAdvanced: optional(isBoolean)
+    canRequestAdvanced: optional(isBoolean),
+    canViewIssues: nullable(isBoolean),
+    autoApprove: nullable((value) => matches(value, autoApproveChecks))
   };
   var isUserStatus = (value) => matches(value, userStatusChecks);
   var quotaSideChecks = {
@@ -391,7 +399,7 @@
     tags: nullable(either(listOf(either(isNumber, isString)), isNumber, isString))
   };
   function decodeOverrideRules(value) {
-    if (!Array.isArray(value)) return [];
+    if (!Array.isArray(value)) return null;
     return value.filter((rule) => matches(rule, overrideRuleChecks));
   }
   var profileChecks = { id: isNumber, name: nullable(isString) };
@@ -402,23 +410,66 @@
   function decodeFolders(value) {
     return Array.isArray(value) ? value.filter((entry) => matches(entry, folderChecks)) : [];
   }
+  var tagChecks = { id: isNumber, label: isString };
+  function decodeServiceTags(value) {
+    return Array.isArray(value) ? value.filter((entry) => matches(entry, tagChecks)) : [];
+  }
+  var requestableUserChecks = {
+    id: isNumber,
+    displayName: nullable(isString),
+    username: nullable(isString),
+    jellyfinUserId: nullable(isString)
+  };
+  function decodeRequestableUsers(value) {
+    if (!Array.isArray(value)) return [];
+    return value.filter((entry) => matches(entry, requestableUserChecks)).map(({ id, displayName, username, jellyfinUserId }) => ({ id, displayName: displayName ?? null, username: username ?? null, jellyfinUserId: jellyfinUserId ?? null }));
+  }
   var serviceChecks = {
     id: isNumber,
     name: nullable(isString),
+    key: nullable(isString),
     isDefault: nullable(isBoolean),
     is4k: nullable(isBoolean),
     activeProfileId: nullable(isNumber),
-    activeDirectory: nullable(isString)
+    activeDirectory: nullable(isString),
+    activeTags: nullable(listOf(isNumber)),
+    activeAnimeProfileId: nullable(isNumber),
+    activeAnimeDirectory: nullable(isString),
+    activeAnimeTags: nullable(listOf(isNumber)),
+    unread: nullable(isBoolean)
   };
   var isServiceListing = (value) => matches(value, serviceChecks);
+  function decodeListing(value) {
+    const listed = Array.isArray(value) ? value : [value], servers = listed.filter(isServiceListing);
+    if (listed.length && !servers.length) throw new SeerrDecodeError("server listing");
+    return servers;
+  }
+  function decodeServer(value) {
+    if (!isRecord(value) || !isRecord(value.server) && !Array.isArray(value.profiles)) throw new SeerrDecodeError("server");
+    return value;
+  }
+  function decodeDetailedDefaults(server) {
+    const defaults = {};
+    if (!isRecord(server)) return defaults;
+    if (isString(server.activeDirectory)) defaults.activeDirectory = server.activeDirectory;
+    if (isString(server.activeAnimeDirectory)) defaults.activeAnimeDirectory = server.activeAnimeDirectory;
+    if (Array.isArray(server.activeTags)) defaults.activeTags = server.activeTags.filter(isNumber);
+    if (Array.isArray(server.activeAnimeTags)) defaults.activeAnimeTags = server.activeAnimeTags.filter(isNumber);
+    return defaults;
+  }
   function decodeAdvancedData(value) {
-    if (!isRecord(value) || !Array.isArray(value.servers)) return { servers: [], tags: [] };
+    if (!isRecord(value) || !Array.isArray(value.servers)) return { servers: [], tags: [], users: [], currentUserId: null };
     const servers = [];
     for (const entry of value.servers) {
       if (!isServiceListing(entry)) continue;
-      servers.push({ ...entry, qualityProfiles: decodeProfiles(entry.qualityProfiles), rootFolders: decodeFolders(entry.rootFolders) });
+      servers.push({ ...entry, qualityProfiles: decodeProfiles(entry.qualityProfiles), rootFolders: decodeFolders(entry.rootFolders), tags: decodeServiceTags(entry.tags) });
     }
-    return { servers, tags: Array.isArray(value.tags) ? value.tags.filter(isNumber) : [] };
+    return {
+      servers,
+      tags: Array.isArray(value.tags) ? value.tags.filter(isNumber) : [],
+      users: decodeRequestableUsers(value.users),
+      currentUserId: isNumber(value.currentUserId) ? value.currentUserId : null
+    };
   }
   var candidateChecks = {
     tvdbId: isNumber,
@@ -428,7 +479,8 @@
     remotePoster: nullable(isString)
   };
   function decodeSonarrCandidates(value) {
-    return Array.isArray(value) ? value.filter((entry) => matches(entry, candidateChecks)) : [];
+    if (!Array.isArray(value)) throw new SeerrDecodeError("matches of Sonarr");
+    return value.filter((entry) => matches(entry, candidateChecks));
   }
   var movieCollectionChecks = {
     id: isNumber,
@@ -444,10 +496,12 @@
       mediaType: nullable(isString)
     }))
   };
-  function decodeIssuePage(value) {
-    if (!isRecord(value)) return { results: [] };
-    const results = Array.isArray(value.results) ? value.results.filter((issue) => matches(issue, issueChecks)) : [];
-    return { ...value, results };
+  function decodeIssuePage(value, take, skip) {
+    if (!isRecord(value) || !Array.isArray(value.results)) throw new SeerrDecodeError("issue page");
+    const results = value.results.filter((issue) => matches(issue, issueChecks));
+    if (value.results.length > 0 && results.length === 0) throw new SeerrDecodeError("issues");
+    const pages = isRecord(value.pageInfo) ? value.pageInfo.pages : void 0;
+    return { ...value, results, hasMore: isNumber(pages) ? skip + take < pages * take : value.results.length >= take };
   }
   var tvSeasonChecks = {
     seasonNumber: isNumber,
@@ -516,7 +570,7 @@
     let ctx = coreContexts.get(JE2);
     if (!ctx) {
       ctx = featureContext("seerr", JE2, {
-        internalSlots: ["jellyseerrUi"],
+        internalSlots: ["jellyseerrUi", "seerrAsked"],
         internalsObject: () => JE2.internals || (JE2.internals = {})
       });
       coreContexts.set(JE2, ctx);

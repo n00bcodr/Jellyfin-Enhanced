@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { setImmediate as settle } from 'node:timers/promises';
 import { createHarness, jsRoot, deferred, plain } from '../../helpers/harness.mjs';
+import { tagRenderers } from '../../helpers/tag-renderers.mjs';
+import { withoutIs } from '../../helpers/old-selectors.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const ID = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -35,46 +37,39 @@ function entry(overrides = {}) {
   };
 }
 
+/** The user review averages of the test on the page: loaded ones, or a source that loads them. */
+const reviews = { loaded: null, source: null };
+const reviewListeners = [];
+const page = tagRenderers({
+  files: ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js',
+    'tags/qualitytags.js', 'tags/genretags.js', 'tags/languagetags.js', 'tags/rating-sources.js', 'tags/ratingtags.js', 'tags/ageratingtags.js', 'tags/status-vocabulary.js', 'tags/statustags.js', 'tags/userreviewtags.js'],
+  start: ['Quality', 'Genre', 'Rating', 'AgeRating', 'Status', 'Language'],
+  html: () => modernCard(),
+  settings: {
+    qualityTagsEnabled: true, genreTagsEnabled: true, languageTagsEnabled: true, ratingTagsEnabled: true,
+    ageRatingTagsEnabled: true, statusTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none',
+  },
+  pipeline: {
+    peekReviewRatings: () => (reviews.source ? reviews.source.peek() : reviews.loaded),
+    getReviewRatings: async () => (reviews.source ? reviews.source.get() : reviews.loaded), onReviewRatingsChanged: fn => reviewListeners.splice(0, 1, fn),
+  },
+  now: Date.UTC(2026, 9, 30),
+});
+
 /**
  * The real tag renderers, factory and layout controller over one page of
  * cards, rendering tag-cache entries the way the pipeline's server-cache path
  * does (every enabled renderer into the card's host, in registration order).
+ * The modules are loaded once for the file; every test starts after a sign-in.
  */
-function setup(t, { html = modernCard(), settings = {}, plugin = {}, reviews = null, reviewSource = null } = {}) {
-  const renderers = new Map();
-  const userChange = new Map();
-  const reviewListeners = [];
-  const h = createHarness({
-    html,
-    JE: {
-      currentSettings: {
-        qualityTagsEnabled: true, genreTagsEnabled: true, languageTagsEnabled: true, ratingTagsEnabled: true,
-        ageRatingTagsEnabled: true, statusTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none', ...settings,
-      },
-      pluginConfig: { TagCacheServerMode: true, ...(reviews || reviewSource ? { ShowUserReviews: true, ShowUserRatingOnPosters: true } : {}), ...plugin },
-      t: key => key,
-      cdn: { flagSvg: code => `http://jellyfin.test/flags/${code}.svg` },
-      session: { getUserId: () => 'a', getServerId: () => 's', getEpoch: () => 0, isCurrent: () => true, onUserChange: (name, fn) => userChange.set(name, fn) },
-      _cacheManager: { register() {}, markDirty() {} },
-      tagPipeline: {
-        registerRenderer: (name, r) => renderers.set(name, r), getRenderer: name => renderers.get(name),
-        clearProcessed() {}, scheduleScan() {},
-        peekReviewRatings: () => (reviewSource ? reviewSource.peek() : reviews), getReviewRatingsRequestedAt: () => 1,
-        getReviewRatings: async () => (reviewSource ? reviewSource.get() : reviews), onReviewRatingsChanged: fn => reviewListeners.push(fn),
-      },
-    },
-  });
-  t.after(() => h.close());
-  h.window.Date.now = () => Date.UTC(2026, 9, 30);
-  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js',
-    'tags/qualitytags.js', 'tags/genretags.js', 'tags/languagetags.js', 'tags/rating-sources.js', 'tags/ratingtags.js', 'tags/ageratingtags.js', 'tags/status-vocabulary.js', 'tags/statustags.js', 'tags/userreviewtags.js']) h.load(file);
-  const JE = h.JE;
-  JE.initializeQualityTags(); JE.initializeGenreTags(); JE.initializeRatingTags(); JE.initializeAgeRatingTags(); JE.initializeStatusTags(); JE.initializeLanguageTags();
-  if (reviews || reviewSource) JE.initializeUserReviewTags();
-  const layout = JE.core.tagLayout;
+function setup(t, { reviews: loaded = null, reviewSource: source = null, plugin, ...options } = {}) {
+  Object.assign(reviews, { loaded, source });
+  const h = page(t, { ...options, plugin: { ...(loaded || source ? { ShowUserReviews: true, ShowUserRatingOnPosters: true } : {}), ...plugin } });
+  const { JE, renderers } = h;
+  if (loaded || source) JE.initializeUserReviewTags();
   const targetOf = (root = h.document) => root.querySelector('.je-tag-host') || root.querySelector('.listItemImage');
-  return Object.assign(h, {
-    renderers, userChange, layout, reviewListeners,
+  return {
+    ...h, reviewListeners,
     /** Render an entry into a card (default: the first) through every enabled renderer. */
     render(e = entry(), target = targetOf(), id = ID) {
       for (const [, r] of renderers) if (r.isEnabled() && r.renderFromServerCache) r.renderFromServerCache(target, e, id);
@@ -87,9 +82,7 @@ function setup(t, { html = modernCard(), settings = {}, plugin = {}, reviews = n
       const el = name === 'caption' ? root.querySelector('.je-tag-caption') : root.querySelector(`.je-tag-host > .je-tag-slot[data-je-slot="${name}"]`);
       return el ? Array.from(el.children, c => c.dataset.jeGroup || c.className) : null;
     },
-    /** Apply new settings the way the panel does. */
-    async apply(changes) { Object.assign(JE.currentSettings, changes); await JE.reinitializeTagLayout(); },
-  });
+  };
 }
 
 const groupEl = (root, group, slot) => root.querySelector(`.je-tag-slot[data-je-slot="${slot}"] > [data-je-group="${group}"]`);
@@ -175,6 +168,22 @@ test('corners keep each group wrapper and corner marker, stack shared corners in
   assert.ok(h.document.getElementById('je-tag-layout'), 'the layout stylesheet is injected with the first host');
 });
 
+test('the groups of one card placed together are laid out once and end as they do one at a time', t => {
+  const h = setup(t, { settings: { tagLayoutSettingsVersion: 1, tagLayout: 'summary' }, html: modernCard() + modernCard('b'.repeat(32)) });
+  const [apart, together] = h.document.querySelectorAll('.je-tag-host');
+  /** How often the summary pill of a card is built, which every layout of a summary card does. */
+  const layouts = place => {
+    const seen = new h.window.MutationObserver(() => {});
+    seen.observe(h.document.body, { subtree: true, childList: true });
+    place();
+    return seen.takeRecords().flatMap(r => [...r.addedNodes]).filter(node => node.matches?.('.je-tag-pill')).length;
+  };
+  assert.ok(layouts(() => h.render(entry(), apart)) > 1, 'one at a time lays the card out for each group');
+  assert.equal(layouts(() => h.layout.placeTogether(() => h.render(entry(), together))), 1, 'together lays it out once');
+  assert.equal(together.innerHTML, apart.innerHTML, 'and the card is the same');
+  assert.equal(layouts(() => h.layout.placeTogether(() => {})), 0, 'nothing placed lays nothing out');
+});
+
 test('an explicit order re-sorts shared corners and the indicator gap follows an exact top-right group', async t => {
   const h = setup(t, { settings: { tagLayoutSettingsVersion: 1, tagGroupOrder: ['status', 'ageRating'] } });
   const host = h.render();
@@ -243,6 +252,7 @@ test('summary shows up to three facts in priority order in one pill and every gr
   assert.equal(pill.textContent, 'status_tag_just_added·4K DV·★ 8.1'.replace('status_tag_just_added', pill.querySelector('[data-je-group="status"]').textContent));
   assert.deepEqual(Array.from(pill.querySelectorAll('.je-tag-pill-fact'), f => f.dataset.jeGroup), ['status', 'quality', 'rating']);
   assert.equal(pill.querySelector('.je-tag-pill-glyph').getAttribute('aria-hidden'), 'true');
+  assert.equal(h.window.getComputedStyle(pill.querySelector('.je-tag-pill-glyph')).fontFamily, 'sans-serif', 'the browser does not look for the star in all of Jellyfin\'s fonts');
   assert.match(pill.getAttribute('aria-label'), /4K DV, 8\.1$/);
   assert.deepEqual(h.slot('hover'), ['status', 'quality', 'rating', 'ageRating', 'language', 'genre'], 'full chips of every non-off group');
   assert.equal(host.querySelectorAll('.je-tag-slot[data-je-slot="hover"] .genre-tag').length, 3, 'hover chips are capped too');
@@ -319,7 +329,7 @@ test('hide-on-hover keeps the summary and minimal reveal; reveal follows hover a
   assert.doesNotMatch(css, /body\.je-tags-hide-on-hover[^{}]+:focus-within/);
   assert.match(css, /:is\(:is\(\.card, \.listItem\):is\(:hover, :focus-within\), \.je-tag-reveal\) \.je-tag-host > \.je-tag-slot\[data-je-slot="hover"\] \{ opacity: 1; \}/,
     'cards and list rows (a season\'s episodes) alike');
-  assert.match(css, /:is\(:is\(\.card, \.listItem\):is\(:hover, :focus-within\), \.je-tag-reveal\) \.je-tag-host:not\(:has\(> \.je-tag-slot\[data-je-slot="hover"\]\[data-je-overflow\]\)\) > \.je-tag-slot:is\(\[data-je-slot="pill"\], \[data-je-slot="dots"\], \[data-je-slot="corner"\]\) \{ opacity: 0; \}/,
+  assert.match(css, /:is\(:is\(\.card, \.listItem\):is\(:hover, :focus-within\), \.je-tag-reveal\) \.je-tag-host:not\(\[data-je-reveal-full\]\) > \.je-tag-slot:is\(\[data-je-slot="pill"\], \[data-je-slot="dots"\], \[data-je-slot="corner"\]\) \{ opacity: 0; \}/,
     'the summaries stay when the reveal had no room for a row');
   assert.match(css, /prefers-reduced-motion: reduce/);
   await h.JE.reinitializeTagLayout();
@@ -418,7 +428,7 @@ async function setupPipeline(t, { html = modernCard(), settings = {}, attributeR
     /** Run every queued idle slice (scan chunks), including ones they queue. */
     scan() { while (idle.length) idle.shift()({ timeRemaining: () => 50 }); },
     /** Fire the batch fetch debounce. */
-    fetch() { for (const [id, timer] of [...timers]) if (timer.ms === 150) { timers.delete(id); timer.fn(); } },
+    fetch() { for (const [id, timer] of [...timers]) if (timer.ms === 50) { timers.delete(id); timer.fn(); } },
     genres: () => Array.from(h.document.querySelectorAll('.je-tag-host .genre-tag'), g => g.title),
   });
 }
@@ -595,6 +605,10 @@ test('the user review chip joins the rating group and follows its slot and summa
   assert.deepEqual(Array.from(host.querySelectorAll('.je-tag-slot[data-je-slot="corner"] .rating-tag'), c => c.className.split(' ')[1]),
     ['rating-tag-critic', 'rating-tag-tmdb', 'rating-tag-userreview']);
   assert.equal(host.querySelector('.je-tag-slot[data-je-slot="corner"] .je-userreview-tag .rating-text').textContent, '9');
+  // An icon is a word its font draws as one: a browser that translates the page would make another word of it.
+  const words = Array.from(host.querySelectorAll('[aria-hidden="true"]')).filter(el => el.textContent && !el.children.length);
+  assert.ok(['.rating-star-icon', '.je-userreview-icon', '.je-msym-outlined'].every(icon => words.some(el => el.matches(icon))), 'the star, the heart and the genres are among them');
+  assert.deepEqual(words.filter(el => el.getAttribute('translate') !== 'no').map(el => el.className), []);
   // Review-only card (no TMDB/RT rating): the chip creates the rating group.
   await h.apply({ tagLayout: 'summary', tagLayouts: { summary: { groups: [{ group: 'status', slot: 'off' }, { group: 'quality', slot: 'off' }] } } });
   h.layout.clearAll();
@@ -940,6 +954,7 @@ test('the chips behind "+N" are named by the card link\'s description and a hove
   const css = h.document.getElementById('je-tag-layout').textContent;
   assert.match(css, /\.je-tag-host > \.je-tag-more-tip \{[^}]*pointer-events: none;[^}]*opacity: 0;/);
   assert.match(css, /:is\(:is\(\.card, \.listItem\):is\(:hover, :focus-within\), \.je-tag-reveal\) \.je-tag-host > \.je-tag-more-tip \{\s*opacity: 1;/, 'shown while the card is hovered or focused');
+  assert.match(css, /:is\(\.card, \.listItem\) \.je-tag-host > \.je-tag-more-tip:not\(\[data-je-tip-fit\]\) \{ opacity: 0; visibility: hidden; \}/, 'and never before it is placed');
   assert.doesNotMatch(css, /\.je-tag-more \{[^}]*pointer-events: auto/);
 });
 
@@ -1078,7 +1093,7 @@ test('settings saved before layouts: an exact top-right container below a malfor
   const rule = (groups = '') => new RegExp(`\\.cardScalable:has\\(\\.countIndicator, \\.playedIndicator\\) > \\.je-tag-host\\[data-je-legacy\\] > \\.je-tag-slot\\[data-je-slot="tr"\\] > ${groups}\\[data-je-indicator-gap\\],\\s*`
     + `\\.cardIndicators ~ \\.je-tag-host\\[data-je-legacy\\] > \\.je-tag-slot\\[data-je-slot="tr"\\] > ${groups}\\[data-je-indicator-gap\\] \\{\\s*margin-top: calc\\(max\\(0px, clamp\\(20px, 3vw, 30px\\)( - 2px)? - var\\(--je-indicator-before, 0px\\)\\) \\+ var\\(--je-snap-y, 0px\\)\\);`);
   assert.match(css, rule(), 'every exact container, not only the first in the stack: at least the offset down, or right below the one before');
-  assert.match(css, rule(':is\\(\\[data-je-group="rating"\\], \\[data-je-group="ageRating"\\], \\[data-je-group="status"\\]\\)'), 'the 4px phone edge groups too');
+  assert.match(css, rule(':is\\(\\[data-je-group="rating"\\], \\[data-je-group="ageRating"\\], \\[data-je-group="status"\\]\\):where\\(\\[data-je-group\\]\\)'), 'the 4px phone edge groups too');
   assert.doesNotMatch(css, /\[data-je-indicator-gap\]:first-child/);
   assert.match(css, /\.je-tag-host\[data-je-legacy\] > \.je-tag-slot\[data-je-slot="tr"\] > \[data-je-indicator-gap\]:not\(:first-child\) \{\s*--je-indicator-before: 9999px;/,
     'unmeasured, a lower container just follows the one before');
@@ -1115,7 +1130,7 @@ test('settings saved before layouts keep the 4px phone edge offsets of rating, a
   h.render();
   const css = h.document.getElementById('je-tag-layout').textContent;
   const phone = css.slice(css.indexOf('@media (max-width: 480px)'));
-  const groups = ':is\\(\\[data-je-group="rating"\\], \\[data-je-group="ageRating"\\], \\[data-je-group="status"\\]\\)';
+  const groups = ':is\\(\\[data-je-group="rating"\\], \\[data-je-group="ageRating"\\], \\[data-je-group="status"\\]\\):where\\(\\[data-je-group\\]\\)';
   // Each margin carries its side of the group's whole-pixel nudge (0 until the controller sets one).
   const X = 'var\\(--je-snap-x, 0px\\)', Y = 'var\\(--je-snap-y, 0px\\)';
   for (const [slot, rule] of [['tl', `margin-left: calc\\(-2px \\+ ${X}\\)`], ['bl', `margin-left: calc\\(-2px \\+ ${X}\\)`], ['tr', `margin-right: calc\\(-2px - ${X}\\)`], ['br', `margin-right: calc\\(-2px - ${X}\\)`]]) {
@@ -1136,17 +1151,17 @@ test('every slot restates the containers\' card-relative width limits: corners c
   // Not only the corners: in Minimal's top / corner and Caption's poster slot,
   // which size themselves to their chips, calc(100% - 12px) of the slot was
   // 12px narrower than the chip it holds.
-  const rule = css.match(/\.je-tag-host > \.je-tag-slot > :is\(([^)]*)\) \{\s*max-width: 100%;\s*\}/);
+  const rule = css.match(/\.je-tag-host > \.je-tag-slot > :is\(([^)]*)\):where\(\[data-je-group\]\) \{\s*max-width: 100%;\s*\}/);
   assert.ok(rule, 'the restatement applies to every .je-tag-host > .je-tag-slot');
   assert.deepEqual(rule[1].split(', ').sort(), ['.age-rating-overlay-container', '.logo-overlay-container', '.quality-overlay-container', '.rating-overlay-container', '.status-overlay-container'],
     'exactly the containers whose stylesheets set calc(100% - 12px)');
   for (const file of ['tags/qualitytags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js', 'tags/statustags.js', 'tags/logotags.js']) {
     assert.match(readFileSync(resolve(jsRoot, file), 'utf8'), /max-width: calc\(100% - 12px\)/, `${file} still has the card-relative limit the rule restates`);
   }
-  assert.doesNotMatch(css, new RegExp(`${corner} > :is\\([^)]*\\) \\{\\s*max-width`), 'no corner-only width rule is left to drift from it');
-  assert.match(css, new RegExp(`${corner} > :is\\(\\.quality-overlay-container, \\.language-overlay-container, \\.genre-overlay-container\\) \\{\\s*max-height: calc\\(90% \\+ 10\\.8px\\);`),
+  assert.doesNotMatch(css, new RegExp(`${corner} > :is\\([^)]*\\)[^{]*\\{\\s*max-width`), 'no corner-only width rule is left to drift from it');
+  assert.match(css, new RegExp(`${corner} > :is\\(\\.quality-overlay-container, \\.language-overlay-container, \\.genre-overlay-container\\):where\\(\\[data-je-group\\]\\) \\{\\s*max-height: calc\\(90% \\+ 10\\.8px\\);`),
     '90% of the card, against a slot 12px shorter');
-  assert.match(css, /@media \(max-width: 480px\) \{\s*[^{]+> :is\(\.quality-overlay-container, \.genre-overlay-container\) \{ max-height: calc\(85% \+ 10\.2px\); \}/);
+  assert.match(css, /@media \(max-width: 480px\) \{\s*[^{]+> :is\(\.quality-overlay-container, \.genre-overlay-container\):where\(\[data-je-group\]\) \{ max-height: calc\(85% \+ 10\.2px\); \}/);
 });
 
 
@@ -1457,25 +1472,31 @@ test('first ratings use whole overflow only in mixed language rows', t => {
 });
 
 test('the pointer does not bound genre names on a card whose tags hide on hover; focus still does, and so does a layout with a hover reveal', async t => {
-  const h = setup(t);
+  const timers = [];
+  const h = setup(t, { globals: { setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].fn = null; } } });
+  /** The pointer or focus has stayed where it is. */
+  const stay = () => { for (const timer of timers.splice(0)) if (timer.ms === 100) timer.fn?.(); };
   h.render();
   const host = h.host();
-  const card = host.closest('.card');
+  const card = host.closest('.card'), matches = card.matches;
+  card.matches = function (selector) { return selector === ':hover' || matches.call(this, selector); };
   assert.ok(host.querySelector('.genre-tag > .genre-text'), 'the card has genre names to bound');
+  const all = Array.from(h.document.querySelectorAll('style')).map(el => el.textContent).join('\n');
+  assert.match(all, /\.card:hover \.je-tag-host:not\(\[data-je-genre-bound\]\) [^{]*\.genre-text \{ opacity: 0; \}/, 'no name shows before it is bounded');
   // A bound starts by reading the host's box.
   let reads = 0;
   host.getBoundingClientRect = () => { reads++; return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 }; };
   const over = () => host.dispatchEvent(new h.window.Event('pointerover', { bubbles: true }));
   const out = () => host.dispatchEvent(new h.window.Event('pointerout', { bubbles: true }));
-  over();
+  over(); stay();
   assert.equal(reads, 1, 'tags stay visible on hover: the names are bounded');
   out();
   h.document.body.classList.add('je-tags-hide-on-hover');
   reads = 0;
-  over(); over(); out(); over();
+  over(); over(); out(); over(); stay();
   assert.equal(reads, 0, 'the host is transparent while the pointer is on it: nothing to bound, no layout read');
   // Focus shows the names once the pointer has left, so it bounds them, even with the pointer still on the card.
-  card.dispatchEvent(new h.window.Event('focusin', { bubbles: true }));
+  card.dispatchEvent(new h.window.Event('focusin', { bubbles: true })); stay();
   assert.equal(reads, 1);
   out();
   // Summary keeps a reveal of its own under "Hide tags on hover".
@@ -1486,6 +1507,42 @@ test('the pointer does not bound genre names on a card whose tags hide on hover;
   summaryHost.getBoundingClientRect = () => { summaryReads++; return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 }; };
   // Only a host with names or a "+N" tip outside the reveal reads anything; either way the pointer is not skipped there.
   const expectsRead = !!summaryHost.querySelector(':scope > .je-tag-slot:not([data-je-slot="hover"]) .genre-tag > .genre-text, :scope > .je-tag-more-tip');
-  summaryHost.dispatchEvent(new h.window.Event('pointerover', { bubbles: true }));
+  summaryHost.dispatchEvent(new h.window.Event('pointerover', { bubbles: true })); stay();
   assert.equal(summaryReads, expectsRead ? 1 : 0);
+});
+
+// Engines before Chrome 88 (older Tizen and webOS TVs) throw a SyntaxError for :is() in querySelector.
+test('tags are laid out, fitted and named for the card link where the browser has no :is()', t => {
+  const card = modernCard().replace('<a class="cardImageContainer', '<a href="#/details?id=x" class="cardImageContainer');
+  for (const [tagLayout, tagLayouts] of [['bands', undefined], ['corners', { corners: { groups: [{ group: 'rating', slot: 'tc' }, { group: 'language', slot: 'tl' }] } }]]) {
+    const h = setup(t, { html: card, settings: { tagLayoutSettingsVersion: 1, tagLayout, ...(tagLayouts ? { tagLayouts } : {}) } });
+    withoutIs(t, h);
+    h.render();
+    fitCard(h, { width: 120, height: 180 });
+    assert.ok(h.document.querySelectorAll('.je-tag-slot > [data-je-group]').length > 2, `${tagLayout}: the groups are on the card`);
+    if (tagLayout === 'bands') assert.match(h.document.querySelector('.cardImageContainer').getAttribute('aria-describedby') || '', /je-tag-more-/, 'the link names the tags behind "+N"');
+  }
+});
+
+// The stylesheet reads these two off the host, so that a browser without :has() follows them too.
+test('the host says when a status chip is top centre, and when the reveal had no room for a row', async t => {
+  const h = setup(t, { settings: { tagLayoutSettingsVersion: 1, tagLayout: 'corners', tagEdgeSpacing: 'flush', tagLayouts: { corners: { groups: [{ group: 'status', slot: 'tc' }] } } } });
+  h.render();
+  assert.ok(h.host().querySelector('.je-tag-slot[data-je-slot="tc"] .status-tag'));
+  assert.equal(h.host().hasAttribute('data-je-status-top'), true);
+  await h.apply({ tagLayouts: { corners: { groups: [{ group: 'status', slot: 'tl' }] } } });
+  assert.equal(h.host().hasAttribute('data-je-status-top'), false, 'moved to a corner');
+  await h.apply({ tagLayouts: { corners: { groups: [{ group: 'status', slot: 'tc' }] } } });
+  h.layout.removeGroup(h.host(), 'status');
+  assert.equal(h.host().hasAttribute('data-je-status-top'), false, 'taken off');
+
+  const s = setup(t, { settings: { tagLayoutSettingsVersion: 1, tagLayout: 'summary' } });
+  s.render();
+  const reveal = () => s.host().querySelector('.je-tag-slot[data-je-slot="hover"]');
+  fitCard(s, { width: 113, height: 20 });
+  assert.equal(reveal().hasAttribute('data-je-overflow'), true, 'no row fits');
+  assert.equal(s.host().hasAttribute('data-je-reveal-full'), true);
+  fitCard(s, { width: 113, height: 170 });
+  assert.equal(reveal().hasAttribute('data-je-overflow'), false);
+  assert.equal(s.host().hasAttribute('data-je-reveal-full'), false);
 });

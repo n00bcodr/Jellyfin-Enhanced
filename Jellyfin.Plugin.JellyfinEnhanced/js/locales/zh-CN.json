@@ -179,6 +179,7 @@
     "jellyseerr_modal_requesting": "申请中",
     "jellyseerr_modal_toast_request_success": "{{icon:tv}} 已申请「{title}」的 {count} 季",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} 申请季度失败",
+    "jellyseerr_not_requested": "未能申请「{title}」。",
     "jellyseerr_modal_title_movie": "申请电影",
     "jellyseerr_modal_requested_by": "由",
     "jellyseerr_modal_overview": "简介",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "下一个预告片",
     "tv_clip_auto_next": "自动播放下一个",
     "tv_clip_pause": "暂停",
-    "tv_clip_other": "选择其他预告片"
+    "tv_clip_other": "选择其他预告片",
+    "requests_pending_badge_label": "{count} 个待处理请求",
+    "requests_pending_badge_label_one": "{count} 个待处理请求"
 }

@@ -2,7 +2,7 @@ import type { PageModules } from './modules';
 import { asHtml } from './dom';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type BindingsDeps = Pick<PageModules, 'context' | 'arr' | 'autoMovie' | 'depWiring' | 'load' | 'save'>;
+export type BindingsDeps = Pick<PageModules, 'context' | 'arr' | 'autoMovie' | 'autosave' | 'depWiring'>;
 
 export function createBindings(m: BindingsDeps) {
     const { form, lifecycle, page } = m.context;
@@ -11,11 +11,13 @@ export function createBindings(m: BindingsDeps) {
 
     /** Runs this module's start-up work, in the page's original order. */
     function wire(): void {
-        page.addEventListener('pageshow', m.load.loadConfig);
+        page.addEventListener('pageshow', () => m.autosave.showAgain(), { signal: lifecycle.signal });
 
-        form.addEventListener('submit', m.save.saveFromForm);
-
-        m.save.resetAllUserSettingsBtn?.addEventListener('click', m.save.resetAllUserSettings);
+        // Enter in a field saves as leaving it does.
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            m.autosave.save();
+        });
 
         m.autoMovie.initAutoMovieQualityMode();
 
@@ -78,8 +80,8 @@ export function createBindings(m: BindingsDeps) {
         // utility class decorates some non-scrolling nodes), so we attach
         // scroll listeners to every reasonable candidate (matching ancestor
         // + window) and read whichever reports a non-zero scroll position.
-        // This IIFE runs once at script parse; the listeners persist across
-        // SPA navigation since Jellyfin keeps the config page DOM alive.
+        // This IIFE runs once at script parse; the listeners last as long as
+        // the page: the elements around it can outlive it.
         (function wireStickyHeaderScroll() {
             const header = asHtml(document.querySelector('.je-sticky-header'));
             if (!header) return;
@@ -144,12 +146,13 @@ export function createBindings(m: BindingsDeps) {
             // scrollTop here forced a full layout of the settings page (~0.5 s
             // on first open) that its first paint then does anyway.
             requestAnimationFrame(function() {
+                if (lifecycle.disposed) return;
                 candidates = findScrollCandidates(header);
                 if (candidates.length === 0) {
                     console.warn('[JE] sticky-header: no overflow:auto|scroll ancestors found; relying on window scroll only.');
                 }
                 candidates.forEach(function(n) {
-                    n.addEventListener('scroll', onScroll, { passive: true });
+                    n.addEventListener('scroll', onScroll, { signal: lifecycle.signal, passive: true });
                 });
                 read();
             });

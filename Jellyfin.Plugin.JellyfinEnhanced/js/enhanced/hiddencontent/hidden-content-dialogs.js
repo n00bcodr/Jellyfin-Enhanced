@@ -1,10 +1,13 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/tab-container.ts
+  var KEEP_MS = 30 * 6e4;
+
   // client/src/features/hidden-content/host.ts
   var browser = window;
   if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
-  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard, Emby: browser.Emby };
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
   function getApi() {
     const api = browser.ApiClient;
     if (!api) throw new Error("Hidden Content API unavailable");
@@ -71,18 +74,118 @@
     const epoch = JE.session?.getEpoch(), userId = api.getCurrentUserId(), root = api.getUrl("/"), token = api.accessToken?.(), route = location.hash;
     return { api, destination: JSON.stringify([root, userId]), current: () => {
       try {
-        return browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || location.hash === route && state.view === version);
+        return !!browser.document && browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || state.view === version && browser.location.hash === route);
       } catch {
         return false;
       }
     } };
   }
 
+  // client/src/core/ui/message-line.ts
+  function messageLine(document2, quiet = false) {
+    let line = document2.getElementById("je-messages");
+    if (!line) {
+      line = document2.createElement("div");
+      line.id = "je-messages";
+      line.setAttribute("aria-live", "polite");
+      document2.body.append(line);
+    }
+    if (!quiet) for (const box of document2.querySelectorAll("#je-messages>*,.jellyfin-enhanced-toast,.je-tie-toast")) {
+      const layer = +box.style.zIndex || 99999;
+      if (layer < 1e5) box.style.zIndex = `${layer - 1}`;
+    }
+    return line;
+  }
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   // client/src/core/ui/tv-back.ts
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 10009 || code === 461;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+  }
+
+  // client/src/features/shared/modal-focus.ts
+  var CONTROLS = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]';
+  var OPEN = "[data-je-window]";
+  function controlsOf(root) {
+    const laidOut = document.body.getClientRects().length > 0;
+    return [...root.querySelectorAll(CONTROLS)].filter((control) => control.tabIndex >= 0 && (!laidOut || control.getClientRects().length > 0));
+  }
+  function focusWindow(JE, dialog) {
+    const active = document.activeElement, first = JE.core?.ui?.isTvLayout?.() ? controlsOf(dialog)[0] : void 0;
+    if (active !== dialog && dialog.contains(active) || active === dialog && !first) return;
+    pressOnce();
+    (first ?? dialog).focus({ preventScroll: true });
+  }
+  function holdFocus(JE, dialog, close, opener) {
+    const before = document.activeElement, ui = JE.core?.ui, address = window.location.href;
+    const heading = dialog.querySelector("h1, h2, h3");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("data-je-window", "");
+    dialog.setAttribute("data-je-own-keys", "");
+    if (heading && !dialog.hasAttribute("aria-label")) {
+      heading.id || (heading.id = `je-window-title-${Math.random().toString(36).slice(2)}`);
+      dialog.setAttribute("aria-labelledby", heading.id);
+    }
+    dialog.classList.add("focuscontainer");
+    dialog.tabIndex = -1;
+    dialog.style.outline = "none";
+    const onKey2 = (event) => {
+      if ([...document.querySelectorAll(OPEN)].pop() !== dialog) return;
+      if (isTvBackKey(event)) {
+        if (event.key === "Escape" && document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        close();
+        ui?.swallowTvBack?.();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const controls = controlsOf(dialog), first = controls[0] ?? dialog, last = controls[controls.length - 1] ?? dialog;
+      const active = document.activeElement, outside = !dialog.contains(active);
+      const target = event.shiftKey ? active === first || active === dialog || outside ? last : null : active === last || outside ? first : null;
+      if (!target) return;
+      event.preventDefault();
+      target.focus();
+    };
+    const onLeave = () => {
+      if (window.location.href !== address) close();
+    };
+    document.addEventListener("keydown", onKey2, true);
+    window.addEventListener("popstate", onLeave);
+    focusWindow(JE, dialog);
+    return () => {
+      document.removeEventListener("keydown", onKey2, true);
+      window.removeEventListener("popstate", onLeave);
+      dialog.removeAttribute("data-je-window");
+      const active = document.activeElement;
+      if (active && active !== document.body && !dialog.contains(active)) return;
+      const back = before instanceof HTMLElement && before !== document.body && before.isConnected ? before : opener?.();
+      if (!back) return;
+      pressOnce();
+      back.focus({ preventScroll: true });
+    };
   }
 
   // client/src/features/hidden-content/hidden-content-dialogs.ts
@@ -164,7 +267,7 @@
       toast.appendChild(undoBtn);
       release = onIdentityDispose(JE, dispose);
       dismissActiveUndo = dispose;
-      document.body.appendChild(toast);
+      messageLine(document).appendChild(toast);
       requestAnimationFrame(() => {
         if (!token.current()) {
           dispose();
@@ -180,6 +283,9 @@
       const until = localStorage.getItem(suppressStorageKey());
       if (until && new Date(until) > /* @__PURE__ */ new Date()) return true;
       return false;
+    }
+    function clearConfirmationSuppression() {
+      localStorage.removeItem(suppressStorageKey());
     }
     function createSurfaceDialogButtons(closeDialog, onConfirm, dialogOptions) {
       const choiceButtons = document.createElement("div");
@@ -347,7 +453,7 @@
       const closeDialog = () => {
         release();
         overlay.remove();
-        document.removeEventListener("keydown", escHandler);
+        releaseFocus();
       };
       if (hasSurface) {
         dialog.appendChild(createSurfaceDialogButtons(closeDialog, onConfirm, dialogOptions));
@@ -360,15 +466,9 @@
       overlay.addEventListener("click", (e) => {
         if (e.target === overlay) closeDialog();
       });
-      const escHandler = (e) => {
-        if (!isTvBackKey(e)) return;
-        e.preventDefault();
-        closeDialog();
-        JE.core?.ui?.swallowTvBack?.();
-      };
-      document.addEventListener("keydown", escHandler);
       const release = onDispose(JE, closeDialog);
       document.body.appendChild(overlay);
+      const releaseFocus = holdFocus(JE, dialog, closeDialog);
     }
     function confirmAndHide(itemData, onHidden, dialogOptions = {}) {
       if (internal.refuseEditIfNotLoaded()) return;
@@ -377,7 +477,11 @@
         if (onHidden) onHidden();
         return;
       }
-      showHideConfirmation(itemData.name || "Item", () => {
+      showHideConfirmation(itemData.name || JE.t("hidden_content_item"), () => {
+        if (dialogOptions.onChooseEverywhere) {
+          dialogOptions.onChooseEverywhere();
+          return;
+        }
         hideItem(itemData);
         if (onHidden) onHidden();
       }, dialogOptions);
@@ -385,7 +489,7 @@
     JE.session?.onUserChange("hidden-content-dialogs", () => {
       document.querySelectorAll(".je-undo-toast,.je-hide-confirm-overlay").forEach((el) => el.remove());
     });
-    Object.assign(internal, { showUndoToast, confirmAndHide });
+    Object.assign(internal, { showUndoToast, confirmAndHide, clearConfirmationSuppression });
   })(host.JellyfinEnhanced);
 })();
 })();

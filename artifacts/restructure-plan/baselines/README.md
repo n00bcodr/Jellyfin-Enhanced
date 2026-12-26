@@ -1,6 +1,6 @@
 # Step-1 baselines
 
-First recorded 2026-11-09 on restructure-base + the plan commit (25da61c7). Re-recorded on 2026-11-09 by the step 1 base prep (CHANGELOG.md), after the base-prep commit fixed the tooling import and the stale rewrite inventory. Commands: PLAN.md baselines block. Functions (`trx_results`, `build_warnings`, `mutation_check`) live in `scripts/restructure-gates.sh`.
+First recorded 2026-11-09 on restructure-base + the plan commit (25da61c7). Re-recorded on 2026-11-09 by the step 1 base prep (CHANGELOG.md), after the base-prep commit fixed the tooling import and the stale rewrite inventory. Commands: PLAN.md baselines block. Functions (`build_warnings`, `mutation_check`; `trx_results` is in `tests/runner/dotnet_shards.py`) live in `scripts/restructure-gates.sh`.
 
 | File | Contents | Used by |
 |---|---|---|
@@ -11,9 +11,9 @@ First recorded 2026-11-09 on restructure-base + the plan commit (25da61c7). Re-r
 | build-warnings.txt | Sorted, unique `<code> <repo-relative file>` from a clean Release `-p:JellyfinTarget=jf12` plugin build (1 warning, no line numbers). | Gate B: no new pair. A step that moves a listed file updates its path in the same commit. |
 | jf12-digest.txt | `<tag> <RepoDigest>`: `jellyfin/jellyfin:12.4`, the local tag the skill's `je up` picks, `sha256:b45218a4…`. HOST runs `je up <name> <port> --image jellyfin/jellyfin:12.4`. (`jellyfin/jellyfin:12`, which `tests/host/run.py` uses, is a different image: `sha256:fea863d0…`.) | `restructure-gates.sh image` (fails if the tag's current RepoDigest differs). |
 | bundle-checkpoints.txt | `<step> <stable sha256> <comment-stripped sha256>` from `restructure-gates.sh bundle-hash`. Stable = without the bundle's last line `//# sourceMappingURL=bundle.js.map?v=<version>-<DLL mtime ticks>`, which changes on every rebuild; the 183 per-module `//# sourceMappingURL=<module>.js.map` lines stay. Stripped = also without the 763 indented `// client/src/` comments. Two dumps around a `dotnet clean` gave the same stable hash. | HOST bundle check (a) and (b). |
-| inventory-routes.txt | 202 `(verb, path)` routes. Not re-recorded. | INV. |
+| inventory-routes.txt | 252 `(verb, path)` routes. A new route is added by hand in its own `contract:` commit; nothing else changes the list. | INV. |
 | tooling-tests.txt | `Ran 42 tests` / `OK` (16 before the upstream sync, 28 after it; `perf/test-speed` added `test_speed_tools.py`, 14 tests). | TOOL; DoD count floor. |
-| mutation-check.txt | 9 stale frontend anchors, as the plan predicted. Not re-recorded. | TOOL path check. |
+| mutation-check.txt | Empty: every anchor matches. (9 stale frontend anchors until the cases moved from the generated js to client/src.) | TOOL path check. |
 | browser-failures.txt | Sorted (`LC_ALL=C`) `[project] › <file>:<line>:<col> › <title path>` of each failing `npm run test:browser` test (empty since the lanes B, C and D merge: lane B fixed 43 fixture failures and lane C the 9 Seerr ones; 52 before), copied from `step-logs/step6-browser-failures.txt` without its 4-space indent. Added in step 7 (coordinator decision); identical on the pre-step-6 tree and after step 6. That run had 693 tests: 638 passed, 52 failed, 3 skipped. | `restructure-gates.sh browser` (PLAN.md gate BROWSER): every failure must be listed. Only failures are ratcheted; there is no count floor file. |
 
 ## Pre-existing failures (ratcheted, not fixed)

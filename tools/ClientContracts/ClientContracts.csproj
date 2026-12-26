@@ -24,6 +24,7 @@
     <Compile Include="../../Jellyfin.Plugin.JellyfinEnhanced/Configuration/NativePosterDateContext.cs" Link="Configuration/NativePosterDateContext.cs" />
     <Compile Include="../../Jellyfin.Plugin.JellyfinEnhanced/Configuration/CustomTagRuleSet.cs" Link="Configuration/CustomTagRuleSet.cs" />
     <Compile Include="../../Jellyfin.Plugin.JellyfinEnhanced/Shared/Arr/ArrInstance.cs" Link="Shared/Arr/ArrInstance.cs" />
+    <Compile Include="../../Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Identity/UserIdList.cs" Link="Infrastructure/Identity/UserIdList.cs" />
     <Compile Include="../../Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Models/AnalyticsData.cs" Link="Features/Platform/Models/AnalyticsData.cs" />
     <!-- BasePluginConfiguration only; no controller/host/plugin project reference. -->
     <PackageReference Include="Jellyfin.Model" Version="12.0.0" />

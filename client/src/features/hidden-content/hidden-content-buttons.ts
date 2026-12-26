@@ -1,7 +1,11 @@
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
-import { lease, type DialogOptions } from './host';
-import { decodeLibraryItem, type HiddenItem } from './model';
+import { installOnce } from './host';
+import { lease, withTimeout } from './host';
+import { decodeLibraryItem, type HiddenItem, type LibraryItem } from './model';
 import { host, registry, type HiddenHost } from './host';
+import { answerFirst } from '../../core/answer-first';
+import { hidingKey } from './home-model';
+import { isUnseenTap } from '../shared/unseen-tap';
+import { hideCard } from './hide-card';
 /**
  * @file Hidden Content — hide/unhide toggle buttons injected on native
  * library cards, including the scoped (Next Up / Continue Watching) flow.
@@ -12,11 +16,19 @@ import { host, registry, type HiddenHost } from './host';
     'use strict';
     const internal = registry(JE, 'hiddenContent');
 
-    const { hiddenIdSet, getSettings, hideItem, unhideItem, getCardSurface, getCardItemId, confirmAndHide } = internal;
+    const { hiddenIdSet, getSettings, hideItem, unhideTitle, getCardSurface, getCardItemId, getCardShow, askForCardShow, onShowsLearnt, confirmAndHide } = internal;
 
     // ============================================================
     // Library hide buttons
     // ============================================================
+
+    /**
+     * What brings each card's button in line with the list, however that changed: its own press, Undo, another page's
+     * Unhide. `ask`: the server is asked for a show that the page does not name.
+     */
+    const syncs = new WeakMap<Element, (ask: boolean) => void>();
+    const syncAll = (ask: boolean) => { for (const btn of document.querySelectorAll('.je-hide-btn')) syncs.get(btn)?.(ask); };
+    window.addEventListener('je-hidden-content-changed', () => { syncAll(true); });
 
     /**
      * Creates and attaches a hide/unhide toggle button to a single library card.
@@ -46,18 +58,25 @@ import { host, registry, type HiddenHost } from './host';
             btn.appendChild(icon);
         }
 
-        /** Configures the button for "already hidden" state — click to unhide. */
-        function setHiddenState() {
+        /** A finger on a corner that shows no button yet opens the card, as anywhere else on it. */
+        function openedInstead(event: MouseEvent): boolean {
+            event.preventDefault();
+            event.stopPropagation();
+            const unseen = isUnseenTap(event, btn);
+            if (unseen) card.querySelector<HTMLElement>('.cardImageContainer')?.click();
+            return unseen;
+        }
+
+        /** Configures the button for "already hidden" state — click to unhide `hiddenId`, what the list has: this title or its show. */
+        function setHiddenState(hiddenId: string) {
             btn.className = 'je-hide-btn je-already-hidden';
             btn.title = hiddenLabel;
             renderIcon('visibility_off');
             btn.onmouseenter = () => { btn.title = unhideLabel; };
             btn.onmouseleave = () => { btn.title = hiddenLabel; };
             btn.onclick = (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                unhideItem(itemId);
-                setHideState();
+                if (openedInstead(e)) return;
+                unhideTitle({ itemId: hiddenId });
             };
         }
 
@@ -68,111 +87,160 @@ import { host, registry, type HiddenHost } from './host';
             renderIcon('visibility');
             btn.onmouseenter = null;
             btn.onmouseleave = null;
-            btn.onclick = async (e) => {
-                e.preventDefault();
-                e.stopPropagation();
+            btn.onclick = (e) => {
+                if (openedInstead(e)) return;
 
                 const cardName = card.querySelector('.cardText')?.textContent || '';
                 const surface = getCardSurface(card);
 
                 if (surface === 'nextup' || surface === 'continuewatching') {
-                    await handleScopedCardHide(card, itemId, cardName, surface, setHiddenState);
+                    handleScopedCardHide(card, itemId, cardName, surface);
                 } else {
                     const itemData: HiddenItem = { itemId, name: cardName };
                     if (isPerson) itemData.type = 'Person';
                     confirmAndHide(itemData, () => {
-                        card.classList.add('je-hidden');
+                        hideCard(card);
                     });
                 }
             };
         }
 
-        if (hiddenIdSet.has(itemId)) {
-            setHiddenState();
-        } else {
-            setHideState();
-        }
+        /** What the button shows as hidden, null for nothing. */
+        let hiddenAs: string | null | undefined;
+        const sync = (ask: boolean) => {
+            const show = getCardShow(card, itemId);
+            if (show === undefined && ask) askForCardShow(card, itemId);
+            // Hidden itself, else with its show: as on the title's own page.
+            const now = [itemId, show].find(id => id && hiddenIdSet.has(id)) ?? null;
+            if (now === hiddenAs) return;
+            hiddenAs = now;
+            if (now) setHiddenState(now);
+            else setHideState();
+        };
+        sync(true);
+        syncs.set(btn, sync);
         cardBox.appendChild(btn);
     }
 
+    /** Reads an item for the hidden list. */
+    function readItem(itemId: string): Promise<LibraryItem> {
+        const api=lease(JE).api, userId = api.getCurrentUserId();
+        return withTimeout(JE.helpers?.getItemCached ? JE.helpers.getItemCached(itemId, { userId }) : api.getItem(userId, itemId)).then(decodeLibraryItem);
+    }
+
     /**
-     * Handles the hide flow for a card in a scoped surface (Next Up / Continue Watching).
-     * Fetches item metadata to determine if episode-choice should be offered.
+     * Handles the hide flow for a card in a scoped surface (Next Up / Continue Watching). The card says whether it is an
+     * episode, so the question is there in the press, and the card goes with the answer. What the list keeps of the title is
+     * read behind both: the calendar goes by the names on the list and Discover by the numbers, so it waits for them.
      * @param {HTMLElement} card The card element to hide.
      * @param {string} itemId The Jellyfin item ID.
      * @param {string} cardName Display name from the card text.
      * @param {string} surface The detected surface ('nextup' or 'continuewatching').
-     * @param {Function} setHiddenState Callback to switch the button to "hidden" state.
      */
-    async function handleScopedCardHide(card: HTMLElement, itemId: string, cardName: string, surface: string, setHiddenState: () => void) {
-        const token=lease(JE,true), api=token.api;
-        const itemData: HiddenItem = { itemId, name: cardName };
-        // Pass surface through so the hideScope stays bound to the row the user clicked.
-        const dialogOpts: DialogOptions = { surface };
+    function handleScopedCardHide(card: HTMLElement, itemId: string, cardName: string, surface: string) {
+        const cardType = card.dataset.type || '', ofShow = cardType === 'Episode' || cardType === 'Season';
+        const reading = readItem(itemId);
+        void reading.catch(() => undefined);
+        /** What the list keeps. Asked once more if it cannot be read. */
+        const item = () => reading.catch(() => readItem(itemId));
+        /** The title of the card. One that cannot be read is kept with what the card says: of an episode its show comes first. */
+        const title = (): Promise<HiddenItem> => item().then((read): HiddenItem => ({
+            itemId,
+            type: read.Type || cardType,
+            name: read.Name || cardName,
+            seriesId: read.SeriesId || '',
+            seriesName: read.SeriesName || '',
+            seasonNumber: read.ParentIndexNumber ?? null,
+            episodeNumber: read.IndexNumber ?? null,
+            tmdbId: read.ProviderIds?.Tmdb || ''
+        }), (err: unknown): HiddenItem => {
+            console.warn('🪼 Jellyfin Enhanced: Failed to fetch item data for a hide', err);
+            const names = ofShow ? { seriesName: cardName, name: card.querySelectorAll('.cardText')[1]?.textContent || '' } : { name: cardName };
+            return { itemId, ...(cardType && { type: cardType }), ...names };
+        });
+        /** The show of the card's episode or season. One that stays unknown is not hidden: without its number it would stay in Discover. */
+        const show = async (): Promise<HiddenItem> => {
+            const { SeriesId, SeriesName } = await item();
+            if (!SeriesId) throw new Error('No show is known of the item');
+            const read = await readItem(SeriesId).catch(() => readItem(SeriesId));
+            internal.rememberShow(itemId, SeriesId);
+            return { itemId: SeriesId, name: SeriesName || read.Name || cardName, type: 'Series', tmdbId: read.ProviderIds?.Tmdb || '' };
+        };
+        /** The card goes now, and what `entry` brings onto the list once it is there; if that fails the card comes back with one sentence. */
+        const hide = (choice: string, entry: () => Promise<HiddenItem>) => {
+            const token=lease(JE);
+            answerFirst(JE).press({
+                // The filter keeps the card away meanwhile, also when the row is drawn anew.
+                key: hidingKey(surface, itemId),
+                state: choice,
+                show() {
+                    hideCard(card);
+                    return () => { card.classList.remove('je-hidden'); internal.refreshNativeCardVisibility(); };
+                },
+                async send() {
+                    const known = await entry();
+                    if (token.current()) hideItem(known);
+                },
+                failed: () => JE.t('discovery_filter_profile_error')
+            });
+        };
+        confirmAndHide({ itemId, name: cardName }, undefined, {
+            surface, showEpisodeChoice: ofShow,
+            onChooseEverywhere() { hide('everywhere', title); },
+            // Bound to the row the user clicked.
+            onChooseScoped() { hide('row', async () => ({ ...await title(), hideScope: surface })); },
+            onChooseShow() { hide('show', show); }
+        });
+    }
 
-        try {
-            const userId = api.getCurrentUserId();
-            const item = decodeLibraryItem(JE.helpers?.getItemCached
-                ? await JE.helpers.getItemCached(itemId, { userId })
-                : await api.getItem(userId, itemId));
-            if (!token.current() || !card.isConnected) return;
-            const itemType = item?.Type || '';
-            const seriesId = item?.SeriesId || '';
-            const seriesName = item?.SeriesName || '';
+    const CARD_BOXES = '.card[data-id] .cardBox, .card[data-itemid] .cardBox';
+    /** How many cards one idle step looks at whatever the time, and how long a step may be waited for. */
+    const IDLE_CARDS = 10;
+    const IDLE_WAIT_MS = 1000;
+    /** What tells that a card is reached (an old TV knows no `signal` to end a listener with). */
+    const REACHING = ['pointerover', 'focusin'];
 
-            itemData.type = itemType;
-            itemData.name = item?.Name || cardName;
-            itemData.seriesId = seriesId;
-            itemData.seriesName = seriesName;
-            itemData.seasonNumber = item?.ParentIndexNumber != null ? item.ParentIndexNumber : null;
-            itemData.episodeNumber = item?.IndexNumber != null ? item.IndexNumber : null;
-            itemData.tmdbId = item?.ProviderIds?.Tmdb || '';
+    /** Whether cards of the library, of the cast or both are to have a button. */
+    function wantsButtons(): boolean {
+        const s = getSettings();
+        return s.enabled && s.showHideButtons && (s.showButtonLibrary || s.showButtonCast);
+    }
 
-            if ((itemType === 'Episode' || itemType === 'Season') && seriesId) {
-                dialogOpts.showEpisodeChoice = true;
-                dialogOpts.onChooseScoped = () => {
-                    hideItem({ ...itemData, hideScope: surface });
-                    card.classList.add('je-hidden');
-                };
-                dialogOpts.onChooseShow = async () => {
-                    if(!token.current() || !card.isConnected)return;
-                    let seriesTmdbId = '';
-                    try {
-                        const series = decodeLibraryItem(JE.helpers?.getItemCached
-                            ? await JE.helpers.getItemCached(seriesId, { userId })
-                            : await api.getItem(userId, seriesId));
-                        if (!token.current() || !card.isConnected) return;
-                        seriesTmdbId = series?.ProviderIds?.Tmdb || '';
-                    } catch (err) {
-                        console.warn('🪼 Jellyfin Enhanced: Failed to fetch series TMDB ID', err);
-                    }
-                    if (!token.current() || !card.isConnected) return;
-                    hideItem({
-                        itemId: seriesId,
-                        name: seriesName || cardName,
-                        type: 'Series',
-                        tmdbId: seriesTmdbId
-                    });
-                    card.classList.add('je-hidden');
-                };
-            } else {
-                dialogOpts.onChooseScoped = () => {
-                    hideItem({ ...itemData, hideScope: surface });
-                    card.classList.add('je-hidden');
-                };
+    /** Gives a card its button, unless it has one or is none that gets one. */
+    function addHideButton(cardBox: HTMLElement): void {
+        const s = getSettings();
+        if (cardBox.querySelector('.je-hide-btn')) return;
+
+        const card = cardBox.closest<HTMLElement>('.card');
+        if (!card) return;
+
+        // Skip image editor cards and cards inside dialogs/admin pages
+        if (card.hasAttribute('data-imagetype') || card.closest('.formDialog, .editPageInnerContent')) return;
+
+        // Skip chapter/scene cards on detail pages
+        if (card.closest('#itemDetailPage') && card.querySelector('.chapterCardImageContainer')) return;
+
+        const itemId = getCardItemId(card);
+        if (!itemId) return;
+
+        const cardType = (card.dataset.type || '').toLowerCase();
+        const isPerson = cardType === 'person' || card.classList.contains('personCard');
+
+        // Skip Person cards unless showButtonCast is enabled
+        if (isPerson && !s.showButtonCast) return;
+        // Skip non-Person cards unless showButtonLibrary is enabled
+        if (!isPerson && !s.showButtonLibrary) return;
+
+        if (!s.experimentalHideCollections && !isPerson) {
+            if (cardType === 'collectionfolder' || cardType === 'userview' || cardType === 'boxset' || cardType === 'playlist' || cardType === 'channel') return;
+            const section = card.closest('.section, .verticalSection, .homeSection');
+            if (section) {
+                const sTitle = (section.querySelector('.sectionTitle, h2, .headerText, .sectionTitle-sectionTitle')?.textContent || '').toLowerCase();
+                if (sTitle.includes('my media') || sTitle.includes('collections')) return;
             }
-        } catch (err) {
-            console.warn('🪼 Jellyfin Enhanced: Failed to fetch item data for scoped hide', err);
-            dialogOpts.onChooseScoped = () => {
-                hideItem({ itemId, name: cardName, hideScope: surface });
-                card.classList.add('je-hidden');
-            };
         }
 
-        if (!token.current() || !card.isConnected) return;
-        confirmAndHide(itemData, () => {
-            card.classList.add('je-hidden');
-        }, dialogOpts);
+        createLibraryHideButton(cardBox, card, itemId, isPerson);
     }
 
     /**
@@ -181,47 +249,63 @@ import { host, registry, type HiddenHost } from './host';
      * Skips cards that already have a `.je-hide-btn` to avoid duplicates.
      */
     function addLibraryHideButtons() {
-        const s = getSettings();
-        if (!s.enabled || !s.showHideButtons) return;
-        // At least one of library or cast buttons must be enabled
-        if (!s.showButtonLibrary && !s.showButtonCast) return;
+        if (!wantsButtons()) return;
+        for (const cardBox of document.querySelectorAll<HTMLElement>(CARD_BOXES)) addHideButton(cardBox);
+    }
 
-        const skipCollections = !s.experimentalHideCollections;
+    /** Whether cards came since the page was last looked through, and whether that is still to be done or going on. */
+    let cameSince = false;
+    let building = false;
 
-        const cards = document.querySelectorAll<HTMLElement>('.card[data-id] .cardBox, .card[data-itemid] .cardBox');
-        for (const cardBox of cards) {
-            if (cardBox.querySelector('.je-hide-btn')) continue;
-
-            const card = cardBox.closest<HTMLElement>('.card');
-            if (!card) continue;
-
-            // Skip image editor cards and cards inside dialogs/admin pages
-            if (card.hasAttribute('data-imagetype') || card.closest('.formDialog, .editPageInnerContent')) continue;
-
-            // Skip chapter/scene cards on detail pages
-            if (card.closest('#itemDetailPage') && card.querySelector('.chapterCardImageContainer')) continue;
-
-            const itemId = getCardItemId(card);
-            if (!itemId) continue;
-
-            const cardType = (card.dataset.type || '').toLowerCase();
-            const isPerson = cardType === 'person' || card.classList.contains('personCard');
-
-            // Skip Person cards unless showButtonCast is enabled
-            if (isPerson && !s.showButtonCast) continue;
-            // Skip non-Person cards unless showButtonLibrary is enabled
-            if (!isPerson && !s.showButtonLibrary) continue;
-
-            if (skipCollections && !isPerson) {
-                if (cardType === 'collectionfolder' || cardType === 'userview' || cardType === 'boxset' || cardType === 'playlist' || cardType === 'channel') continue;
-                const section = card.closest('.section, .verticalSection, .homeSection');
-                if (section) {
-                    const sTitle = (section.querySelector('.sectionTitle, h2, .headerText, .sectionTitle-sectionTitle')?.textContent || '').toLowerCase();
-                    if (sTitle.includes('my media') || sTitle.includes('collections')) continue;
-                }
+    /**
+     * The same for cards that have just come, once the browser has nothing else to do: a card shows its button only while
+     * it is hovered or the button has the focus, so building them all before the page may paint shows nothing sooner. A
+     * card that is pointed at or reached with the keys before that gets its button there and then.
+     */
+    function addLibraryHideButtonsSoon(): void {
+        if (!wantsButtons()) return;
+        cameSince = true;
+        if (building) return;
+        building = true;
+        for (const type of REACHING) document.addEventListener(type, reached, { capture: true, passive: true });
+        let boxes: HTMLElement[] = [], next = 0;
+        const step = (deadline?: IdleDeadline): void => {
+            if (cameSince) {
+                cameSince = false;
+                boxes = [...document.querySelectorAll<HTMLElement>(CARD_BOXES)];
+                next = 0;
             }
+            const wanted = wantsButtons();
+            for (let looked = 0; wanted && next < boxes.length; looked++) {
+                if (looked >= IDLE_CARDS && (deadline?.timeRemaining() ?? 0) < 1) break;
+                const box = boxes[next++];
+                if (box?.isConnected) addHideButton(box);
+            }
+            if (wanted && (next < boxes.length || cameSince)) whenIdle(step);
+            else {
+                building = false;
+                for (const type of REACHING) document.removeEventListener(type, reached, { capture: true });
+            }
+        };
+        whenIdle(step);
+    }
 
-            createLibraryHideButton(cardBox, card, itemId, isPerson);
+    function whenIdle(run: (deadline?: IdleDeadline) => void): void {
+        if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: IDLE_WAIT_MS });
+        else setTimeout(run, 50);
+    }
+
+    /**
+     * A card is reached whose button may still be to come. The keys go from card to card: the ones beside it get theirs too.
+     * Not under a finger: it cannot see the button, and a phone may take what appears during a tap for a menu and drop the tap.
+     */
+    function reached(event: Event): void {
+        if ((event as Partial<PointerEvent>).pointerType === 'touch') return;
+        const card = event.target instanceof Element ? event.target.closest('.card') : null;
+        if (!card || !wantsButtons()) return;
+        for (const near of [card, card.previousElementSibling, card.nextElementSibling]) {
+            const box = near?.querySelector<HTMLElement>('.cardBox');
+            if (box?.matches(CARD_BOXES)) addHideButton(box);
         }
     }
 
@@ -236,6 +320,8 @@ import { host, registry, type HiddenHost } from './host';
         }
     }
 
-    Object.assign(internal, { addLibraryHideButtons, removeLibraryHideButtons });
+    // (An answer asks for nothing: a server that fails would be asked again and again.)
+    Object.assign(internal, { addLibraryHideButtons, addLibraryHideButtonsSoon, removeLibraryHideButtons });
+    onShowsLearnt(() => { syncAll(false); });
 
 })(host.JellyfinEnhanced);

@@ -144,6 +144,7 @@
               height: 100%;
               width: 0%;
               background: rgba(255,255,255,.9);
+              forced-color-adjust: none;
             }
             #pause-screen-progress-meta {
               margin-top: .5rem;
@@ -241,6 +242,10 @@
               #pause-screen-disc {
                 display: none; /* Hide disc on mobile layouts */
               }
+              /* Three times side by side with room for their dots do not fit: each keeps to one line, apart without dots */
+              #pause-screen-progress-meta { flex-wrap: wrap; justify-content: space-between; column-gap: 1em; }
+              #pause-screen-progress-meta span { white-space: nowrap; }
+              #pause-screen-progress-meta span::before, #pause-screen-progress-meta .progress-ends-at::after { content: none; }
             }
 
             /* Mobile Landscape */

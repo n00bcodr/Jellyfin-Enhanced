@@ -1,5 +1,12 @@
+import type { Live } from '../../core/live';
 import type { BodyMutationCallback, ChromeSession } from './host';
+import { parseHttpUrl } from '../../core/http-url';
+import { pressOnce } from '../../core/ui/held-key';
+import { isTvBackKey } from '../../core/ui/tv-back';
 import { createCustomElement } from '../shared/dom';
+import { isIdle } from '../shared/idle-control';
+import { isQuestionMark } from '../shared/latin-combo';
+import { createPageHold } from '../shared/page-hold';
 
 /**
  * Keeps Random handy and collapses the remaining JE actions into a More menu
@@ -10,12 +17,16 @@ import { createCustomElement } from '../shared/dom';
 export interface HeaderActionsBridge {
     t(key: string): string;
     session: ChromeSession;
+    live?: Live;
+    core?: { ui?: { swallowTvBack?(): void }; navigation?: { onNavigate(callback: () => void): unknown } };
     helpers: {
         getHeaderRightContainer(): HTMLElement | null;
         addCSS(id: string, css: string): unknown;
-        onBodyMutation(id: string, callback: BodyMutationCallback): unknown;
+        onBodyMutation(id: string, callback: BodyMutationCallback, options?: { outsideCards?: boolean }): unknown;
     };
-    headerActions?: { getTray(): HTMLElement | null };
+    headerActions?: { getTray(): HTMLElement | null; find(id: string): HTMLElement | null };
+    /** The component-group loader (js/plugin.js): what to wait for while the features of the boot are starting. */
+    loader?: { starting?(): Promise<void> | null };
 }
 
 const number = (value: string): number => parseFloat(value) || 0;
@@ -52,11 +63,11 @@ function occupiedWidth(element: Element): number {
 }
 const isFocusable = (element: Element | null): element is HTMLElement => element instanceof HTMLElement;
 const isButton = (element: Element | null): element is HTMLButtonElement => element instanceof HTMLButtonElement;
-/** Whether a source's `disabled` state is set; non-button sources (links) are never disabled. */
-const isDisabled = (element: Element): boolean => isButton(element) && element.disabled;
+/** Whether a source is off, for good or while it works; non-button sources (links) are never disabled. */
+const isDisabled = (element: Element): boolean => isButton(element) && (element.disabled || isIdle(element));
 
 /** Pages of the More menu: greedy fill at natural row heights; never divides by a fixed row height. */
-export function paginate(heights: number[], gap: number, budget: number): number[][] {
+function paginate(heights: number[], gap: number, budget: number): number[][] {
     const pages: number[][] = [[]];
     let used = 0;
     heights.forEach((height, index) => {
@@ -72,64 +83,94 @@ export function paginate(heights: number[], gap: number, budget: number): number
     return pages;
 }
 
+// (Every page loads this text and the one below: they go without indentation.)
 const CSS = `
-                .je-header-actions-row, .je-header-actions-host { flex-wrap: nowrap !important; }
-                .je-header-actions-host { min-width: 0; }
-                .je-header-buttons-tray { display: flex; align-items: center; flex: 0 0 auto; position: relative; }
-                .je-header-buttons-tray > #randomItemButtonContainer,
-                .je-header-buttons-tray > #je-native-tabs-group { display: contents !important; }
-                .je-header-buttons-tray #je-native-tabs-separator { display: none !important; }
-                .je-header-buttons-tray .headerButton { flex-shrink: 0; }
-                #je-header-buttons-group .headerButton[hidden] { display: none !important; }
-                .je-header-actions-host > .je-header-overflowed,
-                .je-header-buttons-tray .je-header-overflowed,
-                .je-header-buttons-tray:not([data-ready]) .headerButton {
-                    position: absolute !important; visibility: hidden !important;
-                    pointer-events: none !important; inset-inline-start: 0; top: 0;
-                }
-                .je-launcher-tight .headerLeft .pageTitle { display: none !important; }
-                .je-header-launcher > .material-icons { font-size: 24px; width: 24px; height: 24px; }
-                .je-header-launcher[aria-expanded="true"] { background: rgba(128,128,128,.2); }
-                .je-launcher-panel {
-                    position: fixed !important; margin: 0 !important; padding: 12px !important;
-                    box-sizing: border-box; max-width: none !important; max-height: none !important;
-                    min-width: 0 !important; border: 1px solid rgba(128,128,128,.25); border-radius: 8px;
-                    background: var(--je-launcher-surface, var(--jf-palette-background-paper, #292929));
-                    color: var(--je-launcher-text, var(--jf-palette-text-primary, #fff));
-                    box-shadow: 0 8px 32px rgba(0,0,0,.45); transform: none !important;
-                    overflow: visible !important; opacity: 1 !important;
-                }
-                .je-launcher-panel:not([open]) { display: none !important; }
-                .je-launcher-panel[open] { display: block !important; }
-                .je-launcher-panel::backdrop { background: rgba(0,0,0,.35); }
-                .je-launcher-heading { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
-                .je-launcher-heading h2 { font-size: 1rem; font-weight: 500; margin: 0 4px; }
-                .je-launcher-close { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0; padding: 0; }
-                .je-launcher-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
-                .je-launcher-action.emby-button {
-                    display: flex; align-items: center; justify-content: flex-start;
-                    gap: 16px; min-height: 48px; min-width: 0; box-sizing: border-box; margin: 0; padding: 6px 12px;
-                    border: 0; border-radius: 4px; color: inherit; background: transparent;
-                    text-transform: none; font: inherit; cursor: pointer;
-                }
-                .je-launcher-action.emby-button:hover { background: rgba(128,128,128,.25); }
-                .je-launcher-action:disabled { opacity: .45; cursor: default; }
-                .je-launcher-panel button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
-                .layout-tv .je-launcher-panel button:focus { outline: 2px solid currentColor; outline-offset: -2px; }
-                .je-launcher-action[hidden], .je-launcher-pager[hidden] { display: none !important; }
-                .je-launcher-icon { display: inline-flex; align-items: center; justify-content: center; min-height: 24px; flex-shrink: 0; }
-                .je-launcher-icon .material-icons, .je-launcher-icon svg { font-size: 24px; width: 24px; height: 24px; }
-                .je-launcher-icon .je-as-sup { margin-inline-start: 4px; font-size: .7em; }
-                .je-launcher-label { font-size: .875rem; line-height: 1.2; text-align: start; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-                .je-launcher-pager { display: flex; align-items: center; justify-content: space-between; height: 36px; margin-top: 8px; }
-                .je-launcher-pager button { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 36px; padding: 0; }
-                .je-launcher-pager [role="status"] { font-size: .8rem; }
-            `;
+.je-header-actions-row, .je-header-actions-host { flex-wrap: nowrap !important; }
+.je-header-actions-host { min-width: 0; }
+.je-header-buttons-tray { display: flex; align-items: center; flex: 0 0 auto; position: relative; }
+.je-header-buttons-tray > #randomItemButtonContainer,
+.je-header-buttons-tray > #je-native-tabs-group { display: contents !important; }
+.je-header-buttons-tray #je-native-tabs-separator { display: none !important; }
+.je-header-buttons-tray .headerButton { flex-shrink: 0; }
+#je-header-buttons-group .headerButton[hidden] { display: none !important; }
+.je-header-actions-host > .je-header-overflowed,
+.je-header-buttons-tray .je-header-overflowed,
+.je-header-buttons-tray:not([data-ready]) .headerButton {
+position: absolute !important; visibility: hidden !important;
+pointer-events: none !important; inset-inline-start: 0; top: 0;
+}
+.je-launcher-tight .headerLeft .pageTitle { display: none !important; }
+.je-header-launcher > .material-icons { font-size: 24px; width: 24px; height: 24px; }
+.je-header-launcher[aria-expanded="true"] { background: rgba(128,128,128,.2); }
+.je-launcher-panel {
+position: fixed !important; margin: 0 !important; padding: 12px !important;
+box-sizing: border-box; max-width: none !important; max-height: none !important;
+min-width: 0 !important; border: 1px solid rgba(128,128,128,.25); border-radius: 8px;
+background: var(--je-launcher-surface, var(--jf-palette-background-paper, #292929));
+color: var(--je-launcher-text, var(--jf-palette-text-primary, #fff));
+box-shadow: 0 8px 32px rgba(0,0,0,.45); transform: none !important; z-index: 999999 !important;
+overflow: visible !important; opacity: 1 !important;
+}
+.je-launcher-panel:not([open]) { display: none !important; }
+.je-launcher-panel[open] { display: block !important; }
+#je-launcher-sheet { background: rgba(0,0,0,.35); }
+.je-launcher-heading { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
+.je-launcher-heading h2 { font-size: 1rem; font-weight: 500; margin: 0 4px; }
+.je-launcher-close { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0; padding: 0; }
+.je-launcher-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.je-launcher-action.emby-button {
+display: flex; align-items: center; justify-content: flex-start;
+gap: 16px; min-height: 48px; min-width: 0; box-sizing: border-box; margin: 0; padding: 6px 12px;
+border: 0; border-radius: 4px; color: inherit; background: transparent;
+text-transform: none; font: inherit; cursor: pointer;
+}
+.je-launcher-action.emby-button:hover { background: rgba(128,128,128,.25); }
+.je-launcher-action:disabled { opacity: .45; cursor: default; }
+.je-launcher-panel button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.layout-tv .je-launcher-panel button:focus { outline: 2px solid currentColor; outline-offset: -2px; }
+.je-launcher-action[hidden], .je-launcher-pager[hidden] { display: none !important; }
+.je-launcher-icon { display: inline-flex; align-items: center; justify-content: center; min-height: 24px; flex-shrink: 0; }
+.je-launcher-icon .material-icons, .je-launcher-icon svg { font-size: 24px; width: 24px; height: 24px; }
+.je-launcher-icon .je-as-sup { margin-inline-start: 4px; font-size: .7em; }
+.je-launcher-label { font-size: .875rem; line-height: 1.2; text-align: start; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.je-launcher-pager { display: flex; align-items: center; justify-content: space-between; height: 36px; margin-top: 8px; }
+.je-launcher-pager button { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 36px; padding: 0; }
+.je-launcher-pager [role="status"] { font-size: .8rem; }`;
+
+// Below its `md` width Jellyfin 12 puts the libraries into its menu, but offers that menu only on addresses of its own.
+// On JE's pages a phone therefore gets the row of library links meant for a wide screen, and everything after it
+// (search, More, the user menu) is off the screen. There the server's name stays, the way Home; the links do not.
+// While Jellyfin signs in, the name stands there alone, on every page, and stays as it is: changed, it would move the page.
+// Only one too long for the row gives way, in one line: else the header is two rows high until the buttons of JE or the menu are there.
+const PHONE_BAR = '.MuiAppBar-root .MuiToolbar-root';
+const PHONE_NAME = '> .MuiStack-root > a[href="#/"]:first-child';
+const SHORT = '{ display: block; max-width: 38vw; }';
+// Somebody is signed in once the user menu with its picture is there; the links come later. An older browser drops each rule with :has and
+// waits for the links. (No attribute inside :has: it would have the tags of a poster styled again with each picture, tag-styles-indexed.test.mjs.)
+const USER_MENU = ':has(.MuiAvatar-root)';
+const SIGNING_IN = `${PHONE_BAR}:has(> .MuiStack-root > a:first-child:last-child):not(${USER_MENU})`;
+const PHONE_CSS = `
+@media (max-width: 899.95px) {
+${PHONE_BAR} > .MuiStack-root { min-width: 0; }
+${PHONE_BAR} ${PHONE_NAME} { min-width: 0; justify-content: flex-start; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+${PHONE_BAR} ${PHONE_NAME} > .MuiButton-startIcon { display: inline-flex; vertical-align: middle; }
+${PHONE_BAR}${USER_MENU} ${PHONE_NAME} ${SHORT}
+${PHONE_BAR} ${PHONE_NAME}:not(:last-child) ${SHORT}
+${PHONE_BAR} ${PHONE_NAME} ~ * { display: none !important; }
+${SIGNING_IN} { flex-wrap: nowrap; }
+${SIGNING_IN} > [data-je-header-fallback] { flex-shrink: 0; }
+}`;
+
+/** What Chrome tells of Android's Back, which would go back a page. lib.dom does not know it yet. */
+interface BackWatcher { onclose: (() => void) | null; destroy(): void }
+declare global { interface Window { CloseWatcher?: new () => BackWatcher } }
 
 interface Launcher {
     launcher: HTMLButtonElement; panel: HTMLDialogElement; grid: HTMLElement; pager: HTMLElement;
     heading: HTMLElement; headingBlock: HTMLElement; close: HTMLButtonElement;
     previous: HTMLButtonElement; next: HTMLButtonElement; status: HTMLElement;
+    /** The menu is closed, or about to be: the page behind it is there again. */
+    release(): void;
 }
 
 export function createHeaderActions(JE: HeaderActionsBridge) {
@@ -144,21 +185,35 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
     let overflowNative: HTMLElement[] = [];
     const mirrors = new Map<HTMLElement, HTMLButtonElement>();
     const observed = new Set<Element>();
-    /** More's width as last measured; null until measured, and after anything that can resize it. */
-    let hiddenMoreWidth: number | null = null;
+    /** More's width as last measured. */
+    let moreWidth = 0;
+    /**
+     * How wide the first button was then (none: undefined): a theme that resizes More resizes it too, a page's title does
+     * not. NaN, which equals nothing: More is to be measured, as after anything else that can resize it.
+     */
+    let firstWidth: number | undefined = NaN;
     /** Measure More again on the next pass (sizes, fonts or the header itself changed). */
     function remeasure(): void {
-        hiddenMoreWidth = null;
+        firstWidth = NaN;
         schedule();
     }
-    const resizeObserver = new ResizeObserver(remeasure);
+    const resizeObserver = new ResizeObserver(schedule);
     const sourceObserver = new MutationObserver(records => {
         // The launcher's own display is managed here; observing that write would loop.
         if (records.some(record => record.target !== ui?.launcher)) schedule();
     });
 
+    /**
+     * Lay the tray out in the next frame. While the features of a page load are starting it waits for the last of them, and shows
+     * all their buttons together: button by button, each would push the ones before it aside and measure the header anew.
+     */
     function schedule(): void {
-        if (!frame) frame = requestAnimationFrame(update);
+        if (frame) return;
+        const starting = JE.loader?.starting?.();
+        frame = -1;
+        const layOut = (): void => { frame = requestAnimationFrame(update); };
+        if (starting) void starting.then(layOut, layOut);
+        else layOut();
     }
 
     function onBodyMutation(records: MutationRecord[]): void {
@@ -239,8 +294,11 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
     }
 
     function closeLauncher(): void {
-        ui?.launcher.setAttribute('aria-expanded', 'false');
-        if (ui?.panel.open) ui.panel.close();
+        if (!ui?.panel.open) return;
+        const { launcher, panel } = ui, focused = panel.contains(document.activeElement);
+        ui.release();
+        panel.close();
+        if (focused) { pressOnce(); launcher.focus({ preventScroll: true }); }
     }
 
     function changePage(view: Launcher, delta: number): void {
@@ -309,12 +367,14 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
         launcher.innerHTML = '<span class="material-icons" aria-hidden="true">more_horiz</span>';
         currentTray.appendChild(launcher);
 
-        // A native modal dialog supplies the focus trap, Escape dismissal and inert
-        // background. Jellyfin's dialog class lets installed themes apply.
+        // Jellyfin's dialog class lets installed themes apply. Opened without showModal() (see createPageHold), it gets
+        // from here what a modal dialog has by itself: Escape, Tab, and a page behind it that is out of reach.
         const panel = document.createElement('dialog');
         panel.id = 'je-header-launcher-panel';
         panel.className = 'dialog je-launcher-panel';
         panel.setAttribute('aria-labelledby', 'je-launcher-title');
+        panel.setAttribute('aria-modal', 'true');
+        panel.tabIndex = -1;
         panel.innerHTML = `
             <div class="je-launcher-heading">
                 <h2 id="je-launcher-title"></h2>
@@ -332,8 +392,16 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
             return element;
         };
         const html = (element: Element | null): element is HTMLElement => element instanceof HTMLElement;
+        const page = createPageHold(panel, 'je-launcher-sheet', closeLauncher);
+        let back: BackWatcher | undefined;
         const view: Launcher = {
             launcher, panel,
+            release() {
+                launcher.setAttribute('aria-expanded', 'false');
+                page.release();
+                back?.destroy();
+                back = undefined;
+            },
             grid: pick('.je-launcher-grid', html), pager: pick('.je-launcher-pager', html),
             heading: pick('h2', html), headingBlock: pick('.je-launcher-heading', html),
             close: pick('.je-launcher-close', isButton), previous: pick('[data-previous]', isButton),
@@ -344,11 +412,23 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
         view.close.addEventListener('click', closeLauncher);
         view.previous.addEventListener('click', () => changePage(view, -1));
         view.next.addEventListener('click', () => changePage(view, 1));
-        panel.addEventListener('close', () => launcher.setAttribute('aria-expanded', 'false'));
-        panel.addEventListener('click', event => {
-            if (event.target !== panel) return;
-            const rect = panel.getBoundingClientRect();
-            if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) closeLauncher();
+        // Somebody else may close it. The event comes later: the menu can be open again by then.
+        panel.addEventListener('close', () => { if (!panel.open) view.release(); });
+        panel.addEventListener('keydown', event => {
+            if (isTvBackKey(event)) {
+                event.preventDefault();
+                event.stopPropagation();
+                closeLauncher();
+                JE.core?.ui?.swallowTvBack?.();
+            } else if (isQuestionMark(event.key)) {
+                closeLauncher(); // The settings open over the page, not over the menu: two dialogs cannot both hold it.
+            } else if (event.key === 'Tab') {
+                const stops = [...panel.querySelectorAll('button')].filter(button => !button.disabled && rendered(button));
+                if (event.shiftKey) stops.reverse();
+                if (document.activeElement !== stops[stops.length - 1]) return;
+                event.preventDefault();
+                stops[0]?.focus();
+            }
         });
         view.grid.addEventListener('keydown', event => {
             const buttons = [...view.grid.children].filter((button): button is HTMLButtonElement => isButton(button) && !button.hidden && !button.disabled);
@@ -377,7 +457,12 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
                 panel.style.setProperty('--je-launcher-surface', theme.backgroundColor);
                 panel.style.setProperty('--je-launcher-text', theme.color);
             }
-            panel.showModal();
+            panel.show();
+            page.hold();
+            if (window.CloseWatcher) {
+                back = new window.CloseWatcher();
+                back.onclose = closeLauncher;
+            }
             launcher.setAttribute('aria-expanded', 'true');
             layoutPanel();
         });
@@ -398,9 +483,11 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
                 event.preventDefault();
                 event.stopPropagation();
                 if (isDisabled(source) || !source.isConnected) return;
-                closeLauncher();
+                closeLauncher(); // First: the action may open a window of its own.
                 source.click();
             });
+            // What a link prepares when it is approached, it prepares for its button here too.
+            for (const type of ['pointerenter', 'pointerdown', 'focus']) created.addEventListener(type, () => source.dispatchEvent(new Event(type)));
             mirrors.set(source, created);
             button = created;
         }
@@ -428,7 +515,7 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
         current.classList.add('je-header-actions-host');
         row?.classList.add('je-header-actions-row');
         current.prepend(currentTray);
-        hiddenMoreWidth = null;
+        firstWidth = NaN;
         // Drop stand-ins helpers.js created while the native tray was missing, including one left empty by a user switch.
         document.querySelectorAll('[data-je-header-fallback]').forEach(stale => {
             if (stale !== current && !stale.children.length) stale.remove();
@@ -439,7 +526,7 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
     function borrowableNative(source: Element, previousNative: HTMLElement[]): source is HTMLElement {
         if (!(source instanceof HTMLElement) || !source.matches('a[href]:not([aria-haspopup]):not([aria-controls])')) return false;
         const href = (source.getAttribute('href') ?? '').trim();
-        return !!href && href !== '#' && !/^javascript:/i.test(href) && !source.hidden && rendered(source) &&
+        return !!href && href !== '#' && !!parseHttpUrl(href, window.location.href) && !source.hidden && rendered(source) &&
             getComputedStyle(source).display !== 'none' &&
             (inFlow(source) || previousNative.includes(source)) &&
             (source.getAttribute('aria-hidden') !== 'true' || previousNative.includes(source));
@@ -469,26 +556,25 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
         // Always measure with the ordinary title restored, so a previously collapsed
         // launcher cannot keep itself stuck in the wrong state.
         if (currentRow.classList.contains('je-launcher-tight')) currentRow.classList.remove('je-launcher-tight');
-        let available = Math.max(0, availableWidth(currentRow, currentHeader) - chrome);
-        let fullWidth = visibleSources.reduce((width, source) => width + outerWidth(source), 0) + gap * Math.max(0, visibleSources.length - 1);
+        const room = (excluded?: HTMLElement[]): number => Math.max(0, availableWidth(currentRow, currentHeader, excluded) - chrome);
+        let available = room();
+        const widths = visibleSources.map(outerWidth);
+        let fullWidth = widths.reduce((width, one) => width + one, gap * Math.max(0, widths.length - 1));
         // Measure More before allocating space. This is resolved before paint. Showing a hidden
         // More to measure it costs two layouts (one to read its width, one after it is hidden
         // again), on every pass. When every action fits with at least twice the last measured
         // More width to spare, its exact width decides nothing below (nothing collapses, no
         // native action is borrowed), so that pass reuses the measurement.
-        let moreWidth: number;
-        if (hiddenMoreWidth !== null && launcher.style.display === 'none'
-            && (!visibleSources.length || (fullWidth <= available && available >= hiddenMoreWidth * 2))) {
-            moreWidth = hiddenMoreWidth;
-        } else {
+        if (widths[0] !== firstWidth || launcher.style.display !== 'none'
+            || (widths.length && (fullWidth > available || available < moreWidth * 2))) {
             launcher.style.setProperty('display', 'inline-flex', 'important');
             moreWidth = outerWidth(launcher);
-            hiddenMoreWidth = moreWidth;
+            firstWidth = widths[0];
         }
         // Hide the legacy title only when even More would otherwise overflow.
         if (visibleSources.length && fullWidth > available && available < moreWidth) {
             currentRow.classList.add('je-launcher-tight');
-            available = Math.max(0, availableWidth(currentRow, currentHeader) - chrome);
+            available = room();
         }
         // Extra MUI header links can leave less room than even More needs. Share the
         // overflow with navigation links then; popup controls keep their geometry (menu anchors).
@@ -496,8 +582,8 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
             ? [...currentHeader.children].filter((source): source is HTMLElement => borrowableNative(source, previousNative))
             : [];
         if (overflowNative.length) {
-            available = Math.max(0, availableWidth(currentRow, currentHeader, overflowNative) - chrome);
-            fullWidth += overflowNative.reduce((width, source) => width + outerWidth(source), 0) + nativeGap * overflowNative.length;
+            available = room(overflowNative);
+            fullWidth += overflowNative.reduce((width, source) => width + outerWidth(source) + nativeGap, 0);
             visibleSources.unshift(...overflowNative);
             sources.push(...overflowNative);
         }
@@ -588,14 +674,13 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
         }
         if (!started) {
             started = true;
-            JE.helpers.addCSS('je-header-actions-css', CSS);
-            JE.helpers.onBodyMutation('je-header-actions', onBodyMutation);
+            JE.helpers.onBodyMutation('je-header-actions', onBodyMutation, { outsideCards: true });
             sourceObserver.observe(currentTray, { subtree: true, childList: true, attributes: true,
-                attributeFilter: ['title', 'aria-label', 'data-header-label', 'disabled', 'hidden', 'style'] });
+                attributeFilter: ['title', 'aria-label', 'data-header-label', 'disabled', 'aria-disabled', 'hidden', 'style'] });
             window.addEventListener('resize', remeasure);
             window.visualViewport?.addEventListener('resize', remeasure);
             window.visualViewport?.addEventListener('scroll', layoutPanel);
-            window.addEventListener('hashchange', closeLauncher);
+            JE.core?.navigation?.onNavigate(closeLauncher);
             document.fonts?.addEventListener('loadingdone', remeasure);
         }
         // Reconnect synchronously so callers find existing button IDs, but measure only
@@ -603,6 +688,9 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
         attachTray(currentTray, current);
         return currentTray;
     }
+
+    /** What the tray holds under this id, on the page or off it. */
+    const find = (id: string): HTMLElement | null => [...tray?.querySelectorAll<HTMLElement>('[id]') ?? []].find(element => element.id === id) ?? null;
 
     /** A user/server change discards every action of the previous account; the next one starts with only More. */
     function resetForIdentity(): void {
@@ -619,11 +707,15 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
         header?.classList.remove('je-header-actions-host');
         row?.classList.remove('je-header-actions-row', 'je-launcher-tight');
         header = row = null;
-        hiddenMoreWidth = null;
+        firstWidth = NaN;
         compactMode = false;
         resizeObserver.disconnect();
         observed.clear();
     }
 
-    return { getTray, resetForIdentity };
+    JE.live?.feature({ name: 'header-actions', words: true, apply: remeasure });
+    // Without the tray too: a page of JE's needs no header button to be on.
+    JE.helpers.addCSS('je-header-actions-css', CSS + PHONE_CSS);
+
+    return { getTray, find, resetForIdentity };
 }

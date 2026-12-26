@@ -46,14 +46,11 @@ Use **Search settings…** to filter sections by their contents, then select a s
 Your changes save automatically to your account on the server. There is no personal **Save** button.
 
 1. Sign in with the same account on another browser or device to load your saved preferences.
-2. Reload an already-open client to load all changes made elsewhere.
-3. Follow any refresh message shown by a control.
-
-Changing **Custom Pause Screen** or **Disable Custom Styles** asks you to refresh. Reload after first enabling **Long Press for 2x Speed (β)**.
+2. A client that is already open follows changes made elsewhere by itself, usually within a few seconds.
 
 ??? info "How it works"
 
-    Opening the panel fetches fresh general settings. There is no live synchronization of every running feature. Many controls update the current client directly, including shortcut bindings, subtitle styling, and random-picker preferences. The first reload after enabling the speed gesture installs its listeners.
+    The server tells open pages that something changed, and each page fetches what is new and applies it. A page you are typing in, or that has a dialog open, takes it over when you are done. Opening the panel also asks for your latest settings.
 
     Each account has separate files on the Jellyfin server:
 
@@ -148,7 +145,9 @@ On the pause screen, press ++space++/++enter++ or tap the background to resume. 
 
     **Auto-resume** does not resume a video you had already paused manually before leaving.
 
-    Reload after first enabling **Long Press for 2x Speed (β)**. Moving more than ten pixels before the hold activates cancels it. Holding a paused video attempts to start playback.
+    **Auto-pause** and the 2× hold do nothing in a SyncPlay group: they would take you away from the others.
+
+    Moving more than ten pixels before the hold activates cancels it. Holding a paused video attempts to start playback.
 
     Pause-screen artwork depends on the item's available images.
 
@@ -174,7 +173,7 @@ Open **Auto-Skip Settings** and turn on the segment types you want to skip.
 
     JE reads Jellyfin's Media Segments API. It does not need a visible or English-language skip button. Segments without start/end boundaries or shorter than one second are ignored. Failed segment retrieval or an ambiguous playing-item identity can leave auto-skip inactive. If you seek back into a skipped segment, you can watch it without immediately skipping again.
 
-    Direct play and HLS work best. Progressive transcoding may not have produced the target yet. These local seeks do not synchronize a SyncPlay group. Outro skipping seeks to the segment end; Jellyfin remains responsible for next-episode autoplay.
+    Direct play and HLS work best. Progressive transcoding may not have produced the target yet. In a SyncPlay group a skip moves everybody. Outro skipping seeks to the segment end; Jellyfin remains responsible for next-episode autoplay.
 
 ### Subtitle Settings
 
@@ -193,7 +192,7 @@ Make text subtitles easier to read with your preferred colors, size, and positio
 | **Style** | **Clean White** | Chooses **Clean White**, **Classic Black Box**, **Netflix Style**, **Cinema Yellow**, **Soft Gray**, or **High Contrast**. Choosing a style replaces custom text/background colors. |
 | **Text** | Opaque white (`#FFFFFFFF`) | Sets text color and opacity; the opacity slider runs from 0–255. |
 | **Background** | Transparent (`#00000000`) | Sets background color and opacity, also 0–255. |
-| **Size** | **Normal** | Chooses **Tiny**, **Small**, **Normal**, **Large**, **Extra Large**, or **Gigantic**. |
+| **Size** | **Normal** | Chooses **Tiny**, **Small**, **Normal**, **Large**, **Extra Large**, or **Gigantic**. The text grows with the window and stays readable on a phone. |
 | **Font** | **Default** | Chooses **Default**, **Noto Sans**, **Sans Serif**, **Typewriter**, or **Roboto**. |
 | **Text Effect** | **Auto** | Chooses **Auto**, **None**, **Shadow**, **Outline**, or **Outline + Shadow**. **Auto** adds a shadow with the transparent preset or `#00000000`; a visible box, including a semi-transparent one, gets no Auto shadow. |
 | **Position** | Horizontal 50%, vertical 85% for newly created settings | Click or drag the grid to move the subtitle stack. Both axes are limited to 2–98%. |
@@ -233,9 +232,9 @@ The header's dice button helps you pick something to watch by opening a random i
 
     With current-container selection enabled, a readable playlist or collection on the current detail page takes priority. Otherwise, JE tries your pinned source.
 
-    If none is pinned, JE uses the whole library. A missing or invalid pinned source also uses the library, with a notice. If a resolved container's sample has no eligible items, JE goes directly to the whole library with a notice, bypassing the pinned source. Candidate-query errors show an error toast instead.
+    If none is pinned, JE uses the whole library. A missing or invalid pinned source also uses the library, with a notice. If a resolved container has no eligible items, JE goes directly to the whole library with a notice, bypassing the pinned source. Candidate-query errors show an error toast instead.
 
-    Container queries use direct children; whole-library queries are recursive. Each query samples at most 100 randomly ordered items. An empty filtered sample does not prove the entire source has no eligible items.
+    Container queries use direct children; whole-library queries are recursive. Each query returns at most 100 randomly ordered items; with **Unwatched Only** on, Jellyfin picks them from the unwatched ones.
 
 ### UI Settings
 
@@ -357,19 +356,19 @@ See [Spoiler Guard settings](../spoiler-guard/spoiler-guard-settings.md) for the
 Choose the language of JE's interface. This does not set your audio or subtitle language.
 
 1. Open **Language Settings** and choose **Display Language**.
-2. Wait about 1.5 seconds for the page to reload.
+2. The page speaks the new language at once. An open dialog changes when you close it.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Display Language** | **Auto** | Uses Jellyfin's resolved document language, or lets you choose a JE translation. New accounts start from the administrator's **Default UI Language**. |
 
-To clear this browser's JE translations, click **Clear Translation Cache**. The page reloads after about two seconds and keeps your feature preferences and language choice. See [Other settings](../other/other-settings.md) for server cache controls.
+To clear this browser's JE translations, click **Clear Translation Cache**. JE fetches them again at once and keeps your feature preferences and language choice. See [Other settings](../other/other-settings.md) for server cache controls.
 
 ??? info "How it works"
 
-    Changing **Display Language** saves the server preference and this browser's user-language key. An existing browser language key takes priority during translation loading. Changing the preference on another device does not automatically replace it. Choose the desired language in this browser if it continues to use an older choice.
+    Changing **Display Language** saves the server preference and this browser's user-language key. A language you choose on another device is taken over here too; one you choose in Jellyfin's own display settings in this browser stays until you choose another in JE.
 
-    **Clear Translation Cache** removes this browser's JE translation-cache entries. It differs from the server's **Refresh Translation Cache** scheduled task, which signals invalidation on clients' next load. Clearing does not guarantee a newer translation: bundled translations are tried first.
+    **Clear Translation Cache** removes this browser's JE translation-cache entries. It differs from the server's **Refresh Translation Cache** scheduled task, which has every client fetch its translations again. Clearing does not guarantee a newer translation: bundled translations are tried first.
 
 ### About
 
@@ -389,26 +388,26 @@ Use the admin configuration page to turn server features on and set starting pre
 
 1. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**.
 2. Select the appropriate tab, or use **Search settings...** to find controls across tabs. Clear the search to restore normal navigation.
-3. Change the controls and click **Save Settings**.
+3. Change the controls. Each change [saves as you make it](../getting-started/settings-overview.md#saving-and-undo), except those that wait for **Apply**.
 4. Refresh affected web clients to load the new configuration.
 
-**Descriptions** shows or hides explanations. Section jumps, previews, and navigation do not save edits; watch the unsaved indicator before leaving.
+**Descriptions** shows or hides explanations. Section jumps, previews, and navigation do not save edits; the page asks before you leave while something is not saved or waits for **Apply**.
 
 ??? info "How it works"
 
-    The tabs are [**Overview**](../open-in-jellyfin.md?tab=overview), [**Display**](../open-in-jellyfin.md?tab=display), [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags), [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere), [**Playback**](../open-in-jellyfin.md?tab=playback), [**Pages**](../open-in-jellyfin.md?tab=pages), [**Extras**](../open-in-jellyfin.md?tab=extras), [**Keyboard**](../open-in-jellyfin.md?tab=keyboard&card=keyboard-shortcuts), [**Services**](../open-in-jellyfin.md?tab=services), [**Seerr**](../open-in-jellyfin.md?tab=seerr), [**\*arr**](../open-in-jellyfin.md?tab=arr), [**Admin**](../open-in-jellyfin.md?tab=admin), **Credits**, and **Docs**. The sidebar groups them and lists each tab's cards (for Media Tags, its sections) underneath. The **Media Tags** tab saves each change as you make it, so it has no **Save Settings**; **Save Settings** on the other tabs never changes a Media Tags setting. See [Tags & badges](tags.md).
+    The tabs are [**Overview**](../open-in-jellyfin.md?tab=overview), [**Display**](../open-in-jellyfin.md?tab=display), [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags), [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere), [**Playback**](../open-in-jellyfin.md?tab=playback), [**Pages**](../open-in-jellyfin.md?tab=pages), [**Extras**](../open-in-jellyfin.md?tab=extras), [**Keyboard**](../open-in-jellyfin.md?tab=keyboard&card=keyboard-shortcuts), [**Services**](../open-in-jellyfin.md?tab=services), [**Seerr**](../open-in-jellyfin.md?tab=seerr), [**\*arr**](../open-in-jellyfin.md?tab=arr), [**Admin**](../open-in-jellyfin.md?tab=admin), **Credits**, and **Docs**. The sidebar groups them and lists each tab's cards (for Media Tags, its sections) underneath. Saving a setting on the other tabs never changes a Media Tags setting. See [Tags & badges](tags.md).
 
     Some server effects happen immediately. Page integrations can have additional requirements, described below.
 
     **Overview** contains **Service Status**, **Optional Dependencies**, **Features**, and **Quick Actions**. Status/feature cards take you to their configuration. **Re-test all service connections** runs service checks. Connection and URL-mapping tests are also available in their integration sections. **Clear all client tag caches** is a cache action, described in [Tags & Badges](tags.md).
 
-    **What's new in v{version}:** or **What's new since you last checked:** links to newly detected settings, with **New in v{version}** badges and release links. **Dismiss** acknowledges the shared server baseline; it does not enable features. Undismissed additions keep their first-detected version across releases.
+    **New in v{version}** or **New since you last checked** lists newly detected settings by tab, with **New in v{version}** badges and a **Release notes** link. **Hide** collapses the list until the next plugin version. **Dismiss** acknowledges the shared server baseline; it does not enable features. Undismissed additions keep their first-detected version across releases.
 
     A fresh installation establishes the current baseline. Existing plugin data can trigger the bundled 12.2.0.0 baseline when no acknowledgment exists. This is settings discovery rather than a complete release history.
 
 #### Server defaults and overwriting personal settings
 
-Admin Display/Playback preferences generally supply starting values when a user settings file is missing. Existing personal values take precedence; ordinary **Save Settings** does not keep enforcing those defaults.
+Admin Display/Playback preferences generally supply starting values when a user settings file is missing. Existing personal values take precedence; saving them does not keep enforcing those defaults.
 
 To change existing users, a setting that users also hold personally (marked with a small people icon) shows a banner in its card when you change it. **Apply the above** copies only the listed settings to every user. **Apply all plugin settings** replaces all personal preferences with the admin values.
 
@@ -503,7 +502,7 @@ Under [**Playback** → **Subtitles**](../open-in-jellyfin.md?tab=playback&card=
 | --- | --- | --- |
 | **Disable Custom Subtitle Styles by default** | Off | Starts **Disable Custom Styles** enabled. Users can override it. |
 | **Show Subtitle Sync Button in the Player** | Off | Starts **Subtitle Sync Button** enabled. Users can override it. |
-| **Default Subtitle Style** | **Clean White** | Supplies the initial **Style**. |
+| **Default Subtitle Style** | **Clean White** | Supplies the initial **Style** with its colours. Applied to existing users, it also replaces subtitle colours they picked themselves. |
 | **Default Subtitle Size** | **Normal** | Supplies the initial **Size**. |
 | **Default Subtitle Font** | **Default** | Supplies the initial **Font**. |
 | **Default Subtitle Text Effect** | **Auto** | Supplies the initial **Text Effect**. |
@@ -565,7 +564,7 @@ The editable action labels and stock keys match the [Shortcuts table](#shortcuts
 
 [Pages](../open-in-jellyfin.md?tab=pages){ .je-open }
 
-Enable the page, choose its placement, and click **Save Settings**. Bookmarks, Hidden Content, Activity, Leaving Soon, and Catch Up controls are listed below. Follow [JE Pages & Tabs](../getting-started/pages-and-tabs.md) for native Home links, Plugin Pages registration, and automatic or manual Custom Tabs setup.
+Enable the page, choose its placement. Bookmarks, Hidden Content, Activity, Leaving Soon, and Catch Up controls are listed below. Follow [JE Pages & Tabs](../getting-started/pages-and-tabs.md) for native Home links, Plugin Pages registration, and automatic or manual Custom Tabs setup.
 
 ### Bookmarks
 
@@ -662,7 +661,7 @@ All settings below are admin server settings, with no personal-panel counterpart
 | **Show recently watched** | On | Collects and shows qualifying stopped or completed playback. |
 | **Show recently favorited** | On | Collects and shows favorites. Unfavoriting removes the saved entry. |
 | **Show recently reviewed** | On | Includes reviews from the current User Reviews store. |
-| **Non-admins only see their own activity** | Off | Regular users only see their own watched, favorited and reviewed entries; administrators still see everyone. |
+| **Non-admins only see their own activity** | Off | Regular users only see their own watched, favorited and reviewed entries; administrators and Trusted users still see everyone. |
 | **Show Active Streams section** | On | Adds live sessions when the separate Active Streams feature and viewer permissions allow them. |
 | **Add Activity as a native Home tab** | Off | Adds the built-in Activity Home tab. |
 | **Use Plugin Pages** | Off | Exposes Activity through Plugin Pages. |
@@ -675,6 +674,7 @@ For the live section, also configure these admin server settings under [**Extras
 | --- | --- | --- |
 | **Active Streams Header Widget** | Off | Enables the header widget and live-session data used by the feed. |
 | **Show widget to non-admins** | Off | Permits authenticated non-admins to read live sessions. |
+| **Trusted users** | None | Non-admin users who also get Active Streams without it being open to everyone, everyone's entries in the Activity Feed when it is limited to each user's own, and Download History when it is restricted to admins (`TrustedUsers`). |
 
 Stored watched/favorite/review entries respect viewer library access. Active Streams has separate access rules and can show sessions for items outside a viewer's library access. See [Other settings](../other/other-settings.md) for the widget's full behavior.
 
@@ -745,7 +745,7 @@ See [Enhanced features](enhanced-features.md) for the full gesture workflow and 
 
 ??? info "How it works"
 
-    The watchlist uses Jellyfin's Likes flag. Decks sample random batches of 40 items, excluding dismissed, already-seen, and imageless cards. They do not sort newest first. **Nothing more to show here.** can mean a batch produced no eligible new cards.
+    The watchlist uses Jellyfin's Likes flag. Decks sample random batches of 40 items, excluding dismissed, already-seen, and imageless cards. They do not sort newest first. When a batch has no new card, JE goes through the whole unwatched list (up to 10,000 titles) before it says **Nothing more to show here.**
 
     A show's season picker appears only with at least two regular seasons; specials are excluded. Shows with fewer regular seasons are marked watched directly.
 
@@ -815,7 +815,7 @@ Open **Docs** to load **Documentation** from the GitHub Pages site, or choose **
 
 ### Awards poster group
 
-[**Media Tags → Groups → Awards**](../open-in-jellyfin.md?jeSection=media-tags&tab=groups) enables chart and winner chips, with the usual position, priority and cap controls (default two). Existing users start off. Administrators first enable Awards under [**Display → Media Tags → Awards Tags**](../open-in-jellyfin.md?tab=display&card=media-tags), choose ribbons, configure the two MDBList lists and a freshness interval (24 hours), and run **Refresh Awards Tags**. IMDb/Letterboxd charts and Certified Fresh require the server MDBList key; Wikidata Oscar/Emmy wins do not. Native posters follow the same group preference. See [Awards Tags](tags-groups.md#awards-tags).
+[**Media Tags → Groups → Awards**](../open-in-jellyfin.md?jeSection=media-tags&tab=groups) enables chart and winner chips, with the usual position, priority and cap controls (default two). Existing users start off. Administrators first enable Awards under [**Media Tags → Groups → Awards**](../open-in-jellyfin.md?jeSection=media-tags&tab=groups&group=awards), choose ribbons, configure the two MDBList lists and a freshness interval (24 hours), and run **Refresh Awards Tags**. IMDb/Letterboxd charts and Certified Fresh require the server MDBList key; Wikidata Oscar/Emmy wins do not. Native posters follow the same group preference. See [Awards Tags](tags-groups.md#awards-tags).
 
 
 ### Quality stream display

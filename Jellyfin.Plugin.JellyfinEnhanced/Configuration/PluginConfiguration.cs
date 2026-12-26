@@ -318,6 +318,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             RadarrUrlMappings = "";
             BazarrUrlMappings = "";
 
+            // Arr Search Settings
+            ArrSearchEnabled = false;
+            ArrSearchManageEnabled = false;
+
             // Multi-Instance Sonarr/Radarr Support
             SonarrInstances = "[]";
             RadarrInstances = "[]";
@@ -404,6 +408,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             CustomPluginLinks = "";
             ActiveStreamsEnabled = false;
             ActiveStreamsAllUsers = false;
+            TrustedUsers = string.Empty;
             ActivityFeedEnabled = false;
             ActivityFeedShowWatched = true;
             ActivityFeedShowFavorited = true;
@@ -430,6 +435,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             DownloadsFilterByUserRequests = true;
             DownloadsShowHistory = true;
             DownloadsHistoryAdminOnly = false;
+            DownloadsTabBadgeEnabled = false;
+            DownloadsTabBadgeAccent = false;
+            DownloadsStatusBadgeEnabled = false;
+            DownloadsStatusBadgeAccent = false;
 
             // Calendar Page Settings (Sonarr/Radarr Releases)
             CalendarPageEnabled = false;
@@ -521,7 +530,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             SpoilerAutoEnableSeries = true;
             SpoilerAutoEnableMovies = true;
             SpoilerAutoEnableLibraryIds = "";
-            SpoilerBlurStrictRefresh = false;
             SpoilerKeepMoviePosters = true;
             SpoilerKeepSeasonPosters = false;
             SpoilerKeepEpisodeThumbnails = false;
@@ -1187,6 +1195,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public string RadarrUrlMappings { get; set; }
         public string BazarrUrlMappings { get; set; }
 
+        // Arr Search Settings
+        public bool ArrSearchEnabled { get; set; }
+        public bool ArrSearchManageEnabled { get; set; }
+
+        /// <summary>Shows download progress on Jellyfin artwork when Search &amp; Manage is enabled.</summary>
+        public bool ArrStatusArtworkProgressEnabled { get; set; } = true;
+
+        /// <summary>Picks up imported files and refreshes open details when Search &amp; Manage is enabled.</summary>
+        public bool ArrArrivalEnabled { get; set; } = true;
+
+        /// <summary>Seconds a file's stamp must remain stable before pickup (0–60).</summary>
+        public int ArrBridgeStableSeconds { get; set; } = 3;
+
+        /// <summary>Maximum minutes to wait for the imported item's metadata (1–120).</summary>
+        public int ArrBridgeMetadataWaitMinutes { get; set; } = 10;
+
         // Multi-Instance Sonarr/Radarr Support (JSON arrays of ArrInstance)
         public string SonarrInstances { get; set; } = "[]";
         public string RadarrInstances { get; set; } = "[]";
@@ -1306,6 +1330,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool ActiveStreamsEnabled { get; set; }
         public bool ActiveStreamsAllUsers { get; set; }
 
+        /// <summary>
+        /// Non-admin users the admin trusts with what is otherwise admin-only, without making them
+        /// administrators: comma-separated Jellyfin user ids (dashes optional), the same shape as
+        /// <see cref="JellyseerrImportBlockedUsers"/>. Read only through <see cref="IsTrustedUser"/>, and never
+        /// sent to a non-administrator.
+        /// Today: Active Streams, everyone's Activity Feed entries, Download History.
+        /// </summary>
+        public string TrustedUsers { get; set; } = string.Empty;
+
+        /// <summary>Whether <paramref name="userId"/> is on the <see cref="TrustedUsers"/> list: the one check for it.</summary>
+        public bool IsTrustedUser(Guid userId) => Infrastructure.Identity.UserIdList.Contains(TrustedUsers, userId);
+
         // Activity Feed Settings -- server-wide "recent activity" tab (recently
         // watched, favorited, reviewed). Each entry is filtered per-viewer by
         // library access before being shown, same as the tag cache.
@@ -1315,7 +1351,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool ActivityFeedShowReviewed { get; set; } = true;
         /// <summary>
         /// When true, non-admins only see their own entries in the Activity Feed.
-        /// Admins always see everyone.
+        /// Admins and <see cref="TrustedUsers"/> always see everyone.
         /// </summary>
         public bool ActivityFeedOwnOnlyForNonAdmins { get; set; }
         /// <summary>
@@ -1362,6 +1398,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool ShowDownloadsInRequests { get; set; }
         public bool DownloadsFilterByUserRequests { get; set; }
         public bool DownloadsShowHistory { get; set; }
+        /// <summary>Shows the number of requests waiting for approval on the Requests tab, to people who can approve (#1181).</summary>
+        public bool DownloadsTabBadgeEnabled { get; set; }
+        /// <summary>Also colours the Requests tab with the theme accent while that number is above zero.</summary>
+        public bool DownloadsTabBadgeAccent { get; set; }
+        /// <summary>Shows each user, on the Requests tab, how many of their own requests changed status since they last opened the page (#1182).</summary>
+        public bool DownloadsStatusBadgeEnabled { get; set; }
+        /// <summary>Also colours the Requests tab with the theme accent while that number is above zero.</summary>
+        public bool DownloadsStatusBadgeAccent { get; set; }
         public bool DownloadsHistoryAdminOnly { get; set; }
 
         // Calendar Page Settings (Sonarr/Radarr Releases)
@@ -1525,12 +1569,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool SpoilerAutoEnableSeries { get; set; } = true;
         public bool SpoilerAutoEnableMovies { get; set; } = true;
         public string SpoilerAutoEnableLibraryIds { get; set; } = "";
-        // True: toggling Spoiler Guard also fires a full page reload so DTO-derived
-        // text (Overview, titles, ratings) updates immediately. False (default):
-        // only the in-place image-URL refresh runs — image bytes flip at once but
-        // page text stays stale until the next navigation. Off by default for a
-        // smoother refresh (no full-page flash).
-        public bool SpoilerBlurStrictRefresh { get; set; } = false;
         // True (default): a listed movie's Primary/Thumb pass unblurred even with
         // the master switch on; its Chapter thumbs, Screenshots, and (if
         // SpoilerBlurArtwork) Backdrop/Art still follow protection. Movie posters

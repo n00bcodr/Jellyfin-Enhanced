@@ -1,5 +1,7 @@
 using System.Text.Json;
+using Jellyfin.Data;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 using Microsoft.AspNetCore.Mvc;
 using static JE.Tests.Features.Seerr.ApiSeerrTests;
@@ -27,6 +29,30 @@ public class ApiDownloadsTests
         Assert.Equal("S02E05", Rows(await f.Downloads().GetDownloadQueue(), "items")[0].GetProperty("subtitle").GetString());
     }
 
+    // A finished transfer the arr refuses to import, or one it flags as an error, is not "Completed".
+    [Fact]
+    public async Task DownloadsReportBlockedAndErroredImportsAsWarnings()
+    {
+        using var f = GuardedSeerr(out _);
+        f.Reply = _ => IntegrationTransport.Response("{\"records\":["
+            + "{\"id\":1,\"series\":{\"title\":\"A\",\"tvdbId\":1},\"episode\":{\"seasonNumber\":1,\"episodeNumber\":1},\"status\":\"completed\",\"trackedDownloadState\":\"importBlocked\",\"trackedDownloadStatus\":\"ok\",\"size\":100,\"sizeleft\":0},"
+            + "{\"id\":2,\"series\":{\"title\":\"B\",\"tvdbId\":2},\"episode\":{\"seasonNumber\":1,\"episodeNumber\":2},\"status\":\"completed\",\"trackedDownloadState\":\"importPending\",\"trackedDownloadStatus\":\"error\",\"size\":100,\"sizeleft\":0},"
+            + "{\"id\":3,\"series\":{\"title\":\"C\",\"tvdbId\":3},\"episode\":{\"seasonNumber\":1,\"episodeNumber\":3},\"status\":\"completed\",\"trackedDownloadState\":\"importPending\",\"trackedDownloadStatus\":\"ok\",\"size\":100,\"sizeleft\":0},"
+            + "{\"id\":4,\"series\":{\"title\":\"D\",\"tvdbId\":4},\"episode\":{\"seasonNumber\":1,\"episodeNumber\":4},\"status\":\"downloading\",\"trackedDownloadState\":\"downloading\",\"trackedDownloadStatus\":\"ok\",\"size\":100,\"sizeleft\":50},"
+            + "{\"id\":5,\"series\":{\"title\":\"E\",\"tvdbId\":5},\"episode\":{\"seasonNumber\":1,\"episodeNumber\":5},\"status\":\"completed\",\"trackedDownloadState\":\"failedPending\",\"trackedDownloadStatus\":\"error\",\"size\":100,\"sizeleft\":0}"
+            + "]}");
+        f.SetUser(f.UserId, admin: true);
+        var items = Rows(await f.Downloads().GetDownloadQueue(), "items");
+        var byTitle = new Dictionary<string, string?>();
+        for (var i = 0; i < items.GetArrayLength() && i < 16; i++)
+            byTitle[items[i].GetProperty("title").GetString()!] = items[i].GetProperty("status").GetString();
+        Assert.Equal("warning", byTitle["A"]);
+        Assert.Equal("warning", byTitle["B"]);
+        Assert.Equal("importing", byTitle["C"]);
+        Assert.Equal("downloading", byTitle["D"]);
+        Assert.Equal("failed", byTitle["E"]);
+    }
+
     [Fact]
     public async Task HistoryHidesGuardedEpisodeTitlesAndLeavesOtherRowsWhole()
     {
@@ -42,6 +68,24 @@ public class ApiDownloadsTests
         Assert.False(string.IsNullOrEmpty(rows[0].GetProperty("date").GetString()));
     }
 
+    // A 200 without a list is not Sonarr's answer (a proxy's, say): it must not read as "nothing is downloading".
+    [Theory]
+    [InlineData("")][InlineData("null")][InlineData("{}")][InlineData("{\"message\":\"busy\"}")]
+    public async Task AnAnswerWithoutAListIsAFailureOfThatInstance(string body)
+    {
+        using var f = new SeerrFixture();
+        f.SetUser(f.UserId, admin: true);
+        f.Plugin.Plugin.Configuration.DownloadsPageEnabled = true;
+        f.Plugin.Plugin.Configuration.SonarrInstances = JsonSerializer.Serialize(new[] { new { Name = "Sonarr", Url = "http://sonarr.invalid", ApiKey = "test-secret", Enabled = true } });
+        f.Plugin.Plugin.Configuration.RadarrInstances = JsonSerializer.Serialize(new[] { new { Name = "Radarr", Url = "http://radarr.invalid", ApiKey = "test-secret", Enabled = true } });
+        f.Reply = _ => IntegrationTransport.Response(body);
+        foreach (var answer in new[] { await f.Downloads().GetDownloadQueue(), await f.Downloads().GetDownloadHistory(), await f.Calendar().GetCalendarEvents() })
+        {
+            var errors = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(answer).Value).GetProperty("errors").EnumerateArray();
+            Assert.Equal(["Sonarr invalid response", "Radarr invalid response"], errors.Select(e => $"{e.GetProperty("instanceName").GetString()} {e.GetProperty("reason").GetString()}"));
+        }
+    }
+
     // A failed instance is reported with the history, as with the queue, instead of reading as "no history".
     [Fact]
     public async Task HistoryNamesTheInstanceThatFailed()
@@ -52,7 +96,111 @@ public class ApiDownloadsTests
         f.SetUser(f.UserId, admin: true);
         var body = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await f.Downloads().GetDownloadHistory()).Value);
         Assert.Empty(body.GetProperty("items").EnumerateArray());
-        Assert.Equal("Sonarr", Assert.Single(body.GetProperty("errors").EnumerateArray()).GetProperty("instanceName").GetString());
+        var error = Assert.Single(body.GetProperty("errors").EnumerateArray());
+        Assert.Equal("Sonarr", error.GetProperty("instanceName").GetString());
+
+        // The API reference names every returned field, so a caller knows a failed read can be told from an empty one.
+        var row = Assert.Single(File.ReadLines(Path.Combine(Architecture.Arch.RepoRoot, "docs", "advanced", "api.md")),
+            line => line.StartsWith("| GET | `arr/history` |", StringComparison.Ordinal));
+        Assert.Contains("`{" + string.Join(",", body.EnumerateObject().Select(field => field.Name)) + "}`", row, StringComparison.Ordinal);
+        Assert.Contains("`{" + string.Join(",", error.EnumerateObject().Select(field => field.Name)) + "}`", row, StringComparison.Ordinal);
+    }
+
+    // Which Sonarr or Radarr failed and why is for administrators. Anyone else learns that something is missing, from one entry
+    // without a name or a reason, and Dev Mode opens the technical texts to everybody, without the names an administrator gave. The rows are cached for all callers at once.
+    [Theory]
+    [InlineData("refused", "No connection could be made to 10.9.8.7:8989")]
+    [InlineData("http", "HTTP 503")]
+    [InlineData("silent", "network error")]
+    [InlineData("shape", "invalid response")]
+    [InlineData("damaged", "config corrupt")]
+    public async Task OnlyAdministratorsSeeWhySonarrOrRadarrFailed(string failure, string technical)
+    {
+        var seesAll = new Jellyfin.Database.Implementations.Entities.User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        seesAll.SetPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.EnableAllFolders, true);
+        using var f = new SeerrFixture((_, users) =>
+        {
+            Moq.Mock.Get(users).Setup(u => u.GetUserById(seesAll.Id)).Returns(seesAll);
+            return [];
+        });
+        var config = f.Plugin.Plugin.Configuration;
+        config.DownloadsPageEnabled = config.DownloadsShowHistory = config.CalendarPageEnabled = true;
+        config.DownloadsFilterByUserRequests = config.DownloadsHistoryAdminOnly = config.CalendarForceOnlyRequested = config.CalendarFilterByLibraryAccess = false;
+        config.SonarrInstances = failure == "damaged" ? "{broken" : JsonSerializer.Serialize(new[] { new { Name = "Cellar box", Url = "http://sonarr.invalid", ApiKey = "test-secret", Enabled = true } });
+        config.RadarrInstances = JsonSerializer.Serialize(new[] { new { Name = "Attic box", Url = "http://radarr.invalid", ApiKey = "test-secret", Enabled = true } });
+        f.Reply = _ => failure switch
+        {
+            "refused" => throw new HttpRequestException("No connection could be made to 10.9.8.7:8989"),
+            "http" => IntegrationTransport.Response("{}", 503),
+            _ => IntegrationTransport.Response("{\"message\":\"busy\"}"),
+        };
+        // Known to be away, a service is not even asked: that is told the same way.
+        using var silent = new HttpMessageInvoker(new SilentServiceHandler { InnerHandler = new IntegrationTransport((_, _) => throw new HttpRequestException(HttpRequestError.ConnectionError, "refused")) });
+        if (failure == "silent") f.ReplyAsync = silent.SendAsync;
+        async Task<JsonElement[]> Answers() =>
+        [
+            JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await f.Downloads().GetDownloadQueue()).Value),
+            JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await f.Downloads().GetDownloadHistory()).Value),
+            JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await f.Calendar().GetCalendarEvents()).Value),
+        ];
+
+        // The administrator asks first, so the others are answered from the same kept rows.
+        f.SetUser(f.UserId, admin: true);
+        var names = failure == "damaged" ? new[] { "Sonarr", "Attic box" } : ["Cellar box", "Attic box"];
+        foreach (var answer in await Answers())
+        {
+            Assert.Equal(names, answer.GetProperty("errors").EnumerateArray().Select(e => e.GetProperty("instanceName").GetString()));
+            if (failure != "refused") Assert.Contains(technical, answer.GetProperty("errors")[0].GetProperty("reason").GetString());
+        }
+
+        f.SetUser(f.OtherUserId);
+        foreach (var answer in await Answers())
+        {
+            var error = Assert.Single(answer.GetProperty("errors").EnumerateArray());
+            Assert.Equal("sources_unavailable", error.GetProperty("code").GetString());
+            foreach (var hidden in new[] { "Sonarr", "Radarr", "box", "HTTP", "10.9.8.7", "invalid", "corrupt", "logs" })
+                Assert.DoesNotContain(hidden, answer.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Dev Mode tells everybody why. What the administrator has called the services is still not for an account with a limit.
+        config.DevMode = true;
+        foreach (var answer in await Answers())
+        {
+            var errors = answer.GetProperty("errors").EnumerateArray().ToList();
+            Assert.Equal(["Sonarr", "Radarr"], errors.Select(e => e.GetProperty("instanceName").GetString()));
+            Assert.Equal(["Sonarr", "Radarr"], errors.Select(e => e.GetProperty("source").GetString()));
+            if (failure != "refused") Assert.Contains(technical, errors[0].GetProperty("reason").GetString());
+            foreach (var hidden in new[] { "box", "10.9.8.7", ".invalid" })
+                Assert.DoesNotContain(hidden, answer.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Somebody from whom nothing is kept reads the names, and the administrator's entries are as they were.
+        for (var admin = 0; admin < 2; admin++)
+        {
+            f.SetUser(admin == 1 ? f.UserId : seesAll.Id, admin: admin == 1);
+            foreach (var answer in await Answers())
+                Assert.Equal(names, answer.GetProperty("errors").EnumerateArray().Select(e => e.GetProperty("instanceName").GetString()));
+        }
+    }
+
+    // A damaged instance list, or one with every instance switched off, reads nothing: the history says so, as the queue does.
+    [Theory]
+    [InlineData("{broken", "config corrupt — see server logs")]
+    [InlineData("[{\"Name\":\"One\",\"Url\":\"http://one.invalid\",\"ApiKey\":\"test-secret\",\"Enabled\":false}]", "all {0} instances are disabled")]
+    public async Task HistoryAndQueueSayWhyNoInstanceWasRead(string instances, string reason)
+    {
+        using var f = GuardedSeerr(out _);
+        f.Plugin.Plugin.Configuration.DownloadsShowHistory = true;
+        f.Plugin.Plugin.Configuration.SonarrInstances = instances;
+        f.Plugin.Plugin.Configuration.RadarrInstances = instances;
+        f.SetUser(f.UserId, admin: true);
+        string[] expected = ["Sonarr: " + string.Format(reason, "Sonarr"), "Radarr: " + string.Format(reason, "Radarr")];
+
+        Assert.Equal(expected, Reasons(await f.Downloads().GetDownloadQueue()));
+        Assert.Equal(expected, Reasons(await f.Downloads().GetDownloadHistory()));
+
+        static string[] Reasons(IActionResult result) => Rows(result, "errors").EnumerateArray()
+            .Select(e => e.GetProperty("source").GetString() + ": " + e.GetProperty("reason").GetString()).ToArray();
     }
 
     // A non-administrator's rows are filtered by their Seerr requests: when that lookup fails, the
@@ -61,6 +209,7 @@ public class ApiDownloadsTests
     public async Task NonAdminQueueAndHistoryFailWhenTheSeerrRequestLookupFails()
     {
         using var f = GuardedSeerr(out _);
+        f.Plugin.Plugin.Configuration.DownloadsPageEnabled = true;
         f.Plugin.Plugin.Configuration.DownloadsShowHistory = true;
         var seerrDown = true;
         f.Reply = request => request.RequestUri!.AbsolutePath == "/api/v1/request"
@@ -74,24 +223,81 @@ public class ApiDownloadsTests
         Assert.Empty(Rows(await f.Downloads().GetDownloadHistory(), "items").EnumerateArray());
     }
 
-    // The page polls arr/queue and arr/history together: a non-administrator's Seerr request list is
-    // read once for both (and for the next poll inside the poll interval), and per Seerr user.
-    [Fact]
-    public async Task NonAdminQueueAndHistoryShareOneSeerrRequestRead()
+    // One page of requests is at most 200 rows, whatever the caller asks for: each row costs a title lookup in Seerr.
+    [Theory]
+    [InlineData(1000, 200)]
+    [InlineData(200, 200)]
+    [InlineData(0, 1)]
+    public async Task ARequestsPageIsAtMostTwoHundredRows(int asked, int sent)
     {
         using var f = GuardedSeerr(out _);
-        f.Plugin.Plugin.Configuration.DownloadsShowHistory = true;
-        f.Plugin.Plugin.Configuration.DownloadsPollIntervalSeconds = 300;
+        f.Reply = _ => IntegrationTransport.Response("{\"pageInfo\":{\"results\":0},\"results\":[]}");
+        f.SetUser(f.UserId, admin: true);
+        Assert.Equal(200, Status(await f.Downloads().GetRequests(take: asked)));
+        Assert.Single(f.Calls, c => c.Path == $"/api/v1/request?take={sent}&skip=0");
+    }
+
+    // The exception text can name the internal Seerr address, so a failed requests read gives it to administrators
+    // only; everyone else gets the generic sentence (upstream 197e9916). A row whose number is no number makes the read
+    // throw after Seerr answered.
+    [Fact]
+    public async Task OnlyAnAdministratorSeesWhyTheRequestsReadFailed()
+    {
+        using var f = GuardedSeerr(out _);
         f.Reply = request => request.RequestUri!.AbsolutePath == "/api/v1/request"
-            ? IntegrationTransport.Response("{\"results\":[{\"requestedBy\":{\"id\":27},\"media\":{\"tmdbId\":1433,\"mediaType\":\"tv\"}}]}")
-            : IntegrationTransport.Response("{\"records\":[]}");
+            ? IntegrationTransport.Response("{\"results\":[{\"id\":\"http://seerr.internal:5055\",\"requestedBy\":{\"id\":27}}]}")
+            : IntegrationTransport.Response("{}");
+        const string Generic = "Failed to fetch requests from Jellyseerr";
+
         f.SetUser(f.UserId);
-        await Task.WhenAll(f.Downloads().GetDownloadQueue(), f.Downloads().GetDownloadHistory());
-        await f.Downloads().GetDownloadQueue();
-        Assert.Single(f.Calls, c => c.Path.StartsWith("/api/v1/request?"));
-        f.SetUser(f.OtherUserId);
-        await f.Downloads().GetDownloadQueue();
-        Assert.Equal(2, f.Calls.Count(c => c.Path.StartsWith("/api/v1/request?")));
+        var user = Assert.IsType<ObjectResult>(await f.Downloads().GetRequests());
+        Assert.Equal(502, user.StatusCode);
+        var userBody = JsonSerializer.SerializeToElement(user.Value);
+        Assert.Equal("requests_fetch_failed", userBody.GetProperty("code").GetString());
+        Assert.Equal(Generic + ".", userBody.GetProperty("message").GetString());
+
+        f.SetUser(f.UserId, admin: true);
+        var admin = Assert.IsType<ObjectResult>(await f.Downloads().GetRequests());
+        Assert.Equal(502, admin.StatusCode);
+        var adminMessage = JsonSerializer.SerializeToElement(admin.Value).GetProperty("message").GetString()!;
+        Assert.StartsWith(Generic + ": ", adminMessage);
+        Assert.True(adminMessage.Length > (Generic + ": ").Length);
+    }
+
+    // Seerr's own error text and Cloudflare's ray id are for administrators; everyone else reads the sentence for the kind of error.
+    [Theory]
+    [InlineData(500, "UpstreamError")]
+    [InlineData(524, "Cloudflare5xx")]
+    [InlineData(null, "Unreachable")]
+    public async Task OnlyAnAdministratorSeesTheTechnicalReasonOfAFailedRequestsRead(int? seerrStatus, string code)
+    {
+        using var f = GuardedSeerr(out _);
+        const string Diagnostic = "SQLITE_CORRUPT in /srv/seerr/db";
+        f.Reply = request =>
+        {
+            if (request.RequestUri!.AbsolutePath != "/api/v1/request") return IntegrationTransport.Response("{}");
+            if (seerrStatus is not { } status) throw new HttpRequestException(Diagnostic);
+            var answer = IntegrationTransport.Response(JsonSerializer.Serialize(new { message = Diagnostic }), status);
+            answer.Headers.Add("CF-Ray", "ray-7f3a");
+            return answer;
+        };
+
+        f.SetUser(f.UserId);
+        var user = Assert.IsType<ObjectResult>(await f.Downloads().GetRequests());
+        Assert.Equal(seerrStatus == 500 ? 500 : 502, user.StatusCode);
+        var body = JsonSerializer.SerializeToElement(user.Value);
+        foreach (var technical in new[] { "SQLITE_CORRUPT", "ray-7f3a", "Cloudflare returned" })
+            Assert.DoesNotContain(technical, body.GetRawText());
+        Assert.Equal(code, body.GetProperty("code").GetString());
+        Assert.EndsWith("Please try again in a moment.", body.GetProperty("message").GetString());
+        Assert.Equal(0, body.GetProperty("requests").GetArrayLength());
+        Assert.Equal(0, body.GetProperty("totalPages").GetInt32());
+        Assert.Equal(0, body.GetProperty("totalResults").GetInt32());
+
+        f.SetUser(f.UserId, admin: true);
+        var admin = JsonSerializer.Serialize(Assert.IsType<ObjectResult>(await f.Downloads().GetRequests()).Value);
+        Assert.Contains(seerrStatus == 524 ? "Cloudflare returned 524" : "SQLITE_CORRUPT", admin);
+        Assert.Equal(seerrStatus != null, admin.Contains("ray-7f3a"));
     }
 
     // Seerr bumps updatedAt when it approves a request: an old request approved a minute ago is still inside the
@@ -202,21 +408,74 @@ public class ApiDownloadsTests
     // An approved movie already in cinemas with no digital date yet stays Coming Soon until its digital release
     // (upstream 04a56b8f, #1145); a past digital date ends it.
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public async Task AMovieInCinemasStaysComingSoonUntilItsDigitalRelease(bool digitalOut, bool comingSoon)
+    [InlineData(30, null, true)]
+    [InlineData(30, 20, true)]
+    [InlineData(120, -10, false)]
+    // Many older films have no digital date on TMDB and never get one: they are being fetched, not coming to cinemas.
+    [InlineData(400, null, false)]
+    [InlineData(400, 20, true)] // a late one
+    [InlineData(12000, 60, false)] // a new edition
+    [InlineData(12000, null, false)]
+    public async Task AMovieInCinemasStaysComingSoonUntilItsDigitalRelease(int daysInCinemas, int? digitalInDays, bool comingSoon)
     {
+        static string Day(int days) => DateTime.UtcNow.Date.AddDays(days).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         using var f = GuardedSeerr(out _);
         f.Plugin.Plugin.Configuration.DEFAULT_REGION = "US";
-        var dates = digitalOut ? new[] { (3, "2025-12-01"), (4, "2026-01-15") } : new[] { (3, "2025-12-01") };
-        var movie = "{\"title\":\"Film\",\"releaseDate\":\"2025-12-01\",\"releases\":{\"results\":[" + Country("US", dates) + "]}}";
+        var cinema = Day(-daysInCinemas);
+        var dates = digitalInDays is { } days ? new[] { (3, cinema), (4, Day(days)) } : new[] { (3, cinema) };
+        var movie = "{\"title\":\"Film\",\"releaseDate\":\"" + cinema + "\",\"releases\":{\"results\":[" + Country("US", dates) + "]}}";
         f.Reply = request => IntegrationTransport.Response(request.RequestUri!.AbsolutePath == "/api/v1/movie/603" ? movie : MovieRequest);
         f.SetUser(f.OtherUserId, admin: true);
 
         var row = Rows(await f.Downloads().GetRequests(), "requests")[0];
 
-        Assert.Equal("2025-12-01", row.GetProperty("theatricalReleaseDate").GetString());
+        Assert.Equal(cinema, row.GetProperty("theatricalReleaseDate").GetString());
         Assert.Equal(comingSoon, row.GetProperty("isComingSoon").GetBoolean());
+    }
+
+    // A festival or another country can be long before the cinemas here.
+    [Theory]
+    [InlineData("GB", 20, true)]
+    [InlineData("DE", 60, true)] // no cinema date there: US
+    [InlineData("FR", 400, false)]
+    public async Task TheCinemaDateIsTheOneOfTheConfiguredRegion(string region, int daysInCinemas, bool comingSoon)
+    {
+        static string Day(int days) => DateTime.UtcNow.Date.AddDays(-days).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        using var f = GuardedSeerr(out _);
+        f.Plugin.Plugin.Configuration.DEFAULT_REGION = region;
+        var movie = "{\"title\":\"Film\",\"releaseDate\":\"" + Day(400) + "\",\"releases\":{\"results\":["
+            + Country("FR", (3, Day(400))) + "," + Country("DE", (1, Day(300))) + ","
+            + Country("GB", (1, Day(390)), (3, Day(20))) + "," + Country("US", (2, Day(60)), (3, Day(50))) + "]}}";
+        f.Reply = request => IntegrationTransport.Response(request.RequestUri!.AbsolutePath == "/api/v1/movie/603" ? movie : MovieRequest);
+        f.SetUser(f.OtherUserId, admin: true);
+
+        var row = Rows(await f.Downloads().GetRequests(), "requests")[0];
+
+        Assert.Equal(Day(daysInCinemas), row.GetProperty("theatricalReleaseDate").GetString());
+        Assert.Equal(comingSoon, row.GetProperty("isComingSoon").GetBoolean());
+    }
+
+    // It can be had, whatever is still planned here: in the cinemas, or as a digital release of its own.
+    [Theory]
+    [InlineData(4, null, -20)]
+    [InlineData(4, 110, 110)]
+    [InlineData(5, null, null)] // on disc only
+    [InlineData(6, null, null)] // shown on TV
+    public async Task AMovieThatIsOutAtHomeElsewhereIsNotComingSoon(int homeType, int? digitalHere, int? shown)
+    {
+        static string Day(int days) => DateTime.UtcNow.Date.AddDays(days).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        using var f = GuardedSeerr(out _);
+        f.Plugin.Plugin.Configuration.DEFAULT_REGION = "DE";
+        var here = digitalHere is { } days ? new[] { (3, Day(20)), (4, Day(days)) } : new[] { (3, Day(20)) };
+        var movie = "{\"title\":\"Film\",\"releaseDate\":\"" + Day(-90) + "\",\"releases\":{\"results\":["
+            + Country("US", (3, Day(-90)), (homeType, Day(-20))) + "," + Country("DE", here) + "]}}";
+        f.Reply = request => IntegrationTransport.Response(request.RequestUri!.AbsolutePath == "/api/v1/movie/603" ? movie : MovieRequest);
+        f.SetUser(f.OtherUserId, admin: true);
+
+        var row = Rows(await f.Downloads().GetRequests(), "requests")[0];
+
+        Assert.Equal((Day(20), shown is { } day ? Day(day) : null), (row.GetProperty("theatricalReleaseDate").GetString(), row.GetProperty("digitalReleaseDate").GetString()));
+        Assert.False(row.GetProperty("isComingSoon").GetBoolean());
     }
 
     // FR comes first and is earliest, so neither TMDB's order nor "earliest anywhere" can pass for the region order.
@@ -264,7 +523,7 @@ public class ApiDownloadsTests
     [InlineData("", false, "{}", "2026-01-01")]                        // none picked: the admin's
     [InlineData("Ireland", false, "{}", "2026-01-01")]                 // not a country code: the admin's
     [InlineData("IE", false, "{\"streamingRegion\":\"FR\"}", "2026-02-01")] // Seerr's counts only when the admin follows it
-    [InlineData("IE", true, "{\"streamingRegion\":\"FR\"}", "2026-03-01")]
+    [InlineData("IE", true, "{\"username\":null,\"partialRequestsEnabled\":true,\"streamingRegion\":\"FR\"}", "2026-03-01")]
     [InlineData("IE", true, null, "2026-02-01")]                       // Seerr unreadable: the user's own
     public async Task RequestRowsTakeTheDigitalDateOfTheUsersRegion(string picked, bool followSeerr, string? seerrSettings, string expected)
     {
@@ -302,14 +561,6 @@ public class ApiDownloadsTests
         if (getStatus != 200) return IntegrationTransport.Response("{\"message\":\"Request not found.\"}", getStatus);
         var owner = request.RequestUri!.AbsolutePath.EndsWith("/5") ? 27 : 38;
         return IntegrationTransport.Response(JsonSerializer.Serialize(new { id = 1, status = 2, requestedBy = new { id = owner } }));
-    };
-
-    private static int Status(IActionResult result) => result switch
-    {
-        OkObjectResult => 200,
-        ObjectResult o => o.StatusCode ?? 200,
-        StatusCodeResult s => s.StatusCode,
-        _ => 0
     };
 
     [Fact]
@@ -383,13 +634,14 @@ public class ApiDownloadsTests
     }
 
     [Theory]
-    [InlineData(JellyseerrPermission.REQUEST, false, true, false)]
+    [InlineData(JellyseerrPermission.REQUEST | JellyseerrPermission.REQUEST_VIEW, false, true, false)]
     [InlineData(JellyseerrPermission.REQUEST | JellyseerrPermission.MANAGE_REQUESTS, false, true, true)]
     [InlineData(JellyseerrPermission.NONE, true, true, true)]
     public async Task RequestRowsSayWhichRequestsTheCallerMayRemove(JellyseerrPermission permissions, bool admin, bool own, bool others)
     {
         using var f = GuardedSeerr(out _);
         f.Permissions = permissions;
+        f.Plugin.Plugin.Configuration.DownloadsFilterByUserRequests = false;
         const string Requests = "{\"pageInfo\":{\"results\":2},\"results\":["
             + "{\"id\":5,\"type\":\"movie\",\"status\":2,\"media\":{\"tmdbId\":603,\"status\":5},\"requestedBy\":{\"id\":27,\"displayName\":\"Me\"}},"
             + "{\"id\":6,\"type\":\"movie\",\"status\":2,\"media\":{\"tmdbId\":604,\"status\":5},\"requestedBy\":{\"id\":38,\"displayName\":\"Them\"}}]}";
@@ -418,5 +670,173 @@ public class ApiDownloadsTests
         var row = Rows(await f.Downloads().GetRequests(), "requests")[0];
         Assert.Equal(status, row.GetProperty("mediaStatus").GetString());
         Assert.Equal(item, row.GetProperty("jellyfinMediaId").GetString());
+        Assert.Equal(is4k, row.GetProperty("is4k").GetBoolean());
+    }
+
+    // Upstream a66d70c5 (#1106): Approve with options. Seerr request 5 is a pending request by Seerr user 38 (f.OtherUserId),
+    // made without advanced options (Seerr keeps null server, profile, folder, language profile and tags); the caller is
+    // Seerr user 27 (f.UserId). The plugin edits the request (PUT) and then approves it, as Seerr's own Edit request does.
+    private static Func<HttpRequestMessage, HttpResponseMessage> PendingRequest(string type = "movie", int putStatus = 200, int getStatus = 200) => request =>
+    {
+        var path = request.RequestUri!.AbsolutePath;
+        if (request.Method == HttpMethod.Get && path == "/api/v1/request/5")
+        {
+            if (getStatus != 200) return IntegrationTransport.Response("{\"message\":\"Request not found.\"}", getStatus);
+            return IntegrationTransport.Response(JsonSerializer.Serialize(new
+            {
+                id = 5, type, status = 1, is4k = false, serverId = (int?)null, profileId = (int?)null, rootFolder = (string?)null,
+                languageProfileId = (int?)null, tags = (int[]?)null, requestedBy = new { id = 38 },
+                seasons = type == "tv" ? new[] { new { seasonNumber = 1 }, new { seasonNumber = 2 } } : Array.Empty<object>()
+            }));
+        }
+        if (request.Method == HttpMethod.Put) return IntegrationTransport.Response(putStatus == 200 ? "{\"id\":5}" : "{\"message\":\"request/body/serverId must be number\"}", putStatus);
+        return IntegrationTransport.Response("{\"id\":5,\"status\":2}");
+    };
+
+    /// <summary>The approve (or decline) route with a JSON body, as the Requests page sends it.</summary>
+    private static Task<IActionResult> Act(SeerrFixture f, string action, string? body, bool chunked = false)
+    {
+        var downloads = f.Downloads();
+        var request = downloads.HttpContext.Request;
+        request.Path = $"/JellyfinEnhanced/arr/requests/5/{action}";
+        var bytes = System.Text.Encoding.UTF8.GetBytes(body ?? "");
+        request.Body = new MemoryStream(bytes);
+        request.ContentLength = body == null || chunked ? null : bytes.Length;
+        request.ContentType = body == null ? null : "application/json";
+        return downloads.ActOnRequest(5);
+    }
+
+    private static JsonElement Sent(SeerrFixture f, string method) => JsonSerializer.Deserialize<JsonElement>(Assert.Single(f.Calls, c => c.Method == method).Body!);
+
+    [Fact]
+    public async Task ApproveWithOptionsEditsTheRequestThenApprovesIt()
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST | JellyseerrPermission.MANAGE_REQUESTS, Reply = PendingRequest() };
+        Assert.Equal(200, Status(await Act(f, "approve", "{\"serverId\":0,\"profileId\":3,\"rootFolder\":\"/movies\",\"tags\":[2]}")));
+        var seerr = f.Calls.Where(c => c.Path.StartsWith("/api/v1/request/5")).Select(c => $"{c.Method} {c.Path} as {c.User}").ToList();
+        Assert.Equal(["GET /api/v1/request/5 as 27", "PUT /api/v1/request/5 as 27", "POST /api/v1/request/5/approve as 27"], seerr);
+        var edit = Sent(f, "PUT");
+        // Seerr's edit route requires mediaType: without it Seerr answers 400 and nothing is approved.
+        Assert.Equal("movie", edit.GetProperty("mediaType").GetString());
+        Assert.Equal(0, edit.GetProperty("serverId").GetInt32());
+        Assert.Equal(3, edit.GetProperty("profileId").GetInt32());
+        Assert.Equal("/movies", edit.GetProperty("rootFolder").GetString());
+        Assert.Equal([2], edit.GetProperty("tags").EnumerateArray().Select(t => t.GetInt32()));
+        Assert.Equal(38, edit.GetProperty("userId").GetInt32());
+        Assert.False(edit.TryGetProperty("seasons", out _));
+    }
+
+    [Fact]
+    public async Task ASeriesEditKeepsItsSeasonsAndLeavesOutFieldsThatHaveNoValue()
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.MANAGE_REQUESTS, Reply = PendingRequest("tv") };
+        Assert.Equal(200, Status(await Act(f, "approve", "{\"profileId\":4,\"tags\":[]}")));
+        var edit = Sent(f, "PUT");
+        Assert.Equal("tv", edit.GetProperty("mediaType").GetString());
+        Assert.Equal([1, 2], edit.GetProperty("seasons").EnumerateArray().Select(t => t.GetInt32()));
+        Assert.Equal(4, edit.GetProperty("profileId").GetInt32());
+        // Seerr's validator refuses a null server, folder or language profile: a field neither side has stays out.
+        foreach (var field in new[] { "serverId", "rootFolder", "languageProfileId" }) Assert.False(edit.TryGetProperty(field, out _), field);
+        Assert.Empty(edit.GetProperty("tags").EnumerateArray());
+        Assert.Single(f.Calls, c => c.Method == "POST" && c.Path == "/api/v1/request/5/approve");
+    }
+
+    // Seerr takes an empty list for "no tags" (MediaRequestSubscriber), and leaves out those its Radarr or Sonarr gives by default.
+    [Theory]
+    [InlineData("movie")]
+    [InlineData("tv")]
+    public async Task ARequestThatNeverChoseTagsKeepsTheDefaultOnesOfItsServer(string type)
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.MANAGE_REQUESTS, Reply = PendingRequest(type) };
+        Assert.Equal(200, Status(await Act(f, "approve", "{\"serverId\":0}")));
+        Assert.False(Sent(f, "PUT").TryGetProperty("tags", out _));
+    }
+
+    [Fact]
+    public async Task OnlyAnAdministratorChangesWhoARequestIsFor()
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.MANAGE_REQUESTS, Reply = PendingRequest() };
+        Assert.Equal(403, Status(await Act(f, "approve", "{\"serverId\":0,\"profileId\":3,\"rootFolder\":\"/movies\",\"userId\":27}")));
+        Assert.DoesNotContain(f.Calls, c => c.Method == "PUT" || c.Path.EndsWith("/approve"));
+
+        // The same requester is not a change.
+        Assert.Equal(200, Status(await Act(f, "approve", "{\"serverId\":0,\"profileId\":3,\"rootFolder\":\"/movies\",\"userId\":38}")));
+
+        f.SetUser(f.UserId, admin: true);
+        Assert.Equal(200, Status(await Act(f, "approve", "{\"serverId\":0,\"profileId\":3,\"rootFolder\":\"/movies\",\"userId\":27}")));
+        Assert.Equal(27, JsonSerializer.Deserialize<JsonElement>(f.Calls.Last(c => c.Method == "PUT").Body!).GetProperty("userId").GetInt32());
+    }
+
+    [Fact]
+    public async Task ARefusedEditIsReportedAndNothingIsApproved()
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.MANAGE_REQUESTS, Reply = PendingRequest(putStatus: 400) };
+        Assert.Equal(400, Status(await Act(f, "approve", "{\"profileId\":3}")));
+        Assert.DoesNotContain(f.Calls, c => c.Path.EndsWith("/approve"));
+
+        using var g = new SeerrFixture { Permissions = JellyseerrPermission.MANAGE_REQUESTS, Reply = PendingRequest(getStatus: 404) };
+        Assert.Equal(404, Status(await Act(g, "approve", "{\"profileId\":3}")));
+        Assert.DoesNotContain(g.Calls, c => c.Method == "PUT" || c.Path.EndsWith("/approve"));
+    }
+
+    [Theory]
+    [InlineData("approve", null)]
+    [InlineData("approve", "{}")]
+    [InlineData("decline", "{\"profileId\":3}")]
+    public async Task ApprovingWithoutOptionsAndDecliningSendOnlyTheAction(string action, string? body)
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.MANAGE_REQUESTS, Reply = PendingRequest() };
+        Assert.Equal(200, Status(await Act(f, action, body)));
+        Assert.Equal([$"POST /api/v1/request/5/{action}"], f.Calls.Where(c => c.Path.StartsWith("/api/v1/request/")).Select(c => $"{c.Method} {c.Path}"));
+    }
+
+    // A reverse proxy may forward the body chunked, which leaves Content-Length out: the chosen options still count.
+    [Fact]
+    public async Task ApproveOptionsSentWithoutAContentLengthAreApplied()
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.MANAGE_REQUESTS, Reply = PendingRequest() };
+        Assert.Equal(200, Status(await Act(f, "approve", "{\"profileId\":3}", chunked: true)));
+        Assert.Equal(3, Sent(f, "PUT").GetProperty("profileId").GetInt32());
+        Assert.Single(f.Calls, c => c.Method == "POST" && c.Path == "/api/v1/request/5/approve");
+    }
+
+    [Theory]
+    [InlineData("{\"profileId\":\"3\"}")]
+    [InlineData("{\"userId\":\"someone\"}")]
+    [InlineData("{\"tags\":[\"kids\"]}")]
+    [InlineData("{\"rootFolder\":5}")]
+    [InlineData("[1]")]
+    [InlineData("{not json")]
+    public async Task OptionsOfTheWrongShapeAreRefusedBeforeSeerrIsAsked(string body)
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.MANAGE_REQUESTS, Reply = PendingRequest() };
+        Assert.Equal(400, Status(await Act(f, "approve", body)));
+        Assert.DoesNotContain(f.Calls, c => c.Path.StartsWith("/api/v1/request/"));
+    }
+
+    [Fact]
+    public async Task ApprovingWithOptionsNeedsTheRightToApprove()
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST, Reply = PendingRequest() };
+        Assert.Equal(403, Status(await Act(f, "approve", "{\"profileId\":3}")));
+        Assert.DoesNotContain(f.Calls, c => c.Path.StartsWith("/api/v1/request/"));
+    }
+
+    [Fact]
+    public async Task TheRequestOptionsRouteReadsWhatTheRequestAsksForForManagersOnly()
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST, Reply = PendingRequest("tv") };
+        Assert.Equal(403, Status(await f.Downloads().GetRequestOptions(5)));
+        Assert.DoesNotContain(f.Calls, c => c.Path.StartsWith("/api/v1/request/"));
+
+        f.Permissions = JellyseerrPermission.REQUEST | JellyseerrPermission.MANAGE_REQUESTS;
+        SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+        var options = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await f.Downloads().GetRequestOptions(5)).Value);
+        Assert.Equal("tv", options.GetProperty("type").GetString());
+        Assert.Equal(38, options.GetProperty("userId").GetInt32());
+        Assert.Equal([1, 2], options.GetProperty("seasons").EnumerateArray().Select(s => s.GetInt32()));
+        Assert.Equal(JsonValueKind.Null, options.GetProperty("tags").ValueKind); // never chosen, which is not "none"
+        Assert.Equal(JsonValueKind.Null, options.GetProperty("serverId").ValueKind);
+        Assert.Equal("27", Assert.Single(f.Calls, c => c.Path == "/api/v1/request/5").User);
     }
 }

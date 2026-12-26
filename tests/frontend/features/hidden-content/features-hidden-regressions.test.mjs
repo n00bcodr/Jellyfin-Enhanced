@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHarness} from '../../helpers/harness.mjs';
 import {installJellyfinRouter} from '../../helpers/jellyfin-router.mjs';
+import {rules,watchesEverything} from '../../helpers/css-rules.mjs';
 const owned=JSON.parse(readFileSync('Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json')).filter(p=>/^(enhanced\/hiddencontent\/|enhanced\/homeremoval\/)/.test(p));
 // The server side. Every save reads the stored list before writing it: `serve` answers that read with the list this fake
 // server holds (the page's list, then each list written and each Continue Watching / Next Up hide accepted) and hands
@@ -16,11 +17,11 @@ function serve(held,ajax){
   return answer;
  };
 }
-function setup(t,{items={},settings={},ajax=async()=>({success:true}),reads=false,html='',globals={}}={}){
+function setup(t,{items={},settings={},ajax=async()=>({success:true}),reads=false,html='',globals={},onViewPage=()=>{}}={}){
  const frames=[];
- const h=createHarness({html,apiClient:{ajax:reads?ajax:serve(structuredClone({items,settings}),ajax),getDisplayPreferences:async()=>({CustomPrefs:{}})},globals:{requestAnimationFrame:fn=>frames.push(fn),...globals},JE:{
+ const h=createHarness({html,apiClient:{ajax:reads?ajax:serve(structuredClone({items,settings}),ajax),getDisplayPreferences:async()=>({CustomPrefs:{}})},globals:{CSS:{supports:()=>true,escape:text=>text},requestAnimationFrame:fn=>frames.push(fn),...globals},JE:{
   userConfig:{hiddenContent:{items,settings}},pluginConfig:{HiddenContentEnabled:true},currentSettings:{removeContinueWatchingEnabled:true},state:{removeContext:null},t:k=>k,
-  helpers:{isAdmin:()=>false,addCSS:()=>{},debounce:fn=>fn,onViewPage:()=>{},onBodyMutation:()=>{},onSidebarRebuilt:()=>{},isActiveTabContainer:()=>true,observeTabContainers:()=>{}},
+  helpers:{isAdmin:()=>false,addCSS:()=>{},debounce:fn=>fn,onViewPage,onBodyMutation:()=>{},onSidebarRebuilt:()=>{},isActiveTabContainer:()=>true,observeTabContainers:()=>{}},
   core:{api:{fetch:async()=>({Items:[]})},ui:{skeletonGridHtml:()=>''}}
  }});
  t.after(()=>h.close());h.load('core/session.js');
@@ -61,6 +62,7 @@ test('HC-R1-004 scoped hide choice must retain the other home scope',async t=>{
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(h.document.querySelector('.je-hide-confirm-hide').textContent,'hidden_content_confirm_hide_nextup_only');
  h.document.querySelector('.je-hide-confirm-hide').click();
+ assert.equal(h.document.querySelector('.card').classList.contains('je-hidden'),true);await new Promise(resolve=>setImmediate(resolve));
  assert.equal(h.api.isHiddenOnSurface('a','continuewatching'),true);
  assert.equal(h.api.isHiddenOnSurface('a','nextup'),true);
 });
@@ -117,7 +119,7 @@ for(const method of ['filterNativeCards','filterAllNativeCards'])for(const trans
  h.internal[method]();
  if(transition==='disable')h.api.updateSettings({enabled:false});
  if(transition==='unhide')h.api.unhideItem('a');
- if(transition==='recycle')h.document.querySelector('.card').dataset.id='b';
+ if(transition==='recycle'){h.document.querySelector('.card').dataset.id='b';h.internal.refreshNativeCardVisibility();}
  h.frames();assert.equal(h.document.querySelector('.card').classList.contains('je-hidden'),false);
 });
 
@@ -149,17 +151,18 @@ test('HC-R2-002 explicit new metadata overrides alias fallback, including null e
 });
 for(const transition of ['undo','settings-revert','reset'])test(`HC-R2-003 refresh rejects intervening ${transition}`,async t=>{
  let finish;const h=setup(t,{settings:{enabled:true},reads:true,ajax:r=>r.type==='GET'?new Promise(resolve=>finish=resolve):Promise.resolve({})});
- const refresh=h.api.refresh();
+ const refresh=h.api.refresh();await new Promise(r=>setImmediate(r));
  if(transition==='undo'){h.api.hideItem({itemId:'a'});h.document.querySelector('.je-undo-btn').click();}
  if(transition==='settings-revert'){h.api.updateSettings({enabled:false});h.api.updateSettings({enabled:true});}
  if(transition==='reset')h.internal.resetFromUserConfig();
  finish({items:{a:{itemId:'a',name:'Stale remote hide'}},settings:{}});
  assert.equal(await refresh,false);assert.equal(h.api.isHidden('a'),false);
 });
-test('HC-R2-003 overlapping refreshes accept only the newest request',async t=>{
+test('HC-R2-003 refreshes run one at a time, so the newest read is the one that stays',async t=>{
  const pending=[];const h=setup(t,{reads:true,ajax:()=>new Promise(resolve=>pending.push(resolve))});
- const first=h.api.refresh(),second=h.api.refresh();
- pending[0]({items:{old:{itemId:'old'}},settings:{}});assert.equal(await first,false);
+ const first=h.api.refresh(),second=h.api.refresh();await new Promise(r=>setImmediate(r));
+ assert.equal(pending.length,1);
+ pending[0]({items:{old:{itemId:'old'}},settings:{}});assert.equal(await first,true);await new Promise(r=>setImmediate(r));
  pending[1]({items:{new:{itemId:'new'}},settings:{}});assert.equal(await second,true);
  assert.equal(h.api.isHidden('new'),true);assert.equal(h.api.isHidden('old'),false);
 });
@@ -231,12 +234,13 @@ test('in-app navigation (jellyfin-web\'s view pagehide) keeps a failed save\'s r
  h.window.console.warn=()=>{};
  const due=delay=>[...timers].find(([,timer])=>timer.delay===delay);
  const run=async delay=>{const [id,timer]=due(delay);timers.delete(id);await timer.fn();await tick();};
- h.api.hideItem({itemId:'a'});await run(500);assert.equal(posts,1,'the save failed');assert.ok(due(1000),'its retry waits 1 s');
+ h.api.hideItem({itemId:'a'});await run(0);assert.equal(posts,1,'the save failed');assert.ok(due(1000),'its retry waits 1 s');
  const view=h.document.body.appendChild(Object.assign(h.document.createElement('div'),{className:'page'}));
  view.dispatchEvent(new h.window.CustomEvent('pagehide',{bubbles:true}));
  assert.ok(h.document.querySelector('.je-undo-btn'),'Undo survives the view change');
  assert.ok(due(1000),'the retry survives the view change');await run(1000);assert.equal(posts,2,'the retry saved');
- h.api.hideItem({itemId:'b'});await run(500);assert.equal(posts,3);assert.ok(due(1000));
+ await run(500);// a later change, not one of the same burst
+ h.api.hideItem({itemId:'b'});await run(0);assert.equal(posts,3);assert.ok(due(1000));
  h.window.dispatchEvent(new h.window.PageTransitionEvent('pagehide',{persisted:false}));
  assert.equal(due(1000),undefined,'the document\'s own pagehide cancels the retry');
 });
@@ -250,6 +254,7 @@ test('HC-R4B-001 replacement and expiry release toast timers and callbacks',t=>{
  const h=setup(t,{globals:{setTimeout:(fn,delay)=>{const id=++next;timers.set(id,{fn,delay});return id;},clearTimeout:id=>timers.delete(id)}});
  h.api.hideItem({itemId:'a'});h.api.hideItem({itemId:'b'});
  assert.equal(h.document.querySelectorAll('.je-undo-toast').length,1);
+ assert.ok(h.document.querySelector('[aria-live="polite"] > .je-undo-toast'),'a screen reader hears that the title is hidden');
  assert.equal([...timers.values()].filter(t=>t.delay===8000).length,1);
  const expiry=[...timers.values()].find(t=>t.delay===8000);expiry.fn();
  const fade=[...timers.values()].find(t=>t.delay===300);fade.fn();assert.equal(h.document.querySelector('.je-undo-toast'),null);
@@ -335,9 +340,9 @@ test('after a hash visit the router answered first, the admin user filter appear
 });
 test('in-app navigation to Hidden Content keeps it over the router\'s Page not found page by hash or router, and leaving still hides it',async t=>{
  const h=setup(t);const router=installJellyfinRouter(h);h.JE.initializeHiddenContentPage();
- await router.go('#/hidden-content');assert.deepEqual(router.seen(),{visible:['je-hidden-content-page'],title:'Hidden Content'});
+ await router.go('#/hidden-content');assert.deepEqual(router.seen(),{visible:['je-hidden-content-page'],title:'hidden_content_manage_title'});
  await router.go('#/home');assert.deepEqual(router.seen(),{visible:['indexPage'],title:'Home'});
- await router.push('#/hidden-content');assert.deepEqual(router.seen(),{visible:['je-hidden-content-page'],title:'Hidden Content'});
+ await router.push('#/hidden-content');assert.deepEqual(router.seen(),{visible:['je-hidden-content-page'],title:'hidden_content_manage_title'});
  await router.push('#/home');assert.deepEqual(router.seen(),{visible:['indexPage'],title:'Home'});
 });
 for(const mode of ['HiddenContentUseNativeTab','HiddenContentUseCustomTabs','HiddenContentUsePluginPages'])test(`Manage Hidden Content opens the management panel when the page is placed with ${mode}`,async t=>{
@@ -382,4 +387,82 @@ test('#1096 a home row whose every card is hidden follows filtering off and on, 
  assert.equal(shown('Recently Added in Anime'),false,'and turning it on hides the row again');
  h.internal.restoreNativeCardsForIds(new Set(['b']));
  assert.equal(shown('Recently Added in Anime'),true,'showing one card again brings its row back');
+});
+// The rule for such rows needs a :not() inside a :has(). With one on the page Chromium checks every :has() again for each element that comes or
+// goes, and styles all the tags of a poster again when its image arrives: so it is not there before there is a hidden card.
+test('the style rule for rows of hidden cards comes with the first hidden card, once, however the card was hidden',t=>{
+ const rowRules=h=>[...h.document.querySelectorAll('style')].flatMap(style=>rules(style.textContent)).filter(([,list])=>watchesEverything(list).length);
+ const home={html:`<div class="homeSectionsContainer"><div class="section6">${latestRow('Recently Added in Anime',['a','b'])}${latestRow('Recently Added in Movies',['c','d'])}</div></div>`};
+ const open=options=>{const h=setup(t,{...home,...options});h.api.filterNativeCards();h.frames();return h;};
+ const h=open({items:{z:{itemId:'z'}}});
+ assert.deepEqual(rowRules(h),[],'nothing on this page is hidden');
+ h.api.hideItem({itemId:'a',name:'A'});h.frames();
+ assert.equal(rowRules(h).length,1,'hidden by its button or menu');
+ h.api.hideItem({itemId:'b',name:'B'});h.frames();
+ assert.equal(rowRules(h).length,1,'and not once more for the next card');
+ assert.equal(rowRules(open({items:{c:{itemId:'c'}}})).length,1,'hidden as it came');
+});
+test('the style rule for rows of hidden cards goes with the last hidden card: shown again, Hidden Content switched off, another user',t=>{
+ const rowRules=h=>[...h.document.querySelectorAll('style')].flatMap(style=>rules(style.textContent)).filter(([,list])=>watchesEverything(list).length).length;
+ const open=()=>{const h=setup(t,{items:{a:{itemId:'a'},b:{itemId:'b'}},html:`<div class="homeSectionsContainer"><div class="section6">${latestRow('Recently Added in Anime',['a','b'])}</div></div>`});h.api.filterNativeCards();h.frames();assert.equal(rowRules(h),1);return h;};
+ const shown=open();
+ shown.api.unhideItem('a');shown.frames();
+ assert.equal(rowRules(shown),1,'one card is hidden still');
+ shown.api.unhideItem('b');shown.frames();
+ assert.equal(rowRules(shown),0,'the last one is back');
+ shown.api.hideItem({itemId:'a',name:'A'});shown.frames();
+ assert.equal(rowRules(shown),1,'and hidden once more');
+ const off=open();
+ off.internal.getHiddenData().settings.enabled=false;off.internal.refreshNativeCardVisibility();off.frames();
+ assert.equal(rowRules(off),0,'switched off');
+ const other=open();
+ other.window.ApiClient={...other.window.ApiClient,getCurrentUserId:()=>'user-b'};
+ other.JE.session.checkNow('user-switched');
+ assert.equal(rowRules(other),0,'another user');
+});
+// Jellyfin takes a page away with its cards, and a row when it draws it again: nothing shows those cards again first.
+test('the style rule for rows of hidden cards goes with the page or the row they were on',async t=>{
+ const rowRules=h=>[...h.document.querySelectorAll('style')].flatMap(style=>rules(style.textContent)).filter(([,list])=>watchesEverything(list).length).length;
+ const row=`<div class="homeSectionsContainer"><div class="section6">${latestRow('Recently Added in Anime',['a','b'])}</div></div>`;
+ const open=options=>{const looks=new Set(),h=setup(t,{html:row,onViewPage:look=>{looks.add(look);return()=>looks.delete(look);},...options});
+  return {...h,watching:()=>looks.size,leave(){h.document.querySelector('.homeSectionsContainer').remove();for(const look of [...looks])look();},look(){for(const look of [...looks])look();}};};
+ const left=open({items:{a:{itemId:'a'}}});left.api.filterNativeCards();left.frames();
+ assert.equal(rowRules(left),1);
+ left.leave();
+ assert.equal(rowRules(left),0,'on to a page where nothing is hidden');
+ assert.equal(left.watching(),1,'and with nothing to look after, only the filter itself looks at the pages');
+ left.document.body.insertAdjacentHTML('beforeend',row);left.api.filterNativeCards();left.frames();
+ assert.deepEqual([rowRules(left),left.watching()],[1,2],'back on the first page');
+ left.look();
+ assert.deepEqual([rowRules(left),left.watching()],[1,2],'which is shown with its hidden card');
+ // Details and list pages, and every page of the TV layout, stay in the document when they are left (jellyfin-web's viewContainer).
+ const kept=open({items:{a:{itemId:'a'}},html:`<div class="mainAnimatedPages"><div class="page mainAnimatedPage">${row}</div></div>`});kept.api.filterNativeCards();kept.frames();
+ const page=kept.document.querySelector('.mainAnimatedPage');
+ assert.equal(rowRules(kept),1);
+ page.classList.add('hide');kept.document.querySelector('.mainAnimatedPages').insertAdjacentHTML('beforeend','<div class="page mainAnimatedPage"><div class="card" data-id="d"></div></div>');kept.look();
+ assert.equal(rowRules(kept),0,'the page that is seen has nothing hidden');
+ page.nextElementSibling.classList.add('hide');page.classList.remove('hide');kept.look();
+ assert.equal(rowRules(kept),1,'Back shows the first page as it was, without hiding its cards anew');
+ page.remove();kept.look();
+ assert.deepEqual([rowRules(kept),kept.watching()],[0,1],'and its place was needed: nothing is left to look after');
+ const again=open({items:{a:{itemId:'a'}}});again.api.filterNativeCards();again.frames();
+ again.document.querySelector('.section6').innerHTML=latestRow('Recently Added in Anime',['b','c']);again.api.filterNativeCards();again.frames();
+ assert.equal(rowRules(again),0,'the row came again without the hidden title');
+ const off=open({html:row,settings:{enabled:false}});
+ await off.JE.internals.features.removeFromHomeSurface('a','continuewatching',off.document.querySelector('.card[data-id="a"]'));
+ assert.equal(rowRules(off),1,'taken off Continue Watching, with Hidden Content off');
+ off.leave();
+ assert.equal(rowRules(off),0,'and that page left');
+ const list=open({items:{a:{itemId:'a'}},html:'<div class="listItem" data-id="a"></div>'});list.api.filterNativeCards();list.frames();
+ assert.ok(list.document.querySelector('.listItem').classList.contains('je-hidden'));
+ assert.equal(rowRules(list),0,'an episode in a list stands in no row of cards');
+});
+test('a finger on the corner of a card opens the title, not "Hide this?" from a button that is not shown',t=>{
+ const h=setup(t,{settings:{showButtonLibrary:true},html:'<div class="card" data-id="a"><div class="cardBox"><button class="cardImageContainer"></button><span class="cardText">A</span></div></div>'});
+ h.window.matchMedia=query=>({matches:query==='(hover: none)',addEventListener(){},removeEventListener(){}});
+ let opened=0;h.document.querySelector('.cardImageContainer').onclick=()=>{opened++;};
+ h.api.addLibraryHideButtons();const button=h.document.querySelector('.je-hide-btn');
+ const tap=opacity=>{button.style.opacity=opacity;button.dispatchEvent(new h.window.MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));};
+ tap('0.04');assert.equal(opened,1);assert.equal(h.document.querySelector('.je-hide-confirm-hide'),null);
+ tap('1');assert.equal(opened,1);assert.ok(h.document.querySelector('.je-hide-confirm-hide'),'once it is shown it works');
 });

@@ -1,6 +1,10 @@
+import { parseHttpUrl } from '../../../core/http-url';
+import { lines } from '../domain/config-values';
 import type { PageModules } from './modules';
 import type { FormControl } from './dom';
-import { asControl, asHtml, asInput, asSelect, needControl, needInput } from './dom';
+import { asControl, asHtml, asInput, needControl, needInput, setClass, setDisabled, setStyle } from './dom';
+import { updateLockedList } from './locked-list';
+import { anyArrInstance } from './arr-cards';
 import type { CustomTabsV12Hint, SectionDep, IndividualDep, ParentDep } from './types';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
@@ -41,19 +45,7 @@ export function createDependencies(m: DependenciesDeps) {
          * would hide and Seerr feature toggles would unlock — features that
          * could never actually work.          */
         function hasAtLeastOneValidSeerrUrl(value: string) : boolean {
-            if (!value) return false;
-            const lines = String(value).split('\n').map(s => s.trim()).filter(Boolean);
-            for (const line of lines) {
-                try {
-                    const u = new URL(line);
-                    if (u.protocol === 'http:' || u.protocol === 'https:') {
-                        return true;
-                    }
-                } catch (_) {
-                    // not a valid URL — try next line
-                }
-            }
-            return false;
+            return lines(value).some(line => parseHttpUrl(line));
         }
 
         /**
@@ -74,18 +66,7 @@ export function createDependencies(m: DependenciesDeps) {
          * @returns {boolean} True if any enabled arr service is fully configured
          */
         function hasAnyArrService() : boolean {
-            var cards = document.querySelectorAll<HTMLElement>('#sonarrInstancesList .arr-instance-card, #radarrInstancesList .arr-instance-card');
-            for (var i = 0; i < cards.length; i++) {
-                const card = cards[i];
-                if (!card) continue;
-                var url = asControl(card.querySelector('.arr-instance-url'));
-                var key = asControl(card.querySelector('.arr-instance-apikey'));
-                var enabled = asInput(card.querySelector('.arr-instance-enabled'));
-                // Treat missing checkbox as enabled (defensive — every card should have one)
-                if (enabled && !enabled.checked) continue;
-                if (url && url.value.trim() && key && key.value.trim()) return true;
-            }
-            return false;
+            return anyArrInstance(true);
         }
 
         // Setup fieldsets that hold the connection inputs are tagged with
@@ -98,9 +79,10 @@ export function createDependencies(m: DependenciesDeps) {
                 tabSelector: '#seerr',
                 checkFn: hasJellyseerrConfigured,
                 bannerIcon: 'link_off',
-                bannerTitle: 'Enable "Seerr integration" to configure',
-                bannerHint: 'Provide a Seerr URL and API key in the Setup section above, then enable the integration.',
+                bannerTitle: 'Connect Seerr to use these settings',
+                bannerHint: 'In Seerr Connection Setup, turn on "Enable Seerr integration", then enter a Seerr URL and API key.',
                 lockHint: 'Needs Seerr',
+                lockedList: 'Available once Seerr is connected',
                 bannerId: 'dep-banner-jellyseerr'
             },
             {
@@ -108,7 +90,7 @@ export function createDependencies(m: DependenciesDeps) {
                 checkFn: hasAnyArrService,
                 bannerIcon: 'link_off',
                 bannerTitle: 'Enable a *arr service to configure',
-                bannerHint: 'Add a URL and API key for Sonarr or Radarr above to enable these features.',
+                bannerHint: 'Add a URL and API key to a Sonarr or Radarr instance to use these features.',
                 lockHint: 'Needs a *arr service',
                 bannerId: 'dep-banner-arr'
             }
@@ -144,7 +126,8 @@ export function createDependencies(m: DependenciesDeps) {
             { id: 'leavingSoonPageUseCustomTabs',     checkFn: function() { return m.plugins.hasCustomTabs !== false; }, hint: 'Install Custom Tabs plugin to enable', icon: 'extension' },
             { id: 'catchUpUseCustomTabs',          checkFn: function() { return m.plugins.hasCustomTabs !== false; }, hint: 'Install Custom Tabs plugin to enable', icon: 'extension' },
             { id: 'showLetterboxdLinkAsText', checkFn: function() { return !isMetadataIconsEnabled(); }, hint: 'Forced to icon mode while Metadata Icons (Druidblack) is enabled', icon: 'block' },
-            { id: 'showArrLinksAsText',       checkFn: function() { return !isMetadataIconsEnabled(); }, hint: 'Forced to icon mode while Metadata Icons (Druidblack) is enabled', icon: 'block' }
+            { id: 'showArrLinksAsText',       checkFn: function() { return !isMetadataIconsEnabled(); }, hint: 'Forced to icon mode while Metadata Icons (Druidblack) is enabled', icon: 'block' },
+            { id: 'jellyseerrShowDetailPageLinkAsText', checkFn: function() { return !isMetadataIconsEnabled(); }, hint: 'Shown as an icon while Metadata Icons (Druidblack) is enabled', icon: 'block' }
         ];
 
         // Informational only (unlike INDIVIDUAL_DEPS) — Native Tab is more
@@ -171,7 +154,7 @@ export function createDependencies(m: DependenciesDeps) {
             if (!checkbox || !banner) return;
             var nativeCheckbox = asInput(document.getElementById(dep.nativeId));
             var shouldWarn = checkbox.checked && !(nativeCheckbox && nativeCheckbox.checked);
-            banner.style.display = shouldWarn ? '' : 'none';
+            setStyle(banner, 'display', shouldWarn ? '' : 'none');
         }
 
         /**
@@ -182,7 +165,13 @@ export function createDependencies(m: DependenciesDeps) {
             var checkbox = asInput(document.getElementById('jellyseerrSearchExcludeLibraryItems'));
             var banner = asHtml(document.getElementById('je-search-exclude-library-warning'));
             if (!checkbox || !banner) return;
-            banner.style.display = checkbox.checked ? '' : 'none';
+            setStyle(banner, 'display', checkbox.checked ? '' : 'none');
+        }
+
+        /** The look of a row that cannot be used, or its own look. */
+        function setDimmed(row: HTMLElement, dimmed: boolean) : void {
+            setStyle(row, 'opacity', dimmed ? '0.5' : '');
+            setStyle(row, 'cursor', dimmed ? 'not-allowed' : '');
         }
 
         /**
@@ -192,7 +181,8 @@ export function createDependencies(m: DependenciesDeps) {
          */
         function addDepTag(el: HTMLElement, tag: string) : void {
             var existing = (el.getAttribute('data-dep-disabled') || '').split(',').filter(Boolean);
-            if (existing.indexOf(tag) === -1) existing.push(tag);
+            if (existing.indexOf(tag) !== -1) return;
+            existing.push(tag);
             el.setAttribute('data-dep-disabled', existing.join(','));
         }
 
@@ -203,10 +193,12 @@ export function createDependencies(m: DependenciesDeps) {
          * @returns {boolean} True if no dependency tags remain on the element
          */
         function removeDepTag(el: HTMLElement, tag: string): boolean {
-            var existing = (el.getAttribute('data-dep-disabled') || '').split(',').filter(Boolean);
+            const tags = el.getAttribute('data-dep-disabled');
+            if (tags === null) return true;
+            var existing = tags.split(',').filter(Boolean);
             var filtered = existing.filter(function(t) { return t !== tag; });
             if (filtered.length) {
-                el.setAttribute('data-dep-disabled', filtered.join(','));
+                if (filtered.length < existing.length) el.setAttribute('data-dep-disabled', filtered.join(','));
                 return false;
             }
             el.removeAttribute('data-dep-disabled');
@@ -224,6 +216,7 @@ export function createDependencies(m: DependenciesDeps) {
             banner.className = 'je-dep-banner';
             var icon = document.createElement('i');
             icon.className = 'material-icons je-dep-banner-icon';
+            icon.setAttribute('aria-hidden', 'true');
             icon.textContent = dep.bannerIcon;
             var textDiv = document.createElement('div');
             textDiv.className = 'je-dep-banner-text';
@@ -262,21 +255,25 @@ export function createDependencies(m: DependenciesDeps) {
                     var intro = asHtml(tab.querySelector(':scope > .je-info-banner'));
                     if (intro) { intro.after(banner); } else { tab.prepend(banner); }
                 }
-                banner.classList.remove('je-hidden');
-                banner.classList.add('je-dep-banner');
+                setClass(banner, 'je-hidden', false);
+                setClass(banner, 'je-dep-banner', true);
             } else if (banner) {
-                banner.classList.add('je-hidden');
+                setClass(banner, 'je-hidden', true);
             }
 
+            if (dep.lockedList) updateLockedList(m.context.JEAdmin, dep.lockedList, tab, targets, isMet);
+
             targets.forEach(function(fieldset) {
-                fieldset.classList.toggle('jea-locked', !isMet);
+                setClass(fieldset, 'jea-locked', !isMet);
                 var legend = asHtml(fieldset.querySelector(':scope > legend'));
                 if (legend) {
-                    if (!isMet) { legend.setAttribute('data-lock', dep.lockHint || 'Not set up'); } else { legend.removeAttribute('data-lock'); }
+                    const lock = dep.lockHint || 'Not set up';
+                    if (isMet) legend.removeAttribute('data-lock');
+                    else if (legend.getAttribute('data-lock') !== lock) legend.setAttribute('data-lock', lock);
                 }
                 if (!isMet) {
                     fieldset.querySelectorAll<FormControl>('input, select, textarea, button').forEach(function(el) {
-                        el.disabled = true;
+                        setDisabled(el, true);
                         addDepTag(el, dep.bannerId);
                     });
                 } else {
@@ -284,7 +281,7 @@ export function createDependencies(m: DependenciesDeps) {
                         var allClear = removeDepTag(el, dep.bannerId);
                         const lockable = asControl(el);
                         if (allClear && lockable) {
-                            lockable.disabled = false;
+                            setDisabled(lockable, false);
                         }
                     });
                 }
@@ -304,18 +301,18 @@ export function createDependencies(m: DependenciesDeps) {
             var tag = 'ind-' + dep.id;
 
             if (!isMet) {
-                checkbox.disabled = true;
+                setDisabled(checkbox, true);
                 addDepTag(checkbox, tag);
-                label.style.opacity = '0.5';
-                label.style.cursor = 'not-allowed';
-                label.title = dep.hint;
+                setDimmed(label, true);
+                if (label.title !== dep.hint) label.title = dep.hint;
                 addDepTag(label, tag);
                 var span = asHtml(label.querySelector('span'));
                 if (span && !asHtml(label.querySelector('.dep-required-icon'))) {
                     var icon = document.createElement('i');
                     icon.className = 'material-icons dep-required-icon';
+                    icon.setAttribute('aria-hidden', 'true');
                     icon.textContent = dep.icon || 'key';
-                    icon.style.cssText = 'font-size: 16px; vertical-align: middle; margin-left: 8px; color: #ff9800;';
+                    icon.style.cssText = 'font-size: 16px; vertical-align: middle; margin-left: 8px; color: var(--je-warn-text);';
                     icon.title = dep.hint;
                     span.appendChild(icon);
                 }
@@ -327,16 +324,16 @@ export function createDependencies(m: DependenciesDeps) {
                 }
             } else {
                 var allClear = removeDepTag(checkbox, tag);
-                if (allClear) checkbox.disabled = false;
+                if (allClear) setDisabled(checkbox, false);
                 var labelClear = removeDepTag(label, tag);
                 if (labelClear) {
-                    label.style.opacity = '';
-                    label.style.cursor = '';
-                    label.title = '';
+                    setDimmed(label, false);
+                    label.removeAttribute('title');
                 }
                 var reqIcon = asHtml(label.querySelector('.dep-required-icon'));
                 if (reqIcon) reqIcon.remove();
-                var hintText = asHtml(label.querySelector('.dep-hint-text'));
+                // Not the hint of a parent that is off (updateParentDep).
+                var hintText = asHtml(label.querySelector('.dep-hint-text:not([class*="parent-hint-"])'));
                 if (hintText) hintText.remove();
             }
         }
@@ -345,6 +342,8 @@ export function createDependencies(m: DependenciesDeps) {
             { parent: 'elsewhereEnabled', label: 'Enable Elsewhere', children: ['DEFAULT_PROVIDERS', 'IGNORE_PROVIDERS', 'ElsewhereUseSeerrRegion', 'ElsewhereSeasonProviders', 'ElsewhereCustomBrandingText', 'ElsewhereCustomBrandingImageUrl', 'showReviews'] },
             { parent: 'doesTheDogDieEnabled', label: 'Show Content Warnings', children: ['doesTheDogDieApiKey'] },
             { parent: 'mdblistRatingsEnabled', label: 'Enable MDBList Ratings', children: ['mdblistApiKey', 'mdblistRatingsShowOnItemDetails', 'mdblistRatingsFetchEnabled', 'mdblistFetchReserve', 'mdblistRatingsAutoSyncEnabled', 'mdblistCommunityRatingSource', 'mdblistCommunityRatingFallbackSource', 'mdblistCriticRatingSource', 'mdblistCriticRatingFallbackSource', 'mdblistRatingsOverwriteExisting', 'mdblistRatingsShowPercentSymbol', 'mdblistRatingsScale', 'mdblistRatingsScaleOnPosters'] },
+            { parent: 'mdblistRatingsFetchEnabled', label: 'Fetch Ratings from MDBList', children: ['mdblistFetchReserve'] },
+            { parent: 'mdblistRatingsAutoSyncEnabled', label: 'Sync Ratings from MDBList to Jellyfin', children: ['mdblistCommunityRatingSource', 'mdblistCommunityRatingFallbackSource', 'mdblistCriticRatingSource', 'mdblistCriticRatingFallbackSource', 'mdblistRatingsOverwriteExisting'] },
             { parent: 'showReviews', anyOf: ['showReviews', 'showUserReviews', 'showAnilistReviews'], label: 'Show TMDB Reviews" / "Enable User Written Reviews" / "Show AniList Reviews', children: ['reviewsExpandedByDefault'] },
             { parent: 'reviewTranslationEnabled', label: 'Enable Review Translation', children: ['reviewTranslationUrl', 'reviewTranslationApiKey'] },
             { parent: 'showUserReviews', label: 'Enable User Reviews', children: ['hideReviewsFromHiddenUsers', 'hideReviewsFromDisabledUsers', 'mirrorReviewRatingsToJellyfin', 'showUserRatingDash', 'showUserRatingOnPosters'] },
@@ -356,11 +355,13 @@ export function createDependencies(m: DependenciesDeps) {
             { parent: 'jellyseerrShowSearchResults', label: 'Show Seerr Results in Search', children: ['showCollectionsInSearch'] },
             { parent: 'jellyseerrShowReportButton', label: 'Show Report Issue button', children: ['jellyseerrShowIssueIndicator'] },
             { parent: 'jellyseerrShowDetailPageLink', label: 'Show Seerr link on item detail pages', children: ['jellyseerrShowDetailPageLinkAsText'] },
-            { parent: 'downloadsPageEnabled', label: 'Enable Requests Page', children: ['showDownloadsInRequests', 'downloadsPageShowIssues', 'downloadsShowHistory', 'downloadsUsePluginPages', 'downloadsUseNativeTab', 'downloadsUseCustomTabs', 'downloadsPagePollingEnabled'] },
+            { parent: 'downloadsPageEnabled', label: 'Enable Requests Page', children: ['showDownloadsInRequests', 'downloadsPageShowIssues', 'downloadsShowHistory', 'downloadsUsePluginPages', 'downloadsUseNativeTab', 'downloadsUseCustomTabs', 'downloadsTabBadgeEnabled', 'downloadsStatusBadgeEnabled', 'downloadsPagePollingEnabled'] },
+            { parent: 'downloadsTabBadgeEnabled', label: 'Show Pending Count on the Requests Tab', children: ['downloadsTabBadgeAccent'] },
+            { parent: 'downloadsStatusBadgeEnabled', label: 'Show Request Updates on the Requests Tab', children: ['downloadsStatusBadgeAccent'] },
             { parent: 'showDownloadsInRequests', label: 'Show Downloads in Requests Page', children: ['downloadsFilterByUserRequests'] },
             { parent: 'downloadsShowHistory', label: 'Show Download History Section', children: ['downloadsHistoryAdminOnly'] },
-            { parent: 'downloadsPagePollingEnabled', label: 'Enable Auto-Refresh', children: ['downloadsPollIntervalSeconds'] },
             { parent: 'arrLinksEnabled', label: 'Enable *arr Links', children: ['showArrLinksAsText', 'arrLinksShowStatusSingle'] },
+            { parent: 'arrSearchEnabled', label: 'Enable Search in the item menu', children: ['arrSearchManageEnabled', 'arrStatusArtworkProgressEnabled', 'arrArrivalEnabled'] },
             { parent: 'arrTagsSyncEnabled', label: 'Enable *arr Tags Sync', children: ['arrTagsPrefix', 'arrTagsClearOldTags', 'arrTagsShowAsLinks', 'arrTagsSyncFilter'] },
             { parent: 'arrTagsShowAsLinks', label: 'Show synced tags as links', children: ['arrTagsLinksFilter', 'arrTagsLinksHideFilter'] },
             { parent: 'audioLanguageTagSyncEnabled', label: 'Enable Audio Language Tags Sync', children: ['audioLanguageTagPrefix', 'audioLanguageTagShowAsLinks'] },
@@ -375,7 +376,7 @@ export function createDependencies(m: DependenciesDeps) {
             { parent: 'triggerSeerrScanOnItemAdded', label: 'Trigger Seerr scan on item added', children: ['seerrScanDebounceSeconds'] },
             { parent: 'bookmarksEnabled', label: 'Enable Bookmarks', children: ['bookmarksUsePluginPages', 'bookmarksUseNativeTab', 'bookmarksUseCustomTabs'] },
             { parent: 'hiddenContentEnabled', label: 'Enable Hidden Content', children: ['hiddenContentUsePluginPages', 'hiddenContentUseNativeTab', 'hiddenContentUseCustomTabs'] },
-            { parent: 'spoilerBlurEnabled', label: 'Enable Spoiler Guard', children: ['spoilerBlurIntensity', 'spoilerBlurArtwork', 'spoilerStripSeriesOverview', 'spoilerStripOverview', 'spoilerOverviewPlaceholder', 'spoilerStripTags', 'spoilerStripChapters', 'spoilerStripTaglines', 'spoilerStripRatings', 'spoilerStripPremiereDate', 'spoilerReplaceTitle', 'spoilerStripCast', 'spoilerAutoEnableOnFirstPlay', 'spoilerAutoEnableOnSeerrRequest', 'spoilerAutoEnableOnLibraryAdd', 'spoilerAutoEnableSeries', 'spoilerAutoEnableMovies', 'spoilerBlurStrictRefresh', 'spoilerKeepMoviePosters', 'spoilerKeepSeasonPosters', 'spoilerKeepEpisodeThumbnails', 'spoilerBlurTrickplay', 'spoilerAdvancedMode'] },
+            { parent: 'spoilerBlurEnabled', label: 'Enable Spoiler Guard', children: ['spoilerBlurIntensity', 'spoilerBlurArtwork', 'spoilerStripSeriesOverview', 'spoilerStripOverview', 'spoilerOverviewPlaceholder', 'spoilerStripTags', 'spoilerStripChapters', 'spoilerStripTaglines', 'spoilerStripRatings', 'spoilerStripPremiereDate', 'spoilerReplaceTitle', 'spoilerStripCast', 'spoilerAutoEnableOnFirstPlay', 'spoilerAutoEnableOnSeerrRequest', 'spoilerAutoEnableOnLibraryAdd', 'spoilerAutoEnableSeries', 'spoilerAutoEnableMovies', 'spoilerKeepMoviePosters', 'spoilerKeepSeasonPosters', 'spoilerKeepEpisodeThumbnails', 'spoilerBlurTrickplay', 'spoilerAdvancedMode'] },
             { parent: 'spoilerStripCast',     label: 'Hide cast on unwatched episodes', children: ['spoilerStripCastMode'] },
             { parent: 'spoilerAdvancedMode',  label: 'Enable advanced per-category reveals', children: ['spoilerNextEpisodeStripTitle', 'spoilerNextEpisodeStripOverview', 'spoilerNextEpisodeStripRatings', 'spoilerNextEpisodeStripImage', 'spoilerCurrentSeasonStripTitle', 'spoilerCurrentSeasonStripOverview', 'spoilerCurrentSeasonStripRatings'] }
         ];
@@ -385,10 +386,9 @@ export function createDependencies(m: DependenciesDeps) {
          * @param {Object} dep - Parent dependency rule with parent id, label, and children ids
          */
         // Hide (not just dim) a dependent setting and its description while its parent is off. Search mode shows them again via CSS.
-        function jeaSetDepHidden(container: Element, childId: string, hide: boolean) : void {
-            container.classList.toggle('jea-dep-hidden', hide);
-            var d = asHtml(document.querySelector('.je-setting-description[data-desc-for="' + childId + '"]'));
-            if (d) d.classList.toggle('jea-dep-hidden', hide);
+        function jeaSetDepHidden(container: Element, description: HTMLElement | undefined, hide: boolean) : void {
+            setClass(container, 'jea-dep-hidden', hide);
+            if (description) setClass(description, 'jea-dep-hidden', hide);
         }
 
         /**
@@ -397,7 +397,7 @@ export function createDependencies(m: DependenciesDeps) {
          * there is nothing left to re-add and both rows are hidden. Runs after the parent pass, which would otherwise
          * show the days row and its description again whenever the toggle is on.
          */
-        function updateWatchlistMemoryVisibility() : void {
+        function updateWatchlistMemoryVisibility(descriptions: ReadonlyMap<string, HTMLElement>) : void {
             var mode = asControl(document.querySelector('#watchlistRemovalSync'));
             var toggle = asInput(document.querySelector('#preventWatchlistReAddition'));
             var days = asHtml(document.querySelector('#watchlistMemoryRetentionDays'));
@@ -405,15 +405,15 @@ export function createDependencies(m: DependenciesDeps) {
             var applies = mode.value === 'seerr' || mode.value === 'off';
             var toggleRow = toggle.closest('.checkboxContainer, .inputContainer, .selectContainer') || toggle.closest('label');
             var daysRow = asHtml(days.closest('.inputContainer'));
-            if (toggleRow) jeaSetDepHidden(toggleRow, 'preventWatchlistReAddition', !applies);
+            if (toggleRow) jeaSetDepHidden(toggleRow, descriptions.get('preventWatchlistReAddition'), !applies);
             var showDays = applies && toggle.checked;
             if (daysRow) {
-                daysRow.style.display = showDays ? '' : 'none';
-                jeaSetDepHidden(daysRow, 'watchlistMemoryRetentionDays', !showDays);
+                setStyle(daysRow, 'display', showDays ? '' : 'none');
+                jeaSetDepHidden(daysRow, descriptions.get('watchlistMemoryRetentionDays'), !showDays);
             }
         }
 
-        function updateParentDep(dep: ParentDep) : void {
+        function updateParentDep(dep: ParentDep, descriptions: ReadonlyMap<string, HTMLElement>) : void {
             var parent = asHtml(document.getElementById(dep.parent));
             if (!parent) return;
             var isEnabled = (dep.anyOf || [dep.parent]).some(function(id) {
@@ -430,13 +430,12 @@ export function createDependencies(m: DependenciesDeps) {
                              || child.closest('label');
 
                 if (!isEnabled) {
-                    child.disabled = true;
+                    setDisabled(child, true);
                     addDepTag(child, tag);
                     if (container) {
-                        container.style.opacity = '0.5';
-                        container.style.cursor = 'not-allowed';
+                        setDimmed(container, true);
                         addDepTag(container, tag);
-                        jeaSetDepHidden(container, childId, true);
+                        jeaSetDepHidden(container, descriptions.get(childId), true);
                         // Add hint unless the dependency opted out (e.g. tag-position
                         // dropdowns, where the disabled styling next to the parent
                         // checkbox already makes the relationship obvious).
@@ -449,10 +448,10 @@ export function createDependencies(m: DependenciesDeps) {
                     }
                 } else {
                     var allClear = removeDepTag(child, tag);
-                    if (allClear) child.disabled = false;
+                    if (allClear) setDisabled(child, false);
                     if (container) {
                         var cc = removeDepTag(container, tag);
-                        if (cc) { container.style.opacity = ''; container.style.cursor = ''; jeaSetDepHidden(container, childId, false); }
+                        if (cc) { setDimmed(container, false); jeaSetDepHidden(container, descriptions.get(childId), false); }
                         // Remove hint
                         var hintEl = asHtml(container.querySelector('.' + hintClass));
                         if (hintEl) hintEl.remove();
@@ -467,16 +466,10 @@ export function createDependencies(m: DependenciesDeps) {
          */
         function updateRegionSourceNote() : void {
             var seerrMode = !hasTmdbKey() && hasJellyseerrConfigured();
-            document.querySelectorAll<HTMLElement>('.je-region-source-note').forEach(function(el) { el.style.display = seerrMode ? 'flex' : 'none'; });
+            document.querySelectorAll<HTMLElement>('.je-region-source-note').forEach(function(el) { setStyle(el, 'display', seerrMode ? 'flex' : 'none'); });
         }
 
-    /** Runs this module's start-up work, in the page's original order. */
-    function wire(): void {
-
-    }
-
     return {
-        wire,
         CUSTOM_TABS_V12_HINTS,
         INDIVIDUAL_DEPS,
         PARENT_DEPS,

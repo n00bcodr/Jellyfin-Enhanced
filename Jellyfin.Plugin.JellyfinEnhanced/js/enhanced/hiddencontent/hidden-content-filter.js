@@ -1,6 +1,9 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/tab-container.ts
+  var KEEP_MS = 30 * 6e4;
+
   // client/src/host/context.ts
   function sharedModule(id) {
     const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
@@ -14,7 +17,7 @@
   // client/src/features/hidden-content/host.ts
   var browser = window;
   if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
-  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard, Emby: browser.Emby };
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
   function getApi() {
     const api = browser.ApiClient;
     if (!api) throw new Error("Hidden Content API unavailable");
@@ -71,7 +74,7 @@
     const epoch = JE.session?.getEpoch(), userId = api.getCurrentUserId(), root = api.getUrl("/"), token = api.accessToken?.(), route = location.hash;
     return { api, destination: JSON.stringify([root, userId]), current: () => {
       try {
-        return browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || location.hash === route && state.view === version);
+        return !!browser.document && browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || state.view === version && browser.location.hash === route);
       } catch {
         return false;
       }
@@ -85,22 +88,94 @@
   // client/generated-shared/stub/client/src/features/hidden-content/model.ts
   var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
   var export3 = /* @__PURE__ */ sharedExport(shared, "decodeLibraryItem");
-  var export11 = /* @__PURE__ */ sharedExport(shared, "record");
+  var export14 = /* @__PURE__ */ sharedExport(shared, "normalizeId");
+  var export16 = /* @__PURE__ */ sharedExport(shared, "record");
+
+  // client/src/features/hidden-content/home-model.ts
+  var removalKey = (surface, itemId) => `home-row:${surface}:${export14(itemId)}`;
+  var hidingKey = (surface, itemId) => `home-hide:${surface}:${export14(itemId)}`;
+  var REMOVED_FROM = "data-je-removed-from";
+
+  // client/src/features/hidden-content/hide-card.ts
+  var ROWS_STYLE_ID = "je-hidden-rows-style";
+  var ROWS = [".verticalSection", ".section", ".homeSection"];
+  var EMPTY_ROW = "je-hidden-row";
+  var hasHas = () => typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("selector(:has(*))");
+  var LEFT_PAGE = ".mainAnimatedPage.hide";
+  var unwatch;
+  var watched = /* @__PURE__ */ new WeakSet();
+  function followRows(card) {
+    for (let row = card.closest(ROWS.join()); row; row = row.parentElement?.closest(ROWS.join()) ?? null) {
+      if (watched.has(row)) continue;
+      watched.add(row);
+      const followed = row;
+      const mark = () => {
+        const hidden = followed.querySelector(".card.je-hidden");
+        const empty = !!hidden && !followed.querySelector(".card:not(.je-hidden)");
+        if (followed.classList.contains(EMPTY_ROW) !== empty) followed.classList.toggle(EMPTY_ROW);
+        if (hidden) return;
+        watcher.disconnect();
+        watched.delete(followed);
+      };
+      const watcher = new MutationObserver(mark);
+      watcher.observe(row, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+      mark();
+    }
+  }
+  function putStyle(id, css) {
+    if (!document.getElementById(id)) document.head.append(Object.assign(document.createElement("style"), { id, textContent: css }));
+  }
+  function passFocusOn(card) {
+    if (!host.JellyfinEnhanced.core?.ui?.isTvLayout?.()) return;
+    card.focus = (options) => {
+      [ROWS.join(), ".page"].flatMap((area) => {
+        const cards = [...card.closest(area)?.querySelectorAll(".card") ?? []], at = cards.indexOf(card);
+        return [...cards.slice(at), ...cards.slice(0, at).reverse()];
+      }).some((other) => {
+        if (!other.getClientRects().length) return false;
+        HTMLElement.prototype.focus.call(other, options);
+        return other === document.activeElement;
+      });
+    };
+    if (card.contains(document.activeElement)) card.focus();
+  }
+  function hideCard(card) {
+    card.classList.add("je-hidden");
+    if (!card.classList.contains("card")) return;
+    passFocusOn(card);
+    if (!hasHas()) followRows(card);
+    if (document.getElementById(ROWS_STYLE_ID)) return;
+    unwatch ?? (unwatch = host.JellyfinEnhanced.helpers?.onViewPage?.(cardsShown));
+    cardsShown();
+  }
+  function cardsShown() {
+    const hidden = Array.from(document.querySelectorAll(".card.je-hidden"));
+    if (hidden.every((card) => card.closest(LEFT_PAGE))) document.getElementById(ROWS_STYLE_ID)?.remove();
+    else putStyle(ROWS_STYLE_ID, (hasHas() ? ROWS.map((row) => `${row}:has(.card.je-hidden):not(:has(.card:not(.je-hidden)))`).join() : `.${EMPTY_ROW}`) + "{display:none!important}");
+    if (hidden.length) return;
+    unwatch?.();
+    unwatch = void 0;
+  }
 
   // client/src/features/hidden-content/hidden-content-filter.ts
   (function(JE) {
     if (!installOnce(JE, "hidden-content-filter")) return;
     "use strict";
     const internal = registry(JE, "hiddenContent");
-    const { hiddenIdSet, normalizeId, getSettings, shouldFilterSurface, getHiddenData, getHiddenCount } = internal;
-    const addLibraryHideButtons = () => internal.addLibraryHideButtons();
+    const { hiddenIdSet, hiddenIdsByScope, normalizeId, getSettings, shouldFilterSurface, getHiddenData, getHiddenCount, refresh } = internal;
+    const addLibraryHideButtonsSoon = () => internal.addLibraryHideButtonsSoon();
     const parentSeriesCache = /* @__PURE__ */ new Map();
     const parentSeriesRequestMap = /* @__PURE__ */ new Map();
+    let showsLearnt = () => {
+    };
     host.JellyfinEnhanced.session?.onUserChange("hidden-content-filter", () => {
       parentSeriesCache.clear();
       parentSeriesRequestMap.clear();
+      ofUnknownShow.clear();
+      asking.clear();
       try {
         document.querySelectorAll(".je-hidden").forEach((el) => el.classList.remove("je-hidden"));
+        cardsShown();
         document.querySelectorAll(`[${PROCESSED_ATTR}]`).forEach((el) => {
           el.removeAttribute(PROCESSED_ATTR);
           el.removeAttribute(HIDDEN_PARENT_ATTR);
@@ -113,11 +188,12 @@
     const sectionSurfaceCache = /* @__PURE__ */ new WeakMap();
     const DETAIL_RESCAN_DELAY_MS = 500;
     const DETAIL_FINAL_RESCAN_DELAY_MS = 1200;
-    const NATIVE_FILTER_DEBOUNCE_MS = 50;
+    const SHOW_LOOKUP_DEBOUNCE_MS = 50;
     const PROCESSED_ATTR = "data-je-hidden-checked";
     const HIDDEN_PARENT_ATTR = "data-je-hidden-parent-series-id";
     const HIDDEN_DIRECT_ATTR = "data-je-hidden-direct";
     const CARD_SEL = ".card[data-id], .card[data-itemid], .listItem[data-id]";
+    const CARD_SEL_HIDDEN = CARD_SEL.split(", ").flatMap((sel) => [`${sel}.je-hidden`, `${sel}[${HIDDEN_PARENT_ATTR}]`]).join(", ");
     const CARD_SEL_NEW = ".card[data-id]:not([data-je-hidden-checked]), .card[data-itemid]:not([data-je-hidden-checked]), .listItem[data-id]:not([data-je-hidden-checked])";
     async function getParentSeriesId(itemId) {
       if (parentSeriesCache.has(itemId)) {
@@ -133,7 +209,7 @@
           const userId = api.getCurrentUserId();
           const item = await api.ajax({
             type: "GET",
-            url: api.getUrl(`/Users/${userId}/Items/${itemId}`, { Fields: "SeriesId" }),
+            url: api.getUrl(`/Items/${itemId}`, { userId, Fields: "SeriesId" }),
             dataType: "json"
           });
           if (!requestToken.current() || JE.session && !JE.session.isCurrent(requestEpoch)) return null;
@@ -152,7 +228,7 @@
       return request;
     }
     function getCardSurface(card) {
-      if (typeof JE.detectCardRowSurface === "function") return JE.detectCardRowSurface(card);
+      if (typeof JE.detectCardRowSurface === "function") return JE.detectCardRowSurface(card) ?? card.getAttribute(REMOVED_FROM);
       const section = card.closest(".section, .verticalSection, .homeSection");
       if (!section) return null;
       if (sectionSurfaceCache.has(section)) return sectionSurfaceCache.get(section) ?? null;
@@ -168,19 +244,8 @@
       if (!itemId) return false;
       const settings = getSettings();
       if (!settings.enabled) return false;
-      const data = getHiddenData();
-      const items = data.items || {};
-      const wanted = normalizeId(itemId);
-      for (const key of Object.keys(items)) {
-        const item = items[key];
-        if (!item) continue;
-        if (normalizeId(item.itemId) !== wanted) continue;
-        const scope = (item.hideScope || "global").toLowerCase();
-        if (scope === "global") return true;
-        if (scope === surface) return true;
-        if (scope === "homesections" && (surface === "nextup" || surface === "continuewatching")) return true;
-      }
-      return false;
+      const id = normalizeId(itemId);
+      return hiddenIdSet.has(id) || !!hiddenIdsByScope.get(surface)?.has(id) || (surface === "nextup" || surface === "continuewatching") && !!hiddenIdsByScope.get("homesections")?.has(id);
     }
     function getCardItemId(el) {
       if (el.dataset && el.dataset.id) return normalizeId(el.dataset.id);
@@ -194,59 +259,97 @@
       if (hash.indexOf("/upcoming") !== -1) return "upcoming";
       return "library";
     }
+    function getPageSurface(card) {
+      const page = card.closest(".page"), shown = getCurrentNativeSurface();
+      if (!page) return shown;
+      if (page.id === "itemDetailPage") return "details";
+      return shown === "details" || page.classList.contains("hide") ? "library" : shown;
+    }
+    function filtersCard(card) {
+      return !card.hasAttribute("data-imagetype") && !card.classList.contains("chapterCard") && shouldFilterSurface(getCardSurface(card) ?? getPageSurface(card));
+    }
+    function goesWithShow(card) {
+      return (card.dataset.type === "Episode" || card.dataset.type === "Season") && getPageSurface(card) !== "details";
+    }
+    function filtersAnyCard() {
+      return [getCurrentNativeSurface(), "library", "nextup", "continuewatching"].some(shouldFilterSurface);
+    }
+    function hidesNothing() {
+      return getHiddenCount() === 0 && JE.core?.answerFirst?.busy() !== true;
+    }
+    function isHiddenCard(card, itemId) {
+      const row = getCardSurface(card);
+      return hiddenIdSet.has(itemId) || row !== null && (isHiddenOnSurface(itemId, row) || [removalKey, hidingKey].some((key) => JE.core?.answerFirst?.unconfirmed(key(row, itemId)) !== void 0));
+    }
     function checkAndHideByParentSeries(card, itemId) {
-      if (!card || !itemId) return;
-      if (!getSettings().enabled || !shouldFilterSurface(getCurrentNativeSurface())) return;
+      if (!card || !itemId || !filtersCard(card)) return;
       if (hiddenIdSet.size === 0) return;
-      const requestToken = lease(JE, true), api = requestToken.api;
+      const requestToken = lease(JE, true);
       const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
       getParentSeriesId(itemId).then((seriesId) => {
         if (!requestToken.current() || JE.session && !JE.session.isCurrent(requestEpoch)) return;
         if (!seriesId) return;
         if (!card.isConnected || getCardItemId(card) !== normalizeId(itemId)) return;
-        if (!getSettings().enabled || !shouldFilterSurface(getCurrentNativeSurface())) return;
+        if (!filtersCard(card)) return;
         if (hiddenIdSet.has(seriesId)) {
-          card.classList.add("je-hidden");
-          card.setAttribute(HIDDEN_PARENT_ATTR, seriesId);
-          card.removeAttribute(HIDDEN_DIRECT_ATTR);
+          markHiddenByShow(card, seriesId);
         } else if (card.getAttribute(HIDDEN_PARENT_ATTR) === seriesId && card.classList.contains("je-hidden")) {
           card.classList.remove("je-hidden");
           card.removeAttribute(HIDDEN_PARENT_ATTR);
+          cardsShown();
         }
       }).catch((e) => {
         console.warn("🪼 Jellyfin Enhanced: Parent series check failed for", itemId, e);
       });
     }
-    async function batchCheckParentSeries(cardEntries) {
-      if (!cardEntries || cardEntries.length === 0) return;
-      if (!getSettings().enabled || !shouldFilterSurface(getCurrentNativeSurface())) return;
+    const ofUnknownShow = /* @__PURE__ */ new Map();
+    const asking = /* @__PURE__ */ new Set();
+    const askForShows = () => {
+      const asked = [...ofUnknownShow.values()];
+      ofUnknownShow.clear();
+      for (const { itemId } of asked) asking.add(itemId);
+      void batchCheckParentSeries(asked).finally(() => {
+        for (const { itemId } of asked) asking.delete(itemId);
+      });
+    };
+    const askForShowsSoon = JE.helpers?.debounce ? JE.helpers.debounce(askForShows, SHOW_LOOKUP_DEBOUNCE_MS) : askForShows;
+    function hideByShow(cards) {
       if (hiddenIdSet.size === 0) return;
-      const requestToken = lease(JE, true), api = requestToken.api;
+      for (const entry of cards) {
+        const seriesId = getCardShow(entry.card, entry.itemId);
+        if (seriesId === void 0) ofUnknownShow.set(entry.card, entry);
+        else if (seriesId && hiddenIdSet.has(seriesId)) markHiddenByShow(entry.card, seriesId);
+      }
+      if (ofUnknownShow.size > 0) askForShowsSoon();
+    }
+    function getCardShow(card, itemId) {
+      if (card.dataset.type !== "Episode" && card.dataset.type !== "Season") return null;
+      if (!parentSeriesCache.get(itemId)) {
+        const link = 'a[data-type="Series"][data-id]';
+        const named = card.querySelector(link) ?? card.closest("#itemDetailPage")?.querySelector(`.nameContainer ${link}, .btnPlaystate[data-type="Series"][data-id]`);
+        if (named?.dataset.id) rememberShow(itemId, named.dataset.id);
+      }
+      return parentSeriesCache.get(itemId);
+    }
+    function askForCardShow(card, itemId) {
+      if (hiddenIdSet.size === 0 || asking.has(itemId)) return;
+      ofUnknownShow.set(card, { card, itemId });
+      askForShowsSoon();
+    }
+    function rememberShow(itemId, seriesId) {
+      parentSeriesCache.set(normalizeId(itemId), normalizeId(seriesId));
+    }
+    function markHiddenByShow(card, seriesId) {
+      hideCard(card);
+      card.setAttribute(HIDDEN_PARENT_ATTR, seriesId);
+      card.removeAttribute(HIDDEN_DIRECT_ATTR);
+    }
+    async function batchCheckParentSeries(uncached) {
+      if (hiddenIdSet.size === 0) return;
+      const requestToken = lease(JE), api = requestToken.api;
       const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
-      const canApply = () => requestToken.current() && (!JE.session || JE.session.isCurrent(requestEpoch)) && getSettings().enabled && shouldFilterSurface(getCurrentNativeSurface());
-      const cached = [];
-      const uncached = [];
-      for (const entry of cardEntries) {
-        if (parentSeriesCache.has(entry.itemId)) {
-          cached.push({ ...entry, seriesId: parentSeriesCache.get(entry.itemId) });
-        } else {
-          uncached.push(entry);
-        }
-      }
-      if (cached.length > 0) {
-        requestAnimationFrame(() => {
-          if (!canApply()) return;
-          for (const { card, itemId, seriesId } of cached) {
-            if (!card.isConnected || getCardItemId(card) !== normalizeId(itemId) || !seriesId) continue;
-            if (hiddenIdSet.has(seriesId)) {
-              card.classList.add("je-hidden");
-              card.setAttribute(HIDDEN_PARENT_ATTR, seriesId);
-              card.removeAttribute(HIDDEN_DIRECT_ATTR);
-            }
-          }
-        });
-      }
-      if (uncached.length === 0) return;
+      const canApply = () => requestToken.current() && (!JE.session || JE.session.isCurrent(requestEpoch));
+      const mayHide = (card) => filtersCard(card) && goesWithShow(card);
       const BATCH_SIZE = 50;
       const userId = api.getCurrentUserId();
       for (let start = 0; start < uncached.length; start += BATCH_SIZE) {
@@ -256,12 +359,12 @@
         try {
           const result = await api.ajax({
             type: "GET",
-            url: api.getUrl(`/Users/${userId}/Items`, { Ids: ids, Fields: "SeriesId" }),
+            url: api.getUrl("/Items", { userId, Ids: ids, Fields: "SeriesId" }),
             dataType: "json"
           });
           if (!canApply()) return;
           const itemsById = /* @__PURE__ */ new Map();
-          const responseItems = export11(result).Items;
+          const responseItems = export16(result).Items;
           if (!Array.isArray(responseItems)) throw new Error("Invalid item list");
           for (let i = 0; i < responseItems.length; i++) {
             const item = export3(responseItems[i]);
@@ -279,20 +382,17 @@
           requestAnimationFrame(() => {
             if (!canApply()) return;
             for (const { card, itemId } of chunk) {
-              if (!card.isConnected || getCardItemId(card) !== normalizeId(itemId)) continue;
+              if (!card.isConnected || getCardItemId(card) !== normalizeId(itemId) || !mayHide(card)) continue;
               const seriesId = parentSeriesCache.get(itemId);
-              if (seriesId && hiddenIdSet.has(seriesId)) {
-                card.classList.add("je-hidden");
-                card.setAttribute(HIDDEN_PARENT_ATTR, seriesId);
-                card.removeAttribute(HIDDEN_DIRECT_ATTR);
-              }
+              if (seriesId && hiddenIdSet.has(seriesId)) markHiddenByShow(card, seriesId);
             }
+            showsLearnt();
           });
         } catch (e) {
           if (!canApply()) return;
           console.warn("🪼 Jellyfin Enhanced: Batch parent series check failed", e);
           for (const entry of chunk) {
-            checkAndHideByParentSeries(entry.card, entry.itemId);
+            if (mayHide(entry.card)) checkAndHideByParentSeries(entry.card, entry.itemId);
           }
         }
       }
@@ -313,22 +413,23 @@
           card.classList.remove("je-hidden");
           card.removeAttribute(HIDDEN_PARENT_ATTR);
           card.removeAttribute(HIDDEN_DIRECT_ATTR);
-        } else if (cardId && wanted.has(cardId) || card.getAttribute(HIDDEN_DIRECT_ATTR) === "1") {
+        } else if (cardId && wanted.has(cardId)) {
           card.classList.remove("je-hidden");
           card.removeAttribute(HIDDEN_DIRECT_ATTR);
         }
       });
+      cardsShown();
     }
     function refreshNativeCardVisibility() {
       const frameToken = policyLease(JE);
-      if (!getSettings().enabled || !shouldFilterSurface(getCurrentNativeSurface())) {
+      if (!getSettings().enabled) {
         document.querySelectorAll(CARD_SEL).forEach((card) => {
           card.classList.remove("je-hidden");
           card.removeAttribute(HIDDEN_DIRECT_ATTR);
           card.removeAttribute(HIDDEN_PARENT_ATTR);
           card.removeAttribute(PROCESSED_ATTR);
         });
-        JE.hideEmptyHomeSections?.();
+        cardsShown();
         return;
       }
       requestAnimationFrame(() => {
@@ -337,115 +438,67 @@
       });
     }
     function filterNativeCards() {
-      const frameToken = policyLease(JE);
-      const nativeSurface = getCurrentNativeSurface();
-      if (!shouldFilterSurface(nativeSurface)) return;
-      const settings = getSettings();
-      if (!settings.enabled) return;
-      if (getHiddenCount() === 0) return;
-      const isDetailPage = nativeSurface === "details";
+      if (!filtersAnyCard() || hidesNothing()) return;
       const toHide = [];
       const toShow = [];
       const pendingParentChecks = [];
       const cards = document.querySelectorAll(CARD_SEL_NEW);
       for (const card of cards) {
-        if (card.hasAttribute("data-imagetype")) continue;
+        if (!filtersCard(card)) continue;
         const itemId = getCardItemId(card);
         card.setAttribute(PROCESSED_ATTR, "1");
         card.removeAttribute(HIDDEN_PARENT_ATTR);
         if (!itemId) continue;
-        const cardSurface = getCardSurface(card);
-        if (cardSurface) {
-          if (shouldFilterSurface(cardSurface) && isHiddenOnSurface(itemId, cardSurface)) {
-            toHide.push({ card, itemId });
-            card.setAttribute(HIDDEN_DIRECT_ATTR, "1");
-            continue;
-          }
-        }
-        if (hiddenIdSet.has(itemId)) {
-          toHide.push({ card, itemId });
+        if (isHiddenCard(card, itemId)) {
+          toHide.push(card);
           card.setAttribute(HIDDEN_DIRECT_ATTR, "1");
         } else {
           if (card.getAttribute(HIDDEN_DIRECT_ATTR) === "1" && card.classList.contains("je-hidden")) {
-            toShow.push({ card, itemId });
+            toShow.push(card);
             card.removeAttribute(HIDDEN_DIRECT_ATTR);
           }
-          if (!isDetailPage) {
-            const cardType = card.dataset.type || "";
-            if (cardType === "Episode" || cardType === "Season") {
-              pendingParentChecks.push({ card, itemId });
-            }
-          }
+          if (goesWithShow(card)) pendingParentChecks.push({ card, itemId });
         }
       }
-      if (toHide.length > 0 || toShow.length > 0) {
-        requestAnimationFrame(() => {
-          if (!frameToken.current()) return;
-          for (const { card, itemId } of toHide) if (card.isConnected && getCardItemId(card) === itemId) card.classList.add("je-hidden");
-          for (const { card, itemId } of toShow) if (card.isConnected && getCardItemId(card) === itemId) card.classList.remove("je-hidden");
-          JE.hideEmptyHomeSections?.();
-        });
-      }
-      if (pendingParentChecks.length > 0) {
-        batchCheckParentSeries(pendingParentChecks);
-      }
+      for (const card of toHide) hideCard(card);
+      for (const card of toShow) card.classList.remove("je-hidden");
+      cardsShown();
+      hideByShow(pendingParentChecks);
     }
     function filterAllNativeCards() {
-      const frameToken = policyLease(JE);
-      const nativeSurface = getCurrentNativeSurface();
-      if (!shouldFilterSurface(nativeSurface)) return;
-      const settings = getSettings();
-      if (!settings.enabled) return;
-      const isDetailPage = nativeSurface === "details";
+      if (!getSettings().enabled) return;
       const toHide = [];
       const toShow = [];
       const pendingParentChecks = [];
-      const cards = document.querySelectorAll(CARD_SEL);
+      const cards = document.querySelectorAll(hidesNothing() ? CARD_SEL_HIDDEN : CARD_SEL);
       for (const card of cards) {
-        const itemId = getCardItemId(card);
-        card.setAttribute(PROCESSED_ATTR, "1");
+        const itemId = getCardItemId(card), filtered = filtersCard(card);
+        card.toggleAttribute(PROCESSED_ATTR, filtered);
         card.removeAttribute(HIDDEN_PARENT_ATTR);
         if (!itemId) continue;
-        const cardSurface = getCardSurface(card);
-        let hiddenByScope = false;
-        if (cardSurface && shouldFilterSurface(cardSurface) && isHiddenOnSurface(itemId, cardSurface)) {
-          toHide.push({ card, itemId });
+        if (filtered && isHiddenCard(card, itemId)) {
+          toHide.push(card);
           card.setAttribute(HIDDEN_DIRECT_ATTR, "1");
-          hiddenByScope = true;
+          continue;
         }
-        if (!hiddenByScope) {
-          if (hiddenIdSet.has(itemId)) {
-            toHide.push({ card, itemId });
-            card.setAttribute(HIDDEN_DIRECT_ATTR, "1");
-          } else {
-            if (card.classList.contains("je-hidden")) {
-              toShow.push({ card, itemId });
-              card.removeAttribute(HIDDEN_DIRECT_ATTR);
-            }
-            if (!isDetailPage) {
-              const cardType = card.dataset.type || "";
-              if (cardType === "Episode" || cardType === "Season") {
-                pendingParentChecks.push({ card, itemId });
-              }
-            }
-          }
+        if (card.classList.contains("je-hidden")) {
+          toShow.push(card);
+          card.removeAttribute(HIDDEN_DIRECT_ATTR);
         }
+        if (filtered && goesWithShow(card)) pendingParentChecks.push({ card, itemId });
       }
-      if (toHide.length > 0 || toShow.length > 0) {
-        requestAnimationFrame(() => {
-          if (!frameToken.current()) return;
-          for (const { card, itemId } of toHide) if (card.isConnected && getCardItemId(card) === itemId) card.classList.add("je-hidden");
-          for (const { card, itemId } of toShow) if (card.isConnected && getCardItemId(card) === itemId) card.classList.remove("je-hidden");
-          JE.hideEmptyHomeSections?.();
-        });
-      }
-      if (pendingParentChecks.length > 0) {
-        batchCheckParentSeries(pendingParentChecks);
-      }
+      for (const card of toHide) hideCard(card);
+      for (const card of toShow) card.classList.remove("je-hidden");
+      cardsShown();
+      hideByShow(pendingParentChecks);
     }
-    const debouncedFilterNative = JE.helpers?.debounce ? JE.helpers.debounce(() => {
-      requestAnimationFrame(filterNativeCards);
-    }, NATIVE_FILTER_DEBOUNCE_MS) : filterNativeCards;
+    const isHomePage = () => /^!?\/?(home(\.html)?)?(\?.*)?$/i.test(window.location.hash.replace(/^#/, ""));
+    async function rereadContinueWatchingHides() {
+      const held = Object.values(getHiddenData().items).some((item) => ["continuewatching", "homesections"].includes((item.hideScope || "").toLowerCase()));
+      if (!held) return;
+      const token = lease(JE);
+      if (!await refresh() && token.current()) await refresh();
+    }
     let observerInstalled = false;
     function setupNativeObserver() {
       if (observerInstalled) return;
@@ -455,19 +508,20 @@
           if (getCurrentNativeSurface() === "details") {
             const rescan = () => {
               refreshNativeCardVisibility();
-              if (getSettings().showButtonLibrary) addLibraryHideButtons();
+              addLibraryHideButtonsSoon();
             };
             setTimeout(rescan, DETAIL_RESCAN_DELAY_MS);
             setTimeout(rescan, DETAIL_FINAL_RESCAN_DELAY_MS);
           }
+          if (isHomePage()) void rereadContinueWatchingHides();
         });
       }
       if (typeof JE?.helpers?.onBodyMutation === "function") {
         JE.helpers.onBodyMutation("hidden-content", (mutations) => {
           const settings = getSettings();
           if (!settings.enabled) return;
-          const shouldFilter = getHiddenCount() > 0;
-          const shouldAddButtons = settings.showHideButtons && settings.showButtonLibrary;
+          const shouldFilter = !hidesNothing();
+          const shouldAddButtons = settings.showHideButtons && (settings.showButtonLibrary || settings.showButtonCast);
           if (!shouldFilter && !shouldAddButtons) return;
           let hasNewItems = false;
           for (let i = 0; i < mutations.length; i++) {
@@ -483,8 +537,8 @@
             if (hasNewItems) break;
           }
           if (hasNewItems) {
-            if (shouldFilter) debouncedFilterNative();
-            if (shouldAddButtons) addLibraryHideButtons();
+            if (shouldFilter) filterNativeCards();
+            if (shouldAddButtons) addLibraryHideButtonsSoon();
           }
         }, { priority: 10 });
       }
@@ -493,6 +547,12 @@
       getCardSurface,
       getCardItemId,
       isHiddenOnSurface,
+      rememberShow,
+      getCardShow,
+      askForCardShow,
+      onShowsLearnt: (told) => {
+        showsLearnt = told;
+      },
       restoreNativeCardsForIds,
       refreshNativeCardVisibility,
       filterNativeCards,

@@ -1,4 +1,7 @@
+using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Jellyfin.Database.Implementations;
 using System.Text.Json;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -28,7 +31,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         private readonly TagCacheService _tagCacheService;
         private readonly Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerUserResolver _spoilerResolver;
         private readonly Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerTagDataStripper _spoilerTagDataStripper;
+        private readonly Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor _spoilerSeerrRedactor;
         private readonly MatroskaLanguageCache _matroskaLanguageCache;
+        private readonly IDbContextFactory<JellyfinDbContext> _databases;
         private readonly UserDisplayResolver _userDisplayResolver;
 
         public JeMediaTagsController(
@@ -40,7 +45,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             TagCacheService tagCacheService,
             Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerUserResolver spoilerResolver,
             Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerTagDataStripper spoilerTagDataStripper,
-            MatroskaLanguageCache matroskaLanguageCache)
+            Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor spoilerSeerrRedactor,
+            MatroskaLanguageCache matroskaLanguageCache,
+            IDbContextFactory<JellyfinDbContext> databases)
             : base(userManager, logger, userConfigurationManager)
         {
             _userDataManager = userDataManager;
@@ -48,8 +55,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             _tagCacheService = tagCacheService;
             _spoilerResolver = spoilerResolver;
             _spoilerTagDataStripper = spoilerTagDataStripper;
+            _spoilerSeerrRedactor = spoilerSeerrRedactor;
             _matroskaLanguageCache = matroskaLanguageCache;
-            _userDisplayResolver = new UserDisplayResolver(userManager);
+            _databases = databases;
+            _userDisplayResolver = new UserDisplayResolver(_requestUsers);
         }
 
         /// <summary>
@@ -60,6 +69,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <returns>The web model of <see cref="TagStyleSet.ToWebModel"/>.</returns>
         [HttpGet("tag-styles")]
         [Authorize]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public ActionResult GetTagStyles([FromQuery] string? preset = null)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
@@ -137,8 +147,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
 
             var config = JellyfinEnhanced.Instance?.Configuration;
             var payload = new Dictionary<string, object>(StringComparer.Ordinal);
-            var retry = false;
-            if (config != null && config.StatusTagsEnabled && !string.IsNullOrWhiteSpace(config.TMDB_API_KEY))
+            // Nobody was asked: the answer is another one as soon as the setting is.
+            var retry = config?.StatusTagsEnabled != true || string.IsNullOrWhiteSpace(config.TMDB_API_KEY);
+            if (config != null && !retry)
             {
                 var tmdbIds = new Dictionary<string, string>(StringComparer.Ordinal);
                 foreach (var raw in requested)
@@ -263,7 +274,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         {
             var authorizationResult = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
             if (authorizationResult != null) return authorizationResult;
-            var settings = _userConfigurationManager.GetUserConfiguration<JellyfinEnhancedUserSettings>(authorizedUserId, "settings.json");
+            if (!_userConfigurationManager.TryReadUserConfiguration<JellyfinEnhancedUserSettings>(authorizedUserId, "settings.json", out var settings)) return StatusCode(500, new { error = "unreadable" });
             return Ok(MediaTagsPortable.ExportUser(settings));
         }
 
@@ -283,7 +294,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         {
             var authorizationResult = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
             if (authorizationResult != null) return authorizationResult;
-            var current = _userConfigurationManager.GetUserConfiguration<JellyfinEnhancedUserSettings>(authorizedUserId, "settings.json");
+            if (!_userConfigurationManager.TryReadUserConfiguration<JellyfinEnhancedUserSettings>(authorizedUserId, "settings.json", out var current)) return StatusCode(500, new { error = "unreadable" });
             var preview = MediaTagsPortable.PreviewUser(document, current);
             return preview.Error != null ? BadRequest(new { error = preview.Error }) : Ok(PreviewBody(preview));
         }
@@ -302,7 +313,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         {
             var authorizationResult = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
             if (authorizationResult != null) return authorizationResult;
-            var store = _userConfigurationManager.GetUserConfiguration<MediaTagsPortable.UserPresetStore>(authorizedUserId, MediaTagsPortable.UserPresetsFile);
+            if (!_userConfigurationManager.TryReadUserConfiguration<MediaTagsPortable.UserPresetStore>(authorizedUserId, MediaTagsPortable.UserPresetsFile, out var store)) return StatusCode(500, new { error = "unreadable" });
             return Ok(new
             {
                 max = MediaTagsPortable.MaxUserPresets,
@@ -415,13 +426,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// the X-JE-Poster-Tags-Artwork: original header states. Renders even when the user or the master switch
         /// has the feature off; the X-JE-Poster-Tags-* headers report that state. Never cached.
         /// </summary>
-        /// <param name="itemId">Item whose Primary image to draw on.</param>
+        /// <param name="itemId">Item whose image to draw on.</param>
         /// <param name="userId">User whose settings, library access and Spoiler Guard state apply.</param>
         /// <param name="width">Maximum image width in pixels (default 360, 32–2048).</param>
         /// <param name="height">Optional maximum image height in pixels (32–2048).</param>
         /// <param name="topRightOffset">Force the played/unplayed indicator offset; default as native clients get it (played, or unplayed items left).</param>
+        /// <param name="imageType">The item's own image to draw on: Primary (default) or Thumb, which native clients also get tagged.</param>
         [HttpGet("native-poster-tags/preview/{itemId}")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> PreviewNativePosterTags(
             Guid itemId,
             [FromQuery] Guid? userId,
@@ -430,9 +442,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             [FromQuery] bool? topRightOffset,
             [FromServices] PosterTags.PosterTagComposer composer,
             [FromServices] PosterTags.PosterTagSettingsProvider posterTagSettings,
-            [FromServices] MediaBrowser.Controller.Drawing.IImageProcessor imageProcessor)
+            [FromServices] MediaBrowser.Controller.Drawing.IImageProcessor imageProcessor,
+            [FromQuery] string? imageType = null)
         {
             if (!IsAdminUser()) return Forbid();
+
+            ImageType previewType;
+            if (string.IsNullOrEmpty(imageType) || string.Equals(imageType, nameof(ImageType.Primary), StringComparison.OrdinalIgnoreCase))
+                previewType = ImageType.Primary;
+            else if (string.Equals(imageType, nameof(ImageType.Thumb), StringComparison.OrdinalIgnoreCase))
+                previewType = ImageType.Thumb;
+            else
+                return BadRequest(new { message = "imageType must be Primary or Thumb." });
 
             var targetUserId = userId is { } requested && requested != Guid.Empty
                 ? requested
@@ -441,14 +462,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             if (user == null) return NotFound(new { message = "User not found." });
 
             // The target user's library access and parental rating apply.
-            var item = _libraryManager.GetItemById<BaseItem>(itemId, user);
+            var item = _libraryManager.FindItem(itemId, user);
             if (item == null) return NotFound(new { message = "Item not found or not visible to this user." });
             if (!Services.TagCacheService.TaggableTypes.Contains(item.GetBaseItemKind()))
                 return BadRequest(new { message = "Native poster tags only apply to movies, series, seasons, episodes, collections and videos." });
 
-            var imageInfo = item.GetImageInfo(ImageType.Primary, 0);
-            if (imageInfo == null) return NotFound(new { message = "Item has no Primary image." });
-            if (!imageInfo.IsLocalFile) return BadRequest(new { message = "Item's Primary image is not stored locally yet." });
+            var imageInfo = item.GetImageInfo(previewType, 0);
+            if (imageInfo == null) return NotFound(new { message = $"Item has no {previewType} image." });
+            if (!imageInfo.IsLocalFile) return BadRequest(new { message = $"Item's {previewType} image is not stored locally yet." });
 
             try
             {

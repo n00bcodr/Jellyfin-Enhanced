@@ -5,7 +5,8 @@ bootstrap. If bootstrap is unavailable, it loads the generated
 `RevisionedSettingsResponse` from `GET user-settings/{userId}/settings-document`.
 Both paths validate their transport and caller administrator projection before
 assembling the user document. A failed load leaves no usable revision; saving
-requires a reload, rather than inventing an empty replacement.
+is refused until the settings panel, as it opens, has read the document again,
+rather than inventing an empty replacement.
 
 `POST user-settings/{userId}/settings-document` accepts `{ Revision, Settings }`.
 Authorization uses the existing user-config access rule. Normalization uses the
@@ -28,6 +29,8 @@ identity policy. Unknown fields are retained in storage, not exposed or accepted
 as additional typed settings. `IsAdmin` is computed from
 the caller for reads and removed from stored settings on writes. Missing files
 are initialized with CAS; corrupt files are neither quarantined nor replaced.
+A number or a switch that somebody wrote as text is read as such, see
+[persistence.md](persistence.md).
 Success returns generated `SettingsSaveReceipt` (`{ Revision }`); a stale token
 returns HTTP 409 without changing content. Ordinary manager writes invalidate
 loaded revisions too. Revisions describe content, not write history; identical
@@ -44,9 +47,9 @@ from a guarded write to the legacy POST.
 TypeScript modules for defaults, inheritance, state/shortcuts and saves. It keeps
 all existing defaults, native-poster null inheritance, browser date context,
 nullable layout/language policy and the existing callback/rollback queue semantics.
-A successful settings save advances the loaded revision. Conflicts retain the old
-revision, invoke the existing error path and show reload guidance, with no fetch
-of a fresh revision and no retry. Other document saves retain call-time snapshots.
+A successful settings save advances the loaded revision. After a conflict the save
+reads the newer document, puts its own change on top of it and is sent again, at
+most five times; only then the error path runs. Other document saves retain call-time snapshots.
 Queues and deduplication include host identity, token and the account-change epoch;
 loaded document bindings and response guards discard stale-account work.
 

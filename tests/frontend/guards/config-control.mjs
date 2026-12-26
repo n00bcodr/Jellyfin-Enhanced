@@ -9,7 +9,7 @@
 // (client/src/admin/** and client/src/features/*/admin/**): a property counts as having a control when one of them
 //   - names it in a string literal (a field spec `prop: 'X'` / `key: 'X'`, a key list, `config['X']`), or
 //   - writes it: `config.X = …` (any object), or `{ X: … }` in an object literal (a patch or Object.assign).
-import { lastName, ts, walk } from './lib.mjs';
+import { lastName, nodesOf, ts } from './lib.mjs';
 
 export const CONFIG_FILE = 'Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs';
 
@@ -22,32 +22,30 @@ export function settableProperties(csharp, className = 'PluginConfiguration') {
   const start = new RegExp(`\\bclass\\s+${className}\\b[^{]*\\{`).exec(text);
   if (!start) throw new Error(`config-control: class ${className} not found`);
   // Method, constructor and nested-type bodies are blanked (fullBodyText), so only member declarations match.
-  const out = [];
+  const out = [], members = fullBodyText(text, start);
   const property = /\bpublic\s+(?!static\b|const\b|class\b|override\b|abstract\b)[\w<>,.?\[\]\s]+?\s+(\w+)\s*\{\s*get;\s*(?:public\s+|internal\s+|private\s+)?set;\s*\}/g;
   let m;
-  while ((m = property.exec(fullBodyText(text, start))) !== null) out.push(m[1]);
+  while ((m = property.exec(members)) !== null) out.push(m[1]);
   return [...new Set(out)].sort();
 }
 
 /** The class body with nested blocks (methods, constructors, nested types) blanked, so only members remain. */
 function fullBodyText(text, start) {
-  let depth = 1;
+  let depth = 1, accessors = false;
   let out = '';
   for (let i = start.index + start[0].length; i < text.length && depth > 0; i++) {
     const c = text[i];
-    if (c === '{') depth++;
-    else if (c === '}') depth--;
-    const insideNested = depth > 2 || (depth === 2 && c !== '{' && !isAccessorBlock(text, i));
+    // `accessors` holds for the whole of a block at depth 2: from its opening brace up to the next brace.
+    if (c === '{') { depth++; accessors = isAccessorBlock(text, i); } else if (c === '}') { depth--; accessors = false; }
+    const insideNested = depth > 2 || (depth === 2 && c !== '{' && !accessors);
     out += insideNested ? (c === '\n' ? '\n' : ' ') : c;
   }
   return out;
 }
 
-/** Inside `{ get; set; }`: keep the accessor list so the property pattern can match it. */
-function isAccessorBlock(text, i) {
-  const open = text.lastIndexOf('{', i);
-  const close = text.indexOf('}', i);
-  return /^\{\s*(?:(?:public|internal|private|protected|init)\s+)*get;\s*(?:(?:public|internal|private|protected)\s+)?(?:set|init);\s*$/.test(text.slice(open, close));
+/** Is `{ get; set; }` what starts at text[open]? Then the accessor list stays, so the property pattern can match it. */
+function isAccessorBlock(text, open) {
+  return /^\{\s*(?:(?:public|internal|private|protected|init)\s+)*get;\s*(?:(?:public|internal|private|protected)\s+)?(?:set|init);\s*$/.test(text.slice(open, text.indexOf('}', open)));
 }
 
 /** Property names the admin page sources name or write. */
@@ -55,7 +53,8 @@ export function adminWrittenNames(project) {
   const names = new Set();
   for (const sf of project.files) {
     if (!isAdminSource(sf.fileName)) continue;
-    walk(sf, node => {
+    for (const node of nodesOf(sf, ts.SyntaxKind.StringLiteral, ts.SyntaxKind.NoSubstitutionTemplateLiteral, ts.SyntaxKind.BinaryExpression,
+      ts.SyntaxKind.PropertyAssignment, ts.SyntaxKind.ShorthandPropertyAssignment)) {
       if (ts.isStringLiteralLike(node)) names.add(node.text);
       else if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
         && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
@@ -64,7 +63,7 @@ export function adminWrittenNames(project) {
       } else if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && node.name && !ts.isComputedPropertyName(node.name)) {
         names.add(node.name.text);
       }
-    });
+    }
   }
   return names;
 }

@@ -4,8 +4,10 @@ import type { InlineProgressInput, SeerrUiFacade } from '../contract';
 import { capitalize, formatEtaText, progressPercent } from '../display';
 import { DISPLAY, resolve4kDisplayStatus } from '../status';
 import type { SeerrMediaItem } from '../types';
-import { LOG_UI, escapeWith, firstInstall, groupInternals } from '../runtime';
+import { LOG_UI, firstInstall, groupInternals } from '../runtime';
 import { ICONS } from './icon-markup';
+import { escapeHtml } from '../../../../core/ui/escape-html';
+import { dateLocale } from '../../../shared/date-locale';
 
 /** Download-progress hover popover and the 4K request popup. */
 export function installPopover(host: SeerrCoreHost): void {
@@ -14,7 +16,6 @@ export function installPopover(host: SeerrCoreHost): void {
     const ui: Partial<SeerrUiFacade> = JE.jellyseerrUI ||= {};
     const internals = groupInternals(JE);
     const state = internals.state;
-    const escapeHtml = escapeWith(JE);
     const icons = () => internals.icons ?? ICONS;
 
     function ensureHoverPopover(): HTMLElement {
@@ -26,8 +27,13 @@ export function installPopover(host: SeerrCoreHost): void {
         }
         return state.jellyseerrHoverPopover;
     }
+    /** A download's status in the user's language, by the texts of the Requests page; one it does not know as Seerr writes it. */
+    const statusText = (status: string): string => {
+        const key = `downloads_status_${status.toLowerCase()}`, text = JE.t(key);
+        return text && text !== key ? text : capitalize(status);
+    };
     const etaText = (downloadStatus: unknown): string | null => {
-        try { return formatEtaText(downloadStatus, Date.now()); } catch { return null; }
+        try { return formatEtaText(downloadStatus, Date.now(), (key, params) => JE.t(key, params), /^en\b/.test(JE.translationsLang ?? '') || JE.translationsFromEnglish?.has('jellyseerr_eta') ? 'en' : dateLocale()); } catch { return null; }
     };
 
     /** Fills the popover with the item's download progress; null when it has none to show. */
@@ -55,13 +61,13 @@ export function installPopover(host: SeerrCoreHost): void {
                         <div class="jellyseerr-hover-progress"><div class="bar" style="width:0%;"></div></div>
                         <div class="row">
                             <div>0%</div>
-                            <div class="status">Queued</div>
+                            <div class="status">${escapeHtml(statusText('queued'))}</div>
                         </div>
                     </div>`;
             } else {
                 // A warning without size data shows no progress rather than "NaN%".
                 const shown = percent ?? 0;
-                const statusDisplay = isWarning ? 'Warning' : capitalize(download.status || 'Downloading');
+                const statusDisplay = statusText(isWarning ? 'warning' : download.status || 'downloading');
                 const eta = etaText(download);
                 html += `
                     <div class="jellyseerr-popover-item">
@@ -116,7 +122,7 @@ export function installPopover(host: SeerrCoreHost): void {
         container.className = 'jellyseerr-inline-progress';
         container.innerHTML = `
             <div class="jellyseerr-inline-progress-bar"><div class="jellyseerr-inline-progress-fill" style="width: ${percent}%"></div></div>
-            <div class="jellyseerr-inline-progress-text">${percent}% • ${escapeHtml(capitalize(downloadStatus.status || 'downloading'))}</div>`;
+            <div class="jellyseerr-inline-progress-text">${percent}% • ${escapeHtml(statusText(downloadStatus.status || 'downloading'))}</div>`;
         return container;
     }
 
@@ -126,6 +132,13 @@ export function installPopover(host: SeerrCoreHost): void {
             state.active4KPopup = null;
         }
     }
+    // Both live on document.body, outside every page: the next user must not find the former one's.
+    JE.session?.onUserChange('jellyseerr-popover', () => {
+        hide4KPopup();
+        toggleHoverPopoverLock(false);
+        state.jellyseerrHoverPopover?.remove();
+        state.jellyseerrHoverPopover = null;
+    });
     /** The 4K request menu under a split button. */
     function show4KPopup(buttonGroup: HTMLElement, item: SeerrMediaItem): void {
         if (!isViewCurrent(host, buttonGroup)) return;
@@ -135,7 +148,7 @@ export function installPopover(host: SeerrCoreHost): void {
         popup.className = 'jellyseerr-4k-popup';
         // The popup lives on document.body: keep the group that opened it (a re-click toggles it) and the card and
         // item it is for (the card's overview, with its request button, is gone once the pointer leaves it).
-        (internals.fourKSources ||= new WeakMap()).set(popup, { group: buttonGroup, card: buttonGroup.closest('.jellyseerr-card'), item });
+        (internals.fourKSources ||= new WeakMap()).set(popup, { group: buttonGroup, card: buttonGroup.closest('.jellyseerr-card'), item, openedAt: Date.now() });
         const button = document.createElement('button');
         button.className = 'jellyseerr-4k-popup-item';
         const display4k = resolve4kDisplayStatus(item.mediaInfo);
@@ -161,12 +174,18 @@ export function installPopover(host: SeerrCoreHost): void {
         popup.appendChild(button);
         document.body.appendChild(popup);
         state.active4KPopup = popup;
-        const rect = buttonGroup.getBoundingClientRect();
         popup.style.position = 'fixed';
+        position4KPopup(popup);
+        window.setTimeout(() => popup.classList.add('show'), 10);
+    }
+    /** Puts the fixed-position popup under its button group; also used when the page scrolls just after opening. */
+    function position4KPopup(popup: Element): void {
+        const group = internals.fourKSources?.get(popup)?.group;
+        if (!group?.isConnected || !(popup instanceof HTMLElement)) return;
+        const rect = group.getBoundingClientRect();
         popup.style.left = `${rect.left}px`;
         popup.style.top = `${rect.bottom + 4}px`;
         popup.style.width = `${rect.width}px`;
-        window.setTimeout(() => popup.classList.add('show'), 10);
     }
 
     // One set of hover listeners per element, reading the element's current
@@ -222,13 +241,13 @@ export function installPopover(host: SeerrCoreHost): void {
     ui.hideHoverPopover = hideHoverPopover;
     ui.toggleHoverPopoverLock = toggleHoverPopoverLock;
     ui.formatEtaText = etaText;
-    internals.ensureHoverPopover = ensureHoverPopover;
     internals.formatEtaText = etaText;
     internals.fillHoverPopover = fillHoverPopover;
     internals.positionHoverPopover = positionHoverPopover;
     internals.createInlineProgress = createInlineProgress;
     internals.hide4KPopup = hide4KPopup;
     internals.show4KPopup = show4KPopup;
+    internals.position4KPopup = position4KPopup;
     internals.addDownloadProgressHover = addDownloadProgressHover;
     internals.clearDownloadProgressHover = clearDownloadProgressHover;
 }

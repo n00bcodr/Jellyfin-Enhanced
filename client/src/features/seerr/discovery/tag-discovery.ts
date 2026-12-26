@@ -2,8 +2,9 @@
 // "More [Tag]" on tag list pages. This module keeps the tag → TMDB-keyword resolution; both feeds
 // share the same keyword id.
 import { baseOf, discoveryHost, filterOf, translate, type SeerrDiscoveryHost } from '../host-discovery';
-import { isPositiveInt, isUserActive, parseTagName, pickKeyword } from './domain';
-import { managedFetch, tolerant } from './lookups';
+import { parseTagName } from '../../shared/section-address';
+import { decodeFeedPage, isPositiveInt, isUserActive, pickKeyword } from './domain';
+import { lookUp, managedFetch } from './lookups';
 import type { ResolveContext, ResolvedFeeds } from './types';
 
 function start(JE: SeerrDiscoveryHost): void {
@@ -17,8 +18,8 @@ function start(JE: SeerrDiscoveryHost): void {
         const cache = keywordCache.scope();
         const cached = cache.get(cacheKey);
         if (cached) return Promise.resolve(cached);
-        return tolerant(signal, async () => {
-            const response = await fetchManaged(`/JellyfinEnhanced/tmdb/search/keyword?query=${encodeURIComponent(tagName)}`, { signal });
+        return lookUp(signal, async () => {
+            const response = await fetchManaged(`/JellyfinEnhanced/tmdb/search/keyword?query=${encodeURIComponent(tagName)}`, { signal, check: decodeFeedPage });
             const keywordId = pickKeyword(response, tagName);
             if (keywordId === undefined) return null;
             if (!signal.aborted) cache.set(cacheKey, keywordId);

@@ -2,6 +2,9 @@ import { apiClient, bridge, identityLease, SEERR_LOG, translator, type MediaType
 import { filled, idText, isRecord, record, records, str, type JsonRecord } from '../domain/json';
 import { anyTitle, tmdbIdOf } from '../domain/media';
 import { createDetailRows, detailsItemIdFromHash, findDetailPage, type DetailPage } from './rows';
+import { ASK_AGAIN, isAway } from '../../../shared/last-shown';
+import { liveFeature } from '../../../shared/live-feature';
+import type { LiveChange, Undo } from '../../../../core/live';
 
 /**
  * Adds the Similar and Recommended rows to item details pages (Movie and Series pages; Season and
@@ -13,6 +16,9 @@ const t = translator(JE);
 const logPrefix = `${SEERR_LOG} Seerr Item Details:`;
 const requestMoreLogPrefix = `${SEERR_LOG} Series Request More:`;
 const REQUEST_MORE_BTN_CLASS = 'je-series-request-more-btn';
+const REQUEST_MORE_HEADING_CLASS = 'je-series-request-more-heading';
+const REQUEST_MORE_STYLE = 'je-series-request-more-styles';
+let running = false;
 
 // Processed items, to avoid duplicate renders.
 const processedItems = new Set<string>();
@@ -24,6 +30,17 @@ const requestMoreInFlight = new Map<string, Promise<void>>();
 // cancelling each other when the user moves between detail pages.
 let currentAbortController: AbortController | null = null;
 let requestMoreAbortController: AbortController | null = null;
+// The item whose Similar and Recommended are being loaded. onNavigate and onViewPage both start a run for
+// the same page; the second leaves it to the first instead of aborting it and asking Seerr again.
+let loadingItemId: string | null = null;
+const rowsAgain = createAsker(itemId => {
+    // (The row that is there counts as done.)
+    processedItems.delete(itemId);
+    void renderSimilarAndRecommended(itemId, true);
+});
+const requestMoreAgain = createAsker(itemId => { void renderSeriesRequestMoreButton(itemId); });
+/** What the open page is about, and its lists as far as Seerr gave them: only the others are asked for again. */
+let known: { itemId: string; sameAccount: () => boolean; tmdbId: number; type: MediaType; similar?: unknown; recommended?: unknown } | null = null;
 
 const rows = createDetailRows(JE, processedItems, scheduleSimilarAndRecommended);
 
@@ -36,7 +53,7 @@ function isAbort(error: unknown): boolean {
 
 /**
  * The series a Season or Episode belongs to, loaded as the current user, or null when it has no series id or
- * the user cannot load it. Seerr knows TV media only by the series' TMDB ID; a Season or Episode carries its
+ * the user cannot load it. Throws when nobody answered. Seerr knows TV media only by the series' TMDB ID; a Season or Episode carries its
  * own TMDB season/episode ID (see the issue reporter's TMDB source item).
  */
 async function getParentSeries(item: JsonRecord, userId: string): Promise<JsonRecord | null> {
@@ -48,6 +65,7 @@ async function getParentSeries(item: JsonRecord, userId: string): Promise<JsonRe
         const series = record(JE.helpers?.getItemCached ? await JE.helpers.getItemCached(seriesId, { userId }) : await client.getItem(userId, seriesId));
         return series?.Type === 'Series' ? series : null;
     } catch (error) {
+        if (isAway(error)) throw error;
         console.debug(`${logPrefix} Could not load series ${seriesId} for ${str(item.Name) ?? ''}:`, error);
         return null;
     }
@@ -57,7 +75,7 @@ async function getParentSeries(item: JsonRecord, userId: string): Promise<JsonRe
  * The TMDB id and media type of a Jellyfin item, or nulls for anything else. With `viaSeries`, a Season or
  * Episode resolves to its series (for the Similar and Recommended rows).
  */
-async function getTmdbIdFromItem(itemId: string, signal: AbortSignal, { viaSeries = false }: { viaSeries?: boolean } = {}): Promise<{ tmdbId: number | null; type: MediaType | null }> {
+async function getTmdbIdFromItem(itemId: string, signal: AbortSignal, { viaSeries = false }: { viaSeries?: boolean } = {}): Promise<{ tmdbId: number | null; type: MediaType | null; unanswered?: boolean }> {
     const none = { tmdbId: null, type: null };
     try {
         if (signal.aborted) throw abortError();
@@ -85,7 +103,7 @@ async function getTmdbIdFromItem(itemId: string, signal: AbortSignal, { viaSerie
     } catch (error) {
         if (isAbort(error)) throw error;
         console.error(`${logPrefix} Error getting TMDB ID:`, error);
-        return none;
+        return { ...none, unanswered: isAway(error) };
     }
 }
 
@@ -132,24 +150,50 @@ function waitForDetailPageReady(signal: AbortSignal): Promise<DetailPage | null>
  */
 function scheduleSimilarAndRecommended(itemId: string): void {
     requestAnimationFrame(() => {
-        if (detailsItemIdFromHash() === itemId) void renderSimilarAndRecommended(itemId);
+        if (running && detailsItemIdFromHash() === itemId) void renderSimilarAndRecommended(itemId);
     });
 }
 
-async function renderSimilarAndRecommended(itemId: string): Promise<void> {
+/** Asks again by itself, for as long as the page shows the item. */
+function createAsker(ask: (itemId: string) => void) {
+    let times = 0, timer: number | undefined;
+    return {
+        /** Whether this visit has asked again already. */
+        asked: () => times > 0,
+        later(itemId: string): void {
+            const wait = ASK_AGAIN[times];
+            if (wait === undefined) return;
+            clearTimeout(timer);
+            timer = window.setTimeout(() => {
+                if (!running || detailsItemIdFromHash() !== itemId) return;
+                times++;
+                ask(itemId);
+            }, wait);
+        },
+        stop(): void { clearTimeout(timer); times = 0; },
+    };
+}
+
+/** With `renew` the rows on the page stay until it is known what is to be there now. */
+async function renderSimilarAndRecommended(itemId: string, renew = false): Promise<void> {
     // Rows still waiting on a view Jellyfin has since left go to the shown one now.
     if (processedItems.has(itemId)) {
         rows.retargetWaiting(itemId);
         return;
     }
+    if (loadingItemId === itemId) return;
     currentAbortController?.abort();
     const controller = new AbortController();
     currentAbortController = controller;
+    loadingItemId = itemId;
     const { signal } = controller;
     // The rows are not inserted for a user who signed in meanwhile.
     const sameAccount = identityLease(JE);
     const metrics = JE.requestManager;
     if (metrics?.metrics?.enabled) metrics.startMeasurement?.('similar-recommended');
+    let placed = false;
+    // A row that is there stays when JE asks again by itself: it was answered.
+    let toGo = renew && !rowsAgain.asked();
 
     try {
         const showSimilar = JE.pluginConfig?.JellyseerrShowSimilar === true;
@@ -160,30 +204,49 @@ async function renderSimilarAndRecommended(itemId: string): Promise<void> {
         }
         const api = JE.jellyseerrAPI;
         if (!api) return;
-        const status = record(await api.checkUserStatus());
+        const status = record(await api.checkUserStatus({ again: rowsAgain.asked() }));
         if (signal.aborted) return;
-        if (!status?.active) {
-            console.debug(`${logPrefix} Jellyseerr is not active, skipping`);
+        // (`active` is Seerr itself; an account it does not know, or that is blocked, says so beside it.)
+        if (!status?.active || status.userFound === false) {
+            console.debug(`${logPrefix} Jellyseerr is not active, or has no such account, skipping`);
+            // Nobody could say whether they have an account.
+            if (status?.reason === 'unreachable') rowsAgain.later(itemId);
+            else toGo = renew;
             return;
         }
         // A Season or Episode shows its series' rows.
-        const { tmdbId, type } = await getTmdbIdFromItem(itemId, signal, { viaSeries: true });
+        const former = known?.itemId === itemId && known.sameAccount() ? known : null;
+        const { tmdbId, type, unanswered } = former ? { ...former, unanswered: false } : await getTmdbIdFromItem(itemId, signal, { viaSeries: true });
         if (signal.aborted) return;
         if (!tmdbId || !type) {
             console.debug(`${logPrefix} No valid TMDB ID found for item, skipping`);
+            if (unanswered) rowsAgain.later(itemId);
             return;
         }
+        const about = known = former ?? { itemId, sameAccount, tmdbId, type };
         console.debug(`${logPrefix} Fetching similar and recommended content for TMDB ID ${tmdbId} (${type})`);
 
         // Only what is enabled, in parallel with the page becoming ready.
-        const options = { signal };
-        const empty = Promise.resolve({ results: [] });
+        const options = { signal, throwOnError: true };
+        let missing = false;
+        const list = async (name: 'similar' | 'recommended', wanted: boolean, films: typeof api.fetchSimilarMovies, shows: typeof api.fetchSimilarTvShows): Promise<unknown> => {
+            if (!wanted) return null;
+            try {
+                return about[name] ??= await (type === 'movie' ? films : shows)(tmdbId, options);
+            } catch (error) {
+                if (isAbort(error)) throw error;
+                console.warn(`${logPrefix} Similar or recommended titles could not be read:`, error);
+                missing ||= isAway(error);
+                return null;
+            }
+        };
         const [similarData, recommendedData, pageReady] = await Promise.all([
-            showSimilar ? (type === 'movie' ? api.fetchSimilarMovies(tmdbId, options) : api.fetchSimilarTvShows(tmdbId, options)) : empty,
-            showRecommended ? (type === 'movie' ? api.fetchRecommendedMovies(tmdbId, options) : api.fetchRecommendedTvShows(tmdbId, options)) : empty,
+            list('similar', showSimilar, api.fetchSimilarMovies, api.fetchSimilarTvShows),
+            list('recommended', showRecommended, api.fetchRecommendedMovies, api.fetchRecommendedTvShows),
             waitForDetailPageReady(signal),
         ]);
         if (signal.aborted) return;
+        if (missing) rowsAgain.later(itemId);
 
         const similarResults: readonly unknown[] = records(record(similarData)?.results);
         const recommendedResults: readonly unknown[] = records(record(recommendedData)?.results);
@@ -213,7 +276,7 @@ async function renderSimilarAndRecommended(itemId: string): Promise<void> {
         }
         if (signal.aborted) return;
 
-        const placed = rows.placeRows(rows.newRun(itemId, signal, { page: pageReady, recommended, similar, sameAccount }));
+        placed = rows.placeRows(rows.newRun(itemId, signal, { page: pageReady, recommended, similar, sameAccount, late: rowsAgain.asked() }), renew);
         // The data is ready and the rows placed or scheduled.
         if (placed && metrics?.metrics?.enabled) metrics.endMeasurement?.('similar-recommended');
     } catch (error) {
@@ -223,6 +286,9 @@ async function renderSimilarAndRecommended(itemId: string): Promise<void> {
             return;
         }
         console.error(`${logPrefix} Error rendering similar and recommended sections:`, error);
+    } finally {
+        if (currentAbortController === controller) loadingItemId = null;
+        if (toGo && !placed && !signal.aborted) rows.removeRows();
     }
 }
 
@@ -287,7 +353,7 @@ function waitForSeasonsHeading(itemId: string, signal: AbortSignal): Promise<HTM
     }, signal, 100, 5000);
 }
 
-/** The season check, which can load after this script: scripts load one by one. */
+/** The season check. more-info-entry.ts publishes it before this script runs; the poll guards a load in which it is not there yet. */
 function waitForChecker(signal: AbortSignal): Promise<UnrequestedSeasonsCheck | null> {
     return pollUntil(() => {
         const check = JE.jellyseerrMoreInfo?.checkForUnrequestedSeasons;
@@ -329,38 +395,51 @@ function buildSeriesRequestMoreButton(tvDetails: JsonRecord, stale: () => boolea
     return button;
 }
 
-/** The Request More check itself; see renderSeriesRequestMoreButton. */
-async function runSeriesRequestMoreCheck(itemId: string): Promise<void> {
+function removeRequestMoreButtons(): void {
+    document.querySelectorAll(`.${REQUEST_MORE_BTN_CLASS}`).forEach(button => {
+        button.parentElement?.classList.remove(REQUEST_MORE_HEADING_CLASS);
+        button.remove();
+    });
+}
+
+/** The Request More check itself; see renderSeriesRequestMoreButton. With `renew` a button on the page stays until it is known whether there is one now. */
+async function runSeriesRequestMoreCheck(itemId: string, renew = false): Promise<void> {
     requestMoreAbortController?.abort();
     const controller = new AbortController();
     requestMoreAbortController = controller;
     const { signal } = controller;
     const sameAccount = identityLease(JE);
     const stale = () => signal.aborted || !sameAccount();
+    let placed = false;
     try {
         if (!JE.pluginConfig?.JellyseerrEnabled || JE.pluginConfig.JellyseerrShowRequestMoreOnSeries === false) return;
         const api = JE.jellyseerrAPI;
         if (!api) return;
-        const status = record(await api.checkUserStatus());
-        if (stale() || !status?.active) return;
-        const { tmdbId, type } = await getTmdbIdFromItem(itemId, signal);
-        if (stale() || !tmdbId || type !== 'tv') return;
-        const tvDetails = await api.fetchTvShowDetails(tmdbId);
+        const status = record(await api.checkUserStatus({ again: requestMoreAgain.asked() }));
+        if (stale()) return;
+        if (!status?.active) {
+            if (status?.reason === 'unreachable') requestMoreAgain.later(itemId);
+            return;
+        }
+        const { tmdbId, type, unanswered } = await getTmdbIdFromItem(itemId, signal);
+        if (stale()) return;
+        if (unanswered) requestMoreAgain.later(itemId);
+        if (!tmdbId || type !== 'tv') return;
+        const tvDetails = await api.fetchTvShowDetails(tmdbId, { skipCache: false, throwOnError: true });
         if (stale() || !isRecord(tvDetails)) return;
 
-        // The check lives in a script that can still be loading on a cold start.
         const checker = await waitForChecker(signal);
         if (stale()) return;
         if (!checker) {
             console.warn(`${requestMoreLogPrefix} checkForUnrequestedSeasons unavailable after 3s, skipping`);
             return;
         }
-        const hasUnrequested = await checker(tvDetails, signal);
+        const hasUnrequested = await checker(tvDetails, signal, { throwOnError: true });
         if (stale()) return;
         const name = filled(tvDetails.name) ?? anyTitle(tvDetails);
         if (!hasUnrequested) {
-            // Negative results count too: each check costs a request to Seerr, and a
-            // viewshow for this item would repeat it. Navigation clears this set.
+            // Negative results count too: each check costs a lookup in Jellyfin and, unless that rules every season
+            // out, a request to Seerr, and a viewshow for this item would repeat them. Navigation clears this set.
             processedRequestMoreItems.add(itemId);
             console.debug(`${requestMoreLogPrefix} No unrequested seasons for "${name}"`);
             return;
@@ -368,18 +447,26 @@ async function runSeriesRequestMoreCheck(itemId: string): Promise<void> {
         const heading = await waitForSeasonsHeading(itemId, signal);
         if (stale()) return;
         if (!heading) {
+            // Jellyfin shows it when it has its own seasons, which can take longer than this waits.
             console.debug(`${requestMoreLogPrefix} Seasons heading not found, skipping`);
+            requestMoreAgain.later(itemId);
             return;
         }
-        if (heading.querySelector(`.${REQUEST_MORE_BTN_CLASS}`)) {
-            processedRequestMoreItems.add(itemId);
+        processedRequestMoreItems.add(itemId);
+        placed = true;
+        const former = heading.querySelector<HTMLElement>(`.${REQUEST_MORE_BTN_CLASS}`);
+        if (former && !renew) return;
+        const button = buildSeriesRequestMoreButton(tvDetails, () => !sameAccount());
+        if (former) {
+            const focused = document.activeElement === former;
+            former.replaceWith(button);
+            if (focused) button.focus();
             return;
         }
         // A class rather than heading.style: discoverable in CSS, and Jellyfin's inline
         // display value on the heading stays as it was.
-        heading.classList.add('je-series-request-more-heading');
-        heading.appendChild(buildSeriesRequestMoreButton(tvDetails, () => !sameAccount()));
-        processedRequestMoreItems.add(itemId);
+        heading.classList.add(REQUEST_MORE_HEADING_CLASS);
+        heading.appendChild(button);
         console.debug(`${requestMoreLogPrefix} Added Request More button for "${name}"`);
     } catch (error) {
         if (isAbort(error)) {
@@ -387,16 +474,19 @@ async function runSeriesRequestMoreCheck(itemId: string): Promise<void> {
             return;
         }
         console.error(`${requestMoreLogPrefix} Error rendering button:`, error);
+        if (!stale() && isAway(error)) requestMoreAgain.later(itemId);
+    } finally {
+        if (renew && !placed && !stale()) removeRequestMoreButtons();
     }
 }
 
 /** Renders the button when a show has unrequested seasons, once per page. */
-function renderSeriesRequestMoreButton(itemId: string): Promise<void> {
+function renderSeriesRequestMoreButton(itemId: string, renew = false): Promise<void> {
     if (processedRequestMoreItems.has(itemId)) return Promise.resolve();
     // Already being checked for this page: share it rather than abort and repeat its lookups.
     const inFlight = requestMoreInFlight.get(itemId);
     if (inFlight) return inFlight;
-    const run: Promise<void> = runSeriesRequestMoreCheck(itemId).finally(() => {
+    const run: Promise<void> = runSeriesRequestMoreCheck(itemId, renew).finally(() => {
         if (requestMoreInFlight.get(itemId) === run) requestMoreInFlight.delete(itemId);
     });
     requestMoreInFlight.set(itemId, run);
@@ -409,30 +499,50 @@ function handleItemDetailsPage(): void {
     // In sync with the rendering cycle rather than after a fixed delay.
     requestAnimationFrame(() => {
         // Not for an item the user has already left: cleanup ran for that navigation before this frame.
-        if (detailsItemIdFromHash() !== itemId) return;
+        if (!running || detailsItemIdFromHash() !== itemId) return;
         void renderSimilarAndRecommended(itemId);
         void renderSeriesRequestMoreButton(itemId);
     });
 }
 
-/** Stops the page's work. A pending row build is kept for the view being left (see deferRows). */
-function cleanup(): void {
+function stopRows(): void {
     currentAbortController?.abort();
     currentAbortController = null;
+    loadingItemId = null;
+    rowsAgain.stop();
+    known = null;
+    processedItems.clear();
+}
+
+function stopRequestMore(): void {
+    requestMoreAgain.stop();
     requestMoreAbortController?.abort();
     requestMoreAbortController = null;
-    processedItems.clear();
     processedRequestMoreItems.clear();
     // The aborted check would otherwise be joined by a run for the same item started before it unwound.
     requestMoreInFlight.clear();
 }
 
+/** Stops the page's work. A pending row build is kept for the view being left (see deferRows). */
+function cleanup(): void {
+    stopRows();
+    stopRequestMore();
+}
+
+/** Takes everything off the pages, those kept in the background included, and what is on its way there. */
+function removeAll(): void {
+    rows.dropWaiting();
+    cleanup();
+    rows.removeRows();
+    removeRequestMoreButtons();
+}
+
 function injectRequestMoreStyles(): void {
-    if (document.getElementById('je-series-request-more-styles')) return;
+    if (document.getElementById(REQUEST_MORE_STYLE)) return;
     const style = document.createElement('style');
-    style.id = 'je-series-request-more-styles';
+    style.id = REQUEST_MORE_STYLE;
     style.textContent = `
-            h2.sectionTitle.sectionTitle-cards.je-series-request-more-heading {
+            h2.sectionTitle.sectionTitle-cards.${REQUEST_MORE_HEADING_CLASS} {
                 display: flex;
                 align-items: center;
                 flex-wrap: wrap;
@@ -441,28 +551,62 @@ function injectRequestMoreStyles(): void {
     document.head.appendChild(style);
 }
 
-function initialize(): void {
+/** The settings the rows depend on; the others here are the Request More button's. */
+const ROW_SETTINGS = ['JellyseerrShowSimilar', 'JellyseerrShowRecommended', 'JellyseerrExcludeLibraryItems', 'JellyseerrExcludeBlocklistedItems'];
+
+/** Brings the shown page up to date in place. A page kept in the background is filled again when it is shown. */
+function refresh(change: LiveChange): void {
+    const itemId = detailsItemIdFromHash();
+    if (change.answers || ROW_SETTINGS.some(name => change.config.has(name))) {
+        rows.dropWaiting();
+        stopRows();
+        rows.removeRows({ hidden: true });
+        if (itemId) void renderSimilarAndRecommended(itemId, true);
+    } else if (change.words) {
+        rows.retitle();
+    }
+    if (change.answers || change.words || change.config.has('JellyseerrShowRequestMoreOnSeries')) {
+        stopRequestMore();
+        if (itemId) void renderSeriesRequestMoreButton(itemId, true);
+    }
+}
+
+const lifecycle = JE.core?.lifecycle?.register('jellyseerr-item-details');
+lifecycle?.onTeardown(cleanup);
+// Everything on the page and in flight belongs to the account that started it.
+JE.session?.onUserChange?.('jellyseerr-item-details', removeAll);
+
+function start(undo: Undo): ((change: LiveChange) => void) | void {
     console.debug(`${logPrefix} Initializing Recommendations and Similar sections`);
+    const navigation = JE.core?.navigation;
+    if (!lifecycle || !navigation) return;
+    running = true;
+    undo(() => {
+        running = false;
+        removeAll();
+        document.getElementById(REQUEST_MORE_STYLE)?.remove();
+    });
     injectRequestMoreStyles();
-    const core = JE.core;
-    if (!core?.lifecycle || !core.navigation) return;
 
     // Teardown runs on every navigation, hashchange, popstate and pushState alike, and is
     // wired first so cleanup always runs before handleItemDetailsPage.
-    const lifecycle = core.lifecycle.register('jellyseerr-item-details');
-    lifecycle.onTeardown(cleanup);
-    lifecycle.teardownOn('navigate');
-    // Everything in flight belongs to the account that started it.
-    JE.session?.onUserChange?.('jellyseerr-item-details', cleanup);
-    core.navigation.onNavigate(() => handleItemDetailsPage());
+    undo(lifecycle.teardownOn('navigate'));
+    undo(navigation.onNavigate(() => handleItemDetailsPage()));
 
     handleItemDetailsPage();
 
-    core.navigation.onViewPage((_view, _element, _hash, _item, rawEvent) => {
+    undo(navigation.onViewPage((_view, _element, _hash, _item, rawEvent) => {
         rows.noteViewItem(rawEvent);
         handleItemDetailsPage();
-    });
+    }));
+    return refresh;
 }
 
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialize);
+const initialize = liveFeature(JE, {
+    name: 'seerr-details-rows', answers: true, words: true,
+    config: ['JellyseerrEnabled', 'JellyseerrShowSimilar', 'JellyseerrShowRecommended', 'JellyseerrExcludeLibraryItems', 'JellyseerrExcludeBlocklistedItems', 'JellyseerrShowRequestMoreOnSeries'],
+    enabled: () => !!JE.pluginConfig?.JellyseerrEnabled,
+    start,
+});
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialize, { once: true });
 else initialize();

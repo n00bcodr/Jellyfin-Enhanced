@@ -1,4 +1,5 @@
 import { SEERR_LOG, seerrDetailsContext, taskScheduler, translator, type SeerrDetailsBridge } from '../../host-details';
+import { openableItemId } from '../../core/library-item';
 import { filled, record, str } from '../domain/json';
 import { detailsHref } from '../domain/links';
 import { createCustomElement } from '../../../shared/dom';
@@ -9,6 +10,7 @@ const logPrefix = `${SEERR_LOG} Seerr Item Details:`;
 // built once that render is painted (see deferRows): an empty marker holds their place
 // after More Like This until then.
 const PENDING_ROWS_CLASS = 'je-seerr-rows-pending';
+const SECTION = '.jellyseerr-details-section';
 // Counted from scheduling, for an item Jellyfin never renders (or a paint after its
 // render that never comes, see afterPaint).
 const NAME_WAIT_MS = 5000;
@@ -29,6 +31,8 @@ export interface RowsRun {
     itemId: string; signal: AbortSignal; sameAccount: () => boolean;
     page: Element | null; detailPageContent: Element; anchor: Element;
     recommended: readonly unknown[]; similar: readonly unknown[];
+    /** Asked for again while the page was read. */
+    late: boolean;
     prebuilt?: Prebuilt | null;
 }
 
@@ -132,6 +136,8 @@ export function createDetailRows(JE: SeerrDetailsBridge, processedItems: Set<str
     const viewItems = new WeakMap<Element, string>();
     // Markers of the builds kept for a view the user left (see deferRows).
     const leftMarkers = new WeakSet<Element>();
+    /** What each row on a page was built from: the same again leaves it as it is, scrolled where it was (see renewRows). */
+    const contents = new WeakMap<Element, { name: RowSpec['name']; results: readonly unknown[] }>();
 
     /** The results a section shows: the exclude-library and Hidden Content filters, read now. */
     function sectionResults(results: readonly unknown[]): readonly unknown[] {
@@ -151,7 +157,7 @@ export function createDetailRows(JE: SeerrDetailsBridge, processedItems: Set<str
 
         const titleElement = document.createElement('h2');
         titleElement.className = 'sectionTitle sectionTitle-cards focuscontainer-x padded-right';
-        titleElement.textContent = title || 'Recommended';
+        titleElement.textContent = title;
         section.appendChild(titleElement);
 
         const scroller = createCustomElement('div', 'emby-scroller');
@@ -180,7 +186,7 @@ export function createDetailRows(JE: SeerrDetailsBridge, processedItems: Set<str
         const card = JE.jellyseerrUI?.createJellyseerrCard ? JE.jellyseerrUI.createJellyseerrCard(item, true, true) : null;
         if (!card) return card;
         const titleLink = card.querySelector<HTMLAnchorElement>('.cardText-first a');
-        const jellyfinMediaId = jellyfinMediaIdOf(item);
+        const jellyfinMediaId = openableItemId(record(record(item)?.mediaInfo));
         if (jellyfinMediaId) {
             card.setAttribute('data-library-item', 'true');
             card.setAttribute('data-jellyfin-media-id', jellyfinMediaId);
@@ -324,11 +330,13 @@ export function createDetailRows(JE: SeerrDetailsBridge, processedItems: Set<str
         insertRows(run, marker);
     }
 
+    const titleOf = (name: RowSpec['name']): string => name === 'Recommended' ? t('jellyseerr_recommended_title', 'Recommended') : t('jellyseerr_similar_title', 'Similar');
+
     /** The rows a run inserts, in order, with what each is built from. */
     function rowSpecs({ recommended, similar }: RowsRun): RowSpec[] {
         const rows: RowSpec[] = [];
-        if (recommended.length > 0) rows.push({ name: 'Recommended', results: recommended.slice(0, 20), title: t('jellyseerr_recommended_title', 'Recommended'), total: recommended.length });
-        if (similar.length > 0) rows.push({ name: 'Similar', results: similar.slice(0, 20), title: t('jellyseerr_similar_title', 'Similar'), total: similar.length });
+        if (recommended.length > 0) rows.push({ name: 'Recommended', results: recommended.slice(0, 20), title: titleOf('Recommended'), total: recommended.length });
+        if (similar.length > 0) rows.push({ name: 'Similar', results: similar.slice(0, 20), title: titleOf('Similar'), total: similar.length });
         return rows;
     }
 
@@ -356,6 +364,7 @@ export function createDetailRows(JE: SeerrDetailsBridge, processedItems: Set<str
         for (const row of rowSpecs(run)) {
             const section = rowSection(run, row);
             if (!section) continue;
+            contents.set(section, { name: row.name, results: sectionResults(row.results) });
             if (before) {
                 before.before(section);
             } else if (row.name === 'Similar') {
@@ -366,6 +375,40 @@ export function createDetailRows(JE: SeerrDetailsBridge, processedItems: Set<str
                 anchor.after(section);
             }
             console.debug(`${logPrefix} Added ${row.name} section with ${row.total} items`);
+        }
+    }
+
+    /** Takes sections away; their cards must be unobserved first: lazy posters hold strong references. */
+    function takeAway(section: Element): void {
+        JE.jellyseerrUI?.releasePosters?.(section);
+        section.remove();
+    }
+
+    /** insertRows where there are rows already: a row that says the same stays. One that comes late goes below it, and pushes nothing down that is being read; what is there stays then whatever it says (a title in it may have been hidden since). */
+    function renewRows(run: RowsRun): void {
+        const { detailPageContent, anchor } = run;
+        const specs = rowSpecs(run);
+        const there = [...detailPageContent.querySelectorAll<HTMLElement>(SECTION)];
+        let previous = anchor;
+        const formerOf = (name: RowSpec['name']) => there.find(section => contents.get(section)?.name === name);
+        const names: RowSpec['name'][] = run.late && !formerOf('Recommended') ? ['Similar', 'Recommended'] : ['Recommended', 'Similar'];
+        for (const name of names) {
+            const former = formerOf(name);
+            const row = specs.find(spec => spec.name === name);
+            const results = row ? sectionResults(row.results) : [];
+            if (former && (run.late || JSON.stringify(results) === JSON.stringify(contents.get(former)?.results))) {
+                previous = former;
+                continue;
+            }
+            const section = row && createJellyseerrSection(results, row.title);
+            if (section) {
+                contents.set(section, { name, results });
+                const focused = former?.contains(document.activeElement);
+                previous.after(section);
+                previous = section;
+                if (focused) section.querySelector<HTMLElement>('a, button')?.focus();
+            }
+            if (former) takeAway(former);
         }
     }
 
@@ -585,7 +628,12 @@ export function createDetailRows(JE: SeerrDetailsBridge, processedItems: Set<str
      * Places a run's rows into its view: at once, or after Jellyfin's render of the item.
      * The item is claimed once they are placed or waiting, so a viewshow run returns early.
      */
-    function placeRows(run: RowsRun): boolean {
+    function placeRows(run: RowsRun, renew = false): boolean {
+        if (renew && run.page && !run.page.classList.contains('hide') && run.sameAccount() && run.detailPageContent.querySelector(SECTION)) {
+            renewRows(run);
+            processedItems.add(run.itemId);
+            return true;
+        }
         if (canDeferRows(run)) {
             // Claimed now, when the rows would otherwise have been inserted. A build that
             // does not happen releases the claim.
@@ -599,15 +647,26 @@ export function createDetailRows(JE: SeerrDetailsBridge, processedItems: Set<str
 
     return {
         placeRows, noteViewItem, shownForOther,
+        /** Builds still waiting come to nothing: a build whose marker is gone inserts no rows (commitLeftRows). */
+        dropWaiting(): void { document.querySelectorAll(`.${PENDING_ROWS_CLASS}`).forEach(marker => { marker.remove(); }); },
+        /** Takes the rows off every details page, or only off those kept in the background. */
+        removeRows({ hidden = false } = {}): void { document.querySelectorAll(`${hidden ? '.libraryPage.hide ' : ''}${SECTION}`).forEach(takeAway); },
+        /** The rows' titles in the language of now; their cards see to themselves. */
+        retitle(): void {
+            for (const section of document.querySelectorAll(SECTION)) {
+                const title = section.querySelector('h2'), name = contents.get(section)?.name;
+                if (title && name) title.textContent = titleOf(name);
+            }
+        },
         /** Rows still waiting on a view Jellyfin has left go to the shown one now. */
         retargetWaiting(itemId: string): void {
             if (waitingRows?.itemId === itemId) waitingRows.retarget();
         },
-        newRun(itemId: string, signal: AbortSignal, found: { page: DetailPage; recommended: readonly unknown[]; similar: readonly unknown[]; sameAccount: () => boolean }): RowsRun {
+        newRun(itemId: string, signal: AbortSignal, found: { page: DetailPage; recommended: readonly unknown[]; similar: readonly unknown[]; sameAccount: () => boolean; late: boolean }): RowsRun {
             const { detailPageContent, moreLikeThisSection } = found.page;
             return {
                 itemId, signal, sameAccount: found.sameAccount, page: moreLikeThisSection.closest('.libraryPage'), detailPageContent,
-                anchor: moreLikeThisSection, recommended: found.recommended, similar: found.similar,
+                anchor: moreLikeThisSection, recommended: found.recommended, similar: found.similar, late: found.late,
             };
         },
     };

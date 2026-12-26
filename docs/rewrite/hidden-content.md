@@ -60,6 +60,10 @@ Known PascalCase fields are decoded without recursively rewriting unknown fields
 or storage keys. Scoped merges and ordinary edits preserve extension fields and
 the earliest hide timestamp, comparing the full stored fractional precision across timezones and accepted legacy clock spellings. Known metadata falls back across aliases when the primary record has missing or empty fields; explicitly supplied edits still win. A missing legacy scope still means global.
 
+A card whose Jellyfin poster does not load shows other artwork and keeps its Jellyfin link
+(`poster-fallback.ts`). Only the server's 404 for that item and user sends its clicks to Seerr: a picture also
+fails when a title has none, or when the network or the server does.
+
 The eight-second Undo toast survives same-account navigation and is disposed on identity change, expiry, replacement or page exit. Undo restores the preceding item records, including aliases, scopes and unknown
 fields, when that operation is still applicable. Per-item edit generations let an
 unchanged refresh retain Undo while rejecting later local or remote edits.

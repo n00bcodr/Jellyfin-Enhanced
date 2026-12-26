@@ -1,6 +1,7 @@
-import type { AdminConfig, JsonObject } from '../admin/config/domain/config';
+import type { AdminConfig, JsonObject, JsonValue } from '../admin/config/domain/config';
 import type { AdminEngine, DashboardSource } from '../admin/config/engine/api';
 import type { WriteOrigin, WriteScope } from '../admin/config/domain/write-scope';
+import type { Live } from '../core/live';
 
 /** Query values ApiClient.getUrl serializes into the address. */
 export type UrlQuery = Readonly<Record<string, string | number | boolean | undefined>>;
@@ -35,19 +36,35 @@ export interface AdminApiClient {
     serverAddress?(): string | null | undefined;
     serverVersion?(): string;
     getPluginConfiguration(pluginId: string): Promise<AdminConfig>;
-    updatePluginConfiguration(pluginId: string, config: AdminConfig): Promise<unknown>;
 }
 
 export type { AlertInput as AlertOptions } from '../admin/config/engine/dialogs';
 
+/** The stored settings, asked for before the page that shows them is built. */
+export interface EarlySettings {
+    readonly answer: Promise<AdminConfig>;
+    /** Who asked: what one account read is not for another. */
+    readonly origin: WriteOrigin;
+    /** When, by performance.now(). */
+    readonly at: number;
+}
+
 /** Where the startup script publishes the engine load it began for the current view. */
 export interface AdminStartup {
+    /** For the first load of this view only, which takes it. */
+    settings: EarlySettings | null;
     /** Resolves with the engine, or rejects when it could not be loaded. */
     engine: Promise<AdminEngine>;
     /** The page view this load belongs to. */
     pageShown: boolean;
     /** Starts the load again after a failure. */
     retry(): Promise<AdminEngine>;
+}
+
+/** Settings that wait for Apply, each with the value it was changed from. */
+export interface KeptChanges {
+    readonly values: AdminConfig;
+    readonly over: Readonly<Record<string, JsonValue>>;
 }
 
 /** Everything the administrator scripts read from the browser's global scope. */
@@ -65,6 +82,12 @@ interface AdminGlobals {
     /** The asset key admin-tags.js was loaded under: its modules stay in memory for the life of the browser tab. */
     jeAdminTagsKey?: string | null;
     testCustomPluginLinks?: readonly CustomPluginLink[];
+    /** What waits for Apply, for the account that changed it. In memory only: it can hold keys. */
+    jeKeptChanges?: (KeptChanges & Pick<WriteOrigin, 'userId' | 'serverId'>) | null;
+    /** Whether something on this page asks before what waits for Apply is lost. */
+    jeKeptGuarded?: boolean;
+    /** What copies of the settings page that are out of sight still save. */
+    jeSettingsSaves?: Set<Promise<void>>;
 }
 
 export interface CustomPluginLink { name: string; icon: string }
@@ -80,6 +103,7 @@ export interface AdminTagsSectionSurface {
     readonly fields?: ReadonlyArray<{ readonly id: string; readonly label?: string; readonly desc?: string; readonly descParams?: Readonly<Record<string, unknown>> }>;
 }
 export interface AdminTagsSurface {
+    loadSections?(version: string): Promise<void>;
     mountTab?(tab: HTMLElement, version: string): Promise<MediaTagsContext | null>;
     /** Runs work in the tab's save queue; the scope it hands over expires on a session change or on completion. */
     holdSaves?<T>(work: (scope: WriteScope) => Promise<T>): Promise<T>;
@@ -92,10 +116,13 @@ export interface AdminTagsSurface {
 export interface MediaTagsHostSurface {
     t?: unknown;
     core?: { tagLayout?: unknown };
-    /** media-tags' facade (features/media-tags/public-api.ts `MediaTagsSettingsUiFacade`, step C4), typed structurally here. */
-    mediaTagsSettingsUi?: { readonly registry?: unknown };
+    /** media-tags' facade (features/media-tags/public-api.ts `MediaTagsSettingsUiFacade`, step C4), typed structurally here. The two members are there once the group "settings-media-tags" has run. */
+    mediaTagsSettingsUi?: { readonly registry?: { readonly createTagPreview?: unknown; readonly tagPortable?: unknown } | undefined };
     adminTags?: AdminTagsSurface;
+    live?: Pick<Live, 'feature'>;
     customPlugins?: { refresh?(): void };
+    /** The component-group loader (bootstrap/loader), absent when the client modules were loaded directly. */
+    loader?: { ensure?(ids: readonly string[]): Promise<void>; state?(): Record<string, 'loading' | 'ready'> };
 }
 
 declare global {
@@ -134,6 +161,36 @@ export function clientOrigin(): WriteOrigin {
         userId: originField(() => client?.getCurrentUserId?.()),
         token: originField(() => client?.accessToken?.()),
     };
+}
+
+/**
+ * Keep what waits for Apply, or forget it (null): Jellyfin drops the page when the administrator goes elsewhere, and the
+ * next copy of it shows these again.
+ */
+export function keepChanges(changes: KeptChanges | null): void {
+    const { userId, serverId } = clientOrigin();
+    globals().jeKeptChanges = changes && { ...changes, userId, serverId };
+}
+
+/** What the account that is signed in left waiting for Apply. Another account's is forgotten. */
+export function keptChanges(): KeptChanges | null {
+    const kept = globals().jeKeptChanges;
+    if (!kept) return null;
+    const { userId, serverId } = clientOrigin();
+    if (kept.userId === userId && kept.serverId === serverId) return kept;
+    if (userId !== null) globals().jeKeptChanges = null;
+    return null;
+}
+
+/** True for the first copy of the settings page only: what waits for Apply outlives the copy it was changed in, so one guard serves them all. */
+export function guardsKeptChanges(): boolean {
+    if (globals().jeKeptGuarded) return false;
+    return globals().jeKeptGuarded = true;
+}
+
+/** Saves of copies of the settings page that are out of sight. The page's scripts run anew in each copy, so they meet here. */
+export function settingsSaves(): Set<Promise<void>> {
+    return globals().jeSettingsSaves ??= new Set();
 }
 
 export function hostDashboard(): DashboardSource {
@@ -210,6 +267,14 @@ export function kefinTweaksConfig(): unknown {
 
 export function mediaTagsSurface(): MediaTagsHostSurface | undefined {
     return globals().JellyfinEnhanced;
+}
+
+/**
+ * Be told when settings were stored, here, in another tab, by another administrator or by the server. Returns what ends
+ * that. Without the loader (its script did not run) nobody tells.
+ */
+export function whenSettingsChange(told: () => void): () => void {
+    return globals().JellyfinEnhanced?.live?.feature({ name: 'settings-page', config: ['*'], answers: true, apply: told }) ?? (() => {});
 }
 
 export function publishTestedPluginLinks(links: readonly CustomPluginLink[]): void {

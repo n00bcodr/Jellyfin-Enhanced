@@ -33,6 +33,8 @@ def load():
         for name, icon in table.items():
             if name in flat:
                 raise SystemExit(f'genre-icons.json: {name!r} appears in two languages ({language})')
+            if name != name.lower():
+                raise SystemExit(f'genre-icons.json: {name!r} is looked up in lower case, so it would never be found')
             flat[name] = icon
     english = names['English']
     icons = {}

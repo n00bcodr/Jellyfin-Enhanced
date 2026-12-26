@@ -66,11 +66,11 @@ public class IntegrationStatusScenesTests
         var scenes = new StatusTagsScenesService(responses, env.Logger);
         using var cancellation = new CancellationTokenSource();
         var refresh = scenes.WarmAsync("key", ["7", "8", "9"], cancellation.Token);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await started.Task.WaitAsync(Until.Hang);
         cancellation.Cancel();
         try
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refresh.WaitAsync(TimeSpan.FromSeconds(5)));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refresh.WaitAsync(Until.Hang));
             Assert.Equal(1, transport.Calls);
             Assert.Null(scenes.Get("key", "7"));
         }
@@ -101,6 +101,42 @@ public class IntegrationStatusScenesTests
         Assert.False(scenes.IsDue("key", "8"));
     }
 
+    /// <summary>
+    /// A movie TMDB no longer has (404), or one answer that is not the keyword list, says nothing about the other
+    /// titles: the pass goes on, and only that title waits. A stale id used to pause the whole library for an hour.
+    /// </summary>
+    [Fact]
+    public async Task OneTitlesOwnFailureDoesNotPauseTheOtherTitles()
+    {
+        using var env = new IntegrationEnvironment();
+        var clock = new Clock();
+        var asked = new List<string>();
+        using var transport = new IntegrationTransport((request, _) =>
+        {
+            var id = request.RequestUri!.AbsolutePath.Split('/')[3];
+            asked.Add(id);
+            return Task.FromResult(id switch
+            {
+                "8" => IntegrationTransport.Response("{\"status_code\":34}", 404),
+                "9" => IntegrationTransport.Response("{}"),
+                _ => IntegrationTransport.Response("{\"keywords\":[{\"name\":\"duringcreditsstinger\"}]}"),
+            });
+        });
+        using var responses = new TmdbResponseCache(transport, clock);
+        var scenes = new StatusTagsScenesService(responses, env.Logger, clock) { RequestInterval = TimeSpan.Zero };
+        await scenes.WarmAsync("key", ["7", "8", "9", "10"], default);
+
+        Assert.Equal(["7", "8", "9", "10"], asked);
+        Assert.Equal(new TagScenes(false, true), scenes.Get("key", "10"));
+        Assert.Equal(new TagScenes(false, false), scenes.Get("key", "8")); // known to have none, as for a movie without keywords
+        Assert.Null(scenes.Get("key", "9")); // unreadable: unknown, never "no scenes"
+        Assert.False(scenes.IsDue("key", "8"));
+        Assert.False(scenes.IsDue("key", "9"));
+        Assert.True(scenes.IsDue("key", "11")); // the provider is not paused
+        clock.Now = clock.Now.AddMinutes(61);
+        Assert.False(scenes.IsDue("key", "8")); // tomorrow
+        Assert.True(scenes.IsDue("key", "9")); // after its hour
+    }
 }
 
 [Collection("Plugin singleton")]
@@ -130,18 +166,20 @@ public class StatusScenesReadTests
         library.Setup(x => x.GetItemById<MediaBrowser.Controller.Entities.BaseItem>(movie.Id, user)).Returns(movie);
         using var cache = new TagCacheService(library.Object, fixture.Core.Paths.Object, Moq.Mock.Of<MediaBrowser.Model.Globalization.ILocalizationManager>(), fixture.Core.Logger,
             new Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.MatroskaLanguageCache(fixture.Core.Paths.Object, fixture.Core.Logger), scenesService: scenes)
-            { ScenesRefreshDelay = TimeSpan.FromSeconds(1) };
+            { ScenesRefreshDelay = TimeSpan.Zero };
+        var queue = BackgroundQueue.Hold(cache, "_scenesWork");
         var controller = ApiAssetTests.Controller(fixture.Core, users.Object, library.Object, cache);
         controller.HttpContext.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
             [new System.Security.Claims.Claim("Jellyfin-UserId", user.Id.ToString())], "test"));
-        var result = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagData(user.Id, [movie.Id.ToString()]));
+        var result = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagData(user.Id, [movie.Id.ToString()]).GetAwaiter().GetResult());
         var json = System.Text.Json.JsonSerializer.SerializeToElement(result.Value);
         Assert.Equal(System.Text.Json.JsonValueKind.Null, json.GetProperty("Items")[0].GetProperty("Scenes").ValueKind);
         Assert.Null(cache.BuildEntryOnDemand(movie)!.Scenes);
         Assert.Null(cache.GetScenes(movie));
         Assert.Equal(0, transport.Calls);
         Assert.Equal(1, cache.PendingScenesRefreshes);
-        await cache.ScenesWorkQueue.WaitAsync(TimeSpan.FromSeconds(5));
+        queue.SetResult();
+        await cache.ScenesWorkQueue.WaitAsync(Until.Hang);
         Assert.Equal(1, transport.Calls);
         Assert.Equal(new TagScenes(true, false), cache.GetScenes(movie));
         Assert.Equal(0, cache.PendingScenesRefreshes);
@@ -162,7 +200,7 @@ public class StatusScenesReadTests
         cache.QueueScenesRefresh([new Movie { ProviderIds = new(StringComparer.OrdinalIgnoreCase) { ["Tmdb"] = "7" } }]);
         Assert.Equal(1, cache.PendingScenesRefreshes);
         cache.Dispose();
-        await cache.ScenesWorkQueue.WaitAsync(TimeSpan.FromSeconds(5));
+        await cache.ScenesWorkQueue.WaitAsync(Until.Hang);
         Assert.Equal(0, transport.Calls);
         Assert.Equal(0, cache.PendingScenesRefreshes);
     }

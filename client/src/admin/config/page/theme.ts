@@ -1,76 +1,74 @@
 import { cdnUrl } from '../../../host/admin-config-host';
+import { isLight, panelColour, readColour } from '../domain/theme-colours';
 import type { PageModules } from './modules';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
 export type ThemeDeps = Pick<PageModules, 'context'>;
 
+/** What other themes call their accent, which Jellyfin's own call --primary-accent-color. */
+const ACCENTS = ['--accentColor', '--jf-palette-primary-main'];
+
+/** Set a property of the page, or remove it. Only a change is written: every element below inherits it. */
+export function setPageProperty(page: HTMLElement, name: string, value: string | null): void {
+    if (page.style.getPropertyValue(name) === (value ?? '')) return;
+    if (value === null) page.style.removeProperty(name);
+    else page.style.setProperty(name, value);
+}
+
 export function createTheme(m: ThemeDeps) {
     const { lifecycle, page } = m.context;
 
-            // Theme detector: Jellyfin's themes hard-swap theme.css (no CSS
-            // variable contract) so we infer dark vs. light from the computed
-            // background-color of <html>. Dark themes return something like
-            // rgb(16,16,16) (sum ~48); the Light theme returns rgb(242,242,242)
-            // (sum 726). Threshold at 450 bins every shipped theme correctly.
-            // We also re-run on `load` in case the theme sheet hadn't applied
-            // by the time our initial check ran, and once more after ~600 ms
-            // to catch late Jellyfin theme swaps during dashboard navigation.
-            function _jeDetectTheme() : void {
-                if (!page) return;
-                // Wrap the read in try/catch — during SPA detach getComputedStyle
-                // can throw InvalidAccessError. If anything goes wrong we fall
-                // back to dark (matches the plugin's previous default) so the
-                // rest of the IIFE's listener wiring isn't aborted by a throw
-                // from this purely cosmetic detector.
-                try {
-                    var bg = getComputedStyle(document.documentElement).backgroundColor;
-                    var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-                    if (!m) {
-                        // Named colors (`black`), `transparent`, or `initial`: can't
-                        // tell light vs. dark reliably. Log once so a future broken
-                        // theme is diagnosable rather than silently dark.
-                        console.warn('[JE] theme detector: document background is unparseable (' + bg + '); defaulting to dark');
-                        page.classList.remove('je-light-theme');
-                        page.classList.add('je-dark-theme');
-                        return;
-                    }
-                    var sum = Number(m[1]) + Number(m[2]) + Number(m[3]);
-                    var isLight = sum > 450;
-                    page.classList.toggle('je-light-theme', isLight);
-                    page.classList.toggle('je-dark-theme',  !isLight);
-                } catch (e) {
-                    console.warn('[JE] theme detection failed, defaulting to dark:', e);
-                    page.classList.remove('je-light-theme');
-                    page.classList.add('je-dark-theme');
-                }
-            }
-
-    /** Runs this module's start-up work, in the page's original order. */
-    function wire(): void {
-            // Point every CDN-backed image on this page at the local plugin CDN route.
-            // Images carry a data-je-cdn="<source>/<path>" attribute instead of a hardcoded
-            // external src, so the browser never contacts an external CDN. jeCdnUrl is
-            // defined in the head <script> above and is base-path-safe.
-            try {
-                document.querySelectorAll<HTMLImageElement>('img[data-je-cdn]').forEach((img) => {
-                    img.src = cdnUrl(img.getAttribute('data-je-cdn') ?? '');
-                });
-            } catch (e) {
-                console.warn('[JE] Failed to rewrite CDN image sources', e);
-            }
-
-            // Next frame, before it paints (the page's first frame already has
-            // the right theme classes): reading the computed background here, in
-            // the middle of the page's insertion, forced an extra style pass.
-            requestAnimationFrame(_jeDetectTheme);
-
-            window.addEventListener('load', _jeDetectTheme, { signal: lifecycle.signal });
-
-            lifecycle.timeout(_jeDetectTheme, 600);
+    function useLightText(light: boolean): void {
+        page.classList.toggle('je-light-theme', light);
+        page.classList.toggle('je-dark-theme', !light);
     }
 
-    return {
-        wire,
+    /**
+     * Jellyfin's themes swap a whole stylesheet and share no variables, so light or dark is read from the page's
+     * background, the colour of what covers it from the theme's own menu, and the accent from the names themes use.
+     * A page that is being taken away can throw here; then it stays dark, as it was before.
+     */
+    function follow(): void {
+        try {
+            const root = getComputedStyle(document.documentElement);
+            const background = readColour(root.backgroundColor);
+            if (!background) console.warn('[JE] theme detector: document background is unparseable (' + root.backgroundColor + '); defaulting to dark');
+            useLightText(!!background && isLight(background));
 
-    };
+            const named = (name: string): boolean => root.getPropertyValue(name).trim() !== '';
+            const accent = named('--primary-accent-color') ? undefined : ACCENTS.find(named);
+            setPageProperty(page, '--primary-accent-color', accent ? `var(${accent})` : null);
+
+            const menu = document.querySelector('.MuiDrawer-paper');
+            const over = menu && readColour(getComputedStyle(menu).backgroundColor);
+            setPageProperty(page, '--jea-panel', over && background ? panelColour(over, background) : null);
+        } catch (error) {
+            console.warn('[JE] theme detection failed, defaulting to dark:', error);
+            useLightText(false);
+        }
+    }
+
+    /** Images carry data-je-cdn="<source>/<path>" instead of an external src, so the browser never contacts a CDN. */
+    function showImages(): void {
+        try {
+            document.querySelectorAll<HTMLImageElement>('img[data-je-cdn]:not([src])').forEach(img => {
+                // Nearly all are on other tabs, the large screenshots in closed boxes: fetched when they come into view.
+                img.setAttribute('loading', 'lazy');
+                img.src = cdnUrl(img.getAttribute('data-je-cdn') ?? '');
+            });
+        } catch (e) {
+            console.warn('[JE] Failed to rewrite CDN image sources', e);
+        }
+    }
+
+    /** Runs this module's start-up work, before the page's first picture. */
+    function wire(): void {
+        showImages();
+        page.addEventListener('pageshow', () => { lifecycle.frame(follow); }, { signal: lifecycle.signal });
+        // The theme's stylesheet may arrive after the page, and is swapped late on the way in from another part of Jellyfin.
+        window.addEventListener('load', follow, { signal: lifecycle.signal });
+        lifecycle.timeout(follow, 600);
+    }
+
+    return { wire, follow, showImages };
 }

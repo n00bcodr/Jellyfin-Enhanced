@@ -1,9 +1,14 @@
 import { mediaTagsSurface } from '../../../host/admin-config-host';
 import type { PageModules } from './modules';
-import { asHtml, needControl, needHtml, needInput, plainLabel } from './dom';
+import { asHtml, needHtml, needInput, plainLabel } from './dom';
+import { createSearchIndex } from './search-index';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
 export type SearchDeps = Pick<PageModules, 'context' | 'links' | 'mediaTagsTab' | 'tabs'>;
+
+/** How long the search waits for the next letter: at least, and on the slowest device. */
+const SHORTEST_WAIT_MS = 50;
+const LONGEST_WAIT_MS = 300;
 
 export function createSearch(m: SearchDeps) {
     const { form, lifecycle } = m.context;
@@ -25,31 +30,42 @@ export function createSearch(m: SearchDeps) {
 
             let currentMatchIdx = -1;
 
+            /** How often the query is in the settings found. */
+            let matchCount = 0;
+
+            /** The marks, once every one of them is there. */
             let allMatches: HTMLElement[] = [];
+
+            /** The texts to mark, by the section they are in, for the sections whose texts are not marked yet. */
+            const unmarked = new Map<Element, Text[]>();
+
+            let marked = '';
+
+            /** Told of the sections that come on screen, or within a screen of it. Null where the browser cannot tell. */
+            const onScreen = typeof IntersectionObserver !== 'function' ? null : lifecycle.track(new IntersectionObserver(entries => {
+                markTexts(entries.filter(entry => entry.isIntersecting).map(entry => entry.target));
+            }, { rootMargin: '100% 0px' }));
 
             let searchDebounce: ReturnType<typeof setTimeout> | undefined;
 
-            /**
-             * Collects searchable text from an element, including IDs, names, and data attributes.
-             * @param {HTMLElement} element - The DOM element to extract text from
-             * @returns {string} Lowercase concatenation of text content and attribute values
-             */
-            function getSearchableText(element: Element) : string {
-                var text = element.textContent.toLowerCase();
-                element.querySelectorAll<HTMLElement>('[id], [name], [data-text], [data-icon]').forEach(function(el) {
-                    if (el.id) text += ' ' + el.id.toLowerCase();
-                    const name = el.getAttribute('name');
-                if (name) text += ' ' + name.toLowerCase();
-                    if (el.dataset.text) text += ' ' + el.dataset.text.toLowerCase();
-                    if (el.dataset.icon) text += ' ' + el.dataset.icon.toLowerCase();
-                });
-                return text;
-            }
+            /** How long the page was busy with the last search, until it was painted. Somebody typing gets as long for the next letters. */
+            let busyMs = SHORTEST_WAIT_MS;
+
+            const index = createSearchIndex(form, lifecycle);
 
             /**
              * Removes all search highlight marks and restores original text nodes.
              */
             function clearHighlights() : void {
+                unmarked.clear();
+                onScreen?.disconnect();
+                index.marking(removeMarks);
+                allMatches = [];
+                matchCount = 0;
+                currentMatchIdx = -1;
+            }
+
+            function removeMarks() : void {
                 form.querySelectorAll<HTMLElement>('.je-search-match').forEach(mark => {
                     const parent = mark.parentNode;
                     if (!parent) return;
@@ -69,91 +85,71 @@ export function createSearch(m: SearchDeps) {
                     parent.removeChild(wrap);
                     parent.normalize();
                 });
-                allMatches = [];
-                currentMatchIdx = -1;
+            }
+
+            /** A text with the query in it, and whether the marks need one box around them. */
+            interface Match { node: Text; boxed: boolean }
+
+            /** The texts of a section that contain the query. Only reads. */
+            function matchesIn(element: Element, query: string) : Text[] {
+                return index.texts(element).filter(({ node, lower }) => {
+                    const owner = lower.includes(query) ? node.parentElement : null;
+                    return owner && !SKIP_TAGS.has(owner.tagName)
+                        && !owner.closest('.je-search-tab-label, .dep-hint-text, .dep-required-icon, .je-dep-banner, [class*="parent-hint-"]');
+                }).map(({ node }) => node);
             }
 
             /**
-             * Walks text nodes in an element and wraps query matches in highlight mark elements.
-             * @param {HTMLElement} element - The container to search within
-             * @param {string} query - Lowercase search term to highlight
+             * Which texts lie directly in a flex or grid container: split into marks and text, each part would become an
+             * item of its own there and be moved apart (a <summary> with space-between would draw "Auto Sea" and "son
+             * Requests" at its two ends), so those get one box around them. Every style is read here, before the first
+             * mark is written: read between two marks, each one costs a style and layout pass of the whole page. In a
+             * section that is not on screen, whose style the browser has not worked out, reading one costs that too.
              */
-            function highlightTextIn(element: Element, query: string) : void {
-                const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
-                    acceptNode: function(node) {
-                        const owner = node.parentElement;
-                        if (!owner || SKIP_TAGS.has(owner.tagName)) return NodeFilter.FILTER_REJECT;
-                        if (owner.closest('.je-search-match, .je-search-tab-label, .dep-hint-text, .dep-required-icon, .je-dep-banner, [class*="parent-hint-"]'))
-                            return NodeFilter.FILTER_REJECT;
-                        return NodeFilter.FILTER_ACCEPT;
+            function withBoxes(nodes: readonly Text[]) : Match[] {
+                const flexible = new Map<Element, boolean>();
+                return nodes.map(node => {
+                    const parent = node.parentElement;
+                    if (!parent) return { node, boxed: false };
+                    let boxed = flexible.get(parent);
+                    if (boxed === undefined) {
+                        boxed = /(flex|grid)$/.test(getComputedStyle(parent).display);
+                        flexible.set(parent, boxed);
                     }
+                    return { node, boxed };
                 });
-                var textNodes: Node[] = [];
-                while (walker.nextNode()) textNodes.push(walker.currentNode);
+            }
 
-                // Per-parent display cache. getComputedStyle forces style
-                // recomputation and — called naively once per text node during
-                // a big search — caused the settings search to feel
-                // extremely laggy on every keystroke. Most matches in a
-                // fieldset share a parent (e.g., all text nodes inside one
-                // .fieldDescription), so a WeakMap keyed on the parent
-                // element cuts the call count to one per distinct parent.
-                var parentDisplayCache = new WeakMap<Element, boolean>();
-                function isFlexOrGridParent(parent: Element): boolean {
-                    const cached = parentDisplayCache.get(parent);
-                if (cached !== undefined) return cached;
-                    var d = getComputedStyle(parent).display;
-                    var flex = /(flex|grid)$/.test(d);
-                    parentDisplayCache.set(parent, flex);
-                    return flex;
+            /** Wraps every occurrence of the query in a text in a highlight mark. Only writes. */
+            function highlight({ node, boxed }: Match, query: string) : void {
+                const text = node.data;
+                const lower = text.toLowerCase();
+                const frag = document.createDocumentFragment();
+                let last = 0;
+                for (let at = lower.indexOf(query); at !== -1; at = lower.indexOf(query, last)) {
+                    if (at > last) frag.append(text.substring(last, at));
+                    const mark = document.createElement('mark');
+                    mark.className = 'je-search-match';
+                    mark.textContent = text.substring(at, at + query.length);
+                    frag.append(mark);
+                    last = at + query.length;
                 }
+                if (last < text.length) frag.append(text.substring(last));
+                if (boxed && frag.childNodes.length > 1) {
+                    const box = document.createElement('span');
+                    box.className = 'je-search-wrap';
+                    box.append(frag);
+                    node.replaceWith(box);
+                } else {
+                    node.replaceWith(frag);
+                }
+            }
 
-                textNodes.forEach(function(node) {
-                    var text = node.textContent ?? '';
-                    var lower = text.toLowerCase();
-                    if (!lower.includes(query)) return;
-
-                    var frag = document.createDocumentFragment();
-                    var last = 0;
-                    var idx;
-                    while ((idx = lower.indexOf(query, last)) !== -1) {
-                        if (idx > last) frag.appendChild(document.createTextNode(text.substring(last, idx)));
-                        var mark = document.createElement('mark');
-                        mark.className = 'je-search-match';
-                        mark.textContent = text.substring(idx, idx + query.length);
-                        frag.appendChild(mark);
-                        last = idx + query.length;
-                    }
-                    if (last < text.length) frag.appendChild(document.createTextNode(text.substring(last)));
-
-                    // If the text node lives directly inside a flex/grid
-                    // container, splitting it into mark + remainder nodes
-                    // creates multiple flex/grid items. Those items then
-                    // get repositioned by justify-content / align-items on
-                    // the parent — e.g. a <summary> with space-between
-                    // would spread the <mark> to the start and the
-                    // trailing text to the end, splitting "Auto Season
-                    // Requests" into "Auto Sea" . "son Requests" on a
-                    // search for "auto sea". Wrap in an inline span so
-                    // the parent still sees a single child.
-                    //
-                    // Order the checks cheap-first: childNodes.length is
-                    // an O(1) lookup with no style side-effects, while
-                    // isFlexOrGridParent triggers getComputedStyle on a
-                    // cache miss. If the fragment has only one child
-                    // (the whole text matched exactly), no splitting
-                    // happens and we can skip the style check entirely.
-                    var parent = node.parentNode;
-                    if (!parent) return;
-                if (frag.childNodes.length > 1 && parent instanceof Element && isFlexOrGridParent(parent)) {
-                        var wrapper = document.createElement('span');
-                        wrapper.className = 'je-search-wrap';
-                        wrapper.appendChild(frag);
-                        parent.replaceChild(wrapper, node);
-                    } else {
-                        parent.replaceChild(frag, node);
-                    }
-                });
+            /** Marks what was found in these sections. */
+            function markTexts(sections: readonly Element[]) : void {
+                const matches = withBoxes(sections.flatMap(section => unmarked.get(section) ?? []));
+                sections.forEach(section => unmarked.delete(section));
+                index.marking(() => matches.forEach(match => highlight(match, marked)));
             }
 
             /**
@@ -161,6 +157,8 @@ export function createSearch(m: SearchDeps) {
              * @param {number} index - Zero-based index of the match to navigate to
              */
             function goToMatch(index: number) : void {
+                markTexts([...unmarked.keys()]);
+                if (allMatches.length === 0) allMatches = Array.from(form.querySelectorAll<HTMLElement>('.je-search-match'));
                 if (allMatches.length === 0) return;
                 if (currentMatchIdx >= 0 && currentMatchIdx < allMatches.length) {
                     allMatches[currentMatchIdx]?.classList.remove('je-search-match-active');
@@ -246,13 +244,14 @@ export function createSearch(m: SearchDeps) {
             /**
              * Filters visible sections by query, highlights matches, and updates the match counter.
              * @param {string} query - The search term entered by the user
+             * @returns Whether it searched: not without a word, or for one or two letters.
              */
-            function performSearch(query: string) : void {
+            function performSearch(query: string) : boolean {
                 query = query.toLowerCase().trim();
 
                 if (!query) {
                     if (isSearchMode) exitSearchMode();
-                    return;
+                    return false;
                 }
 
                 // Short queries match thousands of text nodes across the
@@ -267,43 +266,36 @@ export function createSearch(m: SearchDeps) {
                     searchCount.textContent = 'Type 3+ characters to search';
                     searchCount.style.display = 'block';
                     searchClear.style.display = 'block';
-                    return;
+                    return false;
                 }
 
                 if (!isSearchMode) enterSearchMode();
 
                 clearHighlights();
-                let sectionCount = 0;
+                // Everything is looked up first and written after, so the page is styled and laid out once.
+                const sections = Array.from(m.tabs.tabContents).flatMap(tabContent => Array.from(tabContent.querySelectorAll<HTMLElement>(':scope > fieldset'), fieldset => {
+                    const { all, boxes } = index.words(fieldset);
+                    const found = all.includes(query);
+                    return { tabContent, fieldset, found, details: found ? boxes.map(box => ({ detail: box.detail, found: box.all.includes(query) })) : [] };
+                }));
+                const found = sections.filter(section => section.found);
+                const sectionCount = found.length;
+                marked = query;
+                found.forEach(({ fieldset }) => {
+                    const texts = matchesIn(fieldset, query);
+                    if (texts.length) unmarked.set(fieldset, texts);
+                    texts.forEach(text => { matchCount += text.data.toLowerCase().split(query).length - 1; });
+                });
 
-                m.tabs.tabContents.forEach(tabContent => {
-                    let tabHasMatch = false;
-                    const fieldsets = tabContent.querySelectorAll<HTMLElement>(':scope > fieldset');
-
-                    fieldsets.forEach(fieldset => {
-                        const fullText = getSearchableText(fieldset);
-
-                        if (!fullText.includes(query)) {
-                            fieldset.classList.add('je-search-hidden');
-                            return;
-                        }
-
-                        fieldset.classList.remove('je-search-hidden');
-                        tabHasMatch = true;
-                        sectionCount++;
-
-                        const detailsEls = fieldset.querySelectorAll<HTMLDetailsElement>('details');
-                        detailsEls.forEach(detail => {
-                            if (getSearchableText(detail).includes(query)) {
-                                detail.classList.remove('je-search-hidden');
-                                detail.open = true;
-                            } else {
-                                detail.classList.add('je-search-hidden');
-                            }
-                        });
-
-                        highlightTextIn(fieldset, query);
+                sections.forEach(({ fieldset, found: shown, details }) => {
+                    fieldset.classList.toggle('je-search-hidden', !shown);
+                    details.forEach(({ detail, found: open }) => {
+                        detail.classList.toggle('je-search-hidden', !open);
+                        if (open) detail.open = true;
                     });
-
+                });
+                m.tabs.tabContents.forEach(tabContent => {
+                    const tabHasMatch = found.some(section => section.tabContent === tabContent);
                     tabContent.style.display = tabHasMatch ? 'block' : 'none';
 
                     // Rank tab-contents whose tab button's label itself
@@ -314,18 +306,16 @@ export function createSearch(m: SearchDeps) {
                     // The CSS .je-tab-name-match rule (flex order: -1)
                     // does the actual reordering in the form container.
                     const btn = asHtml(document.querySelector('.jellyfin-tab-button[data-tab="' + tabContent.id + '"]'));
-                    let tabLabel = tabContent.id.toLowerCase();
-                    if (btn) {
-                        tabLabel = plainLabel(btn).toLowerCase();
-                    }
+                    const tabLabel = (btn ? plainLabel(btn) : tabContent.id).toLowerCase();
                     tabContent.classList.toggle('je-tab-name-match', tabHasMatch && tabLabel.includes(query));
                 });
 
-                allMatches = Array.from(form.querySelectorAll<HTMLElement>('.je-search-match'));
-                currentMatchIdx = -1;
+                // Only what the administrator comes to is marked: a word can be in hundreds of texts on all the tabs.
+                if (onScreen) unmarked.forEach((_texts, section) => { onScreen.observe(section); });
+                else markTexts([...unmarked.keys()]);
 
-                if (allMatches.length > 0) {
-                    searchCount.textContent = '0 of ' + allMatches.length;
+                if (matchCount > 0) {
+                    searchCount.textContent = '0 of ' + matchCount;
                 } else {
                     searchCount.textContent = sectionCount > 0
                         ? sectionCount + ' section' + (sectionCount !== 1 ? 's' : '') + ' found'
@@ -334,6 +324,35 @@ export function createSearch(m: SearchDeps) {
                 searchCount.style.display = 'block';
                 searchClear.style.display = 'block';
                 searchMediaTags(query);
+                return true;
+            }
+
+            /** A line of the list under the form: a press ends the search and opens the Media Tags tab, at the setting when it names one. */
+            function mediaTagsLine(label: string, below: string, setting?: { tab: string; group: string | null; id: string }) : HTMLButtonElement {
+                const line = document.createElement('button');
+                line.type = 'button';
+                line.className = 'je-mt-search-hit';
+                const title = document.createElement('strong');
+                title.textContent = label;
+                const sub = document.createElement('span');
+                sub.textContent = below;
+                line.append(title, sub);
+                line.addEventListener('click', function () {
+                    clearTimeout(searchDebounce);
+                    searchInput.value = '';
+                    performSearch('');
+                    void m.mediaTagsTab.jeOpenMediaTags(setting?.tab, setting?.group, false).then(function () {
+                        if (setting) lifecycle.timeout(function () {
+                            // Found by its data, not by a selector built from the id.
+                            const row = Array.from(document.querySelectorAll<HTMLElement>('#media-tags [data-field-row]')).find(r => r.dataset.fieldRow === setting.id);
+                            if (!row) return;
+                            row.scrollIntoView({ block: 'center' });
+                            const ctl = row.querySelector<HTMLElement>('input, select, textarea');
+                            if (ctl) ctl.focus({ preventScroll: true });
+                        }, 150);
+                    });
+                });
+                return line;
             }
 
             /**
@@ -344,15 +363,23 @@ export function createSearch(m: SearchDeps) {
             function searchMediaTags(query: string) : void {
                 const box = asHtml(document.getElementById('jeMtSearchResults'));
                 if (!box) return;
-                // Drawn already: its declarations are there to read. Mounting it again would read the whole
-                // configuration (and reload the tab) for every query typed.
-                const drawn = mediaTagsSurface()?.adminTags?.current?.();
-                void (drawn ? Promise.resolve(drawn) : m.mediaTagsTab.jeMountMediaTags()).then(function (ctx) {
+                // Nothing in the form: what the count says depends on this search, which may have to wait for the tab's files.
+                const onlyHere = searchCount.textContent === 'No results';
+                const count = (text: string): void => { if (onlyHere) searchCount.textContent = text; };
+                count('Searching\u2026');
+                box.hidden = true; // What it lists is of the search before.
+                void m.mediaTagsTab.jeDeclareMediaTags().then(function (declared) {
                     // A newer query replaced this one, or the view is gone.
                     if (lifecycle.disposed || searchInput.value.toLowerCase().trim() !== query) return;
                     const at = mediaTagsSurface()?.adminTags;
                     const sections = at?.sections;
-                    if (!ctx || !at || !sections) { box.hidden = true; return; }
+                    if (!declared || !at || !sections) {
+                        // Their files did not arrive, or are of another version. The tab says which, and has the way on.
+                        box.replaceChildren(mediaTagsLine('The Media Tags settings were not searched', 'Their files did not load. Open Media Tags to see why.'));
+                        box.hidden = false;
+                        count('Not all searched');
+                        return;
+                    }
                     const t = function (text: string | undefined, params?: Readonly<Record<string, unknown>>) : string {
                         try { return String(at.fmt ? at.fmt(text ?? '', params) : text ?? ''); } catch (e) { return String(text ?? ''); }
                     };
@@ -372,48 +399,30 @@ export function createSearch(m: SearchDeps) {
                         });
                     });
                     box.textContent = '';
-                    if (!hits.length) { box.hidden = true; return; }
+                    if (!hits.length) { box.hidden = true; count('No results'); return; }
                     const head = document.createElement('div');
                     head.className = 'je-search-tab-label';
                     head.textContent = 'Media Tags';
                     box.appendChild(head);
                     hits.slice(0, 40).forEach(function (h) {
-                        const b = document.createElement('button');
-                        b.type = 'button';
-                        b.className = 'je-mt-search-hit';
-                        const title = document.createElement('strong');
-                        title.textContent = h.label;
-                        const sub = document.createElement('span');
-                        sub.textContent = h.where;
-                        b.appendChild(title);
-                        b.appendChild(sub);
-                        b.addEventListener('click', function () {
-                            clearTimeout(searchDebounce);
-                            searchInput.value = '';
-                            performSearch('');
-                            void m.mediaTagsTab.jeOpenMediaTags(h.tab, h.group, false).then(function () {
-                                lifecycle.timeout(function () {
-                                    // Found by its data, not by a selector built from the id.
-                                    const row = Array.from(document.querySelectorAll<HTMLElement>('#media-tags [data-field-row]')).find(r => r.dataset.fieldRow === h.id);
-                                    if (!row) return;
-                                    row.scrollIntoView({ block: 'center' });
-                                    const ctl = row.querySelector<HTMLElement>('input, select, textarea');
-                                    if (ctl) ctl.focus({ preventScroll: true });
-                                }, 150);
-                            });
-                        });
-                        box.appendChild(b);
+                        box.appendChild(mediaTagsLine(h.label, h.where, h));
                     });
                     box.hidden = false;
-                    if (searchCount.textContent === 'No results') searchCount.textContent = hits.length + ' in Media Tags';
+                    count(hits.length + ' in Media Tags');
                 });
             }
 
     /** Runs this module's start-up work, in the page's original order. */
     function wire(): void {
+            searchInput.addEventListener('focus', () => index.readAhead(Array.from(m.tabs.tabContents).flatMap(tab => Array.from(tab.querySelectorAll(':scope > fieldset')))));
+
             searchInput.addEventListener('input', () => {
                 clearTimeout(searchDebounce);
-                searchDebounce = setTimeout(() => performSearch(searchInput.value), 300);
+                searchDebounce = setTimeout(() => {
+                    const began = performance.now();
+                    if (!performSearch(searchInput.value)) return;
+                    lifecycle.frame(() => lifecycle.timeout(() => { busyMs = Math.min(LONGEST_WAIT_MS, Math.max(SHORTEST_WAIT_MS, performance.now() - began)); }, 0));
+                }, busyMs);
             });
 
             searchInput.addEventListener('keydown', (e) => {
@@ -424,7 +433,7 @@ export function createSearch(m: SearchDeps) {
                     searchInput.blur();
                 } else if (e.key === 'Enter') {
                     e.preventDefault();
-                    if (allMatches.length > 0) {
+                    if (matchCount > 0) {
                         goToMatch(currentMatchIdx + (e.shiftKey ? -1 : 1));
                     }
                 }

@@ -9,9 +9,6 @@
     "X1 sectionHtml": 3,
     "X1 showIfWrapper": 2
   },
-  "client/src/admin/config/page/save.ts": {
-    "X1 createSave.wire": 1
-  },
   "client/src/admin/config/sections/display.ts": {
     "X1 defineDisplay.UL": 1
   },
@@ -26,17 +23,12 @@
     "X1 renderRow": 1,
     "X1 renderSection": 2
   },
-  "client/src/features/activity/colored-activity-icons.ts": {
-    "X1 updateActivityIcons": 1
-  },
   "client/src/features/bookmarks/bookmarks.ts": {
-    "X1 install.createBookmarkMarkers": 1,
     "X1 install.showBookmarkModal": 3
   },
   "client/src/features/bookmarks/library-items.ts": {
     "X1 install.formatTimestamp": 1,
-    "X1 install.playItemAtTime": 1,
-    "X1 install.renderBookmarkItems": 4
+    "X1 install.playItemAtTime": 1
   },
   "client/src/features/bookmarks/library-modals.ts": {
     "X1 install.formatTimestamp": 1,
@@ -59,9 +51,6 @@
   "client/src/features/chrome/theme-selector.ts": {
     "X1 createThemeSelector.notify": 1
   },
-  "client/src/features/details-providers/awards.ts": {
-    "X1 initializeAwardsScript.escapeHtml": 1
-  },
   "client/src/features/details-providers/doesthedogdie.ts": {
     "X1 initializeDoesTheDogDieScript.openPicker": 1
   },
@@ -80,20 +69,13 @@
     "X1 install.renderDownloadCard": 1,
     "X1 install.renderIssueCard": 1,
     "X1 install.renderRequestCard": 1,
-    "X1 install.renderSeasonPackCard": 4
+    "X1 install.renderSeasonPackCard": 1
   },
   "client/src/features/downloads/render.ts": {
-    "X1 install.buildHistorySection": 4,
-    "X1 install.buildIssuesSection": 4,
-    "X1 install.buildRequestsSection": 4,
-    "X1 install.renderPage": 6,
     "X1 install.renderSection": 1
   },
   "client/src/features/hidden-content/features-remove-home.ts": {
     "X1 buildNativeActionSheetItem": 3
-  },
-  "client/src/features/hidden-content/hidden-content-page-render.ts": {
-    "X1 renderPage": 1
   },
   "client/src/features/media-tags/admin/fields.ts": {
     "X1 fieldHtml": 12,
@@ -160,8 +142,7 @@
     "X1 own": 1
   },
   "client/src/features/media-tags/editor/tag-item-editor.ts": {
-    "X1 createItemEditor.open": 1,
-    "X1 createItemEditor.open.renderGroups.rowHtml": 14
+    "X1 createItemEditor.open": 1
   },
   "client/src/features/media-tags/settings/ui-panel-media-tags.ts": {
     "X1 docsAnchor": 1,
@@ -201,9 +182,6 @@
   "client/src/features/seerr/core/modal.ts": {
     "X1 installModal.create": 1
   },
-  "client/src/features/seerr/core/runtime.ts": {
-    "X1 toast": 1
-  },
   "client/src/features/seerr/core/ui/badges.ts": {
     "X1 installBadges.appendBadgeIcon": 1,
     "X1 installBadges.setStatusBadge": 1
@@ -235,7 +213,6 @@
     "X1 buildMediaFacts": 2
   },
   "client/src/features/seerr/details/moreinfo/init-entry.ts": {
-    "X1 open": 2,
     "X1 showModal": 1
   },
   "client/src/features/seerr/details/moreinfo/render-entry.ts": {
@@ -247,9 +224,6 @@
   },
   "client/src/features/settings-panel/ui-panel-resize.ts": {
     "X1 installUiPanelResize.buildPanelSizeControlsHtml.preset": 1
-  },
-  "client/src/features/settings-panel/ui-panel-settings.ts": {
-    "X1 installUiPanelSettings.wireSettingsListeners.addSettingToggleListener": 1
   },
   "client/src/features/settings-panel/ui-panel-template.ts": {
     "X1 installUiPanelTemplate.buildPanelHtml": 127,

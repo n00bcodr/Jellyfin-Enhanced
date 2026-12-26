@@ -1,17 +1,9 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
+const { test, expect, openPreview, PREVIEW_PAGE } = require('./helpers/tag-page.cjs');
 const { detectTagClipping } = require('./helpers/tag-clipping.cjs');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
-const english = require('../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json');
 
 // Per-kind opacity and size (core/tag-layout.js kind looks), drawn by the real layout and tag stylesheets in the
 // settings hub's preview: each kind changes alone, today's look is untouched at 100%, and mixed sizes in one stack
 // or row stay fitted (no chip clipped, spilled, overlapping or off its card).
-
-const FILES = ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js',
-  'tags/tag-layout-styles.js', 'tags/rating-sources.js', 'tags/status-vocabulary.js', 'tags/statustags.js', 'tags/qualitytags.js',
-  'tags/ratingtags.js', 'tags/ageratingtags.js', 'tags/languagetags.js', 'tags/genretags.js',
-  'enhanced/settingspanel/ui-panel-tag-editor.js', 'enhanced/settingspanel/ui-panel-tag-preview.js'];
 
 const GROUPS_ON = { statusTagsEnabled: true, statusTagsTrending: true, qualityTagsEnabled: true, ratingTagsEnabled: true,
   languageTagsEnabled: true, languageTagsStyle: 'codes', languageTagsShowSubtitles: true, genreTagsEnabled: true, ageRatingTagsEnabled: true };
@@ -22,36 +14,24 @@ const MIXED = [
   { kind: 'rating', opacity: 40, scale: 70 }, { kind: 'status', scale: 180 }, { kind: 'genre', scale: 50 }, { kind: 'ageRating', opacity: 10 },
 ];
 
-async function setup(page, width = 262) {
-  await page.setContent(`<style>body{margin:0;padding:8px;font-family:Arial,sans-serif;background:#111;color:#fff}*,*::before,*::after{transition:none!important}</style><div id="jellyfin-enhanced-panel"><div id="preview" style="width:${width}px"></div></div>`);
-  await page.evaluate(({ english, settings }) => {
-    window.JellyfinEnhanced = { core: {}, helpers: {}, pluginConfig: {}, currentSettings: { tagLayoutSettingsVersion: 1, ...settings },
-      t: (key, params = {}) => Object.entries(params).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, v), english[key] || key),
-      tagPipeline: { registerRenderer() {}, clearProcessed() {}, scheduleScan() {} } };
-  }, { english, settings: GROUPS_ON });
-  for (const file of FILES) await page.addScriptTag({ path: path.join(root, file) });
+async function setup(page) {
+  await openPreview(page, { width: 262, settings: GROUPS_ON,
+    css: `${PREVIEW_PAGE}body{font-family:Arial,sans-serif;background:#111;color:#fff}*,*::before,*::after{transition:none!important}` });
+  /**
+   * Redraw with these settings and settle the fitting pass and the whole-pixel pass: the boxes read are those the page
+   * comes to rest in (with the containers' nudges, where the browser has any).
+   */
   await page.evaluate(() => {
-    window.preview = window.JellyfinEnhanced.internals.enhancedUi.createTagPreview(document.querySelector('#preview'), {});
+    window.draw = async (settings) => {
+      Object.assign(window.JellyfinEnhanced.currentSettings, settings);
+      window.preview.refresh();
+      await window.jeTest.gridKnown();
+      await window.jeTest.settle({ snap: true });
+    };
   });
-  await page.mouse.move(0, 0);
 }
 
-/** Redraw with these settings and settle the fitting pass and the whole-pixel pass. */
-async function draw(page, settings) {
-  await page.evaluate(async (settings) => {
-    const JE = window.JellyfinEnhanced;
-    Object.assign(JE.currentSettings, settings);
-    window.preview.refresh();
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    JE.core.tagLayout.flushFit();
-    // The whole-pixel pass follows a fit after the next paint, in idle time: settled here too, so the boxes read
-    // are those the page comes to rest in (with the containers' nudges, where the browser has any), however busy
-    // the machine is.
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    JE.core.tagLayout.flushSnap();
-    document.querySelectorAll('.je-mtp-card').forEach((card) => card.classList.toggle('je-tag-reveal', !!settings.hover));
-  }, settings);
-}
+const draw = (page, settings) => page.evaluate((settings) => window.draw(settings), settings);
 
 /** The first poster sample's chips: kind, rendered font size, opacity and box. */
 function chipsOf(page) {
@@ -125,23 +105,29 @@ const MILD = [{ kind: 'resolution', scale: 150 }, { kind: 'audio', opacity: 50 }
 const LEGACY_STACK = new Set(['tl', 'tr', 'bl', 'br']);
 const LEGACY_TYPES = ['slot-overlap', 'ancestor-clip', 'outside-card', 'container-trim'];
 
-/** Every finding of one layout over these settings (resting and on hover). */
+/** Every finding of one layout over these settings (resting and on hover: the reveal is a class on the card, over one drawing). */
 async function findings(page, layout, looks, scales) {
-  const all = [];
-  for (const tagScale of scales) {
-    for (const hover of [false, true]) {
-      await draw(page, { tagLayout: layout, tagScale, tagLabelDensity: 'full', tagKindLooks: looks, hover });
-      const r = await page.evaluate(detectTagClipping, { root: '.je-mtp' });
-      expect(r.chips).toBeGreaterThan(0);
-      all.push(...r.findings.map((f) => ({ conf: `${layout}/${tagScale}/${hover ? 'hover' : 'rest'}`, legacy: layout === 'corners' && LEGACY_STACK.has(f.slot) && (!f.other || LEGACY_STACK.has(f.other.slot)), ...f })));
+  const views = JSON.parse(await page.evaluate(async ({ layout, looks, scales, source }) => {
+    const detect = new Function(`return ${source}`)();
+    const views = [];
+    for (const tagScale of scales) {
+      await window.draw({ tagLayout: layout, tagScale, tagLabelDensity: 'full', tagKindLooks: looks });
+      for (const hover of [false, true]) {
+        document.querySelectorAll('.je-mtp-card').forEach((card) => card.classList.toggle('je-tag-reveal', hover));
+        const { chips, findings } = detect({ root: '.je-mtp' });
+        views.push({ conf: `${layout}/${tagScale}/${hover ? 'hover' : 'rest'}`, chips, findings });
+      }
     }
-  }
-  return all;
+    return JSON.stringify(views);
+  }, { layout, looks, scales, source: detectTagClipping.toString() }));
+  expect(views).toHaveLength(2 * scales.length);
+  for (const { conf, chips } of views) expect(chips, conf).toBeGreaterThan(0);
+  return views.flatMap(({ conf, findings }) => findings.map((f) => ({ conf, legacy: layout === 'corners' && LEGACY_STACK.has(f.slot) && (!f.other || LEGACY_STACK.has(f.other.slot)), ...f })));
 }
 
 for (const layout of ['corners', 'bands', 'caption', 'summary', 'minimal']) {
-  test(`${layout}: everyday mixed kind sizes stay fitted, as at 100%`, async ({ page }) => {
-    test.setTimeout(60000);
+  // Not for the other three layouts: every planted fault that failed there also failed the extreme sizes or tag-clipping.
+  if (layout === 'bands' || layout === 'summary') test(`${layout}: everyday mixed kind sizes stay fitted, as at 100%`, async ({ page }) => {
     await setup(page);
     const all = await findings(page, layout, MILD, ['default']);
     expect(all.filter((f) => !f.legacy).slice(0, 8)).toEqual([]);
@@ -149,7 +135,6 @@ for (const layout of ['corners', 'bands', 'caption', 'summary', 'minimal']) {
   });
 
   test(`${layout}: extreme kind sizes never overlap another chip or leave the card`, async ({ page }) => {
-    test.setTimeout(60000);
     await setup(page);
     const all = await findings(page, layout, MIXED, ['default', 'largest']);
     // A chip made wider than the whole card (200% on top of the largest Tag size on a 126px poster) is held to the

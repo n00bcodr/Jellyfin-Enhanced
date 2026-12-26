@@ -1,13 +1,17 @@
 """scripts/upstream_sync.py: the upstream ledger grows by itself, stays truthful and can never write upstream."""
 import contextlib
+import copy
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
+
+import limited
 
 ROOT = Path(__file__).resolve().parents[3]
 PLUGIN = 'Jellyfin.Plugin.JellyfinEnhanced/'
@@ -32,7 +36,7 @@ def sh(repo, *args, date=None, author=None):
         env.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
     if author:
         env.update(GIT_AUTHOR_NAME=author)
-    return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
+    return limited.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
 
 
 def commit(repo, subject, files, date, body='', author=None):
@@ -89,10 +93,20 @@ class Repos:
 
 
 class UpstreamSyncTests(unittest.TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
+        # Made once; each test gets its own fresh copy, at the path the clone's remote and the ledger name.
         temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.repos = Repos(temp.name)
+        cls.addClassCleanup(temp.cleanup)
+        cls.live, cls.pristine = Path(temp.name) / 'live', Path(temp.name) / 'pristine'
+        cls.live.mkdir()
+        cls.made = Repos(cls.live)
+        cls.live.rename(cls.pristine)
+
+    def setUp(self):
+        shutil.copytree(self.pristine, self.live, symlinks=True)
+        self.addCleanup(shutil.rmtree, self.live)
+        self.repos = copy.copy(self.made)
 
     def test_update_appends_unlisted_commits_as_pending_with_guessed_class_and_features(self):
         r = self.repos

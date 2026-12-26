@@ -17,7 +17,7 @@ export interface SaveOptions {
 
 /** The client features (`client/src/features/*`; PLAN.md canonical feature list, admin-tags folded into media-tags). */
 export type FeatureName =
-    | 'activity' | 'bookmarks' | 'calendar' | 'catchup' | 'chrome' | 'details-providers' | 'downloads'
+    | 'activity' | 'arr-progress' | 'arr-search' | 'bookmarks' | 'calendar' | 'catchup' | 'chrome' | 'details-providers' | 'downloads'
     | 'hidden-content' | 'media-tags' | 'player' | 'seerr' | 'settings' | 'settings-panel' | 'shared' | 'spoiler-guard';
 
 /**

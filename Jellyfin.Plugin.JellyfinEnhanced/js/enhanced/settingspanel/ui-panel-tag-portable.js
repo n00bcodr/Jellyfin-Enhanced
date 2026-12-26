@@ -49,6 +49,26 @@
     if (node instanceof HTMLElement || node instanceof SVGElement) node.focus(options);
   }
 
+  // client/src/features/media-tags/settings/button-feedback.ts
+  var timers = /* @__PURE__ */ new WeakMap();
+  function flashLabel(button, passing, own2) {
+    clearTimeout(timers.get(button));
+    button.textContent = passing;
+    timers.set(button, setTimeout(() => {
+      button.textContent = own2;
+    }, 1500));
+  }
+  async function whileDisabled(button, work) {
+    const hadFocus = document.activeElement === button;
+    setDisabled(button, true);
+    try {
+      await work();
+    } finally {
+      setDisabled(button, false);
+      if (hadFocus && button.isConnected && document.activeElement === document.body) focusElement(button);
+    }
+  }
+
   // client/src/features/media-tags/settings/portable-model.ts
   var record = (value) => value !== null && typeof value === "object" ? value : {};
   var get = (value, key) => Reflect.get(record(value), key);
@@ -81,11 +101,61 @@
   function savedPreset(value) {
     return { name: get(get(value, "preset"), "name"), skipped: skipsOf(get(value, "skipped")) };
   }
-  function refusal(body) {
+  function refusal(body, status) {
     const code = get(body, "error");
-    return typeof code === "string" ? { code, max: get(body, "max") } : { code: "save" };
+    return typeof code === "string" ? { code, max: get(body, "max") } : { code: status === 413 ? "too-large" : "save" };
+  }
+  var USER_BYTES = 64 * 1024;
+  var SERVER_BYTES = 8 * 1024 * 1024;
+  function withinLimit(document2, bytes = USER_BYTES) {
+    const text = JSON.stringify(document2);
+    if (new Blob([text]).size > bytes) throw Object.assign(new Error("The document is too large"), { error: "too-large" });
+    return text;
   }
   var statusOf = (err) => get(err, "status");
+
+  // client/src/features/media-tags/settings/portable-files.ts
+  function download(content, name) {
+    const blob = new Blob([`${JSON.stringify(content, null, 2)}
+`], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${name}.json`;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1e3);
+  }
+  async function copyText(text, fallback) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+    }
+    if (!fallback) return false;
+    fallback.closest("details")?.setAttribute("open", "");
+    fallback.focus();
+    fallback.select();
+    try {
+      return document.execCommand("copy");
+    } catch {
+      return false;
+    }
+  }
+  function readFile(file) {
+    if (typeof file.text === "function") return file.text();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(file);
+    });
+  }
+  var stamp = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
 
   // client/src/features/shared/settings-values.ts
   function isJson(value) {
@@ -102,7 +172,7 @@
   var MAX_NAME = 60;
   var MAX_DESCRIPTION = 240;
   var MAX_VALUE_TEXT = 80;
-  var ERROR_CODES = ["not-json", "not-object", "kind", "version", "newer", "settings", "name", "description", "empty", "full", "save"];
+  var ERROR_CODES = ["not-json", "not-object", "kind", "version", "newer", "settings", "name", "description", "empty", "full", "too-large", "save"];
   var SKIP_REASONS = ["unknown", "secret", "signal", "invalid"];
   var FIELD_LABELS = {
     TagLayout: "common_layout",
@@ -127,20 +197,24 @@
   var own = (map, key) => Object.prototype.hasOwnProperty.call(map, key) ? map[key] : void 0;
   function installUiPanelTagPortable(JE) {
     const internal = registry(JE);
-    const GROUP_SWITCHES = [
-      { key: "qualityTagsEnabled", group: "quality", container: "quality-overlay-container", init: () => JE.initializeQualityTags?.(), reinit: () => JE.reinitializeQualityTags?.() },
-      { key: "genreTagsEnabled", group: "genre", container: "genre-overlay-container", init: () => JE.initializeGenreTags?.(), reinit: () => JE.reinitializeGenreTags?.() },
-      { key: "languageTagsEnabled", group: "language", container: "language-overlay-container", init: () => JE.initializeLanguageTags?.(), reinit: () => JE.reinitializeLanguageTags?.() },
-      { key: "ratingTagsEnabled", group: "rating", container: "rating-overlay-container", init: () => JE.initializeRatingTags?.(), reinit: () => JE.reinitializeRatingTags?.() },
-      { key: "ageRatingTagsEnabled", group: "ageRating", container: "age-rating-overlay-container", init: () => JE.initializeAgeRatingTags?.(), reinit: () => JE.reinitializeAgeRatingTags?.() },
-      { key: "statusTagsEnabled", group: "status", container: "status-overlay-container", init: () => JE.initializeStatusTags?.(), reinit: () => JE.reinitializeStatusTags?.() },
-      { key: "awardsTagsEnabled", group: "awards", container: "awards-overlay-container", init: () => JE.initializeAwardsTags?.(), reinit: () => JE.reinitializeAwardsTags?.() },
-      { key: "logoTagsEnabled", group: "logos", container: "logo-overlay-container", init: () => JE.initializeLogoTags?.(), reinit: () => JE.reinitializeLogoTags?.() },
-      { key: "customTagsEnabled", group: "custom", container: "custom-overlay-container", init: () => JE.initializeCustomTags?.(), reinit: () => JE.reinitializeCustomTags?.() }
+    const TYPES = [
+      { key: "qualityTagsEnabled", redraw: () => JE.reinitializeQualityTags?.() },
+      { key: "genreTagsEnabled", redraw: () => JE.reinitializeGenreTags?.() },
+      { key: "languageTagsEnabled", redraw: () => JE.reinitializeLanguageTags?.() },
+      { key: "ratingTagsEnabled", redraw: () => JE.reinitializeRatingTags?.() },
+      { key: "ageRatingTagsEnabled", redraw: () => JE.reinitializeAgeRatingTags?.() },
+      { key: "statusTagsEnabled", redraw: () => JE.reinitializeStatusTags?.() },
+      { key: "awardsTagsEnabled", redraw: () => JE.reinitializeAwardsTags?.() },
+      { key: "logoTagsEnabled", redraw: () => JE.reinitializeLogoTags?.() },
+      { key: "customTagsEnabled", redraw: () => JE.reinitializeCustomTags?.() },
+      { key: "peopleTagsEnabled" }
     ];
     const esc = (value) => JE.escapeHtml(String(value ?? ""));
     const tx = (key, params) => esc(JE.t(key, params));
     let lastImport = null;
+    let refused = null;
+    let drawBar = () => {
+    };
     const fieldName = (field) => {
       const key = String(field);
       const vocab = JE.core?.tagLayout?.VOCABULARY_KEYS;
@@ -185,13 +259,13 @@
     }
     const errorText = (code, params) => JE.t(`tag_portable_error_${ERROR_CODES.includes(code) ? code : "save"}`.replace(/-/g, "_"), params);
     async function errorOf(err) {
+      const json = err !== null && typeof err === "object" ? Reflect.get(err, "json") : void 0;
+      let body = err;
       try {
-        const json = err !== null && typeof err === "object" ? Reflect.get(err, "json") : void 0;
-        const body = typeof json === "function" ? await Reflect.apply(json, err, []) : err;
-        return refusal(body);
+        if (typeof json === "function") body = await Reflect.apply(json, err, []);
       } catch {
       }
-      return { code: "save" };
+      return refusal(body, statusOf(err));
     }
     function parseDocument(text) {
       try {
@@ -202,47 +276,6 @@
         return { error: "not-json" };
       }
     }
-    function download(document2, name) {
-      const blob = new Blob([`${JSON.stringify(document2, null, 2)}
-`], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = window.document.createElement("a");
-      a.href = url;
-      a.download = `${name}.json`;
-      a.style.display = "none";
-      window.document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1e3);
-    }
-    async function copyText(text, fallback) {
-      try {
-        if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(text);
-          return true;
-        }
-      } catch {
-      }
-      if (!fallback) return false;
-      fallback.closest("details")?.setAttribute("open", "");
-      fallback.focus();
-      fallback.select();
-      try {
-        return window.document.execCommand("copy");
-      } catch {
-        return false;
-      }
-    }
-    function readFile(file) {
-      if (typeof file.text === "function") return file.text();
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ""));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsText(file);
-      });
-    }
-    const stamp = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
     function openDialog({ host, title, className = "", onClose }) {
       const active = window.document.activeElement;
       const opener = active instanceof HTMLElement ? active : null;
@@ -460,11 +493,11 @@
       const name = String(field);
       return name.charAt(0).toLowerCase() + name.slice(1);
     };
-    async function writeChanges(changes, isCurrent) {
+    async function writeChanges(changes, isCurrent, stays) {
       const settings = JE.currentSettings;
       const before = {};
       const inheritedBefore = {};
-      const wasOn = Object.fromEntries(GROUP_SWITCHES.map((g) => [g.key, !!settings[g.key]]));
+      let on = new Set(TYPES.filter((type) => settings[type.key]));
       const nativeBefore = JE.userConfig?.settings?.useNativePosterTags;
       let nativeWritten;
       for (const change of changes) {
@@ -486,6 +519,7 @@
       const written = Object.fromEntries(Object.keys(before).map((key) => [key, owned(key)]));
       let rolledBack = false;
       const rollback = () => {
+        if (stays()) return;
         rolledBack = true;
         for (const key of Object.keys(before)) {
           if (owned(key) !== written[key]) continue;
@@ -498,29 +532,33 @@
           if (JE.setSettingInherited?.(settings, key, inheritedBefore[key] === true)) settings[key] = before[key];
         }
       };
-      try {
-        await JE.saveUserSettings("settings.json", settings, { throwOnError: true, isCurrent, onError: rollback });
-      } catch (err) {
-        if (rolledBack && isCurrent()) {
-          JE.core?.tagLayout?.invalidateSettings?.();
-          JE.reinitializeTagLayout?.();
+      const show = () => {
+        if (!isCurrent()) return;
+        JE.core?.tagLayout?.invalidateSettings?.();
+        const was = on;
+        on = new Set(TYPES.filter((type) => settings[type.key]));
+        for (const type of TYPES) {
+          try {
+            if (on.has(type) !== was.has(type)) internal.switchTagType?.(type.key, on.has(type));
+            else if (on.has(type)) type.redraw?.();
+          } catch (err) {
+            console.warn(`🪼 Jellyfin Enhanced: could not redraw the tags of ${type.key} after an import`, err);
+          }
         }
+        if ("tagStylePreset" in before) void JE.initializeTagStyles?.();
+        document.body.classList.toggle("je-tags-hide-on-hover", !!settings.tagsHideOnHover);
+        JE.reinitializeTagLayout?.();
+        internal.mediaTagsHub?.follow();
+      };
+      const { dom } = JE.core;
+      if (dom) dom.afterNextPaint(show);
+      else show();
+      try {
+        await JE.saveUserSettings("settings.json", settings, { throwOnError: true, isCurrent, onError: rollback, notifyOnError: () => false });
+      } catch (err) {
+        if (rolledBack) show();
         throw err;
       }
-      if (!isCurrent()) return false;
-      JE.core?.tagLayout?.invalidateSettings?.();
-      for (const g of GROUP_SWITCHES) {
-        const on = !!settings[g.key];
-        try {
-          if (on && !wasOn[g.key]) g.init();
-          else if (on) g.reinit();
-          else if (wasOn[g.key]) internal.removeTagGroup?.(g.group, g.container);
-        } catch (err) {
-          console.warn(`🪼 Jellyfin Enhanced: could not redraw the ${g.group} tags after an import`, err);
-        }
-      }
-      JE.reinitializeTagLayout?.();
-      return true;
     }
     const wireTagPortable = function(hub, ctx, hooks) {
       const presetsCard = queryElement(hub, "#jeMthPresets");
@@ -547,6 +585,7 @@
       let dialog = null;
       let undoTimer;
       let presets = null;
+      let drawnFrom = "";
       let failedDelete = null;
       const ajax = (request) => apiClient().ajax(request);
       const live = () => !disposed && viewSession();
@@ -581,8 +620,8 @@
         } : null;
         list2.innerHTML = group("builtIn", "tag_presets_builtin", loaded.builtIn) + group("offered", "tag_presets_offered", loaded.offered) + group("mine", "tag_presets_mine", loaded.mine, JE.t("tag_looks_condition_count", { count: loaded.mine.length, max: loaded.max }));
         if (keep) {
-          const again = Array.from(list2.querySelectorAll(`[data-tp-source="${keep.source}"] [data-tp="${keep.action}"]`)).find((el) => el.closest("[data-tp-id]")?.getAttribute("data-tp-id") === keep.id);
-          focusElement(again || presetsCard.querySelector('[data-tp="save-preset"]:not([disabled])'), { preventScroll: true });
+          const again2 = Array.from(list2.querySelectorAll(`[data-tp-source="${keep.source}"] [data-tp="${keep.action}"]`)).find((el) => el.closest("[data-tp-id]")?.getAttribute("data-tp-id") === keep.id);
+          focusElement(again2 || presetsCard.querySelector('[data-tp="save-preset"]:not([disabled])'), { preventScroll: true });
         }
         const full = loaded.mine.length >= loaded.max;
         for (const button of queryElements(presetsCard, '[data-tp="save-preset"], [data-tp="import-preset"]')) {
@@ -594,11 +633,15 @@
         try {
           const answer = await ajax({ type: "GET", url: userUrl("presets"), dataType: "json" });
           if (!live()) return;
+          const said = JSON.stringify(answer);
+          if (said === drawnFrom) return;
+          drawnFrom = said;
           presets = decodePresets(answer);
           drawPresets();
         } catch (err) {
           if (!live()) return;
           console.warn("🪼 Jellyfin Enhanced: could not load the Media Tags presets", err);
+          drawnFrom = "";
           const hadFocus = list2.contains(window.document.activeElement);
           list2.innerHTML = `<p class="je-mth-off">${tx("tag_presets_load_failed")}</p>`;
           if (hadFocus) focusElement(presetsCard.querySelector('[data-tp="save-preset"]'), { preventScroll: true });
@@ -722,9 +765,9 @@
           showLoading(d, false);
           d.status(message, "error");
           if (d.body.querySelector("[data-pt-paste]")) return;
-          const again = d.foot.querySelector('[data-pt-action="retry"]');
-          if (again) {
-            again.removeAttribute("aria-disabled");
+          const again2 = d.foot.querySelector('[data-pt-action="retry"]');
+          if (again2) {
+            again2.removeAttribute("aria-disabled");
             return;
           }
           d.foot.innerHTML = (back ? buttonHtml("back", "tag_portable_back") : "") + buttonHtml("cancel", "jellyseerr_modal_cancel") + buttonHtml("retry", "admin_tags_retry", { primary: true });
@@ -748,7 +791,7 @@
         }
         let answer;
         try {
-          answer = await ajax({ type: "POST", url: userUrl("preview"), data: JSON.stringify(document2), contentType: "application/json", dataType: "json" });
+          answer = await ajax({ type: "POST", url: userUrl("preview"), data: withinLimit(document2), contentType: "application/json", dataType: "json" });
         } catch (err) {
           if (!live() || d.closed()) return;
           const { code } = await errorOf(err);
@@ -764,30 +807,16 @@
         const compared = clientSnapshot(fields);
         d.body.innerHTML = (preview.name ? `<p class="je-pt-hint">${tx("tag_portable_preset_named", { name: String(preview.name) })}</p>` : "") + previewHtml(answer || {});
         d.foot.innerHTML = (back ? buttonHtml("back", "tag_portable_back") : "") + buttonHtml("cancel", "jellyseerr_modal_cancel") + (changes.length ? buttonHtml("apply", "tag_portable_apply_count", { primary: true, params: { count: changes.length } }) : "");
-        d.foot.onclick = async (e) => {
-          const button = actionOf(e);
-          const action = button?.dataset.ptAction;
+        d.foot.onclick = (e) => {
+          const action = actionOf(e)?.dataset.ptAction;
           if (action === "back") back?.();
           else if (action === "cancel") d.close();
-          else if (action === "apply" && button) {
+          else if (action === "apply") {
             if (clientSnapshot(fields) !== compared) {
               showPreview(d, document2, back, JE.t("tag_portable_import_changed"));
               return;
             }
-            setDisabled(button, true);
-            d.status(JE.t("tag_portable_applying"));
-            try {
-              await apply(changes);
-            } catch (err) {
-              if (!live()) return;
-              console.warn("🪼 Jellyfin Enhanced: could not apply the imported Media Tags settings", err);
-              if (d.closed()) {
-                hooks.announce(JE.t("tag_portable_apply_failed"));
-                return;
-              }
-              setDisabled(button, false);
-              d.status(JE.t("tag_portable_apply_failed"), "error");
-            }
+            apply(changes);
           }
         };
         focusElement(d.foot.querySelector('[data-pt-action="apply"]') || d.foot.querySelector('[data-pt-action="cancel"]'));
@@ -799,69 +828,85 @@
           d.foot.innerHTML = buttonHtml("cancel", "jellyseerr_modal_cancel") + buttonHtml("next", nextKey, { primary: true });
           wireSource(d);
           d.foot.onclick = (e) => {
-            const action = actionOf(e)?.getAttribute("data-pt-action");
+            const next = actionOf(e), action = next?.getAttribute("data-pt-action");
             if (action === "cancel") {
               d.close();
               return;
             }
-            if (action !== "next") return;
+            if (!next || action !== "next") return;
             const paste = d.body.querySelector("[data-pt-paste]");
             if (!(paste instanceof HTMLTextAreaElement)) throw new TypeError("The paste box is missing");
-            const parsed = parseDocument(paste.value);
-            if (parsed.error || !parsed.document) {
-              d.status(errorText(parsed.error ?? "not-object"), "error");
+            const { document: chosen, error } = parseDocument(paste.value);
+            if (error || !chosen) {
+              d.status(errorText(error ?? "not-object"), "error");
               return;
             }
-            onDocument(d, parsed.document, () => {
+            void whileDisabled(next, () => onDocument(d, chosen, () => {
               d.status("");
               step();
               d.focusFirst();
-            });
+            }));
           };
           d.focusFirst();
         };
         step();
       };
-      const apply = async (changes, opts = {}) => {
-        const current = sessionCheck();
-        if (!live() || !await writeChanges(changes, current)) return;
-        if (!opts.undo) lastImport = { changes: changes.slice(), until: Date.now() + UNDO_MS, count: changes.length, isCurrent: current };
-        if (!live()) return;
-        dialog?.close();
-        reopen(opts.undo ? "tag_portable_undone" : null);
+      const goToBar = () => {
+        const button = queryButton(undoBar, "button");
+        const main = portableCard.closest(".je-panel-main");
+        if (main && button) {
+          const box = main.getBoundingClientRect();
+          main.scrollTop += button.getBoundingClientRect().top - box.top - box.height / 2;
+        }
+        button?.focus({ preventScroll: true });
       };
-      const reopen = (messageKey) => {
-        internal.tagPortableReopen = { messageKey };
-        ctx.closePanel?.();
-        Promise.resolve(JE.showEnhancedPanel?.()).catch((err) => console.warn("🪼 Jellyfin Enhanced: could not open the settings again", err));
+      const apply = (changes, undoes = null) => {
+        if (!live()) return;
+        const made = { changes: changes.slice(), until: Date.now() + UNDO_MS, isCurrent: sessionCheck(), undoes, undone: false, refused: false };
+        refused = null;
+        lastImport = undoes ? null : made;
+        const saved = writeChanges(changes, made.isCurrent, () => !!undoes?.refused);
+        dialog?.close();
+        drawUndo();
+        if (!undoes) goToBar();
+        hooks.announce(undoes ? JE.t("tag_portable_undone") : JE.t("tag_portable_applied", { count: changes.length }));
+        saved.catch((err) => {
+          console.warn("🪼 Jellyfin Enhanced: could not save the imported Media Tags settings", err);
+          made.refused = true;
+          if (lastImport === made) lastImport = null;
+          if (!made.isCurrent() || made.undone || undoes?.refused) return;
+          refused = made;
+          drawBar();
+          hooks.announce(JE.t("tag_portable_apply_failed"));
+          if (!undoBar.isConnected || !undoBar.getClientRects().length) JE.toast?.(JE.t("tag_portable_apply_failed"), void 0, { failed: true });
+        });
       };
       const drawUndo = () => {
         clearTimeout(undoTimer);
         const left = lastImport ? lastImport.until - Date.now() : 0;
-        if (!lastImport || left <= 0 || !lastImport.isCurrent() || !live()) {
-          const hadFocus = undoBar.contains(window.document.activeElement);
+        const offer = lastImport && left > 0 ? lastImport : refused;
+        const hadFocus = undoBar.contains(window.document.activeElement);
+        if (!offer || !offer.isCurrent() || !live()) {
           undoBar.hidden = true;
           undoBar.innerHTML = "";
           if (hadFocus) focusElement(portableCard.querySelector('[data-tp="import"]'), { preventScroll: true });
           return;
         }
         undoBar.hidden = false;
-        undoBar.innerHTML = `<span>${tx("tag_portable_applied", { count: lastImport.count })}</span><button type="button" class="je-mth-button" data-tp="undo">${tx("hidden_content_undo")}</button>`;
-        undoTimer = setTimeout(() => {
+        undoBar.innerHTML = offer.refused ? `<span>${tx("tag_portable_apply_failed")}</span><button type="button" class="je-mth-button" data-tp="again">${tx("panel_media_tags_retry")}</button>` : `<span>${tx("tag_portable_applied", { count: offer.changes.length })}</span><button type="button" class="je-mth-button" data-tp="undo">${tx("hidden_content_undo")}</button>`;
+        if (hadFocus) focusElement(undoBar.querySelector("button"), { preventScroll: true });
+        if (!offer.refused) undoTimer = setTimeout(() => {
           if (!disposed) drawUndo();
         }, left);
       };
-      const undo = async () => {
+      const undo = () => {
         const last = lastImport;
         if (!last || !last.isCurrent() || !live()) return;
-        lastImport = null;
-        drawUndo();
-        try {
-          await apply(last.changes.map((c) => ({ field: c.field, from: c.to, to: c.from })), { undo: true });
-        } catch (err) {
-          console.warn("🪼 Jellyfin Enhanced: could not undo the Media Tags import", err);
-          if (live()) hooks.announce(JE.t("tag_portable_apply_failed"));
-        }
+        last.undone = true;
+        apply(last.changes.map((c) => ({ field: c.field, from: c.to, to: c.from })), last);
+      };
+      const again = () => {
+        if (refused?.isCurrent()) apply(refused.changes, refused.undoes);
       };
       const presetOf2 = (button) => {
         const item = button.closest("[data-tp-index]");
@@ -921,7 +966,7 @@
       };
       const savePreset = async (d, document2, isCurrent = sessionCheck()) => {
         if (!live() || !isCurrent()) return;
-        const answer = await ajax({ type: "POST", url: userUrl("presets"), data: JSON.stringify(document2), contentType: "application/json", dataType: "json" });
+        const answer = await ajax({ type: "POST", url: userUrl("presets"), data: withinLimit(document2), contentType: "application/json", dataType: "json" });
         if (!live() || !isCurrent()) return;
         await loadPresets();
         const saved = savedPreset(answer);
@@ -957,11 +1002,7 @@
         const text = JSON.stringify(shareable(preset, source), null, 2);
         if (await copyText(text)) {
           hooks.announce(JE.t("tag_presets_shared", { name: presetText(preset, source).name }));
-          const old = button.textContent;
-          button.textContent = JE.t("tag_portable_copied");
-          setTimeout(() => {
-            if (button.isConnected) button.textContent = old;
-          }, 1500);
+          flashLabel(button, JE.t("tag_portable_copied"), JE.t("tag_presets_share"));
           return;
         }
         const d = show(JE.t("tag_presets_share_title", { name: presetText(preset, source).name }));
@@ -1008,6 +1049,7 @@
         if (action === "export") openExport();
         else if (action === "import") openSource({ titleKey: "tag_portable_import_title", hintKey: "tag_portable_import_desc", onDocument: (d, doc, back) => showPreview(d, doc, back) });
         else if (action === "undo") undo();
+        else if (action === "again") again();
         else if (action === "save-preset") openSavePreset();
         else if (action === "import-preset") openImportPreset();
         else if (action === "delete-retry") {
@@ -1028,26 +1070,16 @@
       };
       presetsCard.addEventListener("click", onClick);
       portableCard.addEventListener("click", onClick);
-      const presetsLoaded = loadPresets();
+      void loadPresets();
+      let openedAgain = false;
+      ctx.onShowAgain?.(() => {
+        openedAgain = true;
+      });
+      ctx.whenWanted?.("media-tags", () => {
+        if (openedAgain) void loadPresets();
+      });
+      drawBar = drawUndo;
       drawUndo();
-      const reopened = internal.tagPortableReopen;
-      if (reopened) {
-        internal.tagPortableReopen = null;
-        presetsLoaded.then(() => setTimeout(() => {
-          if (disposed) return;
-          ctx.openPane?.("media-tags");
-          internal.mediaTagsHub?.openTab?.("layout");
-          const target = queryButton(undoBar, "button") || queryElement(portableCard, '[data-tp="import"]');
-          const main = portableCard.closest(".je-panel-main");
-          if (main && target) {
-            const box = main.getBoundingClientRect();
-            main.scrollTop += target.getBoundingClientRect().top - box.top - box.height / 2;
-          }
-          target?.focus({ preventScroll: true });
-          if (reopened.messageKey) hooks.announce(JE.t(reopened.messageKey));
-          else if (lastImport?.isCurrent()) hooks.announce(JE.t("tag_portable_applied", { count: lastImport.count }));
-        }, 0));
-      }
       return () => {
         disposed = true;
         clearTimeout(undoTimer);
@@ -1058,8 +1090,7 @@
     };
     internal.wireTagPortable = wireTagPortable;
     JE.session?.onUserChange?.("tag-portable", () => {
-      lastImport = null;
-      internal.tagPortableReopen = null;
+      lastImport = refused = null;
     });
   }
   installUiPanelTagPortable(panelHost());

@@ -40,7 +40,7 @@ function setup(t, { stored = {}, plugin = {} } = {}) {
   h.JE.toast = message => toasts.push(message);
   for (const file of ['ui-panel-settings.js', 'ui-panel-tag-editor.js', 'ui-panel-tag-preview.js', 'ui-panel-media-tags.js']) h.load(`enhanced/settingspanel/${file}`);
   const ui = h.JE.internals.enhancedUi;
-  const ctx = { createToast: (key, enabled) => `${key}:${enabled}`, resetAutoCloseTimer() {}, help: h.document.getElementById('jellyfin-enhanced-panel'),
+  const ctx = { resetAutoCloseTimer() {}, help: h.document.getElementById('jellyfin-enhanced-panel'),
     primaryAccentColor: '#fff', toggleAccentColor: '#0af', detailsBackground: '#222', presetBoxBackground: '#111' };
   ctx.help.innerHTML = ui.buildMediaTagsHubHtml(ctx);
   ui.wireSettingsListeners(ctx);
@@ -75,7 +75,7 @@ test('the Groups tab has a Custom row: last by default, its switch, slot pills a
   await h.change(toggle, true);
   assert.equal(h.saved().customTagsEnabled, true);
   assert.ok(h.renderers.has('custom'), 'turning it on registers the renderer');
-  assert.deepEqual(h.toasts.at(-1).split(':')[0], 'feature_custom_tags');
+  assert.equal(h.toasts.at(-1), 'toast_feature_status{"feature":"feature_custom_tags","status":"status_enabled"}');
 
   await h.click(row.querySelector('[data-slot="br"]'));
   let saved = h.saved();

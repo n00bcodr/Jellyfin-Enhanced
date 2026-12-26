@@ -1,3 +1,6 @@
+/** How the tag of a picture begins that the server made for the guard (SpoilerFieldStripFilter.cs). */
+export const MADE_FOR_GUARD = 'sb-';
+
 export function normalizeId(id: unknown) {
         if (!id) return '';
         if (typeof id !== 'string' && typeof id !== 'number' && typeof id !== 'bigint') return '';

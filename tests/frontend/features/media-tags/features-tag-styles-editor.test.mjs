@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createHarness, englishT } from '../../helpers/harness.mjs';
+import { createApiClient, createHarness, englishT } from '../../helpers/harness.mjs';
+import { sharedWindow } from '../../helpers/shared-window.mjs';
 import { repositoryRoot } from '../../helpers/discovery.mjs';
 
 // The Tag Styles editor lives on the Media Tags admin page
@@ -17,7 +18,7 @@ const markup = '<div id="jeTaRoot"><input id="tagStylesEnabled" type="checkbox" 
  * @returns {Object} The editor.
  */
 function createEditor(h) {
-  h.load('enhanced/admintags/tag-styles-editor.js');
+  if (!h.JE.adminTags?.createTagStylesEditor) h.load('enhanced/admintags/tag-styles-editor.js');
   h.document.querySelector('#tagStylesBody').innerHTML = h.JE.adminTags.EDITOR_HTML;
   return h.JE.adminTags.createTagStylesEditor(h.document.querySelector('#jeTaRoot'));
 }
@@ -76,17 +77,27 @@ function fakeCanvas(window) {
   };
 }
 
+const window = (files) => sharedWindow({
+  open() {
+    const h = createHarness({ JE: { t: englishT }, globals: { jeCdnUrl: path => `http://jellyfin.test/cdn/${path}` } });
+    fakeCanvas(h.window);
+    for (const file of [...files, 'enhanced/admintags/tag-styles-editor.js']) h.load(file);
+    return h;
+  },
+  reset(h, { cat }) {
+    h.window.ApiClient = createApiClient({ ajax: async () => cat });
+    h.document.body.innerHTML = markup;
+  },
+});
+const withGenerator = window(['tags/tag-styles.js']), alone = window([]), withPoster = window(['tags/tag-styles.js', 'tags/tag-poster-colours.js']);
+
 /**
  * The editor over its real markup, with the catalog answered locally. The web
  * client's tag-styles.js is loaded too (as on the dashboard), unless `generator`
  * is false: the preview styles itself with its buildCss.
  */
 async function setup(t, json = '', preset = 'default', { generator = true, cat = catalog, poster = false } = {}) {
-  const h = createHarness({ html: markup, JE: { t: englishT }, apiClient: { ajax: async () => cat }, globals: { jeCdnUrl: path => `http://jellyfin.test/cdn/${path}` } });
-  t.after(() => h.close());
-  fakeCanvas(h.window);
-  if (generator) h.load('tags/tag-styles.js');
-  if (poster) h.load('tags/tag-poster-colours.js');
+  const h = (poster ? withPoster : generator ? withGenerator : alone)(t, { cat });
   const editor = createEditor(h);
   editor.load(json, preset);
   await new Promise(resolve => setImmediate(resolve));
@@ -390,6 +401,33 @@ test('dragging the any-colour picker keeps its input; the rows are redrawn when 
   const again = h.$('.je-ts-field-row[data-field="background"] .je-ts-any');
   assert.equal(again.value, '#123456');
   assert.equal(h.document.activeElement, again, 'focus on the redrawn picker');
+});
+
+test('a dragged colour is painted once a frame, with the last step of it; the artwork\'s colours are worked out once', async t => {
+  const cat = { ...catalog, presets: [...catalog.presets, 'poster'], poster: { worstContrast: 4.5 } };
+  const h = await setup(t, '{"v":2,"preset":"poster"}', 'poster', { cat, poster: true });
+  const { tagStyles, tagPosterColours } = h.JE;
+  t.after(() => Object.assign(h.JE, { tagStyles, tagPosterColours }));
+  let painted = 0, worked = 0;
+  h.JE.tagStyles = { ...tagStyles, buildCss: (...args) => { painted++; return tagStyles.buildCss(...args); } };
+  h.JE.tagPosterColours = { ...tagPosterColours, normalise: (colour) => { worked++; return tagPosterColours.normalise(colour); } };
+  h.click('.je-ts-target[data-label="HEVC"]');
+  const frame = () => new Promise(resolve => h.window.requestAnimationFrame(() => setTimeout(resolve, 0)));
+  const any = h.$('.je-ts-field-row[data-field="text"] .je-ts-any');
+  const drag = (...steps) => steps.forEach((hex) => { any.value = hex; any.dispatchEvent(new h.window.Event('input', { bubbles: true })); });
+  await frame();
+  painted = 0;
+  drag('#ffffff', '#dddddd', '#999999', '#555555', '#111111');
+  await frame();
+  assert.equal(painted, 1);
+  assert.match(h.$('#tagStylePreviewLive').textContent, /rgba\(17, 17, 17, 1\)/, 'where the hand stopped');
+  assert.equal(h.$('.je-ts-contrast-badge').dataset.level, 'low');
+  assert.ok(worked <= 180, `once for each of the artwork's colours: ${worked}`);
+  await frame();
+  assert.equal(painted, 1, 'nothing more to paint');
+  drag('#222222', '#333333');
+  await frame();
+  assert.equal(painted, 2, 'the next frame of the drag');
 });
 
 test('each colour property reads as its value, opens its palette on Change (one at a time) and is reached by arrow keys between groups', async t => {

@@ -1,0 +1,10 @@
+.je-as-loading{flex-direction:column;gap:12px}
+.je-as-slow{display:flex;flex-direction:column;align-items:center;gap:8px}
+.je-as-slow .je-as-hint{margin:0}
+.je-as-hidden-note{display:flex;flex-direction:column;align-items:center;gap:10px}
+.je-as-grab.je-as-pending .material-icons{opacity:.8}
+.je-as-interactive .je-as-errors{margin-top:0}
+.je-as-more[hidden]{display:none}
+.je-as-truncated{display:flex;align-items:center;gap:8px;font-size:.85em;opacity:.8;margin:6px 0;overflow-wrap:anywhere}
+.je-as-truncated[hidden]{display:none}
+.je-as-truncated .material-icons{font-size:1.2em}

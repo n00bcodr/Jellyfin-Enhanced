@@ -1,5 +1,6 @@
+import { parseHttpUrl } from '../../../core/http-url';
 import type { PageModules } from './modules';
-import { asControl, asHtml, asSelect, needControl, needHtml } from './dom';
+import { asControl, asHtml, needControl, needHtml } from './dom';
 import type { ArrType, MappingDef } from './types';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
@@ -110,23 +111,17 @@ export function createMappings(m: MappingsDeps) {
             // proxy (Authentik, Authelia, Cloudflare Access, …) because the
             // backend never reaches the service to identify it.
             var issues = formatIssues.slice();
-            var warnings: string[] = [];
             var good = 0;
 
             pairs.forEach(function(p) {
                 var leftTrim  = p.left.replace(/\/+$/, '');
                 var rightTrim = p.right.replace(/\/+$/, '');
 
-                function urlOk(u: string): boolean {
-                    try { var parsed = new URL(u); return !!parsed.host; }
-                    catch (e) { return false; }
-                }
-
-                if (!urlOk(p.left)) {
+                if (!parseHttpUrl(p.left)) {
                     issues.push(p.label + ': Left side (' + p.left + ') is not a valid URL.');
                     return;
                 }
-                if (!urlOk(p.right)) {
+                if (!parseHttpUrl(p.right)) {
                     issues.push(p.label + ': Right side (' + p.right + ') is not a valid URL.');
                     return;
                 }
@@ -140,25 +135,20 @@ export function createMappings(m: MappingsDeps) {
 
             // Display results
             resultDiv.textContent = '';
-            if (issues.length === 0 && warnings.length === 0) {
+            if (issues.length === 0) {
                 resultDiv.style.backgroundColor = 'rgba(82, 181, 75, 0.15)';
                 resultDiv.style.borderLeft = '4px solid #52b54b';
                 var icon = document.createElement('i');
                 icon.className = 'material-icons';
-                icon.style.cssText = 'vertical-align: middle; color: #52b54b; margin-right: 0.5em;';
+                icon.setAttribute('aria-hidden', 'true');
+                icon.style.cssText = 'vertical-align: middle; color: var(--je-good-text); margin-right: 0.5em;';
                 icon.textContent = 'check_circle';
                 resultDiv.appendChild(icon);
                 resultDiv.appendChild(document.createTextNode(good + ' mapping' + (good !== 1 ? 's' : '') + ' verified.'));
             } else {
-                if (issues.length > 0) {
-                    resultDiv.style.backgroundColor = 'rgba(220, 53, 69, 0.15)';
-                    resultDiv.style.borderLeft = '4px solid #dc3545';
-                    issues.forEach(function(i) { addIssue(resultDiv, i); });
-                } else {
-                    resultDiv.style.backgroundColor = 'rgba(255, 193, 7, 0.15)';
-                    resultDiv.style.borderLeft = '4px solid #ffc107';
-                }
-                warnings.forEach(function(w) { addIssue(resultDiv, w); });
+                resultDiv.style.backgroundColor = 'rgba(220, 53, 69, 0.15)';
+                resultDiv.style.borderLeft = '4px solid #dc3545';
+                issues.forEach(function(i) { addIssue(resultDiv, i); });
                 if (good > 0) {
                     addIssue(resultDiv, good + ' other mapping' + (good !== 1 ? 's' : '') + ' verified.');
                 }

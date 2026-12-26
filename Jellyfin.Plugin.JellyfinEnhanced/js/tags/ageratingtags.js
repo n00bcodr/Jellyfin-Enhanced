@@ -17,8 +17,8 @@
 
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
-  var export4 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
-  var export13 = /* @__PURE__ */ sharedExport(shared2, "text");
+  var export5 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export14 = /* @__PURE__ */ sharedExport(shared2, "text");
 
   // client/src/features/media-tags/types/age-rating/ageratingtags.ts
   function createAgeRatingTags(ctx) {
@@ -33,7 +33,7 @@
       const text = String(raw).replace(/\s+/g, " ").trim();
       if (!text) return null;
       const shared3 = JE.normalizeOfficialRating;
-      return export13(typeof shared3 === "function" ? shared3(text) : text);
+      return export14(typeof shared3 === "function" ? shared3(text) : text);
     }
     function scopeRatingColours(cssText) {
       const withoutComments = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -83,8 +83,8 @@
     }
     function getCachedEntry(ctx2, itemId) {
       const entry = ctx2.getPersistent(itemId) ?? ctx2.hot?.get(itemId);
-      if (!export4(entry)) return null;
-      return { rating: export13(entry.rating), seriesId: export13(entry.s) };
+      if (!export5(entry)) return null;
+      return { rating: export14(entry.rating), seriesId: export14(entry.s) };
     }
     function setCachedEntry(ctx2, itemId, rating, seriesId) {
       const entry = seriesId ? { rating, s: seriesId } : { rating };
@@ -173,7 +173,6 @@
       },
       pipeline: {
         needsFirstEpisode: false,
-        needsParentSeries: false,
         render(ctx2, el, item, extras) {
           if (ctx2.shouldIgnore(el)) return;
           if (ctx2.isTagged(el)) return;

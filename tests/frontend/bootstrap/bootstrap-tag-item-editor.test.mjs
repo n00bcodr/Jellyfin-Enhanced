@@ -2,6 +2,9 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createHarness, plain, deferred } from '../helpers/harness.mjs';
+import settingsMatrix from '../helpers/settings-matrix.cjs';
+import { sharedWindow } from '../helpers/shared-window.mjs';
+import { rivalWindow } from '../helpers/rival-window.mjs';
 
 const KIDS = '22222222222222222222222222222222';
 const MOVIE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -20,38 +23,39 @@ const ITEMS = {
 const card = (id, type) => `<div class="card overflowPortraitCard" data-id="${id}" data-type="${type}"><div class="cardBox"><div class="cardScalable"><a class="cardImageContainer"></a><div class="cardOverlayContainer"><button is="paper-icon-button-light" data-action="menu" class="cardOverlayButton">⋮</button></div></div><div class="cardText">t</div></div></div>`;
 const detailPage = '<div id="itemDetailPage" class="page"><div class="detailButtons"><button class="btnMoreCommands detailButton">⋮</button></div></div>';
 
-/**
- * The item menu row and the item editor over the real layout controller,
- * tag look module and tag pipeline (batch mode: /tag-data), with the
- * Jellyfin API mocked: items, the current user, the user settings save,
- * the plugin configuration and the Media Tags field patch.
- */
-function setup(t, { settings = {}, plugin = {}, html = '', admin = false, tagData = (id) => ({ Id: id, Type: ITEMS[id]?.Type || 'Movie', LibraryId: KIDS, Genres: [] }), url } = {}) {
-  const writes = [], toasts = [], requests = [], patches = [];
-  const io = { saveStatus: 200, user: 'user-a', server: 'server-a', epoch: 0, config: { TagLookItemOverrides: null }, conflict: 0 };
-  const userChange = [];
+/** What a page of one test is made of: the server's answers and what the page sent, showed and registered. */
+const newState = ({ admin = false, tagData = (id) => ({ Id: id, Type: ITEMS[id]?.Type || 'Movie', LibraryId: KIDS, Genres: [] }) }) => ({
+  admin, tagData, writes: [], toasts: [], requests: [], patches: [],
+  io: { saveStatus: 200, user: 'user-a', server: 'server-a', epoch: 0, config: { TagLookItemOverrides: null }, conflict: 0 },
+});
+
+/** The menu and editor modules in a window whose Jellyfin answers from `at.now`, the state of the test at hand. */
+function openPage(at) {
   const h = createHarness({
-    html: html + '<div id="sheets"></div>',
-    url,
+    html: '<div id="sheets"></div>',
     JE: {
-      currentSettings: { tagLayoutSettingsVersion: 1, tagLayout: 'corners', qualityTagsEnabled: true, genreTagsEnabled: true, ...settings },
-      pluginConfig: { ...plugin },
+      currentSettings: {},
+      pluginConfig: {},
       t: (key, params) => params ? `${key}:${Object.values(params).join('|')}` : key,
       escapeHtml: (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
       // As config.js: a failure runs onError (unless its session ended) before it rejects.
-      saveUserSettings: (file, doc, options = {}) => Promise.resolve(io.save ? io.save(doc) : io.saveStatus === 200 ? (writes.push(plain(doc)), undefined) : Promise.reject(Object.assign(new Error('Internal Server Error'), { status: io.saveStatus })))
-        .catch(async (err) => { if (options.isCurrent && !options.isCurrent()) return; await options.onError?.(err); throw err; }),
-      session: { onUserChange: (name, fn) => userChange.push(fn), getEpoch: () => io.epoch, getUserId: () => io.user },
+      saveUserSettings: (file, doc, options = {}) => {
+        const { io, writes } = at.now;
+        return Promise.resolve(io.save ? io.save(doc) : io.saveStatus === 200 ? (writes.push(plain(doc)), undefined) : Promise.reject(Object.assign(new Error('Internal Server Error'), { status: io.saveStatus })))
+          .catch(async (err) => { if (options.isCurrent && !options.isCurrent()) return; await options.onError?.(err); throw err; });
+      },
+      session: { onUserChange: (name, fn) => at.userChange.push(fn), getEpoch: () => at.now.io.epoch, getUserId: () => at.now.io.user },
     },
     apiClient: {
-      getCurrentUserId: () => io.user,
-      serverId: () => io.server,
+      getCurrentUserId: () => at.now.io.user,
+      serverId: () => at.now.io.server,
       getUrl: (path, query) => `http://jellyfin.test/${path.replace(/^\//, '')}${query ? `?${new URLSearchParams(query)}` : ''}`,
-      getItem: async (userId, id) => { requests.push(`item:${id}`); return ITEMS[id] ? { ...ITEMS[id] } : null; },
-      getCurrentUser: async () => ({ Policy: { IsAdministrator: admin } }),
-      getPluginConfiguration: async () => io.get ? io.get() : structuredClone(io.config),
+      getItem: async (userId, id) => { at.now.requests.push(`item:${id}`); return ITEMS[id] ? { ...ITEMS[id] } : null; },
+      getCurrentUser: async () => ({ Policy: { IsAdministrator: at.now.admin } }),
+      getPluginConfiguration: async () => at.now.io.get ? at.now.io.get() : structuredClone(at.now.io.config),
       getScaledImageUrl: (id) => `http://jellyfin.test/Items/${id}/Images/Primary`,
       ajax: async ({ url: target, data }) => {
+        const { io, requests, writes, patches, tagData } = at.now;
         requests.push(target);
         const u = new URL(target);
         if (u.pathname.includes('/JellyfinEnhanced/tag-data/')) return { Items: (await Promise.all(JSON.parse(data).map(tagData))).filter(Boolean) };
@@ -75,9 +79,40 @@ function setup(t, { settings = {}, plugin = {}, html = '', admin = false, tagDat
       },
     },
   });
-  t.after(() => h.close());
   for (const file of ['core/ui-kit.js', 'core/dom-observer.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js', 'tags/tag-pipeline.js', 'enhanced/settingspanel/ui-panel-tag-preview.js', 'tags/tag-item-editor.js', 'tags/tag-item-menu.js']) h.load(file);
+  return h;
+}
+
+const newPage = () => ({ now: newState({}), userChange: [] });
+/** Tells the modules that the user changed: they close what is open and drop what they hold. */
+const userChanged = (at) => { for (const fn of at.userChange) fn(); };
+const shared = newPage();
+const sharedPage = sharedWindow({
+  open: () => { shared.userChange.length = 0; return openPage(shared); },
+  leave: async () => { userChanged(shared); await new Promise((resolve) => setTimeout(resolve, 0)); },
+});
+
+/**
+ * The item menu row and the item editor over the real layout controller,
+ * tag look module and tag pipeline (batch mode: /tag-data), with the
+ * Jellyfin API mocked: items, the current user, the user settings save,
+ * the plugin configuration and the Media Tags field patch.
+ * The modules are loaded once for the file; the page, the settings and the
+ * server are each test's own. `own`: a window for this test alone, which
+ * loads further modules.
+ */
+function setup(t, { settings = {}, plugin = {}, html = '', url, own = false, ...server } = {}) {
+  const at = own ? newPage() : shared;
+  const h = own ? openPage(at) : sharedPage(t);
+  if (own) t.after(() => h.close());
+  const state = at.now = newState(server);
+  const { writes, toasts, requests, patches, io } = state;
+  if (url) h.window.history.replaceState(null, '', url);
+  h.document.body.innerHTML = html + '<div id="sheets"></div>';
+  h.JE.currentSettings = { tagLayoutSettingsVersion: 1, tagLayout: 'corners', qualityTagsEnabled: true, genreTagsEnabled: true, ...settings };
+  h.JE.pluginConfig = { ...plugin };
   h.JE.toast = (message) => toasts.push(message);
+  userChanged(at);
   const settle = async (n = 3) => { for (let i = 0; i < n; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
   const frame = () => new Promise((resolve) => h.window.requestAnimationFrame(() => resolve()));
   const $ = (sel) => h.document.querySelector(sel);
@@ -97,7 +132,7 @@ function setup(t, { settings = {}, plugin = {}, html = '', admin = false, tagDat
   };
   const row = () => $('[data-id="je-media-tags"]');
   return { ...h, writes, toasts, requests, patches, io, settle, frame, $, click, change, openSheet, row,
-    switchUser() { for (const fn of userChange) fn(); },
+    switchUser() { userChanged(at); },
     editor: () => $('.je-tie'),
     async open(id, options) { const r = await h.JE.tagItemEditor.open(id, options); await settle(); return r; },
     checked: (name) => $(`.je-tie input[name$="${name}"]:checked`)?.value,
@@ -129,6 +164,27 @@ for (const maximum of [1, 2]) for (const server of [false, true]) test(`Flush it
   assert.deepEqual(plain(server ? saved.caps : h.writes.at(-1).tagLayoutLocks[MOVIE].caps), caps);
 });
 
+test('every group row offers what the settings matrix declares for the item editor, and a note says where the rest is set', async t => {
+  const h = setup(t, { own: true });
+  for (const file of ['status-vocabulary', 'rating-sources', 'genretags', 'qualitytags', 'ratingtags', 'ageratingtags', 'languagetags', 'statustags']) h.load(`tags/${file}.js`);
+  for (const group of ['Genre', 'Quality', 'Rating', 'AgeRating', 'Language', 'Status']) h.JE[`initialize${group}Tags`]();
+  await h.open(MOVIE);
+  const matrix = h.JE.core.tagSettingsMatrix, rows = [...h.document.querySelectorAll('.je-tie-groups [data-group]')];
+  const failures = settingsMatrix.emptyDisclosures(h.document);
+  assert.ok(rows.length >= 6, rows.map(row => row.dataset.group).join());
+  const note = h.$('[data-je-scope-na="itemEditor"]')?.textContent ?? '';
+  for (const row of rows) {
+    const { group } = row.dataset;
+    const offer = control => { const value = matrix.offers('itemEditor', group, control); return value === true || h.JE.t(value); };
+    if (offer('enable') === true && !row.querySelector('input[data-tie-on]')) failures.push(`${group}: no include switch`);
+    if (offer('position') === true && !row.querySelector('.je-tie-where input[type="radio"]')) failures.push(`${group}: no position`);
+    const reason = row.querySelector('[data-je-limit-na]')?.textContent ?? '';
+    if (offer('limit') === true ? !row.querySelector('.je-tie-cap button') : !reason.includes(offer('limit'))) failures.push(`${group}: limit ${offer('limit') === true ? '' : 'reason '}missing`);
+    if (offer('scopes') !== true && !note.includes(offer('scopes'))) failures.push(`${group}: Where to show reason missing`);
+  }
+  assert.deepEqual(failures, []);
+});
+
 // ── The menu row ───────────────────────────────────────────────────────
 
 test('the detail page ⋮ gets a native-looking Media Tags row before Share, which opens the editor for the page\'s item', async t => {
@@ -151,6 +207,56 @@ test('the detail page ⋮ gets a native-looking Media Tags row before Share, whi
   assert.equal(opened[0][1].opener, h.$('.btnMoreCommands'), 'focus goes back to ⋮');
 });
 
+test('the row loads the editor before it opens it, from the moment it is there: not for another user or page by then, and a load that fails says so', async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') }), asked = [], ahead = [], opened = [];
+  const editor = h.JE.tagItemEditor, real = { open: editor.open, loader: h.JE.loader, session: h.JE.session };
+  t.after(() => { h.JE.tagItemEditor = editor; editor.open = real.open; h.JE.loader = real.loader; h.JE.session = real.session; });
+  h.JE.tagItemEditor.open = id => { opened.push(id); return Promise.resolve(true); };
+  let epoch = 0, group;
+  h.JE.session = { ...real.session, getEpoch: () => epoch };
+  h.JE.loader = { ensure: (ids, options) => { if (options?.prefetch) { ahead.push(...ids); return Promise.reject(new Error('offline')); } asked.push(...ids); group = deferred(); return group.promise; } };
+  const press = async () => {
+    asked.length = 0;
+    h.$('#sheets').replaceChildren();
+    h.click(h.$(`[data-id="${MOVIE}"] [data-action="menu"]`));
+    h.openSheet(['addtoplaylist', 'share']);
+    await h.frame(); await h.settle();
+    assert.deepEqual([ahead.splice(0), asked.splice(0)], [['tag-item-editor'], []], 'fetched while the menu is looked at');
+    h.row().dispatchEvent(new h.window.Event('pointerdown'));
+    assert.deepEqual(ahead.splice(0), ['settings-media-tags'], 'and what its preview needs when the finger comes down');
+    h.click(h.row());
+    await h.settle();
+  };
+  await press();
+  assert.deepEqual([asked, opened], [['tag-item-editor'], []]);
+  group.resolve(); await h.settle();
+  assert.deepEqual(opened, [MOVIE]);
+  await press();
+  epoch++;
+  group.resolve(); await h.settle();
+  assert.deepEqual([opened.length, h.toasts], [1, []]);
+  await press();
+  group.reject(new Error('offline')); await h.settle();
+  assert.deepEqual([opened.length, h.toasts], [1, ['panel_media_tags_load_failed']]);
+  // The loader resolves all the same when the code did not arrive and was left for another time.
+  await press();
+  delete h.JE.tagItemEditor;
+  group.resolve(); await h.settle();
+  assert.deepEqual([opened.length, h.toasts.length], [1, 2]);
+});
+
+test('the editor opens whole and closes again when the code of its live preview did not arrive', async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') }), ui = h.JE.internals.enhancedUi, { bindTagPreviewInteraction } = ui;
+  t.after(() => { ui.bindTagPreviewInteraction = bindTagPreviewInteraction; });
+  delete ui.bindTagPreviewInteraction;
+  assert.equal(await h.open(MOVIE), true);
+  h.change(h.$('.je-tie input[value="bands"]'), true);
+  h.click(h.$('[data-tie-save]'));
+  await h.settle();
+  assert.equal(h.writes.length, 1, 'its buttons work');
+  assert.equal(h.editor(), null, 'nothing of it stays over the page');
+});
+
 test('a card ⋮ gets the row for its own item and type; a reused sheet swaps a stale row', async t => {
   const h = setup(t, { html: card(SERIES, 'Series') + card(MOVIE, 'Movie') });
   h.click(h.$(`[data-id="${SERIES}"] [data-action="menu"]`));
@@ -164,6 +270,19 @@ test('a card ⋮ gets the row for its own item and type; a reused sheet swaps a 
   await h.frame(); await h.settle();
   assert.equal(h.document.querySelectorAll('[data-id="je-media-tags"]').length, 1);
   assert.equal(h.row().dataset.jeItemId, MOVIE);
+});
+
+test('a library\'s poster, whose ⋮ is a drawing in the button, gets the row wherever the button is pressed', async t => {
+  // Jellyfin's library pages (components/cardbuilder/Card, common/MoreVertIconButton): the pointer meets the svg or the path in it, no HTML element.
+  const drawn = card(MOVIE, 'Movie').replace('⋮', '<svg class="MuiSvgIcon-root" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2"></path></svg>');
+  const h = setup(t, { html: drawn });
+  for (const pressed of ['', ' svg', ' path']) {
+    h.click(h.$(`[data-id="${MOVIE}"] [data-action="menu"]${pressed}`));
+    h.openSheet(['play', 'share']);
+    await h.frame(); await h.settle();
+    assert.equal(h.row()?.dataset.jeItemId, MOVIE, `pressed on the button${pressed && ', on its' + pressed}`);
+    h.$('#sheets').replaceChildren();
+  }
 });
 
 test('no row on other menus, for items without poster tags, with every tag off, or without a fresh ⋮ press', async t => {
@@ -289,6 +408,8 @@ test('turning Keep off unlocks the item, with Undo', async t => {
   assert.equal(h.writes.at(-1).tagLayoutLocks, null);
   const toast = h.$('.je-tie-toast');
   assert.match(toast.textContent, /tag_item_editor_unlocked:Movie <b>One<\/b>/);
+  assert.ok(toast.closest('[aria-live="polite"]'), 'a screen reader hears it');
+  assert.equal(toast.getAttribute('role'), null, 'once: from JE\'s line, not from the box as well');
   assert.equal(toast.querySelector('b'), null, 'text, never markup');
   h.click(toast.querySelector('button'));
   await h.settle();
@@ -356,26 +477,59 @@ test('administrators also keep the look for everyone, through the field patch wi
   assert.deepEqual(h.patches.at(-1).Changes.TagLookItemOverrides.Set.map((o) => [o.ItemId, o.Layout]), [[MOVIE, 'summary']]);
 });
 
-test('a failed save keeps the dialog open and says so; nothing changed', async t => {
+test('a look that could not be saved is taken back, and one sentence offers to send the same change again', async t => {
   const h = setup(t);
   h.io.saveStatus = 500;
   await h.open(MOVIE);
+  h.change(h.$('.je-tie input[value="summary"]'), true);
   h.change(h.$('[data-tie-keep]'), true);
   h.click(h.$('[data-tie-save]'));
+  assert.equal(h.editor(), null, 'closed at once');
+  assert.equal(h.JE.core.tagLook.read().locks.get(MOVIE)?.layout, 'summary', 'and shown at once');
   await h.settle();
-  assert.ok(h.editor(), 'still open');
-  assert.equal(h.$('[data-tie-status]').textContent, 'tag_item_editor_error');
-  assert.equal(h.$('[data-tie-save]').disabled, false, 'try again');
-  assert.equal(h.JE.core.tagLook.read().locks.size, 0, 'the lock was rolled back');
+  assert.equal(h.JE.core.tagLook.read().locks.size, 0, 'taken back');
+  assert.deepEqual([h.$('.je-tie-toast span').textContent, h.$('.je-tie-toast button').textContent, h.$('.je-tie-toast').getAttribute('role')], ['tag_item_editor_error', 'panel_media_tags_retry', 'alert']);
+  assert.deepEqual(h.toasts, [], 'said once');
+  h.io.saveStatus = 200;
+  h.click(h.$('.je-tie-toast button'));
+  await h.settle();
+  assert.equal(h.writes.at(-1).tagLayoutLocks[MOVIE].layout, 'summary');
+  assert.equal(h.$('.je-tie-toast'), null);
 });
 
-test('the editor waits for the item data before it opens; a session change meanwhile opens nothing', async t => {
+test('the look for everyone is on the cards before the server has it, goes when it was refused, and a later one is left alone', async t => {
+  const h = setup(t, { admin: true }), look = h.JE.core.tagLook;
+  const shown = id => look.normalizeItemOverrides(h.JE.pluginConfig.TagLookItemOverrides).get(id)?.layout ?? null;
+  const first = deferred();
+  h.io.patch = () => first.promise;
+  const one = look.saveItemOverride(MOVIE, { layout: 'summary' });
+  assert.equal(shown(MOVIE), 'summary');
+  await h.settle();
+  const two = look.saveItemOverride(SERIES, { layout: 'bands' }), three = look.saveItemOverride(EPISODE, { layout: 'minimal' });
+  await h.settle();
+  assert.equal(h.patches.length, 1, 'one after the other');
+  first.resolve({ values: { TagLookItemOverrides: [{ ItemId: MOVIE, Layout: 'summary', LockedAt: 5 }] } });
+  h.io.patch = body => {
+    if (body.Changes.TagLookItemOverrides.Set[0].ItemId === SERIES) throw Object.assign(new Error('Internal Server Error'), { status: 500 });
+    return { values: { TagLookItemOverrides: [{ ItemId: MOVIE, Layout: 'summary', LockedAt: 5 }, { ItemId: EPISODE, Layout: 'minimal', LockedAt: 9 }] } };
+  };
+  assert.equal(await one, true);
+  assert.deepEqual([shown(SERIES), shown(EPISODE)], ['bands', 'minimal'], 'an answer does not take away what is still on its way');
+  assert.deepEqual([await two, await three], [false, true]);
+  assert.deepEqual([shown(MOVIE), shown(SERIES), shown(EPISODE)], ['summary', null, 'minimal']);
+});
+
+test('the window is there at once, with its title and Escape; the form follows when the item\'s data is there, not for another session', async t => {
   for (const switched of [false, true]) {
     const answer = deferred();
-    const h = setup(t, { settings: { tagLookRules: [kidsRule] }, tagData: () => answer.promise });
+    const h = setup(t, { settings: { tagLookRules: [kidsRule] }, tagData: () => answer.promise, html: card(MOVIE, 'Movie') });
+    h.$('.cardText').textContent = 'Movie on its card';
     const opening = h.JE.tagItemEditor.open(MOVIE);
+    assert.equal(h.$('.je-tie-title').textContent, 'tag_item_editor_title:Movie on its card', 'in the press itself');
+    assert.equal(h.editor().getAttribute('aria-busy'), 'true');
+    assert.ok(h.editor().contains(h.document.activeElement));
     await h.settle();
-    assert.equal(h.editor(), null, 'not before the data');
+    assert.deepEqual([h.$('.je-tie input'), h.$('[data-tie-save]').disabled], [null, true], 'no form before the data');
     if (switched) { h.io.user = 'user-b'; h.io.epoch += 1; }
     answer.resolve({ Id: MOVIE, Type: 'Movie', LibraryId: KIDS, Genres: [] });
     assert.equal(await opening, !switched);
@@ -384,26 +538,69 @@ test('the editor waits for the item data before it opens; a session change meanw
       assert.equal(h.editor(), null, 'nothing for the incoming session');
     } else {
       assert.equal(h.checked('Layout'), 'caption');
+      assert.deepEqual([h.editor().hasAttribute('aria-busy'), h.$('[data-tie-save]').disabled], [false, false]);
+      assert.equal(h.$('.je-tie-title').textContent, `tag_item_editor_title:${ITEMS[MOVIE].Name}`);
+      h.JE.tagItemEditor.close();
     }
   }
 });
 
+test('an item whose card has tags: the whole form is there before the server has answered anything', async t => {
+  const h = setup(t, { own: true, html: card(MOVIE, 'Movie') });
+  h.$('.cardImageContainer').setAttribute('aria-label', 'Movie One');
+  h.$('.cardImageContainer').style.backgroundImage = 'url("http://jellyfin.test/on-the-card.jpg")';
+  h.JE.tagPipeline.peekServerEntry = id => (id === MOVIE ? { Id: MOVIE, Type: 'Movie', Genres: [], LibraryId: KIDS } : null);
+  const item = deferred();
+  h.window.ApiClient.getItem = () => item.promise;
+  const opened = h.JE.tagItemEditor.open(MOVIE, { opener: h.$('[data-action="menu"]') });
+  await Promise.race([opened, h.settle(1)]);
+  assert.equal(h.editor().hasAttribute('aria-busy'), false);
+  assert.ok(h.checked('Layout'));
+  assert.match(h.$('.je-tie-scalable').style.backgroundImage, /on-the-card/);
+  h.change(h.$('.je-tie input[value="bands"]'), true);
+  item.resolve({ ...ITEMS[MOVIE], Name: 'Movie One (Director\'s cut)', ImageTags: { Primary: 'x' } });
+  await h.settle();
+  assert.equal(h.$('.je-tie-title').textContent, 'tag_item_editor_title:Movie One (Director\'s cut)', 'the rest of what the item says');
+  assert.match(h.$('.je-tie-scalable').style.backgroundImage, /Images\/Primary.*on-the-card/);
+  assert.equal(h.checked('Layout'), 'bands', 'and what was changed meanwhile stays');
+});
+
+test('a step, a switch or opening a row draws that row only, and in it only what is different', async t => {
+  const h = setup(t);
+  await h.open(MOVIE);
+  const rows = new Map([...h.document.querySelectorAll('.je-tie-group')].map(row => [row.dataset.group, row]));
+  const quality = rows.get('quality'), [minus, output] = [quality.querySelector('[data-tie-step="-1"]'), quality.querySelector('output')];
+  const records = [];
+  const watcher = new h.window.MutationObserver(list => records.push(...list));
+  watcher.observe(h.$('[data-tie-groups]'), { childList: true, attributes: true, characterData: true, subtree: true });
+  const touched = async act => { records.length = 0; act(); await h.settle(); return [...new Set(records.map(({ target }) => (target.closest ? target : target.parentElement).closest('[data-group]')?.dataset.group ?? 'list'))]; };
+  assert.deepEqual(await touched(() => h.click(minus)), ['quality']);
+  assert.equal(output.textContent, '10');
+  assert.ok(records.length <= 3, `${records.length} changes for one step`);
+  assert.deepEqual(await touched(() => h.click(quality.querySelector('[data-tie-open]'))), ['quality']);
+  assert.deepEqual((await touched(() => h.click(rows.get('genre').querySelector('[data-tie-open]')))).sort(), ['genre', 'quality'], 'one row open at a time');
+  h.change(quality.querySelector('.je-tie-where input:not(:checked)'), true);
+  assert.equal(quality.querySelectorAll('.je-tie-where input:checked').length, 1);
+  h.change(h.$('.je-tie input[value="bands"]'), true);
+  for (const [group, row] of rows) assert.equal(h.$(`.je-tie-group[data-group="${group}"]`), row, `${group} keeps its element in another layout`);
+});
+
 // The dialog's preview uses the settings panel's preview code (JE.internals.enhancedUi), which loads on demand: the
-// "settings" component group (client/src/bootstrap/loader/group-rules.ts).
-test('the editor asks the loader for the settings group alongside the item, and mounts only once it has loaded', async t => {
+// "settings-media-tags" component group (client/src/bootstrap/loader/group-rules.ts).
+test('the editor asks the loader for the Media Tags settings group alongside the item, and draws its form only once it has loaded', async t => {
   const h = setup(t, { html: card(MOVIE, 'Movie') });
   const asked = [];
   const group = deferred();
   h.JE.loader = { ensure: ids => { asked.push([...ids]); return group.promise; } };
   const opening = h.JE.tagItemEditor.open(MOVIE);
   await h.settle();
-  assert.deepEqual(asked, [['settings']]);
+  assert.deepEqual(asked, [['settings-media-tags']]);
   assert.ok(h.requests.includes(`item:${MOVIE}`), 'the item is fetched meanwhile, not after');
-  assert.equal(h.editor(), null, 'not before the preview code is there');
+  assert.equal(h.$('.je-tie input'), null, 'no form before the preview code is there');
   group.resolve();
   assert.equal(await opening, true);
   await h.settle();
-  assert.ok(h.editor(), 'mounted once the group has loaded');
+  assert.ok(h.$('.je-tie input'), 'drawn once the group has loaded');
   assert.ok(h.$('.je-tie-card'), 'with its preview card');
 });
 
@@ -485,9 +682,60 @@ test('items without poster tags do not open; Escape closes and gives focus back;
   assert.equal(h.document.activeElement, opener);
   assert.equal(h.writes.length, 0);
 
+  // A remote: its arrows stay in the window, OK held too long does not press the button that gets the focus from the
+  // closing menu, and its Back closes the window and not the page behind.
+  const ui = h.JE.core.ui, { isTvLayout } = ui; ui.isTvLayout = () => true; t.after(() => { ui.isTvLayout = isTvLayout; });
+  await h.open(MOVIE, { opener });
+  assert.ok(h.editor().classList.contains('focuscontainer'));
+  opener.focus();
+  assert.ok(h.document.activeElement.matches('.je-tie button'), 'on a TV on a button');
+  const held = new h.window.KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+  h.document.activeElement.dispatchEvent(held);
+  assert.ok(held.defaultPrevented);
+  const back = new h.window.KeyboardEvent('keydown', { key: 'GoBack', bubbles: true, cancelable: true });
+  h.document.activeElement.dispatchEvent(back);
+  assert.deepEqual([h.editor(), back.defaultPrevented, h.document.activeElement], [null, true, opener]);
+
   await h.open(MOVIE);
   h.switchUser();
   assert.equal(h.editor(), null, 'closed for the incoming user');
+});
+
+test('OK held too long on Close of the item editor does not press what opened it; letting go or clicking works at once', async t => {
+  const h = setup(t, { html: '<button id="opener">x</button>' });
+  const opener = h.$('#opener');
+  let clicks = 0;
+  opener.addEventListener('click', () => { clicks++; });
+  const press = (repeat = false) => {
+    const event = new h.window.KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true });
+    h.document.activeElement.dispatchEvent(event);
+    if (!event.defaultPrevented) h.document.activeElement.click();
+    return event;
+  };
+  opener.focus();
+  await h.open(MOVIE, { opener });
+  h.$('[data-tie-close]').focus();
+  press();
+  assert.equal(h.editor(), null);
+  assert.equal(h.document.activeElement, opener);
+  assert.equal(press(true).defaultPrevented, true, 'held Enter does not press the opener');
+  assert.equal(clicks, 0);
+  opener.dispatchEvent(new h.window.KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+  press();
+  assert.equal(clicks, 1, 'letting go lets the next press work at once');
+  await h.open(MOVIE, { opener });
+  h.$('[data-tie-close]').click();
+  opener.click();
+  assert.equal(clicks, 2, 'a pointer click works at once without keyup');
+});
+
+test('the item editor does not fight over the focus with a menu that closes, and has it once the menu is gone', async t => {
+  const h = setup(t, { html: '<button id="opener">x</button>' });
+  const menu = rivalWindow(h.document, h.$('#opener'));
+  await h.open(MOVIE, { opener: h.$('#opener') });
+  assert.ok(menu.answers < 10, `the menu had to take the focus back ${menu.answers} times`);
+  menu.close();
+  assert.ok(h.editor().contains(h.document.activeElement), 'the editor has the focus');
 });
 
 test('the sample shows the item\'s real tags copied from its card on the page, in the draft look', async t => {
@@ -692,7 +940,7 @@ for (const source of ['shape', 'rule', 'lock', 'override']) test(`opening and lo
 });
 
 for (const phase of ['queued', 'post']) test(`real settings transport abandons stale lock work during ${phase}`, async t => {
-  const h = setup(t);
+  const h = setup(t, { own: true });
   h.JE.userConfig ||= {}; h.JE.userConfig.settingsRevision = 'fixture-loaded';
   h.load('enhanced/config.js');
   const answer = deferred();
@@ -751,6 +999,61 @@ test('the real Jellyfin two-item bulk sheet cannot reuse a consumed single-item 
   assert.equal(bulk.querySelector('[data-id="je-media-tags"]'), null);
 });
 
+test('a long press that begins choosing several posters puts no row for the first of them into the menu of them all', async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') }), poster = h.$(`[data-id="${MOVIE}"]`);
+  poster.dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })); // Jellyfin opens no menu for it
+  const bulk = h.document.createElement('div');
+  bulk.className = 'dialog actionSheet';
+  bulk.innerHTML = readFileSync(new URL('./bootstrap-tag-item-menu.bulk-sheet.html', import.meta.url), 'utf8');
+  h.$('#sheets').appendChild(bulk);
+  await h.frame(); await h.settle();
+  assert.ok(bulk.querySelector('[data-id="selectall"]'));
+  assert.equal(h.row(), null);
+  h.$('#sheets').replaceChildren();
+  h.openSheet(['multiSelect', 'share']);
+  await h.frame(); await h.settle();
+  assert.equal(h.row(), null, 'and none into the next menu');
+  h.click(poster.querySelector('[data-action="menu"]'));
+  h.openSheet(['multiSelect', 'share']);
+  await h.frame(); await h.settle();
+  assert.ok(h.row(), 'its own menu has the row');
+});
+
+test('a poster that was held puts no row into the menu of the song that is playing', async t => {
+  const h = setup(t, { html: `${card(MOVIE, 'Movie')}<button class="btnToggleContextMenu"><span></span></button>` }), poster = h.$(`[data-id="${MOVIE}"]`);
+  const hold = () => { h.$('#sheets').replaceChildren(); poster.dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })); };
+  hold(); // Jellyfin begins its selection, no menu comes
+  h.click(h.$('.btnToggleContextMenu span'));
+  h.openSheet(['stopPlayback', 'shuffle', 'instantmix', 'addtoplaylist', 'share']);
+  await h.frame(); await h.settle();
+  assert.equal(h.row(), null);
+  // With a mouse the poster has a menu of its own. A click on the poster (held with Ctrl on a Mac) or in that menu is about it.
+  hold();
+  h.click(poster);
+  h.openSheet(['multiSelect', 'share']);
+  await h.frame(); await h.settle();
+  assert.ok(h.row());
+  hold();
+  h.openSheet(['multiSelect', 'share']);
+  h.click(h.$('#sheets [data-id="share"]'));
+  await h.frame(); await h.settle();
+  assert.ok(h.row());
+});
+
+// Held or right-clicked, the ⋮ of a film's page brings no menu; pressed, it or a poster's may still wait for the server.
+for (const [type, press] of [['contextmenu', '#itemDetailPage .btnMoreCommands'], ['click', '#itemDetailPage .btnMoreCommands'], ['click', '.card [data-action="menu"]']]) test(`a film's ⋮ whose menu never came puts no row into the menu of the song that is playing (${type} on ${press})`, async t => {
+  const h = setup(t, { html: `${detailPage}${card(MOVIE, 'Movie')}<button class="btnToggleContextMenu"></button>`, url: `http://jellyfin.test/web/index.html#/details?id=${MOVIE}&serverId=s` });
+  const rows = async song => {
+    h.$('#sheets').replaceChildren();
+    h.$(press).dispatchEvent(new h.window.MouseEvent(type, { bubbles: true, cancelable: true }));
+    if (song) h.click(h.$('.btnToggleContextMenu'));
+    h.openSheet(['shuffle', 'instantmix', 'addtoplaylist', 'share']);
+    await h.frame(); await h.settle();
+    return !!h.row();
+  };
+  assert.deepEqual([await rows(false), await rows(true)], [true, false]);
+});
+
 test('server-wide Undo at capacity never evicts an intervening addition', async t => {
   const h = setup(t, { admin: true });
   h.io.config.TagLookItemOverrides = Array.from({ length: 500 }, (_, i) => ({ ItemId: (i + 1).toString(16).padStart(32, '0'), Layout: 'bands', LockedAt: i + 1 }));
@@ -761,7 +1064,7 @@ test('server-wide Undo at capacity never evicts an intervening addition', async 
 });
 
 test('the real item editor sample reacts to pointer, focus and the touch Hover pin', async t => {
-  const h = setup(t, { settings: { tagLayout: 'summary', tagsHideOnHover: true } });
+  const h = setup(t, { own: true, settings: { tagLayout: 'summary', tagsHideOnHover: true } });
   h.load('enhanced/settingspanel/ui-panel-tag-preview.js');
   await h.open(MOVIE);
   const sample = h.$('.je-tie-card');
@@ -864,7 +1167,7 @@ test('Tab order includes the "Hidden by your settings" disclosure and skips what
   assert.ok(!h.document.activeElement.closest('[data-tie-hidden] ul'), 'focus never lands inside the closed list');
 });
 
-for (const failing of ['personal', 'everyone']) test(`a save for you and for everyone that half-succeeds names what was saved, and Try again writes only the rest (${failing} fails)`, async t => {
+for (const failing of ['personal', 'everyone']) test(`a save for you and for everyone that half-succeeds names what was saved, and Try again sends only the rest (${failing} fails)`, async t => {
   const h = setup(t, { admin: true });
   await h.open(MOVIE);
   h.change(h.$('.je-tie input[value="summary"]'), true);
@@ -874,16 +1177,16 @@ for (const failing of ['personal', 'everyone']) test(`a save for you and for eve
   else h.io.patch = () => { throw Object.assign(new Error('Internal Server Error'), { status: 500 }); };
   h.click(h.$('[data-tie-save]'));
   await h.settle(6);
-  assert.ok(h.editor(), 'still open');
-  assert.equal(h.$('[data-tie-status]').textContent, failing === 'personal' ? 'tag_item_editor_error_personal_only' : 'tag_item_editor_error_everyone_only');
+  assert.equal(h.editor(), null, 'closed at once');
+  assert.equal(h.$('.je-tie-toast span').textContent, failing === 'personal' ? 'tag_item_editor_error_personal_only' : 'tag_item_editor_error_everyone_only');
   const patchesBefore = h.patches.length;
   const writesBefore = h.writes.length;
   // The failing side recovers; Try again writes only what is missing.
   h.io.saveStatus = 200;
   delete h.io.patch;
-  h.click(h.$('[data-tie-save]'));
+  h.click(h.$('.je-tie-toast button'));
   await h.settle(6);
-  assert.equal(h.editor(), null, 'closed once everything is saved');
+  assert.equal(h.$('.je-tie-toast'), null, 'nothing left to say');
   if (failing === 'personal') {
     assert.equal(h.patches.length, patchesBefore, 'the server-wide look is not written again');
     assert.equal(h.writes.at(-1).tagLayoutLocks[MOVIE].layout, 'summary');

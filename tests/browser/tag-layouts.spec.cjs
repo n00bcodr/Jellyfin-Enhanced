@@ -1,23 +1,19 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced');
-const english = require('../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json');
+const { test, expect, loadScripts } = require('./helpers/tag-page.cjs');
 
 // Real renderer and layout styles: long milestone labels share the top band
 // with an age rating and Jellyfin's count indicator on narrow posters.
 test('Bands keeps milestone and age chips inside the card without overlap', async ({ page }) => {
-  test.setTimeout(45000);
   await page.setContent('<style>.cardScalable { position: relative; height: 260px; } .je-tag-host { position: absolute; inset: 0; }</style><div id="cards"></div>');
-  await page.evaluate(en => {
+  await page.evaluate(() => {
+    let texts;
+    const en = key => (texts ??= JSON.parse(window.jeSources.english))[key];
     window.JellyfinEnhanced = {
       currentSettings: { tagLayoutSettingsVersion: 1, tagLayout: 'bands', tagLabelDensity: 'full', statusTagsEnabled: true, statusTagsTrending: false, ageRatingTagsEnabled: true },
-      pluginConfig: {}, t: key => en[key] || key, helpers: {},
+      pluginConfig: {}, t: key => en(key) || key, helpers: {},
       tagPipeline: { renderers: {}, registerRenderer(name, renderer) { this.renderers[name] = renderer; }, clearProcessed() {}, scheduleScan() {} },
     };
-  }, english);
-  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/ageratingtags.js', 'tags/status-vocabulary.js', 'tags/statustags.js']) {
-    await page.addScriptTag({ path: path.join(root, 'js', file) });
-  }
+  });
+  await loadScripts(page, ['english', 'core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/ageratingtags.js', 'tags/status-vocabulary.js', 'tags/statustags.js']);
   await page.evaluate(() => {
     const JE = window.JellyfinEnhanced;
     JE.initializeAgeRatingTags(); JE.initializeStatusTags();
@@ -48,18 +44,17 @@ test('Bands keeps milestone and age chips inside the card without overlap', asyn
 
 // Positions are physical, as on native posters: a right-to-left page does not mirror the corners.
 test('Corners keep their physical side on a right-to-left page', async ({ page }) => {
-  test.setTimeout(45000);
   await page.setContent('<html dir="rtl" lang="ar"><body><style>.cardScalable { position: relative; height: 260px; } .je-tag-host { position: absolute; inset: 0; }</style><div id="cards"></div></body></html>');
-  await page.evaluate(en => {
+  await page.evaluate(() => {
+    let texts;
+    const en = key => (texts ??= JSON.parse(window.jeSources.english))[key];
     window.JellyfinEnhanced = {
       currentSettings: { tagLayoutSettingsVersion: 1, tagLayout: 'corners', tagLabelDensity: 'full', statusTagsEnabled: true, statusTagsTrending: false, ageRatingTagsEnabled: true },
-      pluginConfig: {}, t: key => en[key] || key, helpers: {},
+      pluginConfig: {}, t: key => en(key) || key, helpers: {},
       tagPipeline: { renderers: {}, registerRenderer(name, renderer) { this.renderers[name] = renderer; }, clearProcessed() {}, scheduleScan() {} },
     };
-  }, english);
-  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/ageratingtags.js', 'tags/status-vocabulary.js', 'tags/statustags.js']) {
-    await page.addScriptTag({ path: path.join(root, 'js', file) });
-  }
+  });
+  await loadScripts(page, ['english', 'core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/ageratingtags.js', 'tags/status-vocabulary.js', 'tags/statustags.js']);
   await page.evaluate(() => {
     const JE = window.JellyfinEnhanced;
     JE.initializeAgeRatingTags(); JE.initializeStatusTags();

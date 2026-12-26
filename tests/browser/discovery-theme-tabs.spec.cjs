@@ -1,9 +1,7 @@
 // The All / Movies / Series tabs of the Seerr discovery sections and the Recommendations page under a
 // community theme's rules, in a real browser's cascade (jsdom does not resolve one). The theme's rule is
 // copied verbatim and comes after JE's stylesheet, as jellyfin-web puts the server's custom CSS in the body (upstream b84c45dd).
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
+const { test, expect, openPage, runScripts } = require('./helpers/shared-page.cjs');
 
 // Zesty (stpnwf/ZestyTheme theme.css): "hides trailer tab", unscoped, so every third tab button anywhere.
 const ZESTY = 'button.emby-tab-button:nth-child(3) { display: none; }';
@@ -11,13 +9,12 @@ const ZESTY = 'button.emby-tab-button:nth-child(3) { display: none; }';
 const JELLYFLIX = `.emby-tab-button.emby-tab-button-active::after { transform: scale(1); }
 .emby-tab-button::after { content: ""; width: calc(100% - 2em); position: absolute; height: 4px; background: #e50914; border-radius: 10px; transform: scaleX(0); transition: 0.2s; left: 1em; bottom: 0.75em; }`;
 
-test('All, Movies and Series all show under a theme that hides every third tab button (Zesty)', async ({ page }) => {
-  await page.setContent(`<div class="jellyseerr-discovery-header" id="section"></div><div class="je-reco-tools" id="page"></div><style>${ZESTY}</style>`);
+// The cascade of plain rules, the same in every engine; discovery-recommendations-rewrite runs these buttons in all three.
+test('All, Movies and Series all show under a theme that hides every third tab button (Zesty)', { tag: '@chromium-only' }, async ({ page }) => {
+  await openPage(page, `<div class="jellyseerr-discovery-header" id="section"></div><div class="je-reco-tools" id="page"></div><style>${ZESTY}</style>`);
   await page.evaluate(() => { window.JellyfinEnhanced = { t: key => key, pluginConfig: {} }; });
   // (Here discovery-filter-utils.js bundles the discovery stylesheet and the filter panel: upstream's separate scripts.)
-  for (const file of ['jellyseerr/discovery/discovery-filter-utils.js']) {
-    await page.addScriptTag({ path: path.join(root, file) });
-  }
+  await runScripts(page, ['jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-filter-utils.js']);
   await page.evaluate(() => {
     for (const id of ['section', 'page']) {
       document.getElementById(id).append(window.JellyfinEnhanced.discoveryFilter.createFilterControl(`theme-${id}`, () => {}));
@@ -32,14 +29,15 @@ test('All, Movies and Series all show under a theme that hides every third tab b
   }
 });
 
-test('the Recommendations Filters pill, filled while a filter is set, takes no chosen-tab bar through its words (JellyFlix)', async ({ page }) => {
-  await page.setContent(`<div class="je-reco-tools" id="bar"></div><style>${JELLYFLIX}</style>`);
+// As above.
+test('the Recommendations Filters pill, filled while a filter is set, takes no chosen-tab bar through its words (JellyFlix)', { tag: '@chromium-only' }, async ({ page }) => {
+  await openPage(page, `<div class="je-reco-tools" id="bar"></div><style>${JELLYFLIX}</style>`);
   await page.evaluate(() => { window.JellyfinEnhanced = { t: key => key, pluginConfig: {} }; });
-  for (const file of ['jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/recommendations/recommendations-styles.js']) {
-    await page.addScriptTag({ path: path.join(root, file) });
-  }
+  await runScripts(page, ['core/ui-kit.js', 'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/recommendations/recommendations-styles.js']);
   await page.evaluate(() => {
     const JE = window.JellyfinEnhanced, bar = document.getElementById('bar');
+    // The page's own CSS, which recommendations-init.js injects as the page's modules load.
+    JE.internals.recommendationsPage.injectTileStyles();
     JE.discoveryFilter.setFilters('theme-recommendations', { score: ['7', ''] });
     bar.append(JE.discoveryFilter.createFiltersButton(bar, 'theme-recommendations', 'feed', () => {}, { place: () => document.body }));
   });

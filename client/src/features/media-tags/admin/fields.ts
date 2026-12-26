@@ -116,7 +116,7 @@ export function fieldHtml(kit: TextKit, f: FieldDef, config: Config): string {
  * @param config
  * @returns {string}
  */
-export function orderedHtml(kit: TextKit, fields: readonly FieldDef[], config: Config): string {
+function orderedHtml(kit: TextKit, fields: readonly FieldDef[], config: Config): string {
     const { esc, tx } = kit;
     const ranked = fields.map((f, i) => {
         const stored = f.orderKey === undefined ? undefined : config[f.orderKey];

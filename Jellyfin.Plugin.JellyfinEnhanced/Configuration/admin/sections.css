@@ -3,7 +3,7 @@
 /* ===== display ===== */
 /* Display and Overview tabs: helpers for schema-rendered widgets. */
 #JellyfinEnhancedForm .je-desc-list { margin: 4px 0 0 18px; padding: 0; }
-#JellyfinEnhancedForm .jea-subbox { margin: 8px 0; padding: 10px 14px; border: 1px solid rgba(255,255,255,0.1); border-left: 3px solid var(--primary-accent-color, #00a4dc); border-radius: 8px; background: rgba(255,255,255,0.04); }
+#JellyfinEnhancedForm .jea-subbox { margin: 8px 0; padding: 10px 14px; border: 1px solid var(--je-border); border-left: 3px solid var(--primary-accent-color, #00a4dc); border-radius: 8px; background: var(--je-surface-2); }
 #JellyfinEnhancedForm .jea-subbox-title { font-weight: 600; margin-bottom: 4px; }
 #JellyfinEnhancedForm .je-api-row { display: flex; align-items: center; gap: 8px; }
 #JellyfinEnhancedForm .je-api-row .je-api-input { flex: 1; min-width: 0; }
@@ -11,7 +11,6 @@
 #JellyfinEnhancedForm .je-quality-cat-admin-row .checkboxContainer { flex: 1; margin: 0; }
 #JellyfinEnhancedForm .je-quality-cat-admin-row .jea-btn { padding: 2px 8px; min-width: 0; }
 #JellyfinEnhancedForm .je-quality-cat-admin-row .je-mdblist-source-scale { width: auto; flex: none; margin: 0; padding: 2px 6px; }
-#JellyfinEnhancedForm .je-details-section { margin: 6px 0; }
 #JellyfinEnhancedForm #overview .je-quick-actions-grid { gap: 8px; }
 
 /* ===== elsewhere ===== */
@@ -23,7 +22,6 @@
 /* ===== playback ===== */
 /* Playback tab: tighten the intro banner and the timing preview buttons to match the schema cards. */
 #JellyfinEnhancedForm #playback .je-tab-intro { margin-bottom: 4px; }
-#JellyfinEnhancedForm #playback .je-timing-test-row { margin: 0 0 12px; }
 #JellyfinEnhancedForm #playback .jea-section .jea-input[type="number"] { max-width: 220px; }
 
 /* ===== pages ===== */
@@ -38,10 +36,21 @@
 
 /* ===== extras ===== */
 /* Extras and Keyboard tabs. */
-#JellyfinEnhancedForm #extras .je-timing-test-row { margin: 4px 0 8px; }
 #JellyfinEnhancedForm #extras .jea-section textarea.jea-input { resize: vertical; width: 100%; box-sizing: border-box; }
 #JellyfinEnhancedForm #extras .je-screenshot-details { margin-top: 6px; }
 #JellyfinEnhancedForm #extras .je-branding-grid { margin-top: 10px; }
+
+/* One tile per user, as many columns as fit. */
+#JellyfinEnhancedForm .je-user-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 8px; max-height: 320px; overflow-y: auto; scrollbar-width: thin; }
+#JellyfinEnhancedForm .je-user-grid > .checkboxContainer { margin: 0; padding: 0; border: 1px solid var(--je-border); border-radius: 10px; background: var(--je-surface-2); }
+#JellyfinEnhancedForm .je-user-grid > .checkboxContainer:has(:checked) { border-color: var(--je-accent-border); background: var(--je-accent-tint-10); }
+#JellyfinEnhancedForm .je-user-grid .jea-toggle { box-sizing: border-box; width: 100%; min-height: 44px; margin: 0; padding: 8px 12px; }
+#JellyfinEnhancedForm .je-user-grid .jea-toggle > span { flex: 1; min-width: 0; }
+/* A server can have hundreds of users: only the rows in view of the three lists of them are laid out. The margin leaves room for
+   the ring of the switch that has the keyboard. */
+#JellyfinEnhancedForm .je-user-grid > .checkboxContainer { content-visibility: auto; contain-intrinsic-height: auto 46px; }
+#JellyfinEnhancedForm #blockedUsersContainer > .checkboxContainer { content-visibility: auto; contain-intrinsic-height: auto 20px; overflow-clip-margin: 6px; }
+#JellyfinEnhancedPage #admin .jea-userlist label { content-visibility: auto; contain-intrinsic-height: auto 35px; }
 
 /* Shortcut editor (markup is built by the page script). */
 #JellyfinEnhancedForm #shortcut-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 10px; }
@@ -50,20 +59,19 @@
 #JellyfinEnhancedForm .je-sc-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; }
 #JellyfinEnhancedForm .je-sc-row.je-sc-disabled { opacity: 0.5; }
 #JellyfinEnhancedForm .je-sc-left { display: flex; align-items: center; gap: 6px; }
-#JellyfinEnhancedForm .je-sc-key { min-width: 28px; text-align: center; padding: 2px 8px; border-radius: 4px; background: rgba(255,255,255,0.12); border: 1px solid transparent; cursor: pointer; font-family: monospace; outline: none; }
+#JellyfinEnhancedForm .je-sc-key { min-width: 28px; text-align: center; padding: 2px 8px; border-radius: 4px; background: var(--je-surface-3); border: 1px solid var(--je-border-strong); cursor: pointer; font-family: monospace; outline: none; }
 #JellyfinEnhancedForm .je-sc-key[data-readonly] { cursor: default; }
 #JellyfinEnhancedForm .je-sc-key:focus { border-color: var(--primary-accent-color, #00a4dc); }
 #JellyfinEnhancedForm .je-sc-key.je-sc-error { background: rgb(255 0 0 / 60%); }
 #JellyfinEnhancedForm .je-sc-btn { background: transparent; border: none; color: inherit; opacity: 0.6; cursor: pointer; padding: 2px; display: flex; align-items: center; }
 #JellyfinEnhancedForm .je-sc-btn:hover { opacity: 1; }
 #JellyfinEnhancedForm .je-sc-btn .material-icons { font-size: 18px; }
-#JellyfinEnhancedForm .je-sc-mod { color: var(--primary-accent-color, #00a4dc); font-size: 20px; line-height: 1; margin-right: 6px; }
+#JellyfinEnhancedForm .je-sc-mod { color: var(--je-link-color); font-size: 20px; line-height: 1; margin-right: 6px; }
 
 /* ===== seerr ===== */
 /* Seerr tab. Cards, rows and switches come from jeAdmin.css; this only styles the hand-wired widgets inside them. */
-#JellyfinEnhancedForm #seerr .jea-action-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 0 0; }
+#JellyfinEnhancedForm #blockedUsersContainer > .checkboxContainer { margin-bottom: 0.3em; }
 #JellyfinEnhancedForm #seerr .jea-custom-box { margin-top: 10px; padding: 12px 14px; border: 1px solid var(--je-border); border-radius: 10px; background: var(--je-surface-3, rgba(0,0,0,.2)); }
-#JellyfinEnhancedForm #seerr .jea-section .je-details-section { margin-top: 12px; }
 #JellyfinEnhancedForm #seerr .jea-section .jea-note { margin-top: 10px; }
 #JellyfinEnhancedForm #seerr .jea-section select { max-width: 100%; }
 #JellyfinEnhancedForm #seerr .jea-section input[type="number"].jea-input { max-width: 12em; }
@@ -78,20 +86,37 @@
 /* *arr tab styles. */
 #JellyfinEnhancedForm #arr .je-arr-action-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
 #JellyfinEnhancedForm #arr .je-arr-action-row .jea-btn { margin: 0; }
+/* Sonarr and Radarr: adding an instance is a tile that continues the list. The other two actions sit beside it, or
+   share the row below on a phone. */
+#JellyfinEnhancedForm #arr .je-arr-instance-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+#JellyfinEnhancedForm #arr .je-arr-instance-actions .jea-btn { width: 100%; min-width: 0; min-height: 44px; }
+#JellyfinEnhancedForm #arr .je-arr-instance-actions .je-arr-add { border: 1px dashed color-mix(in srgb, currentColor 35%, transparent); }
+#JellyfinEnhancedForm #arr .je-arr-instance-actions .je-arr-add:not(:hover) { background: transparent; }
+@media (max-width: 700px) {
+    #JellyfinEnhancedForm #arr .je-arr-instance-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #JellyfinEnhancedForm #arr .je-arr-instance-actions .je-arr-add { grid-column: 1 / -1; }
+    #JellyfinEnhancedForm #arr .je-arr-instance-actions .jea-btn { padding-inline: 8px; white-space: normal; }
+}
+/* No blank strip where the results will show. */
+#JellyfinEnhancedForm #arr [id$="MappingsValidationResult"]:empty { display: none; }
 #JellyfinEnhancedForm #arr .jea-group .jea-input[rows] { min-height: 4.5em; }
 #JellyfinEnhancedForm #arr .arr-instance-card .jea-input { width: 100%; box-sizing: border-box; }
 #JellyfinEnhancedForm #arr .arr-instance-card textarea.jea-input { resize: vertical; }
 
 /* ===== admin ===== */
 /* Admin tab */
-#JellyfinEnhancedPage #admin .jea-pre { white-space: pre-wrap; word-break: break-all; max-height: 320px; overflow-y: auto; background: rgba(0,0,0,.3); border: 1px solid var(--je-border, rgba(255,255,255,.12)); padding: 10px; border-radius: 10px; font-size: 12px; margin: 8px 0; }
+#JellyfinEnhancedPage #admin .jea-pre { white-space: pre-wrap; word-break: break-all; max-height: 320px; overflow-y: auto; background: var(--je-overlay); border: 1px solid var(--je-border, rgba(255,255,255,.12)); padding: 10px; border-radius: 10px; font-size: 12px; margin: 8px 0; }
 #JellyfinEnhancedPage #admin .jea-radio-list { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 4px 0; }
 #JellyfinEnhancedPage #admin .jea-radio { display: flex; align-items: center; gap: .55em; cursor: pointer; }
-#JellyfinEnhancedPage #admin .jea-userlist { margin-top: 10px; padding: 10px; max-width: 480px; max-height: 260px; overflow-y: auto; background: rgba(255,255,255,.04); border: 1px solid var(--je-border, rgba(255,255,255,.12)); border-radius: 10px; }
+#JellyfinEnhancedPage #admin .jea-userlist { margin-top: 10px; padding: 10px; max-width: 480px; max-height: 260px; overflow-y: auto; background: var(--je-surface-2); border: 1px solid var(--je-border, rgba(255,255,255,.12)); border-radius: 10px; }
 #JellyfinEnhancedPage #admin .jea-userlist .jea-actions { margin-bottom: 8px; }
+/* As many columns as leave room for a name: three on a desktop, two or one on a phone. A long name goes on in the next line,
+   so who is locked out can always be read. */
+#JellyfinEnhancedPage #admin .jea-usergrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 130px), 1fr)); gap: .2em .75em; }
+#JellyfinEnhancedPage #admin .jea-username { min-width: 0; font-size: .875em; overflow-wrap: break-word; }
 #JellyfinEnhancedPage #admin .jea-timepair { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 #JellyfinEnhancedPage #admin .jea-timepair .jea-row { border-top: 0; flex: 0 0 auto; }
-#JellyfinEnhancedPage #admin .jea-warn-text { color: #ff8a80; opacity: 1; }
+#JellyfinEnhancedPage #admin .jea-warn-text { color: var(--je-bad-text); opacity: 1; }
 #JellyfinEnhancedPage #admin #analyticsSubOptionsContainer { display: none; }
 #JellyfinEnhancedPage #admin .jea-input[type="number"], #JellyfinEnhancedPage #admin .jea-input[type="time"] { max-width: 200px; }
 #JellyfinEnhancedPage #admin textarea.jea-input { width: 100%; max-width: 640px; resize: vertical; }

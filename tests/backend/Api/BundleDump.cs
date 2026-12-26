@@ -1,15 +1,10 @@
 using System.Net;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.Controllers;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Plugin = Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced;
 
 namespace JE.Tests;
 
@@ -17,40 +12,37 @@ namespace JE.Tests;
 // whichever controller type owns the route (only the logger is supplied), so it keeps working when the action moves.
 internal static class BundleServer
 {
-    private sealed class AnyControllerActivator(ApiPluginFixture fixture) : IControllerActivator
-    {
-        public object Create(ControllerContext context)
-        {
-            var constructor = context.ActionDescriptor.ControllerTypeInfo.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First();
-            var controller = (ControllerBase)constructor.Invoke(constructor.GetParameters()
-                .Select(p => p.ParameterType == typeof(Jellyfin.Plugin.JellyfinEnhanced.Logger) ? fixture.Core.Logger : null).ToArray());
-            controller.ControllerContext = context;
-            return controller;
-        }
-        public void Release(ControllerContext context, object controller) { }
-    }
-
     private sealed class NoAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.NoResult());
     }
 
-    public static TestServer Create(ApiPluginFixture fixture) => new(new WebHostBuilder().ConfigureServices(services =>
+    private static readonly SharedApiHost Host = new((services, _) =>
+        services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, NoAuthentication>("test", _ => { }));
+
+    public static SharedApiHost.Session Create(ApiPluginFixture fixture) => Host.Open(type =>
     {
-        services.AddLogging();
-        services.AddRouting();
-        services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, NoAuthentication>("test", _ => { });
-        services.AddAuthorization();
-        services.AddControllers().AddApplicationPart(typeof(Plugin).Assembly);
-        services.AddSingleton<IControllerActivator>(new AnyControllerActivator(fixture));
-    }).Configure(app =>
+        var constructor = type.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First();
+        return (ControllerBase)constructor.Invoke(constructor.GetParameters()
+            .Select(p => p.ParameterType == typeof(Jellyfin.Plugin.JellyfinEnhanced.Logger) ? fixture.Core.Logger : null).ToArray());
+    });
+}
+
+// The whole bundle's script, once for every test that only reads its text. Built by the step every bundle goes through,
+// called directly because the public ways also build the source map (BuildUncached) or replace the cached bundle, which
+// other tests hold.
+internal static class WholeBundle
+{
+    private static readonly Lazy<byte[]> Built = new(() =>
     {
-        app.UseRouting();
-        app.UseAuthentication();
-        app.UseAuthorization();
-        app.UseEndpoints(e => e.MapControllers());
-    }));
+        using var fixture = new CoreFixture();
+        var build = typeof(Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services.ClientScriptBundle)
+            .GetMethod("BuildScript", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        return (byte[])((System.Runtime.CompilerServices.ITuple)build.Invoke(null, ["whole-bundle", fixture.Logger])!)[0]!;
+    });
+
+    public static byte[] Script => Built.Value;
 }
 
 // Opt-in harness for `scripts/restructure-gates.sh bundle <out.js>` and `size` (restructure plan, HOST bundle check;

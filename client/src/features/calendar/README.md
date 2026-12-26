@@ -10,13 +10,14 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 
 | source | output | load position |
 |---|---|---|
-| `calendar-custom-tab.ts` | `js/arr/calendar/calendar-custom-tab.js` | 174 |
-| `calendar-page-actions.ts` | `js/arr/calendar/calendar-page-actions.js` | 171 |
-| `calendar-page-data.ts` | `js/arr/calendar/calendar-page-data.js` | 168 |
-| `calendar-page-init.ts` | `js/arr/calendar/calendar-page-init.js` | 172 |
-| `calendar-page-render-events.ts` | `js/arr/calendar/calendar-page-render-events.js` | 169 |
-| `calendar-page-render-views.ts` | `js/arr/calendar/calendar-page-render-views.js` | 170 |
-| `calendar-page-styles.ts` | `js/arr/calendar/calendar-page-styles.js` | 167 |
+| `calendar-custom-tab.ts` | `js/arr/calendar/calendar-custom-tab.js` | 191 |
+| `calendar-page-actions.ts` | `js/arr/calendar/calendar-page-actions.js` | 187 |
+| `calendar-page-data.ts` | `js/arr/calendar/calendar-page-data.js` | 184 |
+| `calendar-page-entry.ts` | `js/arr/calendar/calendar-page-entry.js` | 183 |
+| `calendar-page-init.ts` | `js/arr/calendar/calendar-page-init.js` | 188 |
+| `calendar-page-render-events.ts` | `js/arr/calendar/calendar-page-render-events.js` | 185 |
+| `calendar-page-render-views.ts` | `js/arr/calendar/calendar-page-render-views.js` | 186 |
+| `calendar-page-styles.ts` | `js/arr/calendar/calendar-page-styles.js` | 182 |
 
 ## Public API and global slots
 
@@ -24,6 +25,12 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 
 - Facades this feature publishes on `window.JellyfinEnhanced`: none.
 - `JE.internals` slots it owns (`tests/frontend/architecture/internals-owners.json`): `calendarLifetime`, `calendarPage`.
+
+## What the browser keeps
+
+- `calendar-months.ts`: whole months (12, up to 30 minutes, for the user who got them); every view and filter is drawn from them. A month older than a minute is read again behind the page, and the months beside the open one are read ahead. After Arr Search added a title or changed what is monitored, or may have (`je-arr-touched`, not for its `write` `auto` and `grab`), every known month is due. For two minutes after that the server says `settling: true` and a month counts as old after some five seconds: Sonarr takes a series before it has read its episodes in. Whoever stays on the page gets another look after 5, 10, 20 … seconds, until the server no longer says so. Only "Try again" (`anew=true`) makes the server ask Sonarr and Radarr anew; otherwise its own answer may be a minute old.
+- `calendar-days.ts`: the days of the month, the week and the agenda. Only those on and near the screen are made, the others as somebody scrolls down to them (`shared/grow-list.ts`).
+- `shared/patch-html.ts` draws the page: a filter, the answer of now or the watched state changes only the entries it is about, so the others keep their picture and the focus stays.
 
 ## Settings / admin UI
 

@@ -1,11 +1,7 @@
 import { cdnUrl } from '../../../host/admin-config-host';
-import type { PageModules } from './modules';
 import { asControl } from './dom';
 
-/** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type RegionsDeps = Pick<PageModules, 'context'>;
-
-export function createRegions(m: RegionsDeps) {
+export function createRegions() {
         // Fallback used only if the CDN regions.txt fetch fails - mirrors js/elsewhere/elsewhere.js's fallback list.
         var JE_FALLBACK_REGIONS = {
             'US': 'United States', 'GB': 'United Kingdom', 'IN': 'India', 'CA': 'Canada',
@@ -59,13 +55,7 @@ export function createRegions(m: RegionsDeps) {
                 });
         }
 
-    /** Runs this module's start-up work, in the page's original order. */
-    function wire(): void {
-
-    }
-
     return {
-        wire,
         populateRegionSelect,
     };
 }

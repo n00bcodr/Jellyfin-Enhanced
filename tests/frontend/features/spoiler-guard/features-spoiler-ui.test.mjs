@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness } from '../../helpers/harness.mjs';
+import { createHarness, deferred } from '../../helpers/harness.mjs';
 
 function setup(t, html = '') {
   const h = createHarness({html});
@@ -63,11 +63,62 @@ test('spoiler refresh updates responsive image width and density candidates and 
   assert.match(h.document.querySelector('#background').getAttribute('style'), /tag=keep&_sbcb=100000000/);
 });
 
+test('a picture that may stay is seen until the new one is there; one that may show too much goes at once', t => {
+  const card = id => `<div id="${id}" style="background-image:url('/Items/${id}/Images/Primary?tag=sb-1')"></div>`;
+  const h = setup(t, card('aa') + card('bb') + card('cc')), loading = [];
+  h.window.Image = class { set src(url) { this.url = url; loading.push(this); } };
+  for (const entry of ['ids', 'image-refresh']) h.load(`enhanced/spoilerguard/${entry}.js`);
+  const style = id => h.document.getElementById(id).getAttribute('style');
+  h.JE.internals.spoilerGuard.refreshSpoilerableImages(undefined, id => id !== 'cc');
+  assert.match(style('cc'), /_sbcb=/);
+  assert.doesNotMatch(style('aa') + style('bb'), /_sbcb=/, 'nothing goes blank');
+  assert.deepEqual(loading.map(picture => picture.url), ['/Items/aa/Images/Primary?tag=sb-1&_sbcb=100000000', '/Items/bb/Images/Primary?tag=sb-1&_sbcb=100000000']);
+  h.document.getElementById('bb').setAttribute('style', "background-image:url('/Items/dd/Images/Primary')");
+  loading[0].onload(); loading[1].onerror();
+  assert.match(style('aa'), /tag=sb-1&_sbcb=100000000/);
+  assert.match(style('bb'), /Items\/dd\/Images\/Primary'/, 'Jellyfin shows another title there by now');
+});
+
+test('spoiler refresh reaches the pictures Jellyfin has not loaded yet or let go again', t => {
+  const h = setup(t, `<div id="card" class="cardImageContainer lazy" data-src="/Items/aa/Images/Primary?tag=abc"></div>
+    <img id="image" class="lazy" data-src="/Items/bb/Images/Primary?tag=def"><div id="other" class="lazy" data-src="/branding/logo.png"></div>`);
+  for (const entry of ['ids', 'image-refresh']) h.load(`enhanced/spoilerguard/${entry}.js`);
+  const src = id => h.document.getElementById(id).getAttribute('data-src');
+  h.JE.internals.spoilerGuard.refreshSpoilerableImages(id => id === 'aa');
+  assert.match(src('card'), /tag=abc&_sbcb=100000000$/); assert.equal(src('image'), '/Items/bb/Images/Primary?tag=def');
+  h.JE.internals.spoilerGuard.refreshSpoilerableImages();
+  assert.match(src('image'), /tag=def&_sbcb=100000000$/); assert.equal(src('other'), '/branding/logo.png');
+});
+
+test('a picture on its way when its episode is marked arrives under its old address and is asked for anew', async t => {
+  const card = id => `<div id="${id}" class="cardImageContainer lazy lazy-hidden" data-src="/Items/${id}/Images/Primary?tag=abc"></div>`;
+  const h = setup(t, `${card('aa')}${card('cc')}<img id="bb" class="lazy lazy-hidden" data-src="/Items/bb/Images/Primary?tag=def">`);
+  for (const entry of ['ids', 'image-refresh']) h.load(`enhanced/spoilerguard/${entry}.js`);
+  h.JE.internals.spoilerGuard.refreshSpoilerableImages(id => id !== 'cc');
+  // imageLoader.js: the address it began with is written when the picture is there, and data-src goes.
+  const element = id => h.document.getElementById(id);
+  for (const id of ['aa', 'cc']) { element(id).style.backgroundImage = `url('/Items/${id}/Images/Primary?tag=abc')`; element(id).removeAttribute('data-src'); }
+  element('bb').setAttribute('src', '/Items/bb/Images/Primary?tag=def'); element('bb').removeAttribute('data-src');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.match(element('aa').getAttribute('style'), /tag=abc&_sbcb=100000000/); assert.match(element('bb').getAttribute('src'), /tag=def&_sbcb=100000000$/);
+  assert.doesNotMatch(element('cc').getAttribute('style'), /_sbcb/, 'another title is left alone');
+});
+
+test('a picture out of sight that is asked for anew several times loads once when it is shown', async t => {
+  const h = setup(t, '<img id="aa" class="lazy lazy-hidden" data-src="/Items/aa/Images/Primary?tag=abc">'), picture = h.document.getElementById('aa');
+  for (const entry of ['ids', 'image-refresh']) h.load(`enhanced/spoilerguard/${entry}.js`);
+  for (const at of [1, 2, 3]) h.JE.internals.spoilerGuard.refreshSpoilerableImages(() => true, undefined, { around: h.document, at });
+  picture.setAttribute('src', '/Items/aa/Images/Primary?tag=abc'); picture.removeAttribute('data-src');
+  const loads = [], watch = new h.window.MutationObserver(changes => loads.push(...changes)); watch.observe(picture, { attributes: true, attributeFilter: ['src'] });
+  await new Promise(resolve => setTimeout(resolve, 0)); watch.disconnect();
+  assert.equal(loads.length, 1); assert.match(picture.getAttribute('src'), /_sbcb=3$/);
+});
+
 function settingsTab(t, pluginConfig, prefs = {}) {
   const h = setup(t);
   const saved = [];
   Object.assign(h.JE, { pluginConfig: { SpoilerBlurEnabled: true, ...pluginConfig }, t: key => key, icon: () => '', IconName: { BLUR_ON: 'blur_on' } });
-  h.JE.internals = { spoilerGuard: { getUserPrefs: () => ({ ...prefs }), whenLoaded: async () => {}, isLoadOk: () => true, setUserPrefs: async next => { saved.push(next); } } };
+  h.JE.internals = { spoilerGuard: { getUserPrefs: () => ({ ...prefs }), whenLoaded: async () => {}, isStateLoaded: () => true, isLoadOk: () => true, setUserPrefs: async next => { saved.push({ ...next }); } } };
   h.load('enhanced/spoilerguard/settings-tab.js');
   const ctx = { presetBoxBackground: 'black', toggleAccentColor: 'white', help: h.document.body, resetAutoCloseTimer() {} };
   h.document.body.innerHTML = h.JE.internals.spoilerGuard.buildSettingsHtml(ctx);
@@ -109,4 +160,23 @@ test('spoiler settings season-posters row sits after Tags, shows only while the 
   box.dispatchEvent(new h.window.Event('change'));
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(saved, [{ HideSeasonPosters: false }]);
+});
+
+test('the spoiler settings and the turn-off question escape their texts without waiting for the UI kit', async t => {
+  const markup = '<img src=x onerror=alert(1)>';
+  const h = setup(t);
+  Object.assign(h.JE, { pluginConfig: { SpoilerBlurEnabled: true }, t: () => markup, icon: () => '', IconName: {} });
+  assert.equal(h.JE.escapeHtml, undefined);
+  h.JE.internals = { spoilerGuard: { getUserPrefs: () => ({}), whenLoaded: async () => {}, isStateLoaded: () => true, isLoadOk: () => true, setUserPrefs: async () => {}, isDisableSnoozed: () => false } };
+  h.load('enhanced/spoilerguard/settings-tab.js');
+  const ctx = { presetBoxBackground: 'black', toggleAccentColor: 'white' };
+  h.document.body.innerHTML = h.JE.internals.spoilerGuard.buildSettingsHtml(ctx);
+  assert.equal(h.document.querySelector('img'), null);
+  const asked = deferred();
+  h.window.Dashboard = { confirm: asked.resolve };
+  h.load('enhanced/spoilerguard/dialog.js');
+  void h.JE.internals.spoilerGuard.confirmDisableSpoiler();
+  h.document.body.innerHTML = await asked.promise;
+  assert.equal(h.document.querySelector('img'), null);
+  assert.ok(h.document.body.textContent.includes(markup));
 });

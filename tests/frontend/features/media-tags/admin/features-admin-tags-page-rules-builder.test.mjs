@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { plain } from '../../../helpers/harness.mjs';
-import { LIBRARY, OTHER_LIBRARY, serverPatch, setup } from '../../../helpers/admin-tags-page.mjs';
+import { LIBRARY, OTHER_LIBRARY, serverPatch, sharedAdminPage } from '../../../helpers/admin-tags-page.mjs';
 
 // The admin Rules form is the same builder as each user's own Rules & locks: one to five conditions, an Edit per
 // rule that keeps the rule's id, On/Off state and the fields the form does not set, and choices for libraries,
@@ -22,6 +22,8 @@ function condition(h, i, field, value) {
   h.change(row.querySelector('[data-cond-field]'), field);
   h.change(row.querySelector('[data-cond-value]'), value);
 }
+
+const { setup } = sharedAdminPage({ sections: ['rules'] });
 
 test('Rules form: several conditions in one rule, with the condition count and its limit', async t => {
   const h = setup(t, { apiClient: lists });

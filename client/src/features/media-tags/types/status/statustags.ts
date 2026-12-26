@@ -1,24 +1,15 @@
 import { apiClient, hasApiClient, type TagRuntimeBridge } from '../../host';
-import { finite, isRecord, own, record, stringList, text, type JsonRecord } from '../../pipeline/dto';
-import { addedDate, fromItem, fromServerEntry, normId, readFacts, readLeaving, releasedInOneDrop, toInt, toMs, watchedAll, type EpisodeFacts, type LeavingFacts, type MediaInputs, type StatusData } from './status-facts';
+import { record } from '../../pipeline/dto';
+import { createStatusBadges, RANK_TOKEN, TMDB_ENDED, type SeriesFacts, type StatusBadge, type TrendingList } from './status-badge';
+import { getCachedEntry, setCachedEntry } from './status-cache';
+import { fromItem, fromServerEntry, normId, readSeriesFacts, type MediaInputs, type StatusData } from './status-facts';
+import { statusStyles } from './status-styles';
 import type { RefreshInfo, TagCtx, TagSpec } from '../../pipeline/contract';
+import { isPageChange } from '../../../../core/dom/own-insides';
 import { createSeriesWatch } from './series-watch';
-import { backdropStyles, createBackdropRequest } from './status-backdrop-request';
+import { createBackdropRequest } from './status-backdrop-request';
 
-interface BadgeDefinition { kind: string; style: string; label: string; compact?: string }
-interface StatusBadge { kind: string; key: string; label: string; compact?: string; rank?: number; title?: string }
-interface EpisodeRef { date: string; season: number | null; episode: number | null; type?: string | null }
-interface SeriesFacts {
-    /** TMDB status ("Returning Series", "Ended", "Canceled", ...). */
-    status: string | null;
-    last: EpisodeRef | null;
-    regular: EpisodeRef | null;
-    next: EpisodeRef | null;
-    /** TMDB's episode count per regular season. */
-    seasonEpisodes: JsonRecord | null;
-}
 interface SeriesInfo { facts: SeriesFacts | null; expires: number; loading?: boolean; retry?: boolean }
-interface TrendingList { source: string | null; movies: JsonRecord; series: JsonRecord }
 interface LiveCard { domId: string | null; id: string | null; data: StatusData; shown: string; rev: number }
 interface SeriesCard extends LiveCard { data: StatusData & { seriesId: string } }
 // /js/tags/statustags.js
@@ -39,17 +30,7 @@ interface SeriesCard extends LiveCard { data: StatusData & { seriesId: string } 
 // supplies only the status-specific parts: reading the item's facts, picking
 // the one badge a card shows, the live TMDB data and the badge markup.
 //
-// One badge per card, first match wins (Leaving soon, when on, before all of
-// them; the direct-play warning, when on, after all of them):
-//   Movie   Trending → Coming Soon → New Movie → Just Added
-//   Series  Trending → Airing Today → Series Finale → New Season → Airs {date}
-//           → Returns {date} → New Episode → Coming Soon → New Series
-//           → Just Added → Returning / Ended / Cancelled
-//   Season  Complete Season → Season Premiere → Season Finale → New Episode
-//           → Just Added
-//   Episode Season Premiere → Series Finale / Season Finale → New Episode
-//           → Just Added
-//   BoxSet: Just Added (its newest member's added date); Video: Just Added
+// One badge per card; status-badge.ts holds the rules and their order.
 // Library facts come from the server tag cache (DateCreated, PremiereDate,
 // LatestEpisodeAdded/Aired/Index, SeasonPremiere, SeasonAddedSpan, Status;
 // Unix ms) or the /tag-data batch fallback. Two live sources come on top:
@@ -75,14 +56,6 @@ export function createStatusTags(JE: TagRuntimeBridge) {
     const containerClass = 'status-overlay-container';
     const tagClass = 'status-tag';
     const { trackBackdrop, hostOf } = createBackdropRequest(JE, tagClass);
-    const vocabulary = JE.statusVocabulary;
-    const badgeDefinitions: Readonly<Record<string, BadgeDefinition>> = vocabulary.badges;
-    const DAY_MS = vocabulary.thresholds.dayMs;
-    // A cached entry's dates (a series' latest episode above all) can move, so
-    // the persistent cache only answers for this long before a re-fetch.
-    const CACHE_FRESH_MS = 60 * 60 * 1000;
-    // Shape of the fallback cache entries; older entries count as misses (7: a collection's newest member's added date).
-    const CACHE_ENTRY_VERSION = 7;
     const TRENDING_TTL_MS = 30 * 60 * 1000;
     // A failed or empty trending fetch is retried sooner than a good list expires.
     const TRENDING_RETRY_MS = 5 * 60 * 1000;
@@ -96,39 +69,6 @@ export function createStatusTags(JE: TagRuntimeBridge) {
     const SERIES_FLUSH_MS = 30;
     /** Parent refreshes use the tag pipeline's 200-id /tag-data limit. */
     const PARENT_FACTS_BATCH = 200;
-    // Schedule badge windows: "Airs {date}" up to a week ahead; "Returns {date}"
-    // when the next episode is more than two weeks after the last one and at
-    // most a month ahead.
-    const AIRS_WITHIN_DAYS = vocabulary.thresholds.airsWithinDays;
-    const WEEKDAY_WITHIN_DAYS = vocabulary.thresholds.weekdayWithinDays;
-    const RETURN_GAP_DAYS = vocabulary.thresholds.returnGapDays;
-    const RETURNS_WITHIN_DAYS = vocabulary.thresholds.returnsWithinDays;
-    // Placeholder for the rank inside the translated trending label, so the
-    // number can sit in its own span whatever the locale's word order.
-    const RANK_TOKEN = '\u0001';
-    /** Shorter label for compact density, per badge key (the layout controller swaps it in). */
-    const COMPACT_LABEL_KEYS: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(badgeDefinitions)
-        .flatMap(([key, badge]) => (badge.compact ? [[key, badge.compact]] : [])));
-    // TMDB series statuses that mean no more episodes.
-    const TMDB_ENDED = new Set(['Ended', 'Canceled']);
-
-    // Which badges may show. Each resolves user override -> admin default ->
-    // its built-in default, like the rating tag scope switches.
-    const BADGE_SCOPES = {
-        trending: { userKey: 'statusTagsTrending', pluginKey: 'StatusTagsTrending', fallback: true },
-        newRelease: { userKey: 'statusTagsNewRelease', pluginKey: 'StatusTagsNewRelease', fallback: true },
-        justAdded: { userKey: 'statusTagsJustAdded', pluginKey: 'StatusTagsJustAdded', fallback: true },
-        schedule: { userKey: 'statusTagsSchedule', pluginKey: 'StatusTagsSchedule', fallback: true },
-        milestones: { userKey: 'statusTagsMilestones', pluginKey: 'StatusTagsMilestones', fallback: true },
-        scenes: { userKey: 'statusTagsScenes', pluginKey: 'StatusTagsScenes', fallback: false },
-        seriesStatus: { userKey: 'statusTagsSeriesStatus', pluginKey: 'StatusTagsSeriesStatus', fallback: false },
-        leaving: { userKey: 'statusTagsLeaving', pluginKey: 'StatusTagsLeaving', fallback: false },
-        directPlay: { userKey: 'statusTagsDirectPlay', pluginKey: 'StatusTagsDirectPlay', fallback: false },
-    };
-    /** Item types the Leaving soon badge shows on (Maintainerr collects movies, shows, seasons and episodes). */
-    const LEAVING_TYPES = new Set(['Movie', 'Series', 'Season', 'Episode']);
-    /** Item types that play, and so can have a direct-play warning. */
-    const PLAYABLE_TYPES = new Set(['Movie', 'Episode', 'Video', 'MusicVideo']);
 
     /**
      * Trending list shared by every card of this page lifetime.
@@ -142,6 +82,12 @@ export function createStatusTags(JE: TagRuntimeBridge) {
      * 
      */
     const seriesInfo = new Map<string, SeriesInfo>();
+    /** The badge rules, reading the two live sources above. */
+    const { pickBadge, badgeDefinition, dateContext, isTrendingWanted, wantsDirectPlay, wantsSeriesFacts, versionOf, localDay, airDay } = createStatusBadges(JE, {
+        trending: () => trending.data,
+        series: id => seriesInfo.get(id)?.facts ?? null,
+    });
+    JE.getStatusDateContext = dateContext;
     /** series ids waiting for the next batched request */
     const seriesQueue: Set<string> = new Set();
     /** Expired parents waiting for a shared lookup. */
@@ -190,6 +136,8 @@ export function createStatusTags(JE: TagRuntimeBridge) {
      * 
      */
     const liveCards = new WeakMap<HTMLElement, LiveCard>();
+    /** Tag host → the badge it shows, as badgeKey names it; stays with a host whose card left the page. */
+    const shownOn = new WeakMap<HTMLElement, string>();
     /** bumped whenever recorded data stops being trusted */
     let trackRev: number = 0;
     /** records older than this are stale, whatever their item */
@@ -205,521 +153,8 @@ export function createStatusTags(JE: TagRuntimeBridge) {
     const LIVE_ATTR = 'jeStatusLive';
     const LIVE_SELECTOR = '[data-je-status-live]';
 
-    /**
-     * Resolve one badge switch: user override, then admin default, then its
-     * built-in default.
-     * */
-    function isScopeEnabled(scope: {userKey: string, pluginKey: string, fallback: boolean}): boolean {
-        const u = JE.currentSettings?.[scope.userKey];
-        if (typeof u === 'boolean') return u;
-        const a = JE.pluginConfig?.[scope.pluginKey];
-        return typeof a === 'boolean' ? a : scope.fallback;
-    }
-
-    /**
-     * Whether the trending badge can show at all: the user's switch, and the
-     * admin's Status Tags + trending switches, which also gate the endpoint.
-     * */
-    function isTrendingWanted(): boolean {
-        return JE.pluginConfig?.StatusTagsEnabled === true
-            && JE.pluginConfig?.StatusTagsTrending !== false
-            && isScopeEnabled(BADGE_SCOPES.trending);
-    }
-
-    /**
-     * Whether the Leaving soon badge can show: the user's switch, while the
-     * server has a Leaving soon source (it resolves the facts).
-     * */
-    function isLeavingWanted(): boolean {
-        return JE.pluginConfig?.LeavingSoonAvailable === true && isScopeEnabled(BADGE_SCOPES.leaving);
-    }
-
-    /**
-     * Whether a card can get a direct-play warning: the user's switch and a
-     * playable item type that Jellyfin's PlaybackInfo would not probe
-     * (tags/tag-direct-play.js does the lookups). Jellyfin refreshes the item
-     * with a remote probe when its file is a .strm, probed before or not, or
-     * when its first source lists no video stream; those are skipped.
-     * */
-    function wantsDirectPlay(data: StatusData): boolean {
-        return !!JE.tagDirectPlay && PLAYABLE_TYPES.has(data.type || '') && data.probed !== false && !data.strm && isScopeEnabled(BADGE_SCOPES.directPlay);
-    }
-
-    /**
-     * Whether a card's badge can depend on its series' TMDB schedule: the
-     * admin's Status Tags switch and a TMDB key (both gate the endpoint), a
-     * known series, and a badge switch that reads it for this card type.
-     * */
-    function wantsSeriesFacts(data: StatusData): boolean {
-        if (JE.pluginConfig?.StatusTagsEnabled !== true || JE.pluginConfig?.TmdbEnabled !== true) return false;
-        if (!data.seriesId || data.seriesTmdb === null) return false;
-        if (data.type === 'Series') {
-            return isScopeEnabled(BADGE_SCOPES.schedule) || isScopeEnabled(BADGE_SCOPES.milestones)
-                || isScopeEnabled(BADGE_SCOPES.seriesStatus);
-        }
-        return (data.type === 'Season' || data.type === 'Episode') && isScopeEnabled(BADGE_SCOPES.milestones);
-    }
-
-    /**
-     * Translate a badge label through the shared locale loader.
-     * @param key - Translation key.
-     * @param [params] - Placeholder values, e.g. { rank }.
-     * */
-    function label(key: string, params?: JsonRecord): string {
-        return JE.t(key, params);
-    }
-
-    /**
-     * An admin day window in ms, clamped to 1-365 days.
-     * @param pluginKey - e.g. 'StatusTagsJustAddedDays'.
-     * @param fallback - Default in days.
-     * */
-    function windowMs(pluginKey: string, fallback: number): number {
-        const raw = parseInt(String(JE.pluginConfig?.[pluginKey]), 10);
-        const days = Number.isFinite(raw) ? Math.min(vocabulary.thresholds.maxWindowDays, Math.max(vocabulary.thresholds.minWindowDays, raw)) : fallback;
-        return days * DAY_MS;
-    }
-
     /** The inputs the server's Revision hashes; without the direct-play module there is no warning. */
     function mediaInputs(): MediaInputs { return JE.tagDirectPlay?.INPUTS || { source: ['Id', 'Path'], stream: [] }; }
-
-    /**
-     * The version a card stands for: the user's pick (qualitytags.js) when it is one of the item's versions,
-     * else '' (the default one Jellyfin plays).
-     * */
-    function versionOf(data: StatusData, itemId: string): string {
-        const picked = JE.selectedMediaSource?.(itemId) || '';
-        return picked && (data.versions || []).includes(picked) ? picked : '';
-    }
-
-    /**
-     * Whether a date lies within the last `windowLength` ms. A date slightly in
-     * the future (server/browser clock skew) still counts; a premiere date in
-     * the future does not (see isNewRelease).
-     * */
-    function isWithin(ms: number|null, now: number, windowLength: number): boolean {
-        return ms !== null && ms <= now + DAY_MS && now - ms <= windowLength;
-    }
-
-    /**
-     * A local calendar day as a day number (days since 1970-01-01), so two
-     * days compare without time zones.
-     * */
-    function localDay(ms: number): number {
-        const d = new Date(ms);
-        return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS);
-    }
-
-    /**
-     * A TMDB air date ("2026-10-04", a calendar date) as a day number, or null.
-     * */
-    function airDay(date: unknown): number | null {
-        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || ''));
-        return m ? Math.round(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / DAY_MS) : null;
-    }
-
-    /**
-     * The locale dates are written in: the user's Jellyfin display language
-     * (the one JE's strings follow), else JE's display language setting, else
-     * the page's, else the browser's.
-     * */
-    function dateLocale(): string|undefined {
-        let uiLanguage = null;
-        try {
-            const userId = JE.session?.getUserId?.();
-            if (userId) uiLanguage = localStorage.getItem(`${userId}-language`);
-        } catch {
-            // Storage blocked: fall through to the other sources.
-        }
-        const candidates: unknown[] = [uiLanguage, JE.currentSettings?.displayLanguage, document.documentElement?.getAttribute('lang')];
-        for (const candidate of candidates) {
-            if (typeof candidate !== 'string' || !candidate) continue;
-            try {
-                if (Intl.DateTimeFormat.supportedLocalesOf(candidate).length > 0) return candidate;
-            } catch {
-                // Not a valid language tag; try the next one.
-            }
-        }
-        return undefined;
-    }
-
-    /** Remember the web user's date context for static native posters on a personal save.
-     * */
-    JE.getStatusDateContext = function(): {locale: string, timeZone: string} {
-        const options = new Intl.DateTimeFormat(dateLocale()).resolvedOptions();
-        return { locale: options.locale, timeZone: options.timeZone };
-    };
-
-    /**
-     * The {date} of "Airs {date}" / "Returns {date}": "Tomorrow", a weekday
-     * name up to WEEKDAY_WITHIN_DAYS days ahead, else a short date ("Oct 4"),
-     * in the user's locale.
-     * @param day - The air date as a day number.
-     * @param daysAhead - Days from today (1 or more).
-     * */
-    function formatAirDay(day: number, daysAhead: number): string {
-        if (daysAhead === 1) return label('calendar_tomorrow');
-        // The day number is a UTC midnight, so format it in UTC.
-        const date = new Date(day * DAY_MS);
-        const options: Intl.DateTimeFormatOptions = daysAhead <= WEEKDAY_WITHIN_DAYS
-            ? { weekday: 'long', timeZone: 'UTC' }
-            : { month: 'short', day: 'numeric', timeZone: 'UTC' };
-        try {
-            return new Intl.DateTimeFormat(dateLocale(), options).format(date);
-        } catch {
-            return new Intl.DateTimeFormat('en', options).format(date);
-        }
-    }
-
-    /**
-     * The trending rank of an item, when the list has it.
-     * */
-    function trendingRank(data: {type: string|null, tmdb: string|null}): number|null {
-        const list = trending.data;
-        if (!list || !data.tmdb) return null;
-        const map = data.type === 'Movie' ? list.movies : data.type === 'Series' ? list.series : null;
-        const rank = map ? own(map, data.tmdb) : null;
-        return typeof rank === 'number' && rank > 0 ? rank : null;
-    }
-
-    /**
-     * The TMDB schedule facts of a card's series, when they have arrived.
-     * */
-    function seriesFactsFor(data: StatusData): SeriesFacts|null {
-        return data.seriesId ? seriesInfo.get(data.seriesId)?.facts ?? null : null;
-    }
-
-    /**
-     * Complete Season needs proof (StatusRules.SeasonComplete): TMDB's episode count for the season, every one of
-     * them aired (no next episode in it), and the library covering every episode number 1..N.
-     * */
-    function seasonComplete(data: StatusData, facts: SeriesFacts|null): boolean {
-        const season = data.season ?? data.latestIndex?.s ?? null;
-        const expected = season !== null ? toInt(facts?.seasonEpisodes?.[season]) : null;
-        if (season === null || !facts || !expected || expected <= 0) return false;
-        if (facts.next && facts.next.season !== null && facts.next.season <= season) return false;
-        const last = facts.last;
-        if (!last || last.season === null || last.season < season || (last.season === season && (last.episode ?? 0) < expected)) return false;
-        // Duplicates and extra numbers cannot fill a gap; a multi-episode file covers its range.
-        return (data.addedSpan?.coveredThrough ?? 0) >= expected;
-    }
-
-    /**
-     * Whether TMDB's newest aired episode ended its season: TMDB marks it a
-     * finale (episode_type, since 2023), or, without a type, nothing more is
-     * scheduled in that season and the local episode is its season’s last.
-     * @param isLast - Local season-boundary confirmation for the fallback.
-     * */
-    function lastAiredEndsSeason(facts: SeriesFacts, isLast: boolean|null): boolean {
-        const last = facts.last;
-        if (!last) return false;
-        if (last.type) return last.type === 'finale';
-        return isLast === true && (!facts.next || (facts.next.season !== null && last.season !== null && facts.next.season > last.season));
-    }
-
-    /**
-     * A badge from its key ('new_season', 'airs_date', ...): the en.json key is
-     * `status_tag_<key>`, the compact label comes from COMPACT_LABEL_KEYS.
-     * @param kind - Chip modifier class.
-     * */
-    /** The vocabulary row of a badge the rules below name. */
-    function badgeDefinition(key: string): BadgeDefinition {
-        const definition = own(badgeDefinitions, key);
-        if (!definition) throw new Error(`Unknown status badge ${key}`);
-        return definition;
-    }
-
-    function makeBadge(key: string, params?: Readonly<Record<string, unknown>>): StatusBadge {
-        const definition = badgeDefinition(key);
-        const badge: StatusBadge = { kind: definition.kind, key, label: label(definition.label, params) };
-        const compact = own(COMPACT_LABEL_KEYS, key);
-        if (compact) badge.compact = label(compact, params);
-        return badge;
-    }
-
-    /**
-     * The Leaving soon badge: "Leaving in {days}d" by local calendar days (a
-     * DST day is not 24 hours), "Leaving tomorrow", "Leaving today", and
-     * "Leaving soon" without a date or once it has passed (Maintainerr
-     * removes it on its next run). Mirrors StatusRules.LeavingBadge.
-     * */
-    function leavingBadge(leaving: LeavingFacts, now: number): StatusBadge {
-        if (leaving.deleteAt === null) return makeBadge('leaving_soon');
-        const days = localDay(leaving.deleteAt) - localDay(now);
-        if (days < 0) return makeBadge('leaving_soon');
-        if (days === 0) return makeBadge('leaving_today');
-        if (days === 1) return makeBadge('leaving_tomorrow');
-        return makeBadge('leaving_days', { days });
-    }
-
-    /**
-     * The direct-play warning for a playable card, once its lookup answered.
-     * */
-    function directPlayBadge(data: StatusData, itemId: string | null | undefined): StatusBadge | null {
-        const player = JE.tagDirectPlay;
-        if (!player || !itemId || !wantsDirectPlay(data)) return null;
-        const result = player.peek(String(itemId), data.media || '', versionOf(data, String(itemId)));
-        if (!result || result.directPlay) return null;
-        const badge = makeBadge(result.remux ? 'direct_play_remux' : 'direct_play_transcode');
-        badge.title = player.describe(result, badge.label);
-        return badge;
-    }
-
-    /**
-     * Resolve one regular finale for both card types: caller-filtered series
-     * aggregate, regular TMDB last episode, season enrichment, local aggregate.
-     * Never infer a series boundary from an episode's season-local IsLast flag.
-     * */
-    function finalRegularEpisode(data: StatusData, facts: SeriesFacts | null): EpisodeRef | null {
-        if (!facts) return null;
-        const seriesId = data.seriesId;
-        const parent = seriesId ? JE.tagPipeline?.peekItemFacts?.(seriesId) || JE.tagPipeline?.peekServerEntry?.(seriesId) : null;
-        const aggregate: EpisodeFacts = parent ? readFacts(parent) : data.type === 'Series' ? data : readFacts({});
-        // The library's latest episode only stands in for TMDB's finale when TMDB's per-season counts show it is the
-        // last episode of the last season (StatusRules.FinalRegularEpisode).
-        const counts = facts.seasonEpisodes || {};
-        const lastSeason = Math.max(0, ...Object.keys(counts).map(Number).filter(Number.isFinite));
-        /** @param local */
-        const regular = (local: EpisodeFacts): EpisodeRef | null => {
-            if (!local.latestIndex || !(local.latestIndex.s > 0) || local.latestAired === null) return null;
-            if (local.latestIndex.s !== lastSeason || toInt(counts[lastSeason]) !== local.latestIndex.e) return null;
-            // The air date is a calendar date (stored at midnight UTC): keep its day, as TMDB's own dates are kept.
-            const date = new Date(local.latestAired);
-            const day = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
-            return { date: day, season: local.latestIndex.s, episode: local.latestIndex.e, type: null };
-        };
-        // TMDB's final regular episode first: local S1E3 is not the finale of a ten-episode season TMDB has ended.
-        const regularSeason = (episode: EpisodeRef | null) => ((episode?.season ?? 0) > 0 ? episode : null);
-        return regularSeason(facts.last)
-            || regularSeason(facts.regular)
-            || regular(aggregate)
-            || regular(readFacts((seriesId && data.season !== null ? JE.tagPipeline?.peekSeasonFacts?.(seriesId, data.season) : null) || {}))
-            || regular(data);
-    }
-
-    /**
-     * Pick the one badge a card shows (first match wins), or null.
-     * @param data - Card snapshot, refreshed from shared facts when available.
-     * @param itemId - The card's own item id (never its parent id).
-     * @param [el] - The card, whose played check says the viewer has watched it all.
-     * */
-    function pickBadge(data: StatusData, itemId: string | null | undefined, el?: Element | null): StatusBadge | null {
-        const normalizedId = normId(itemId);
-        const current = normalizedId ? JE.tagPipeline?.peekItemFacts?.(normalizedId) : null;
-        // Shared caller-filtered facts are authoritative, including removed fields.
-        if (current) Object.assign(data, readFacts(current), { latest: toMs(current.LatestEpisodeAdded) });
-        // An admin switch: no status badge on collections at all.
-        if (data.type === 'BoxSet' && JE.pluginConfig?.StatusTagsOnCollections === false) return null;
-        const now = Date.now();
-        const today = localDay(now);
-        const justAddedMs = windowMs('StatusTagsJustAddedDays', vocabulary.thresholds.justAddedDays);
-        const newReleaseMs = windowMs('StatusTagsNewReleaseDays', vocabulary.thresholds.newReleaseDays);
-        const showNew = isScopeEnabled(BADGE_SCOPES.newRelease);
-        const showAdded = isScopeEnabled(BADGE_SCOPES.justAdded);
-        const showSchedule = isScopeEnabled(BADGE_SCOPES.schedule);
-        const showMilestones = isScopeEnabled(BADGE_SCOPES.milestones);
-        const showStatus = isScopeEnabled(BADGE_SCOPES.seriesStatus);
-        const facts = wantsSeriesFacts(data) ? seriesFactsFor(data) : null;
-
-        if (data.leaving && LEAVING_TYPES.has(data.type || '') && isLeavingWanted()) return leavingBadge(data.leaving, now);
-
-        // Match the series aggregate: specials never identify a final regular episode.
-        const finalRegular = finalRegularEpisode(data, facts);
-        const finalDay = airDay(finalRegular?.date);
-        const finalAiredRecently = finalDay !== null && finalDay <= today && (today - finalDay) * DAY_MS <= newReleaseMs;
-        // A premiere date is a calendar day (Jellyfin stores it at midnight UTC): it is compared with
-        // the viewer's own today, so release day starts at local midnight in every time zone.
-        const premiereDay = (ms: number | null | undefined) => (ms === null || ms === undefined ? null : Math.floor(ms / DAY_MS));
-        const airedWithin = (ms: number | null, windowMs: number) => { const day = premiereDay(ms); return day !== null && day <= today && (today - day) * DAY_MS <= windowMs; };
-        const isNewRelease = airedWithin(data.premiere, newReleaseMs);
-        const releaseDay = premiereDay(data.premiere);
-        const comingSoon = releaseDay !== null && releaseDay > today;
-        const addedRecently = isWithin(addedDate(data), now, justAddedMs);
-        // "New Episode" on a container: an episode arrived recently in a container that was itself already there
-        // before the window (else it is just added), unless the viewer has watched all of it (the played check).
-        const newEpisode = isWithin(data.latest, now, justAddedMs)
-            && data.created !== null && now - data.created > justAddedMs && !watchedAll(el);
-        // TMDB's next/last episode, as day numbers and days from today.
-        const nextDay = airDay(facts?.next?.date);
-        const lastDay = airDay(facts?.last?.date);
-        const daysToNext = nextDay === null ? null : nextDay - today;
-        // TMDB's newest aired episode aired within the new-release window.
-        const lastAiredRecently = lastDay !== null && lastDay <= today && (today - lastDay) * DAY_MS <= newReleaseMs;
-
-        if ((data.type === 'Movie' || data.type === 'Series') && isTrendingWanted()) {
-            const rank = trendingRank(data);
-            if (rank !== null) {
-                const key = trending.data?.source === 'seerr-week' ? 'trending_week' : 'trending_today';
-                return { kind: 'trending', key, label: label(badgeDefinition(key).label, { rank: RANK_TOKEN }), rank };
-            }
-        }
-        switch (data.type) {
-            case 'Movie':
-                if (showSchedule && comingSoon) return makeBadge('coming_soon');
-                if (showNew && isNewRelease) return makeBadge('new_movie');
-                break;
-            case 'Series': {
-                if (showSchedule && daysToNext === 0) return makeBadge('airing_today');
-                // The finale of an ended show, aired recently and in the library; binge ready when it was one drop.
-                if (showMilestones && finalRegular && TMDB_ENDED.has(facts?.status || '') && finalAiredRecently
-                    && data.latestIndex && data.latestIndex.s === finalRegular.season && data.latestIndex.e === finalRegular.episode) {
-                    return makeBadge(releasedInOneDrop(releaseDay, finalDay) ? 'binge_ready' : 'series_finale');
-                }
-                const sp = data.seasonPremiere;
-                if (showMilestones && sp && sp.s > 1 && airedWithin(sp.aired, newReleaseMs)) return makeBadge('new_season');
-                if (showSchedule && nextDay !== null && daysToNext !== null && daysToNext >= 1 && daysToNext <= AIRS_WITHIN_DAYS) {
-                    return makeBadge('airs_date', { date: formatAirDay(nextDay, daysToNext) });
-                }
-                if (showSchedule && nextDay !== null && daysToNext !== null && daysToNext >= 1 && daysToNext <= RETURNS_WITHIN_DAYS
-                    && lastDay !== null && nextDay - lastDay > RETURN_GAP_DAYS) {
-                    return makeBadge('returns_date', { date: formatAirDay(nextDay, daysToNext) });
-                }
-                if (showNew && newEpisode) return makeBadge('new_episode');
-                if (showSchedule && comingSoon) return makeBadge('coming_soon');
-                if (showNew && isNewRelease) return makeBadge('new_series');
-                break;
-            }
-            case 'Season': {
-                const span = data.addedSpan;
-                // Every available episode arrived within the just-added window, and they are the whole season.
-                if (showMilestones && span && span.count > 0 && span.first <= span.last && isWithin(span.first, now, justAddedMs) && isWithin(span.last, now, justAddedMs)
-                    && seasonComplete(data, facts)) {
-                    return makeBadge('complete_season');
-                }
-                if (showMilestones && data.seasonPremiere && airedWithin(data.seasonPremiere.aired, newReleaseMs)) {
-                    return makeBadge('season_premiere');
-                }
-                const season = data.season ?? data.seasonPremiere?.s ?? data.latestIndex?.s ?? null;
-                if (showMilestones && facts?.last && lastAiredRecently && season !== null && facts.last.season === season
-                    && data.latestIndex && data.latestIndex.s === season && data.latestIndex.e === facts.last.episode
-                    && lastAiredEndsSeason(facts, data.latestIndex.isLast)) {
-                    return makeBadge('season_finale');
-                }
-                if (showNew && newEpisode) return makeBadge('new_episode');
-                break;
-            }
-            case 'Episode': {
-                // Its own air date: a guarded (stripped) episode has none.
-                const airedRecently = releaseDay !== null && releaseDay <= today;
-                if (showMilestones && airedRecently && data.episode === 1 && data.season !== null && data.season > 0
-                    && airedWithin(data.premiere, justAddedMs)) {
-                    return makeBadge('season_premiere');
-                }
-                // A combined file (S01E09-E10) is the finale when it holds the final episode.
-                const holds = (number: number | null | undefined) => data.episode !== null && typeof number === 'number' && number >= data.episode && number <= (data.episodeEnd ?? data.episode);
-                if (showMilestones && airedRecently && finalRegular && finalAiredRecently
-                    && data.season === finalRegular.season && holds(finalRegular.episode)
-                    && TMDB_ENDED.has(facts?.status || '')) return makeBadge('series_finale');
-                if (showMilestones && airedRecently && facts?.last && lastAiredRecently
-                    && data.season === facts.last.season && holds(facts.last.episode)) {
-                    if (lastAiredEndsSeason(facts, data.isLast)) return makeBadge('season_finale');
-                }
-                if (showNew && airedWithin(data.premiere, justAddedMs)) return makeBadge('new_episode');
-                break;
-            }
-            case 'BoxSet':
-            case 'Video':
-                break;
-            default:
-                return null;
-        }
-        if (showAdded && addedRecently) return makeBadge('just_added');
-        if (data.type === 'Movie' && isScopeEnabled(BADGE_SCOPES.scenes)) {
-            if (data.scenes?.PostCredits === true) return makeBadge('post_credits');
-            if (data.scenes?.MidCredits === true) return makeBadge('mid_credits');
-        }
-        if (data.type === 'Series' && showStatus) return seriesStatusBadge(data, facts);
-        return directPlayBadge(data, itemId);
-    }
-
-    /**
-     * The lowest-priority Series badge: Jellyfin first, with TMDB refining
-     * an ended series to cancelled or supplying an absent Jellyfin status.
-     * */
-    function seriesStatusBadge(data: StatusData, facts: SeriesFacts | null): StatusBadge | null {
-        if (data.status === 'Continuing') return makeBadge('returning');
-        if (data.status === 'Ended') return makeBadge(facts?.status === 'Canceled' ? 'cancelled' : 'ended');
-        switch (facts?.status || '') {
-            case 'Returning Series': return makeBadge('returning');
-            case 'Ended': return makeBadge('ended');
-            case 'Canceled': return makeBadge('cancelled');
-            default: break;
-        }
-        return null;
-    }
-
-    /**
-     * Retrieve a fresh cached entry from localStorage or hot cache.
-     * @param ctx - Factory context.
-     * @param itemId - Jellyfin item ID.
-     * @returns Cached data, or null when unknown, too old to
-     *   trust, or stored in an older shape.
-     */
-    function getCachedEntry(ctx: TagCtx, itemId: string): StatusData | null {
-        const entry = ctx.getPersistent(itemId) ?? ctx.hot?.get(itemId);
-        if (!isRecord(entry) || entry.v !== CACHE_ENTRY_VERSION) return null;
-        if (typeof entry.timestamp !== 'number' || Date.now() - entry.timestamp > CACHE_FRESH_MS) return null;
-        return {
-            fetchedAt: entry.timestamp,
-            type: text(entry.t),
-            tmdb: text(entry.m),
-            created: finite(entry.c),
-            premiere: finite(entry.p),
-            latest: finite(entry.l),
-            status: text(entry.st),
-            scenes: isRecord(entry.sc) ? entry.sc : null,
-            latestAired: finite(entry.la),
-            isLast: typeof entry.il === 'boolean' ? entry.il : null,
-            latestIndex: Array.isArray(entry.li) ? { s: Number(entry.li[0]), e: Number(entry.li[1]), isLast: entry.li[2] === true } : null,
-            seasonPremiere: Array.isArray(entry.sp) ? { s: Number(entry.sp[0]), aired: Number(entry.sp[1]) } : null,
-            addedSpan: Array.isArray(entry.as) ? { first: Number(entry.as[0]), last: Number(entry.as[1]), count: Number(entry.as[2]), coveredThrough: finite(entry.as[3]) } : null,
-            season: finite(entry.sn),
-            episode: finite(entry.en),
-            episodeEnd: finite(entry.ee),
-            media: text(entry.mk) ?? '',
-            // Whether a direct-play lookup may probe this item, and which versions it can ask about.
-            probed: typeof entry.pr === 'boolean' ? entry.pr : null,
-            strm: entry.sm === true,
-            versions: stringList(entry.vs),
-            seriesId: text(entry.si),
-            // Stored only when known (null and undefined both mean "unknown" here).
-            seriesTmdb: text(entry.stm) ?? (entry.t === 'Series' ? null : undefined),
-            leaving: Array.isArray(entry.lv) ? readLeaving({ DeleteAt: typeof entry.lv[0] === 'number' ? entry.lv[0] : null }) : null,
-        };
-    }
-
-    /**
-     * Store an entry in both localStorage cache and hot cache. Null fields are
-     * left out to keep the stored copy small.
-     * @param ctx - Factory context.
-     * @param itemId - Jellyfin item ID.
-     * */
-    function setCachedEntry(ctx: TagCtx, itemId: string, data: StatusData): void {
-        const entry: Record<string, unknown> = { v: CACHE_ENTRY_VERSION, t: data.type, timestamp: data.fetchedAt ?? Date.now() };
-        if (data.tmdb) entry.m = data.tmdb;
-        if (data.created !== null) entry.c = data.created;
-        if (data.premiere !== null) entry.p = data.premiere;
-        if (data.latest !== null) entry.l = data.latest;
-        if (data.status) entry.st = data.status;
-        if (data.scenes) entry.sc = data.scenes;
-        if (data.latestAired !== null) entry.la = data.latestAired;
-        if (data.isLast !== null) entry.il = data.isLast;
-        if (data.latestIndex) entry.li = [data.latestIndex.s, data.latestIndex.e, data.latestIndex.isLast];
-        if (data.seasonPremiere) entry.sp = [data.seasonPremiere.s, data.seasonPremiere.aired];
-        if (data.addedSpan) entry.as = [data.addedSpan.first, data.addedSpan.last, data.addedSpan.count, data.addedSpan.coveredThrough];
-        if (data.season !== null) entry.sn = data.season;
-        if (data.episode !== null) entry.en = data.episode;
-        if (data.episodeEnd != null) entry.ee = data.episodeEnd;
-        if (data.media) entry.mk = data.media;
-        if (typeof data.probed === 'boolean') entry.pr = data.probed;
-        if (data.strm) entry.sm = true;
-        if (data.versions?.length) entry.vs = data.versions;
-        if (data.seriesId) entry.si = data.seriesId;
-        if (data.seriesTmdb) entry.stm = data.seriesTmdb;
-        if (data.leaving) entry.lv = [data.leaving.deleteAt];
-        ctx.setPersistent(itemId, entry);
-        ctx.hot?.set(itemId, entry);
-    }
 
     /**
      * Create and append the status badge to a card.
@@ -789,8 +224,9 @@ export function createStatusTags(JE: TagRuntimeBridge) {
      * @param el - Render target.
      * @param data - Normalized item data.
      * @param [itemId] - Jellyfin item id the data came from.
+     * @param [returned] - Its tags are back on the page in a new card: the badge is drawn only when it is another one now.
      * */
-    function renderData(ctx: TagCtx, el: HTMLElement, data: StatusData, itemId?: string | null): void {
+    function renderData(ctx: TagCtx, el: HTMLElement, data: StatusData, itemId?: string | null, returned = false): void {
         // Cheap when fresh; refreshes a list that expired during a long session.
         activateStatus(ctx);
         ensureTrending(ctx);
@@ -801,13 +237,18 @@ export function createStatusTags(JE: TagRuntimeBridge) {
         if (!readsSeries || (previous && (previous.id !== normId(itemId) || previous.domId !== cardIdentity(el)))) {
             seriesWatch.unobserve(el);
         }
-        liveCards.set(el, { domId: cardIdentity(el), id: normId(itemId), data, shown: badgeKey(badge), rev: trackRev });
+        const shown = badgeKey(badge);
+        liveCards.set(el, { domId: cardIdentity(el), id: normId(itemId), data, shown, rev: trackRev });
         el.dataset[LIVE_ATTR] = '1';
         if (readsSeries) observeSeriesCard(ctx, el);
         // A direct-play lookup only for a card that would show nothing else,
         // and only once it is on screen (the module's idle slices).
         if (wantsDirectPlay(data) && itemId && (!badge || badge.kind === 'playback')) JE.tagDirectPlay?.track(el, String(itemId), onDirectPlayAnswer, data.media || '', versionOf(data, String(itemId)));
         else JE.tagDirectPlay?.untrack(el);
+        const before = shownOn.get(el);
+        shownOn.set(el, shown);
+        if (returned && before === shown) return;
+        if (returned && !badge) ctx.removeExistingOverlay(el);
         applyStatusTag(ctx, el, badge);
     }
 
@@ -816,7 +257,10 @@ export function createStatusTags(JE: TagRuntimeBridge) {
         if (!seriesWatch.adopted() && typeof IntersectionObserver !== 'undefined') {
             const observer = new IntersectionObserver(entries => seriesWatch.report(ctx, observer, entries));
             seriesWatch.adopt(observer);
-            seriesTargetObserver = new MutationObserver(() => seriesWatch.sweep());
+            // Only what can have taken a card away or made another of it: every watched card is looked at then.
+            seriesTargetObserver = new MutationObserver(records => {
+                if (records.some(record => record.type === 'attributes' || (record.removedNodes.length > 0 && isPageChange(record)))) seriesWatch.sweep();
+            });
             seriesTargetObserver.observe(document.body, {
                 subtree: true, childList: true, attributes: true, attributeFilter: ['data-id', 'data-itemid'],
             });
@@ -939,8 +383,7 @@ export function createStatusTags(JE: TagRuntimeBridge) {
      * schedules for some series): re-badge every recorded card on the page
      * whose badge changes with it (a new or changed rank or schedule badge,
      * or a card that falls back to its library badge or none). Each badge
-     * goes through the layout controller, which re-presents its card;
-     * overlays it does not manage are re-stacked in one pass.
+     * goes through the renderer base, which has its card presented again.
      *
      * Data about single items (a direct-play answer) names them: the pass then reads only the
      * cards of those items, and is not the page's pass of the day (renderedDay stays, so the
@@ -952,7 +395,6 @@ export function createStatusTags(JE: TagRuntimeBridge) {
         if (!statusActive || !JE.currentSettings?.statusTagsEnabled) return;
         const only = itemIds ? new Set(Array.from(itemIds, normId)) : null;
         if (!only) renderedDay = localDay(Date.now());
-        const hosts: HTMLElement[] = [];
         document.querySelectorAll<HTMLElement>(LIVE_SELECTOR).forEach((el) => {
             const card = liveCards.get(el);
             if (!card || (only && !only.has(card.id))) return;
@@ -965,13 +407,12 @@ export function createStatusTags(JE: TagRuntimeBridge) {
             const key = badgeKey(badge);
             if (key === card.shown) return;
             card.shown = key;
+            shownOn.set(el, key);
             // No badge now: removing the overlay is enough, a tagged marker
             // without one counts as untagged (ctx.isTagged).
             if (badge) applyStatusTag(ctx, el, badge);
             else ctx.removeExistingOverlay(el);
-            hosts.push(el);
         });
-        if (hosts.length > 0 && !JE.core.tagLayout) JE.core.tagRenderer.applyCornerStacking(hosts);
     }
 
     /**
@@ -1080,24 +521,6 @@ export function createStatusTags(JE: TagRuntimeBridge) {
     }
 
     /**
-     * The facts of one series in a /status-tags/series answer, or null.
-     * */
-    function readSeriesFacts(raw: unknown): SeriesFacts | null {
-        if (!isRecord(raw)) return null;
-        /** @param ep @param {boolean} withType */
-        const episode = (ep: unknown, withType: boolean): EpisodeRef | null => (isRecord(ep) && airDay(ep.date) !== null
-            ? { date: String(ep.date), season: toInt(ep.season), episode: toInt(ep.episode), ...(withType ? { type: typeof ep.type === 'string' ? ep.type : null } : {}) }
-            : null);
-        return {
-            status: typeof raw.status === 'string' ? raw.status : null,
-            last: episode(raw.lastAired, true),
-            regular: episode(raw.lastRegularAired, true),
-            next: episode(raw.nextAired, false),
-            seasonEpisodes: isRecord(raw.seasonEpisodes) ? raw.seasonEpisodes : null,
-        };
-    }
-
-    /**
      * Send the queued series ids, SERIES_BATCH per request, one request at a
      * time. Every id asked about is kept for SERIES_TTL_MS (an id the server
      * left out has no facts), or SERIES_RETRY_MS after a failed request. When
@@ -1142,18 +565,14 @@ export function createStatusTags(JE: TagRuntimeBridge) {
             for (const id of batch) {
                 const previous = seriesInfo.get(id)?.facts ?? null;
                 const failed = !ok || record(byId.get(id)).retry === true;
-                const facts = failed ? previous : readSeriesFacts(byId.get(id));
+                const facts = failed ? previous : readSeriesFacts(byId.get(id), airDay);
                 seriesInfo.set(id, { facts, expires: now + (failed ? SERIES_RETRY_MS : SERIES_TTL_MS), retry: failed });
                 if (JSON.stringify(previous) !== JSON.stringify(facts)) changed = true;
             }
-            // Episode-only pages may have restored just their visible entries
-            // from IndexedDB. Warm the confirmed caller-filtered parent aggregates
+            // A page of episodes asked only for the episodes' tag entries. Get their series' too
             // before resolving the same regular finale as a series card.
             const endedIds = batch.filter(id => TMDB_ENDED.has(seriesInfo.get(id)?.facts?.status ?? ''));
-            if (endedIds.length) {
-                if (JE.tagPipeline?.lookupItemFacts) await JE.tagPipeline.lookupItemFacts(endedIds);
-                else await JE.tagPipeline?.lookupServerEntries?.(endedIds);
-            }
+            if (endedIds.length) await JE.tagPipeline?.lookupItemFacts?.(endedIds);
             if (epoch !== seriesEpoch) return;
         }
         if (changed || renderedDay !== localDay(Date.now())) applyLivePass(ctx);
@@ -1259,75 +678,13 @@ export function createStatusTags(JE: TagRuntimeBridge) {
             key: 'JellyfinEnhanced-statusTagsCache',
             legacyPrefix: 'statusTagsCache',
             hotBucket: 'status',
-            pruneOnSave: true,
             saveOnUnload: false,
         },
         buildCss() {
-            // Placement comes from the layout stylesheet (tags/tag-layout-styles.js).
-            return `
-                .${containerClass} {
-                    display: flex;
-                    flex-direction: column;
-                    align-items: flex-end;
-                    z-index: 10;
-                    pointer-events: none;
-                    max-width: calc(100% - 12px);
-                }
-
-                .${tagClass} {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 0.25em;
-                    padding: calc(4px * var(--je-tag-scale, 1)) calc(10px * var(--je-tag-scale, 1));
-                    background-color: rgba(15, 15, 15, 0.72);
-                    -webkit-backdrop-filter: blur(6px);
-                    backdrop-filter: blur(6px);
-                    color: #ffffff;
-                    border: 1px solid rgba(255, 255, 255, 0.18);
-                    border-radius: 6px;
-                    font-size: calc(13px * var(--je-tag-scale, 1));
-                    font-weight: 600;
-                    line-height: 1.15;
-                    letter-spacing: 0.01em;
-                    text-transform: none;
-                    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
-                    white-space: nowrap;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    max-width: 100%;
-                    pointer-events: none;
-                }${backdropStyles(tagClass)}
-                .${tagClass}--trending .${tagClass}-rank { color: #ffd166; }
-                /* Only the direct-play warning takes hover, for its tooltip. */
-                .${tagClass}[data-je-dp] { pointer-events: auto; cursor: help; }
-
-                /* Card-width sizing, matching the rating tag rules in tag-pipeline.js */
-                @supports (container-type: inline-size) {
-                    html:not(.layout-mobile) .je-tag-host .${tagClass} {
-                        font-size: calc(clamp(9px, 6.8cqw, 13px) * var(--je-tag-scale, 1));
-                        padding: calc(clamp(2px, 2cqw, 4px) * var(--je-tag-scale, 1)) calc(clamp(5px, 5cqw, 10px) * var(--je-tag-scale, 1));
-                        border-radius: clamp(4px, 3cqw, 6px);
-                    }
-                }
-
-                .layout-mobile .${tagClass} {
-                    padding: calc(2px * var(--je-tag-scale, 1)) calc(7px * var(--je-tag-scale, 1));
-                    font-size: calc(11px * var(--je-tag-scale, 1));
-                    border-radius: 5px;
-                }
-
-                @media (max-width: 768px) {
-                    .${tagClass} { padding: calc(3px * var(--je-tag-scale, 1)) calc(8px * var(--je-tag-scale, 1)); font-size: calc(12px * var(--je-tag-scale, 1)); }
-                }
-
-                @media (max-width: 480px) {
-                    .${tagClass} { padding: calc(2px * var(--je-tag-scale, 1)) calc(6px * var(--je-tag-scale, 1)); font-size: calc(clamp(10px, 2vw, 11px) * var(--je-tag-scale, 1)); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4); }
-                }
-            `;
+            return statusStyles(containerClass, tagClass);
         },
         pipeline: {
             needsFirstEpisode: false,
-            needsParentSeries: false,
             // Series/Season "New Episode" and the schedule/milestone facts on
             // the /tag-data fallback path.
             needsLatestEpisode: true,
@@ -1376,6 +733,10 @@ export function createStatusTags(JE: TagRuntimeBridge) {
                 if (ctx.shouldIgnore(el)) return;
                 if (el.closest('.je-hidden')) return;
                 renderData(ctx, el, fromServerEntry(entry, itemId, mediaInputs()), itemId);
+            },
+            returned(ctx: TagCtx, el, entry, itemId) {
+                // What live data can change is taken up again too: off the page the card was forgotten (sweep).
+                if (!ctx.shouldIgnore(el)) renderData(ctx, el, fromServerEntry(entry, itemId, mediaInputs()), itemId, true);
             },
             cleanup() {
                 stopStatus();
@@ -1426,7 +787,7 @@ export function createStatusTags(JE: TagRuntimeBridge) {
             });
             window.addEventListener('focus', () => { if (statusCtx) refreshCalendar(statusCtx); });
             window.addEventListener('pagehide', event => { if ((event.target === window || event.target === document) && !event.persisted) stopStatus(); });
-            window.addEventListener('pageshow', () => reinitializeStatusTags());
+            window.addEventListener('pageshow', event => { if (event.persisted) reinitializeStatusTags(); });
         }
 
         console.log(`${logPrefix} Initialized successfully.`);

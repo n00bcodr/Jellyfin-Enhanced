@@ -1,7 +1,6 @@
-using System.Collections.Concurrent;
-using System.Text.Json;
 using Jellyfin.Data;
 using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
@@ -9,12 +8,12 @@ using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
-using MediaBrowser.Controller.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -28,7 +27,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
         private readonly Shared.SpoilerGuard.SpoilerSeerrRedactor _spoilerSeerrRedactor;
         private readonly IUserDataManager _userDataManager;
         private readonly ILibraryManager _libraryManager;
-        private readonly IItemRepository _itemRepository;
         private readonly IDbContextFactory<JellyfinDbContext> _dbContextFactory;
         private readonly ArrInstanceClient _arrInstanceClient;
         private readonly IHttpClientFactory _httpClientFactory;
@@ -42,7 +40,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
             IUserDataManager userDataManager,
             ILibraryManager libraryManager,
             UserConfigurationManager userConfigurationManager,
-            IItemRepository itemRepository,
             IDbContextFactory<JellyfinDbContext> dbContextFactory,
             Shared.SpoilerGuard.SpoilerSeerrRedactor spoilerSeerrRedactor,
             SeerrParentalFilter parentalFilter)
@@ -50,10 +47,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
         {
             _httpClientFactory = httpClientFactory;
             _parentalFilter = parentalFilter;
-            _seerrUserLookup = new SeerrUserLookup(httpClientFactory, logger, new UserDisplayResolver(userManager));
+            _seerrUserLookup = new SeerrUserLookup(httpClientFactory, logger, new UserDisplayResolver(_requestUsers));
             _userDataManager = userDataManager;
             _libraryManager = libraryManager;
-            _itemRepository = itemRepository;
             _dbContextFactory = dbContextFactory;
             _spoilerSeerrRedactor = spoilerSeerrRedactor;
             _arrInstanceClient = new ArrInstanceClient(httpClientFactory, logger);
@@ -66,7 +62,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
         /// <param name="events">The events built for this response.</param>
         private void RedactCalendarEvents(List<ArrItem> events)
         {
-            var guards = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext);
+            var guards = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext, _requestUsers);
             if (guards == null) return;
             foreach (var calendarEvent in events)
             {
@@ -110,12 +106,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
             // gets the answer the settings below never narrowed for them.
             var caller = User;
             var calendarUserId = UserHelper.GetCurrentUserId(caller);
-            var calendarUser = calendarUserId.HasValue ? _userManager.GetUserById(calendarUserId.Value) : null;
+            var calendarUser = calendarUserId.HasValue ? _requestUsers.Get(calendarUserId.Value) : null;
             var callerIsAdmin = caller.IsInRole("Administrator") || calendarUser?.HasPermission(PermissionKind.IsAdministrator) == true;
             if (!config.CalendarPageEnabled && !callerIsAdmin)
                 return NotFound();
-
-            var events = new List<ArrItem>();
 
             var todayUtc = DateTime.UtcNow.Date;
             DateTime startDate = todayUtc;
@@ -157,128 +151,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                 endDate = startDate.AddDays(maxCalendarRangeDays);
             }
 
-            var startIso = startDate.ToUniversalTime().ToString("o");
-            var endIso = endDate.ToUniversalTime().ToString("o");
-
-            DateTime? ParseDate(object? value)
-            {
-                if (value == null)
-                {
-                    return null;
-                }
-
-                if (value is DateTime dateTimeValue)
-                {
-                    return dateTimeValue.Kind == DateTimeKind.Unspecified
-                        ? DateTime.SpecifyKind(dateTimeValue, DateTimeKind.Utc)
-                        : dateTimeValue;
-                }
-
-                var asString = Convert.ToString(value);
-                if (string.IsNullOrWhiteSpace(asString))
-                {
-                    return null;
-                }
-
-                // Try parsing with invariant culture and assume UTC to avoid local timezone interpretation
-                if (DateTime.TryParse(asString, System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                    out var parsed))
-                {
-                    return parsed;
-                }
-
-                // Fallback to regular parsing if above fails
-                if (DateTime.TryParse(asString, out parsed))
-                {
-                    if (parsed.Kind == DateTimeKind.Unspecified)
-                    {
-                        parsed = DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
-                    }
-                    return parsed;
-                }
-
-                return null;
-            }
-
-            void AddRelease(Dictionary<string, DateTime> releases, string type, object? value)
-            {
-                var parsed = ParseDate(value);
-                if (!parsed.HasValue)
-                {
-                    return;
-                }
-
-                if (!releases.TryGetValue(type, out var existing) || parsed.Value < existing)
-                {
-                    releases[type] = parsed.Value;
-                }
-            }
-
-            // Fetch calendar events from all configured instances in parallel
-            _arrInstanceClient.WarnIfArrInstancesCorrupt(config);
-            var sonarrInstances = config.GetEnabledSonarrInstances();
-            var radarrInstances = config.GetEnabledRadarrInstances();
+            // The releases are the same for every caller; from here on this request works on its own copies.
             var ct = HttpContext.RequestAborted;
-
-            var sonarrTasks = sonarrInstances.Select(i => FetchSonarrCalendar(i, startIso, endIso, ParseDate, ct)).ToList();
-            var radarrTasks = radarrInstances.Select(i => FetchRadarrCalendar(i, startIso, endIso, startDate, endDate, ParseDate, AddRelease, ct)).ToList();
-
-            // Shoko is single-instance (flat ShokoUrl/ShokoApiKey fields, no JSON instance list),
-            // so it fans out alongside sonarrTasks/radarrTasks as at most one extra task rather
-            // than a per-instance collection. Partial config (only one of URL/key set) surfaces
-            // an error without attempting a fetch; both empty means Shoko isn't in use at all —
-            // same as zero Sonarr/Radarr instances — and produces no error.
-            var shokoUrlSet = !string.IsNullOrWhiteSpace(config.ShokoUrl);
-            var shokoKeySet = !string.IsNullOrWhiteSpace(config.ShokoApiKey);
-            string? shokoConfigError = (shokoUrlSet != shokoKeySet)
-                ? "Shoko URL and API key must both be set"
-                : null;
-            // Admin-configurable set of AniDB episode types shown on the calendar (Shoko settings).
-            var shokoIncludedTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (config.ShokoShowEpisodes) shokoIncludedTypes.Add("Episode");
-            if (config.ShokoShowSpecials) shokoIncludedTypes.Add("Special");
-            if (config.ShokoShowCredits) shokoIncludedTypes.Add("Credits");
-            if (config.ShokoShowTrailers) shokoIncludedTypes.Add("Trailer");
-            if (config.ShokoShowParodies) shokoIncludedTypes.Add("Parody");
-            if (config.ShokoShowOther) shokoIncludedTypes.Add("Other");
-
-            Task<(List<ArrItem> Items, string? Error)>? shokoTask = config.IsShokoConfigured()
-                ? FetchShokoCalendar(
-                    new ArrInstance { Name = "Shoko", Url = config.ShokoUrl, ApiKey = config.ShokoApiKey, UrlMappings = config.ShokoUrlMappings ?? "" },
-                    startDate, endDate, shokoIncludedTypes, ParseDate, ct)
-                : null;
-
-            var sonarrCalResults = await Task.WhenAll(sonarrTasks);
-            var radarrCalResults = await Task.WhenAll(radarrTasks);
-            var shokoCalResult = shokoTask != null ? await shokoTask : (Items: new List<ArrItem>(), Error: null);
-
-            var errors = new List<object>();
-            if (config.IsSonarrInstancesCorrupt())
-                errors.Add(new { instanceName = "Sonarr", source = "Sonarr", reason = "config corrupt — see server logs" });
-            else if (sonarrInstances.Count == 0 && config.GetSonarrInstances().Count > 0)
-                errors.Add(new { instanceName = "Sonarr", source = "Sonarr", reason = "all Sonarr instances are disabled" });
-            if (config.IsRadarrInstancesCorrupt())
-                errors.Add(new { instanceName = "Radarr", source = "Radarr", reason = "config corrupt — see server logs" });
-            else if (radarrInstances.Count == 0 && config.GetRadarrInstances().Count > 0)
-                errors.Add(new { instanceName = "Radarr", source = "Radarr", reason = "all Radarr instances are disabled" });
-            for (int i = 0; i < sonarrCalResults.Length; i++)
-            {
-                events.AddRange(sonarrCalResults[i].Items);
-                if (sonarrCalResults[i].Error != null)
-                    errors.Add(new { instanceName = sonarrInstances[i].Name, source = "Sonarr", reason = sonarrCalResults[i].Error });
-            }
-            for (int i = 0; i < radarrCalResults.Length; i++)
-            {
-                events.AddRange(radarrCalResults[i].Items);
-                if (radarrCalResults[i].Error != null)
-                    errors.Add(new { instanceName = radarrInstances[i].Name, source = "Radarr", reason = radarrCalResults[i].Error });
-            }
-            if (shokoConfigError != null)
-                errors.Add(new { instanceName = "Shoko", source = "Shoko", reason = shokoConfigError });
-            events.AddRange(shokoCalResult.Items);
-            if (shokoCalResult.Error != null)
-                errors.Add(new { instanceName = "Shoko", source = "Shoko", reason = shokoCalResult.Error });
+            var range = FormattableString.Invariant($"{startDate:o}|{endDate:o}");
+            // Asked before they are read: what is read now may lack the episodes of a series added a moment ago.
+            var settling = ArrReads.ReleasesSettling;
+            TimeSpan KeepFor(ArrRows<ArrItem> answer) => answer.Errors.Count == 0 && !settling ? KeepReleases : KeepShortly;
+            Task<ArrRows<ArrItem>> Read() => ReadReleasesAsync(startDate, endDate);
+            var (releases, older) = Request.Query["anew"] == "true"
+                ? (await ArrReads.Calendar.GetAsync(range, KeepFor, Read, ct, anew: true), false)
+                : await ArrReads.Calendar.GetOrLastAsync(range, KeepFor, ArrReads.CalendarShown(Request.Query["last"] == "true"), Read, ct);
+            var events = releases.Rows.Select(release => release.Copy()).ToList();
+            var errors = releases.Errors.ToList();
 
             // Resolve ItemIds against Jellyfin's library BEFORE dedup so the dedup tie-breaker can
             // prefer candidates that the current user can actually access (H4). Without this, dedup
@@ -290,45 +174,51 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                 .Distinct()
                 .ToList();
 
-            var itemMap = await _dbContextFactory.GetItemIdsByProvidersBatchAsync(providerKeys, _libraryManager);
+            var itemMap = await NumberedTitles.Of(_libraryManager).FindAsync(_dbContextFactory, providerKeys, ct);
+
+            // Asked about together. Jellyfin itself decides on an episode for whom an age limit or a tag may hide its series.
+            var openable = new Dictionary<Guid, bool>();
+            if (calendarUser != null)
+            {
+                var limited = VisibleItems.LimitedByTitle(calendarUser);
+                var together = itemMap.Values.SelectMany(matches => matches)
+                    .Where(match => match.Kind is BaseItemKind.Movie or BaseItemKind.Series || (match.Kind == BaseItemKind.Episode && !limited))
+                    .Select(match => match.ItemId).ToHashSet();
+                var opened = VisibleItems.Openable(_libraryManager, calendarUser, together);
+                foreach (var id in together) openable[id] = opened.Contains(id);
+            }
+
+            bool CanOpen(Guid id)
+            {
+                if (calendarUser == null) return false;
+                if (!openable.TryGetValue(id, out var open))
+                    openable[id] = open = _libraryManager.GetItemById<BaseItem>(id, calendarUser) != null;
+                return open;
+            }
 
             foreach (var evt in events)
             {
-                evt.ItemId = ProviderHelper.GetBestItemId(ProviderHelper.GetProviders(evt), itemMap);
-                evt.ItemEpisodeId = ProviderHelper.GetBestItemId(ProviderHelper.GetEpisodeProviders(evt), itemMap);
+                evt.ItemId = ProviderHelper.FindTitle(evt, itemMap, CanOpen);
+                evt.ItemEpisodeId = ProviderHelper.FindEpisode(evt, itemMap, CanOpen);
             }
 
-            // Build access info now so the dedup step can consult it.
+            // Build access info now so the dedup step can consult it. Null while there is no user to ask the library for.
             HashSet<Guid>? accessibleIds = null;
-            Dictionary<string, bool>? rootFolderAccessMap = null;
+            var rootFolderAccess = new Dictionary<(string Source, int Position, string Path), bool>();
+            // Two instances may use the same path for different folders (every container has its own /movies),
+            // so what is known about a folder holds for its own instance only.
+            static (string Source, int Position, string Path)? RootFolderOf(ArrItem e)
+                => string.IsNullOrEmpty(e.RootFolderPath) ? null : (e.Source, e.InstancePosition, e.RootFolderPath.ToUpperInvariant());
             if (config.CalendarFilterByLibraryAccess)
             {
-                if (calendarUserId.HasValue)
+                if (calendarUser != null)
                 {
-                    var calendarUserForFilter = calendarUser;
-                    if (calendarUserForFilter != null)
+                    accessibleIds = events.Select(e => e.ItemId).OfType<Guid>().Where(CanOpen).ToHashSet();
+
+                    foreach (var evt in events)
                     {
-                        var uniqueItemIds = events
-                            .Select(e => e.ItemId)
-                            .Where(id => id.HasValue)
-                            .Select(id => id!.Value)
-                            .Distinct()
-                            .ToList();
-
-                        accessibleIds = new HashSet<Guid>();
-                        foreach (var id in uniqueItemIds)
-                        {
-                            if (_libraryManager.GetItemById<BaseItem>(id, calendarUserForFilter) != null)
-                                accessibleIds.Add(id);
-                        }
-
-                        rootFolderAccessMap = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-                        foreach (var evt in events.Where(e => e.ItemId.HasValue && !string.IsNullOrEmpty(e.RootFolderPath)))
-                        {
-                            var isAccessible = accessibleIds.Contains(evt.ItemId!.Value);
-                            if (isAccessible || !rootFolderAccessMap.ContainsKey(evt.RootFolderPath!))
-                                rootFolderAccessMap[evt.RootFolderPath!] = isAccessible;
-                        }
+                        if (evt.ItemId is not { } itemId || RootFolderOf(evt) is not { } folder) continue;
+                        rootFolderAccess[folder] = accessibleIds.Contains(itemId) || rootFolderAccess.GetValueOrDefault(folder);
                     }
                 }
             }
@@ -339,17 +229,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
             var unknownIsAccessible = callerIsAdmin || calendarUser?.HasPermission(PermissionKind.EnableAllFolders) == true;
 
             // Returns true when the filter is off, or when we have positive evidence the user can
-            // access this event. "No information" follows unknownIsAccessible (same as the final filter).
+            // access this event. "No information" follows unknownIsAccessible. A caller without a user
+            // record can open nothing: only an administrator (an API key) sees anything then.
             bool IsAccessible(ArrItem evt)
             {
-                if (accessibleIds == null) return true;
+                if (!config.CalendarFilterByLibraryAccess) return true;
+                if (accessibleIds == null) return callerIsAdmin;
+                // An open series says nothing about this episode: it can be in another library or rated higher.
+                // One the library does not have yet is decided by its series.
+                if (!callerIsAdmin && evt.ItemEpisodeId is { } episodeId && !CanOpen(episodeId))
+                    return false;
                 if (evt.ItemId.HasValue)
                     return accessibleIds.Contains(evt.ItemId.Value);
-                if (!string.IsNullOrEmpty(evt.RootFolderPath)
-                    && rootFolderAccessMap != null
-                    && rootFolderAccessMap.TryGetValue(evt.RootFolderPath, out var a))
-                    return a;
+                if (RootFolderOf(evt) is { } folder && rootFolderAccess.TryGetValue(folder, out var folderIsAccessible))
+                    return folderIsAccessible;
                 return unknownIsAccessible;
+            }
+
+            // The badge says Sonarr or Radarr to somebody who may not read which of several it is.
+            var readsServiceNames = ArrServiceNames.ToldTo(callerIsAdmin, calendarUser);
+            if (config.CalendarFilterByLibraryAccess && !readsServiceNames)
+            {
+                var unnamed = ArrServiceNames.KindsWithSeveral(config, events.Select(e => (e.Source, e.InstancePosition)));
+                foreach (var evt in events.Where(e => unnamed.Contains(e.Source))) evt.InstanceName = null;
             }
 
             // Deduplicate events across instances. Tie-break priority:
@@ -448,24 +350,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
 
             // Final safety-net access filter (defense in depth — dedup above already respects this,
             // but if the filter is on and a lone candidate is inaccessible, it must still be hidden).
-            if (config.CalendarFilterByLibraryAccess && accessibleIds != null)
-            {
-                events = events.Where(e =>
-                {
-                    if (e.ItemId.HasValue)
-                        return accessibleIds.Contains(e.ItemId.Value);
-                    if (!string.IsNullOrEmpty(e.RootFolderPath)
-                        && rootFolderAccessMap != null
-                        && rootFolderAccessMap.TryGetValue(e.RootFolderPath, out var hasAccess))
-                        return hasAccess;
-                    return unknownIsAccessible;
-                }).ToList();
-            }
+            events = events.Where(IsAccessible).ToList();
 
             if (!callerIsAdmin)
             {
+                // Sonarr sends 0 for an id it does not know.
                 static (string MediaType, int TmdbId)? TitleKey(ArrItem e)
-                    => e.TmdbId is int id ? (e.Type == "Series" ? "tv" : "movie", id) : null;
+                    => e.TmdbId is int id and > 0 ? (e.Type == "Series" ? "tv" : "movie", id) : null;
 
                 // "Force Only Requested Items": the caller's own Seerr requests only. Unknown is not
                 // "none requested": a failed lookup shows nothing and says so.
@@ -479,30 +370,150 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
 
                 // The caller's parental limit, as the Seerr routes apply it, for every title Jellyfin has
                 // not already checked for this caller through the library filter. Unchecked is hidden.
-                var callerIdText = calendarUserId?.ToString();
-                if (_parentalFilter.TryGetRestrictedPolicy(callerIdText, out _))
-                {
-                    bool CheckedByLibrary(ArrItem e) => accessibleIds != null && e.ItemId.HasValue;
-                    var titles = events.Where(e => !CheckedByLibrary(e)).Select(TitleKey).OfType<(string MediaType, int TmdbId)>().Distinct().ToList();
-                    var allowed = new ConcurrentDictionary<(string MediaType, int TmdbId), bool>();
-                    using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    budget.CancelAfter(TimeSpan.FromSeconds(12));
-                    try
-                    {
-                        await Parallel.ForEachAsync(titles, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = budget.Token }, async (title, token) =>
-                            allowed[title] = !await _parentalFilter.IsBlockedAsync(title.MediaType, title.TmdbId, callerIdText, token));
-                    }
-                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                    {
-                        // Over budget: titles not checked yet stay hidden.
-                    }
-
-                    events = events.Where(e => CheckedByLibrary(e) || (TitleKey(e) is { } key && allowed.TryGetValue(key, out var ok) && ok)).ToList();
-                }
+                bool CheckedByLibrary(ArrItem e) => accessibleIds != null && e.ItemId.HasValue;
+                var permitted = await ParentalTitleBatch.PermittedAsync(
+                    _parentalFilter,
+                    events.Where(e => !CheckedByLibrary(e)).Select(TitleKey),
+                    calendarUserId?.ToString(),
+                    _requestUsers.Get,
+                    ct);
+                if (permitted != null)
+                    events = events.Where(e => CheckedByLibrary(e) || permitted.Permits(TitleKey(e))).ToList();
+                errors = FailureReasons.For(errors, callerIsAdmin, readsServiceNames, config).ToList();
+                if (permitted?.SomeUnchecked == true)
+                    errors.Add(ParentalTitleBatch.UncheckedError);
             }
 
             RedactCalendarEvents(events);
-            return Ok(new { events, errors });
+            // "states": what the caller did with these titles comes with them, not with a second request.
+            if (Request.Query["states"] != "true")
+                return Ok(new { events, errors, older, settling });
+            var userData = calendarUser == null ? [] : StatesOf(calendarUser, events.Select(e => (e.Id, (string?)e.Type, e.ItemId, e.ItemEpisodeId)).ToList());
+            return Ok(new { events, errors, older, settling, userData });
+        }
+
+        // Release dates move by the day, so a finished download that shows a minute late is the whole price; the page's
+        // "Try again" asks anew. A service that failed is asked again soon, and so is one that is still reading in what was just added.
+        private static readonly TimeSpan KeepReleases = TimeSpan.FromMinutes(1);
+        private static readonly TimeSpan KeepShortly = TimeSpan.FromSeconds(5);
+
+        /// <summary>
+        /// The releases of a range of days from every configured service, as configured now, for everybody (see
+        /// <see cref="ArrReads"/>). What a caller may see of them is decided by the route.
+        /// </summary>
+        private async Task<ArrRows<ArrItem>> ReadReleasesAsync(DateTime startDate, DateTime endDate)
+        {
+            var config = JellyfinEnhanced.Instance?.Configuration ?? new PluginConfiguration();
+
+            // Fetch calendar events from all configured instances in parallel
+            var sonarr = ArrReads.AllAsync("Sonarr", config.GetEnabledSonarrInstances(), instance => FetchSonarrCalendar(instance, startDate, endDate));
+            var radarr = ArrReads.AllAsync("Radarr", config.GetEnabledRadarrInstances(), instance => FetchRadarrCalendar(instance, startDate, endDate));
+
+            // Shoko is single-instance (flat ShokoUrl/ShokoApiKey fields, no JSON instance list),
+            // so it is at most one extra read next to theirs. Partial config (only one of URL/key set) surfaces
+            // an error without attempting a fetch; both empty means Shoko isn't in use at all —
+            // same as zero Sonarr/Radarr instances — and produces no error.
+            var shokoUrlSet = !string.IsNullOrWhiteSpace(config.ShokoUrl);
+            var shokoKeySet = !string.IsNullOrWhiteSpace(config.ShokoApiKey);
+            string? shokoConfigError = (shokoUrlSet != shokoKeySet)
+                ? "Shoko URL and API key must both be set"
+                : null;
+            // Admin-configurable set of AniDB episode types shown on the calendar (Shoko settings).
+            var shokoIncludedTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (config.ShokoShowEpisodes) shokoIncludedTypes.Add("Episode");
+            if (config.ShokoShowSpecials) shokoIncludedTypes.Add("Special");
+            if (config.ShokoShowCredits) shokoIncludedTypes.Add("Credits");
+            if (config.ShokoShowTrailers) shokoIncludedTypes.Add("Trailer");
+            if (config.ShokoShowParodies) shokoIncludedTypes.Add("Parody");
+            if (config.ShokoShowOther) shokoIncludedTypes.Add("Other");
+
+            var shoko = config.IsShokoConfigured()
+                ? FetchShokoCalendar(
+                    new ArrInstance { Name = "Shoko", Url = config.ShokoUrl, ApiKey = config.ShokoApiKey, UrlMappings = config.ShokoUrlMappings ?? "" },
+                    startDate, endDate, shokoIncludedTypes)
+                : Task.FromResult((Items: new List<ArrItem>(), Error: shokoConfigError));
+            await Task.WhenAll(sonarr, radarr, shoko);
+
+            var events = new List<ArrItem>();
+
+            // Every instance numbers its own titles from 1, and two may have the same name: only the position makes an id unique.
+            void AddEvents(string source, IEnumerable<List<ArrItem>> instances)
+            {
+                foreach (var (position, items) in instances.Index())
+                {
+                    foreach (var item in items)
+                    {
+                        item.Id = $"{source}:{position}:{item.Id}";
+                        item.InstancePosition = position;
+                    }
+
+                    events.AddRange(items);
+                }
+            }
+
+            AddEvents("sonarr", sonarr.Result.Rows);
+            AddEvents("radarr", radarr.Result.Rows);
+            AddEvents("shoko", [shoko.Result.Items]);
+
+            List<object> errors = [.. _arrInstanceClient.ReportUnusableServices(config), .. sonarr.Result.Errors, .. radarr.Result.Errors];
+            if (shoko.Result.Error != null)
+                errors.Add(new { instanceName = "Shoko", source = "Shoko", reason = shoko.Result.Error });
+            return new ArrRows<ArrItem>(events, errors);
+        }
+
+        private static DateTime? ParseDate(object? value)
+        {
+            if (value == null)
+            {
+                return null;
+            }
+
+            if (value is DateTime dateTimeValue)
+            {
+                return dateTimeValue.Kind == DateTimeKind.Unspecified
+                    ? DateTime.SpecifyKind(dateTimeValue, DateTimeKind.Utc)
+                    : dateTimeValue;
+            }
+
+            var asString = Convert.ToString(value);
+            if (string.IsNullOrWhiteSpace(asString))
+            {
+                return null;
+            }
+
+            // Try parsing with invariant culture and assume UTC to avoid local timezone interpretation
+            if (DateTime.TryParse(asString, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+                out var parsed))
+            {
+                return parsed;
+            }
+
+            // Fallback to regular parsing if above fails
+            if (DateTime.TryParse(asString, out parsed))
+            {
+                if (parsed.Kind == DateTimeKind.Unspecified)
+                {
+                    parsed = DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
+                }
+                return parsed;
+            }
+
+            return null;
+        }
+
+        private static void AddRelease(Dictionary<string, DateTime> releases, string type, object? value)
+        {
+            var parsed = ParseDate(value);
+            if (!parsed.HasValue)
+            {
+                return;
+            }
+
+            if (!releases.TryGetValue(type, out var existing) || parsed.Value < existing)
+            {
+                releases[type] = parsed.Value;
+            }
         }
 
         /// <summary>
@@ -516,66 +527,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                 return new HashSet<(string MediaType, int TmdbId)>();
             if (string.IsNullOrEmpty(jellyfinUserId))
                 return null;
-            var seerrUserId = await _seerrUserLookup.GetJellyseerrUserId(jellyfinUserId);
+            var (seerrUserId, _) = await _seerrUserLookup.FindJellyseerrUserId(jellyfinUserId, config);
             if (string.IsNullOrEmpty(seerrUserId))
                 return null;
 
-            var client = SeerrHttpHelper.CreateClient(_httpClientFactory);
-            client.Timeout = TimeSpan.FromSeconds(15);
-            foreach (var url in config.JellyseerrUrls.Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var baseUrl = url.Trim().TrimEnd('/');
-                try
-                {
-                    var titles = new HashSet<(string MediaType, int TmdbId)>();
-                    const int pageSize = 200;
-                    for (var skip = 0; ; skip += pageSize)
-                    {
-                        var requestUri = $"{baseUrl}/api/v1/request?take={pageSize}&skip={skip}&requestedBy={Uri.EscapeDataString(seerrUserId)}";
-                        using var request = SeerrHttpHelper.BuildRequest(HttpMethod.Get, requestUri, config.JellyseerrApiKey);
-                        using var response = await client.SendAsync(request, ct);
-                        var (json, error) = await SeerrHttpHelper.ReadResponseAsync(response, requestUri, ct);
-                        if (json == null)
-                            throw new HttpRequestException(error?.Message ?? "no answer");
-                        using var doc = JsonDocument.Parse(json);
-                        var results = doc.RootElement.GetProperty("results");
-                        foreach (var row in results.EnumerateArray())
-                        {
-                            var type = row.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
-                            if ((type is "movie" or "tv") && row.TryGetProperty("media", out var media) && media.ValueKind == JsonValueKind.Object
-                                && media.TryGetProperty("tmdbId", out var idEl) && idEl.ValueKind == JsonValueKind.Number && idEl.TryGetInt32(out var tmdbId))
-                                titles.Add((type, tmdbId));
-                        }
-                        if (results.GetArrayLength() < pageSize)
-                            return titles;
-                    }
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    _logger.Warning($"Calendar: could not read Seerr requests from {baseUrl}: {ex.Message}");
-                }
-            }
-            return null;
+            return await SeerrOwnRequests.ReadAsync(_httpClientFactory, config, seerrUserId, _logger, ct);
         }
 
-        private Task<(List<ArrItem> Items, string? Error)> FetchSonarrCalendar(
-            ArrInstance instance, string startIso, string endIso,
-            Func<object?, DateTime?> parseDate, CancellationToken ct)
+        private Task<(List<ArrItem> Items, string? Error)> FetchSonarrCalendar(ArrInstance instance, DateTime startDate, DateTime endDate)
         {
             return _arrInstanceClient.FetchAndMapAsync<List<ArrItem>>(
                 instance,
-                $"/api/v3/calendar?includeSeries=true&unmonitored=true&start={startIso}&end={endIso}",
+                $"/api/v3/calendar?includeSeries=true&unmonitored=true&start={startDate.ToUniversalTime():o}&end={endDate.ToUniversalTime():o}",
                 data =>
                 {
                     var items = new List<ArrItem>();
-                    if (data == null) return items;
-                    foreach (var episode in data)
+                    foreach (var episode in ArrInstanceClient.ListIn(data))
                     {
-                        var airDate = parseDate((string?)episode.airDateUtc ?? (string?)episode.airDate);
+                        var airDate = ParseDate((string?)episode.airDateUtc ?? (string?)episode.airDate);
                         if (!airDate.HasValue) continue;
 
                         string? seriesPosterUrl = null;
@@ -633,29 +602,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                 // the worst-case calendar latency under one slow instance.
                 timeout: TimeSpan.FromSeconds(15),
                 contextLabel: "Sonarr calendar",
-                ct: ct);
+                ct: CancellationToken.None);
         }
 
-        private Task<(List<ArrItem> Items, string? Error)> FetchRadarrCalendar(
-            ArrInstance instance, string startIso, string endIso,
-            DateTime startDate, DateTime endDate,
-            Func<object?, DateTime?> parseDate,
-            Action<Dictionary<string, DateTime>, string, object?> addRelease,
-            CancellationToken ct)
+        private Task<(List<ArrItem> Items, string? Error)> FetchRadarrCalendar(ArrInstance instance, DateTime startDate, DateTime endDate)
         {
             // Radarr's release dates are calendar days at midnight UTC, while the start is the viewer's local midnight
             // (later that same day, west of UTC): take the whole first day. The page leaves out days it does not show.
             startDate = startDate.Date;
-            startIso = startDate.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+            var startIso = startDate.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
 
             return _arrInstanceClient.FetchAndMapAsync<List<ArrItem>>(
                 instance,
-                $"/api/v3/calendar?unmonitored=true&start={startIso}&end={endIso}",
+                $"/api/v3/calendar?unmonitored=true&start={startIso}&end={endDate.ToUniversalTime():o}",
                 data =>
                 {
                     var items = new List<ArrItem>();
-                    if (data == null) return items;
-                    foreach (var movie in data)
+                    foreach (var movie in ArrInstanceClient.ListIn(data))
                     {
                         var releaseDates = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
@@ -674,9 +637,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                             }
                         }
 
-                        addRelease(releaseDates, "CinemaRelease", (string?)movie.inCinemas);
-                        addRelease(releaseDates, "PhysicalRelease", (string?)movie.physicalRelease);
-                        addRelease(releaseDates, "DigitalRelease", (string?)movie.digitalRelease);
+                        AddRelease(releaseDates, "CinemaRelease", (string?)movie.inCinemas);
+                        AddRelease(releaseDates, "PhysicalRelease", (string?)movie.physicalRelease);
+                        AddRelease(releaseDates, "DigitalRelease", (string?)movie.digitalRelease);
 
                         if (movie.releases != null)
                         {
@@ -685,10 +648,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                                 var releaseDate = (object?)release.releaseDate ?? release.date;
                                 var type = Convert.ToString(release.type)?.ToLowerInvariant();
                                 var isPhysical = (bool?)release.isPhysical ?? false;
-                                if (isPhysical) addRelease(releaseDates, "PhysicalRelease", releaseDate);
-                                else if (type == "digital") addRelease(releaseDates, "DigitalRelease", releaseDate);
+                                if (isPhysical) AddRelease(releaseDates, "PhysicalRelease", releaseDate);
+                                else if (type == "digital") AddRelease(releaseDates, "DigitalRelease", releaseDate);
                                 else if (type == "theatrical" || type == "cinema" || type == "theater")
-                                    addRelease(releaseDates, "CinemaRelease", releaseDate);
+                                    AddRelease(releaseDates, "CinemaRelease", releaseDate);
                             }
                         }
 
@@ -730,14 +693,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                 // out busy Radarr instances behind slow proxies.
                 timeout: TimeSpan.FromSeconds(15),
                 contextLabel: "Radarr calendar",
-                ct: ct);
+                ct: CancellationToken.None);
         }
 
         // Shoko Server 6 replaced Dashboard/CalendarEpisodes with AiringSchedule/Calendar. Try the
         // new route first and fall back on 404, which is what Shoko 5 answers for it.
         private async Task<(List<ArrItem> Items, string? Error)> FetchShokoCalendar(
             ArrInstance instance, DateTime startDate, DateTime endDate,
-            HashSet<string> includedTypes, Func<object?, DateTime?> parseDate, CancellationToken ct)
+            HashSet<string> includedTypes)
         {
             var culture = System.Globalization.CultureInfo.InvariantCulture;
             var startParam = startDate.ToString("yyyy-MM-dd", culture);
@@ -753,8 +716,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                 data =>
                 {
                     var items = new List<ArrItem>();
-                    if (data == null) return items;
-                    foreach (var day in data)
+                    foreach (var day in ArrInstanceClient.ListIn(data))
                     {
                         foreach (var episode in day.Episodes)
                         {
@@ -769,7 +731,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                                 : ((Newtonsoft.Json.Linq.JValue?)entry.Time)?.Value;
 
                             ArrItem? item = CreateShokoCalendarItem(
-                                includedTypes, parseDate(airDate),
+                                includedTypes, ParseDate(airDate),
                                 (string?)airing.Type,
                                 (string?)airing.Series?.Title,
                                 (string?)airing.EpisodeTitle,
@@ -785,7 +747,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                 emptyResult: new List<ArrItem>(),
                 timeout: TimeSpan.FromSeconds(15),
                 contextLabel: "Shoko calendar",
-                ct: ct,
+                ct: CancellationToken.None,
                 authHeaderName: "apikey",
                 quietNotFound: true);
 
@@ -797,11 +759,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                 data =>
                 {
                     var items = new List<ArrItem>();
-                    if (data == null) return items;
-                    foreach (var episode in data)
+                    foreach (var episode in ArrInstanceClient.ListIn(data))
                     {
                         ArrItem? item = CreateShokoCalendarItem(
-                            includedTypes, parseDate((string?)episode.AirDate),
+                            includedTypes, ParseDate((string?)episode.AirDate),
                             (string?)episode.Type,
                             (string?)episode.SeriesTitle,
                             (string?)episode.Title,
@@ -816,7 +777,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                 emptyResult: new List<ArrItem>(),
                 timeout: TimeSpan.FromSeconds(15),
                 contextLabel: "Shoko calendar",
-                ct: ct,
+                ct: CancellationToken.None,
                 authHeaderName: "apikey");
         }
 
@@ -833,7 +794,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
 
             return new ArrItem
             {
-                Id = shokoEpisodeId?.ToString() ?? $"shoko-{shokoSeriesId}-{episodeType}-{episodeNumber}",
+                Id = shokoEpisodeId?.ToString() ?? $"{shokoSeriesId}-{episodeType}-{episodeNumber}",
                 Source = nameof(ArrType.Shoko),
                 InstanceName = "Shoko",
                 Type = "Series",
@@ -854,83 +815,48 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
 
         [HttpPost("arr/calendar/user-data")]
         [Authorize]
+        [RequestSizeLimit(BodyLimits.CalendarView)]
         public IActionResult GetCalendarUserDataForEvents([FromBody] CalendarUserDataRequest request)
         {
             var userId = UserHelper.GetCurrentUserId(User);
             if (userId == null)
                 return Unauthorized("User not found");
 
-            var user = _userManager.GetUserById(userId.Value);
+            var user = _requestUsers.Get(userId.Value);
             if (user == null)
                 return Unauthorized("User not found");
 
-            var results = new List<object>();
+            var events = (request?.Events ?? []).Select(e => (e.Id, e.Type, e.ItemId, e.ItemEpisodeId)).ToList();
+            return Ok(new { results = StatesOf(user, events) });
+        }
 
+        /// <summary>Whether the caller has each event's title on the watchlist and has watched it. A failure leaves out what could not be read.</summary>
+        private List<object> StatesOf(User user, IReadOnlyList<(string? Id, string? Type, Guid? ItemId, Guid? ItemEpisodeId)> events)
+        {
+            var results = new List<object>();
             try
             {
-                if (request?.Events == null || request.Events.Count == 0)
-                    return Ok(new { results });
-
-                var ids = request.Events
-                    .SelectMany(e => new Guid?[] { e.ItemId, e.ItemEpisodeId })
-                    .Where(id => id.HasValue)
-                    .Select(id => id!.Value)
-                    .Distinct()
-                    .ToList();
-
-                var itemsById = new Dictionary<Guid, BaseItem>();
-                if (ids.Count > 0)
+                var ids = events.SelectMany(e => new[] { e.ItemId, e.ItemEpisodeId }).OfType<Guid>().Distinct().ToArray();
+                var items = ids.Length == 0 ? [] : _libraryManager.GetItemList(new InternalItemsQuery
                 {
-                    var items = _libraryManager.GetItemList(new InternalItemsQuery
-                    {
-                        User = user,
-                        ItemIds = ids.ToArray(),
-                        Recursive = true
-                    });
+                    User = user,
+                    ItemIds = ids,
+                    Recursive = true,
+                    DtoOptions = LibraryReads.WithProviderIds,
+                }).Where(item => item.IsVisibleStandalone(user)).ToList(); // a query that names its titles is not held to the user's libraries
+                var visible = items.Select(item => item.Id).ToHashSet();
+                var states = items.Count == 0 ? [] : _userDataManager.WatchStates(user, items);
+                UserItemData? StateOf(Guid? id) => id is { } known && visible.Contains(known) ? states.GetValueOrDefault(known) : null;
+                static bool Watched(UserItemData? state) => state?.Played == true || state?.PlaybackPositionTicks > 0;
 
-                    foreach (var item in items)
-                    {
-                        if (!itemsById.ContainsKey(item.Id))
-                            itemsById[item.Id] = item;
-                    }
-                }
-
-                // Process each event using pre-fetched items
-                foreach (var evt in request.Events)
+                foreach (var evt in events)
                 {
-                    bool isFavorite = false;
-                    bool isWatched = false;
-
-                    BaseItem? item = null;
-                    BaseItem? episodeItem = null;
-
-                    if (evt.ItemId.HasValue)
-                        itemsById.TryGetValue(evt.ItemId.Value, out item);
-                    if (evt.ItemEpisodeId.HasValue)
-                        itemsById.TryGetValue(evt.ItemEpisodeId.Value, out episodeItem);
-
-                    if (item != null)
-                    {
-                        var itemData = _userDataManager.GetUserData(user, item);
-                        isFavorite = itemData?.Likes == true;
-
-                        if (evt.Type == "Movie")
-                        {
-                            isWatched = itemData?.Played == true || (itemData?.PlaybackPositionTicks ?? 0) > 0;
-                        }
-                    }
-
-                    if (evt.Type == "Series" && episodeItem != null)
-                    {
-                        var epData = _userDataManager.GetUserData(user, episodeItem);
-                        isWatched = epData?.Played == true || (epData?.PlaybackPositionTicks ?? 0) > 0;
-                    }
-
+                    var title = StateOf(evt.ItemId);
                     results.Add(new
                     {
                         id = evt.Id,
-                        isFavorite,
-                        isWatched
+                        isFavorite = title?.Likes == true,
+                        isWatched = evt.Type switch { "Movie" => Watched(title), "Series" => Watched(StateOf(evt.ItemEpisodeId)), _ => false }
                     });
                 }
             }
@@ -939,7 +865,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                 _logger.Warning($"Failed to get calendar user data: {ex.Message}");
             }
 
-            return Ok(new { results });
+            return results;
         }
 
         public class CalendarUserDataRequest
@@ -963,29 +889,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
 
         [Authorize]
         [HttpGet("items/by-providers")]
-        public ActionResult<Guid?> GetItemIdByProviders(
+        public async Task<ActionResult<Guid?>> GetItemIdByProviders(
             [FromQuery] Dictionary<string, string>? providers,
             [FromQuery] string? types = null)
         {
-            List<BaseItemKind>? includeItemTypes = null;
-            if (!string.IsNullOrWhiteSpace(types))
-            {
-                includeItemTypes = types
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(t => Enum.TryParse<BaseItemKind>(t, true, out var kind) ? kind : (BaseItemKind?)null)
-                    .Where(k => k.HasValue)
-                    .Select(k => k!.Value)
-                    .ToList();
-            }
+            var kinds = (types ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(t => Enum.TryParse<BaseItemKind>(t, true, out var kind) ? kind : (BaseItemKind?)null)
+                .Where(k => k.HasValue)
+                .ToHashSet();
 
-            var itemIds = _itemRepository.GetItemIdsByProviders(providers, includeItemTypes);
+            // Read from the index on provider ids: Jellyfin's own item query compares every id of the library with
+            // these. A request without the `providers[...]` form binds every parameter here, `types` among them.
+            var ids = (providers ?? []).Where(p => p.Key != nameof(types)).Select(p => (p.Key, p.Value)).ToList();
+            var found = await NumberedTitles.Of(_libraryManager).FindAsync(_dbContextFactory, ids, HttpContext.RequestAborted);
+            var itemIds = ids.SelectMany(id => found.GetValueOrDefault(id) ?? [])
+                .Where(match => kinds.Count == 0 || kinds.Contains(match.Kind)).Select(match => match.ItemId).Distinct().ToList();
             if (!IsAdminUser())
             {
                 // Only an item the caller may see, as Jellyfin's own item routes decide; administrators as before.
                 // The checks stop at the first visible match, and at 100 matches: an untyped lookup of an id
                 // stamped on many episodes would otherwise load each.
                 var userId = UserHelper.GetCurrentUserId(User);
-                var user = userId.HasValue ? _userManager.GetUserById(userId.Value) : null;
+                var user = userId.HasValue ? _requestUsers.Get(userId.Value) : null;
                 itemIds = itemIds.Take(100).Where(id => user != null && _libraryManager.GetItemById<BaseItem>(id, user) != null).Take(1).ToList();
             }
 

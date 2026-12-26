@@ -73,6 +73,150 @@
     return owner.client === current.client && owner.credentialsCurrent() && current.credentialsCurrent() && owner.userId === current.userId && owner.serverId === current.serverId && owner.epoch === current.epoch;
   }
 
+  // client/src/features/shared/latin-combo.ts
+  var isQuestionMark = (key) => /^[?\u061f\uff1f]$/.test(key);
+  var SIGNS = { BracketLeft: "[", BracketRight: "]", Comma: ",", Period: ".", Slash: "/" };
+  function latinCombo(combo, { key, code, shiftKey }, taken) {
+    if (taken.includes(combo) || !/^(?!\p{Script=Latin})[\p{L}\p{M}]+$/u.test(key)) return combo;
+    const letter = /^Key(.)$/.exec(code)?.[1], latin = letter ?? (!shiftKey && SIGNS[code]);
+    if (!latin) return combo;
+    const modifiers = combo.slice(0, -key.length);
+    return modifiers + (letter && shiftKey && !modifiers.endsWith("Shift+") ? "Shift+" : "") + latin;
+  }
+
+  // client/src/features/shared/osd-playback.ts
+  function playerVideo() {
+    const container = document.querySelector(".videoPlayerContainer");
+    if (container) return container.querySelector("video");
+    return Array.from(document.querySelectorAll("video")).find((video) => !video.closest(".page")) ?? null;
+  }
+  function addsControls(records) {
+    const settings = ".btnVideoOsdSettings";
+    return records.some((record) => Array.from(record.addedNodes).some((node) => node instanceof Element && (node.matches(settings) || !!node.querySelector(settings))));
+  }
+
+  // client/src/features/shared/alt-gr.ts
+  var isAltGr = (event) => event.getModifierState?.("AltGraph") === true;
+
+  // client/src/features/chrome/typed-word.ts
+  var PAUSE_MS = 1e4;
+  var WITHIN = /* @__PURE__ */ new Set(["Backspace", "Delete", "Shift", "CapsLock", "Control", "AltGraph", "Dead", "Process"]);
+  function fieldInFocus() {
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLElement)) return null;
+    return ["INPUT", "TEXTAREA"].includes(focused.tagName) || focused.isContentEditable ? focused : null;
+  }
+  function finishTypedWords(signal) {
+    let word = null;
+    document.addEventListener("pointerdown", () => {
+      word = null;
+    }, { capture: true, passive: true, signal });
+    document.addEventListener("keydown", (event) => {
+      if (WITHIN.has(event.key) || event.key === "Alt" && isAltGr(event)) return;
+      if (event.key.length !== 1 || event.metaKey || !isAltGr(event) && (event.ctrlKey || event.altKey)) {
+        word = null;
+        return;
+      }
+      const now = event.timeStamp, field = fieldInFocus();
+      if (field) {
+        word = { field, at: now };
+        return;
+      }
+      const taker = document.activeElement;
+      if (!word || now - word.at > PAUSE_MS || !taker || taker === document.body || taker.tagName === "SELECT") {
+        word = null;
+        return;
+      }
+      word.field.focus({ preventScroll: true });
+      if (document.activeElement === word.field) word.at = now;
+      else word = null;
+    }, { capture: true, signal });
+  }
+
+  // client/src/features/chrome/search-key.ts
+  var FIELD = "#searchPage:not(.hide) #searchTextInput";
+  var ADDRESS = /^#\/search\b/;
+  var WAIT_MS = 1e4;
+  var MODIFIERS = /* @__PURE__ */ new Set(["Shift", "AltGraph", "Control", "Alt", "Meta", "CapsLock"]);
+  function createSearchKey(JE, isTyping2) {
+    let coming = null;
+    let held = null;
+    function stop() {
+      document.removeEventListener("pointerdown", stop, true);
+      window.removeEventListener("hashchange", wentBack);
+      coming?.wait.abort();
+      coming = null;
+    }
+    function wentBack() {
+      if (!ADDRESS.test(location.hash)) stop();
+    }
+    function arrived(field) {
+      const words = coming?.typed;
+      stop();
+      if (!(field instanceof HTMLInputElement)) return;
+      field.focus();
+      if (!words) return;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, words + field.value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    function keep(event) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return true;
+    }
+    return {
+      open(event) {
+        held = { code: event.code, key: event.key };
+        const button = document.querySelector("button.headerSearchButton");
+        const waitForElement = JE.core?.dom?.waitForElement;
+        button?.click();
+        const field = document.querySelector(FIELD);
+        if (field) {
+          arrived(field);
+          return;
+        }
+        if (!button || !waitForElement || coming) return;
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        const mine = coming = { typed: "", wait: new AbortController() };
+        document.addEventListener("pointerdown", stop, true);
+        window.addEventListener("hashchange", wentBack);
+        void waitForElement(FIELD, { timeout: WAIT_MS, quiet: true, signal: mine.wait.signal }).then((found) => {
+          if (coming === mine) arrived(found);
+        });
+      },
+      opening: () => coming !== null,
+      /** Asked for every key before anything else is. @returns Whether it was for the search, which has it then. */
+      takes(event) {
+        if (MODIFIERS.has(event.key)) return false;
+        if (event.repeat && event.code === held?.code) return keep(event);
+        const again = event.code === held?.code && event.key === held.key;
+        held = null;
+        if (!coming) return false;
+        const field = document.querySelector(FIELD);
+        if (event.key === "Escape" || !field && isTyping2()) {
+          stop();
+          return false;
+        }
+        const written = event.key > "";
+        const sign = written || event.key.length === 1;
+        if (event.metaKey || (event.ctrlKey || event.altKey && !written) && !(sign && isAltGr(event))) return false;
+        if (event.key === "Backspace") coming.typed = coming.typed.slice(0, -1);
+        else if (sign) {
+          const pressedAgain = again && !coming.typed && !/[\p{L}\p{N}]/u.test(event.key);
+          if (!pressedAgain) coming.typed += event.key;
+        } else if (event.key !== "Enter") return false;
+        if (field) arrived(field);
+        return keep(event);
+      }
+    };
+  }
+
+  // client/src/features/chrome/typing.ts
+  var TAKES_LETTERS = '[role="combobox"], [role="listbox"], [role="menu"], [role="menubar"], [role="tree"], [role="textbox"], [role="searchbox"]';
+  function isTyping(focused = document.activeElement) {
+    return ["INPUT", "TEXTAREA", "SELECT"].includes(focused?.tagName ?? "") || focused instanceof HTMLElement && focused.isContentEditable || !!focused?.closest(TAKES_LETTERS);
+  }
+
   // client/src/features/chrome/events.ts
   var MODIFIER_ORDER = ["Meta", "Ctrl", "Alt", "Shift"];
   function canonicalCombo(combo) {
@@ -92,14 +236,16 @@
     for (const [name, combo] of Object.entries(active || {})) canonical[name] = canonicalCombo(combo);
     return canonical;
   }
-  var isTyping = () => ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName ?? "");
+  var KEEPS_FOCUS = '.MuiModal-root, [aria-modal="true"]:not(#pause-screen-overlay)';
   var SHEET_SELECTOR = ".actionSheet, .actionSheetScroller, .dialogContainer";
   function createEvents(ctx2) {
     const JE = ctx2.core;
+    const search = createSearchKey(JE, isTyping);
     let installed = false;
     function panelKeyListener(event) {
-      if (document.getElementById("jellyfin-enhanced-panel") || isTyping()) return;
-      if (event.key === "?") {
+      keepFocusOfBusyButton(event);
+      if (document.getElementById("jellyfin-enhanced-panel") || isTyping() || document.activeElement?.closest(KEEPS_FOCUS) || search.opening()) return;
+      if (isQuestionMark(event.key) && (event.key === "?" || JE.pluginConfig?.DisableAllShortcuts || !Object.values(canonicalShortcuts(JE.state.activeShortcuts)).includes(JE.keyCombo(event)))) {
         event.preventDefault();
         event.stopPropagation();
         JE.showEnhancedPanel?.();
@@ -120,15 +266,8 @@
         // Toggles jellyfin-web's own stats panel through its settings menu, kept invisible;
         // the plugin-rendered overlay is the fallback (player/playback-info.ts).
         ["ShowPlaybackInfo", () => JE.togglePlaybackInfo?.()],
-        ["SubtitleMenu", () => {
-          const open = [...document.querySelectorAll(".actionSheetContent .actionSheetTitle")].find((el) => el.textContent === "Subtitles");
-          if (open) {
-            document.querySelector(".dialogBackdrop.dialogBackdropOpened")?.remove();
-            document.querySelector(".dialogContainer")?.remove();
-          } else {
-            JE.openTrackMenu?.("button.btnSubtitles", "toast_no_subtitles_found");
-          }
-        }],
+        // A second press closes it.
+        ["SubtitleMenu", () => JE.openTrackMenu?.("button.btnSubtitles", "toast_no_subtitles_found")],
         // Ships without a key (upstream #1129). An open menu (Escape closes it) is not stacked on.
         ["AudioMenu", () => {
           if (!document.querySelector(".actionSheet")) JE.openTrackMenu?.("button.btnAudio", "toast_no_audio_tracks_found");
@@ -143,19 +282,7 @@
         ["ResetPlaybackSpeed", () => JE.resetPlaybackSpeed?.()],
         ["IncreasePlaybackSpeed", () => JE.adjustPlaybackSpeed?.("increase")],
         ["DecreasePlaybackSpeed", () => JE.adjustPlaybackSpeed?.("decrease")],
-        ["OpenEpisodePreview", () => {
-          const focus = document.getElementById("popupFocusContainer");
-          if (focus?.classList.contains("opened")) {
-            const popup = document.getElementById("previewPopup");
-            if (popup) popup.remove();
-            else {
-              document.getElementById("dialogBackdropContainer")?.remove();
-              document.getElementById("dialogContainer")?.remove();
-            }
-          } else {
-            document.querySelector('button#popupPreviewButton.autoSize.paper-icon-button-light[is="paper-icon-button-light"]')?.click();
-          }
-        }],
+        ["OpenEpisodePreview", () => JE.toggleEpisodePreview?.()],
         ["SkipIntroOutro", () => JE.skipIntroOutro?.()],
         ["FrameStepBack", () => JE.frameStep?.("back")],
         ["FrameStepForward", () => JE.frameStep?.("forward")],
@@ -168,16 +295,20 @@
       ];
     }
     function keyListener(event) {
-      if (isTyping()) return;
+      if (search.takes(event)) return;
+      if (JE.pluginConfig?.DisableAllShortcuts || isTyping()) return;
       if (event.target instanceof Element && event.target.closest("[data-je-own-keys]")) return;
       if (document.activeElement?.hasAttribute("data-je-key-recorder")) return;
       const key = event.key;
-      const combo = JE.keyCombo(event);
+      let combo = JE.keyCombo(event);
+      if (key === "Tab" || combo === "Escape") return;
       const shortcuts = canonicalShortcuts(JE.state.activeShortcuts);
+      combo = latinCombo(combo, event, Object.values(shortcuts));
+      const onVideoPage = JE.isVideoPage();
+      let done = true;
       if (combo === shortcuts.OpenSearch) {
         event.preventDefault();
-        document.querySelector("button.headerSearchButton")?.click();
-        setTimeout(() => document.querySelector('input[type="search"]')?.focus(), 100);
+        search.open(event);
         JE.toast(JE.t("toast_search"));
       } else if (combo === shortcuts.GoToHome) {
         event.preventDefault();
@@ -190,17 +321,22 @@
       } else if (combo === shortcuts.QuickConnect) {
         event.preventDefault();
         window.location.hash = "#/quickconnect";
-        JE.toast(`${JE.icon?.(JE.IconName?.LINK) ?? ""} Quick Connect`);
-      } else if (combo === shortcuts.PlayRandomItem && !JE.isVideoPage()) {
+        JE.toast(`${JE.icon?.(JE.IconName?.LINK) ?? ""} ${JE.t("shortcut_QuickConnect")}`);
+      } else if (combo === shortcuts.PlayRandomItem && !onVideoPage) {
         event.preventDefault();
-        document.getElementById("randomItemButton")?.click();
+        if (!event.repeat) document.getElementById("randomItemButton")?.click();
+      } else done = false;
+      if (done) {
+        if (onVideoPage) event.stopImmediatePropagation();
+        return;
       }
-      if (!JE.isVideoPage()) return;
+      if (!onVideoPage) return;
       const action = playerActions(event).find(([name]) => combo === shortcuts[name]);
       if (action) {
         event.preventDefault();
         event.stopImmediatePropagation();
         action[1]();
+        return;
       }
       const isDigit = /^[0-9]$/.test(key);
       if ((isDigit || /^Digit[0-9]$/.test(event.code)) && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -220,7 +356,7 @@
           JE.addPlayerButtons?.();
           JE.initializeAutoSkipObserver?.();
           JE.applySavedStylesWhenReady?.();
-          const video = document.querySelector("video");
+          const video = playerVideo();
           if (video) JE.attachSeekTracker?.(video);
           JE.watchOsdPosition?.();
         } else {
@@ -228,11 +364,17 @@
           JE.stopWatchingOsdPosition?.();
         }
       };
-      JE.helpers.createObserver("dom-observer", JE.helpers.throttle(() => {
+      JE.helpers.onBodyMutation("player-controls", (records) => {
+        if (!JE.isVideoPage() || !addsControls(records)) return;
+        JE.addOsdSettingsButton?.();
+        JE.addSubtitleSyncButton?.();
+        JE.addPlayerButtons?.();
+      }, { priority: 2, outsideCards: true });
+      JE.helpers.onBodyMutation("dom-observer", JE.helpers.throttle(() => {
         runPageSpecificFunctions();
         JE.addRandomButton?.();
         JE.addUserPreferencesLink?.();
-      }, 100), document.body, { childList: true, subtree: true });
+      }, 100), { outsideCards: true });
     }
     function observeActionSheets() {
       let scheduled = false;
@@ -253,10 +395,11 @@
         return false;
       };
       JE.helpers.onBodyMutation("action-sheets", (mutations) => {
+        if (JE.currentSettings?.removeContinueWatchingEnabled === false) return;
         if (scheduled || !touchesActionSheet(mutations)) return;
         scheduled = true;
         requestAnimationFrame(runInjection);
-      }, { priority: 1 });
+      }, { priority: 1, outsideCards: true });
     }
     function addContextMenuListener() {
       const capture = (itemElement) => {
@@ -272,7 +415,6 @@
         }
         const surface = typeof JE.detectCardSurface === "function" ? JE.detectCardSurface(card) : null;
         JE.state.removeContext = { itemId, surface, card, ts: Date.now() };
-        if (surface) console.log(`🪼 Jellyfin Enhanced: ${String(surface)} item detected for Remove action sheet:`, itemId);
       };
       const insideOpenMenu = (target) => !!target.closest(".actionSheetContent, .actionSheet, .dialogContainer, dialog");
       document.body.addEventListener("mousedown", (event) => {
@@ -342,11 +484,11 @@
         if (event.target === autoPipVideo) autoPipVideo = null;
       }, true);
       document.addEventListener("visibilitychange", () => {
-        const video = document.querySelector("video");
+        const video = playerVideo();
         if (!video) return;
         JE.attachSeekTracker?.(video);
         if (document.hidden) {
-          if (!video.paused && JE.currentSettings.autoPauseEnabled) {
+          if (!video.paused && JE.currentSettings.autoPauseEnabled && !JE.watchingTogether?.()) {
             pausedOwners.set(video, { identity: captureIdentity(JE.session, hostClient()), source: mediaSource(video) });
             video.pause();
             video.dataset.wasPlayingBeforeHidden = "true";
@@ -356,22 +498,37 @@
               autoPipVideo = video;
               if (!document.hidden) exitAutoPip();
             }).catch((error) => {
-              if (error instanceof Error && error.name === "NotAllowedError") {
-                console.debug("🪼 Jellyfin Enhanced: Auto PiP not allowed by the browser:", error.message);
-              } else {
-                console.error("🪼 Jellyfin Enhanced: Auto PiP Error:", error);
-              }
+              if (!(error instanceof Error && error.name === "NotAllowedError")) console.error("🪼 Jellyfin Enhanced: Auto PiP Error:", error);
             });
           }
         } else {
           const owner = pausedOwners.get(video);
-          if (video.paused && video.dataset.wasPlayingBeforeHidden === "true" && JE.currentSettings.autoResumeEnabled && owner && owner.source === mediaSource(video) && isSameIdentity(owner.identity, captureIdentity(JE.session, hostClient()))) {
+          if (video.paused && JE.currentSettings.autoResumeEnabled && owner && owner.source === mediaSource(video) && isSameIdentity(owner.identity, captureIdentity(JE.session, hostClient()))) {
             Promise.resolve(video.play()).catch((error) => console.debug("🪼 Jellyfin Enhanced: Auto resume refused:", error));
           }
           clearPaused(video);
           exitAutoPip();
         }
       });
+    }
+    function keepFocusOfBusyButton(event) {
+      const button = document.activeElement;
+      if (event.key !== "Enter" && event.key !== " " || !(button instanceof HTMLButtonElement)) return;
+      const giveBack = () => {
+        if (document.activeElement === document.body && button.isConnected) button.focus({ preventScroll: true });
+      };
+      setTimeout(() => {
+        if (!button.disabled) {
+          giveBack();
+          return;
+        }
+        const waiting = new MutationObserver(() => {
+          if (button.disabled) return;
+          waiting.disconnect();
+          giveBack();
+        });
+        waiting.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+      }, 200);
     }
     function initializeEnhancedScript() {
       clearLocalStorageIfRequested();
@@ -384,9 +541,13 @@
       observeActionSheets();
       if (installed) return;
       installed = true;
+      JE.live?.feature({ name: "local-storage-reset", config: ["ClearLocalStorageTimestamp"], apply: clearLocalStorageIfRequested });
       addContextMenuListener();
+      const words = new AbortController();
+      JE.core?.lifecycle?.register("typed-words").track(words);
+      finishTypedWords(words.signal);
       document.addEventListener("keydown", panelKeyListener);
-      if (!JE.pluginConfig.DisableAllShortcuts) document.addEventListener("keydown", keyListener, true);
+      document.addEventListener("keydown", keyListener, true);
       installLongPress();
       installVisibility();
     }

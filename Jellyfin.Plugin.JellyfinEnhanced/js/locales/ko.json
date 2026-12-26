@@ -179,6 +179,7 @@
     "jellyseerr_modal_requesting": "요청 중…",
     "jellyseerr_modal_toast_request_success": "{{icon:tv}} \"{title}\"의 {count}개 시즌을 요청했습니다",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} 시즌 요청에 실패했습니다",
+    "jellyseerr_not_requested": "\"{title}\"이(가) 요청되지 않았습니다.",
     "jellyseerr_modal_title_movie": "영화 요청",
     "jellyseerr_modal_requested_by": "요청자",
     "jellyseerr_modal_overview": "개요",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "다음 예고편",
     "tv_clip_auto_next": "자동 다음",
     "tv_clip_pause": "일시정지",
-    "tv_clip_other": "다른 예고편 선택"
+    "tv_clip_other": "다른 예고편 선택",
+    "requests_pending_badge_label": "{count}개의 대기 중인 요청",
+    "requests_pending_badge_label_one": "{count}개의 대기 중인 요청"
 }

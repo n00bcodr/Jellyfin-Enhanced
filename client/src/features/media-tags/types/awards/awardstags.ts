@@ -77,18 +77,19 @@ export function createAwardsTags(JE: TagRuntimeBridge) {
         position: { userKey: 'awardsTagsPosition', pluginKey: 'AwardsTagsPosition', fallback: 'top-left' },
         cache: { key: 'JellyfinEnhanced-awardsTagsCache', legacyPrefix: 'awardsTagsCache', hotBucket: 'awards', saveOnUnload: false },
         pipeline: {
-            needsFirstEpisode: false, needsParentSeries: false,
+            needsFirstEpisode: false,
             render(ctx: TagCtx, el, item) {
                 ctx.setPersistent(String(item.Id), { facts: item.Awards || null });
                 render(ctx, el, item.Awards);
             },
             renderFromCache(ctx: TagCtx, el, itemId) {
+                if (ctx.isTagged(el)) return true;
                 const cached = ctx.hot?.get(itemId) ?? ctx.getPersistent(itemId);
                 if (!isRecord(cached)) return false;
                 render(ctx, el, cached.facts);
                 return true;
             },
-            renderFromServerCache(ctx: TagCtx, el, entry) { render(ctx, el, entry.Awards); },
+            renderFromServerCache(ctx: TagCtx, el, entry) { if (!ctx.isTagged(el)) render(ctx, el, entry.Awards); },
         },
     };
     /** Register Awards when enabled; no upstream or per-card network lookups. */

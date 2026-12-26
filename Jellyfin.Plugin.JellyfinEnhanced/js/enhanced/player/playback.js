@@ -33,7 +33,8 @@
     decodeItem: () => decodeItem,
     decodeItems: () => decodeItems,
     decodeSegments: () => decodeSegments,
-    decodeSessions: () => decodeSessions,
+    decodeStreams: () => decodeStreams,
+    ownPlayingSession: () => ownPlayingSession,
     record: () => record
   });
   function record(value) {
@@ -46,11 +47,12 @@
   function stream(v) {
     const r = record(v);
     const fps = (v2) => typeof v2 === "string" ? v2 : number(v2);
-    return { Type: text(r.Type), Index: number(r.Index), ReferenceFrameRate: fps(r.ReferenceFrameRate), RealFrameRate: fps(r.RealFrameRate), AverageFrameRate: fps(r.AverageFrameRate), DisplayTitle: text(r.DisplayTitle), Title: text(r.Title), Language: text(r.Language), Codec: text(r.Codec), IsTextSubtitleStream: typeof r.IsTextSubtitleStream === "boolean" ? r.IsTextSubtitleStream : void 0 };
+    return { Type: text(r.Type), Index: number(r.Index), ReferenceFrameRate: fps(r.ReferenceFrameRate), RealFrameRate: fps(r.RealFrameRate), AverageFrameRate: fps(r.AverageFrameRate), DisplayTitle: text(r.DisplayTitle), Title: text(r.Title), Language: text(r.Language), Codec: text(r.Codec), IsTextSubtitleStream: typeof r.IsTextSubtitleStream === "boolean" ? r.IsTextSubtitleStream : void 0, IsExternal: r.IsExternal === true, DeliveryMethod: text(r.DeliveryMethod) };
   }
+  var decodeStreams = (source) => list(record(source).MediaStreams).map(stream);
   function decodeItem(v) {
     const r = record(v);
-    return { Id: text(r.Id), Type: text(r.Type), SeriesId: text(r.SeriesId), ParentId: text(r.ParentId), RunTimeTicks: number(r.RunTimeTicks), ProductionYear: number(r.ProductionYear), CommunityRating: number(r.CommunityRating), CriticRating: number(r.CriticRating), OfficialRating: text(r.OfficialRating), Overview: text(r.Overview), Container: text(r.Container), Genres: strings(r.Genres), Tags: strings(r.Tags), ImageTags: { Logo: text(record(r.ImageTags).Logo) }, MediaStreams: list(r.MediaStreams).map(stream), MediaSources: list(r.MediaSources).map((v2) => {
+    return { Id: text(r.Id), Type: text(r.Type), SeriesId: text(r.SeriesId), ParentId: text(r.ParentId), RunTimeTicks: number(r.RunTimeTicks), ProductionYear: number(r.ProductionYear), CommunityRating: number(r.CommunityRating), CriticRating: number(r.CriticRating), OfficialRating: text(r.OfficialRating), Overview: text(r.Overview), Container: text(r.Container), Genres: strings(r.Genres), Tags: strings(r.Tags), ImageTags: { Logo: text(record(r.ImageTags).Logo), Disc: text(record(r.ImageTags).Disc) }, BackdropImageTags: strings(r.BackdropImageTags), ParentLogoItemId: text(r.ParentLogoItemId), ParentLogoImageTag: text(r.ParentLogoImageTag), ParentBackdropItemId: text(r.ParentBackdropItemId), ParentBackdropImageTags: strings(r.ParentBackdropImageTags), MediaStreams: list(r.MediaStreams).map(stream), MediaSources: list(r.MediaSources).map((v2) => {
       const s = record(v2);
       return { Id: text(s.Id), MediaStreams: list(s.MediaStreams).map(stream) };
     }) };
@@ -61,6 +63,13 @@
       const r = record(v2), p = record(r.PlayState), t = record(r.TranscodingInfo);
       return { Id: text(r.Id), DeviceId: text(r.DeviceId), NowPlayingItem: decodeItem(r.NowPlayingItem), LastPlaybackCheckIn: text(r.LastPlaybackCheckIn), PlayState: { PlayMethod: text(p.PlayMethod), MediaSourceId: text(p.MediaSourceId), AudioStreamIndex: number(p.AudioStreamIndex), SubtitleStreamIndex: number(p.SubtitleStreamIndex), IsPaused: typeof p.IsPaused === "boolean" ? p.IsPaused : void 0, PositionTicks: number(p.PositionTicks) }, TranscodingInfo: r.TranscodingInfo ? { CompletionPercentage: number(t.CompletionPercentage), Container: text(t.Container), VideoCodec: text(t.VideoCodec), AudioCodec: text(t.AudioCodec), Bitrate: number(t.Bitrate), TranscodeReasons: typeof t.TranscodeReasons === "string" ? [t.TranscodeReasons] : strings(t.TranscodeReasons) } : null };
     });
+  }
+  var DURATION_TOLERANCE_SECONDS = 2;
+  function ownPlayingSession(sessions, deviceId, seconds) {
+    const [session, another] = decodeSessions(sessions).filter((session2) => session2.DeviceId === deviceId && session2.NowPlayingItem.Id);
+    if (!session || another) return null;
+    const ticks = session.NowPlayingItem.RunTimeTicks;
+    return ticks && seconds !== void 0 && Number.isFinite(seconds) && Math.abs(ticks / 1e7 - seconds) > DURATION_TOLERANCE_SECONDS ? null : session;
   }
   function decodeSegments(v) {
     return list(record(v).Items).map((v2) => {
@@ -154,6 +163,7 @@
     };
     const ApiClient2 = {
       getCurrentUserId: () => host.ApiClient?.getCurrentUserId() ?? null,
+      accessToken: () => host.ApiClient?.accessToken?.() ?? "",
       deviceId: () => host.ApiClient?.deviceId?.() ?? "",
       serverId: () => {
         const id = host.ApiClient?.serverId;
@@ -169,6 +179,34 @@
 
   // client/generated-shared/publish/js/enhanced/player/playback.js.ts
   publishSharedModules({ "features/player/wire": wire_exports, "features/player/lifetime": lifetime_exports, "features/player/host": host_exports });
+
+  // client/src/features/shared/stream-url.ts
+  function parseItemIdFromVideosSrc(src) {
+    const m = (src || "").match(/\/[Vv]ideos\/([0-9a-fA-F-]{32,36})\b/);
+    return m?.[1] ?? null;
+  }
+  function parseTranscodeOffsetTicksFromSrc(src) {
+    try {
+      const q = src.indexOf("?");
+      if (q === -1) return 0;
+      if (src.substring(0, q).toLowerCase().endsWith(".m3u8")) return 0;
+      let startTimeTicks = 0;
+      for (const [name, value] of new URLSearchParams(src.substring(q + 1))) {
+        const lower = name.toLowerCase();
+        if ((lower === "static" || lower === "copytimestamps") && String(value).toLowerCase() === "true") {
+          return 0;
+        }
+        if (lower === "starttimeticks") {
+          const n = parseInt(value, 10);
+          if (Number.isFinite(n) && n > 0) startTimeTicks = n;
+        }
+      }
+      return startTimeTicks;
+    } catch (err) {
+      console.warn("🪼 Jellyfin Enhanced: auto-skip offset parse failed", err);
+      return 0;
+    }
+  }
 
   // client/src/features/player/identity.ts
   function getCurrentVideoItemId() {
@@ -197,17 +235,91 @@
     const v = (value || "").replace(/-/g, "").toLowerCase();
     return v || null;
   }
-  function parseItemIdFromVideosSrc(src) {
-    const m = (src || "").match(/\/[Vv]ideos\/([0-9a-fA-F-]{32,36})\b/);
-    return m?.[1] ?? null;
-  }
 
   // client/src/features/player/context.ts
   var playerUnsupportedText = (context2) => context2.tWithFallback("toast_player_unsupported", "{{icon:info}} Not available with this player");
+  function refusedInGroup({ JE: JE2, group: group2, tWithFallback: tWithFallback2 }) {
+    const refused = group2.active();
+    if (refused) JE2.toast(tWithFallback2("toast_not_in_group", "{{icon:info}} Not available in a SyncPlay group"));
+    return refused;
+  }
+
+  // client/src/features/shared/osd-playback.ts
+  function playerVideo() {
+    const container = document.querySelector(".videoPlayerContainer");
+    if (container) return container.querySelector("video");
+    return Array.from(document.querySelectorAll("video")).find((video) => !video.closest(".page")) ?? null;
+  }
+  function activeOsdPage() {
+    return Array.from(document.querySelectorAll("#videoOsdPage")).find((page) => !page.classList.contains("hide")) || null;
+  }
+  function osdElement(selector) {
+    const page = activeOsdPage();
+    if (page) return page.querySelector(selector);
+    return document.getElementById("videoOsdPage") ? null : document.querySelector(selector);
+  }
+  var osdItemId = () => osdElement(".videoOsdBottom .btnUserRating[data-id]")?.dataset.id || null;
+  var latinDigits = (text2) => text2.replace(/\p{Nd}/gu, (digit) => {
+    const code = digit.codePointAt(0) ?? 0;
+    let first = code;
+    while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) first--;
+    return String((code - first) % 10);
+  });
+  function parseRunningTime(text2) {
+    const s = latinDigits(String(text2 == null ? "" : text2)).replace(/\s+/g, "");
+    const match = /^(-)?(\d+(?::\d{1,2}){1,2})$/.exec(s);
+    if (!match || !match[2]) return null;
+    const seconds = match[2].split(":").reduce((total, part) => total * 60 + Number(part), 0);
+    return match[1] ? -seconds : seconds;
+  }
+  function positionSeconds() {
+    const el = osdElement(".osdPositionText");
+    if (!el || el.classList.contains("hide")) return null;
+    const seconds = parseRunningTime(el.textContent);
+    return seconds !== null && seconds >= 0 ? seconds : null;
+  }
+  function durationSeconds() {
+    const el = osdElement(".osdDurationText");
+    if (!el || el.classList.contains("hide")) return null;
+    const shown = parseRunningTime(el.textContent);
+    if (shown === null) return null;
+    if (shown >= 0) return shown > 0 ? shown : null;
+    const position = positionSeconds();
+    return position === null ? null : position - shown;
+  }
+  function itemKey() {
+    if (durationSeconds() === null) return null;
+    const btn = osdElement(".btnUserRating[data-id]");
+    return btn && btn.getAttribute("data-id") || "";
+  }
+  function sameItem(a, b) {
+    return !!a && !!b && a.key === b.key && Math.abs(a.duration - b.duration) <= 3;
+  }
+  function isPaused() {
+    const icon = osdElement(".btnPause .material-icons");
+    if (!icon) return null;
+    if (icon.classList.contains("play_arrow")) return true;
+    if (icon.classList.contains("pause")) return false;
+    return null;
+  }
+  function seekToPercent(percent) {
+    const slider = osdElement(".osdPositionSlider");
+    if (!slider || slider.disabled || !Number.isFinite(percent) || durationSeconds() === null) return false;
+    slider.value = String(Math.min(100, Math.max(0, percent)));
+    slider.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  }
+  function seekTo(seconds) {
+    const slider = osdElement(".osdPositionSlider");
+    const duration = durationSeconds();
+    if (!slider || slider.disabled || !duration || !Number.isFinite(seconds)) return false;
+    return seekToPercent(Math.max(0, seconds) / duration * 100);
+  }
+  var osdPlayback = { activeOsdPage, parseRunningTime, positionSeconds, durationSeconds, itemKey, sameItem, isPaused, seekTo, seekToPercent };
 
   // client/src/features/player/frame-seek.ts
-  function installFrameSeek(context2, history, jumpToLastOsdPosition) {
-    const { JE: JE2, ApiClient: ApiClient2, lifetime: lifetime2, getVideo: getVideo2, getCurrentVideoItemId: getCurrentVideoItemId2, tWithFallback: tWithFallback2 } = context2;
+  function installFrameSeek(context2, history, jumpToLastOsdPosition, resolveItemId) {
+    const { JE: JE2, ApiClient: ApiClient2, lifetime: lifetime2, getVideo: getVideo2, tWithFallback: tWithFallback2, group: group2, playing: playingHere } = context2;
     const FRAME_STEP_FALLBACK_FPS = 24;
     const _fpsCache = /* @__PURE__ */ new Map();
     const _fpsInflight = /* @__PURE__ */ new Map();
@@ -215,6 +327,18 @@
     let _frameOverlayHideTimer = null;
     let _frameOverlayFadeTimer = null;
     const _fallbackFpsWarned = /* @__PURE__ */ new Set();
+    const _itemOfSource = /* @__PURE__ */ new Map();
+    function playingItemId(video) {
+      const source = video.currentSrc || video.src;
+      const known = _itemOfSource.get(source);
+      if (known) return known;
+      const lookup = resolveItemId(video).catch(() => null).then((itemId) => {
+        if (!itemId && _itemOfSource.get(source) === lookup) _itemOfSource.delete(source);
+        return itemId;
+      });
+      if (source) _itemOfSource.set(source, lookup);
+      return lookup;
+    }
     function pickFps(stream2) {
       if (!stream2) return null;
       const candidates = [stream2.ReferenceFrameRate, stream2.RealFrameRate, stream2.AverageFrameRate];
@@ -224,6 +348,7 @@
       }
       return null;
     }
+    const fpsInPage = (video) => pickFps(decodeStreams(playingHere(video)?.source).find(({ Type }) => Type === "Video"));
     async function fetchFpsForItem(itemId, activeMediaSourceId) {
       if (!itemId || !ApiClient2) return null;
       try {
@@ -250,7 +375,8 @@
     }
     async function resolveFps(video) {
       const lease = lifetime2.lease(video);
-      const itemId = getCurrentVideoItemId2();
+      const itemId = await playingItemId(video);
+      if (!lease.current()) return FRAME_STEP_FALLBACK_FPS;
       const cacheKey = getFpsCacheKey(itemId, video);
       const cached = cacheKey ? _fpsCache.get(cacheKey) : void 0;
       if (cached !== void 0) return cached;
@@ -263,14 +389,15 @@
         const fps = isReal ? fetched : FRAME_STEP_FALLBACK_FPS;
         const finalKey = itemId ? activeMediaSourceId ? `${itemId}|ms:${activeMediaSourceId}` : `${itemId}|src:${(video?.currentSrc || video?.src || "").split("?")[0]}` : null;
         if (lease.current() && finalKey && isReal) _fpsCache.set(finalKey, fps);
-        if (lease.current() && !isReal && itemId && !_fallbackFpsWarned.has(itemId)) {
+        const warnKey = itemId ?? (video.currentSrc || video.src);
+        if (lease.current() && !isReal && !_fallbackFpsWarned.has(warnKey)) {
           try {
             JE2.toast(tWithFallback2(
               "toast_frame_step_fps_fallback",
               "ℹ Frame step using fallback {fps} fps (actual rate unknown)",
               { fps: FRAME_STEP_FALLBACK_FPS }
             ));
-            _fallbackFpsWarned.add(itemId);
+            _fallbackFpsWarned.add(warnKey);
           } catch (err) {
             console.warn("🪼 Jellyfin Enhanced: frame-step fallback toast failed", err);
           }
@@ -331,6 +458,7 @@
           JE2.toast(playerUnsupportedText(context2));
           return;
         }
+        if (refusedInGroup(context2)) return;
         if (!video.paused) {
           try {
             const r = video.pause();
@@ -341,7 +469,7 @@
             console.warn("🪼 Jellyfin Enhanced: video.pause() threw", err);
           }
         }
-        const fps = await resolveFps(video);
+        const fps = fpsInPage(video) ?? await resolveFps(video);
         if (!lease.current() || video !== getVideo2()) return;
         const frameDuration = 1 / fps;
         const delta = direction === "forward" ? frameDuration : -frameDuration;
@@ -363,30 +491,57 @@
     };
     let _lastStablePosition = null;
     let _jumpingBack = false;
+    let _restartedAt = null;
+    const RESTART_SLACK_SECONDS = 3;
+    const GROUP_SLACK_SECONDS = 2;
+    const putOnTheSpot = (from, to) => Math.abs(to - from) < GROUP_SLACK_SECONDS && group2.active();
     const seekTracked = /* @__PURE__ */ new Map();
+    const streamedItem = (video) => parseItemIdFromVideosSrc(video.currentSrc || video.src);
+    let _followItem = () => {
+    };
     JE2.attachSeekTracker = (video) => {
       if (!video || seekTracked.has(video)) return;
       for (const release of seekTracked.values()) release();
       seekTracked.clear();
-      _lastStablePosition = history.position = null;
+      _lastStablePosition = _restartedAt = history.position = null;
       _jumpingBack = false;
       const timeupdate = () => {
+        _followItem();
         if (_jumpingBack) return;
-        if (!video.seeking && Number.isFinite(video.currentTime) && video.currentTime > 0) {
+        if (!video.seeking && Number.isFinite(video.currentTime) && video.currentTime > (_restartedAt === null ? 0 : RESTART_SLACK_SECONDS)) {
+          _restartedAt = null;
           _lastStablePosition = video.currentTime;
         }
       };
       const seeking = () => {
+        _followItem();
         if (_jumpingBack) return;
-        if (_lastStablePosition !== null) {
+        if (_restartedAt !== null) {
+          if (Math.abs(video.currentTime - _restartedAt) > RESTART_SLACK_SECONDS) history.position = _restartedAt;
+          _restartedAt = _lastStablePosition = video.currentTime;
+        } else if (_lastStablePosition !== null && !putOnTheSpot(_lastStablePosition, video.currentTime)) {
           history.position = _lastStablePosition;
         }
       };
-      video.addEventListener("timeupdate", timeupdate);
-      video.addEventListener("seeking", seeking);
+      const itemNow = () => normalizeItemId(streamedItem(video) ?? osdItemId());
+      const endless = () => osdElement(".mdl-slider-background-lower-clear") !== null;
+      let playing2 = itemNow();
+      _followItem = () => {
+        const now = itemNow();
+        if (now === null || now === playing2) return;
+        if (playing2 !== null) _lastStablePosition = _restartedAt = history.position = null;
+        playing2 = now;
+      };
+      const loadstart = () => {
+        const unknown = playing2 === null;
+        _followItem();
+        if (unknown || itemNow() === null || endless()) playing2 = _lastStablePosition = history.position = null;
+        _restartedAt = _lastStablePosition;
+      };
+      const listeners = { timeupdate, seeking, loadstart };
+      for (const [type, listener] of Object.entries(listeners)) video.addEventListener(type, listener);
       seekTracked.set(video, () => {
-        video.removeEventListener("timeupdate", timeupdate);
-        video.removeEventListener("seeking", seeking);
+        for (const [type, listener] of Object.entries(listeners)) video.removeEventListener(type, listener);
       });
     };
     JE2.jumpToLastPosition = () => {
@@ -395,7 +550,8 @@
         jumpToLastOsdPosition();
         return;
       }
-      if (history.position === null) {
+      _followItem();
+      if (history.position === null || _restartedAt !== null && streamedItem(video) === null) {
         JE2.toast(tWithFallback2("toast_no_last_position", "{{icon:rewind}} No previous position saved"));
         return;
       }
@@ -403,10 +559,11 @@
       history.position = null;
       _jumpingBack = true;
       _lastStablePosition = null;
-      video.currentTime = targetTime;
+      const together = group2.seek(video, targetTime);
+      if (!together) video.currentTime = targetTime;
       lifetime2.timeout(() => {
         _jumpingBack = false;
-      }, 500);
+      }, together ? 3e3 : 500);
       const mins = Math.floor(targetTime / 60);
       const secs = Math.floor(targetTime % 60).toString().padStart(2, "0");
       JE2.toast(tWithFallback2("toast_jumped_back", "{{icon:rewind}} Jumped back to {time}", { time: `${mins}:${secs}` }));
@@ -417,73 +574,16 @@
       _frameOverlayHideTimer = _frameOverlayFadeTimer = null;
       for (const release of seekTracked.values()) release();
       seekTracked.clear();
+      _followItem = () => {
+      };
       _lastStablePosition = history.position = null;
       _jumpingBack = false;
       _fpsCache.clear();
       _fpsInflight.clear();
+      _itemOfSource.clear();
       _fallbackFpsWarned.clear();
     });
   }
-
-  // client/src/features/shared/osd-playback.ts
-  function activeOsdPage() {
-    return Array.from(document.querySelectorAll("#videoOsdPage")).find((page) => !page.classList.contains("hide")) || null;
-  }
-  function osdElement(selector) {
-    const page = activeOsdPage();
-    return page ? page.querySelector(selector) : null;
-  }
-  function parseRunningTime(text2) {
-    const s = String(text2 == null ? "" : text2).replace(/\s+/g, "");
-    const match = /^(-)?(\d+(?::\d{1,2}){1,2})$/.exec(s);
-    if (!match || !match[2]) return null;
-    const seconds = match[2].split(":").reduce((total, part) => total * 60 + Number(part), 0);
-    return match[1] ? -seconds : seconds;
-  }
-  function positionSeconds() {
-    const el = osdElement(".osdPositionText");
-    if (!el || el.classList.contains("hide")) return null;
-    const seconds = parseRunningTime(el.textContent);
-    return seconds !== null && seconds >= 0 ? seconds : null;
-  }
-  function durationSeconds() {
-    const el = osdElement(".osdDurationText");
-    if (!el || el.classList.contains("hide")) return null;
-    const shown = parseRunningTime(el.textContent);
-    if (shown === null) return null;
-    if (shown >= 0) return shown > 0 ? shown : null;
-    const position = positionSeconds();
-    return position === null ? null : position - shown;
-  }
-  function itemKey() {
-    if (durationSeconds() === null) return null;
-    const btn = osdElement(".btnUserRating[data-id]");
-    return btn && btn.getAttribute("data-id") || "";
-  }
-  function sameItem(a, b) {
-    return !!a && !!b && a.key === b.key && Math.abs(a.duration - b.duration) <= 3;
-  }
-  function isPaused() {
-    const icon = osdElement(".btnPause .material-icons");
-    if (!icon) return null;
-    if (icon.classList.contains("play_arrow")) return true;
-    if (icon.classList.contains("pause")) return false;
-    return null;
-  }
-  function seekToPercent(percent) {
-    const slider = osdElement(".osdPositionSlider");
-    if (!slider || slider.disabled || !Number.isFinite(percent) || durationSeconds() === null) return false;
-    slider.value = String(Math.min(100, Math.max(0, percent)));
-    slider.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
-  }
-  function seekTo(seconds) {
-    const slider = osdElement(".osdPositionSlider");
-    const duration = durationSeconds();
-    if (!slider || slider.disabled || !duration || !Number.isFinite(seconds)) return false;
-    return seekToPercent(Math.max(0, seconds) / duration * 100);
-  }
-  var osdPlayback = { activeOsdPage, parseRunningTime, positionSeconds, durationSeconds, itemKey, sameItem, isPaused, seekTo, seekToPercent };
 
   // client/src/features/player/skip-toast.ts
   function skipToast(JE2, type, auto) {
@@ -497,53 +597,39 @@
 
   // client/src/features/player/segment-controls.ts
   function installSegmentControls(context2, sessionItemId) {
-    const { JE: JE2, ApiClient: ApiClient2, lifetime: lifetime2, getVideo: getVideo2, getCurrentVideoItemId: getCurrentVideoItemId2, tWithFallback: tWithFallback2 } = context2;
-    const TICKS_PER_SECOND = 1e7;
+    const { JE: JE2, ApiClient: ApiClient2, lifetime: lifetime2, getVideo: getVideo2, getCurrentVideoItemId: getCurrentVideoItemId2, group: group2, playing: playing2 } = context2;
+    const TICKS_PER_SECOND2 = 1e7;
     const segmentCache = /* @__PURE__ */ new Map();
+    const asked = /* @__PURE__ */ new Map();
     const SEGMENT_CACHE_MS = 10 * 60 * 1e3;
-    function transcodeOffsetTicks(src) {
-      try {
-        const q = (src || "").indexOf("?");
-        if (q === -1) return 0;
-        if (src.substring(0, q).toLowerCase().endsWith(".m3u8")) return 0;
-        let startTimeTicks = 0;
-        for (const [name, value] of new URLSearchParams(src.substring(q + 1))) {
-          const lower = name.toLowerCase();
-          if ((lower === "static" || lower === "copytimestamps") && String(value).toLowerCase() === "true") {
-            return 0;
-          }
-          if (lower === "starttimeticks") {
-            const n = parseInt(value, 10);
-            if (Number.isFinite(n) && n > 0) startTimeTicks = n;
-          }
-        }
-        return startTimeTicks;
-      } catch (err) {
-        console.warn("🪼 Jellyfin Enhanced: transcode offset parse failed", err);
-        return 0;
-      }
+    const keyOf = (itemId) => normalizeItemId(itemId) ?? itemId;
+    function keepSegments(itemId, segments2) {
+      if (segmentCache.size > 50) segmentCache.clear();
+      segmentCache.set(keyOf(itemId), { segments: segments2, at: performance.now() });
     }
-    async function fetchMediaSegments(itemId) {
+    function askForSegments(itemId) {
+      const key = keyOf(itemId), running = asked.get(key);
+      if (running) return running;
       const lease = lifetime2.lease();
-      const cached = segmentCache.get(itemId);
-      if (cached && performance.now() - cached.at < SEGMENT_CACHE_MS) return cached.segments;
-      try {
-        const ac = ApiClient2;
-        if (!ac) return [];
-        const res = await ac.ajax({
-          type: "GET",
-          url: ac.getUrl(`/MediaSegments/${encodeURIComponent(itemId)}`),
-          dataType: "json"
-        });
-        const segments = decodeSegments(res);
-        if (segmentCache.size > 50) segmentCache.clear();
-        if (lease.current()) segmentCache.set(itemId, { segments, at: performance.now() });
-        return segments;
-      } catch (err) {
+      const question = ApiClient2.ajax({ type: "GET", url: ApiClient2.getUrl(`/MediaSegments/${encodeURIComponent(itemId)}`), dataType: "json" }).then((answer) => {
+        const segments2 = decodeSegments(answer);
+        if (lease.current()) keepSegments(itemId, segments2);
+        return segments2;
+      }).catch((err) => {
         console.warn("🪼 Jellyfin Enhanced: media segments fetch failed", err);
-        return [];
-      }
+        return null;
+      }).finally(() => {
+        if (asked.get(key) === question) asked.delete(key);
+      });
+      asked.set(key, question);
+      return question;
     }
+    function segmentsAtHand(itemId) {
+      const kept = segmentCache.get(keyOf(itemId));
+      if (kept && performance.now() - kept.at >= SEGMENT_CACHE_MS) void askForSegments(itemId);
+      return kept?.segments ?? null;
+    }
+    const fetchMediaSegments = async (itemId) => segmentsAtHand(itemId) ?? askForSegments(itemId);
     function clickSkipButton() {
       const skipButton = document.querySelector("button.skip-button.emby-button:not(.skip-button-hidden):not(.hide)");
       if (!skipButton) return false;
@@ -559,6 +645,9 @@
       }
       return true;
     }
+    function orButton(segments2) {
+      if (!clickSkipButton()) JE2.toast(JE2.t(segments2 ? "toast_no_skip_button" : "toast_skip_no_answer"), void 0, { failed: !segments2 });
+    }
     JE2.skipIntroOutro = () => {
       const lease = lifetime2.lease(getVideo2());
       const video = getVideo2();
@@ -566,38 +655,37 @@
         skipIntroOutroViaOsd();
         return;
       }
-      const itemId = getCurrentVideoItemId2() || parseItemIdFromVideosSrc(video.currentSrc || video.src || "");
-      if (!itemId) {
-        if (!clickSkipButton()) JE2.toast(JE2.t("toast_no_skip_button"));
-        return;
-      }
-      const pressVideo = video;
+      const knownId = getCurrentVideoItemId2() || parseItemIdFromVideosSrc(video.currentSrc || video.src || "") || playing2(video)?.itemId;
       const pressSrc = video.currentSrc || video.src || "";
-      fetchMediaSegments(itemId).then((segments) => {
-        if (!lease.current()) return;
-        const v = getVideo2();
-        if (v !== pressVideo || (v && (v.currentSrc || v.src) || "") !== pressSrc) {
-          if (!clickSkipButton()) JE2.toast(JE2.t("toast_no_skip_button"));
-          return;
-        }
-        const offset = transcodeOffsetTicks(pressSrc);
-        const nowTicks = pressVideo.currentTime * TICKS_PER_SECOND + offset;
-        const seg = segments.find((s) => s && typeof s.StartTicks === "number" && typeof s.EndTicks === "number" && s.StartTicks <= nowTicks && s.EndTicks > nowTicks);
+      const skipWith = (segments2) => {
+        const offset = parseTranscodeOffsetTicksFromSrc(pressSrc);
+        const nowTicks = video.currentTime * TICKS_PER_SECOND2 + offset;
+        const seg = segments2?.find((s) => s && typeof s.StartTicks === "number" && typeof s.EndTicks === "number" && s.StartTicks <= nowTicks && s.EndTicks > nowTicks);
         if (seg && seg.EndTicks !== void 0) {
-          const endSeconds = (seg.EndTicks - offset) / TICKS_PER_SECOND;
-          const duration = Number.isFinite(pressVideo.duration) && pressVideo.duration > 0 ? pressVideo.duration : Infinity;
+          const endSeconds = (seg.EndTicks - offset) / TICKS_PER_SECOND2;
+          const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
           const target = Math.min(endSeconds, duration);
-          if (target > pressVideo.currentTime) {
-            pressVideo.currentTime = target;
+          if (target > video.currentTime) {
+            if (!group2.seek(video, target)) video.currentTime = target;
             skipToast(JE2, seg.Type, false);
             return;
           }
         }
-        if (!clickSkipButton()) JE2.toast(JE2.t("toast_no_skip_button"));
+        orButton(segments2);
+      };
+      const atHand = knownId ? segmentsAtHand(knownId) : null;
+      if (atHand) return skipWith(atHand);
+      if (clickSkipButton()) return;
+      const lookup = knownId ? Promise.resolve(knownId) : sessionItemId({ duration: video.duration });
+      lookup.then((itemId) => itemId && lease.current() ? fetchMediaSegments(itemId) : []).then((segments2) => {
+        if (!lease.current()) return;
+        const v = getVideo2();
+        if (v !== video || (v.currentSrc || v.src || "") !== pressSrc) orButton([]);
+        else skipWith(segments2);
       }).catch((err) => {
         if (!lease.current()) return;
         console.warn("🪼 Jellyfin Enhanced: segment skip failed", err);
-        if (!clickSkipButton()) JE2.toast(JE2.t("toast_no_skip_button"));
+        orButton(null);
       });
     };
     function skipIntroOutroViaOsd() {
@@ -608,15 +696,12 @@
         return key === null || duration === null ? null : { key, duration };
       };
       const atPress = reading();
-      const fallback = () => {
-        if (!clickSkipButton()) JE2.toast(JE2.t("toast_no_skip_button"));
-      };
       if (atPress === null) {
-        fallback();
+        orButton([]);
         return;
       }
       const stillSame = () => lease.current() && (typeof JE2.isVideoPage !== "function" || JE2.isVideoPage()) && !getVideo2() && osdPlayback.sameItem(reading(), atPress);
-      const routeId = getCurrentVideoItemId2();
+      const routeId = getCurrentVideoItemId2() || playing2({ duration: atPress.duration })?.itemId;
       const lookup = routeId ? Promise.resolve(routeId) : sessionItemId({ duration: atPress.duration });
       lookup.then(async (itemId) => {
         if (!stillSame()) return null;
@@ -625,27 +710,122 @@
       }).then((result) => {
         if (!result || !stillSame()) return;
         const now = osdPlayback.positionSeconds();
-        const nowTicks = now === null ? null : now * TICKS_PER_SECOND;
-        const seg = nowTicks === null ? void 0 : result.segments.find((s) => s && typeof s.StartTicks === "number" && typeof s.EndTicks === "number" && s.StartTicks <= nowTicks && s.EndTicks > nowTicks);
+        const nowTicks = now === null ? null : now * TICKS_PER_SECOND2;
+        const seg = nowTicks === null ? void 0 : result.segments?.find((s) => s && typeof s.StartTicks === "number" && typeof s.EndTicks === "number" && s.StartTicks <= nowTicks && s.EndTicks > nowTicks);
         if (seg && seg.EndTicks !== void 0 && now !== null) {
-          const target = Math.min(seg.EndTicks / TICKS_PER_SECOND, osdPlayback.durationSeconds() || Infinity);
+          const target = Math.min(seg.EndTicks / TICKS_PER_SECOND2, osdPlayback.durationSeconds() || Infinity);
           if (target > now && osdPlayback.seekTo(target)) {
             skipToast(JE2, seg.Type, false);
             return;
           }
         }
-        fallback();
+        orButton(result.segments);
       }).catch((err) => {
         console.warn("🪼 Jellyfin Enhanced: segment skip failed", err);
-        if (stillSame()) fallback();
+        if (stillSame()) orButton(null);
       });
     }
-    lifetime2.onReset(() => segmentCache.clear());
+    lifetime2.onReset(() => {
+      segmentCache.clear();
+      asked.clear();
+    });
+    return {
+      keepSegments,
+      /** Has the segments of what `video` plays at hand before the key is pressed. */
+      readAhead(video) {
+        const itemId = playing2(video)?.itemId;
+        if (itemId && !segmentsAtHand(itemId)) void askForSegments(itemId);
+      }
+    };
+  }
+
+  // client/src/features/player/read-ahead.ts
+  var AFTER_START_MS = 2e3;
+  function installReadAhead({ JE: JE2, lifetime: lifetime2, getVideo: getVideo2 }, readAhead) {
+    let source = "", timer = null;
+    const sourceOf = (video) => video.currentSrc || video.src;
+    const hasKeys = () => !JE2.pluginConfig?.DisableAllShortcuts && !JE2.core.ui.isTvLayout() && window.matchMedia?.("(any-pointer: fine)").matches === true;
+    const whenIdle = (run) => typeof requestIdleCallback === "function" ? requestIdleCallback(run, { timeout: 5e3 }) : run();
+    const plan = (video) => {
+      if (!(video instanceof HTMLVideoElement) || sourceOf(video) === source || !JE2.isVideoPage() || !hasKeys()) return;
+      source = sourceOf(video);
+      lifetime2.cancel(timer);
+      const { current } = lifetime2.lease(video);
+      timer = lifetime2.timeout(() => whenIdle(() => {
+        if (current() && getVideo2() === video) readAhead(video);
+      }), AFTER_START_MS);
+    };
+    const listen = () => {
+      document.addEventListener("playing", (event) => plan(event.target), { capture: true, signal: lifetime2.lease().signal });
+    };
+    listen();
+    lifetime2.onReset(() => {
+      source = "";
+      listen();
+      queueMicrotask(() => {
+        const video = getVideo2();
+        if (video && !video.paused) plan(video);
+      });
+    });
+  }
+
+  // client/src/features/player/unseen-menu.ts
+  var CLOSING_MS = 400;
+  var OWN = "data-je-unseen";
+  var THEIRS = "data-je-seen";
+  var unseen = (...which) => `${which.join(", ")} { opacity:0 !important; transition:none !important; }`;
+  var ANY_NEW = unseen(`.dialogContainer:not([${THEIRS}])`, `.dialogBackdrop:not([${THEIRS}])`, `.dialogContainer:not([${THEIRS}]) .actionSheet`);
+  var ONLY_OWN = unseen(`[${OWN}]`, `[${OWN}] .actionSheet`);
+  function createUnseenMenus() {
+    const style = document.createElement("style"), marked = /* @__PURE__ */ new Set();
+    const show = () => {
+      for (const element of marked) {
+        element.removeAttribute(OWN);
+        element.removeAttribute(THEIRS);
+      }
+      marked.clear();
+    };
+    const mark = (container, name) => {
+      const before = container?.previousElementSibling, layer = before?.matches(".dialogBackdrop") ? before : null;
+      for (const element of [container, layer]) {
+        if (!element) continue;
+        element.setAttribute(name, "");
+        marked.add(element);
+      }
+    };
+    return {
+      /** Before the press that opens a menu. */
+      awaitNext() {
+        for (const open of document.querySelectorAll(`.dialogContainer:not([${OWN}])`)) mark(open, THEIRS);
+        style.textContent = ANY_NEW;
+        if (!style.isConnected) document.head.appendChild(style);
+      },
+      /** The awaited menu, or null when it did not come. */
+      found(container) {
+        mark(container, OWN);
+        style.textContent = ONLY_OWN;
+        return container;
+      },
+      /** One that came while the awaited one is still to come. */
+      theirs(container) {
+        mark(container, THEIRS);
+      },
+      /** The menu that came is somebody else's. */
+      show,
+      /** The menu has been used. A plain timer, not a lifetime one: a menu that did not close must not stay unseen. */
+      done() {
+        window.setTimeout(() => {
+          style.remove();
+          show();
+        }, CLOSING_MS);
+      }
+    };
   }
 
   // client/src/features/player/native-track-menu.ts
+  var SETTINGS_MENU_ITEMS = ["stats", "aspectratio", "playbackrate", "quality", "repeatmode", "suboffset"].map((id) => `button[data-id="${id}"]`).join(", ");
   function createTrackMenu(context2) {
-    const { JE: JE2, ApiClient: ApiClient2, lifetime: lifetime2, getVideo: getVideo2, getCurrentVideoItemId: getCurrentVideoItemId2, tWithFallback: tWithFallback2 } = context2;
+    const { JE: JE2, lifetime: lifetime2, getVideo: getVideo2, getCurrentVideoItemId: getCurrentVideoItemId2 } = context2;
     let pendingMenuOpen = null;
     const sheetClosingAt = /* @__PURE__ */ new WeakMap();
     const SHEET_CLOSING_GRACE_MS = 1e3;
@@ -671,7 +851,7 @@
       el.click();
     }
     function osdButtonTitle(selector) {
-      const btn = document.querySelector(selector);
+      const btn = osdElement(selector);
       return (btn && btn.getAttribute("title") || "").trim();
     }
     function isRendered(el) {
@@ -704,11 +884,16 @@
       });
       return true;
     }
-    function openOsdMenu(buttonSelector, expectedTitle, timeout = 3e3) {
+    function handleOpenSheet(buttonSelector) {
+      const own = findOpenSheetByTitle(osdButtonTitle(buttonSelector));
+      if (own) return closeActionSheet(own);
+      return Array.from(document.querySelectorAll(".actionSheet")).some((s) => isRendered(s) && !isClosing(s));
+    }
+    function openOsdMenu(buttonSelector, expectedTitle, timeout = 3e3, theirs) {
       const before = new Set(document.querySelectorAll(".dialogContainer"));
       const btn = (
         /** @type {HTMLElement|null} */
-        document.querySelector(buttonSelector)
+        osdElement(buttonSelector)
       );
       if (!btn) return Promise.resolve(null);
       activate(btn);
@@ -718,6 +903,11 @@
         signal: lifetime2.lease().signal,
         predicate: (el) => {
           if (before.has(el) || !el.querySelector(".actionSheetContent")) return false;
+          if (theirs && !el.querySelector(SETTINGS_MENU_ITEMS)) {
+            before.add(el);
+            theirs(el);
+            return false;
+          }
           if (!expectedTitle) return true;
           const t = el.querySelector(".actionSheetTitle");
           return !!t && (t.textContent || "").trim() === expectedTitle;
@@ -769,7 +959,7 @@
       const pending = openOsdMenu(buttonSelector, title).then((container) => {
         if (!lease.current()) return;
         if (!container) {
-          if (!document.querySelector(buttonSelector)) {
+          if (!osdElement(buttonSelector)) {
             console.warn(`🪼 Jellyfin Enhanced: ${buttonSelector} is not present; cannot cycle tracks.`);
           } else {
             console.warn(`🪼 Jellyfin Enhanced: ${buttonSelector} menu did not open in time.`);
@@ -791,12 +981,11 @@
       if (!JE2.isVideoPage?.() || pendingMenuOpen) return null;
       const selector = "button.btnSubtitles";
       const title = osdButtonTitle(selector);
-      const style = document.createElement("style");
-      style.textContent = ".dialogContainer, .dialogBackdrop, .actionSheet { opacity:0 !important; transition:none !important; }";
-      document.head.appendChild(style);
+      const unseen2 = createUnseenMenus();
+      unseen2.awaitNext();
       const opening = (async () => {
         closeActionSheet();
-        const container = await openOsdMenu(selector, title);
+        const container = unseen2.found(await openOsdMenu(selector, title));
         if (!container) return null;
         const checked = Array.from(container.querySelectorAll(".actionSheetMenuItem")).filter((item) => /^-?\d+$/.test(item.getAttribute("data-id") || "")).find((item) => {
           const check = item.querySelector(".listItemIcon.check");
@@ -814,14 +1003,59 @@
         return null;
       } finally {
         if (pendingMenuOpen === pending) pendingMenuOpen = null;
-        setTimeout(() => style.remove(), 400);
+        unseen2.done();
       }
     }
     lifetime2.onReset(() => {
       lastCycled.subtitle = lastCycled.audio = null;
       pendingMenuOpen = null;
     });
-    return { cycleTrackMenu, openOsdMenu, activate, closeActionSheet, readActiveSubtitleIndex };
+    return { cycleTrackMenu, handleOpenSheet, openOsdMenu, activate, closeActionSheet, readActiveSubtitleIndex };
+  }
+
+  // client/src/features/player/track-cycle.ts
+  var SETTLE_MS = 300;
+  var TAKEN_UP_MS = 2e3;
+  var fileOf = ({ itemId, source }) => `${itemId}|${String(source["Id"])}`;
+  function isInStream(subtitle, { transcoded }) {
+    if (!subtitle) return false;
+    const delivery = subtitle.DeliveryMethod ?? (subtitle.IsExternal ? "External" : "Embed");
+    return delivery !== "External" && (delivery !== "Embed" || transcoded);
+  }
+  function createTrackCycle({ JE: JE2, lifetime: lifetime2, playing: playing2 }, nameOf) {
+    const chosen = { audio: null, subtitle: null };
+    lifetime2.onReset(() => {
+      chosen.audio = chosen.subtitle = null;
+    });
+    return function cycle(kind) {
+      const now = playing2();
+      if (!now) return false;
+      const tracks2 = decodeStreams(now.source).filter((stream2) => stream2.Type === (kind === "audio" ? "Audio" : "Subtitle") && stream2.Index !== void 0);
+      if (!tracks2.length) {
+        JE2.toast(JE2.t(kind === "audio" ? "toast_no_audio_tracks_found" : "toast_no_subtitles_found"));
+        return true;
+      }
+      const file = fileOf(now), playingIndex = now.track(kind), last = chosen[kind];
+      const waiting = last?.file === file && (last.timer !== null || performance.now() - last.at < TAKEN_UP_MS);
+      const order = [...kind === "subtitle" ? [-1] : [], ...tracks2.map((track2) => track2.Index)];
+      const index = order[(order.indexOf(waiting ? last.index : playingIndex) + 1) % order.length] ?? -1;
+      const track = (wanted) => tracks2.find(({ Index }) => Index === wanted);
+      const name = JE2.escapeHtml(nameOf(track(index)));
+      JE2.toast(kind === "audio" ? JE2.t("toast_audio", { audio: name }) : JE2.t("toast_subtitle", { subtitle: name }));
+      if (order.length < 2) return true;
+      lifetime2.cancel(last?.timer);
+      const choice = chosen[kind] = { file, index, at: performance.now(), timer: null };
+      const choose = () => {
+        choice.timer = null;
+        choice.at = performance.now();
+        const still = playing2();
+        if (still && fileOf(still) === file && still.track(kind) !== index) still.choose(kind, index);
+      };
+      const restarts = kind === "audio" ? now.audioIsInStream : isInStream(track(playingIndex), now) || isInStream(track(index), now);
+      if (restarts) choice.timer = lifetime2.timeout(choose, SETTLE_MS);
+      else choose();
+      return true;
+    };
   }
 
   // client/src/features/player/track-controls.ts
@@ -829,7 +1063,7 @@
     toast_no_subtitles_found: "toast_no_subtitles_found",
     toast_no_audio_tracks_found: "toast_no_audio_tracks_found"
   };
-  function installTrackControls(context2, cycleTrackMenu) {
+  function installTrackControls(context2, { cycleTrackMenu, handleOpenSheet }) {
     const { JE: JE2, ApiClient: ApiClient2, lifetime: lifetime2, getVideo: getVideo2, getCurrentVideoItemId: getCurrentVideoItemId2, tWithFallback: tWithFallback2 } = context2;
     const TRACK_COMMAND_MEMORY_MS = 1e4;
     const lastCommanded = { subtitle: null, audio: null };
@@ -855,7 +1089,7 @@
       const src = video && (video.currentSrc || video.src) || "";
       return normalizeItemId(parseItemIdFromVideosSrc(src) || getCurrentVideoItemId2());
     }
-    async function probeOwnSession() {
+    async function probeOwnSession(toCommand = false) {
       try {
         const ac = ApiClient2;
         if (!ac) return null;
@@ -864,12 +1098,10 @@
         if (!userId || !deviceId) return null;
         const sessions = await ac.ajax({
           type: "GET",
-          url: ac.getUrl(`/Sessions?ControllableByUserId=${encodeURIComponent(userId)}`),
+          url: ac.getUrl(toCommand ? `/Sessions?ControllableByUserId=${encodeURIComponent(userId)}` : `/Sessions?DeviceId=${encodeURIComponent(deviceId)}`),
           dataType: "json"
         });
-        if (!Array.isArray(sessions)) return null;
-        const matches = decodeSessions(sessions).filter((s) => s && s.DeviceId === deviceId && s.NowPlayingItem && s.NowPlayingItem.Id);
-        return matches.length === 1 ? matches[0] ?? null : null;
+        return ownPlayingSession(sessions, deviceId);
       } catch (err) {
         console.warn("🪼 Jellyfin Enhanced: own-session probe failed", err);
         return null;
@@ -885,7 +1117,7 @@
         return v === press.video && (v && (v.currentSrc || v.src) || "") === press.src;
       };
       if (!onVideoPage()) return true;
-      const [pressItemId, session] = await Promise.all([press.item, probeOwnSession()]);
+      const [pressItemId, session] = await Promise.all([press.item, probeOwnSession(true)]);
       if (!onVideoPage()) return true;
       if (!pressItemId) {
         return press.idless && !surfaceUnchanged();
@@ -947,7 +1179,9 @@
       const name = (stream2.DisplayTitle || stream2.Title || stream2.Language || stream2.Codec || "").trim();
       return name || "#" + stream2.Index;
     }
+    const cycleInPage = createTrackCycle(context2, trackDisplayName);
     function cycleTrack(kind) {
+      if (cycleInPage(kind)) return;
       if (!ApiClient2) {
         forgetCommanded(kind);
         runMenuFallback(kind);
@@ -992,7 +1226,8 @@
     JE2.cycleSubtitleTrack = () => cycleTrack("subtitle");
     JE2.cycleAudioTrack = () => cycleTrack("audio");
     JE2.openTrackMenu = (selector, missingKey) => {
-      const button = [...document.querySelectorAll(selector)].find((el) => getComputedStyle(el).display !== "none");
+      if (handleOpenSheet(selector)) return;
+      const button = [...(osdPlayback.activeOsdPage() ?? document).querySelectorAll(selector)].find((el) => getComputedStyle(el).display !== "none");
       if (!button) {
         const key = NO_TRACKS_TOASTS[missingKey];
         if (key) JE2.toast(JE2.t(key));
@@ -1027,7 +1262,7 @@
     JE2.adjustSubtitleOffset = (deltaSeconds) => {
       const slider = syncSlider();
       if (!slider || !JE2.setSubtitleOffset((parseFloat(slider.value) || 0) + deltaSeconds)) {
-        JE2.toast(tWithFallback2("toast_subtitle_offset_unavailable", "Subtitle offset is not available"));
+        JE2.toast(tWithFallback2("toast_subtitle_offset_unavailable", "Subtitle offset is not available"), void 0, { failed: true });
       }
     };
     lifetime2.onReset(() => {
@@ -1041,7 +1276,7 @@
 
   // client/src/features/player/normal-aspect.ts
   function installAspect(context2, cycleAspectInMenu) {
-    const { JE: JE2, ApiClient: ApiClient2, lifetime: lifetime2, getVideo: getVideo2, getCurrentVideoItemId: getCurrentVideoItemId2, tWithFallback: tWithFallback2 } = context2;
+    const { JE: JE2, getVideo: getVideo2, tWithFallback: tWithFallback2 } = context2;
     const ASPECT_MODES = ["auto", "cover", "fill"];
     function aspectModeLabel(mode) {
       if (mode === "cover") return tWithFallback2("aspect_ratio_cover", "Cover");
@@ -1082,20 +1317,33 @@
     };
   }
 
+  // client/src/features/player/episode-preview.ts
+  function toggleEpisodePreview() {
+    if (!document.getElementById("popupFocusContainer")?.classList.contains("opened")) {
+      document.querySelector('button#popupPreviewButton.autoSize.paper-icon-button-light[is="paper-icon-button-light"]')?.click();
+      return;
+    }
+    const popup = document.getElementById("previewPopup");
+    if (popup) {
+      popup.remove();
+      return;
+    }
+    document.getElementById("dialogBackdropContainer")?.remove();
+    document.getElementById("dialogContainer")?.remove();
+  }
+
   // client/src/features/player/playback-info.ts
   function installPlaybackInfo(context2, probeOwnSession, trackDisplayName, menu2) {
-    const { JE: JE2, ApiClient: ApiClient2, lifetime: lifetime2, getVideo: getVideo2, getCurrentVideoItemId: getCurrentVideoItemId2, tWithFallback: tWithFallback2 } = context2;
+    const { JE: JE2, lifetime: lifetime2, getVideo: getVideo2, getCurrentVideoItemId: getCurrentVideoItemId2, tWithFallback: tWithFallback2 } = context2;
     const SETTINGS_BUTTON2 = "button.btnVideoOsdSettings";
     const NATIVE_MENU_TIMEOUT_MS = 1500;
-    const HIDDEN_DIALOGS_MS2 = 400;
     let pendingNative = null;
     async function toggleNativePlaybackInfo() {
       if (!document.querySelector(SETTINGS_BUTTON2)) return false;
-      const style = document.createElement("style");
-      style.textContent = ".dialogContainer, .dialogBackdrop, .actionSheet { opacity:0 !important; transition:none !important; }";
-      document.head.appendChild(style);
+      const unseen2 = createUnseenMenus();
+      unseen2.awaitNext();
       try {
-        const container = await menu2.openOsdMenu(SETTINGS_BUTTON2, "", NATIVE_MENU_TIMEOUT_MS);
+        const container = unseen2.found(await menu2.openOsdMenu(SETTINGS_BUTTON2, "", NATIVE_MENU_TIMEOUT_MS, unseen2.theirs));
         const entry = container?.querySelector('button[data-id="stats"]');
         if (!entry) {
           if (container) menu2.closeActionSheet(container);
@@ -1104,7 +1352,7 @@
         menu2.activate(entry);
         return true;
       } finally {
-        window.setTimeout(() => style.remove(), HIDDEN_DIALOGS_MS2);
+        unseen2.done();
       }
     }
     const PLAYBACK_INFO_REFRESH_MS = 1e3;
@@ -1276,7 +1524,7 @@
 
   // client/src/features/player/long-press.ts
   function installLongPress(context2) {
-    const { JE: JE2, ApiClient: ApiClient2, lifetime: lifetime2, getVideo: getVideo2, getCurrentVideoItemId: getCurrentVideoItemId2, tWithFallback: tWithFallback2 } = context2;
+    const { JE: JE2, lifetime: lifetime2, getVideo: getVideo2 } = context2;
     const LONG_PRESS_CONFIG = {
       DURATION: 500,
       SPEED_NORMAL: 1,
@@ -1368,13 +1616,9 @@
       isLongPress = false;
       const lease = lifetime2.lease(videoElement);
       pressTimer = lifetime2.timeout(() => {
-        if (!lease.current() || !videoElement || videoElement !== getVideo2() || videoElement.paused || !JE2.currentSettings.longPress2xEnabled) {
+        if (!lease.current() || !videoElement || videoElement !== getVideo2() || videoElement.paused || !JE2.currentSettings.longPress2xEnabled || refusedInGroup(context2)) {
           JE2.handleLongPressCancel();
           return;
-        }
-        if (JE2.state.pauseScreenClickTimer) {
-          lifetime2.cancel(JE2.state.pauseScreenClickTimer);
-          JE2.state.pauseScreenClickTimer = null;
         }
         isLongPress = true;
         videoElement.playbackRate = LONG_PRESS_CONFIG.SPEED_FAST;
@@ -1472,7 +1716,7 @@
         label: () => tWithFallback2("player_pip_button", "Picture-in-Picture"),
         available: () => {
           const video = getVideo2();
-          return !!video && document.pictureInPictureEnabled && !video.disablePictureInPicture && !document.querySelector(".videoOsdBottom .btnPip:not(.hide)");
+          return !!video && document.pictureInPictureEnabled && !video.disablePictureInPicture && !osdElement(".videoOsdBottom .btnPip:not(.hide)");
         },
         press: () => {
           const request = document.pictureInPictureElement ? document.exitPictureInPicture() : getVideo2()?.requestPictureInPicture();
@@ -1489,7 +1733,7 @@
       }
     ];
     JE2.addPlayerButtons = () => {
-      const settingsButton = document.querySelector(".videoOsdBottom .btnVideoOsdSettings");
+      const settingsButton = osdElement(".videoOsdBottom .btnVideoOsdSettings");
       const touch = window.matchMedia?.("(pointer: coarse)").matches === true;
       for (const spec of PLAYER_BUTTONS) {
         const existing = document.getElementById(spec.id);
@@ -1517,6 +1761,15 @@
         settingsButton.insertAdjacentElement("beforebegin", button);
       }
     };
+    JE2.live?.feature({
+      name: "player-buttons",
+      settings: ["pipButtonEnabled", "jumpBackButtonEnabled"],
+      words: true,
+      apply({ words }) {
+        if (words) for (const spec of PLAYER_BUTTONS) document.getElementById(spec.id)?.remove();
+        JE2.addPlayerButtons();
+      }
+    });
   }
 
   // client/src/features/player/osd-seek-history.ts
@@ -1758,8 +2011,6 @@
 
   // client/src/features/player/osd-settings-menu.ts
   var SETTINGS_BUTTON = "#videoOsdPage:not(.hide) .btnVideoOsdSettings";
-  var SETTINGS_MENU_ITEMS = ["stats", "aspectratio", "playbackrate", "quality", "repeatmode", "suboffset"].map((id) => `button[data-id="${id}"]`).join(", ");
-  var HIDDEN_DIALOGS_MS = 400;
   function isSettingsSubmenu(menuId, options, current) {
     if (options.length < 2) return false;
     if (!current || !options.some((option) => option.selected && option.name === current)) return false;
@@ -1782,13 +2033,11 @@
       if (!isOnVideoPage()) return false;
       const lease = lifetime2.lease();
       const gone = () => !isOnVideoPage() || !lease.current();
-      const style = document.createElement("style");
-      style.textContent = ".dialogContainer, .dialogBackdrop, .actionSheet { opacity:0 !important; transition:none !important; }";
-      document.head.appendChild(style);
+      const unseen2 = createUnseenMenus();
+      unseen2.awaitNext();
       try {
-        const main = await menu2.openOsdMenu(SETTINGS_BUTTON, "");
+        const main = unseen2.found(await menu2.openOsdMenu(SETTINGS_BUTTON, "", 3e3, unseen2.theirs));
         if (!main) return false;
-        if (!main.querySelector(SETTINGS_MENU_ITEMS)) return null;
         const item = main.querySelector(`button[data-id="${menuId}"]`);
         if (!item || gone()) {
           menu2.closeActionSheet(main);
@@ -1796,13 +2045,14 @@
         }
         const current = (item.querySelector(".actionSheetItemAsideText")?.textContent || "").trim();
         const before = new Set(document.querySelectorAll(".dialogContainer"));
+        unseen2.awaitNext();
         menu2.activate(item);
-        const sub = await JE2.core.dom.waitForElement(".dialogContainer", {
+        const sub = unseen2.found(await JE2.core.dom.waitForElement(".dialogContainer", {
           timeout: 3e3,
           quiet: true,
           signal: lease.signal,
           predicate: (el) => !before.has(el) && !!el.querySelector(".actionSheetContent") && !Array.from(el.querySelectorAll(".actionSheetTitle")).some((title) => (title.textContent || "").trim())
-        });
+        }));
         if (!sub) return gone() ? null : false;
         if (gone()) {
           menu2.closeActionSheet(sub);
@@ -1816,7 +2066,10 @@
           selected: Array.from(btn.querySelectorAll(".check")).some((icon) => icon.style.visibility !== "hidden")
         }));
         const options = rows.map(({ id, name, selected }) => ({ id, name, selected }));
-        if (!isSettingsSubmenu(menuId, options, current)) return null;
+        if (!isSettingsSubmenu(menuId, options, current)) {
+          unseen2.show();
+          return null;
+        }
         const choice = pick(options);
         const row = choice && rows.find((option) => option.id === choice.id);
         if (!row) {
@@ -1827,7 +2080,7 @@
         await waitUntilRemoved(sub, 1500);
         return { id: row.id, name: row.name };
       } finally {
-        window.setTimeout(() => style.remove(), HIDDEN_DIALOGS_MS);
+        unseen2.done();
       }
     }
     function chooseInSettingsMenu(menuId, pick) {
@@ -1876,10 +2129,98 @@
     return { stepPlaybackRate, cycleAspect };
   }
 
+  // client/src/features/shared/group-playback.ts
+  var TICKS_PER_SECOND = 1e7;
+  function createGroupPlayback({ manager: manager2 }) {
+    function group2() {
+      const playback = manager2();
+      return playback?.syncPlayEnabled === true ? playback : null;
+    }
+    return {
+      active: () => group2() !== null,
+      seek(video, seconds) {
+        const members = group2();
+        members?.seek(Math.round(seconds * TICKS_PER_SECOND) + parseTranscodeOffsetTicksFromSrc(video.currentSrc || video.src || ""));
+        return members !== null;
+      },
+      play() {
+        const members = group2();
+        members?.unpause();
+        return members !== null;
+      }
+    };
+  }
+
+  // client/src/core/jellyfin-modules.ts
+  var isObject = (value) => value !== null && typeof value === "object";
+  function createModuleFinder(name) {
+    let modules;
+    return (word, is) => {
+      try {
+        const host = window;
+        if (!modules) host.webpackChunk?.push([[name], {}, (given) => {
+          modules = given;
+        }]);
+        for (const [id, module] of Object.entries(modules?.m ?? {})) {
+          if (!String(module).includes(word)) continue;
+          const found = Object.values(modules?.(id) ?? {}).find(is);
+          if (found) return found;
+        }
+      } catch {
+      }
+      return null;
+    };
+  }
+
+  // client/src/features/shared/host-playback.ts
+  var isPlayback = (value) => isObject(value) && typeof value["seek"] === "function" && typeof value["unpause"] === "function";
+  var RUNTIME_SLACK_SECONDS = 2;
+  function isOf(item, { duration, currentSrc, src }) {
+    const named = parseItemIdFromVideosSrc(currentSrc || src || "");
+    if (named) return plainId(named) === plainId(item["Id"]);
+    const ticks = item["RunTimeTicks"];
+    return typeof ticks !== "number" || !ticks || !Number.isFinite(duration) || Math.abs(ticks / 1e7 - duration) <= RUNTIME_SLACK_SECONDS;
+  }
+  var plainId = (id) => String(id).replace(/-/g, "").toLowerCase();
+  function createHostPlayback(name) {
+    const hostModule = createModuleFinder(name);
+    let found;
+    function manager2() {
+      if (found === void 0) found = hostModule("seekRelative=", isPlayback);
+      return found;
+    }
+    function playing2(shown) {
+      const host = manager2(), player = host?.getCurrentPlayer?.();
+      if (!host || !isObject(player) || player["isLocalPlayer"] !== true) return null;
+      const item = host.currentItem?.(player), source = host.currentMediaSource?.(player);
+      if (!isObject(item) || !isObject(source) || !host.setAudioStreamIndex || !host.setSubtitleStreamIndex) return null;
+      if (shown && !isOf(item, shown)) return null;
+      const transcoded = host.playMethod?.(player) === "Transcode", ownAudio = player["canSetAudioStreamIndex"];
+      return {
+        item,
+        source,
+        transcoded,
+        itemId: plainId(item["Id"]),
+        audioIsInStream: transcoded || typeof ownAudio !== "function" || !ownAudio.call(player),
+        track(kind) {
+          const index = kind === "audio" ? host.getAudioStreamIndex?.(player) : host.getSubtitleStreamIndex?.(player);
+          return typeof index === "number" ? index : -1;
+        },
+        choose(kind, index) {
+          if (kind === "audio") host.setAudioStreamIndex?.(index, player);
+          else host.setSubtitleStreamIndex?.(index, player);
+        }
+      };
+    }
+    return { manager: manager2, playing: playing2 };
+  }
+
   // client/src/features/player/playback.ts
   var { JE, ApiClient, ctx } = playerHost();
   var lifetime = createPlayerLifetime(JE, "playback");
-  var getVideo = () => document.querySelector("video");
+  var getVideo = playerVideo;
+  var { manager, playing } = createHostPlayback("je-player-group");
+  var group = createGroupPlayback({ manager });
   var _tFallbackWarned = /* @__PURE__ */ new Set();
   function tWithFallback(key, fallback, params) {
     let result;
@@ -1904,7 +2245,7 @@
     }
     return result;
   }
-  var settingsBtn = () => document.querySelector(
+  var settingsBtn = () => osdElement(
     '.videoOsdBottom .btnVideoOsdSettings, .videoOsdBottom button[title="Settings"], .videoOsdBottom button[aria-label="Settings"]'
   );
   JE.openSettings = (cb) => {
@@ -1912,6 +2253,7 @@
     lifetime.timeout(cb, 120);
   };
   JE.adjustPlaybackSpeed = (direction) => {
+    if (refusedInGroup(context)) return;
     const video = getVideo();
     if (!video) {
       osdMenu.stepPlaybackRate(direction === "increase" ? "increase" : "decrease");
@@ -1943,25 +2285,36 @@
   JE.jumpToPercentage = (percentage) => {
     JE.toast(JE.t("toast_jumped_to", { percent: percentage }));
   };
-  var context = { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback };
+  var context = { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback, group, playing };
   ctx.own.osdPlayback = osdPlayback;
   var seekHistory = { position: null };
   var menu = createTrackMenu(context);
   var osdSeek = installOsdSeekHistory(context, seekHistory);
   var osdMenu = createOsdSettingsMenu(context, menu, osdSeek.noteRate);
-  installFrameSeek(context, seekHistory, osdSeek.jumpToLast);
-  installSegmentControls(context, async (shown) => await ctx.own.nowPlaying?.itemIdFromSession?.(shown) ?? null);
-  var tracks = installTrackControls(context, menu.cycleTrackMenu);
+  installFrameSeek(
+    context,
+    seekHistory,
+    osdSeek.jumpToLast,
+    async (video) => await ctx.own.nowPlaying?.resolveItemId?.(video) ?? getCurrentVideoItemId()
+  );
+  var segments = installSegmentControls(context, async (shown) => await ctx.own.nowPlaying?.itemIdFromSession?.(shown) ?? null);
+  installReadAhead(context, segments.readAhead);
+  var tracks = installTrackControls(context, menu);
   installAspect(context, osdMenu.cycleAspect);
+  JE.toggleEpisodePreview = toggleEpisodePreview;
   installPlaybackInfo(context, tracks.probeOwnSession, tracks.trackDisplayName, menu);
   installLongPress(context);
   installPlayerButtons(context);
+  JE.watchingTogether = group.active;
   ctx.own.player = Object.assign(ctx.own.player || {}, {
     getVideo,
     getCurrentVideoItemId,
     probeOwnSession: tracks.probeOwnSession,
     readActiveSubtitleIndex: menu.readActiveSubtitleIndex,
-    getActiveMediaSourceId
+    getActiveMediaSourceId,
+    group,
+    playing,
+    keepSegments: segments.keepSegments
   });
 })();
 })();

@@ -1,20 +1,6 @@
 import type { MoreInfoModalElement, MoreInfoRegistry, SeerrDetailsBridge } from '../../host-details';
-import { isTvBackKey } from '../../../../core/ui/tv-back';
-import { focusFirstAction } from './focus';
+import { canOpenChildDialog, isActivateKey, openChildDialog } from './child-dialog';
 import { qrcode } from './qr-code';
-
-/** A dialog drawn over the More Info modal (the TV layout's QR code). One at a time owns dismissal and focus. */
-export interface ChildDialog { dismiss(focus?: HTMLElement | null): void }
-
-let activeChild: ChildDialog | null = null;
-
-/** Closes the open child dialog, if any. `null` leaves focus where it is (the modal is closing or being replaced). */
-export function dismissChildDialog(focus?: HTMLElement | null): boolean {
-    if (!activeChild) return false;
-    if (focus === undefined) activeChild.dismiss();
-    else activeChild.dismiss(focus);
-    return true;
-}
 
 const QUIET_ZONE = 4;
 
@@ -47,18 +33,13 @@ function drawCode(url: string, label: string): HTMLCanvasElement {
  * again here, so a button whose target or label no longer matches a known public page opens nothing.
  */
 export function showPhone(JE: SeerrDetailsBridge, internal: MoreInfoRegistry, modal: MoreInfoModalElement, tile: HTMLElement): void {
-    const ui = JE.core?.ui;
-    if (activeChild || internal.state.currentModal !== modal || modal._isClosing || ui?.isTvLayout?.() !== true
-        || document.body.classList.contains('jellyseerr-modal-is-open')) return;
+    if (!canOpenChildDialog(JE, internal, modal)) return;
     const url = tile.dataset.qr ?? '';
     const provider = internal.phoneProvider?.(url);
     if (!provider || tile.getAttribute('aria-label') !== internal.phoneLabel?.(provider)) return;
     const t = (key: string, fallback = ''): string => JE.t?.(key) || fallback;
-    const overlay = modal.querySelector<HTMLElement>('.modal-overlay');
     const panel = document.createElement('section');
     panel.className = 'je-phone';
-    panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-modal', 'true');
     panel.setAttribute('aria-label', provider);
     const add = <K extends keyof HTMLElementTagNameMap>(tag: K, text: string): HTMLElementTagNameMap[K] => {
         const node = document.createElement(tag);
@@ -76,40 +57,13 @@ export function showPhone(JE: SeerrDetailsBridge, internal: MoreInfoRegistry, mo
     add('small', new URL(url).hostname);
     const close = add('button', t('awards_close', 'Close'));
     close.type = 'button';
-    const display = overlay?.style.display ?? '';
-
-    const owner: ChildDialog = { dismiss };
-    activeChild = owner;
-    function dismiss(focus: HTMLElement | null = tile): void {
-        if (activeChild !== owner) return;
-        activeChild = null;
-        window.removeEventListener('keydown', onKey, true);
-        window.removeEventListener('pagehide', leave);
-        window.removeEventListener('hashchange', leave);
-        panel.remove();
-        if (overlay) overlay.style.display = display;
-        if (focus?.isConnected) focus.focus({ preventScroll: true });
-        else if (focus) focusFirstAction(modal);
-    }
-    function leave(): void {
-        dismiss(null);
-    }
-    // Capture on window: the dialog owns every key while it is open, so the modal and the page never see one.
-    function onKey(event: KeyboardEvent): void {
-        event.stopImmediatePropagation();
-        event.preventDefault();
-        if (isTvBackKey(event)) {
-            ui?.swallowTvBack?.();
-            dismiss();
-        } else if (!event.repeat && (event.key === 'Enter' || event.key === ' ' || event.keyCode === 13)) {
-            dismiss();
-        }
-    }
-    close.addEventListener('click', () => dismiss());
-    if (overlay) overlay.style.display = 'none';
-    modal.appendChild(panel);
-    window.addEventListener('keydown', onKey, true);
-    window.addEventListener('pagehide', leave);
-    window.addEventListener('hashchange', leave);
+    const dialog = openChildDialog(JE, {
+        modal, panel, opener: tile,
+        onKey(event) {
+            event.preventDefault();
+            if (!event.repeat && isActivateKey(event)) dialog.dismiss();
+        },
+    });
+    close.addEventListener('click', () => dialog.dismiss());
     close.focus();
 }

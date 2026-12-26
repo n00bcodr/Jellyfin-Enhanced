@@ -18,6 +18,7 @@ import type { Layout } from '../layout/layout-rules';
 import type { LookRule } from '../layout/tag-look';
 import { apiClient, optionalApiClient, panelHost, registry, type PanelBridge } from './host';
 import type { PanelContext } from '../../settings-panel/public-api';
+import { field, genreNames, itemsOf, libraryNames } from './look-names';
 import { focusElement, queryElements, querySelect } from '../../shared/dom';
 
 type Deps = Pick<PanelBridge, 'internals' | 'core' | 'session' | 'currentSettings' | 't' | 'toast' | 'tagPipeline' | 'normalizeOfficialRating' | 'tagItemEditor'>;
@@ -42,6 +43,8 @@ export interface LooksState {
     shown: boolean;
     /** Rule id the form edits, '' for a new rule. */
     editing: string;
+    /** Something could not be loaded: the panel must not be kept with the gap. */
+    failed?: (() => void) | undefined;
 }
 /** One rule's row and its controls (rows outlive the rules array they were built from). */
 interface RuleRow { li: HTMLElement; text: HTMLElement; up: HTMLButtonElement; down: HTMLButtonElement; pill: HTMLButtonElement; edit: HTMLButtonElement; del: HTMLButtonElement }
@@ -61,11 +64,6 @@ export interface TagLooksPanel {
     conditionText(when: readonly Condition[], state: Pick<LooksState, 'libraries'>): string;
     loadTitles(state: LooksState, ids: string[]): Promise<void>;
 }
-
-/** A field of an untrusted API object. */
-const field = (value: unknown, key: string): unknown => value !== null && typeof value === 'object' ? Reflect.get(value, key) : undefined;
-/** The Items array of a Jellyfin list response (untrusted). */
-const itemsOf = (response: unknown): unknown[] => { const items = field(response, 'Items'); return Array.isArray(items) ? items : []; };
 
 /** Create an element with a class and optional text. */
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -113,7 +111,7 @@ function focusOn(node: Element | null | undefined): void {
     node.scrollIntoView?.({ block: 'nearest' });
 }
 
-export function installUiPanelTagLooks(JE: Deps): void {
+function installUiPanelTagLooks(JE: Deps): void {
     const internal = registry(JE);
     /** Cleanup for the open panel's layout listener. */
     let unwatchLayout: (() => void) | null = null;
@@ -170,9 +168,10 @@ export function installUiPanelTagLooks(JE: Deps): void {
         .je-tag-looks-move { width: 36px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; }
         .je-tag-looks-move .material-icons { font-size: 16px; }
         .je-tag-looks-pill[aria-pressed="true"] { background: rgba(76,175,80,0.35); border-color: rgba(76,175,80,0.8); }
+        @media (forced-colors: active) { .je-tag-looks-pill[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; } }
         .je-tag-looks-danger { color: #ff8a80 !important; }
         .je-tag-looks-locks { margin-top: 14px; }
-        .je-tag-looks-locks-toggle { display: none; }
+        .je-tag-looks-locks-toggle, .je-tag-looks-error:empty { display: none; }
         .je-tag-looks [hidden] { display: none !important; }
         .je-tag-looks-locks-head .je-tag-looks-unlock-all { margin-left: auto; }
         .je-tag-looks-locked-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow: auto; }
@@ -208,7 +207,6 @@ export function installUiPanelTagLooks(JE: Deps): void {
         .je-tag-looks-outcome-row { display: flex; flex-wrap: wrap; gap: 8px; }
         .je-tag-looks-outcome-row label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; flex: 1 1 120px; min-width: 0; }
         .je-tag-looks-error { color: #ff8a80; font-size: 13px; }
-        .je-tag-looks-error:empty { display: none; }
         .je-tag-looks-buttons { position: static; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 -12px -12px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid rgba(255,255,255,0.1); border-radius: 0 0 8px 8px; background: rgb(22, 30, 34); }
         .je-tag-looks-form.je-form-visible .je-tag-looks-buttons { position: sticky; }
         .je-tag-looks-buttons .je-tag-looks-save { background: #0077a3; border-color: #0077a3; min-height: 36px; padding: 0 14px; font-size: 13px; }
@@ -267,34 +265,10 @@ export function installUiPanelTagLooks(JE: Deps): void {
     }
 
     /** Load the user's libraries (id → name) once. */
-    async function loadLibraries(state: LooksState): Promise<void> {
-        if (state.libraries) return;
-        const map = new Map<string, string>();
-        try {
-            const resp = await getJson('UserViews', { userId: userId() });
-            for (const view of itemsOf(resp)) {
-                const id = tagLook().normalizeId(String(field(view, 'Id') || ''));
-                if (id) map.set(id, String(field(view, 'Name') || id));
-            }
-        } catch (err) {
-            console.warn('🪼 Jellyfin Enhanced: could not load libraries for tag look rules', err);
-        }
-        state.libraries = map;
-    }
+    const loadLibraries = async (state: LooksState) => { state.libraries ??= await libraryNames(getJson, userId(), id => tagLook().normalizeId(id) ?? '', state.failed); };
 
     /** Load the genre names once ([] when the request fails: the form then offers a text box). */
-    async function loadGenres(state: LooksState): Promise<void> {
-        if (state.genres) return;
-        try {
-            const resp = await getJson('Genres', { userId: userId(), SortBy: 'SortName', SortOrder: 'Ascending', Recursive: true, EnableImages: false, EnableTotalRecordCount: false });
-            const names = new Set<string>();
-            for (const g of itemsOf(resp)) { const name = field(g, 'Name'); if (name) names.add(String(name)); }
-            state.genres = Array.from(names);
-        } catch (err) {
-            console.warn('🪼 Jellyfin Enhanced: could not load genres for tag look rules', err);
-            state.genres = [];
-        }
-    }
+    const loadGenres = async (state: LooksState) => { state.genres ??= await genreNames(getJson, userId(), state.failed); };
 
     /** Age ratings present in the server tag cache already in memory, normalised the way the age rating tags show them. */
     function knownRatings(): string[] {
@@ -321,7 +295,7 @@ export function installUiPanelTagLooks(JE: Deps): void {
             const batch = missing.slice(i, i + TITLE_BATCH);
             try {
                 const resp = await owner.client.ajax({ type: 'GET',
-                    url: owner.client.getUrl(`Users/${owner.user}/Items`, { Ids: batch.join(','), EnableImages: false, EnableUserData: false }), dataType: 'json' });
+                    url: owner.client.getUrl('Items', { userId: owner.user, Ids: batch.join(','), EnableImages: false, EnableUserData: false }), dataType: 'json' });
                 if (!owner.current()) return;
                 for (const item of itemsOf(resp)) {
                     const id = tagLook().normalizeId(String(field(item, 'Id') || ''));
@@ -330,6 +304,7 @@ export function installUiPanelTagLooks(JE: Deps): void {
             } catch (err) {
                 if (!owner.current()) return;
                 console.warn('🪼 Jellyfin Enhanced: could not load locked item titles', err);
+                state.failed?.();
             }
             // Ids the server didn't return (deleted, or no longer visible) keep their id as the title.
             for (const id of batch) if (!state.titles.has(id)) state.titles.set(id, { name: '', type: '' });
@@ -391,7 +366,6 @@ export function installUiPanelTagLooks(JE: Deps): void {
                 unlockAll.dataset.confirm = '1';
                 unlockAll.textContent = JE.t('tag_looks_unlock_all_confirm');
                 setTimeout(() => {
-                    if (!unlockAll.isConnected) return;
                     delete unlockAll.dataset.confirm;
                     unlockAll.textContent = JE.t('tag_looks_unlock_all');
                 }, CONFIRM_MS);
@@ -433,16 +407,15 @@ export function installUiPanelTagLooks(JE: Deps): void {
                 live.textContent = '';
                 setTimeout(() => { if (live.isConnected) live.textContent = message; }, 30);
             },
-            // Changes show at once; a failed save puts the previous rules or
-            // locks back (core/tag-look.js), says so and redraws the lists.
+            // Changes show at once; a failed save puts the previous rules or locks back (core/tag-look.js), says so and
+            // redraws the lists. Whoever has left is told nothing: their change counts as not saved here, although it was.
             settle: (saving, doneKey) => {
+                const epoch = JE.session?.getEpoch();
                 saving.then((saved) => {
-                    if (saved) {
-                        if (doneKey) JE.toast?.(JE.t(doneKey));
-                        return;
-                    }
-                    JE.toast?.(JE.t('tag_looks_save_failed_toast'));
-                    if (mount.isConnected) renderAll();
+                    if (epoch !== JE.session?.getEpoch()) return;
+                    if (!saved) JE.toast?.(JE.t('tag_looks_save_failed_toast'), undefined, { failed: true });
+                    else if (doneKey) JE.toast?.(JE.t(doneKey));
+                    if (!saved) renderAll();
                 });
             },
         };
@@ -837,16 +810,21 @@ export function installUiPanelTagLooks(JE: Deps): void {
      * an empty #jeTagLooksMount). Libraries and genres load in the
      * background; the lists render first and again once they arrive.
      */
-    internal.wireTagLooks = function (ctx: Partial<Pick<PanelContext, 'resetAutoCloseTimer' | 'onClose'>> | undefined) {
+    internal.wireTagLooks = function (ctx: Partial<Pick<PanelContext, 'resetAutoCloseTimer' | 'onClose' | 'onShowAgain' | 'incomplete'>> | undefined) {
         unwatchLayout?.();
         const mount = document.getElementById('jeTagLooksMount');
         const look = JE.core?.tagLook;
         if (!mount || !look || !JE.core?.tagLayout) return;
         JE.core.ui?.injectCss?.('je-tag-looks-panel', PANEL_CSS);
-        const state: LooksState = { libraries: null, genres: null, titles: new Map(), lockedOpen: false, shown: false, editing: '' };
+        const state: LooksState = { libraries: null, genres: null, titles: new Map(), lockedOpen: false, shown: false, editing: '', failed: ctx?.incomplete };
         const owner = titleOwner(state);
+        /** Taken down for good. A closed panel is not: it is shown again as it is, so what arrives meanwhile is drawn all the same. */
         let closed = false;
+        // Only the titles still to be asked for wait until it is shown again.
         titleOwners.set(state, { ...owner, current: () => !closed && mount.isConnected && owner.current() });
+        ctx?.onShowAgain?.(() => {
+            if (state.shown && [...look.normalizeLocks(JE.currentSettings.tagLayoutLocks).keys()].some(id => !state.titles.has(id))) renderLocks(view, state, touch, renderLists);
+        });
         const touch = () => { try { ctx?.resetAutoCloseTimer?.(); } catch { /* panel closing */ } };
         /** The open form's rule-limit check. */
         let syncFormCapacity: (() => boolean) | null = null;
@@ -862,7 +840,7 @@ export function installUiPanelTagLooks(JE: Deps): void {
             if (L) view.otherwiseOutcome.textContent = `→ ${outcomeText(L.normalizeSettings())}`;
         };
         const renderLists = () => {
-            if (!mount.isConnected) return;
+            if (closed) return;
             const rules = look.read().rules;
             renderRules(view, state, rules, touch, saveRules, openForm);
             renderLocks(view, state, touch, renderLists);
@@ -932,7 +910,7 @@ export function installUiPanelTagLooks(JE: Deps): void {
         scroller?.addEventListener('scroll', scheduleActions, { passive: true });
         window.addEventListener('resize', scheduleActions);
         Promise.all([loadLibraries(state), loadGenres(state)]).then(() => {
-            if (!mount.isConnected) return;
+            if (closed) return;
             renderLists();
             // Rebuild the form for the lists unless the user started on it.
             if (!view.side.contains(document.activeElement)) openForm(false);
@@ -940,7 +918,7 @@ export function installUiPanelTagLooks(JE: Deps): void {
         active = {
             /** The tab is on screen: load the locked items' titles. */
             show() {
-                if (state.shown || !mount.isConnected) return;
+                if (state.shown || closed) return;
                 state.shown = true;
                 renderLists();
             },
@@ -950,7 +928,7 @@ export function installUiPanelTagLooks(JE: Deps): void {
         // outcome and the locked items (focus kept by key), never the form,
         // so it keeps its input and focus.
         const refreshDefault = () => {
-            if (!mount.isConnected) return;
+            if (closed) return;
             renderOtherwise();
             renderLocks(view, state, touch, renderLists);
         };

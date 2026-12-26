@@ -33,15 +33,15 @@ test('closing modal during initial state load prevents deferred enable', async t
  assert.equal(h.sg.isTmdbPending('movie',42),false);
  assert.equal(h.toasts.length,0);
 });
-test('closing modal during pending delete prevents follow-up item writes', async t => {
+test('closing the window while it is switched off still takes the guard off every copy, as was confirmed', async t => {
  const response=deferred();
  const h=setup(t, (path,opts) => !opts?.method ? Promise.resolve(spoilerState({Prefs:{SkipDisableConfirm:true}})) : path.includes('/pending/') ? response.promise : Promise.resolve({}));
  await h.sg.whenLoaded();
  const modal=h.document.createElement('div'); modal.className='je-more-info-modal';
  const button=h.sg.buildSeerrToggle({id:42,jeSpoilerGuard:true,jeSpoilerGuardItems:['aa','bb']},'movie'); modal.append(button); h.document.body.append(modal);
  button.click(); await tick(); modal.remove(); response.resolve({removed:true,removedFrom:'pending'}); await tick(); await tick();
- assert.deepEqual(h.calls.filter(c=>c.opts?.method==='DELETE').map(c=>c.path),['/spoiler-blur/pending/movie/42']);
- assert.equal(h.toasts.length,0);
+ assert.deepEqual(h.calls.filter(c=>c.opts?.method==='DELETE').map(c=>c.path),['/spoiler-blur/pending/movie/42','/spoiler-blur/movies/aa','/spoiler-blur/movies/bb']);
+ assert.deepEqual(h.toasts,['spoiler_blur_pending_disabled_toast']);
 });
 for (const payload of [{}, {error:'state unavailable'}, {series:{}, movies:{}, collections:{}, pendingTmdb:{}, prefs:{}},
   ...['Series','Movies','Collections','PendingTmdb','Prefs'].map(key => {const state=spoilerState();delete state[key];return state;})]) {

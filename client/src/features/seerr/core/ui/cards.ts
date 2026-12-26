@@ -1,12 +1,18 @@
 import { seerrCoreContext, type SeerrCoreHost } from '../../host-core';
 import type { SeasonAnalysis, SeerrUiFacade } from '../contract';
-import { isMediaItem, isSafeTmdbImagePath } from '../decode';
+import { isMediaItem } from '../decode';
 import { analyzeSeasonStatuses } from '../display';
+import { openableItemId } from '../library-item';
 import { MEDIA, effectiveMediaStatus } from '../status';
 import type { SeerrMediaItem } from '../types';
-import { LOG_UI, bindViewOrigin, isViewCurrent, escapeWith, firstInstall, groupInternals } from '../runtime';
+import { LOG_UI, bindViewOrigin, isViewCurrent, firstInstall, groupInternals } from '../runtime';
+import { followCardSettings, type CardChange } from './cards-live';
 import { ICONS } from './icon-markup';
+import { pressOnce } from '../../../../core/ui/held-key';
 import { isTvBackKey } from '../../../../core/ui/tv-back';
+import { escapeHtml } from '../../../../core/ui/escape-html';
+import { isUnseenTap } from '../../../shared/unseen-tap';
+import { tmdbImage } from '../../../../core/tmdb-image';
 
 interface BatchContext {
     seerrBase: string;
@@ -38,6 +44,7 @@ interface CardState {
     navigatesExternally: boolean;
     cardScalable: HTMLElement;
     imageContainer: HTMLElement;
+    titleLink: HTMLElement;
     overview: HTMLElement | null;
     /** The open overview was opened by OK on the poster, not by a pointer: Back closes it (TV layout). */
     overviewByKey: boolean;
@@ -58,8 +65,6 @@ interface IconJob {
     controller: AbortController | null;
 }
 
-/** A base usable in a link: an http(s) URL or a same-origin path (never another scheme). */
-const linkableBase = (base: string): string => /^https?:\/\//i.test(base) || base.startsWith('/') ? base : '';
 /** The fixed template position of a card part; the template guarantees it. */
 function part(parent: Element | null | undefined, index: number): HTMLElement {
     const element = parent?.children[index];
@@ -73,7 +78,6 @@ export function installCards(host: SeerrCoreHost): void {
     const ui: Partial<SeerrUiFacade> = JE.jellyseerrUI ||= {};
     const internals = groupInternals(JE);
     const seerr = seerrCoreContext(JE);
-    const escapeHtml = escapeWith(JE);
     const isTvLayout = () => JE.core?.ui?.isTvLayout?.() === true;
 
     // ---- Lazy posters: applied only as a card nears the viewport (one shared observer).
@@ -224,14 +228,14 @@ export function installCards(host: SeerrCoreHost): void {
     /** Whether the card shows the "in library" state (and links to Jellyfin). */
     function getLibraryAvailability(item: SeerrMediaItem, seasonAnalysis?: SeasonAnalysis | null): { isAvailable: boolean; jellyfinMediaId: string | null } {
         const info = item.mediaInfo;
-        const jellyfinMediaId = info?.jellyfinMediaId || info?.jellyfinMediaId4k || null;
+        const jellyfinMediaId = openableItemId(info) ?? openableItemId(info, true);
         // A stale show-level id is not enough for TV: the seasons decide.
         let effective: number;
         if (item.mediaType === 'tv' && info?.seasons?.length) {
             const analysis = seasonAnalysis || analyzeSeasonStatuses(info.seasons, JE.t);
             effective = analysis.overallStatus;
         } else {
-            effective = effectiveMediaStatus(info?.status, jellyfinMediaId);
+            effective = effectiveMediaStatus(info?.status, info?.jellyfinMediaId || info?.jellyfinMediaId4k);
         }
         const isAvailable = !!jellyfinMediaId && (effective === MEDIA.AVAILABLE || effective === MEDIA.PARTIALLY_AVAILABLE);
         return { isAvailable, jellyfinMediaId };
@@ -250,7 +254,7 @@ export function installCards(host: SeerrCoreHost): void {
             + '<div class="cardScalable">'
             + '<div class="cardPadder cardPadder-overflowPortrait"></div>'
             // tabindex/focusable: keyboard and Jellyfin remote navigation reach the poster.
-            + '<div class="cardImageContainer coveredImage cardContent jellyseerr-poster-image focusable" style="cursor: pointer;" tabindex="0">'
+            + '<div class="cardImageContainer coveredImage cardContent jellyseerr-poster-image focusable" role="button" style="cursor: pointer;" tabindex="0">'
             + '<div class="jellyseerr-status-badge"></div>'
             + '<div class="jellyseerr-elsewhere-icons"></div>'
             + '<div class="cardIndicators"></div>'
@@ -329,7 +333,7 @@ export function installCards(host: SeerrCoreHost): void {
             item.id, item.mediaType, item.title, item.name, item.posterPath, item.voteAverage,
             item.releaseDate, item.firstAirDate, item.collection ? [item.collection.name] : null,
             info ? [
-                info.status, info.jellyfinMediaId, info.jellyfinMediaId4k,
+                info.status, info.jellyfinMediaId, info.jellyfinMediaId4k, info.jellyfinMediaIdHidden, info.jellyfinMediaId4kHidden,
                 Array.isArray(info.seasons) ? info.seasons.map(s => [s?.seasonNumber, s?.status]) : !!info.seasons,
                 info.downloadStatus?.length, info.downloadStatus4k?.length
             ] : null
@@ -344,7 +348,7 @@ export function installCards(host: SeerrCoreHost): void {
             ctx.showHideButtons, ctx.hiddenLabel, ctx.unhideLabel, ctx.hideLabel, ctx.viewOnJellyseerrLabel(),
             ctx.mediaBadgeLabel('movie'), ctx.mediaBadgeLabel('tv'), ctx.mediaBadgeLabel('collection'),
             items.map(item => isMediaItem(item) ? cardItemInputs(item) : null),
-            ctx.showHideButtons ? items.map(item => isMediaItem(item) ? seerr.peer('hiddenContent')?.isHiddenByTmdbId?.(item.id) ?? false : null) : null
+            ctx.showHideButtons ? items.map(item => isMediaItem(item) ? seerr.peer('hiddenContent')?.isHiddenByTmdbId?.(item.id, item.mediaType) ?? false : null) : null
         ]);
     }
 
@@ -359,6 +363,40 @@ export function installCards(host: SeerrCoreHost): void {
         hideBtn.appendChild(icon);
     }
 
+    /** Where a card leads: to Jellyfin, to More Info or to Seerr's own page. */
+    function waysToSeerr(item: SeerrMediaItem, isAvailable: boolean, inJellyfin: boolean, ctx: BatchContext) {
+        const { useMoreInfoModal } = ctx;
+        const jellyseerrUrl = ctx.seerrBase ? `${ctx.seerrBase}/${encodeURIComponent(item.mediaType)}/${item.id}` : null;
+        const isTitle = item.mediaType !== 'collection';
+        return {
+            useMoreInfoModal, jellyseerrUrl,
+            // Admin opt-in: an available item's poster goes straight to Jellyfin, like its title link.
+            linksAvailableToJellyfin: isAvailable && isTitle && ctx.availablePostersLinkToJellyfin,
+            posterOpensModal: useMoreInfoModal && ctx.moreInfoLoaded,
+            // Without the modal, an item outside the library links its overview text to Seerr.
+            navigatesExternally: !useMoreInfoModal && !inJellyfin && !!jellyseerrUrl && isTitle
+        };
+    }
+    function linkTitle({ titleLink, item, jellyfinHref, useMoreInfoModal, jellyseerrUrl, ctx }: CardState): void {
+        const external = !jellyfinHref && !useMoreInfoModal && !!jellyseerrUrl;
+        titleLink.setAttribute('href', jellyfinHref ?? (external && jellyseerrUrl || '#'));
+        for (const [name, value] of [['target', '_blank'], ['rel', 'noopener noreferrer']] as const) {
+            if (external) titleLink.setAttribute(name, value);
+            else titleLink.removeAttribute(name);
+        }
+        titleLink.setAttribute('title', external ? ctx.viewOnJellyseerrLabel() : String((item.title || item.name) ?? ''));
+    }
+    /** The hide button, when Hidden Content wants one. (A collection's number is no title's: hiding one would hide the movie with that number.) */
+    function showHideButton(card: HTMLElement, { item, ctx }: CardState): void {
+        const cardBox = part(card, 0), shown = cardBox.querySelector<HTMLButtonElement>('.je-hide-btn');
+        if (!ctx.showHideButtons || item.mediaType === 'collection') { shown?.remove(); return; }
+        const hideBtn = shown ?? document.createElement('button');
+        setHideButtonState(hideBtn, seerr.peer('hiddenContent')?.isHiddenByTmdbId?.(item.id, item.mediaType) ?? false, ctx);
+        if (shown) return;
+        cardBox.style.position = 'relative';
+        cardBox.appendChild(hideBtn);
+    }
+
     /** One result card, or null for a value that is not a well-formed result. */
     function createJellyseerrCard(value: unknown, isJellyseerrActive: boolean, jellyseerrUserFound: boolean): HTMLElement | null {
         if (!isMediaItem(value)) {
@@ -369,21 +407,15 @@ export function installCards(host: SeerrCoreHost): void {
         const ctx = getBatchContext();
         // Collections have no year or rating: just the Seerr icon instead of N/A.
         const isCollection = item.mediaType === 'collection';
-        const year = item.releaseDate?.substring(0, 4) || item.firstAirDate?.substring(0, 4) || (isCollection ? '' : 'N/A');
+        const year = item.releaseDate?.substring(0, 4) || item.firstAirDate?.substring(0, 4) || (isCollection ? '' : JE.t('common_not_available'));
         // Only a TMDB-shaped path reaches the url() literal.
-        const posterUrl = isSafeTmdbImagePath(item.posterPath) ? `https://image.tmdb.org/t/p/w400${item.posterPath}` : ctx.posterNotFoundUrl;
-        const rating = item.voteAverage ? item.voteAverage.toFixed(1) : (isCollection ? '' : 'N/A');
+        const posterUrl = tmdbImage('w400', item.posterPath) || ctx.posterNotFoundUrl;
+        const rating = item.voteAverage ? item.voteAverage.toFixed(1) : (isCollection ? '' : JE.t('common_not_available'));
         // API-sourced title, set as text and attribute values only.
         const title = String((item.title || item.name) ?? '');
-        const base = linkableBase(ctx.seerrBase);
-        const jellyseerrUrl = base ? `${base}/${encodeURIComponent(item.mediaType)}/${item.id}` : null;
-        const useMoreInfoModal = ctx.useMoreInfoModal;
         const seasons = item.mediaType === 'tv' ? item.mediaInfo?.seasons : null;
         const seasonAnalysis = seasons ? analyzeSeasonStatuses(seasons, JE.t) : null;
         const { isAvailable, jellyfinMediaId } = getLibraryAvailability(item, seasonAnalysis);
-        const jellyfinHref = isAvailable ? `#!/details?id=${jellyfinMediaId}` : null;
-        // Admin opt-in: an available item's poster goes straight to Jellyfin, like its title link.
-        const linksAvailableToJellyfin = isAvailable && item.mediaType !== 'collection' && ctx.availablePostersLinkToJellyfin;
 
         const card = document.importNode(getCardTemplate(ctx.seerrIconUrl), true);
         bindViewOrigin(host, card);
@@ -393,18 +425,16 @@ export function installCards(host: SeerrCoreHost): void {
         const imageContainer = part(cardScalable, 1);
         const titleLink = part(part(cardBox, 1), 0);
         const meta = part(cardBox, 2);
-        if (jellyfinHref) {
-            titleLink.setAttribute('href', jellyfinHref);
-        } else if (useMoreInfoModal || !jellyseerrUrl) {
-            titleLink.setAttribute('href', '#');
-        } else {
-            titleLink.setAttribute('href', jellyseerrUrl);
-            titleLink.setAttribute('target', '_blank');
-            titleLink.setAttribute('rel', 'noopener noreferrer');
-        }
+        const state: CardState = {
+            item, isJellyseerrActive, jellyseerrUserFound, ctx, jellyfinMediaId, jellyfinHref: isAvailable ? `#!/details?id=${jellyfinMediaId}` : null,
+            ...waysToSeerr(item, isAvailable, !!jellyfinMediaId, ctx),
+            cardScalable, imageContainer, titleLink, overview: null, overviewByKey: false, button: null, outsideClick: null, tapNavigatedAt: 0
+        };
+        cardStates.set(card, state);
+        linkTitle(state);
         titleLink.setAttribute('data-tmdb-id', String(item.id));
         titleLink.setAttribute('data-media-type', item.mediaType);
-        titleLink.setAttribute('title', (jellyfinHref || useMoreInfoModal || !jellyseerrUrl) ? title : ctx.viewOnJellyseerrLabel());
+        imageContainer.setAttribute('aria-label', title);
         const titleText = titleLink.firstElementChild;
         if (titleText) titleText.textContent = title;
         titleLink.addEventListener('click', onTitleLinkCaptureClick, true);
@@ -421,24 +451,22 @@ export function installCards(host: SeerrCoreHost): void {
 
         observePoster(imageContainer, posterUrl);
         internals.setStatusBadge?.(card, item, seasonAnalysis);
+        internals.markDrawn?.(card, item);
         internals.addMediaTypeBadge?.(card, item, imageContainer, ctx.mediaBadgeLabel(item.mediaType));
         internals.addCollectionMembershipBadge?.(card, item, imageContainer);
         if (ctx.showProviderIcons && item.mediaType !== 'collection') observeProviderIcons(imageContainer, part(imageContainer, 1), item.id, item.mediaType);
-        if (ctx.showHideButtons) {
-            const hideBtn = document.createElement('button');
-            setHideButtonState(hideBtn, seerr.peer('hiddenContent')?.isHiddenByTmdbId?.(item.id) ?? false, ctx);
-            cardBox.style.position = 'relative';
-            cardBox.appendChild(hideBtn);
-        }
-        cardStates.set(card, {
-            item, isJellyseerrActive, jellyseerrUserFound, ctx, useMoreInfoModal, jellyseerrUrl, jellyfinMediaId,
-            jellyfinHref, linksAvailableToJellyfin,
-            posterOpensModal: useMoreInfoModal && ctx.moreInfoLoaded,
-            // Without the modal, an item outside the library links its overview text to Seerr.
-            navigatesExternally: !useMoreInfoModal && !jellyfinMediaId && !!jellyseerrUrl && item.mediaType !== 'collection',
-            cardScalable, imageContainer, overview: null, overviewByKey: false, button: null, outsideClick: null, tapNavigatedAt: 0
-        });
+        showHideButton(card, state);
         return card;
+    }
+
+    /** Seerr has something else of a title by now: its cards are drawn from that. */
+    function titleChanged(mediaType: string, tmdbId: string, change: object): void {
+        eachCard((card, state) => {
+            if (state.item.mediaType !== mediaType || String(state.item.id) !== tmdbId) return;
+            Object.assign(state.item.mediaInfo ??= {}, change);
+            internals.setStatusBadge?.(card, state.item);
+            reopen(card, state);
+        });
     }
 
     function goToJellyfinItem(state: CardState): void {
@@ -448,8 +476,9 @@ export function installCards(host: SeerrCoreHost): void {
         } catch { /* fall through to the hash route */ }
         if (state.jellyfinHref) window.location.hash = state.jellyfinHref;
     }
-    const openMoreInfo = (tmdbId: number, mediaType: string) => {
-        if (tmdbId && mediaType) void JE.jellyseerrMoreInfo?.open(tmdbId, mediaType);
+    /** More Info opens on what the card shows, and fills in the rest. */
+    const openMoreInfo = ({ item }: CardState) => {
+        if (item.id && item.mediaType) void JE.jellyseerrMoreInfo?.open(item.id, item.mediaType, item);
     };
     /** The hover overview: synopsis plus the request button, configured only now. */
     function createOverview(state: CardState): HTMLElement {
@@ -472,16 +501,16 @@ export function installCards(host: SeerrCoreHost): void {
         const button = overview.querySelector('.jellyseerr-request-button');
         state.button = button instanceof HTMLButtonElement ? button : null;
         if (state.button) internals.configureRequestButton?.(state.button, item, state.isJellyseerrActive, state.jellyseerrUserFound);
+        internals.markDrawn?.(overview, item);
         return overview;
     }
     function removeOverview(state: CardState): void {
-        const overview = state.overview;
-        if (overview?.parentNode) {
-            overview.parentNode.removeChild(overview);
-            state.overview = null;
-            state.button = null;
+        if (state.overview?.parentNode) {
+            state.overview.remove();
+            state.overview = state.button = null;
         }
         if (state.outsideClick) document.removeEventListener('click', state.outsideClick);
+        state.outsideClick = null;
     }
     function closeOverviewOnOutsideClick(card: HTMLElement, state: CardState): void {
         const handler = state.outsideClick ||= (event: MouseEvent) => {
@@ -489,7 +518,7 @@ export function installCards(host: SeerrCoreHost): void {
         };
         window.setTimeout(() => {
             // Removed before this ran: nothing to close later.
-            if (state.overview) document.addEventListener('click', handler);
+            if (state.outsideClick === handler) document.addEventListener('click', handler);
         }, 0);
     }
 
@@ -520,13 +549,13 @@ export function installCards(host: SeerrCoreHost): void {
         if (item.mediaType === 'collection') {
             event.preventDefault();
             event.stopPropagation();
-            void ui.showCollectionRequestModal?.(item.id, item.name || item.title || '', item);
+            void ui.showCollectionRequestModal?.(item.id, item.name || item.title || '');
             return;
         }
         if (state.useMoreInfoModal && JE.jellyseerrMoreInfo) {
             event.preventDefault();
             event.stopPropagation();
-            openMoreInfo(parseInt(link.dataset.tmdbId || '', 10), link.dataset.mediaType || '');
+            openMoreInfo(state);
         }
         // An external Seerr link (is="emby-linkbutton") keeps its default behavior.
     }
@@ -535,8 +564,9 @@ export function installCards(host: SeerrCoreHost): void {
         event.preventDefault();
         event.stopPropagation();
         if (hideBtn.classList.contains('je-already-hidden')) {
-            seerr.peer('hiddenContent')?.unhideItem?.(state.jellyfinMediaId || `tmdb-${item.id}`);
-            setHideButtonState(hideBtn, false, state.ctx);
+            const hiddenContent = seerr.peer('hiddenContent');
+            hiddenContent?.unhideTitle?.({ itemId: state.jellyfinMediaId, tmdbId: item.id, mediaType: item.mediaType });
+            setHideButtonState(hideBtn, hiddenContent?.isHiddenByTmdbId?.(item.id, item.mediaType) ?? false, state.ctx);
             return;
         }
         seerr.peer('hiddenContent')?.confirmAndHide?.({
@@ -555,8 +585,8 @@ export function installCards(host: SeerrCoreHost): void {
         event.preventDefault();
         event.stopPropagation();
         if (state.linksAvailableToJellyfin) goToJellyfinItem(state);
-        else if (item.mediaType === 'collection') void ui.showCollectionRequestModal?.(item.id, item.name || item.title || '', item);
-        else if (state.useMoreInfoModal && JE.jellyseerrMoreInfo) openMoreInfo(item.id, item.mediaType);
+        else if (item.mediaType === 'collection') void ui.showCollectionRequestModal?.(item.id, item.name || item.title || '');
+        else if (state.useMoreInfoModal && JE.jellyseerrMoreInfo) openMoreInfo(state);
     }
     // How long after a tap that navigated to Jellyfin its synthetic click still belongs to it.
     const TAP_CLICK_FOLLOW_MS = 1000;
@@ -587,7 +617,7 @@ export function installCards(host: SeerrCoreHost): void {
         } else if (state.posterOpensModal) {
             event.preventDefault();
             event.stopPropagation();
-            openMoreInfo(state.item.id, state.item.mediaType);
+            openMoreInfo(state);
         }
     }
     function onCardClick(container: HTMLElement, event: MouseEvent): void {
@@ -595,12 +625,16 @@ export function installCards(host: SeerrCoreHost): void {
         if (!hit) return;
         const { card, state, target } = hit;
         const hideBtn = inCard(card, target, '.je-hide-btn');
-        if (hideBtn instanceof HTMLButtonElement) { onHideButtonClick(event, hideBtn, card, state); return; }
+        if (hideBtn instanceof HTMLButtonElement) {
+            if (isUnseenTap(event, hideBtn)) onPosterTap(event, state.imageContainer);
+            else onHideButtonClick(event, hideBtn, card, state);
+            return;
+        }
         if (inCard(card, target, '.jellyseerr-collection-badge')) {
             const collection = state.item.collection;
             event.preventDefault();
             event.stopPropagation();
-            if (collection?.id) void ui.showCollectionRequestModal?.(collection.id, collection.name || '', state.item);
+            if (collection?.id) void ui.showCollectionRequestModal?.(collection.id, collection.name || '');
             return;
         }
         if (inCard(card, target, '.jellyseerr-overview')) { onOverviewClick(event, state); return; }
@@ -608,8 +642,7 @@ export function installCards(host: SeerrCoreHost): void {
     }
     /** Enter / Space on a focused poster toggles the overview, or goes to Jellyfin; on TV with More Info it opens the title. */
     function onCardKeydown(container: HTMLElement, event: KeyboardEvent): void {
-        if (isTvBackKey(event) && isTvLayout()) {
-            // Back in a card whose overview OK opened closes it, instead of leaving the page.
+        if (isTvBackKey(event) && isTvLayout()) { // Back closes an overview that OK opened, instead of leaving the page.
             const hit = cardEventTarget(container, event);
             if (!hit?.state.overview || !hit.state.overviewByKey) return;
             event.preventDefault();
@@ -623,14 +656,15 @@ export function installCards(host: SeerrCoreHost): void {
         if (!hit || inCard(hit.card, hit.target, '.jellyseerr-poster-image') !== hit.state.imageContainer) return;
         const state = hit.state;
         event.preventDefault();
+        pressOnce(); // (What it opens has a button of its own, with the focus on a TV.)
         if (state.linksAvailableToJellyfin) {
             goToJellyfinItem(state);
         } else if (state.ctx.tvLayout && state.posterOpensModal) {
             // TV: OK does what the title (no longer a remote stop) does; requesting stays inside More Info.
             const item = state.item;
             if (state.jellyfinHref) goToJellyfinItem(state);
-            else if (item.mediaType === 'collection') void ui.showCollectionRequestModal?.(item.id, item.name || item.title || '', item);
-            else openMoreInfo(item.id, item.mediaType);
+            else if (item.mediaType === 'collection') void ui.showCollectionRequestModal?.(item.id, item.name || item.title || '');
+            else openMoreInfo(state);
         } else if (!state.overview) {
             const overview = createOverview(state);
             state.overviewByKey = true;
@@ -640,9 +674,8 @@ export function installCards(host: SeerrCoreHost): void {
         }
     }
     /**
-     * mouseover/mouseout crossing the poster or the hide button: the hover overview, and the hidden item's
-     * "Unhide" title. Not mouseenter: Gecko sends it only to a page that had a mouseenter listener before
-     * the move, and this container is bound during the first move's mouseover.
+     * Crossing the poster or the hide button: the hover overview, and the hidden item's "Unhide" title. Not mouseenter: Gecko
+     * sends it only to a page that listened for it before the move, and this container is bound during the first one.
      */
     function onCardHoverBoundary(container: HTMLElement, event: MouseEvent, entering: boolean): void {
         const hit = cardEventTarget(container, event);
@@ -661,7 +694,7 @@ export function installCards(host: SeerrCoreHost): void {
         }
     }
     /** A tap (not a swipe) on the poster shows the overview; preventDefault keeps it from activating at once. */
-    function onPosterTap(event: TouchEvent, imageContainer: HTMLElement): void {
+    function onPosterTap(event: Event, imageContainer: HTMLElement): void {
         const card = imageContainer.closest('.jellyseerr-card');
         const state = card instanceof HTMLElement ? cardStates.get(card) : undefined;
         if (!card || !(card instanceof HTMLElement) || !state) return;
@@ -706,9 +739,62 @@ export function installCards(host: SeerrCoreHost): void {
         document.addEventListener(type, bindCardContainersFrom, { capture: true, passive: true });
     }
 
+    /** The cards of all views, those that Back brings again included. */
+    function eachCard(update: (card: HTMLElement, state: CardState) => void): void {
+        for (const card of document.querySelectorAll<HTMLElement>('.jellyseerr-card')) { const state = cardStates.get(card); if (state) update(card, state); }
+    }
+    function redrawIcons({ imageContainer, item, ctx }: CardState): void {
+        const container = part(imageContainer, 1), job = iconJobs.get(imageContainer);
+        if (job) cancelIconJob(imageContainer, job);
+        container.replaceChildren();
+        internals.setHasIcons?.(container, false);
+        if (ctx.showProviderIcons && item.mediaType !== 'collection') observeProviderIcons(imageContainer, container, item.id, item.mediaType);
+    }
+    /** The overview of a card, with its button, is made as the card is pointed at: only an open one is made again. */
+    function reopen(card: HTMLElement, state: CardState): void {
+        const { overview, overviewByKey, outsideClick } = state, held = overview?.contains(document.activeElement);
+        if (overview) removeOverview(state);
+        if (!overview || state.linksAvailableToJellyfin) return;
+        const button = createOverview(state).querySelector<HTMLButtonElement>('.jellyseerr-request-button');
+        state.overviewByKey = overviewByKey;
+        if (outsideClick) closeOverviewOnOutsideClick(card, state); // (Opened by a tap.)
+        if (held) (button?.disabled ? state.imageContainer : button)?.focus();
+    }
+    /** A card with the settings and words of now. */
+    function redraw(card: HTMLElement, state: CardState, { icons, words }: CardChange): void {
+        Object.assign(state, waysToSeerr(state.item, !!state.jellyfinHref, !!state.jellyfinMediaId, state.ctx = getBatchContext()));
+        // (Whoever links a title of the library themselves says so on the card.)
+        if (!card.dataset.libraryItem) linkTitle(state);
+        showHideButton(card, state);
+        if (icons) redrawIcons(state);
+        if (words) {
+            state.imageContainer.querySelectorAll('.jellyseerr-media-badge, .jellyseerr-collection-badge').forEach(badge => badge.remove());
+            internals.setStatusBadge?.(card, state.item);
+            internals.addMediaTypeBadge?.(card, state.item, state.imageContainer, state.ctx.mediaBadgeLabel(state.item.mediaType));
+            internals.addCollectionMembershipBadge?.(card, state.item, state.imageContainer);
+        }
+        reopen(card, state);
+    }
+    followCardSettings(host, {
+        redraw(change) {
+            batchContext = null;
+            internals.hide4KPopup?.();
+            eachCard((card, state) => { redraw(card, state, change); });
+        },
+        hiddenContentChanged(shows) {
+            batchContext = null;
+            eachCard((card, state) => {
+                state.ctx = getBatchContext();
+                showHideButton(card, state);
+                card.style.display = shows(card, state.item) ? '' : 'none';
+            });
+        }
+    });
+
     ui.releasePosters = releasePosters;
     ui.isInLibrary = (item: unknown) => isMediaItem(item) && getLibraryAvailability(item).isAvailable;
     ui.cardInputsKey = cardInputsKey;
     ui.createJellyseerrCard = createJellyseerrCard;
     internals.createJellyseerrCard = createJellyseerrCard;
+    internals.titleChanged = titleChanged;
 }

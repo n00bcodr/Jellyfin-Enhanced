@@ -1,6 +1,10 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/tab-container.ts
+  var isHomeAddress = (hash) => /^(?:#!?\/home(?:\.html)?(?:[?#].*)?)?$/.test(hash);
+  var KEEP_MS = 30 * 6e4;
+
   // client/src/host/context.ts
   function featureContext(feature, core, slots) {
     const shared2 = core.core?.featureContext;
@@ -21,7 +25,7 @@
   // client/src/features/hidden-content/host.ts
   var browser = window;
   if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
-  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard, Emby: browser.Emby };
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
   function getApi() {
     const api = browser.ApiClient;
     if (!api) throw new Error("Hidden Content API unavailable");
@@ -45,6 +49,17 @@
       // Same expression as registry() and runtime() below.
       internalsObject: () => JE.internals ?? (JE.internals = {})
     });
+  }
+  function seerrPeers(JE, ctx) {
+    const on = () => JE.pluginConfig?.JellyseerrEnabled === true;
+    return {
+      get api() {
+        return on() ? ctx.peer("jellyseerrAPI") : void 0;
+      },
+      get moreInfo() {
+        return on() ? ctx.peer("jellyseerrMoreInfo") : void 0;
+      }
+    };
   }
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
@@ -90,14 +105,18 @@
     const epoch = JE.session?.getEpoch(), userId = api.getCurrentUserId(), root = api.getUrl("/"), token = api.accessToken?.(), route = location.hash;
     return { api, destination: JSON.stringify([root, userId]), current: () => {
       try {
-        return browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || location.hash === route && state.view === version);
+        return !!browser.document && browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || state.view === version && browser.location.hash === route);
       } catch {
         return false;
       }
     } };
   }
+  function pageLease(JE) {
+    const token = lease(JE), place = () => isHomeAddress(browser.location.hash) ? "home" : browser.location.hash, there = place();
+    return { ...token, current: () => token.current() && place() === there };
+  }
   function selectionLease(JE, checkEditing = true) {
-    const token = lease(JE, true), state = registry(JE, "hiddenContentPage").state;
+    const token = pageLease(JE), state = registry(JE, "hiddenContentPage").state;
     const version = state.adminLoadToken, uid = state.selectedAdminUserId, editing = state.adminEditMode;
     return { current: () => token.current() && state.adminLoadToken === version && state.selectedAdminUserId === uid && (!checkEditing || state.adminEditMode === editing) };
   }
@@ -106,7 +125,133 @@
   var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
   var export3 = /* @__PURE__ */ sharedExport(shared, "decodeLibraryItem");
   var export5 = /* @__PURE__ */ sharedExport(shared, "decodeSeerrSearch");
-  var export11 = /* @__PURE__ */ sharedExport(shared, "record");
+  var export8 = /* @__PURE__ */ sharedExport(shared, "isGlobalHide");
+  var export10 = /* @__PURE__ */ sharedExport(shared, "isSameItem");
+  var export11 = /* @__PURE__ */ sharedExport(shared, "isSameTmdbTitle");
+  var export16 = /* @__PURE__ */ sharedExport(shared, "record");
+  var export19 = /* @__PURE__ */ sharedExport(shared, "tmdbKey");
+
+  // client/src/features/hidden-content/page-model.ts
+  var offeredUsers = ({ adminUsers, knownAdminUsers }) => adminUsers ?? knownAdminUsers ?? [];
+  var asGuardedNow = (url, changedAt) => changedAt ? `${url}${url.includes("?") ? "&" : "?"}_sbcb=${changedAt}` : url;
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/features/shared/idle-control.ts
+  var isIdle = (control) => control.getAttribute("aria-disabled") === "true";
+  function swallow(event) {
+    if (!isIdle(event.currentTarget)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  function setIdle(control, off) {
+    control.addEventListener("click", swallow, true);
+    if (off) {
+      control.setAttribute("aria-disabled", "true");
+      pressOnce();
+    } else control.removeAttribute("aria-disabled");
+  }
+
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+  }
+
+  // client/src/features/shared/modal-focus.ts
+  var CONTROLS = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]';
+  var OPEN = "[data-je-window]";
+  function controlsOf(root) {
+    const laidOut = document.body.getClientRects().length > 0;
+    return [...root.querySelectorAll(CONTROLS)].filter((control) => control.tabIndex >= 0 && (!laidOut || control.getClientRects().length > 0));
+  }
+  function focusWindow(JE, dialog) {
+    const active = document.activeElement, first = JE.core?.ui?.isTvLayout?.() ? controlsOf(dialog)[0] : void 0;
+    if (active !== dialog && dialog.contains(active) || active === dialog && !first) return;
+    pressOnce();
+    (first ?? dialog).focus({ preventScroll: true });
+  }
+  function holdFocus(JE, dialog, close, opener) {
+    const before = document.activeElement, ui = JE.core?.ui, address = window.location.href;
+    const heading = dialog.querySelector("h1, h2, h3");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("data-je-window", "");
+    dialog.setAttribute("data-je-own-keys", "");
+    if (heading && !dialog.hasAttribute("aria-label")) {
+      heading.id || (heading.id = `je-window-title-${Math.random().toString(36).slice(2)}`);
+      dialog.setAttribute("aria-labelledby", heading.id);
+    }
+    dialog.classList.add("focuscontainer");
+    dialog.tabIndex = -1;
+    dialog.style.outline = "none";
+    const onKey2 = (event) => {
+      if ([...document.querySelectorAll(OPEN)].pop() !== dialog) return;
+      if (isTvBackKey(event)) {
+        if (event.key === "Escape" && document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        close();
+        ui?.swallowTvBack?.();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const controls = controlsOf(dialog), first = controls[0] ?? dialog, last = controls[controls.length - 1] ?? dialog;
+      const active = document.activeElement, outside = !dialog.contains(active);
+      const target = event.shiftKey ? active === first || active === dialog || outside ? last : null : active === last || outside ? first : null;
+      if (!target) return;
+      event.preventDefault();
+      target.focus();
+    };
+    const onLeave = () => {
+      if (window.location.href !== address) close();
+    };
+    document.addEventListener("keydown", onKey2, true);
+    window.addEventListener("popstate", onLeave);
+    focusWindow(JE, dialog);
+    return () => {
+      document.removeEventListener("keydown", onKey2, true);
+      window.removeEventListener("popstate", onLeave);
+      dialog.removeAttribute("data-je-window");
+      const active = document.activeElement;
+      if (active && active !== document.body && !dialog.contains(active)) return;
+      const back = before instanceof HTMLElement && before !== document.body && before.isConnected ? before : opener?.();
+      if (!back) return;
+      pressOnce();
+      back.focus({ preventScroll: true });
+    };
+  }
+
+  // client/src/core/tmdb-image.ts
+  var isSafeTmdbImagePath = (path) => typeof path === "string" && /^\/[\w.-]+\.(?:jpe?g|png|webp|avif|svg)$/i.test(path);
+  function tmdbImage(size, path) {
+    const file = isSafeTmdbImagePath(path) ? path : "";
+    return file && `https://image.tmdb.org/t/p/${size}${file}`;
+  }
+
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
 
   // client/src/features/hidden-content/hidden-content-page-admin.ts
   (function() {
@@ -114,7 +259,7 @@
     "use strict";
     const JE = host.JellyfinEnhanced;
     const internal = registry(JE, "hiddenContentPage");
-    const featureCtx = hiddenContentContext(JE);
+    const seerr = seerrPeers(JE, hiddenContentContext(JE));
     const { state, POSTER_MAX_WIDTH } = internal;
     const renderPage = (...args) => internal.renderPage(...args);
     const logPrefix = "🪼 Jellyfin Enhanced: Hidden Content Page:";
@@ -125,27 +270,26 @@
       return state.adminIsAdmin;
     }
     async function maybeInitAdminFilter() {
-      const view = lease(JE, true);
+      const view = pageLease(JE);
       if (JE.pluginConfig && JE.pluginConfig.HiddenContentAdmin === false) return;
       if (state.adminUsers !== null || state.adminUsersLoading) return;
-      state.adminUsersLoading = true;
-      const token = state.adminLoadToken;
+      const reading = state.adminUsersLoading = {};
       try {
         const isAdmin = resolveIsAdmin();
         if (!isAdmin) return;
         const list = await JE.hiddenContent.fetchHiddenContentUsers();
         if (list === null) return;
-        if (!view.current() || token !== state.adminLoadToken) return;
-        state.adminUsers = list;
-        renderPage();
+        if (!view.current() || state.adminUsersLoading !== reading) return;
+        state.adminUsers = state.knownAdminUsers = list;
+        internal.offerUsers();
       } catch (e) {
         console.warn(`${logPrefix} admin filter init failed`, e);
       } finally {
-        if (token === state.adminLoadToken) state.adminUsersLoading = false;
+        if (state.adminUsersLoading === reading) state.adminUsersLoading = null;
       }
     }
     async function onAdminUserChange(value) {
-      const view = lease(JE, true);
+      const view = pageLease(JE);
       const token = ++state.adminLoadToken;
       state.searchQuery = "";
       state.scopedOnly = false;
@@ -160,13 +304,18 @@
         return;
       }
       state.selectedAdminUserId = value;
-      const match = (state.adminUsers || []).find((u) => u.userId === value);
+      const match = offeredUsers(state).find((u) => u.userId === value);
       state.adminUserName = match ? match.userName : value;
       state.adminItems = null;
       state.adminItemsUserId = null;
       renderPage();
       const items = await JE.hiddenContent.fetchUserHiddenItemsForAdmin(value);
-      if (!view.current() || token !== state.adminLoadToken) return;
+      if (token !== state.adminLoadToken) return;
+      if (!view.current()) {
+        state.selectedAdminUserId = null;
+        state.adminUserName = "";
+        return;
+      }
       if (items === null) {
         state.adminLoadError = true;
       } else {
@@ -196,7 +345,7 @@
         return;
       }
       if (isCssColor(tv.primaryAccent)) container.style.setProperty("--je-hc-accent", tv.primaryAccent);
-      if (isCssColor(tv.textColor)) container.style.setProperty("--je-hc-text", tv.textColor);
+      if (JE.themer.activeTheme?.key !== "default" && isCssColor(tv.textColor)) container.style.setProperty("--je-hc-text", tv.textColor);
     }
     function isCssColor(v) {
       if (typeof v !== "string" || v.trim() === "") return false;
@@ -235,12 +384,31 @@
       }
       keys.forEach((k) => JE.hiddenContent.unhideItem(k));
     }
+    async function readListAgain(uid, token) {
+      const before = state.adminItems;
+      const items = await JE.hiddenContent.fetchUserHiddenItemsForAdmin(uid);
+      if (!items || !token.current() || state.adminItems !== before) return;
+      state.adminItems = items;
+      if (Array.isArray(state.adminUsers)) state.adminUsers = state.adminUsers.map((x) => x.userId === uid ? { ...x, count: items.length } : x);
+      renderPage();
+    }
+    function sayFailed(key, userName) {
+      const said = JE.toast?.(JE.t(key, { userName: escapeHtml(userName) }), 5e3, { failed: true });
+      if (said) said.style.zIndex = "100002";
+    }
     async function adminUnhide(keys) {
-      const token = selectionLease(JE, false);
+      const token = selectionLease(JE, false), account = lease(JE);
       const uid = state.selectedAdminUserId;
       if (!uid) return;
+      const userName = state.adminUserName || uid;
       const ok = await JE.hiddenContent.adminUnhideForUser(uid, keys);
-      if (!ok || !token.current()) return;
+      if (!ok && account.current()) sayFailed("hidden_content_admin_unhide_failed", userName);
+      if (!token.current()) return;
+      if (!ok) {
+        renderPage();
+        await readListAgain(uid, token);
+        return;
+      }
       const removed = new Set(keys);
       if (Array.isArray(state.adminItems)) {
         state.adminItems = state.adminItems.filter((it) => !removed.has(it._key));
@@ -250,9 +418,27 @@
       }
       renderPage();
     }
+    JE.live?.feature({
+      name: "hidden-content-admin",
+      config: ["HiddenContentAdmin"],
+      first: true,
+      apply() {
+        document.querySelector(".je-hidden-admin-add-overlay .je-hidden-management-close")?.click();
+        state.adminUsers = state.knownAdminUsers = null;
+        const container = state._customTabContainer || document.getElementById("je-hidden-content-container");
+        if (container?.isConnected && (state.selectedAdminUserId || !container.closest(".hide, .tabContent:not(.is-active)"))) {
+          renderPage(container);
+          return;
+        }
+        state.adminLoadToken++;
+        state.adminUsersLoading = null;
+      }
+    });
+    const standsFor = (item, result) => result.itemId ? export10(item, result.itemId) : export11(item, result.tmdbId, result.type);
     async function adminAddItem(targetUserId, result) {
-      const token = selectionLease(JE, false);
+      const token = selectionLease(JE, false), account = lease(JE);
       if (state.selectedAdminUserId !== targetUserId || !state.adminEditMode) return false;
+      const userName = state.adminUserName || targetUserId;
       const item = {
         itemId: result.itemId || "",
         name: result.name || "",
@@ -269,18 +455,22 @@
         hiddenAt: (/* @__PURE__ */ new Date()).toISOString()
       };
       const added = await JE.hiddenContent.adminHideForUser(targetUserId, [item]);
-      if (added === false) return false;
-      if (!token.current()) return true;
-      const didAdd = typeof added === "number" ? added > 0 : true;
-      const key = item.itemId || "tmdb-" + item.tmdbId;
-      if (didAdd && Array.isArray(state.adminItems) && !state.adminItems.some((i) => (i._key || i.itemId) === key)) {
-        state.adminItems = state.adminItems.concat([{ ...item, _key: key }]);
+      if (added === false && account.current()) sayFailed("hidden_content_admin_hide_failed", userName);
+      if (!added) {
+        void readListAgain(targetUserId, token);
+        return added === 0 ? "already" : false;
       }
-      if (didAdd && Array.isArray(state.adminUsers)) {
-        state.adminUsers = state.adminUsers.map((x) => x.userId === targetUserId ? { ...x, count: (x.count || 0) + 1 } : x);
+      if (!token.current()) return "added";
+      const listed = state.adminItems || [];
+      if (listed.some((stored) => standsFor(stored, result))) {
+        state.adminItems = listed.map((stored) => standsFor(stored, result) ? { ...stored, hideScope: "global" } : stored);
+      } else {
+        const key = item.itemId || export19(Object.fromEntries(listed.map((stored) => [stored._key, stored])), item.tmdbId, item.type);
+        state.adminItems = listed.concat([{ ...item, _key: key }]);
+        if (Array.isArray(state.adminUsers)) state.adminUsers = state.adminUsers.map((x) => x.userId === targetUserId ? { ...x, count: (x.count || 0) + 1 } : x);
       }
       renderPage();
-      return true;
+      return "added";
     }
     function openAdminAddModal() {
       const selection = selectionLease(JE);
@@ -300,6 +490,7 @@
       const closeBtn = document.createElement("button");
       closeBtn.className = "je-hidden-management-close";
       closeBtn.textContent = "×";
+      closeBtn.setAttribute("aria-label", JE.t("awards_close"));
       header.appendChild(h2);
       header.appendChild(closeBtn);
       panel.appendChild(header);
@@ -326,32 +517,28 @@
         if (searchTimer) clearTimeout(searchTimer);
         searchToken++;
         overlay.remove();
-        document.removeEventListener("keydown", esc);
+        releaseFocus();
         document.body.style.overflow = prevBodyOverflow;
         document.documentElement.style.overflow = prevHtmlOverflow;
-      };
-      const esc = (e) => {
-        if (e.key === "Escape") close();
       };
       closeBtn.addEventListener("click", close);
       overlay.addEventListener("click", (e) => {
         if (e.target === overlay) close();
       });
-      document.addEventListener("keydown", esc);
       const buildResultCard = (n) => {
-        const key = n.itemId || "tmdb-" + n.tmdbId;
-        const alreadyHidden = (state.adminItems || []).some((i) => (i._key || i.itemId) === key);
+        const alreadyHidden = (state.adminItems || []).some((i) => export8(i) && standsFor(i, n));
         const card = document.createElement("div");
         card.className = "je-hidden-item-card";
         const posterWrap = document.createElement("div");
         posterWrap.className = "je-hidden-item-poster-link";
         const img = document.createElement("img");
+        img.referrerPolicy = "no-referrer";
         img.className = "je-hidden-item-poster";
         img.loading = "lazy";
         img.alt = "";
-        const tmdbPoster = n.posterPath ? "https://image.tmdb.org/t/p/w" + POSTER_MAX_WIDTH + n.posterPath : "";
+        const tmdbPoster = tmdbImage(`w${POSTER_MAX_WIDTH}`, n.posterPath);
         if (n.itemId) {
-          img.src = getApi().getUrl("/Items/" + n.itemId + "/Images/Primary", { maxWidth: POSTER_MAX_WIDTH });
+          img.src = asGuardedNow(getApi().getUrl("/Items/" + n.itemId + "/Images/Primary", { maxWidth: POSTER_MAX_WIDTH }), state.guardChangedAt);
           img.onerror = tmdbPoster ? function() {
             img.onerror = function() {
               img.style.display = "none";
@@ -375,7 +562,7 @@
         const name = document.createElement("div");
         name.className = "je-hidden-item-name";
         name.title = n.name || "";
-        name.textContent = n.name || "Unknown";
+        name.textContent = n.name || JE.t("requests_unknown");
         const meta = document.createElement("div");
         meta.className = "je-hidden-item-meta";
         const sourceLabel = n.source === "seerr" ? JE.t("hidden_content_admin_add_source_seerr") : JE.t("hidden_content_admin_add_source_library");
@@ -388,13 +575,14 @@
         } else {
           btn.textContent = JE.t("hidden_content_admin_add_hide");
           btn.addEventListener("click", async () => {
-            btn.disabled = true;
+            if (isIdle(btn)) return;
+            setIdle(btn, true);
             btn.textContent = JE.t("hidden_content_admin_add_hiding");
             if (!selection.current() || !overlay.isConnected) return;
-            const ok = await adminAddItem(uid, n);
+            const outcome = await adminAddItem(uid, n);
             if (!selection.current() || !overlay.isConnected) return;
-            btn.textContent = ok ? JE.t("hidden_content_admin_add_added") : JE.t("hidden_content_admin_add_hide");
-            if (!ok) btn.disabled = false;
+            btn.textContent = JE.t(outcome ? `hidden_content_admin_add_${outcome}` : "hidden_content_admin_add_hide");
+            if (!outcome) setIdle(btn, false);
           });
         }
         info.appendChild(name);
@@ -429,25 +617,24 @@
           IncludeItemTypes: "Movie,Series",
           Recursive: true,
           Limit: 24,
+          EnableTotalRecordCount: false,
           Fields: "ProviderIds",
           ImageTypeLimit: 1,
           EnableImageTypes: "Primary"
         })).then((res) => {
-          const items = export11(res).Items;
+          const items = export16(res).Items;
           if (!Array.isArray(items)) throw new Error("Invalid item list");
           return items.map(export3);
         }).catch(searchFailed("library"));
-        const seerrApi = JE.pluginConfig?.JellyseerrEnabled ? featureCtx.peer("jellyseerrAPI") : void 0;
+        const seerrApi = seerr.api;
         const seerrP = seerrApi && seerrApi.search ? seerrApi.search(term, 1, { throwOnError: true }).then(export5).then((res) => res.results).catch(searchFailed("Seerr")) : Promise.resolve([]);
-        const [libResult, seerrResult] = await Promise.all([libP, seerrP]);
+        const libResult = await libP;
         if (token !== searchToken || !selection.current() || !overlay.isConnected) return;
-        const libItems = libResult ?? [], seerrItems = seerrResult ?? [];
-        const failures = [libResult ? "" : JE.t("hidden_content_admin_add_failed"), seerrResult ? "" : JE.t("hidden_content_admin_add_seerr_failed")].filter(Boolean);
+        const libItems = libResult ?? [];
         const normalized = [];
-        const seenTmdb = /* @__PURE__ */ new Set();
+        const listed = (itemId) => normalized.some((n) => export10(n, itemId));
         for (const r of libItems) {
           const tmdb = r.ProviderIds && (r.ProviderIds.Tmdb || r.ProviderIds.tmdb) || "";
-          if (tmdb) seenTmdb.add(String(tmdb));
           normalized.push({
             source: "library",
             itemId: r.Id || "",
@@ -458,30 +645,41 @@
             year: r.ProductionYear || ""
           });
         }
-        for (const r of seerrItems) {
+        for (const own of JE.hiddenContent.getAllHiddenItems()) {
+          const { itemId = "", name = "", type = "" } = own;
+          if (!itemId || !["movie", "series"].includes(type.toLowerCase()) || !name.toLowerCase().includes(term.toLowerCase()) || listed(itemId)) continue;
+          normalized.push({ source: "library", itemId, name, type, tmdbId: String(own.tmdbId ?? ""), posterPath: "", year: "" });
+        }
+        const failure = (text) => Object.assign(document.createElement("div"), { className: "je-hidden-management-empty", textContent: text });
+        const missing = libResult ? [] : [failure(JE.t("hidden_content_admin_add_failed"))];
+        const fromLibrary = normalized.length;
+        if (missing.length || fromLibrary) grid.replaceChildren(...missing, ...normalized.map(buildResultCard));
+        const seerrResult = await seerrP;
+        if (token !== searchToken || !selection.current() || !overlay.isConnected) return;
+        if (!seerrResult) missing.push(failure(JE.t("hidden_content_admin_add_seerr_failed")));
+        for (const r of seerrResult ?? []) {
           if (r.mediaType !== "movie" && r.mediaType !== "tv") continue;
-          const tmdb = String(r.id);
-          if (seenTmdb.has(tmdb)) continue;
-          if (r.jellyfinMediaId) continue;
-          seenTmdb.add(tmdb);
+          const tmdbId = String(r.id), type = r.mediaType === "tv" ? "Series" : "Movie";
+          const itemId = r.jellyfinMediaId || "";
+          if (!libResult && !itemId) continue;
+          if (listed(itemId) || normalized.some((n) => export11(n, tmdbId, type))) continue;
           normalized.push({
-            source: "seerr",
-            itemId: "",
+            source: itemId ? "library" : "seerr",
+            itemId,
             name: r.title || r.name || "",
-            type: r.mediaType === "tv" ? "Series" : "Movie",
-            tmdbId: tmdb,
+            type,
+            tmdbId,
             posterPath: r.posterPath || r.poster_path || "",
             year: ((r.releaseDate || r.firstAirDate || "") + "").slice(0, 4)
           });
         }
         if (!normalized.length) {
-          showMessage(failures.length ? failures.join(" ") : JE.t("hidden_content_admin_add_none"));
+          showMessage(missing.length ? missing.map((each) => each.textContent).join(" ") : JE.t("hidden_content_admin_add_none"));
           return;
         }
-        const frag = document.createDocumentFragment();
-        for (const text of failures) frag.appendChild(Object.assign(document.createElement("div"), { className: "je-hidden-management-empty", textContent: text }));
-        for (const n of normalized) frag.appendChild(buildResultCard(n));
-        grid.replaceChildren(frag);
+        if (!fromLibrary) grid.replaceChildren(...missing);
+        else if (!seerrResult) grid.append(...missing.slice(-1));
+        grid.append(...normalized.slice(fromLibrary).map(buildResultCard));
       };
       searchInput.addEventListener("input", () => {
         if (searchTimer) clearTimeout(searchTimer);
@@ -491,6 +689,7 @@
       document.body.style.overflow = "hidden";
       document.documentElement.style.overflow = "hidden";
       document.body.appendChild(overlay);
+      const releaseFocus = holdFocus(JE, panel, close);
       searchInput.focus();
     }
     Object.assign(internal, {

@@ -19,19 +19,30 @@
     return { host, ctx, getApi: () => host.ApiClient, Emby: host.Emby };
   }
 
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
+
   // client/src/features/activity/colored-activity-icons.ts
   (function() {
     "use strict";
     const { ctx: context } = activityHost();
     if (!context) return;
     const ctx = context, JE = ctx.core;
+    const STYLE_ID = "activity-icons-hide-svg";
+    const DATA_ATTR = "data-jellyfin-enhanced-activity-icon";
     function injectCSS() {
-      const styleId = "activity-icons-hide-svg";
-      if (document.getElementById(styleId)) return;
+      if (document.getElementById(STYLE_ID)) return;
       const style = document.createElement("style");
-      style.id = styleId;
+      style.id = STYLE_ID;
       style.textContent = `
-        a[href^="#/dashboard/activity"] .MuiAvatar-root > svg {
+        [${DATA_ATTR}] > :not(.je-activity-icon) {
           display: none !important;
         }
         a[href^="#/dashboard/activity"] .MuiAvatar-root .material-icons {
@@ -90,7 +101,9 @@
       { parts: ["S'ha actualitzat"], icon: "update", color: "#00bcd4" },
       { parts: ["S'ha creat l'usuari"], icon: "person_add", color: "#2ed62eff" },
       { parts: ["S'ha eliminat l'usuari"], icon: "person_remove", color: "#c3342a" },
+      { parts: ["està descarregant"], icon: "download", color: "#607d8b" },
       { parts: ["està baixant"], icon: "download", color: "#607d8b" },
+      { parts: ["S'ha expulsat a l'usuari"], icon: "block", color: "#f44336" },
       { parts: ["S'ha bloquejat l'usuari"], icon: "block", color: "#f44336" },
       { parts: ["s'ha desconnectat de"], icon: "logout", color: "#be7404" },
       { parts: ["està connectat des de"], icon: "login", color: "green" },
@@ -98,6 +111,7 @@
       { parts: ["ha començat a reproduir", "a"], icon: "play_arrow", color: "#2196f3" },
       { parts: ["està reproduint", "a"], icon: "play_arrow", color: "#2196f3" },
       { parts: ["ha començat a reproduir"], icon: "play_arrow", color: "#2196f3" },
+      { parts: ["ha parat de reproduir", "a"], icon: "check_circle", color: "#4caf50" },
       { parts: ["ha acabat de reproduir", "a"], icon: "check_circle", color: "#4caf50" },
       { parts: ["ha fallat"], icon: "error", color: "#ff6e40" },
       { parts: ["Els subtítols per a", "no s'han pogut baixar de"], icon: "error", color: "#ff6e40" },
@@ -331,8 +345,9 @@
       { parts: ["için altyazılar", "sağlayıcısından indirilemedi"], icon: "error", color: "#ff6e40" }
     ].map((item) => ({
       ...item,
+      length: item.parts.join("").length,
       pattern: buildActivityPattern(item.parts)
-    }));
+    })).sort((a, b) => b.length - a.length);
     let isProcessing = false;
     let observer = null;
     let lifecycle = null;
@@ -354,14 +369,17 @@
           const text = normalizeActivityText(textEl.textContent || "");
           const match = ICON_MAP.find((item) => item.pattern.test(text));
           if (!match) return;
-          const dataAttr = "data-jellyfin-enhanced-activity-icon";
-          if (avatar.hasAttribute(dataAttr)) {
-            const existing = avatar.querySelector(".material-icons");
-            if (existing?.textContent === match.icon && avatar.getAttribute(dataAttr) === match.color) return;
+          let icon = avatar.querySelector(".je-activity-icon");
+          if (icon?.textContent === match.icon && avatar.getAttribute(DATA_ATTR) === match.color) return;
+          if (!icon) {
+            icon = document.createElement("span");
+            icon.className = "material-icons je-activity-icon";
+            icon.setAttribute("aria-hidden", "true");
+            avatar.appendChild(icon);
           }
-          avatar.innerHTML = `<span class="material-icons">${match.icon}</span>`;
+          icon.textContent = match.icon;
           avatar.style.setProperty("background-color", match.color, "important");
-          avatar.setAttribute(dataAttr, match.color);
+          avatar.setAttribute(DATA_ATTR, match.color);
         });
       } finally {
         isProcessing = false;
@@ -414,8 +432,17 @@
         lifecycle = null;
       }
     }
-    function initialize() {
-      stopMonitoring();
+    function restoreIcons() {
+      for (const avatar of document.querySelectorAll(`[${DATA_ATTR}]`)) {
+        avatar.querySelector(".je-activity-icon")?.remove();
+        avatar.style.removeProperty("background-color");
+        avatar.removeAttribute(DATA_ATTR);
+      }
+      document.getElementById(STYLE_ID)?.remove();
+    }
+    function start(undo) {
+      undo(restoreIcons);
+      undo(stopMonitoring);
       injectCSS();
       updateActivityIcons();
       startMonitoring();
@@ -429,7 +456,12 @@
       }));
     }
     if (JE) {
-      ctx.own.initializeActivityIcons = initialize;
+      ctx.own.initializeActivityIcons = liveFeature(JE, {
+        name: "activity-icons",
+        config: ["ColoredActivityIconsEnabled"],
+        enabled: () => JE.pluginConfig?.ColoredActivityIconsEnabled !== false,
+        start
+      });
       ctx.own.stopActivityIconsMonitoring = stopMonitoring;
     }
   })();

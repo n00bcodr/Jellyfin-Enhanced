@@ -1,6 +1,18 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/seerr/discovery/style-once.ts
+  function injectStyleOnce(id, css) {
+    if (typeof document === "undefined" || !document.head || document.getElementById(id)) return;
+    const style = document.createElement("style");
+    style.id = id;
+    style.textContent = css;
+    document.head.appendChild(style);
+  }
+
+  // client/src/features/seerr/recommendations/recommendation-icons.css
+  var recommendation_icons_default = "      .je-msym-rounded {\n        font-family: 'JE Material Symbols Rounded';\n        font-weight: normal;\n        font-style: normal;\n        font-size: 24px;\n        line-height: 1;\n        letter-spacing: normal;\n        text-transform: none;\n        display: inline-block;\n        white-space: nowrap;\n        word-wrap: normal;\n        direction: ltr;\n        -webkit-font-feature-settings: 'liga';\n        -moz-font-feature-settings: 'liga';\n        font-feature-settings: 'liga';\n        -webkit-font-smoothing: antialiased;\n      }\n";
+
   // client/src/features/seerr/recommendations/recommendation-tiles.css
   var recommendation_tiles_default = `      #je-recommendations-container { padding: 5em 0.5em 0; }
 
@@ -37,22 +49,13 @@
         position: sticky;
         top: var(--je-sticky-top, 0px);
         z-index: 3;
-        padding-top: 0.45em;
-        padding-bottom: 0.45em;
+        padding-top: 8px;
+        padding-bottom: 14px;
         display: flex;
         align-items: center;
-        gap: 0.6em;
-        margin-bottom: 0.25em;
-        font-size: 2rem;
-        font-weight: 700;
-        letter-spacing: -0.01em;
-        color: #fff;
-      }
-      .je-recommendations-title .je-reco-logo {
-        height: 1.3em;
-        width: auto;
-        flex-shrink: 0;
-        filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.4));
+        gap: 19px;
+        margin-bottom: 8px;
+        color: rgb(var(--jf-palette-text-primaryChannel, 255 255 255));
       }
 
       /* Row edge fades and hover scroll arrows */
@@ -109,23 +112,6 @@
       .je-scroll-btn:hover {
         background: rgba(79, 70, 229, 0.9);
         transform: scale(1.08);
-      }
-      .je-msym-rounded {
-        font-family: 'JE Material Symbols Rounded';
-        font-weight: normal;
-        font-style: normal;
-        font-size: 24px;
-        line-height: 1;
-        letter-spacing: normal;
-        text-transform: none;
-        display: inline-block;
-        white-space: nowrap;
-        word-wrap: normal;
-        direction: ltr;
-        -webkit-font-feature-settings: 'liga';
-        -moz-font-feature-settings: 'liga';
-        font-feature-settings: 'liga';
-        -webkit-font-smoothing: antialiased;
       }
       .je-scroll-btn .je-msym-rounded { font-size: 28px; }
       @media (hover: hover) {
@@ -233,6 +219,12 @@
       .je-recommendations-title.je-stuck::before {
         background-color: rgba(8, 14, 20, 0.82);
       }
+      @supports (color: color-mix(in srgb, red 82%, transparent)) {
+        .je-recommendations-category-header.je-stuck::before,
+        .je-recommendations-title.je-stuck::before {
+          background-color: color-mix(in srgb, var(--jf-palette-background-default, rgb(var(--jf-palette-common-backgroundChannel, 8 14 20))) 82%, transparent);
+        }
+      }
       .je-recommendations-category-header #je-recommendations-category-back {
         flex: 0 0 auto;
       }
@@ -244,27 +236,19 @@
          light chip with dark words); the Filters button (the "More from" sections' button and menu) is a
          pill of the same ground, its word beside Jellyfin's filter icon, filled like a chosen segment while
          anything in it narrows the page ("Filters: 2"). What is set is said under the bar, each with its x. */
-      /* (The bar keeps the room above it that the title's own heading had, so it is not stuck until scrolled.) */
+      /* (A few pixels above the bar, so it is not stuck until scrolled.) */
       .je-recommendations-title.je-reco-header {
         flex-wrap: wrap;
-        row-gap: 0.4em;
-        margin-top: 0.67em;
-      }
-      .je-reco-header .je-reco-heading {
-        display: flex;
-        align-items: center;
-        gap: 0.6em;
-        min-width: 0;
-        margin: 0;
-        font: inherit;
-        letter-spacing: inherit;
+        row-gap: 13px;
+        margin-top: 4px;
       }
       .je-reco-tools,
       .je-recommendations-category-controls {
         display: flex;
         align-items: center;
         gap: 0.6em;
-        flex: none;
+        flex: 0 1 auto;
+        flex-wrap: wrap;
       }
       .je-reco-tools {
         margin-inline-start: auto;
@@ -373,29 +357,59 @@
           margin-left: 0 !important;
         }
         .je-recommendations-category-controls > #je-recommendations-category-sort { margin-inline-start: auto; }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-filters-btn.emby-tab-button { padding: 0 0.7em; }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-discovery-filter .jellyseerr-filter-btn.emby-tab-button { padding: 0 0.75em; }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-filters-name {
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-btn.emby-tab-button { padding: 0 0.7em; }
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-discovery-filter .jellyseerr-filter-btn.emby-tab-button { padding: 0 0.75em; }
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-name {
           position: absolute;
           width: 1px;
           height: 1px;
           overflow: hidden;
           clip-path: inset(50%);
         }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-filters-btn[data-on] .material-icons::after { display: block; }
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-btn[data-on] .material-icons::after { display: block; }
       }
     `;
 
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
+    }
+    return shared(feature, core, slots);
+  }
+
+  // client/src/features/seerr/host-discovery.ts
+  function discoveryHost() {
+    const host = window;
+    const JE = host.JellyfinEnhanced ?? (host.JellyfinEnhanced = {});
+    return { JE, api: () => host.ApiClient };
+  }
+  var discoveryContexts = /* @__PURE__ */ new WeakMap();
+  function discoveryContext(JE) {
+    let ctx = discoveryContexts.get(JE);
+    if (!ctx) {
+      ctx = featureContext("seerr", JE, {
+        internalSlots: ["recommendationsPage"],
+        internalsObject: () => JE.internals ?? (JE.internals = {})
+      });
+      discoveryContexts.set(JE, ctx);
+    }
+    return ctx;
+  }
+
+  // client/src/features/seerr/recommendations/stage.ts
+  function recommendationsHost() {
+    const { JE } = discoveryHost();
+    const own = discoveryContext(JE).own;
+    return { JE, P: own.recommendationsPage ?? (own.recommendationsPage = {}) };
+  }
+
   // client/src/features/seerr/recommendations/recommendations-styles.ts
-  var TILE_STYLES = recommendation_tiles_default;
-  (function() {
-    "use strict";
-    if (document.getElementById("je-recommendations-tile-styles")) return;
-    const style = document.createElement("style");
-    style.id = "je-recommendations-tile-styles";
-    style.textContent = TILE_STYLES;
-    document.head.appendChild(style);
-  })();
+  injectStyleOnce("je-recommendations-icon-styles", recommendation_icons_default);
+  recommendationsHost().P.injectTileStyles = () => {
+    injectStyleOnce("je-recommendations-tile-styles", recommendation_tiles_default);
+  };
 })();
 })();
 //# sourceMappingURL=recommendations-styles.js.map

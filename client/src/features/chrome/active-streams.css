@@ -65,6 +65,8 @@
   box-sizing: border-box;
 }
 #je-active-streams-panel.je-as-panel-open { display: flex; }
+#je-active-streams-panel:focus { outline: none; }
+[dir="rtl"] #je-active-streams-panel { right: auto; left: 12px; }
 
 .je-as-panel-header {
   display: flex;
@@ -161,6 +163,7 @@
   z-index: 1;
   height: 100%;
   background: var(--je-as-accent, #00a4dc);
+  forced-color-adjust: none;
   border-radius: 3px;
   transition: width 0.4s;
 }
@@ -406,7 +409,7 @@
   transition: opacity 0.2s;
 }
 .je-as-broadcast-send:hover { opacity: 0.85; }
-.je-as-broadcast-send:disabled { opacity: 0.5; cursor: not-allowed; }
+.je-as-broadcast-send[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 .je-as-broadcast-cancel {
   background: rgba(255,255,255,0.08);
   border: 1px solid rgba(255,255,255,0.15);

@@ -13,6 +13,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Hosting
     /// </summary>
     public static class MvcFilterRegistration
     {
+        // Around every other plugin's filters, whichever plugin Jellyfin loaded first: one that answers in place of the
+        // action keeps the filters further in from running, and what JE hides would be in its answer. Only ASP.NET's own
+        // refusal of a malformed request (-2000) stays outside.
+        private const int AroundOtherPlugins = -1999;
+
         public static IServiceCollection AddJeMvcFilters(this IServiceCollection serviceCollection)
         {
             serviceCollection.Configure<MvcOptions>(o =>
@@ -23,11 +28,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Hosting
                 // clients echo the final "sb-...-jet...-jeu..." tag on image requests.
                 // The poster tag image filter is registered BEFORE the blur filter so
                 // it post-processes AFTER it: tags are drawn on Spoiler Guard's output.
-                o.Filters.AddService<HiddenContentResponseFilter>();
-                o.Filters.AddService<SpoilerIdentityTagFilter>();
-                o.Filters.AddService<SpoilerFieldStripFilter>();
-                o.Filters.AddService<PosterTagImageFilter>();
-                o.Filters.AddService<SpoilerBlurImageFilter>();
+                o.Filters.AddService<HiddenContentResponseFilter>(AroundOtherPlugins);
+                o.Filters.AddService<SpoilerIdentityTagFilter>(AroundOtherPlugins);
+                o.Filters.AddService<SpoilerFieldStripFilter>(AroundOtherPlugins);
+                o.Filters.AddService<PosterTagImageFilter>(AroundOtherPlugins);
+                o.Filters.AddService<SpoilerBlurImageFilter>(AroundOtherPlugins);
             });
             return serviceCollection;
         }

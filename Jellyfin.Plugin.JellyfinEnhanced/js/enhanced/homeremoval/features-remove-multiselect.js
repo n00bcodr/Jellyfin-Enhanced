@@ -1,10 +1,13 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/tab-container.ts
+  var KEEP_MS = 30 * 6e4;
+
   // client/src/features/hidden-content/host.ts
   var browser = window;
   if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
-  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard, Emby: browser.Emby };
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
   function getApi() {
     const api = browser.ApiClient;
     if (!api) throw new Error("Hidden Content API unavailable");
@@ -66,7 +69,7 @@
     const epoch = JE.session?.getEpoch(), userId = api.getCurrentUserId(), root = api.getUrl("/"), token = api.accessToken?.(), route = location.hash;
     return { api, destination: JSON.stringify([root, userId]), current: () => {
       try {
-        return browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || location.hash === route && state.view === version);
+        return !!browser.document && browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || state.view === version && browser.location.hash === route);
       } catch {
         return false;
       }
@@ -81,6 +84,26 @@
     return element;
   }
 
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   // client/src/features/hidden-content/features-remove-multiselect.ts
   (function(JE) {
     if (!installOnce(JE, "features-remove-multiselect")) return;
@@ -93,7 +116,6 @@
       fitRemoveItemToMenu,
       removeFromHomeSurface,
       closeOpenActionSheet,
-      hideEmptyHomeSections,
       getActiveActionSheetScroller
     } = internal;
     function collectSelectedRemovableCards() {
@@ -164,39 +186,49 @@
         dialog.appendChild(buttons);
         const close = (result) => {
           if (activeConfirmClose === close) activeConfirmClose = null;
+          document.removeEventListener("keydown", onKey2, true);
+          window.removeEventListener("popstate", onLeave);
           overlay.remove();
-          document.removeEventListener("keydown", escHandler);
           release();
+          pressOnce();
+          giveFocusBack?.();
           resolve(result && token.current());
         };
         const release = onDispose(JE, () => close(false));
         activeConfirmClose = close;
-        const escHandler = (e) => {
-          if (e.key === "Escape") close(false);
+        const giveFocusBack = JE.core.ui.rememberFocus?.(), onLeave = () => close(false);
+        const onKey2 = (event) => {
+          if (event.key === "Tab") (document.activeElement === ok ? cancel : ok).focus();
+          else if (JE.core.ui.isTvBackKey?.(event) ?? event.key === "Escape") {
+            close(false);
+            JE.core.ui.swallowTvBack?.();
+          } else if (!event.repeat || !isPressKey(event)) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
         };
+        document.addEventListener("keydown", onKey2, true);
+        window.addEventListener("popstate", onLeave);
+        dialog.className = "focuscontainer";
+        dialog.setAttribute("role", "dialog");
+        dialog.setAttribute("aria-modal", "true");
+        dialog.setAttribute("aria-label", JE.t("remove_confirm_title"));
+        dialog.setAttribute("data-je-own-keys", "");
         cancel.addEventListener("click", () => close(false));
         ok.addEventListener("click", () => close(true));
         overlay.addEventListener("click", (e) => {
           if (e.target === overlay) close(false);
         });
-        document.addEventListener("keydown", escHandler);
         overlay.appendChild(dialog);
         document.body.appendChild(overlay);
         ok.focus();
       });
     }
     async function performMultiRemove(targets) {
-      const token = lease(JE, true);
-      let removed = 0;
-      for (const t of targets) {
-        if (!token.current()) break;
-        if (await removeFromHomeSurface(t.itemId, t.surface, t.card)) removed++;
-      }
-      if (removed > 0 && token.current()) {
-        exitSelectionMode();
-        showNotification(JE.t("remove_items_success"), "success");
-        hideEmptyHomeSections();
-      }
+      const token = lease(JE, true), told = { failure: false };
+      const removals = targets.map((t) => removeFromHomeSurface(t.itemId, t.surface, t.card, told));
+      exitSelectionMode();
+      const removed = (await Promise.all(removals)).filter(Boolean).length;
+      if (removed > 0 && token.current()) showNotification(JE.t("remove_items_success"), "success");
       return removed;
     }
     function multiSelectRemoveLabel(targets) {

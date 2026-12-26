@@ -26,7 +26,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
 
                 try
                 {
-                    _patterns.Add(new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50)));
+                    _patterns.Add(Parse(pattern));
                 }
                 catch (ArgumentException ex)
                 {
@@ -34,6 +34,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
                     Error = $"Invalid Seerr allowed tag regex on line {i + 1} ({reason}).";
                     return;
                 }
+            }
+        }
+
+        // An engine whose work grows with the tag alone needs no time limit. A limit counts the time on the clock: on a busy
+        // server any pattern can run out of it. Only a pattern that looks around or back, which that engine cannot, has one.
+        private static Regex Parse(string pattern)
+        {
+            const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            try
+            {
+                return new Regex(pattern, Options | RegexOptions.NonBacktracking);
+            }
+            catch (NotSupportedException)
+            {
+                return new Regex(pattern, Options, TimeSpan.FromSeconds(1));
             }
         }
 

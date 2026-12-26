@@ -11,15 +11,15 @@ export interface Palette {
 export const logPrefix = '🪼 Jellyfin Enhanced: Poster colours:';
 export const ALGORITHM = 1;
 export const SAMPLE_SIZE = 32;
-export const MIN_ALPHA = 128;
-export const NEAR_BLACK = 28;
-export const NEAR_WHITE = 235;
-export const GREY_CHROMA = 24;
-export const MIN_SATURATION = 0.45;
-export const MAX_SATURATION = 0.85;
-export const MIN_LIGHTNESS = 0.20;
-export const MAX_LIGHTNESS = 0.42;
-export const BORDER_STEP = 0.16;
+const MIN_ALPHA = 128;
+const NEAR_BLACK = 28;
+const NEAR_WHITE = 235;
+const GREY_CHROMA = 24;
+const MIN_SATURATION = 0.45;
+const MAX_SATURATION = 0.85;
+const MIN_LIGHTNESS = 0.20;
+const MAX_LIGHTNESS = 0.42;
+const BORDER_STEP = 0.16;
 export const NEUTRAL: Palette = Object.freeze<Palette>({ background: [40, 40, 40], border: [88, 88, 88], text: [255, 255, 255] });
 export const SLICE_CARDS = 40;
 export const MAX_DECODES = 4;
@@ -71,12 +71,12 @@ export function dominant(data: ArrayLike<number>, width: number, height: number)
     const mean = (sum: number) => Math.floor((2 * sum + n) / (2 * n));
     return [mean(sumR[best] || 0), mean(sumG[best] || 0), mean(sumB[best] || 0)];
 }
-export function textContrast(rgb: RGB, white: boolean) {
+function textContrast(rgb: RGB, white: boolean) {
     const channel = (v: number) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
     const l = 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]);
     return white ? 1.05 / (l + 0.05) : (l + 0.05) / 0.05;
 }
-export function hsl(hue: number, saturation: number, lightness: number): RGB {
+function hsl(hue: number, saturation: number, lightness: number): RGB {
     const c = (1 - Math.abs(2 * lightness - 1)) * saturation;
     const x = c * (1 - Math.abs((hue % 2) - 1));
     const m = lightness - c / 2;

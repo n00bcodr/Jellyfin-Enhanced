@@ -8,6 +8,15 @@
   }
   var SEERR_LOG = "🪼 Jellyfin Enhanced:";
 
+  // client/src/features/seerr/discovery/style-once.ts
+  function injectStyleOnce(id, css) {
+    if (typeof document === "undefined" || !document.head || document.getElementById(id)) return;
+    const style = document.createElement("style");
+    style.id = id;
+    style.textContent = css;
+    document.head.appendChild(style);
+  }
+
   // client/src/features/seerr/details/domain/json.ts
   function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -287,6 +296,7 @@
           if (retryCount >= CONFIG.retry.maxAttempts) {
             console.warn(`${logPrefix} Max retry attempts reached, showing retry UI`);
             paused = true;
+            options.onGiveUp?.();
             showRetryRow();
             return false;
           }
@@ -449,10 +459,104 @@
     return { setupInfiniteScroll: setupInfiniteScroll2, cleanupInfiniteScroll: cleanupInfiniteScroll2 };
   }
 
+  // client/src/features/seerr/details/scroll/card-batches.ts
+  var BUILD_SLICE_MS = 8;
+  function createYield() {
+    if (typeof MessageChannel === "undefined") return () => new Promise((resolve) => setTimeout(resolve, 0));
+    const channel = new MessageChannel();
+    const waiters = [];
+    channel.port1.onmessage = () => waiters.shift()?.();
+    return () => new Promise((resolve) => {
+      waiters.push(resolve);
+      channel.port2.postMessage(null);
+    });
+  }
+  function firstSizedBox(elements) {
+    for (const element of elements) {
+      const box = element?.getBoundingClientRect();
+      if (box && box.width > 0 && box.height > 0) return box;
+    }
+    return null;
+  }
+  function createCardBatches(JE2) {
+    const yieldToBrowser = createYield();
+    function cardsInView2(container, options = {}) {
+      if (!container.isConnected) return 0;
+      const rect = container.getBoundingClientRect();
+      if (options.horizontal) {
+        const row = firstSizedBox([container, container.closest(".emby-scroller"), container.closest(".verticalSection")]);
+        if (!row || row.bottom <= 0 || row.top >= window.innerHeight) return 0;
+        let last = container.lastElementChild;
+        while (last && !last.classList.contains("card")) last = last.previousElementSibling;
+        const end = last ? last.getBoundingClientRect().right : rect.left;
+        const gapPx2 = window.innerWidth * 1.5 - end;
+        return gapPx2 > 0 ? cardsNeeded(container, { deficitPx: gapPx2, horizontal: true }, Infinity) : 0;
+      }
+      const gapPx = window.innerHeight * 1.5 - rect.bottom;
+      return gapPx > 0 ? cardsNeeded(container, { deficitPx: gapPx }, Infinity) : 0;
+    }
+    async function appendInSlices2(container, items, createCard, options = {}) {
+      const { syncCount = 0, isCurrent = () => true } = options;
+      const iterator = items[Symbol.iterator]();
+      let next = iterator.next();
+      const build = (fragment, minCount, budgetMs) => {
+        const start = performance.now();
+        let count = 0;
+        while (!next.done && (count < minCount || performance.now() - start < budgetMs)) {
+          const card = createCard(next.value);
+          next = iterator.next();
+          if (card) {
+            fragment.appendChild(card);
+            count++;
+          }
+        }
+        return count;
+      };
+      let pending = document.createDocumentFragment();
+      let syncCards = [];
+      let settled = false;
+      try {
+        let appended = 0;
+        if (syncCount > 0) {
+          appended = build(pending, syncCount, 0);
+          if (appended > 0) {
+            syncCards = Array.from(pending.children);
+            container.appendChild(pending);
+          }
+          pending = document.createDocumentFragment();
+        }
+        let built = build(pending, 0, BUILD_SLICE_MS);
+        while (!next.done) {
+          await yieldToBrowser();
+          if (!isCurrent()) {
+            settled = true;
+            return appended;
+          }
+          built += build(pending, 1, BUILD_SLICE_MS);
+        }
+        if (built > 0) container.appendChild(pending);
+        settled = true;
+        return appended + built;
+      } finally {
+        if (pending.firstChild) JE2.jellyseerrUI?.releasePosters?.(pending);
+        if (!settled && syncCards.length > 0) {
+          syncCards.forEach((card) => card.remove());
+          JE2.jellyseerrUI?.releasePosters?.();
+        }
+      }
+    }
+    return { cardsInView: cardsInView2, appendInSlices: appendInSlices2 };
+  }
+
+  // client/src/features/seerr/details/scroll/section-message.css
+  var section_message_default = "/* The line that says Seerr did not answer, with its retry button: the scroll engine's retry row (Seerr search and the\n   discovery sections) and the discovery sections' own message rows. */\n.jellyseerr-section-message { display: flex; flex-wrap: wrap; align-items: center; gap: .6em 1em; padding: .9em 0; color: var(--jf-palette-text-secondary, rgba(255,255,255,.7)); }\n.jellyseerr-section-message-action { margin: 0; flex: none; }\n.jellyseerr-section-message-inline { display: inline-flex; flex-direction: column; justify-content: center; vertical-align: middle; white-space: normal; padding: 1em 1.5em; max-width: 14em; text-align: center; }\n";
+
   // client/src/features/seerr/details/scroll/seamless-scroll-entry.ts
   var JE = bridgeOrNew();
   var { setupInfiniteScroll, cleanupInfiniteScroll } = createScrollEngine(JE);
-  JE.seamlessScroll = { createDeduplicator, cardsNeeded, setupInfiniteScroll, cleanupInfiniteScroll, CONFIG };
+  var { cardsInView, appendInSlices } = createCardBatches(JE);
+  JE.seamlessScroll = { createDeduplicator, cardsNeeded, cardsInView, appendInSlices, setupInfiniteScroll, cleanupInfiniteScroll, CONFIG };
+  injectStyleOnce("jellyseerr-section-message-styles", section_message_default);
 })();
 })();
 //# sourceMappingURL=seamless-scroll.js.map

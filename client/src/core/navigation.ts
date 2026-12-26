@@ -59,6 +59,15 @@ export function createNavigation(deps: NavigationDependencies) {
             entry.callback(view, element, hash, entry.options.fetchItem ? deps.fetchItem(hash) : null, event);
         } catch (error) { deps.report('Error in view handler', error); }
     }
+    /** Runs the view handlers that are registered; a newer run ends an older one. */
+    function notifyViewHandlers(view: string | null | undefined, element: Element | null | undefined,
+        hash: string | undefined, event: Event | null): void {
+        const generation = ++viewGeneration;
+        for (const entry of [...views]) {
+            if (generation !== viewGeneration) break;
+            if (views.has(entry)) invoke(entry, view, element, hash, event);
+        }
+    }
     const navigation = {
         onNavigate(callback: NavigateCallback): () => void {
             const entry = {};
@@ -71,6 +80,13 @@ export function createNavigation(deps: NavigationDependencies) {
             views.add(entry);
             if (options.immediate) invoke(entry, deps.currentView(), deps.currentElement(), deps.hash(), null);
             return () => { views.delete(entry); };
+        },
+        /**
+         * Runs the view handlers again for the view shown now, as its show would: for a page the host drew again in
+         * place, which sends no viewshow (a details page whose title arrived). `element`: the view's, when known.
+         */
+        replayViewShow(element?: Element | null): void {
+            notifyViewHandlers(deps.currentView() || undefined, element || deps.currentElement(), deps.hash(), null);
         },
         getCurrentView: () => deps.currentView(),
         /**
@@ -120,14 +136,7 @@ export function createNavigation(deps: NavigationDependencies) {
                 catch (error) { deps.report('Error in onNavigate callback', error); }
             }
         },
-        notifyViewHandlers(view: string | null | undefined, element: Element | null | undefined,
-            hash: string | undefined, event: Event | null): void {
-            const generation = ++viewGeneration;
-            for (const entry of [...views]) {
-                if (generation !== viewGeneration) break;
-                if (views.has(entry)) invoke(entry, view, element, hash, event);
-            }
-        }
+        notifyViewHandlers
     };
 }
 export type Navigation = ReturnType<typeof createNavigation>['navigation'];

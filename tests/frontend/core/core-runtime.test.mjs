@@ -122,6 +122,26 @@ test('silent first adoption invalidates anonymous leases and retains userScopedK
     user = null; JE.session.checkNow('logout'); assert.equal(resets, 1);
 });
 
+// The code of the discovery pages is not loaded here, as on Home after a reload.
+test('what somebody looked up on a discovery page leaves the tab with them, on every page', t => {
+    let user = null;
+    const h = createHarness({ apiClient: { getCurrentUserId: () => user, serverId: () => 'one' } });
+    t.after(() => h.close());
+    const store = h.window.sessionStorage;
+    const lookedUp = who => store.setItem(`je-discovery-resolution-v2:one:${who}:person`, '{}');
+    const left = () => Object.keys(store).filter(key => key.startsWith('je-discovery')).sort();
+    lookedUp('a'); lookedUp('b'); store.setItem('je-discovery-resolution:one:person', '{}'); store.setItem('other', '1');
+    for (const module of ['navigation', 'session']) h.load(`core/${module}.js`);
+    user = 'a'; h.JE.session.checkNow('first');
+    assert.deepEqual(left(), ['je-discovery-resolution-v2:one:a:person'], 'a reload keeps their own');
+    user = 'b'; h.JE.session.checkNow('switch');
+    assert.deepEqual(left(), []);
+    lookedUp('b');
+    user = null; h.JE.session.checkNow('logout');
+    assert.deepEqual(left(), []);
+    assert.equal(store.getItem('other'), '1');
+});
+
 test('inherited auth method preserves receiver, extra arguments, return and secondary client isolation', t => {
     const { JE, window } = setup(t);
     const prototype = {
@@ -312,6 +332,19 @@ test('nested Emby original handler supersedes outer view and keeps each raw even
     document.addEventListener('viewshow', () => window.Emby.Page.onViewShow('outer'));
     document.dispatchEvent(new window.CustomEvent('viewshow'));
     assert.deepEqual(seen, [['inner', null]]);
+});
+
+test('replayViewShow runs the view handlers again for the page shown now, with the element it is given', async t => {
+    const { JE, document } = setup(t, { html: '<div id="itemDetailPage" class="page"></div><div id="other"></div>', url: 'http://jellyfin.test/web/#/details?id=1' });
+    const seen = [];
+    const off = JE.core.navigation.onViewPage((_view, element, hash, _item, event) => seen.push([element?.id, hash, event]));
+    const other = document.getElementById('other');
+    JE.core.navigation.replayViewShow(other);
+    assert.deepEqual(seen, [['other', '#/details?id=1', null]]);
+    JE.core.navigation.replayViewShow();
+    assert.equal(seen.length, 2);
+    off(); JE.core.navigation.replayViewShow(other);
+    assert.equal(seen.length, 2, 'only registered handlers run');
 });
 
 test('fallback view delivery hands off to a late Emby router without duplicate notifications', t => {

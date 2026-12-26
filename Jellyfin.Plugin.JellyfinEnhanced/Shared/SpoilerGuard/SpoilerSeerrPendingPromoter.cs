@@ -30,10 +30,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
     //   1. _pendingUsersByKey maps "tv:{tmdb}"/"movie:{tmdb}" -> the set of
     //      users who actually have that key pending. A sweep only ever touches
     //      those users (usually exactly one) — never the whole user table.
-    //   2. Sweeps are coalesced per key: one in-flight sweep at a time, a
-    //      rerun flag for events that arrive mid-sweep, and a short settle
-    //      delay so an import burst collapses into a single sweep instead of
-    //      one library read + file RMW per event.
+    //   2. Sweeps are coalesced per key: one in-flight sweep at a time, the
+    //      items that arrive meanwhile wait for it (each once, however many
+    //      events it raises), and a short settle delay so an import burst
+    //      collapses into a single sweep instead of one library read + file
+    //      RMW per event.
     //   3. Keys are UNREGISTERED once no user holds them anymore (promotion,
     //      user delete, or pending-DELETE endpoint), so a promoted show stops
     //      costing anything on subsequent library events. The gate is a pure
@@ -48,18 +49,38 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
     public sealed class SpoilerSeerrPendingPromoter : IHostedService
     {
         // Populated on StartAsync from the per-user spoilerblur.json files and
-        // kept in sync by the controller endpoints + the sweeps below.
-        private static readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, byte>> _pendingUsersByKey
+        // kept in sync by ChangeGuards, the document endpoint and the sweeps below.
+        // A key is here only while its set has a user. The sets are read and changed
+        // under _pendingUsersGate, for nothing but that; whether a key is here at all
+        // is asked without it, on every library event.
+        private static readonly ConcurrentDictionary<string, HashSet<Guid>> _pendingUsersByKey
             = new(StringComparer.OrdinalIgnoreCase);
 
-        // Per-key sweep coalescing. _sweepRunning holds keys with an active
-        // background sweep; _sweepRerun holds keys that saw another library
-        // event while their sweep was running (or scheduled) and need one more
-        // pass afterwards.
-        private static readonly ConcurrentDictionary<string, byte> _sweepRunning
-            = new(StringComparer.OrdinalIgnoreCase);
-        private static readonly ConcurrentDictionary<string, byte> _sweepRerun
-            = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly Lock _pendingUsersGate = new();
+
+        // The reading of the files at the start, which Jellyfin does not wait for. Who asks whether a title is awaited does,
+        // so that one that arrives right after a start is guarded like any other.
+        private static volatile Task _read = Task.CompletedTask;
+
+        // Who stopped waiting for a title while the files were read: what the reading saw of them is out of date. Null while
+        // nothing is read. Under _pendingUsersGate.
+        private static HashSet<(string Key, Guid User)>? _withdrawn;
+
+        private static ConcurrentDictionary<string, HashSet<Guid>> PendingUsers()
+        {
+            if (!_read.IsCompleted) _read.Wait();
+            return _pendingUsersByKey;
+        }
+
+        // Per-key sweep coalescing: a key is here while its background sweep is
+        // active, with the items (id and name) that arrived and still wait for
+        // it. One TMDB id can be several items, a copy per library, and a user
+        // may see only one of them, so every item gets its turn. Guarded by a
+        // lock on itself; the keys are pending keys, so those are bounded too.
+        private readonly Dictionary<string, Dictionary<Guid, string>> _arrivals = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>How many items may wait for one key's sweep; one over it is retried at its next library event.</summary>
+        internal const int MaxWaitingItems = 100;
 
         // How long a scheduled sweep waits before running. Two purposes:
         // lets the burst of ItemAdded/ItemUpdated events a season import
@@ -72,46 +93,87 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         /// <summary>The settle delay before a scheduled sweep runs (tests shorten it).</summary>
         internal TimeSpan SweepSettleDelay { get; set; } = TimeSpan.FromMilliseconds(SweepSettleDelayMs);
 
+        /// <summary>How long until what could not be read at the start is tried again (tests shorten it).</summary>
+        internal TimeSpan ReadAgainAfter { get; set; } = TimeSpan.FromSeconds(5);
+
         // Sweeps this instance scheduled and that have not finished yet. StopAsync
         // cancels the waiting ones and awaits the rest, so no sweep reads or writes
-        // user files after the service has stopped.
+        // user files after the service has stopped. The reading at the start is among them, until every file is read.
         private readonly ConcurrentDictionary<Task, byte> _activeSweeps = new();
         private readonly CancellationTokenSource _stopping = new();
 
-        // Exposed so the controller's POST/DELETE endpoints can keep the gate
-        // accurate without coupling to the hosted-service instance.
+        // Files another program held when the server started, by user. Tried again in the background until they are read.
+        private readonly ConcurrentDictionary<Guid, string> _unread = new();
+
+        // The folder with the users' folders could not be listed: neither is known who has a file. Tried again as well.
+        private volatile bool _unlisted;
+
+        /// <summary>Notes that a user waits for a title. Doing it again is harmless.</summary>
+        /// <param name="pendingKey">The title, as <c>tv:{tmdb}</c> or <c>movie:{tmdb}</c>.</param>
+        /// <param name="userId">The user.</param>
         public static void RegisterPending(string pendingKey, Guid userId)
         {
             if (string.IsNullOrEmpty(pendingKey) || userId == Guid.Empty) return;
-            var users = _pendingUsersByKey.GetOrAdd(
-                pendingKey, _ => new ConcurrentDictionary<Guid, byte>());
-            users.TryAdd(userId, 0);
+            lock (_pendingUsersGate)
+            {
+                _withdrawn?.Remove((pendingKey, userId));
+                _pendingUsersByKey.GetOrAdd(pendingKey, static _ => []).Add(userId);
+            }
         }
 
+        /// <summary>Notes that a user no longer waits for a title.</summary>
+        /// <param name="pendingKey">The title, as <c>tv:{tmdb}</c> or <c>movie:{tmdb}</c>.</param>
+        /// <param name="userId">The user.</param>
         public static void UnregisterPending(string pendingKey, Guid userId)
         {
             if (string.IsNullOrEmpty(pendingKey) || userId == Guid.Empty) return;
-            if (!_pendingUsersByKey.TryGetValue(pendingKey, out var users)) return;
-            users.TryRemove(userId, out _);
-            if (users.IsEmpty)
+            lock (_pendingUsersGate)
             {
-                // Remove the key, but atomically: a concurrent RegisterPending
-                // could add a user to `users` between our IsEmpty check and the
-                // removal, which would strand that user's pending row (no sweep
-                // until restart). TryRemove(KeyValuePair) only deletes if the
-                // mapped set is STILL the same (now-empty) instance; if a racer
-                // swapped in a fresh set via GetOrAdd, or repopulated this one,
-                // the delete is refused. Re-check the recovered set and merge
-                // any late arrivals back so nothing is lost.
-                if (((ICollection<KeyValuePair<string, ConcurrentDictionary<Guid, byte>>>)_pendingUsersByKey)
-                        .Remove(new KeyValuePair<string, ConcurrentDictionary<Guid, byte>>(pendingKey, users))
-                    && !users.IsEmpty)
+                _withdrawn?.Add((pendingKey, userId));
+                if (_pendingUsersByKey.TryGetValue(pendingKey, out var users) && users.Remove(userId) && users.Count == 0) _pendingUsersByKey.TryRemove(pendingKey, out _);
+            }
+        }
+
+        /// <summary>Whether any user waits for a title.</summary>
+        /// <param name="pendingKey">The title, as <c>tv:{tmdb}</c> or <c>movie:{tmdb}</c>.</param>
+        /// <returns>True when one does.</returns>
+        internal static bool IsAwaited(string pendingKey) => PendingUsers().ContainsKey(pendingKey);
+
+        /// <summary>Every title a user waits for.</summary>
+        /// <returns>The titles, as <c>tv:{tmdb}</c> or <c>movie:{tmdb}</c>.</returns>
+        internal static IReadOnlySet<string> AwaitedKeys() => PendingUsers().Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        private static Guid[] UsersWaitingFor(string pendingKey)
+        {
+            lock (_pendingUsersGate) return _pendingUsersByKey.TryGetValue(pendingKey, out var users) ? [.. users] : [];
+        }
+
+        /// <summary>
+        /// Changes a user's guards, and with them whether the user waits for a title. Both happen under the file's lock:
+        /// otherwise a request that takes the title off the list could undo the registration of one that has just put it
+        /// back, and nobody would look for that user until a restart.
+        /// </summary>
+        /// <param name="configManager">The user files.</param>
+        /// <param name="userId">The user.</param>
+        /// <param name="pendingKey">The title the change is about.</param>
+        /// <param name="change">Changes the state and returns more than 0 to save it.</param>
+        /// <returns>What <paramref name="change"/> returned.</returns>
+        internal static int ChangeGuards(UserConfigurationManager configManager, Guid userId, string pendingKey, Func<UserSpoilerBlur, int> change)
+        {
+            var userKey = userId.ToString("N");
+            const string FileName = Features.SpoilerGuard.Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
+            lock (configManager.GetUserFileLock(userKey, FileName))
+            {
+                var waits = false;
+                var changed = configManager.RmwUserConfiguration<UserSpoilerBlur>(userKey, FileName, state =>
                 {
-                    foreach (var lateUser in users.Keys)
-                    {
-                        RegisterPending(pendingKey, lateUser);
-                    }
-                }
+                    var result = change(state);
+                    waits = state.PendingTmdb.ContainsKey(pendingKey);
+                    return result;
+                });
+                if (waits) RegisterPending(pendingKey, userId);
+                else UnregisterPending(pendingKey, userId);
+                return changed;
             }
         }
 
@@ -119,6 +181,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         private readonly IUserManager _userManager;
         private readonly UserConfigurationManager _configManager;
         private readonly IApplicationPaths _appPaths;
+        private readonly SpoilerUserResolver _spoilerResolver;
         private readonly Logger _logger;
 
         public SpoilerSeerrPendingPromoter(
@@ -126,12 +189,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             IUserManager userManager,
             UserConfigurationManager configManager,
             IApplicationPaths appPaths,
-            Logger logger)
+            Logger logger,
+            SpoilerUserResolver spoilerResolver)
         {
             _libraryManager = libraryManager;
             _userManager = userManager;
             _configManager = configManager;
             _appPaths = appPaths;
+            _spoilerResolver = spoilerResolver;
             _logger = logger;
         }
 
@@ -139,14 +204,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         {
             // Repopulate the in-memory gate from disk so a restart doesn't
             // silently break promotion for users with already-pending entries.
-            try
+            var read = new Task(() =>
             {
-                ScanExistingPendingKeys();
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning($"SpoilerSeerrPromoter: startup scan failed (gate may miss already-pending entries until next write): {ex.Message}");
-            }
+                try
+                {
+                    ScanExistingPendingKeys();
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning($"SpoilerSeerrPromoter: startup scan failed (gate may miss already-pending entries until next write): {ex.Message}");
+                }
+                finally
+                {
+                    lock (_pendingUsersGate) _withdrawn = null;
+                }
+            });
+            lock (_pendingUsersGate) _withdrawn = [];
+            _read = read;
+            read.Start(TaskScheduler.Default);
             _libraryManager.ItemAdded += OnItemAdded;
             // ItemAdded fires before Jellyfin's TMDB provider has fetched
             // metadata — ProviderIds.Tmdb is typically empty at that moment.
@@ -156,6 +231,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             // double-fire on items that arrive with metadata already in
             // place is harmless.
             _libraryManager.ItemUpdated += OnItemAdded;
+            _spoilerResolver.Arriving.Met += OnMet;
+            // Which titles are there before anything new arrives, and which of them somebody still waits for because the
+            // server stopped before their guard was written.
+            RunInBackground(async () =>
+            {
+                await read.ConfigureAwait(false);
+                if (JellyfinEnhanced.Instance?.Configuration is { SpoilerBlurEnabled: true } cfg && (cfg.SpoilerAutoEnableOnLibraryAdd || !_pendingUsersByKey.IsEmpty)) _spoilerResolver.Arriving.Read();
+                await ReadTheRestAsync().ConfigureAwait(false);
+            });
+
             return Task.CompletedTask;
         }
 
@@ -163,6 +248,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         {
             _libraryManager.ItemAdded -= OnItemAdded;
             _libraryManager.ItemUpdated -= OnItemAdded;
+            _spoilerResolver.Arriving.Met -= OnMet;
             _stopping.Cancel();
             try
             {
@@ -184,17 +270,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
         }
 
-        // Best-effort startup scan — corrupt or missing files are skipped on
-        // purpose: the gate is a performance optimization, not a correctness
-        // invariant.
-        private void ScanExistingPendingKeys()
+        // Best-effort startup scan: a damaged or missing file is skipped. Its
+        // owner waits for nothing until the next change of their list.
+        private int ScanExistingPendingKeys()
         {
             var baseDir = Path.Combine(
                 _appPaths.PluginsPath, "configurations", "Jellyfin.Plugin.JellyfinEnhanced");
-            if (!Directory.Exists(baseDir)) return;
+            string[] folders;
+            _unlisted = true;
+            try
+            {
+                folders = Directory.GetDirectories(baseDir);
+            }
+            catch (DirectoryNotFoundException)
+            {
+                folders = [];
+            }
 
             int users = 0, keys = 0;
-            foreach (var userDir in Directory.EnumerateDirectories(baseDir))
+            foreach (var userDir in folders)
             {
                 // Per-user dirs are named with the N-format user GUID; skip
                 // anything else (stale dirs, unrelated folders).
@@ -202,55 +296,112 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 if (!Guid.TryParseExact(dirName, "N", out var userId)) continue;
 
                 var path = Path.Combine(userDir, Features.SpoilerGuard.Services.SpoilerBlurImageFilter.SpoilerBlurFileName);
-                if (!File.Exists(path)) continue;
-                users++;
                 try
                 {
-                    var json = File.ReadAllText(path);
-                    if (string.IsNullOrWhiteSpace(json)) continue;
-                    var state = JsonConvert.DeserializeObject<UserSpoilerBlur>(json);
-                    if (state?.PendingTmdb == null) continue;
-                    foreach (var key in state.PendingTmdb.Keys)
-                    {
-                        if (string.IsNullOrEmpty(key)) continue;
-                        RegisterPending(key, userId);
-                        keys++;
-                    }
+                    if (!UserConfigurationManager.IsThere(path)) continue;
+                    users++;
+                    keys += RegisterFrom(path, userId);
                 }
                 catch (Exception ex)
                 {
+                    if (ex is IOException or UnauthorizedAccessException) _unread[userId] = path;
                     _logger.Warning($"SpoilerSeerrPromoter: skipping unreadable {path}: {ex.GetType().Name}");
                 }
             }
+            _unlisted = false;
             if (keys > 0)
             {
                 _logger.Info($"SpoilerSeerrPromoter: gate primed with {keys} pending key(s) across {users} user file(s)");
             }
+
+            return keys;
         }
 
-        private void OnItemAdded(object? sender, ItemChangeEventArgs e)
+        private static int RegisterFrom(string path, Guid userId)
+        {
+            // As UserConfigurationManager reads it: a null in another field is an older version's "not set".
+            var state = JsonConvert.DeserializeObject<UserSpoilerBlur>(UserConfigurationManager.ReadText(path), new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore });
+            var keys = state?.PendingTmdb?.Keys.Where(key => !string.IsNullOrEmpty(key)).ToList() ?? [];
+            foreach (var key in keys)
+            {
+                // Requests are answered while the server starts, and one may have taken the title off the list since the file was read.
+                lock (_pendingUsersGate) if (_withdrawn?.Contains((key, userId)) != true) RegisterPending(key, userId);
+            }
+
+            return keys.Count;
+        }
+
+        // Not at the library's events: a folder on a drive that is away can take long to answer, and a scan would wait for it.
+        private async Task ReadTheRestAsync()
+        {
+            var looked = true;
+            try
+            {
+                while (_unlisted || !_unread.IsEmpty || !looked)
+                {
+                    await Task.Delay(ReadAgainAfter, _stopping.Token).ConfigureAwait(false);
+                    // A title may have come before it was known that somebody waits for it.
+                    if (ReadTheUnread()) looked = false;
+                    if (!looked) looked = _spoilerResolver.Arriving.ReadWaitedFor();
+                }
+            }
+            catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+            {
+                // The next start reads them.
+            }
+        }
+
+        // Whether somebody who was not known before waits for a title.
+        private bool ReadTheUnread()
+        {
+            var keys = 0;
+            if (_unlisted)
+            {
+                try
+                {
+                    keys = ScanExistingPendingKeys();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return false;
+                }
+            }
+
+            foreach (var (userId, path) in _unread)
+            {
+                try
+                {
+                    keys += RegisterFrom(path, userId);
+                    _unread.TryRemove(userId, out _);
+                }
+                catch (Exception ex)
+                {
+                    // Still held, or in a folder that does not open: tried again. One that is gone has nothing to say, and a
+                    // damaged one is skipped, as at the start: nobody else waits for it.
+                    if (ex is FileNotFoundException or DirectoryNotFoundException or not (IOException or UnauthorizedAccessException)) _unread.TryRemove(userId, out _);
+                }
+            }
+
+            return keys > 0;
+        }
+
+        private void OnItemAdded(object? sender, ItemChangeEventArgs e) => Consider(e?.Item);
+
+        private void OnMet(BaseItem item, bool isNew) => Consider(item);
+
+        private void Consider(BaseItem? item)
         {
             try
             {
                 var cfg = JellyfinEnhanced.Instance?.Configuration;
                 if (cfg?.SpoilerBlurEnabled != true) return;
 
-                var item = e?.Item;
-                if (item is not Series && item is not Movie) return;
-
-                if (item.ProviderIds == null
-                    || !item.ProviderIds.TryGetValue("Tmdb", out var tmdbId)
-                    || string.IsNullOrEmpty(tmdbId))
-                {
-                    return;
-                }
-                var mediaType = item is Series ? "tv" : "movie";
-                var pendingKey = $"{mediaType}:{tmdbId}";
+                if (item == null || ArrivingTitles.KeyOf(item) is not { } pendingKey) return;
 
                 // Fast-path gate: if NO user has this key pending, we're done —
                 // this is the path every library event for non-pending items
                 // takes, so it must stay allocation- and I/O-free.
-                if (!_pendingUsersByKey.ContainsKey(pendingKey)) return;
+                if (!IsAwaited(pendingKey)) return;
 
                 ScheduleSweep(pendingKey, item.Id, item.Name ?? string.Empty, item is Series);
             }
@@ -261,69 +412,96 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         }
 
         // Coalesced background sweep scheduler. At most one sweep per key runs
-        // at a time; events that arrive while one is running (or settling) set
-        // the rerun flag and are folded into a single follow-up pass. This is
-        // what keeps a rapid-fire episode import (Series ItemUpdated storms)
-        // from turning into dozens of concurrent library reads + file RMWs
-        // racing the scanner.
+        // at a time; items that arrive while one is running (or settling) are
+        // swept by it before it ends. This is what keeps a rapid-fire episode
+        // import (Series ItemUpdated storms) from turning into dozens of
+        // concurrent library reads + file RMWs racing the scanner.
         private void ScheduleSweep(string pendingKey, Guid itemId, string itemName, bool isSeries)
         {
             var stopping = _stopping.Token;
             if (stopping.IsCancellationRequested) return;
-            _sweepRerun[pendingKey] = 0;
-            if (!_sweepRunning.TryAdd(pendingKey, 0)) return; // active sweep picks up the rerun flag
+            lock (_arrivals)
+            {
+                if (_arrivals.TryGetValue(pendingKey, out var waiting))
+                {
+                    if (waiting.Count < MaxWaitingItems || waiting.ContainsKey(itemId)) waiting[itemId] = itemName;
+                    else _logger.Warning($"SpoilerSeerrPromoter: {MaxWaitingItems} items already wait for {pendingKey}; {itemId} is left for its next library event.");
+                    return;
+                }
 
-            var sweep = Task.Run(async () =>
+                _arrivals[pendingKey] = new Dictionary<Guid, string> { [itemId] = itemName };
+            }
+
+            RunInBackground(async () =>
             {
                 try
                 {
                     await Task.Delay(SweepSettleDelay, stopping).ConfigureAwait(false);
-                    while (!stopping.IsCancellationRequested && _sweepRerun.TryRemove(pendingKey, out _))
+                    while (TakeArrivals(pendingKey) is { } items)
                     {
-                        SweepPendingUsers(pendingKey, itemId, itemName, isSeries);
+                        foreach (var (id, name) in items)
+                        {
+                            stopping.ThrowIfCancellationRequested();
+                            SweepPendingUsers(pendingKey, id, name, isSeries);
+                        }
                     }
                 }
                 catch (OperationCanceledException) when (stopping.IsCancellationRequested)
                 {
-                    // Stopped while settling; the pending keys stay on disk for the next start.
+                    // Stopped; the pending keys stay on disk for the next start, and nothing is scheduled any more.
                 }
                 catch (Exception ex)
                 {
+                    lock (_arrivals) _arrivals.Remove(pendingKey);
                     _logger.Warning($"SpoilerSeerrPromoter: sweep for {pendingKey} failed: {ex.Message}");
+                }
+            });
+        }
+
+        // Work that reports its end only once it is off the list: who waits for it goes on in the thread that ended it, and
+        // would go round for ever over a finished one that this thread has yet to take off.
+        private void RunInBackground(Func<Task> work)
+        {
+            var ended = new TaskCompletionSource();
+            _activeSweeps.TryAdd(ended.Task, 0);
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await work().ConfigureAwait(false);
                 }
                 finally
                 {
-                    _sweepRunning.TryRemove(pendingKey, out _);
-                    // Late-arrival race: an event may have set the rerun flag
-                    // after the loop's last check but before the running flag
-                    // cleared. Reschedule so it isn't lost.
-                    if (_sweepRerun.ContainsKey(pendingKey) && _pendingUsersByKey.ContainsKey(pendingKey))
-                    {
-                        ScheduleSweep(pendingKey, itemId, itemName, isSeries);
-                    }
+                    _activeSweeps.TryRemove(ended.Task, out _);
+                    ended.SetResult();
                 }
             }, CancellationToken.None);
-            _activeSweeps.TryAdd(sweep, 0);
-            _ = sweep.ContinueWith(finished => _activeSweeps.TryRemove(finished, out _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+
+        // The items waiting for a key's sweep, or null when none is left, which ends the sweep: the next item starts another.
+        private Dictionary<Guid, string>? TakeArrivals(string pendingKey)
+        {
+            lock (_arrivals)
+            {
+                var waiting = _arrivals[pendingKey];
+                if (waiting.Count == 0)
+                {
+                    _arrivals.Remove(pendingKey);
+                    return null;
+                }
+
+                _arrivals[pendingKey] = new Dictionary<Guid, string>();
+                return waiting;
+            }
         }
 
         private void SweepPendingUsers(string pendingKey, Guid itemId, string itemName, bool isSeries)
         {
-            if (!_pendingUsersByKey.TryGetValue(pendingKey, out var users)) return;
-
-            // Snapshot: the set can be mutated concurrently by the controller.
-            foreach (var userId in users.Keys.ToArray())
+            foreach (var userId in UsersWaitingFor(pendingKey))
             {
                 try
                 {
-                    var outcome = PromoteForUser(userId, itemId, pendingKey, itemName, isSeries);
-                    if (outcome != PromotionOutcome.StillPending)
-                    {
-                        // Promoted, already gone, or user deleted — either way
-                        // this user no longer holds the pending key, so stop
-                        // sweeping them for it.
-                        UnregisterPending(pendingKey, userId);
-                    }
+                    PromoteForUser(userId, itemId, pendingKey, itemName, isSeries);
                 }
                 catch (Exception ex)
                 {
@@ -333,17 +511,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
         }
 
-        private enum PromotionOutcome
-        {
-            Promoted,      // pending row consumed (or already promoted earlier)
-            NotPending,    // user deleted / file no longer has the key
-            StillPending,  // user can't see the item yet — retry on later events
-        }
-
-        private PromotionOutcome PromoteForUser(Guid userId, Guid itemId, string pendingKey, string itemName, bool isSeries)
+        // A user who cannot see the item yet keeps waiting and is retried on later events; one whose file no longer
+        // has the key (promoted while it was recorded, or removed by the user) stops waiting in ChangeGuards.
+        private void PromoteForUser(Guid userId, Guid itemId, string pendingKey, string itemName, bool isSeries)
         {
             var jUser = _userManager.GetUserById(userId);
-            if (jUser == null) return PromotionOutcome.NotPending;
+            if (jUser == null)
+            {
+                UnregisterPending(pendingKey, userId);
+                return;
+            }
 
             // Library-access gate: if the user can't see the item (filtered
             // by library access), don't promote — they'd never see a card
@@ -356,19 +533,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             catch (Exception ex)
             {
                 _logger.Warning($"SpoilerSeerrPromoter: GetItemById({itemId},{userId}) threw {ex.GetType().Name}: {ex.Message}");
-                return PromotionOutcome.StillPending;
+                return;
             }
-            if (visibleItem == null) return PromotionOutcome.StillPending;
+            // A refresh since the event may have made it another title: the request keeps waiting for the real one.
+            if (visibleItem == null || ArrivingTitles.KeyOf(visibleItem) != pendingKey) return;
 
-            var userKey = userId.ToString("N");
-            var fileName = Features.SpoilerGuard.Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
             var itemKey = itemId.ToString("N");
+            var versions = isSeries ? [] : _spoilerResolver.VisibleMovieVersions(itemId, jUser);
 
             try
             {
                 var stillHadPending = new[] { false };
-                _configManager.RmwUserConfiguration<UserSpoilerBlur>(
-                    userKey, fileName, state =>
+                ChangeGuards(
+                    _configManager, userId, pendingKey, state =>
                     {
                         if (!state.PendingTmdb.Remove(pendingKey)) return 0;
                         stillHadPending[0] = true;
@@ -384,31 +561,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                         }
                         else
                         {
-                            if (state.Movies.ContainsKey(itemKey)) return 1;
-                            state.Movies[itemKey] = new SpoilerBlurMovieEntry
-                            {
-                                MovieId = itemKey,
-                                MovieName = itemName,
-                                EnabledAt = DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
-                            };
+                            MovieGuardEntries.Add(state, versions, itemName);
                         }
                         return 1;
                     });
                 if (stillHadPending[0])
                 {
                     _logger.Info($"SpoilerSeerrPromoter: promoted {pendingKey} -> {(isSeries ? "series" : "movie")} {itemKey} for user {userId}");
-                    return PromotionOutcome.Promoted;
                 }
-                // File no longer holds the key (promoted via the controller's
-                // TOCTOU path, or removed by the user) — nothing to do.
-                return PromotionOutcome.NotPending;
             }
             catch (InvalidDataException ex)
             {
                 _logger.Warning($"SpoilerSeerrPromoter: skipping {userId}/{pendingKey} due to corrupt spoilerblur.json: {ex.Message}");
                 // Strict read will keep failing until the file is repaired;
                 // keep the user registered so repair + a later event recovers.
-                return PromotionOutcome.StillPending;
             }
         }
     }

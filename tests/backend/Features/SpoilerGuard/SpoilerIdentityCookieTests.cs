@@ -17,11 +17,12 @@ namespace JE.Tests.Features.SpoilerGuard;
 [Collection("Plugin singleton")]
 public class SpoilerIdentityCookieTests
 {
-    private static async Task<string> SetCookieAfter(SpoilerIdentityService markers, Guid user, string? cookie)
+    private static async Task<string> SetCookieAfter(SpoilerIdentityService markers, Guid user, string? cookie, Action<HttpRequest>? how = null)
     {
         var filter = new SpoilerIdentityTagFilter(markers, null!, new NativePosterTagStamper(new NativeClientPolicy(), null!, null!, null!, markers, null!, null!, null!, null!));
         var http = new DefaultHttpContext { User = PrivacyPolicyTests.Principal(user) };
         if (cookie != null) http.Request.Headers.Cookie = "je-spoiler-uid=" + cookie;
+        how?.Invoke(http.Request);
         var context = new ActionContext(http, new RouteData(), new ActionDescriptor(), new ModelStateDictionary());
         await filter.OnActionExecutionAsync(new ActionExecutingContext(context, [], new Dictionary<string, object?>(), new object()),
             () => Task.FromResult(new ActionExecutedContext(context, [], new object()) { Result = new OkResult() }));
@@ -54,6 +55,29 @@ public class SpoilerIdentityCookieTests
     }
 
     [Fact]
+    public async Task OverHttpsTheCookieIsNeverSentWithout()
+    {
+        using var plugin = new ApiPluginFixture();
+        plugin.Plugin.Configuration.SpoilerBlurEnabled = true;
+        var markers = new SpoilerIdentityService(Mock.Of<IUserManager>(), plugin.Core.Logger, plugin.Core.Paths.Object);
+        var alice = Guid.NewGuid();
+        Task<string> Issued(Action<HttpRequest> how) => SetCookieAfter(markers, alice, alice.ToString("N"), how);
+
+        Assert.Contains("; secure", await Issued(request => request.Scheme = "https"));
+        // A proxy in front that Jellyfin does not know: the request itself reads as http.
+        Assert.Contains("; secure", await Issued(request => { request.Scheme = "http"; request.Headers["X-Forwarded-Proto"] = "https"; }));
+        // Several proxies one after the other: the first entry is what the browser used.
+        Assert.Contains("; secure", await Issued(request => { request.Scheme = "http"; request.Headers["X-Forwarded-Proto"] = "https, http"; }));
+        Assert.Contains("; secure", await Issued(request => { request.Scheme = "http"; request.Headers["X-Forwarded-Proto"] = new(["https", "https"]); }));
+        Assert.DoesNotContain("secure", await Issued(request => { request.Scheme = "http"; request.Headers["X-Forwarded-Proto"] = "http, https"; }));
+        // On a plain http address a browser would drop such a cookie.
+        Assert.DoesNotContain("secure", await Issued(request => request.Scheme = "http"));
+        Assert.DoesNotContain("secure", await Issued(request => { request.Scheme = "http"; request.Headers["X-Forwarded-Proto"] = "http"; }));
+        // The same address in front of a proxy that itself asks Jellyfin over https.
+        Assert.DoesNotContain("secure", await Issued(request => { request.Scheme = "https"; request.Headers["X-Forwarded-Proto"] = "http"; }));
+    }
+
+    [Fact]
     public void OnlyTheExactSignedValueReadsAsItsUser()
     {
         using var plugin = new ApiPluginFixture();
@@ -69,5 +93,21 @@ public class SpoilerIdentityCookieTests
             Assert.False(markers.TryReadCookie(forged, out var none), forged);
             Assert.Equal(Guid.Empty, none);
         }
+    }
+
+    /// <summary>Anyone can send a cookie with a request for a picture: what it names takes no memory.</summary>
+    [Fact]
+    public void ACookieNobodyWasGivenIsNotRemembered()
+    {
+        using var plugin = new ApiPluginFixture();
+        var markers = new SpoilerIdentityService(Mock.Of<IUserManager>(), plugin.Core.Logger, plugin.Core.Paths.Object);
+        for (var n = 0; n < 10_000; n++) Assert.False(markers.TryReadCookie($"{Guid.NewGuid():N}.{n:x32}", out _));
+        Assert.Equal(0, markers.CookiesRememberedForTest);
+
+        // Read after a restart, before anything was minted.
+        var alice = Guid.NewGuid();
+        Assert.True(new SpoilerIdentityService(Mock.Of<IUserManager>(), plugin.Core.Logger, plugin.Core.Paths.Object).TryReadCookie(markers.MintCookie(alice), out var named));
+        Assert.Equal(alice, named);
+        Assert.Equal(1, markers.CookiesRememberedForTest);
     }
 }

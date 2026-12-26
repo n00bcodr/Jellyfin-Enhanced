@@ -122,7 +122,7 @@ def ref_exists(repo, ref):
 
 def load_ledger(path):
     try:
-        ledger = json.loads(Path(path).read_text())
+        ledger = json.loads(Path(path).read_text(encoding='utf-8'))
     except FileNotFoundError:
         raise SyncError(f'{path} does not exist') from None
     except json.JSONDecodeError as error:
@@ -131,7 +131,7 @@ def load_ledger(path):
 
 
 def save_ledger(path, ledger):
-    Path(path).write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + '\n')
+    Path(path).write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
 
 
 # ---------------------------------------------------------------------------------------------- reading upstream
@@ -253,12 +253,12 @@ class FeatureMapper:
 
     def __init__(self, root):
         root = Path(root)
-        feature_map = json.loads((root / 'docs/feature-map.json').read_text())
+        feature_map = json.loads((root / 'docs/feature-map.json').read_text(encoding='utf-8'))
         self.features = feature_map['features']
         self.backend_root = feature_map.get('backendRoot', 'Jellyfin.Plugin.JellyfinEnhanced/Features').rstrip('/')
         self.entries = {}
         for manifest in sorted((root / 'client/entries').glob('*.json')):
-            self.entries.update(json.loads(manifest.read_text()))
+            self.entries.update(json.loads(manifest.read_text(encoding='utf-8')))
         self.test_folders = {}
         for feature in self.features:
             for folders in feature.get('tests', {}).values():
@@ -567,7 +567,7 @@ def main(argv=None):
             ledger['entries'].extend(added)
             resolve(repo, ledger)
             save_ledger(ledger_path, ledger)
-            table_path.write_text(render(ledger))
+            table_path.write_text(render(ledger), encoding='utf-8', newline='\n')
             print(f"upstream {git(repo, 'rev-parse', tip).strip()[:10]}: {len(added)} new commit(s) appended as pending")
             lines = work_list(ledger, now)
             print('\n'.join(lines) if lines else 'nothing to do: no pending or deferred entries')
@@ -581,7 +581,7 @@ def main(argv=None):
         if args.command == 'resolve':
             changed, missing = resolve(repo, ledger)
             save_ledger(ledger_path, ledger)
-            table_path.write_text(render(ledger))
+            table_path.write_text(render(ledger), encoding='utf-8', newline='\n')
             print(f'{changed} ported entr{"y" if changed == 1 else "ies"} updated from Upstream: trailers')
             for entry in missing:
                 print(f"no commit carries `Upstream: {entry['sha']}` ({entry['subject']})", file=sys.stderr)
@@ -590,9 +590,9 @@ def main(argv=None):
         if args.command == 'render':
             text = render(ledger)
             if not args.check:
-                table_path.write_text(text)
+                table_path.write_text(text, encoding='utf-8', newline='\n')
                 return 0
-            if not table_path.exists() or table_path.read_text() != text:
+            if not table_path.exists() or table_path.read_text(encoding='utf-8') != text:
                 print(f'{table_path} is stale: run `python3 scripts/upstream_sync.py render`', file=sys.stderr)
                 return 1
             return 0
@@ -601,7 +601,7 @@ def main(argv=None):
         failures = list(problems)
         extra = []
         if not problems:
-            if not table_path.exists() or table_path.read_text() != render(ledger):
+            if not table_path.exists() or table_path.read_text(encoding='utf-8') != render(ledger):
                 failures.append(f'{table_path.name} is stale: run `python3 scripts/upstream_sync.py render`')
             if args.fetch or args.upstream_ref:
                 extra = unlisted(repo, ledger, upstream_tip(repo, ledger, args.fetch, args.upstream_ref))

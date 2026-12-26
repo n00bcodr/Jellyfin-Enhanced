@@ -1,6 +1,16 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
+
   // client/src/host/context.ts
   function featureContext(feature, core, slots) {
     const shared = core.core?.featureContext;
@@ -32,10 +42,18 @@
     return JE.t?.(key, params) ?? key;
   }
 
+  // client/src/features/shared/tab-container.ts
+  function findActiveTabContainer(helpers, selector, matches) {
+    const all = matches ?? document.querySelectorAll(selector);
+    for (let i = all.length - 1; i >= 0; i--) {
+      const element = all[i];
+      if (element instanceof HTMLElement && helpers?.isActiveTabContainer?.(element)) return element;
+    }
+    return null;
+  }
+  var KEEP_MS = 30 * 6e4;
+
   // client/src/features/seerr/recommendations/stage.ts
-  var PAGE_ID = "je-recommendations-page";
-  var CATEGORY_PAGE_ID = "je-recommendations-category-page";
-  var OTHER_PAGE = `.mainAnimatedPage:not(.hide):not(#${PAGE_ID}):not(#${CATEGORY_PAGE_ID})`;
   function recommendationsHost() {
     const { JE } = discoveryHost();
     const own = discoveryContext(JE).own;
@@ -49,49 +67,27 @@
 
   // client/src/features/seerr/recommendations/recommendations-custom-tab.ts
   var CONTAINER_SELECTOR = ".jellyfinenhanced.recommendations";
-  var READY_POLL_MS = 100;
-  var READY_MAX_POLLS = 300;
   (function() {
     "use strict";
     const { JE, P } = recommendationsHost();
-    const config = JE.pluginConfig;
-    if (!config?.RecommendationsPageEnabled) return;
-    if (!config.RecommendationsUseCustomTabs && !config.RecommendationsUseNativeTab) return;
-    if (config.RecommendationsUseNativeTab) {
-      JE.nativeTabs?.register("recommendations", translate(JE, "recommendations_title"), (panel) => {
-        const marker = document.createElement("div");
-        marker.className = "jellyfinenhanced recommendations";
-        panel.appendChild(marker);
-      }, "auto_awesome");
-    }
-    const style = document.createElement("style");
-    style.textContent = [
-      ".backgroundContainer.withBackdrop:has(~ * #indexPage .tabContent.is-active .jellyfinenhanced.recommendations) {",
-      "  background: rgba(0, 0, 0, 0.7) !important;",
-      "  opacity: 1 !important;",
-      "}"
-    ].join("\n");
-    document.head.appendChild(style);
     let mounted = null;
+    let outdated = false;
     function unmount() {
+      outdated = false;
       if (!mounted) return;
       part(P, "disposeRender")(mounted.child);
       mounted.container.replaceChildren();
       mounted = null;
     }
     const isOnHomePage = () => /^(?:#\/home(?:\.html)?(?:[?#].*)?)?$/.test(window.location.hash);
-    function findActiveContainer() {
-      const all = [...document.querySelectorAll(CONTAINER_SELECTOR)];
-      return all.reverse().find((element) => JE.helpers?.isActiveTabContainer?.(element)) ?? null;
-    }
-    function reconcile() {
+    function reconcile(matches) {
       if (!isOnHomePage()) {
         unmount();
         return;
       }
-      const container = findActiveContainer();
+      const container = findActiveTabContainer(JE.helpers, CONTAINER_SELECTOR, matches);
       if (!container) {
-        if (!mounted?.container.isConnected) unmount();
+        if (outdated || !mounted?.container.isConnected) unmount();
         return;
       }
       if (container === mounted?.container && mounted.child.isConnected) return;
@@ -106,23 +102,47 @@
     }
     function watch() {
       reconcile();
-      JE.helpers?.observeTabContainers?.("recommendations-custom-tab", CONTAINER_SELECTOR, reconcile);
+      const watcher = JE.helpers?.observeTabContainers?.("recommendations-custom-tab", CONTAINER_SELECTOR, reconcile, { passMatches: true });
+      const stopListening = JE.session?.onUserChange("recommendations-custom-tab", unmount);
+      const guardChanged = () => {
+        outdated = true;
+        if (!findActiveTabContainer(JE.helpers, CONTAINER_SELECTOR)) unmount();
+      };
+      window.addEventListener("je:spoiler-state-changed", guardChanged);
+      return () => {
+        watcher?.teardown();
+        stopListening?.();
+        window.removeEventListener("je:spoiler-state-changed", guardChanged);
+        unmount();
+      };
     }
-    JE.session?.onUserChange("recommendations-custom-tab", unmount);
-    if (JE.recommendationsPage) {
-      watch();
-      return;
-    }
-    let attempts = 0;
-    const waiting = setInterval(() => {
-      if (++attempts > READY_MAX_POLLS) {
-        clearInterval(waiting);
-        return;
+    liveFeature(JE, {
+      name: "recommendations-tab",
+      config: ["RecommendationsPageEnabled", "RecommendationsUseCustomTabs", "RecommendationsUseNativeTab"],
+      enabled: () => !!JE.pluginConfig?.RecommendationsPageEnabled && !!(JE.pluginConfig.RecommendationsUseCustomTabs || JE.pluginConfig.RecommendationsUseNativeTab),
+      start(undo) {
+        if (JE.pluginConfig?.RecommendationsUseNativeTab) {
+          JE.nativeTabs?.register("recommendations", translate(JE, "recommendations_title"), (panel) => {
+            const marker = document.createElement("div");
+            marker.className = "jellyfinenhanced recommendations";
+            panel.appendChild(marker);
+          }, "auto_awesome");
+        }
+        const style = document.createElement("style");
+        style.textContent = [
+          ".backgroundContainer.withBackdrop:has(~ div #indexPage .tabContent.is-active .jellyfinenhanced.recommendations) {",
+          "  background: rgba(var(--jf-palette-common-backgroundChannel, 0 0 0) / 0.7) !important;",
+          "  opacity: 1 !important;",
+          "}"
+        ].join("\n");
+        document.head.appendChild(style);
+        undo(() => {
+          style.remove();
+        });
+        undo(watch());
+        return () => void 0;
       }
-      if (!JE.recommendationsPage) return;
-      clearInterval(waiting);
-      watch();
-    }, READY_POLL_MS);
+    })();
   })();
 })();
 })();

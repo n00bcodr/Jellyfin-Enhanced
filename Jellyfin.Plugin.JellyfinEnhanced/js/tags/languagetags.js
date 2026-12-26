@@ -17,13 +17,14 @@
 
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
-  var export4 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
-  var export52 = /* @__PURE__ */ sharedExport(shared2, "memberRecord");
-  var export6 = /* @__PURE__ */ sharedExport(shared2, "memberText");
-  var export7 = /* @__PURE__ */ sharedExport(shared2, "members");
-  var export10 = /* @__PURE__ */ sharedExport(shared2, "record");
+  var export52 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export6 = /* @__PURE__ */ sharedExport(shared2, "memberRecord");
+  var export7 = /* @__PURE__ */ sharedExport(shared2, "memberText");
+  var export8 = /* @__PURE__ */ sharedExport(shared2, "members");
+  var export11 = /* @__PURE__ */ sharedExport(shared2, "record");
 
   // client/src/features/media-tags/types/language/languagetags.ts
+  var DAY_MS = 864e5;
   function isImage(element) {
     return element.tagName === "IMG";
   }
@@ -50,7 +51,7 @@
       if (!sourceItem) return [];
       const languages = /* @__PURE__ */ new Set();
       const processStreams = function(streams) {
-        export7(streams).map(export52).filter(function(s) {
+        export8(streams).map(export6).filter(function(s) {
           return s.Type === type && !(type === "Audio" ? JE.core.mediaLanguage.isSecondaryAudio(s) : s.IsForced === true);
         }).forEach(function(stream) {
           const langCode = stream.Language;
@@ -59,18 +60,28 @@
           }
         });
       };
-      export7(sourceItem.MediaSources).forEach(function(source) {
-        processStreams(export52(source).MediaStreams);
+      export8(sourceItem.MediaSources).forEach(function(source) {
+        processStreams(export6(source).MediaStreams);
       });
       processStreams(sourceItem.MediaStreams);
       return normalizeLanguages(Array.from(languages, (fact) => JSON.parse(fact)));
+    }
+    function entryLanguages(entry) {
+      const partial = new Set(export8(entry.PartialAudioLanguages)), sdhCodes = export8(entry.SdhSubtitleLanguages);
+      return {
+        audio: export8(entry.AudioLanguages).map((member) => {
+          const code = export7(member);
+          return { name: displayName(code), code, partial: partial.has(code) };
+        }),
+        subtitles: export8(entry.SubtitleLanguages).map((code) => ({ code, sdh: sdhCodes.some((sdh) => JE.core.mediaLanguage.matchesLanguage(code, sdh, { requireRegion: true })) }))
+      };
     }
     function subtitleFacts(sourceItem, item) {
       const tracks = extractLanguagesFromItem(sourceItem, "Subtitle");
       const codes = sourceItem.SubtitleLanguages || item.SubtitleLanguages;
       if (!codes) return tracks;
-      const sdh = export7(sourceItem.SdhSubtitleLanguages || item.SdhSubtitleLanguages || tracks.filter((track) => track.sdh).map((track) => track.code));
-      return export7(codes).map((code) => ({ code, sdh: sdh.some((track) => JE.core.mediaLanguage.matchesLanguage(code, track, { requireRegion: true })) }));
+      const sdh = export8(sourceItem.SdhSubtitleLanguages || item.SdhSubtitleLanguages || tracks.filter((track) => track.sdh).map((track) => track.code));
+      return export8(codes).map((code) => ({ code, sdh: sdh.some((track) => JE.core.mediaLanguage.matchesLanguage(code, track, { requireRegion: true })) }));
     }
     function normalizeLanguages(languages) {
       if (!Array.isArray(languages)) return [];
@@ -82,7 +93,7 @@
         if (typeof entry === "string") {
           const code = entry.toLowerCase();
           obj = { name: displayName(code), code };
-        } else if (export4(entry)) {
+        } else if (export52(entry)) {
           const code = String(entry.code || entry.Code || "");
           const name = String(entry.name || entry.Name || "") || null;
           if (code) {
@@ -174,11 +185,11 @@
       return orderByPriority(Array.from(unique.values()).sort((a, b) => Number(a.partial) - Number(b.partial)));
     }
     function buildGroup(languages, cap = 3, flagSource = JE.core.mediaLanguage.flagSrc) {
-      const data = Array.isArray(languages) ? { audio: languages } : export10(languages);
+      const data = Array.isArray(languages) ? { audio: languages } : export11(languages);
       const conf = readSettings();
       const hidden = JE.core.tagHidden;
       const labelOf = (entry) => {
-        const code = typeof entry === "string" ? entry : export4(entry) ? entry.code ?? entry.Code : null;
+        const code = typeof entry === "string" ? entry : export52(entry) ? entry.code ?? entry.Code : null;
         return code ? baseOf(String(code)) || null : null;
       };
       const shown = (list) => Array.isArray(list) && hidden?.any("language") ? list.filter((entry) => !hidden.hides("language", labelOf(entry))) : list;
@@ -256,13 +267,14 @@
       styleId: "language-tags-styles",
       position: { userKey: "languageTagsPosition", pluginKey: "LanguageTagsPosition", fallback: "bottom-left" },
       cache: {
+        // v5: a series or season keeps what all of its episodes have, not only the first.
         // v3: entries keep both audio and subtitle facts. v2 kept region subtags instead of stripped
         // base codes; the old key is cleaned up via legacyPrefix so stale
         // stripped entries can't pin the wrong flag for the 30-day TTL.
         // Both prior generations are listed — dropping the ancient
         // un-namespaced stem would leave its keys orphaned forever.
-        key: "JellyfinEnhanced-languageTagsCache-v4",
-        legacyPrefix: ["JellyfinEnhanced-languageTagsCache-v3", "JellyfinEnhanced-languageTagsCache-v2", "JellyfinEnhanced-languageTagsCache", "languageTagsCache"],
+        key: "JellyfinEnhanced-languageTagsCache-v5",
+        legacyPrefix: ["JellyfinEnhanced-languageTagsCache-v4", "JellyfinEnhanced-languageTagsCache-v3", "JellyfinEnhanced-languageTagsCache-v2", "JellyfinEnhanced-languageTagsCache", "languageTagsCache"],
         hotBucket: "language"
       },
       buildCss() {
@@ -279,6 +291,8 @@
                 .${flagClass} {
                     width: calc(clamp(24px, 6vw, 32px) * var(--je-tag-scale, 1));
                     height: auto;
+                    /* The shape of every flag image: its room is there before it has loaded, so the tags beside it stay where they are. */
+                    aspect-ratio: auto 4 / 3;
                     border-radius: 2px;
                     box-shadow: 0 1px 3px rgba(0,0,0,0.4);
                     flex-shrink: 0;
@@ -288,7 +302,7 @@
                    Its empty space remains pointer-transparent; only language
                    chips receive hover through native anchors supplied by the layout. */
                 .je-tag-host:has(.${containerClass}) { z-index: 2; }
-                .${containerClass} > * { pointer-events: auto; }
+                ${["language-chip", flagClass, "language-link", "je-tag-more"].map((name) => `:where(.${containerClass}) > .${name}`).join(", ")} { pointer-events: auto; }
                 .language-link { display: inline-flex; color: inherit; text-decoration: none; }
                 .je-tag-pill[href] { pointer-events: auto; text-decoration: none; }
                 .language-chip {
@@ -340,31 +354,25 @@
       },
       pipeline: {
         needsFirstEpisode: true,
-        needsParentSeries: false,
         render(ctx, el, item, extras) {
           if (ctx.shouldIgnore(el)) return;
           if (ctx.isTagged(el)) return;
           if (el.closest(".je-hidden")) return;
           const itemId = String(item.Id);
-          const hot = export10(ctx.hot?.get(itemId));
+          const hot = export11(ctx.hot?.get(itemId));
           if (typeof hot.timestamp === "number" && Date.now() - hot.timestamp < ctx.cacheTtl) {
             if (hot.value) insertLanguageTags(ctx, el, hot.value);
             return;
           }
-          let sourceItem = item;
-          if (item.Type === "Series" || item.Type === "Season") {
-            if (extras.firstEpisode) {
-              sourceItem = extras.firstEpisode;
-            } else {
-              return;
-            }
-          }
-          const languages = { audio: extractLanguagesFromItem(sourceItem), subtitles: subtitleFacts(sourceItem, item) };
-          {
-            ctx.setPersistent(itemId, languages);
-            ctx.hot?.set(itemId, { value: languages, timestamp: Date.now() });
-            insertLanguageTags(ctx, el, languages);
-          }
+          const container = item.Type === "Series" || item.Type === "Season";
+          const sourceItem = container && !item.AudioLanguages ? extras.firstEpisode : item;
+          if (!sourceItem) return;
+          const languages = item.AudioLanguages ? entryLanguages(item) : { audio: extractLanguagesFromItem(sourceItem), subtitles: subtitleFacts(sourceItem, item) };
+          if (container && !item.FirstEpisode && !languages.audio.length && !languages.subtitles.length) return;
+          const timestamp = Date.now() - (container ? Math.max(0, ctx.cacheTtl - DAY_MS) : 0);
+          ctx.setPersistent(itemId, { ...languages, timestamp });
+          ctx.hot?.set(itemId, { value: languages, timestamp });
+          insertLanguageTags(ctx, el, languages);
         },
         renderFromCache(ctx, el, itemId) {
           if (ctx.isTagged(el)) return true;
@@ -373,7 +381,7 @@
           const hot = ctx.hot?.get(itemId);
           const cached = hot || ctx.getPersistent(itemId);
           if (cached) {
-            const entry = export10(cached);
+            const entry = export11(cached);
             const languages = Array.isArray(cached) ? cached : entry.value || entry.languages || cached;
             if (languages && !Array.isArray(languages)) {
               insertLanguageTags(ctx, el, languages);
@@ -385,14 +393,7 @@
         renderFromServerCache(ctx, el, entry) {
           if (ctx.isTagged(el)) return;
           if (ctx.shouldIgnore(el)) return;
-          const codes = export7(entry.AudioLanguages);
-          const partial = new Set(export7(entry.PartialAudioLanguages));
-          const languages = codes.map(function(member) {
-            const code = export6(member);
-            return { name: displayName(code), code, partial: partial.has(code) };
-          });
-          const sdhCodes = export7(entry.SdhSubtitleLanguages);
-          insertLanguageTags(ctx, el, { audio: languages, subtitles: export7(entry.SubtitleLanguages).map((code) => ({ code, sdh: sdhCodes.some((sdh) => JE.core.mediaLanguage.matchesLanguage(code, sdh, { requireRegion: true })) })) });
+          insertLanguageTags(ctx, el, entryLanguages(entry));
         }
       }
     };

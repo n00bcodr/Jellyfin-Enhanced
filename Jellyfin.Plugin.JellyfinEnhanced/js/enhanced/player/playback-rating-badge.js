@@ -52,6 +52,7 @@
     };
     const ApiClient2 = {
       getCurrentUserId: () => host.ApiClient?.getCurrentUserId() ?? null,
+      accessToken: () => host.ApiClient?.accessToken?.() ?? "",
       deviceId: () => host.ApiClient?.deviceId?.() ?? "",
       serverId: () => {
         const id = host.ApiClient?.serverId;
@@ -76,11 +77,11 @@
   function stream(v) {
     const r = record(v);
     const fps = (v2) => typeof v2 === "string" ? v2 : number(v2);
-    return { Type: text(r.Type), Index: number(r.Index), ReferenceFrameRate: fps(r.ReferenceFrameRate), RealFrameRate: fps(r.RealFrameRate), AverageFrameRate: fps(r.AverageFrameRate), DisplayTitle: text(r.DisplayTitle), Title: text(r.Title), Language: text(r.Language), Codec: text(r.Codec), IsTextSubtitleStream: typeof r.IsTextSubtitleStream === "boolean" ? r.IsTextSubtitleStream : void 0 };
+    return { Type: text(r.Type), Index: number(r.Index), ReferenceFrameRate: fps(r.ReferenceFrameRate), RealFrameRate: fps(r.RealFrameRate), AverageFrameRate: fps(r.AverageFrameRate), DisplayTitle: text(r.DisplayTitle), Title: text(r.Title), Language: text(r.Language), Codec: text(r.Codec), IsTextSubtitleStream: typeof r.IsTextSubtitleStream === "boolean" ? r.IsTextSubtitleStream : void 0, IsExternal: r.IsExternal === true, DeliveryMethod: text(r.DeliveryMethod) };
   }
   function decodeItem(v) {
     const r = record(v);
-    return { Id: text(r.Id), Type: text(r.Type), SeriesId: text(r.SeriesId), ParentId: text(r.ParentId), RunTimeTicks: number(r.RunTimeTicks), ProductionYear: number(r.ProductionYear), CommunityRating: number(r.CommunityRating), CriticRating: number(r.CriticRating), OfficialRating: text(r.OfficialRating), Overview: text(r.Overview), Container: text(r.Container), Genres: strings(r.Genres), Tags: strings(r.Tags), ImageTags: { Logo: text(record(r.ImageTags).Logo) }, MediaStreams: list(r.MediaStreams).map(stream), MediaSources: list(r.MediaSources).map((v2) => {
+    return { Id: text(r.Id), Type: text(r.Type), SeriesId: text(r.SeriesId), ParentId: text(r.ParentId), RunTimeTicks: number(r.RunTimeTicks), ProductionYear: number(r.ProductionYear), CommunityRating: number(r.CommunityRating), CriticRating: number(r.CriticRating), OfficialRating: text(r.OfficialRating), Overview: text(r.Overview), Container: text(r.Container), Genres: strings(r.Genres), Tags: strings(r.Tags), ImageTags: { Logo: text(record(r.ImageTags).Logo), Disc: text(record(r.ImageTags).Disc) }, BackdropImageTags: strings(r.BackdropImageTags), ParentLogoItemId: text(r.ParentLogoItemId), ParentLogoImageTag: text(r.ParentLogoImageTag), ParentBackdropItemId: text(r.ParentBackdropItemId), ParentBackdropImageTags: strings(r.ParentBackdropImageTags), MediaStreams: list(r.MediaStreams).map(stream), MediaSources: list(r.MediaSources).map((v2) => {
       const s = record(v2);
       return { Id: text(s.Id), MediaStreams: list(s.MediaStreams).map(stream) };
     }) };
@@ -149,6 +150,27 @@
     };
   }
 
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE2, feature) {
+    let started = false;
+    return JE2.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
+
+  // client/src/features/shared/osd-playback.ts
+  function activeOsdPage() {
+    return Array.from(document.querySelectorAll("#videoOsdPage")).find((page) => !page.classList.contains("hide")) || null;
+  }
+  function osdElement(selector) {
+    const page = activeOsdPage();
+    if (page) return page.querySelector(selector);
+    return document.getElementById("videoOsdPage") ? null : document.querySelector(selector);
+  }
+  var osdItemId = () => osdElement(".videoOsdBottom .btnUserRating[data-id]")?.dataset.id || null;
+
   // client/src/features/player/playback-rating-badge.ts
   var { JE, ApiClient, ctx } = playerHost();
   var lifetime = createPlayerLifetime(JE, "playback-rating-badge");
@@ -158,34 +180,36 @@
   var SHOW_MS = 5e3;
   var FADE_MS = 400;
   var MAX_LINE_ITEMS = 3;
-  var nowPlaying = ctx.own.nowPlaying;
   var infoCache = /* @__PURE__ */ new Map();
   var seriesCache = /* @__PURE__ */ new Map();
   var lastShownId = null;
+  var shownSource = "";
   var lastSeenId = null;
+  var failed = null;
+  var leftAt = null;
+  var SESSION_SETTLED_MS = 1e4;
   var resolving = false;
   var announcement = 0;
   var hideTimer = void 0;
   var removeTimer = void 0;
-  var initialized = false;
   JE.session?.onUserChange("playback-rating-badge", () => {
     infoCache.clear();
     seriesCache.clear();
     lastShownId = null;
     lastSeenId = null;
+    failed = null;
     removeBadge();
   });
   function isEnabled() {
     return JE.pluginConfig?.ShowPlaybackRatingBadge === true;
   }
   function getOsdItemId() {
-    const id = document.querySelector(".videoOsdBottom .btnUserRating[data-id]")?.dataset?.id;
-    return id ? id.replace(/-/g, "").toLowerCase() : null;
+    return osdItemId()?.replace(/-/g, "").toLowerCase() ?? null;
   }
   async function fetchItems(userId, ids) {
     const result = await ApiClient.ajax({
       type: "GET",
-      url: ApiClient.getUrl(`/Users/${userId}/Items`, { Ids: ids.join(","), Fields: "OfficialRating,Genres,Tags" }),
+      url: ApiClient.getUrl("/Items", { userId, Ids: ids.join(","), Fields: "OfficialRating,Genres,Tags" }),
       dataType: "json"
     });
     return decodeItems(result);
@@ -222,7 +246,7 @@
       }
     } catch (e) {
       console.warn(`${logPrefix} Failed to fetch item ${itemId}`, e);
-      return null;
+      return void 0;
     }
     if (!lease.current()) return null;
     infoCache.set(itemId, info);
@@ -287,19 +311,30 @@
   var sleep = (ms, signal) => lifetime.sleep(ms, signal);
   async function resolveItemId(video) {
     const lease = lifetime.lease(video);
-    const fromSrc = nowPlaying.itemIdFromSource(video);
+    let nowPlaying = ctx.own.nowPlaying;
+    if (!nowPlaying && JE.loader) {
+      try {
+        await JE.loader.ensure(["player"]);
+      } catch {
+      }
+      if (!lease.current() || video.ended) return null;
+      nowPlaying = ctx.own.nowPlaying;
+    }
+    const fromSrc = nowPlaying?.itemIdFromSource(video);
     if (fromSrc) return fromSrc;
-    const fromHash = nowPlaying.itemIdFromRoute();
+    const fromHash = nowPlaying?.itemIdFromRoute();
     if (fromHash) return fromHash;
+    const settled = leftAt !== null && Date.now() - leftAt >= SESSION_SETTLED_MS;
     for (let i = 0; i < 12; i++) {
-      const id = await nowPlaying.itemIdFromSession() || getOsdItemId();
+      const playing = await nowPlaying?.itemIdFromSession(video);
+      const id = playing || getOsdItemId();
       if (!lease.current()) return null;
-      if (id && id !== lastSeenId) return id;
+      if (id && (id !== lastSeenId || settled && playing)) return id;
       await sleep(500, lease.signal);
       if (!lease.current()) return null;
       if (video.ended || !JE.isVideoPage?.()) return null;
     }
-    return await nowPlaying.itemIdFromSession() || getOsdItemId();
+    return await nowPlaying?.itemIdFromSession(video) || getOsdItemId();
   }
   async function waitForVideoPage(video) {
     const session = JE.session?.createLease?.();
@@ -315,6 +350,7 @@
     }
     return !!JE.isVideoPage?.();
   }
+  var sourceOf = (video) => video.currentSrc || video.src;
   async function announce(video) {
     const session = JE.session?.createLease?.();
     if (resolving) return;
@@ -325,7 +361,7 @@
     try {
       if (!await waitForVideoPage(video) || session && !session.isCurrent() || request !== announcement) return;
       lease = lifetime.lease(video);
-      itemId = await resolveItemId(video);
+      itemId = failed?.source === sourceOf(video) ? failed.itemId : await resolveItemId(video);
     } finally {
       if (request === announcement) resolving = false;
     }
@@ -335,35 +371,60 @@
       return;
     }
     lastSeenId = itemId;
+    leftAt = null;
+    shownSource = sourceOf(video);
     if (itemId === lastShownId) return;
     lastShownId = itemId;
     const userId = ApiClient.getCurrentUserId?.();
     if (!userId) return;
+    const start = lifetime.lease();
     const info = await fetchInfo(userId, itemId);
+    if (!start.current() || lastShownId !== itemId) return;
+    if (info === void 0) failed = { source: shownSource, itemId };
+    if (info === void 0 || sourceOf(video) !== shownSource) {
+      lastShownId = null;
+      return;
+    }
     if (!info?.rating) console.debug(`${logPrefix} No rating for ${itemId}, nothing to show`);
-    if (!lease.current() || !info?.rating || lastShownId !== itemId || !JE.isVideoPage?.()) return;
+    if (!isEnabled() || !info?.rating || !JE.isVideoPage?.()) return;
     showBadge(info);
   }
   function onPlaying(e) {
     const video = e.target;
     if (!(video instanceof HTMLVideoElement) || !video.closest(".videoPlayerContainer")) return;
     if (!isEnabled()) return;
+    if (lastShownId && shownSource === sourceOf(video)) return;
     console.debug(`${logPrefix} Playback started`, { hash: window.location.hash, src: (video.currentSrc || "").slice(0, 60) });
     announce(video);
   }
   function onHashChange() {
     if (JE.isVideoPage?.()) return;
+    leftAt ?? (leftAt = Date.now());
     lastShownId = null;
     removeBadge();
   }
-  JE.initializePlaybackRatingBadge = function() {
-    if (initialized) return;
-    if (!isEnabled()) return;
-    initialized = true;
-    document.addEventListener("playing", onPlaying, true);
-    window.addEventListener("hashchange", onHashChange);
-    console.log(`${logPrefix} Initialized successfully.`);
-  };
+  JE.initializePlaybackRatingBadge = liveFeature(JE, {
+    name: "playback-rating-badge",
+    config: ["ShowPlaybackRatingBadge"],
+    enabled: isEnabled,
+    start(undo) {
+      const listening = new AbortController();
+      undo(() => {
+        listening.abort();
+      });
+      undo(() => {
+        document.getElementById(STYLE_ID)?.remove();
+      });
+      undo(removeBadge);
+      const video = document.querySelector(".videoPlayerContainer video");
+      if (video?.played.length) {
+        shownSource = sourceOf(video);
+        lastShownId = "began before";
+      }
+      document.addEventListener("playing", onPlaying, { capture: true, signal: listening.signal });
+      window.addEventListener("hashchange", onHashChange, { signal: listening.signal });
+    }
+  });
   lifetime.onReset(() => {
     infoCache.clear();
     seriesCache.clear();

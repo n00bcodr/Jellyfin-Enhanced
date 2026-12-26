@@ -1,6 +1,6 @@
 # settings-panel
 
-The settings panel shell: dialog, template, resize, tabs, release notes, shortcuts, language, the `JE.internals.enhancedUi` registry and the generic settings. Feature sections live in their features (`hidden-content/settings/`, `media-tags/settings/`).
+The settings panel shell: dialog, template, resize, tabs, release notes, shortcuts, language, the `JE.internals.enhancedUi` registry and the generic settings. Feature sections live in their features (`hidden-content/settings/`, `media-tags/settings/`). The Media Tags section's code is a component group of its own (`settings-media-tags`): the panel opens with a placeholder section and `media-tags-section.ts` builds the hub into it when the group has run; `media-tags-settings.ts` wires that section's settings controls.
 
 Owner: Jellyfin Enhanced maintainers. Backend counterpart: none (served by `Features/Settings/`) (PLAN.md canonical feature list).
 
@@ -10,15 +10,15 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 
 | source | output | load position |
 |---|---|---|
-| `ui-entry-points.ts` | `js/enhanced/settingspanel/ui-entry-points.js` | 67 |
-| `ui-panel-language.ts` | `js/enhanced/settingspanel/ui-panel-language.js` | 74 |
-| `ui-panel-resize.ts` | `js/enhanced/settingspanel/ui-panel-resize.js` | 79 |
-| `ui-panel-settings.ts` | `js/enhanced/settingspanel/ui-panel-settings.js` | 71 |
-| `ui-panel-shortcut-editor.ts` | `js/enhanced/settingspanel/ui-panel-shortcut-editor.js` | 70 |
-| `ui-panel-template.ts` | `js/enhanced/settingspanel/ui-panel-template.js` | 69 |
-| `ui-panel.ts` | `js/enhanced/settingspanel/ui-panel.js` | 80 |
-| `ui-release-notes.ts` | `js/enhanced/settingspanel/ui-release-notes.js` | 68 |
-| `ui-styles.ts` | `js/enhanced/ui-styles.js` | 66 |
+| `ui-entry-points.ts` | `js/enhanced/settingspanel/ui-entry-points.js` | 68 |
+| `ui-panel-language.ts` | `js/enhanced/settingspanel/ui-panel-language.js` | 75 |
+| `ui-panel-resize.ts` | `js/enhanced/settingspanel/ui-panel-resize.js` | 80 |
+| `ui-panel-settings.ts` | `js/enhanced/settingspanel/ui-panel-settings.js` | 72 |
+| `ui-panel-shortcut-editor.ts` | `js/enhanced/settingspanel/ui-panel-shortcut-editor.js` | 71 |
+| `ui-panel-template.ts` | `js/enhanced/settingspanel/ui-panel-template.js` | 70 |
+| `ui-panel.ts` | `js/enhanced/settingspanel/ui-panel.js` | 81 |
+| `ui-release-notes.ts` | `js/enhanced/settingspanel/ui-release-notes.js` | 69 |
+| `ui-styles.ts` | `js/enhanced/ui-styles.js` | 67 |
 
 ## Public API and global slots
 

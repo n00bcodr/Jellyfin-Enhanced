@@ -1,7 +1,7 @@
 import { bookmarksHost, type BookmarkHost } from './host';
 import { createLifetime } from './lifetime';
 import libraryCss from './library.css';
-const { ctx, host, getApi } = bookmarksHost();
+const { ctx } = bookmarksHost();
 /**
  * Bookmarks Library View — styles.
  * Existing library CSS plus explicit search visibility.
@@ -27,8 +27,8 @@ function install(JE: BookmarkHost) {
 
   const backdropStyle = document.createElement('style');
   backdropStyle.textContent = [
-    '.backgroundContainer.withBackdrop:has(~ * #indexPage .tabContent.is-active .sections.bookmarks) {',
-    '  background: rgba(0, 0, 0, 0.7) !important;',
+    '.backgroundContainer.withBackdrop:has(~ div #indexPage .tabContent.is-active .sections.bookmarks) {',
+    '  background: rgba(var(--jf-palette-common-backgroundChannel, 0 0 0) / 0.7) !important;',
     '  opacity: 1 !important;',
     '}'
   ].join('\n');

@@ -1,5 +1,5 @@
 (() => {
-"use strict";(()=>{function o(e){let r=window.JellyfinEnhanced?.core?.sharedModules?.[e];if(!r)throw new Error(`${e} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);return r}function n(e,r){return e[r]}var a=o("features/spoiler-guard/host"),t=n(a,"spoilerHost");var s=`
+"use strict";(()=>{function n(e){let r=window.JellyfinEnhanced?.core?.sharedModules?.[e];if(!r)throw new Error(`${e} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);return r}function t(e,r){return e[r]}var i=n("features/spoiler-guard/host"),o=t(i,"spoilerHost");var a=`
             .je-spoiler-blur-btn.je-spoiler-blur-on .detailButton-icon {
                 color: #d6c8ff;
             }
@@ -27,12 +27,12 @@
                 cursor: pointer;
                 transition: background 0.2s, border-color 0.2s, color 0.2s;
             }
-            .je-spoiler-pending-btn:hover:not(:disabled) {
+            .je-spoiler-pending-btn:hover:not(:disabled):not([aria-disabled="true"]) {
                 background: rgba(255, 255, 255, 0.1);
                 border-color: rgba(255, 255, 255, 0.25);
                 color: #fff;
             }
-            .je-spoiler-pending-btn:disabled {
+            .je-spoiler-pending-btn:disabled, .je-spoiler-pending-btn[aria-disabled="true"] {
                 opacity: 0.55;
                 cursor: progress;
             }
@@ -41,11 +41,47 @@
                 color: #d6c8ff;
                 border-color: rgba(90, 63, 184, 0.55);
             }
-            .je-spoiler-pending-btn.je-spoiler-pending-on:hover:not(:disabled) {
+            .je-spoiler-pending-btn.je-spoiler-pending-on:hover:not(:disabled):not([aria-disabled="true"]) {
                 background: rgba(90, 63, 184, 0.32);
                 border-color: rgba(90, 63, 184, 0.75);
                 color: #fff;
             }
             .je-spoiler-pending-btn .material-icons { font-size: 1.1em; }
-        `;var{JE:d,internal:c}=t();c.injectStyles=function(){d.core.ui.injectCss("je-spoiler-guard-styles",s)};})();
+        
+
+
+            [data-je-guarding~="overview"] .overview,
+            [data-je-guarding~="overview"] .overview-section > p,
+            [data-je-guarding~="seasons"] .season-overview,
+            [data-je-guarding~="seasons"].listItem .listItem-overview,
+            [data-je-guarding~="seasons"].listItem .listItem-bottomoverview,
+            [data-je-guarding~="tagline"] .tagline,
+            [data-je-guarding~="ratings"] .starRatingContainer,
+            [data-je-guarding~="ratings"] .mediaInfoCriticRating,
+            [data-je-guarding~="ratings"] .je-more-info-media-ratings,
+            [data-je-guarding~="ratings"] .je-mdblist-ratings-section,
+            [data-je-guarding~="reviews"] .je-avg-user-rating-chip,
+            [data-je-guarding~="reviews"] .tmdb-reviews-section,
+            [data-je-guarding~="tags"] .itemTags,
+            [data-je-guarding~="tags"] .keywords-grid,
+            [data-je-guarding~="titles"] .trailers-grid,
+            [data-je-guarding~="titles"].card .cardText,
+            [data-je-guarding~="titles"] #castContent .cardText-secondary,
+            [data-je-guarding~="titles"] .person-character,
+            [data-je-guarding~="titles"].season-card .season-name,
+            [data-je-guarding~="titles"].listItem .listItemBodyText {
+                filter: blur(0.5em);
+                user-select: none;
+            }
+            [data-je-guarding~="picture"] .cardImageContainer,
+            [data-je-guarding~="picture"].season-card .season-poster,
+            [data-je-guarding~="picture"] .listItemImage {
+                filter: blur(1em);
+            }
+
+            .je-spoiler-blur-btn[aria-busy="true"],
+            .je-spoiler-pending-btn[aria-busy="true"] {
+                opacity: 0.55;
+            }
+`;var{JE:d,internal:c}=o();c.injectStyles=function(){d.core.ui.injectCss("je-spoiler-guard-styles",a)};})();
 })();

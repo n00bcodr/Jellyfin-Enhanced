@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Prove selected regression assertions detect faults in an isolated source copy."""
+"""Prove selected regression assertions detect faults in an isolated source copy.
+
+A frontend case changes a TypeScript source under client/src; the copy's client is built with it, because the tests load
+the built js/**. A change that no longer builds proves nothing and fails its case."""
 import argparse
 import json
 import os
@@ -24,9 +27,11 @@ CASES = [
     dict(name='cookie-negative-cache', layer='backend', file=PLUGIN+'Infrastructure/Identity/RequestIdentityService.cs',
          before='if (!recentMiss)', after='if (true)',
          test='RepeatedForgedCookieDoesNotCauseSessionScanStorm', assertion='Expected invocation'),
-    dict(name='stale-user-hidden-response', layer='frontend', file=PLUGIN+'js/enhanced/hiddencontent/hidden-content-data.js',
-         before='if (JE.session && !JE.session.isCurrent(requestEpoch)) return false;',
-         after='/* MUTATION: accept stale user response */',
+    dict(name='stale-user-hidden-response', layer='frontend', file='client/src/features/hidden-content/hidden-content-data.ts',
+         # Both guards: either one alone stops the old user's answer.
+         before='            if (!requestToken.current() || (JE.session && !JE.session.isCurrent(requestEpoch))) return false;\n'
+                '            if (revision!==policyRevision || held!==storedCopy || before!==JSON.stringify(hiddenData)) return false;\n',
+         after='            /* MUTATION: accept stale user response */ void [requestEpoch, revision, held, before];\n',
          test='old-user hidden-content refresh cannot overwrite incoming preferences', assertion='ERR_ASSERTION',
          test_file='tests/frontend/features/hidden-content/features-hidden.test.mjs'),
 ]
@@ -52,6 +57,8 @@ def main():
         names.add(case['name'])
         if case['layer'] not in ('backend', 'frontend') or not case['before'] or not case['test'] or not case['assertion']:
             parser.error('Mutation layer, anchor, selected test and failure signature are required.')
+        if case['layer'] == 'frontend' and not (case['file'].startswith('client/src/') and case['file'].endswith('.ts')):
+            parser.error('A frontend mutation changes a TypeScript source under client/src, not a generated file: '+case['name'])
         for key in ('file', 'test_file'):
             if key in case:
                 value = case[key]
@@ -75,6 +82,16 @@ def main():
         shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns('.git', 'node_modules', 'artifacts', 'bin', 'obj', '__pycache__', 'test-results', 'playwright-report'))
         if (ROOT/'node_modules').exists():
             (work/'node_modules').symlink_to(ROOT/'node_modules', target_is_directory=True)
+
+        def build(case, stage):
+            """The client of the copy as its sources are now; no stage may test another stage's build."""
+            if case['layer'] != 'frontend':
+                return
+            log = artifacts/f"{case['name']}-{stage}-build.log"
+            with log.open('w') as output:
+                built = subprocess.run(['node', 'scripts/client-build.mjs'], cwd=work, stdout=output, stderr=subprocess.STDOUT, timeout=600)
+            if built.returncode != 0:
+                raise RuntimeError(f'The client did not build ({stage}); see {log}')
 
         def run(case, stage):
             log = artifacts/f"{case['name']}-{stage}.log"
@@ -125,14 +142,17 @@ def main():
             try:
                 if original.count(case['before']) != 1:
                     raise RuntimeError('Mutation anchor must match exactly once; update this case for the current production code.')
+                build(case, 'baseline')
                 baseline = run(case, 'baseline')
                 item['runs'].append(baseline)
                 if baseline['exit_code'] != 0 or not baseline['tests_passed']:
                     raise RuntimeError('Baseline did not pass the selected test; mutation was not applied.')
                 source.write_text(original.replace(case['before'], case['after'], 1))
+                build(case, 'mutant')
                 mutant = run(case, 'mutant')
                 item['runs'].append(mutant)
                 source.write_text(original)
+                build(case, 'restored')
                 restored = run(case, 'restored')
                 item['runs'].append(restored)
                 if mutant['exit_code'] == 0 or not mutant['assertion_detected']:

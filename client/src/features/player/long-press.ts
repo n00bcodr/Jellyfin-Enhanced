@@ -1,9 +1,7 @@
 import type { PressEvent } from './host';
-import type { PlayerContext, TrackKind } from './context';
-import { decodeItem, decodeSegments, decodeSessions, type MediaSegment, type Stream, type PlayingSession } from './wire';
-import { normalizeItemId, parseItemIdFromVideosSrc } from './identity';
+import { refusedInGroup, type PlayerContext } from './context';
 export function installLongPress(context: PlayerContext) {
- const { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback } = context;
+ const { JE, lifetime, getVideo } = context;
     // --- Long Press Speed Control ---
     const LONG_PRESS_CONFIG = {
         DURATION: 500,
@@ -111,13 +109,9 @@ export function installLongPress(context: PlayerContext) {
 
         const lease = lifetime.lease(videoElement);
         pressTimer = lifetime.timeout(() => {
-            if (!lease.current() || !videoElement || videoElement !== getVideo() || videoElement.paused || !JE.currentSettings.longPress2xEnabled) {
+            if (!lease.current() || !videoElement || videoElement !== getVideo() || videoElement.paused || !JE.currentSettings.longPress2xEnabled || refusedInGroup(context)) {
                 JE.handleLongPressCancel();
                 return;
-            }
-            if (JE.state.pauseScreenClickTimer) {
-                lifetime.cancel(JE.state.pauseScreenClickTimer);
-                JE.state.pauseScreenClickTimer = null;
             }
             isLongPress = true;
             videoElement.playbackRate = LONG_PRESS_CONFIG.SPEED_FAST;
