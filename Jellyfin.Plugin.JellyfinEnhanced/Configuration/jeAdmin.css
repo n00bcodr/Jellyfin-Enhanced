@@ -1280,6 +1280,12 @@
 .je-whats-new-list { display: flex; flex-direction: column; }
 .je-whats-new-banner .je-whats-new-list[hidden], .je-whats-new-banner .je-whats-new-summary[hidden] { display: none; }
 .je-whats-new-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; padding: 9px 0; border-top: 1px solid var(--je-border); }
+.je-whats-new-date { color: var(--je-text-muted); font-size: .85em; }
+.je-whats-new-release { border-top: 1px solid var(--je-border); }
+.je-whats-new-release > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 9px 0; cursor: pointer; list-style: none; }
+.je-whats-new-release > summary::-webkit-details-marker { display: none; }
+.je-whats-new-release > summary::before { content: 'expand_more'; font-family: 'Material Icons'; font-size: 18px; line-height: 1; color: var(--je-text-muted); transform: rotate(-90deg); transition: transform .15s ease; }
+.je-whats-new-release[open] > summary::before { transform: none; }
 .je-whats-new-tab { padding-top: 4px; color: var(--je-text-muted); font-size: .9em; }
 .je-whats-new-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .je-whats-new-chip {

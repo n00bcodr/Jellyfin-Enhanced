@@ -1865,7 +1865,7 @@ Activity merges recent watched/favorited entries with user reviews into library 
 | Method | Path | Access | Contract |
 |---|---|---|---|
 | GET | `activity` | Existing caller | `limit=50`, clamped `1..200` → `{items:[<activity>]}`, `no-store`. |
-| GET | `whats-new` | Administrator | `{pluginVersion,newSettings,mediaTags}`. `mediaTags` maps each new setting that lives on the configuration page's Media Tags tab to `{page,tab,group}` (`page` the older page's name, now forwarded to the tab; `tab` its section of that tab, and its group on Groups, else `null`). |
+| GET | `whats-new` | Administrator | `{pluginVersion,newSettings,releaseDates,mediaTags}`. `releaseDates` maps each release named in `newSettings` to its date (`yyyy-MM-dd`). `mediaTags` maps each new setting that lives on the configuration page's Media Tags tab to `{page,tab,group}` (`page` the older page's name, now forwarded to the tab; `tab` its section of that tab, and its group on Groups, else `null`). |
 | POST | `whats-new/dismiss` | Administrator | No body → empty `200`; acknowledges server-wide state. |
 
 ```bash
@@ -1884,7 +1884,7 @@ On Jellyfin 12, an entry stored against an alternate version that Jellyfin hides
 
 Watched records can represent partial playback; `Completed` distinguishes completion and `Progress` retains the highest observed fraction.
 
-What's New `newSettings` maps setting-control IDs to the plugin version in which each was first detected; absent state returns null `pluginVersion` and `{}`.
+What's New `newSettings` maps setting-control IDs to the release that added each one, or an empty string when no release has it yet (a development build); absent state returns null `pluginVersion` and `{}`.
 
 ## Catch Up API
 

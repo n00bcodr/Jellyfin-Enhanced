@@ -199,6 +199,7 @@ Jellyfin.Plugin.JellyfinEnhanced/
 │   │   ├── sections.js                 # Every settings card
 │   │   ├── sections.css
 │   │   └── per-user.js                 # Generated list of settings users also hold personally
+│   ├── whats-new-releases.json
 │   └── whats-new-seed.json
 ├── Controllers/
 │   ├── JellyfinEnhancedController.cs  # Most plugin endpoints
@@ -280,6 +281,7 @@ This table maps server settings, per-user documents and the configuration UI to 
 | `Configuration/TagLookSettings.cs` | Tag look rules and per-item locks: models and validation (`TagLookValidation`) for `settings.json` and the administrator's default rules. |
 | `Configuration/CustomTagRuleSet.cs` | Custom tag rules (`CustomTagRule`): save-time normalisation (`CustomTagRuleSet`), rule ids, the icon list, and the matcher (`CustomTagMatcher`) the tag cache, `tag-data` and native posters share. |
 | `Configuration/UserConfigurationManager.cs` | Server file storage, locking, writes, shared stores and migration of historical user-ID directory variants. |
+| `Configuration/whats-new-releases.json` | Which release added each admin control, with its date, for the What's New notice. Written by `scripts/update_whats_new_releases.py` when a release is built; do not add unreleased settings by hand. |
 | `Configuration/whats-new-seed.json` | Fallback baseline for detecting new admin controls; this is a historical baseline, not current defaults or a feature count. |
 | `js/enhanced/config.js` | Resolves effective values from server-stored user settings, admin defaults and client fallbacks; serializes per-user saves to the server in order. It does not store user settings in localStorage. |
 
@@ -816,6 +818,7 @@ Use this index to find validation and asset-generation scripts and their mainten
 
 | Repository-root script | Inputs/outputs and maintenance contract |
 |---|---|
+| `scripts/update_whats_new_releases.py` | With a version, files the settings no release has yet under it in `Configuration/whats-new-releases.json` (part of building a release); without one, lists them. |
 | `scripts/generate_config_flag_groups.py` | Regenerates `docs/advanced/config-flag-groups.json` from admin configuration markup; docs CI runs it before building. |
 | `scripts/validate-translations.js` | Validates locale JSON against `js/locales/en.json`; see [Contributing Translations](../faq-support/contributing-translations.md). |
 | `scripts/material-symbols/subset.py` | Builds the two Material Symbols subsets from bundled full fonts. Add every new runtime icon name to `ICONS`, install fonttools/Brotli, regenerate and include both subset outputs. Literal scanning cannot cover dynamically constructed names. |

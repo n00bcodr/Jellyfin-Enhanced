@@ -207,6 +207,10 @@
       "category": "Configuration"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/whats-new-releases.json",
+      "category": "Configuration"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/whats-new-seed.json",
       "category": "Configuration"
     },
@@ -11505,6 +11509,10 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Services/UsageEventCounterService.cs"
     },
     {
+      "literal": "Jellyfin.Plugin.JellyfinEnhanced.Configuration.whats-new-releases.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Services/WhatsNewService.cs"
+    },
+    {
       "literal": "Jellyfin.Plugin.JellyfinEnhanced.Configuration.whats-new-seed.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Services/WhatsNewService.cs"
     },
@@ -11810,10 +11818,10 @@
     }
   ],
   "counts": {
-    "files": 576,
+    "files": 577,
     "routes": 251,
     "configuration_properties": 826,
-    "storage_references": 94,
+    "storage_references": 95,
     "scheduled_tasks": 17,
     "locales": 33
   }

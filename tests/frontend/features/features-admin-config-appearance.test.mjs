@@ -9,7 +9,7 @@ const whatsNew = {
     pluginVersion: '12.19.0.0',
     newSettings: { randomButtonEnabled: '12.19.0.0', spoilerBlurEnabled: '12.19.0.0', jellyseerrShowSearchResults: '12.19.0.0' },
 };
-const boot = (t) => bootConfigPage(t, { ...defaults, JellyseerrEnabled: false }, { respond: (url) => (url.includes('whats-new') ? Promise.resolve(whatsNew) : undefined) });
+const boot = (t, answer = whatsNew) => bootConfigPage(t, { ...defaults, JellyseerrEnabled: false }, { respond: (url) => (url.includes('whats-new') ? Promise.resolve(answer) : undefined) });
 
 test('a long description shows its first sentence, and More shows the rest of the same text', async (t) => {
     const { document } = await boot(t);
@@ -71,4 +71,23 @@ test("What's New groups the new settings by tab and stays collapsed once hidden"
     assert.ok(banner.querySelector('.je-whats-new-list').hidden);
     assert.equal(banner.querySelector('.je-whats-new-summary').textContent, '3 areas have new settings');
     assert.equal(window.localStorage.getItem('je-whats-new-collapsed'), '12.19.0.0');
+});
+
+test("What's New has a dropdown per release, newest first, and says what is not released yet", async (t) => {
+    const { document } = await boot(t, {
+        pluginVersion: '12.20.0.0',
+        newSettings: { randomButtonEnabled: '12.9.0.0', spoilerBlurEnabled: '12.20.0.0', jellyseerrShowSearchResults: '' },
+        releaseDates: { '12.9.0.0': '2026-09-26', '12.20.0.0': '2026-12-26' },
+    });
+    const banner = document.getElementById('je-whats-new-banner');
+    assert.equal(banner.querySelector('.je-whats-new-heading-row strong').textContent, 'New since you last checked');
+    const releases = [...banner.querySelectorAll('.je-whats-new-release')];
+    assert.deepEqual(releases.map((release) => release.querySelector('strong').textContent), ['Not released yet', 'v12.20.0.0', 'v12.9.0.0']);
+    assert.deepEqual(releases.map((release) => release.querySelector('.je-whats-new-date')?.textContent), [undefined, '26-Dec-2026', '26-Sep-2026']);
+    assert.deepEqual(releases.map((release) => release.open), [true, false, false]);
+    assert.deepEqual(releases.map((release) => release.querySelector('a')?.href.split('/').pop()), [undefined, '12.20.0.0', '12.9.0.0']);
+    assert.deepEqual(releases.map((release) => release.querySelector('.je-whats-new-tab').textContent), ['Seerr', 'Display', 'Display']);
+    const badge = (id) => document.getElementById(id).closest('fieldset').querySelector('.je-new-badge').lastChild.textContent;
+    assert.equal(badge('jellyseerrShowSearchResults'), 'New, not released yet');
+    assert.equal(badge('randomButtonEnabled'), 'New in v12.9.0.0');
 });

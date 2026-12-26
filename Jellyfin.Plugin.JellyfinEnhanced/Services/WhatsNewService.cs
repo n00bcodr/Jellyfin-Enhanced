@@ -28,8 +28,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     ///   - config-schema-snapshot.json: every setting id as of the last
     ///     acknowledgment. Only overwritten by Dismiss() or first run.
     ///   - whats-new.json: the current diff against that baseline, each id
-    ///     tagged with the version it was first detected in. Rewritten every
-    ///     startup; deleted once there's nothing pending.
+    ///     tagged with the release that added it. Rewritten every startup;
+    ///     deleted once there's nothing pending.
+    ///
+    /// Which release added a setting comes from the embedded
+    /// whats-new-releases.json, not from the running version: a development
+    /// build still has the last release's number, and an upgrade that skips
+    /// releases brings the settings of several at once.
     /// </summary>
     /// <summary>Where a setting lives on the configuration page's Media Tags tab: one of its own tabs, and on Groups its group.</summary>
     /// <param name="Tab">The tab id (<c>&amp;tab=</c>).</param>
@@ -40,6 +45,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     {
         private const string EmbeddedConfigPageResource = "Jellyfin.Plugin.JellyfinEnhanced.Configuration.configPage.html";
         private const string EmbeddedSeedResource = "Jellyfin.Plugin.JellyfinEnhanced.Configuration.whats-new-seed.json";
+        private const string EmbeddedReleasesResource = "Jellyfin.Plugin.JellyfinEnhanced.Configuration.whats-new-releases.json";
 
         // The Media Tags tab's section modules (the configuration page's #media-tags
         // tab builds its controls from them): embedded under this resource prefix.
@@ -165,15 +171,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     _logger.Info($"[WhatsNew] {currentVersion} has no new settings vs. last-acknowledged baseline {baseline.PluginVersion}.");
                 }
 
-                // Merge, don't overwrite: an id already recorded keeps its
-                // originally-detected version instead of getting relabeled
-                // with currentVersion on a later, unrelated startup.
-                var previouslyRecorded = GetState()?.NewSettings ?? new Dictionary<string, string>(StringComparer.Ordinal);
-                var newSettings = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (var id in newIds)
-                {
-                    newSettings[id] = previouslyRecorded.TryGetValue(id, out var firstSeenVersion) ? firstSeenVersion : currentVersion;
-                }
+                var newSettings = LabelWithRelease(newIds, GetReleases(), ReadSeed(), currentVersion);
 
                 WriteWhatsNew(new WhatsNewState { PluginVersion = currentVersion, NewSettings = newSettings });
             }
@@ -182,6 +180,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 // Never let a what's-new detection bug block plugin startup.
                 _logger.Error($"[WhatsNew] Check failed: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// Labels each setting id with the release that added it. An id no release has is unreleased (empty string)
+        /// when the running version is a recorded release, since that release shipped without it. When the running
+        /// version is not recorded either (a build whose version was raised by hand), it is that version's.
+        /// </summary>
+        /// <param name="ids">The setting ids to label.</param>
+        /// <param name="releases">The recorded releases.</param>
+        /// <param name="seed">The settings that predate the record, or null.</param>
+        /// <param name="currentVersion">The running plugin version.</param>
+        /// <returns>Setting id to release version.</returns>
+        internal static Dictionary<string, string> LabelWithRelease(IEnumerable<string> ids, IReadOnlyList<WhatsNewRelease> releases, ConfigSchemaSnapshot? seed, string currentVersion)
+        {
+            var addedIn = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var id in seed?.SettingIds ?? new List<string>()) addedIn.TryAdd(id, seed!.PluginVersion);
+            foreach (var release in releases)
+            {
+                foreach (var id in release.Settings) addedIn.TryAdd(id, release.Version);
+            }
+
+            var unrecorded = releases.Any(r => r.Version == currentVersion) ? string.Empty : currentVersion;
+            return ids.ToDictionary(id => id, id => addedIn.GetValueOrDefault(id, unrecorded), StringComparer.Ordinal);
+        }
+
+        /// <summary>Every recorded release since the seed baseline, newest first; empty if the record cannot be read.</summary>
+        /// <returns>The releases with the settings each one added.</returns>
+        public IReadOnlyList<WhatsNewRelease> GetReleases()
+        {
+            return ReadEmbedded<List<WhatsNewRelease>>(EmbeddedReleasesResource) ?? new List<WhatsNewRelease>();
         }
 
         /// <summary>Current what's-new state, or null if there's nothing pending.</summary>
@@ -351,23 +379,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         }
 
         /// <summary>The setting ids from the last real release before this feature existed. See CheckForNewSettings for when this is used.</summary>
-        private ConfigSchemaSnapshot? ReadSeed()
+        private ConfigSchemaSnapshot? ReadSeed() => ReadEmbedded<ConfigSchemaSnapshot>(EmbeddedSeedResource);
+
+        private T? ReadEmbedded<T>(string resource)
+            where T : class
         {
             try
             {
-                var assembly = GetType().Assembly;
-                using var stream = assembly.GetManifestResourceStream(EmbeddedSeedResource);
+                using var stream = GetType().Assembly.GetManifestResourceStream(resource);
                 if (stream == null)
                 {
-                    _logger.Warning($"[WhatsNew] Embedded seed resource not found: {EmbeddedSeedResource}");
+                    _logger.Warning($"[WhatsNew] Embedded resource not found: {resource}");
                     return null;
                 }
+
                 using var reader = new StreamReader(stream);
-                return JsonConvert.DeserializeObject<ConfigSchemaSnapshot>(reader.ReadToEnd());
+                return JsonConvert.DeserializeObject<T>(reader.ReadToEnd());
             }
             catch (Exception ex)
             {
-                _logger.Error($"[WhatsNew] Failed to read seed snapshot: {ex.Message}");
+                _logger.Error($"[WhatsNew] Failed to read {resource}: {ex.Message}");
                 return null;
             }
         }

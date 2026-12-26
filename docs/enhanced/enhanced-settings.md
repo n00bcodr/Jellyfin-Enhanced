@@ -402,7 +402,7 @@ Use the admin configuration page to turn server features on and set starting pre
 
     **Overview** contains **Service Status**, **Optional Dependencies**, **Features**, and **Quick Actions**. Status/feature cards take you to their configuration. **Re-test all service connections** runs service checks. Connection and URL-mapping tests are also available in their integration sections. **Clear all client tag caches** is a cache action, described in [Tags & Badges](tags.md).
 
-    **What's new in v{version}:** or **What's new since you last checked:** links to newly detected settings, with **New in v{version}** badges and release links. **Dismiss** acknowledges the shared server baseline; it does not enable features. Undismissed additions keep their first-detected version across releases.
+    **New in v{version}** or, across several releases, **New since you last checked** links to newly detected settings, with the release date, release links and **New in v{version}** badges. Several releases are listed as one dropdown each, newest first. **Dismiss** acknowledges the shared server baseline; it does not enable features. Each addition is labelled with the release that added it, also when you skipped releases. In a development build, settings no release has yet say **Not released yet**.
 
     A fresh installation establishes the current baseline. Existing plugin data can trigger the bundled 12.2.0.0 baseline when no acknowledgment exists. This is settings discovery rather than a complete release history.
 

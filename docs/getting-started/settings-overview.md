@@ -66,7 +66,7 @@ The list is forgotten when the page is reloaded. Undo restores the setting only:
 
     ![Admin tab with maintenance and diagnostic groups](../images/admin/admin.webp)
 
-In **Overview**, the What's New notice lists, tab by tab, the settings groups that contain controls added since the last dismissal. New Media Tags settings are listed under **Media Tags** and open the Media Tags tab at that section. **Hide** collapses the notice until the next plugin version, and the close button dismisses it. Use **Release notes** for the full changelog.
+In **Overview**, the What's New notice lists, tab by tab, the settings groups that contain controls added since the last dismissal. If you skipped releases, each release gets its own dropdown with its date and release notes, newest first and open. New Media Tags settings are listed under **Media Tags** and open the Media Tags tab at that section. **Hide** collapses the notice until the next plugin version, and the close button dismisses it. Use **Release notes** for the full changelog.
 
 Until Seerr is connected, the Seerr tab lists the names of the cards that become available. Search and the sidebar still show them.
 
