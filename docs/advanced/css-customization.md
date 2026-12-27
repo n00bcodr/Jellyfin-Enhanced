@@ -1129,7 +1129,7 @@ Player ratings have different hooks from poster badges. Enable the relevant admi
 
 | Setting (admin) | Default | What it does |
 | --- | --- | --- |
-| **Show Rating in Video Player** | On | `ShowRatingInPlayer`: community/critic chips in the player's on-screen controls. |
+| **Show Rating in the Video Player** | On | `ShowRatingInPlayer`: community/critic chips in the player's on-screen controls. |
 | **Show Age Rating When Playback Starts** | Off | `ShowPlaybackRatingBadge`: startup certification card. |
 
 The control chips are inside `#je-osd-rating-container[data-item-id]`. Scope `.je-chip.tmdb`, `.je-chip.critic`, `.je-star`, `.je-text`, `.je-tomato.fresh`, and `.je-tomato.rotten` to that container.

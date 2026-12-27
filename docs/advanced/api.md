@@ -1182,7 +1182,7 @@ Use these own/admin routes to retrieve data visible to the target account. Missi
 | **Apply to** (Tag Styles) | `"both"` | `TagStyleTarget`; `both`, `web`, or `native`. |
 | **Preset** (Tag Styles) | `"default"` | `TagStylePreset`; `default`, `glass`, `outline`, `dark`, `light`, `mono` or `poster`. |
 | **Let users pick their own preset** | `false` | `TagStylesAllowUserPreset`; honours each user's `TagStylePreset` (below). |
-| **Enable Native Poster Tags (Experimental)** | `false` | `NativePosterTagsEnabled`; delivery toggle, rather than a preview prerequisite. |
+| **Enable Native Poster Tags** | `false` | `NativePosterTagsEnabled`; delivery toggle, rather than a preview prerequisite. |
 
 | Method | Path | Access | Request → response |
 |---|---|---|---|

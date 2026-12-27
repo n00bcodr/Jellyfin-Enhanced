@@ -50,7 +50,6 @@
     "tagLabelDensity": "TagLabelDensity",
     "peopleTagsEnabled": "PeopleTagsEnabled",
     "tagsCacheTtlDays": "TagsCacheTtlDays",
-    "showRatingInPlayer": "ShowRatingInPlayer",
     "disableTagsOnSearchPage": "DisableTagsOnSearchPage",
     "tagsHideOnHover": "TagsHideOnHover",
     "tagCacheServerMode": "TagCacheServerMode",

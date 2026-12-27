@@ -420,9 +420,9 @@ test('the tab is a section of the page: the sidebar navigates it on a desktop, t
   leaf('groups').click();
   await h.settle();
   assert.equal(h.document.activeElement, h.root.querySelector('#jeTaPanel-groups .je-ta-card-title'), 'Groups: the card holding its rows');
-  // A group row is the page's setting row: name first, then the sample, the switch and Edit (the same order for the keyboard).
+  // A group row is the page's setting row: name first, then the sample, the per-user icon, the switch and Edit (the same order for the keyboard).
   const head = h.root.querySelector('.je-ta-grow[data-group="quality"] > .je-ta-grow-head');
-  assert.deepEqual(Array.from(head.children, (c) => c.className), ['je-ta-grow-text', 'je-ta-grow-sample', 'je-ta-grow-check', 'je-ta-expand']);
+  assert.deepEqual(Array.from(head.children, (c) => c.className), ['je-ta-grow-text', 'je-ta-grow-sample', 'material-icons je-ta-peruser', 'je-ta-grow-check', 'je-ta-expand']);
   // Its switch is named by the row's visible name and scope, and described by the summary.
   const sw = head.querySelector('.je-ta-grow-check input');
   assert.equal(h.root.querySelector(`#${sw.getAttribute('aria-labelledby')}`), head.querySelector('.je-ta-grow-name'));
@@ -430,6 +430,7 @@ test('the tab is a section of the page: the sidebar navigates it on a desktop, t
   // A card whose settings reach different people marks the per-user ones only, with the page's icon: Hide tags on hover is per user, the search page is shared.
   assert.deepEqual(['tagsHideOnHover', 'disableTagsOnSearchPage'].map((id) => Boolean(h.root.querySelector(`[data-field-row="${id}"] .je-ta-peruser`))), [true, false]);
   const mark = h.root.querySelector('[data-field-row="tagsHideOnHover"] .je-ta-peruser');
+  assert.equal(mark.previousElementSibling, h.root.querySelector('#tagsHideOnHover'), 'beside the switch, as on the page\'s other tabs');
   assert.deepEqual([mark.textContent, mark.getAttribute('role'), mark.getAttribute('aria-label'), mark.title], ['group', 'img', 'Per-user setting', 'Each user has a personal copy. Existing users keep theirs until you overwrite it.']);
   assert.equal(h.root.querySelector('.je-ta-scope'), null, 'the older New users / Everyone badges are gone');
   // Collapsed groups summarise their current choice, not their whole description (which stays inside the group).
@@ -490,4 +491,55 @@ test('the tab\'s confirmations use the page\'s own dialog, not Jellyfin\'s, whic
   h.root.querySelector('[data-ov="rebuild"]').click();
   await h.settle(40);
   assert.deepEqual(asked, ['Apply defaults to all users', 'Apply defaults to all users', 'Rebuild the server tag cache?']);
+});
+
+test('clicking the open Media Tags entry in the sidebar goes back to its Overview; from another tab it keeps the section shown last, marked in the sidebar', async (t) => {
+  const h = boot(t, { url: `${PAGE_URL}&jeSection=media-tags&tab=server` });
+  await h.until(() => h.root.dataset.tab === 'server', 'an address naming Server opens it');
+  const marked = () => Array.from(h.document.querySelectorAll('[data-je-mt-tree] .jea-nav-leaf.on'), (a) => a.dataset.jeMtSection);
+  h.tabButton('display').click();
+  await h.settle();
+  h.tabButton('media-tags').click();
+  await h.settle();
+  assert.equal(h.root.dataset.tab, 'server');
+  assert.deepEqual(marked(), ['server']);
+  h.tabButton('media-tags').querySelector('h3').click();
+  await h.until(() => h.root.dataset.tab === 'overview', 'the open entry opened Overview');
+  assert.deepEqual(marked(), ['overview']);
+});
+
+test('the settings the usage report sends carry its icon on the Media Tags tab too when it is drawn', async (t) => {
+  const h = boot(t);
+  await h.settle();
+  const names = ['QualityTagsEnabled', 'RatingTagsEnabled', 'RatingTagsShowCritic', 'NativePosterTagsEnabled', 'TagLabelDensity', 'QualityTagsPosition', 'RatingTagsOnMovies'];
+  h.window.JEAdmin.markAnalytics(names);
+  h.tabButton('media-tags').click();
+  await h.until();
+  const icons = (el) => el.querySelectorAll('.jea-analytics').length;
+  const row = (id) => h.root.querySelector(`[data-field-row="${id}"]`);
+  assert.ok(h.root.querySelector('.je-ta-grow[data-group="quality"] .je-ta-grow-check').previousElementSibling.matches('.jea-analytics'), 'a group\'s own switch: just before it');
+  assert.equal(icons(h.root.querySelector('.je-ta-grow[data-group="genre"] .je-ta-grow-head')), 0, 'not a group that is not reported');
+  assert.equal(icons(row('nativePosterTagsEnabled')), 1);
+  assert.ok(h.root.querySelector('#nativePosterTagsEnabled').nextElementSibling.matches('.jea-analytics'), 'beside the switch, not the label');
+  assert.equal(icons(row('tagLabelDensity')), 1);
+  assert.equal(icons(row('nativePosterTagsWebClientNames')), 0);
+  assert.equal(icons(h.root.querySelector('.je-ta-grow[data-group="rating"] .je-ta-grow-head')), 1, 'one per row, also when the group has settings without a label');
+  assert.equal(icons(h.root.querySelector('[data-section="layout-groups"] .je-ta-card-title')), 1, 'the positions have no label of their own: their card is marked');
+  assert.equal(icons(h.root.querySelector('#ratingTagsOnMovies').closest('label')), 1);
+  h.window.JEAdmin.markAnalytics();
+  assert.equal(icons(row('nativePosterTagsEnabled')), 1, 'marked once');
+});
+
+test('with no docked menu to read (a phone), what must be solid follows the theme\'s page colour', async (t) => {
+  const h = boot(t);
+  await h.settle();
+  h.document.documentElement.style.backgroundColor = 'rgb(0, 0, 0)';
+  const ground = h.document.createElement('div');
+  ground.className = 'backgroundContainer';
+  ground.style.backgroundColor = 'rgba(0, 164, 220, 0.2)';
+  h.document.body.prepend(ground);
+  const page = h.document.getElementById('JellyfinEnhancedPage');
+  page.dispatchEvent(new h.window.Event('pageshow'));
+  assert.equal(page.style.getPropertyValue('--jea-page'), 'rgb(0, 33, 44)');
+  assert.equal(page.style.getPropertyValue('--jea-panel'), 'rgb(13, 44, 55)');
 });

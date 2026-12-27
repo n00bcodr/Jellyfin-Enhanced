@@ -282,6 +282,9 @@
             const lbl = el && (el.closest('label') || document.querySelector(`label[for="${f.id}"]`));
             if (lbl && !lbl.querySelector('.jea-analytics')) lbl.insertAdjacentHTML('beforeend', ANALYTICS_BADGE);
         });
+        // The Media Tags tab draws its own fields.
+        const mediaTags = window.JellyfinEnhanced && window.JellyfinEnhanced.adminTags;
+        if (mediaTags && mediaTags.markAnalytics) mediaTags.markAnalytics(analyticsProps, ANALYTICS_BADGE);
     }
 
     // Hide sidebar links whose card group is hidden (main toggle off or a showIf condition false). Search mode shows everything, so leave them.
@@ -436,7 +439,8 @@
     function showAll(tab) {
         if (!tab) return;
         const bt = document.querySelector('.jellyfin-tab-button[data-tab="' + tab.id + '"]');
-        if (bt && bt.nextElementSibling) bt.nextElementSibling.querySelectorAll('.jea-nav-leaf.on').forEach((l) => l.classList.remove('on'));
+        // Media Tags marks its open section itself.
+        if (bt && bt.nextElementSibling && !bt.nextElementSibling.hasAttribute('data-je-mt-tree')) bt.nextElementSibling.querySelectorAll('.jea-nav-leaf.on').forEach((l) => l.classList.remove('on'));
         tab.classList.remove('jea-focused');
         setHash('card', null);
         tab.querySelectorAll(':scope > fieldset.jea-focus').forEach((f) => f.classList.remove('jea-focus'));

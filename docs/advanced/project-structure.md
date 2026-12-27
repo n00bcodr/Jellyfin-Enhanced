@@ -498,7 +498,7 @@ See [Tag Styles and CSS](../enhanced/tags-server.md#tag-styles-and-css) and [Nat
 | **Apply to** | `TagStyleTarget` |
 | **Preset** | `TagStylePreset` |
 | **Let users pick their own preset** | `TagStylesAllowUserPreset` |
-| **Enable Native Poster Tags (Experimental)** | `NativePosterTagsEnabled` |
+| **Enable Native Poster Tags** | `NativePosterTagsEnabled` |
 | **Additional Excluded Clients** | `NativePosterTagsWebClientNames` |
 
 The editor stores `TagStyleOverrides=""` until a group or tag colour is saved, then a version 2 document of presets, groups and labels (`TagStyleApplyScope` is retired). Native rendering uses the same validated styles and preset palettes.
@@ -657,7 +657,7 @@ Per-user setting in the Enhanced panel:
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Show Tags in Native Clients (Experimental)** | On when unset (`UseNativePosterTags=null`) | Personal preference, subject to the administrator master gate. |
+| **Show Tags in Native Clients** | On when unset (`UseNativePosterTags=null`) | Personal preference, subject to the administrator master gate. |
 
 | File or directory | Responsibility |
 |---|---|

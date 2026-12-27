@@ -60,7 +60,7 @@ Native apps can benefit from JE's server features even though they don't show it
 | Server feature | What can work in native clients |
 | --- | --- |
 | Automatic requests | Season and movie requests triggered by qualifying playback activity, plus server-side watchlist monitoring when enabled. |
-| Native Poster Tags | Personalized supported artwork for identified native clients when admin **Enable Native Poster Tags (Experimental)** and personal **Show Tags in Native Clients (Experimental)** are on. |
+| Native Poster Tags | Personalized supported artwork for identified native clients when admin **Enable Native Poster Tags** and personal **Show Tags in Native Clients** are on. |
 | Hidden Content | Filtering on supported item, search, and Home-row responses when the server feature and your applicable filters are on. |
 | Spoiler Guard | Filtering of supported images and Jellyfin metadata. |
 | Saved Jellyfin data | Watched status and configured MDBList community/critic rating synchronization. Watchlist synchronization also stores Jellyfin data. |

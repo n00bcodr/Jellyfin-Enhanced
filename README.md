@@ -182,7 +182,7 @@ Native Poster Tags adds your chosen tags to posters in eligible native apps. Cho
 <details>
 <summary>Tag settings and how native posters work</summary>
 
-JE draws your selected tags into returned Primary images without changing artwork files. An administrator enables **Enable Native Poster Tags (Experimental)**; you can opt out with **Show Tags in Native Clients (Experimental)** in **Media Tags** → **Layout**. Your app may need a library refresh or restart to show changes.
+JE draws your selected tags into returned Primary images without changing artwork files. An administrator enables **Enable Native Poster Tags**; you can opt out with **Show Tags in Native Clients** in **Media Tags** → **Layout**. Your app may need a library refresh or restart to show changes.
 
 See [Native Poster Tags](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/#native-poster-tags-experimental) for eligible clients and exclusions, [Tag Styles](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/#tag-styles-and-css) for colors, [tag-cache settings](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/#server-side-tag-cache) for exclusions and rebuilding, and [audio-language synchronization](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/#audio-language-links) for Jellyfin tag links and existing items.
 
@@ -552,7 +552,7 @@ To change only the settings you just edited for everyone, use **Apply the above*
 | Jellyfin web UI | Full web integration when loading this server's web interface. |
 | Official Android and iOS apps | Web integration through their embedded web UI; player capabilities depend on the app and playback mode. |
 | Jellyfin Desktop | Injected features when it loads this server's web interface. Consult [desktop releases](https://github.com/jellyfin/jellyfin-desktop/releases) for that project's release information. |
-| TV and other native clients | Enabled server features: Spoiler Guard, hidden-content/home-row filtering, automatic Seerr requests, watchlist sync, metadata ratings, audio-language/*arr tag sync, experimental Native Poster Tags and maintenance restrictions. |
+| TV and other native clients | Enabled server features: Spoiler Guard, hidden-content/home-row filtering, automatic Seerr requests, watchlist sync, metadata ratings, audio-language/*arr tag sync, Native Poster Tags and maintenance restrictions. |
 
 Player enhancements require the Jellyfin web player. PiP and some controls depend on browser/client support; bundled web clients and external players can limit injected features. Configure server features from the web interface. Native clients may show server messages if they support them. See [compatibility and requirements](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/compatibility/).
 
@@ -580,7 +580,7 @@ Under **Pages**, enable each page and its desired delivery; placement switches s
 <details>
 <summary><b>Does it work on my TV?</b></summary>
 
-Server features work when enabled: Spoiler Guard, hidden-content and home-row filtering, automatic requests, watchlist synchronization, ratings and audio-language/*arr tags saved into Jellyfin, experimental Native Poster Tags and maintenance restrictions. Injected controls need a client loading this server's web interface, and player enhancements need its web player. Configure server features from the web interface; native clients' cached images may need refreshing. See the [compatibility guide](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/compatibility/).
+Server features work when enabled: Spoiler Guard, hidden-content and home-row filtering, automatic requests, watchlist synchronization, ratings and audio-language/*arr tags saved into Jellyfin, Native Poster Tags and maintenance restrictions. Injected controls need a client loading this server's web interface, and player enhancements need its web player. Configure server features from the web interface; native clients' cached images may need refreshing. See the [compatibility guide](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/compatibility/).
 
 </details>
 

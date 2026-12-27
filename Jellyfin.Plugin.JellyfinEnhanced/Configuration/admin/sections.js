@@ -357,6 +357,9 @@ JEAdmin.define({
               desc: 'Adds a Picture-in-Picture button to the player controls on touch devices where the player has none (browser support required).' },
             { id: 'jumpBackButtonEnabled', prop: 'JumpBackButtonEnabled', type: 'toggle', perUser: true, label: 'Show Jump to Last Position Button in the Player',
               desc: 'Adds a button to the player controls that returns to the position before the last seek. Touch devices only.' },
+            // The player reads the server's value, so there is no personal copy to mark.
+            { id: 'showRatingInPlayer', prop: 'ShowRatingInPlayer', type: 'toggle', perUser: false, label: 'Show Rating in the Video Player',
+              desc: 'TMDB and Rotten Tomatoes ratings before the "Ends at" time.' },
             { id: 'showPlaybackRatingBadge', prop: 'ShowPlaybackRatingBadge', type: 'toggle', label: 'Show Age Rating When Playback Starts',
               desc: 'Briefly shows the age rating in a corner of the player when a video starts, followed by a line of any content-advisory tags (such as violence or strong language) and a line of its genres.' },
             { id: 'pauseScreenEnabled', prop: 'PauseScreenEnabled', type: 'toggle', perUser: true, label: 'Enable Custom Pause Screen',

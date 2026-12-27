@@ -67,6 +67,7 @@
             }
             // Dialogs, the history and the phone menu need a solid colour, but themes often give their menu a translucent
             // one: lay it over the page's background. Not every theme names its accent as Jellyfin does either.
+            // A phone's menu is not docked, and themes may leave it Jellyfin's grey: there the page's own colour (--jea-page), a little lighter, is the panel.
             function _jeFollowTheme() {
                 _jeDetectTheme();
                 try {
@@ -77,16 +78,26 @@
                     else page.style.removeProperty('--primary-accent-color');
 
                     const rgba = (color) => { const n = (color.match(/^rgba?\(([^)]+)\)/) || ['', ''])[1].split(/[ ,/]+/).map(Number); return n.length >= 3 && n.every(Number.isFinite) ? n : null; };
-                    const menu = document.querySelector('.MuiDrawer-paper');
-                    const over = menu && rgba(getComputedStyle(menu).backgroundColor);
+                    const colourOf = (selector) => { const el = document.querySelector(selector); return el && rgba(getComputedStyle(el).backgroundColor); };
+                    const layOver = (over, under) => {
+                        const alpha = over[3] === undefined ? 1 : over[3];
+                        return [0, 1, 2].map((i) => Math.round(over[i] * alpha + under[i] * (1 - alpha)));
+                    };
+                    // Only when the text stays readable on it.
+                    const setSolid = (name, solid) => {
+                        const sum = solid[0] + solid[1] + solid[2];
+                        if (page.classList.contains('je-light-theme') ? sum > 600 : sum < 240) page.style.setProperty(name, 'rgb(' + solid.join(', ') + ')');
+                    };
                     const under = rgba(root.backgroundColor);
                     page.style.removeProperty('--jea-panel');
-                    if (!over || !under || over[3] === 0) return;
-                    const alpha = over[3] === undefined ? 1 : over[3];
-                    const solid = [0, 1, 2].map((i) => Math.round(over[i] * alpha + under[i] * (1 - alpha)));
-                    // Only when the panel's text stays readable on it.
-                    const sum = solid[0] + solid[1] + solid[2];
-                    if (page.classList.contains('je-light-theme') ? sum > 600 : sum < 240) page.style.setProperty('--jea-panel', 'rgb(' + solid.join(', ') + ')');
+                    page.style.removeProperty('--jea-page');
+                    if (!under || under[3] === 0) return;
+                    const tint = colourOf('.backgroundContainer');
+                    const ground = tint ? layOver(tint, under) : under.slice(0, 3);
+                    setSolid('--jea-page', ground);
+                    const over = colourOf('.MuiDrawer-paperAnchorDockedLeft');
+                    if (over && over[3] !== 0) setSolid('--jea-panel', layOver(over, under));
+                    else setSolid('--jea-panel', layOver([255, 255, 255, 0.05], ground));
                 } catch (e) {
                     console.warn('[JE] could not read the theme colours:', e);
                 }

@@ -486,7 +486,7 @@ Player rating chips have a separate admin server control under [**Media Tags** �
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Show Rating in Video Player** | On | Adds community/critic rating chips beside the player's time information. Uses the server setting and has no personal-panel toggle. |
+| **Show Rating in the Video Player** | On | Adds community/critic rating chips beside the player's time information. Uses the server setting and has no personal-panel toggle. |
 
 Under [**Playback** → **Auto-Skip**](../open-in-jellyfin.md?tab=playback&card=auto-skip), choose starting preferences for **Auto-Skip Settings**:
 
@@ -786,9 +786,9 @@ Server cache settings, library exclusions, browser fallback persistence, **Clear
 
 The controls under [**Display** → **Audio Language Tags**](../open-in-jellyfin.md?tab=display&card=audio-language-tags) and the **Sync Audio Language Tags to Jellyfin** task are covered in [Tags & Badges](tags.md).
 
-#### Native Poster Tags (Experimental)
+#### Native Poster Tags { #native-poster-tags-experimental }
 
-The admin [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags) tab's controls and personal **Show Tags in Native Clients (Experimental)** are covered in [Tags & Badges](tags.md), including eligible clients, exclusions, and refresh requirements.
+The admin [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags) tab's controls and personal **Show Tags in Native Clients** are covered in [Tags & Badges](tags.md), including eligible clients, exclusions, and refresh requirements.
 
 ### Settings in other areas
 

@@ -139,7 +139,7 @@
         'StatusTagsJustAdded', 'StatusTagsNewRelease', 'StatusTagsTrending', 'StatusTagsSchedule', 'StatusTagsMilestones', 'StatusTagsSeriesStatus', 'StatusTagsScenes',
         'StatusTagsLeaving', 'StatusTagsDirectPlay',
         'AwardsTagsEnabled', 'AwardsTagsPosition', 'LogoTagsEnabled', 'LogoTagsPosition', 'CustomTagsEnabled', 'CustomTagsPosition',
-        'ShowRatingInPlayer', 'TagLayout', 'TagLabelDensity', 'TagScale', 'TagGap', 'TagEdgeSpacing', 'TagLayouts', 'TagGroupOrder', 'TagGroupCaps',
+        'TagLayout', 'TagLabelDensity', 'TagScale', 'TagGap', 'TagEdgeSpacing', 'TagLayouts', 'TagGroupOrder', 'TagGroupCaps',
         'LanguageTagsShowAudio', 'LanguageTagsShowSubtitles', 'LanguageTagsStyle', 'LanguageTagsCountBadge',
     ];
 
@@ -268,6 +268,39 @@
 
     /** The configuration page's marker for a setting each user holds a personal copy of (its icon, its tooltip). */
     const perUserMark = () => `<i class="material-icons je-ta-peruser" role="img" aria-label="${tx('Per-user setting')}" title="${tx('Each user has a personal copy. Existing users keep theirs until you overwrite it.')}">group</i>`;
+
+    /**
+     * Put the usage report's icon on every setting the report sends: beside the switch, as on the page's other
+     * tabs, else after the label. A setting its section draws itself
+     * (no label of its own, such as the positions) is marked on its card's title.
+     * @param {Set<string>} props - The reported PluginConfiguration properties (GET usage/fields).
+     * @param {string} badge - The icon's markup (jeAdmin.js).
+     */
+    function markAnalytics(props, badge) {
+        const root = document.querySelector('.je-tag-admin');
+        if (!root) return;
+        const mark = (label) => { if (label && !label.querySelector('.jea-analytics')) label.insertAdjacentHTML('beforeend', badge); };
+        // Just before the control on screen; a switch row lays its checkbox, first in the markup, out on the right.
+        const beside = (row, control, where) => { if (row && control && !row.querySelector(':scope > .jea-analytics')) control.insertAdjacentHTML(where, badge); };
+        for (const s of sections) {
+            const card = root.querySelector(`[data-section="${s.id}"]`);
+            if (!card) continue;
+            const own = (s.fields || []).filter((f) => f.key && props.has(f.key));
+            for (const f of own) {
+                const control = card.querySelector(`[data-je-setting-id="${f.id}"]`);
+                if (f.type === 'enable') beside(card.querySelector('.je-ta-grow-head'), card.querySelector('.je-ta-grow-check'), 'beforebegin');
+                else if (control && f.type === 'switch') beside(control.closest('.je-ta-switch'), control, 'afterend');
+                else if (control && f.type !== 'custom') mark((control.closest('[data-field-row], li') || card).querySelector('[data-je-label]'));
+            }
+            // "Where to show" switches that write a field of their own.
+            card.querySelectorAll('.je-ta-scopes [data-je-field]').forEach((el) => {
+                if (props.has(el.getAttribute('data-je-field') || '')) beside(el.closest('.je-ta-switch'), el, 'afterend');
+            });
+            // A group's row already has one beside its switch.
+            if (card.querySelector('.je-ta-grow-head > .jea-analytics')) continue;
+            if (own.some((f) => f.type === 'custom') || (s.writes || []).some((key) => props.has(key))) mark(card.querySelector('.je-ta-card-title, .je-ta-grow-name'));
+        }
+    }
 
     /**
      * Register (or replace) a section.
@@ -425,12 +458,13 @@
         const descId = f.desc ? `${f.id}Desc` : '';
         const described = descId ? ` aria-describedby="${descId}"` : '';
         const data = `data-je-field="${esc(f.key)}" data-je-setting-id="${esc(f.id)}"`;
-        // A per-user setting in a card that is not marked as a whole carries the marker itself.
-        const label = tx(f.label) + (f.scope === 'new' ? ` ${perUserMark()}` : '');
+        // A per-user setting in a card that is not marked as a whole carries the marker itself: beside its switch, else after its label.
+        const mark = f.scope === 'new' ? perUserMark() : '';
+        const label = tx(f.label) + (mark && f.type !== 'switch' ? ` ${mark}` : '');
         const text = `<span class="je-ta-switch-text"><span class="je-ta-switch-name" data-je-label>${label}</span>${f.desc ? `<span class="je-ta-switch-desc" id="${descId}">${tx(f.desc, f.descParams)}</span>` : ''}</span>`;
         switch (f.type) {
             case 'switch':
-                return `<label class="je-ta-switch${f.master ? ' je-ta-switch--master' : ''}" data-field-row="${esc(f.id)}"><input type="checkbox" id="${esc(f.id)}" ${data} ${value ? 'checked' : ''}${described}>${text}</label>`;
+                return `<label class="je-ta-switch${f.master ? ' je-ta-switch--master' : ''}" data-field-row="${esc(f.id)}"><input type="checkbox" id="${esc(f.id)}" ${data} ${value ? 'checked' : ''}${described}>${mark}${text}</label>`;
             case 'select':
                 return `<div class="je-ta-field" data-field-row="${esc(f.id)}"><span class="je-ta-switch-text"><label class="je-ta-switch-name" for="${esc(f.id)}" data-je-label>${label}</label>${f.desc ? `<span class="je-ta-switch-desc" id="${descId}">${tx(f.desc, f.descParams)}</span>` : ''}</span>`
                     + `<span class="je-ta-field-control"><select id="${esc(f.id)}" ${data}${described}>${(f.options || []).map(([v, k]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${k.startsWith('=') ? esc(k.slice(1)) : tx(k)}</option>`).join('')}</select></span></div>`;
@@ -1055,19 +1089,19 @@
                 // As every row: name first, the sample, then the switch on the right.
                 return `<div class="je-ta-grow" data-group="${esc(s.group.id)}" data-section="${esc(s.id)}" data-enabled="${on}" data-open="false" data-je-static>`
                     + '<div class="je-ta-grow-head">'
-                    + `<div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc(s.id)}">${esc(name)}${enable ? ` ${perUserMark()}` : ''}</span><span class="je-ta-grow-sum"></span>`
+                    + `<div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc(s.id)}">${esc(name)}</span><span class="je-ta-grow-sum"></span>`
                     + `${scopesHtml(s.group.id)}${placement}${hide}</div>`
                     + '<span class="je-ta-grow-sample" aria-hidden="true"></span>'
-                    + (enable ? `<label class="je-ta-grow-check"><input type="checkbox" id="${esc(enable.id)}" data-je-field="${esc(enable.key)}" data-je-setting-id="${esc(enable.id)}" ${on ? 'checked' : ''} aria-label="${tx(enable.label)}"></label>` : '')
+                    + (enable ? `${perUserMark()}<label class="je-ta-grow-check"><input type="checkbox" id="${esc(enable.id)}" data-je-field="${esc(enable.key)}" data-je-setting-id="${esc(enable.id)}" ${on ? 'checked' : ''} aria-label="${tx(enable.label)}"></label>` : '')
                     + '</div></div>';
             }
             return `<div class="je-ta-grow" data-group="${esc(s.group.id)}" data-section="${esc(s.id)}" data-enabled="${on}" data-open="false">`
                 + '<div class="je-ta-grow-head">'
                 // Turning a group on or off sets new users' default; say so beside it.
-                + `<div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc(s.id)}">${esc(name)}${enable ? ` ${perUserMark()}` : ''}</span><span class="je-ta-grow-sum" id="jeTaSum-${esc(s.id)}"></span></div>`
+                + `<div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc(s.id)}">${esc(name)}</span><span class="je-ta-grow-sum" id="jeTaSum-${esc(s.id)}"></span></div>`
                 + '<span class="je-ta-grow-sample" aria-hidden="true"></span>'
                 // Name first, controls on the right (the page's setting rows): the switch, with its own 44px target, only turns the group on or off.
-                + (enable ? `<label class="je-ta-grow-check"><input type="checkbox" id="${esc(enable.id)}" data-je-field="${esc(enable.key)}" data-je-setting-id="${esc(enable.id)}" ${on ? 'checked' : ''} aria-labelledby="jeTaSec-${esc(s.id)}" aria-describedby="jeTaSum-${esc(s.id)}"></label>` : '')
+                + (enable ? `${perUserMark()}<label class="je-ta-grow-check"><input type="checkbox" id="${esc(enable.id)}" data-je-field="${esc(enable.key)}" data-je-setting-id="${esc(enable.id)}" ${on ? 'checked' : ''} aria-labelledby="jeTaSec-${esc(s.id)}" aria-describedby="jeTaSum-${esc(s.id)}"></label>` : '')
                 + `<button type="button" class="je-ta-expand" aria-expanded="false" aria-controls="jeTaGroup-${esc(s.group.id)}" aria-label="${tx('Edit {name} settings', { name })}"><span class="je-ta-expand-text">${tx('Edit')}</span><span class="material-icons" aria-hidden="true">expand_more</span></button>`
                 + '</div>'
                 + `<div class="je-ta-grow-body" id="jeTaGroup-${esc(s.group.id)}" role="region" aria-labelledby="jeTaSec-${esc(s.id)}" hidden>${s.hint ? `<p class="je-ta-hint">${tx(s.hint)}</p>` : ''}`
@@ -2095,6 +2129,7 @@
         PLUGIN_ID,
         sections,
         registerSection,
+        markAnalytics,
         pageFields,
         seedUser,
         pageUrl,
