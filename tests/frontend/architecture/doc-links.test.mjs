@@ -42,12 +42,12 @@ test('the check sees each kind of broken link, and no other', () => {
     ['1 ../gone.png', '1 ../gone/', '1 gone.md', '2 #gone', '2 ../CONTRIBUTING.md#gone', '3 /Jellyfin-Enhanced/latest/enhanced/tags.md', '3 /Jellyfin-Enhanced/latest/gone/', '3 /Jellyfin-Enhanced/latest/seerr/', '4 gone-too.md']);
 });
 
-test('a link into a folder that only the maintainer\'s copy has is no broken one where the whole folder is left out', t => {
-  const root = mkdtempSync(join(tmpdir(), 'je-links-')), page = '[a](.forgejo/CONTRIBUTING.md) [b](gone/CONTRIBUTING.md)';
+test('a link to what only the maintainer\'s copy has is no broken one in a public copy, and one like any other in the maintainer\'s', t => {
+  const root = mkdtempSync(join(tmpdir(), 'je-links-')), page = '[a](.forgejo/CONTRIBUTING.md) [b](gone/CONTRIBUTING.md) [c](docs/upstream-sync-procedure.md)';
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const unseen = [];
   assert.deepEqual(brokenLinks(root, 'README.md', page, undefined, unseen), ['README.md:1 gone/CONTRIBUTING.md: no such file']);
-  assert.deepEqual(unseen, ['README.md:1 .forgejo/CONTRIBUTING.md'], 'and it is said which one nobody looked at');
+  assert.deepEqual(unseen, ['README.md:1 .forgejo/CONTRIBUTING.md', 'README.md:1 docs/upstream-sync-procedure.md'], 'and it is said which one nobody looked at');
   mkdirSync(join(root, '.forgejo'));
-  assert.equal(brokenLinks(root, 'README.md', page).length, 2, 'where the folder is, its files are looked for');
+  assert.equal(brokenLinks(root, 'README.md', page).length, 3, 'where `.forgejo` is, all of them are looked for');
 });

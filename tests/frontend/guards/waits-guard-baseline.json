@@ -1,5 +1,5 @@
 {
-  "_comment": "W1-W4: tests that sleep, measure real time, set a limit a busy machine reaches, or are skipped without saying why. Ratchet recorded by tests/frontend/guards/record.mjs: {file: {\"<rule> <scope>[ <detail>]\": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead. Triage: artifacts/restructure-plan/step-logs/canopy-k2-triage.md.",
+  "_comment": "W1-W4: tests that sleep, measure real time, set a limit a busy machine reaches, or are skipped without saying why. Ratchet recorded by tests/frontend/guards/record.mjs: {file: {\"<rule> <scope>[ <detail>]\": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead.",
   "tests/backend/Features/DetailsProviders/TitleGateScenario.cs": {
     "W2-measure Leave": 3,
     "W2-measure SpinUntilReleased": 2

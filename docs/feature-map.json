@@ -1,6 +1,6 @@
 {
   "$comment": [
-    "Canonical feature map of the v12 restructure (artifacts/restructure-plan/PLAN.md, 'Canonical feature list'). One row per feature, plus the two areas that are not features (admin, platform).",
+    "Canonical feature map of the v12 restructure. One row per feature, plus the two areas that are not features (admin, platform).",
     "client: repo-relative client/src folders. For a feature the first one is client/src/features/<name>.",
     "backend: the folder under backendRoot (backend.md §7.4: feature folders = this column; there is no kebab-to-Pascal rule). null = no backend folder; backendServedBy names the folder that serves it.",
     "controller: the feature's controller type (Je<Feature>Controller, partials Je<Feature>Controller.<Area>.cs allowed); null = none.",

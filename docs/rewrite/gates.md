@@ -22,7 +22,7 @@ npm run verify:rewrite                      # the rewrite's CI gate
 
 Use Node 26.2.0 for `h` and for anything that regenerates poster language tables. Generated files by hand, without `je12 regen`:
 `npm run client:build && npm run inventory:rewrite`; `npm run contracts:generate`; `python3 tests/inventory/generate.py` after moving
-or editing a controller file. More in the gate script's own head and in `artifacts/restructure-plan/PLAN.md` ("Gates").
+or editing a controller file. More in the gate script's own head.
 
 ## The inner loop: `quick`
 
@@ -53,7 +53,7 @@ time per machine, under `JE12_GATE_LOCK`. Run them in the background. `scripts/g
 ## Tests that fail only sometimes
 
 A test that fails under load and passes alone has a real cause, in the test or in the product. Every one found so far was repaired at
-its cause (`artifacts/restructure-plan/test-speed/RESULTS.md` §3). Reproduce it with `scripts/test-under-load.py`: `--starve` blocks a
+its cause. Reproduce it with `scripts/test-under-load.py`: `--starve` blocks a
 Node test's event loop at random moments, `--hog 30` runs that many busy processes beside it, but none on a machine that is
 full already. Then repair the cause.
 
@@ -84,7 +84,7 @@ checks that the Docker image still has the digest in `baselines/jf12-digest.txt`
   coming back, with its ratchet ([CONTRIBUTING.md](../../CONTRIBUTING.md#robustness-and-security-rules)).
 - `tests/backend/Architecture/`: [what each checks and what it cannot see](../../tests/backend/README.md#architecture-gates). Only these:
   `dotnet test tests/backend/JE.Tests.csproj -p:JellyfinTarget=jf12 --filter FullyQualifiedName~Architecture`.
-- `artifacts/restructure-plan/baselines/`: failures that were there before the restructure, build warnings, the route list.
+- [`tests/baselines/`](../../tests/baselines/README.md): failures that were there before the restructure, build warnings, the route list.
 
 ## Versions of stored results
 

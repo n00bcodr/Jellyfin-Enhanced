@@ -37,8 +37,6 @@ All production JavaScript and embedded admin logic must be accounted for in a fe
 
 What the baseline commit holds is also in [migration-baseline.json](migration-baseline.json), so that the check gives the same answer in a clone without that commit. Where the commit is, the check fails when the two differ.
 
-The [bug ledger](bug-ledger.json) tracks distinct confirmed findings, fix evidence and independent verification separately. Review artifacts retain full reproductions and hashes on the development host. Counts exclude repeated reports and test failures for the same defect; the ongoing audit also reconciles implementation and integration discoveries.
-
 A press shows its result before the server has answered, and takes it back with a sentence when it did not happen. Every feature that writes does it with `client/src/core/answer-first.ts`, which keeps the order, sends only the last of several quick presses and forgets everything when another user signs in; its header shows how. Signing out waits for what is saved with the user's own choices: such a press says `own`, and a save that is no press says it with `JE.stillSaving` (hidden-content-save.ts).
 
 An open page always is what a fresh one would be: [how a feature goes live](live.md) says how a setting's change reaches it, and a test fails for a setting that nothing accounts for.

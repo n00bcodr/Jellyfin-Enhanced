@@ -6,10 +6,10 @@ Guidance for AI coding agents working in this repository. Human contributors: se
 
 Many agents work at the same time, on machines people use.
 
-- **Real servers.** `127.0.0.1:8096` on the maintainer's PC is a real Jellyfin with real users. Never call it, nor any address of the local network, nor a real Seerr, Sonarr or Radarr. A server to try things on comes only from `je12 up` (no way out to the network).
+- **Real servers.** A Jellyfin that is already running on the machine has real users. Never call it, nor any address of the local network, nor a real Seerr, Sonarr or Radarr. A server to try things on comes only from `je12 up` (no way out to the network).
 - **Never stop programs by name:** no `pkill`, `killall`, `pgrep … | kill`. The same words are in the command lines of the other agents, of their tests and of the maintainer's servers. Stop only what you started, by its exact PID.
-- **`/tmp` is memory** on that PC. Your own scripts, pictures and results go into `_lab/` of your worktree (never committed).
-- **No whole suites, gates or labs on that PC.** They run on the machines your brief names. One gate at a time per machine, and no `dotnet` beside one: both would fail.
+- **`/tmp` is memory** on many machines. Your own scripts, pictures and results go into `_lab/` of your worktree (never committed).
+- **One gate at a time** per machine, and no `dotnet` beside one: both would fail.
 - **No bare `git stash`:** all worktrees share one stash. Commit, or work in another worktree.
 - **Nothing leaves the machine unless you were asked:** no push, pull request or comment.
 
@@ -17,7 +17,7 @@ Many agents work at the same time, on machines people use.
 
 - **Generated files are never edited by hand:** `js/**` and `min/js/**` with their maps, `Configuration/admin/*.js` and the pages of `client/html-entries` (all in `client/generated-manifest.json`), that manifest, `client/html-maps/**`, `client/src/contracts/*.ts`, `docs/rewrite/migration-inventory.json`, `tests/docs/production-inventory.json`. `je12 regen` makes them all; commit them with their source. In a merge conflict take either side of a generated file and make it again. Written by hand in `js/` are only `locales/`, `fonts/`, `tags/*.json` and `component-scripts.json`.
 - **Shipped outputs stay.** Never rename or remove an output key of `client/entries/*.json`, and leave `js/component-scripts.json` (the load order) alone; new code goes into an existing output. A moved source changes only the right side of its mapping. The one exception needs the maintainer: [client/entries/README.md](client/entries/README.md).
-- **A check is never weakened to pass.** No snapshot, baseline, allow-list or failure list is raised or gets an entry (`tests/backend/Architecture/`, `artifacts/restructure-plan/baselines/`, `size-baseline.json`, `tests/frontend/guards/*-baseline.json`), and `JE_UPDATE_SNAPSHOTS` is never set. They only shrink: `node tests/frontend/guards/record.mjs` lowers the guards' after a repair, and a listed failure that passes now is deleted, both in the same commit. Fix the code, or stop and report.
+- **A check is never weakened to pass.** No snapshot, baseline, allow-list or failure list is raised or gets an entry (`tests/backend/Architecture/`, `tests/baselines/`, `size-baseline.json`, `tests/frontend/guards/*-baseline.json`), and `JE_UPDATE_SNAPSHOTS` is never set. They only shrink: `node tests/frontend/guards/record.mjs` lowers the guards' after a repair, and a listed failure that passes now is deleted, both in the same commit. Fix the code, or stop and report.
 - **Routes and rights are a contract.** Routes stay under `[Route("JellyfinEnhanced")]`. A new or changed route, verb or authorization is for the maintainer to approve: leave the Architecture snapshot tests and the route list of `inv` failing, check that they name only your addition, and report it.
 - **Stored and cached results have versions.** When you change what is stored, or what comes out for the same input, bump the one whose comment covers it, in the same commit: `git grep -n -iE '(Schema|Resolver|Renderer|Composition)Version'`.
 - **Everything is live.** A new setting reaches open pages without a reload: [docs/rewrite/live.md](docs/rewrite/live.md).
@@ -68,7 +68,6 @@ Many agents work at the same time, on machines people use.
 | the settings page | [docs/rewrite/admin-config.md](docs/rewrite/admin-config.md) |
 | tests and how they run | [tests/README.md](tests/README.md) |
 | a failing gate or an architecture test | [docs/rewrite/gates.md](docs/rewrite/gates.md), [tests/backend/README.md](tests/backend/README.md#architecture-gates) |
-| a change of upstream | [docs/upstream-sync-procedure.md](docs/upstream-sync-procedure.md) |
 | somebody else's change | [REVIEW.md](REVIEW.md) |
 
 This page has a limit (`tests/frontend/architecture/agent-guide.test.mjs`): a new rule takes the place of an old one or goes to the page of its area. No history, dates, times or commits here.

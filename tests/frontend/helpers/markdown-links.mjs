@@ -59,9 +59,9 @@ export const moved = JSON.parse(readFileSync(join(repoRoot, 'docs/javascripts/ex
 
 const GITHUB = /^(\.\.\/)+(security|issues|discussions|releases|pulls?|actions|wiki)\b/;
 
-/** Folders that only the maintainer's copy has: a public one is made without them. */
-const OWN = ['.forgejo', 'artifacts/restructure-plan/step-logs'];
-const leftOut = (root, place) => OWN.some(folder => place.startsWith(`${folder}/`) && !existsSync(join(root, folder)));
+/** Folders and files that only the maintainer's copy has: a public one is made without them, `.forgejo` first of all. */
+const OWN = ['.forgejo', 'artifacts/restructure-plan', 'docs/upstream-sync-procedure.md'];
+const leftOut = (root, place) => !existsSync(join(root, '.forgejo')) && OWN.some(own => (place === own || place.startsWith(`${own}/`)) && !existsSync(join(root, own)));
 
 /** Where a link can lead. The site serves docs/a/page.md as a/page/ and no folder without an index, and leaves the paths in a page's HTML as they are. */
 function places(file, path, html) {
