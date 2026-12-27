@@ -1,5 +1,5 @@
 {
-  "_comment": "C1: PluginConfiguration properties with no control on the admin configuration page. Ratchet recorded by tests/frontend/guards/record.mjs: {file: {\"<rule> <scope>[ <detail>]\": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead. Triage: artifacts/restructure-plan/step-logs/canopy-k2-triage.md.",
+  "_comment": "C1: PluginConfiguration properties with no control on the admin configuration page. Ratchet recorded by tests/frontend/guards/record.mjs: {file: {\"<rule> <scope>[ <detail>]\": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead.",
   "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs": {
     "C1-no-control AnalyticsForbiddenSinceLastSuccess": 1,
     "C1-no-control AnalyticsInstallId": 1,

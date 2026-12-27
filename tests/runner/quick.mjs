@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const LEDGER = 'client/generated-manifest.json', INVENTORY = 'docs/rewrite/migration-inventory.json';
-const FAILURES = 'artifacts/restructure-plan/baselines/npm-failures.txt', BROWSER_FAILURES = 'artifacts/restructure-plan/baselines/browser-failures.txt';
+const FAILURES = 'tests/baselines/npm-failures.txt';
 /** Tests that read the client's sources but nothing the build writes (if one does after all, it runs again). */
 const SOURCE_ONLY = /^tests\/frontend\/(guards\/|architecture\/(feature-boundaries|file-size|feature-map)\.test\.mjs$)/;
 /** Files whose change cannot make the build write something. */
@@ -230,7 +230,7 @@ if (backend) {
 }
 if (plan.skipped) step(plan.skipped);
 if (plan.specs.length && !built.code) {
-  step(`${plan.specs.length} Playwright spec(s) the change can reach (chromium; failures vs ${BROWSER_FAILURES})`);
+  step(`${plan.specs.length} Playwright spec(s) the change can reach (chromium)`);
   const port = process.env.JE_BROWSER_PORT || await new Promise(resolve => { const server = createServer().listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
   const ended = await start('Playwright', process.execPath, ['tests/browser/run.cjs', '--project=chromium', ...plan.specs], { JE_BROWSER_PORT: String(port) });
   ended.show();

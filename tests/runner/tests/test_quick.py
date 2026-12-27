@@ -48,7 +48,7 @@ class QuickTests(unittest.TestCase):
         files = {'client/src/a.ts': 'one', 'docs/more.txt': '', 'js/a.js': 'ONE', 'client/generated-manifest.json': '{"outputs":{"js/a.js":""}}',
                  'package.json': json.dumps({'scripts': {'client:build': 'sh build.sh', 'contracts:check': 'echo "Stale contract: x" >&2; exit 1'}}),
                  'build.sh': BUILD, 'tests/frontend/run.mjs': RUNNER, 'tests/backend/fast.py': FAST, 'notes.txt': 'notes', '.gitignore': 'node_modules\n',
-                 'artifacts/restructure-plan/baselines/npm-failures.txt': 'tests/frontend/known.test.mjs :: test\n',
+                 'tests/baselines/npm-failures.txt': 'tests/frontend/known.test.mjs :: test\n',
                  EARLY: READ + 'readFileSync("client/src/a.ts");', LATE: READ + 'console.log("saw " + readFileSync("js/a.js"));'}
         for name, text in files.items():
             (cls.base / name).parent.mkdir(parents=True, exist_ok=True)
@@ -120,8 +120,8 @@ class QuickTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn('✖ why it failed', out)
         self.assertIn('QUICK: node 1 passed, 1 failed', out)
-        self.assertIn(f'QUICK: failing test(s) not in artifacts/restructure-plan/baselines/npm-failures.txt:\n  {EARLY} :: test', out)
-        (root / 'artifacts/restructure-plan/baselines/npm-failures.txt').write_text(f'{EARLY} :: test\n')
+        self.assertIn(f'QUICK: failing test(s) not in tests/baselines/npm-failures.txt:\n  {EARLY} :: test', out)
+        (root / 'tests/baselines/npm-failures.txt').write_text(f'{EARLY} :: test\n')
         self.assertEqual(0, self.quick(root)[0])
         code, out, ran = self.quick(root, {'client/src/a.ts': 'type error'}, ['A.'])
         self.assertEqual((1, [EARLY]), (code, ran), out)
@@ -131,7 +131,7 @@ class QuickTests(unittest.TestCase):
     def test_the_last_line_of_a_pass_says_what_did_not_run(self):
         self.assertRegex(self.quick(self.tree(), dotnet=['A.'])[1].splitlines()[-1], r'^QUICK: passed in [\d.]+ s \([^()]*\)$')
         root = self.tree(**{EARLY: 'throw new Error("left out");', LATE: 'throw new Error("known");'})
-        (root / 'artifacts/restructure-plan/baselines/npm-failures.txt').write_text(f'{LATE} :: test\n')
+        (root / 'tests/baselines/npm-failures.txt').write_text(f'{LATE} :: test\n')
         for environment, says in (({'JE_QUICK_DOTNET': '0'}, r'dotnet tests skipped \(JE_QUICK_DOTNET=0\), 1 skipped node test'),
                                   ({'LEFT_OUT': '2'}, '1 skipped node test, 2 skipped dotnet tests')):
             with self.subTest(**environment):

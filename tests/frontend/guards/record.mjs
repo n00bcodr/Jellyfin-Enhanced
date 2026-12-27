@@ -23,7 +23,7 @@ const COMMENTS = {
 };
 
 function write(name, counts) {
-  const comment = `${COMMENTS[name]} Ratchet recorded by tests/frontend/guards/record.mjs: {file: {"<rule> <scope>[ <detail>]": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead. Triage: artifacts/restructure-plan/step-logs/canopy-k2-triage.md.`;
+  const comment = `${COMMENTS[name]} Ratchet recorded by tests/frontend/guards/record.mjs: {file: {"<rule> <scope>[ <detail>]": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead.`;
   writeFileSync(baselinePath(name), `${JSON.stringify({ _comment: comment, ...sortedMap(counts) }, null, 2)}\n`);
 }
 

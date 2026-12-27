@@ -1,5 +1,5 @@
 {
-  "_comment": "R9: failure branches that return, cache or render an empty answer without an error channel. Ratchet recorded by tests/frontend/guards/record.mjs: {file: {\"<rule> <scope>[ <detail>]\": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead. Triage: artifacts/restructure-plan/step-logs/canopy-k2-triage.md.",
+  "_comment": "R9: failure branches that return, cache or render an empty answer without an error channel. Ratchet recorded by tests/frontend/guards/record.mjs: {file: {\"<rule> <scope>[ <detail>]\": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead.",
   "client/src/admin/config/page/arr.ts": {
     "R9-fail-empty createArr.wireSeerrArrImport": 1
   },

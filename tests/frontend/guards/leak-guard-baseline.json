@@ -1,5 +1,5 @@
 {
-  "_comment": "L1-L6: unbounded long-lived collections, global listeners, observers and intervals without teardown, uncapped retries, unrevoked object URLs. Ratchet recorded by tests/frontend/guards/record.mjs: {file: {\"<rule> <scope>[ <detail>]\": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead. Triage: artifacts/restructure-plan/step-logs/canopy-k2-triage.md.",
+  "_comment": "L1-L6: unbounded long-lived collections, global listeners, observers and intervals without teardown, uncapped retries, unrevoked object URLs. Ratchet recorded by tests/frontend/guards/record.mjs: {file: {\"<rule> <scope>[ <detail>]\": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead.",
   "client/src/admin/config/engine/index.ts": {
     "L1-unbounded-cache createEngine base": 1
   },

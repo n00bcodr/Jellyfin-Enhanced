@@ -122,11 +122,6 @@ is the mounted-provider-panel subcase of -003. The parent additionally reproduce
 fixed REVIEW-DP-R2-01: a pending review-delete confirmation could issue a mutation
 after the account or item changed.
 
-See docs/rewrite/bug-ledger.json for current adjudicated counts, the original
-artifacts/rewrite-details-providers/bugs.json for historical owner claims, and
-artifacts/reviews/parent-remediation/details-providers-r1/report.md for the current
-remediation, controls and limits.
-
 ## Validation and remaining checks
 
 ```

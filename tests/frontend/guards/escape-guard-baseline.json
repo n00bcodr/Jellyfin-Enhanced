@@ -1,5 +1,5 @@
 {
-  "_comment": "X1: values interpolated into HTML that are not recognisably safe or escaped. Ratchet recorded by tests/frontend/guards/record.mjs: {file: {\"<rule> <scope>[ <detail>]\": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead. Triage: artifacts/restructure-plan/step-logs/canopy-k2-triage.md.",
+  "_comment": "X1: values interpolated into HTML that are not recognisably safe or escaped. Ratchet recorded by tests/frontend/guards/record.mjs: {file: {\"<rule> <scope>[ <detail>]\": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead.",
   "client/src/admin/config/engine/render.ts": {
     "X1 attributes": 1,
     "X1 breakLines": 4,

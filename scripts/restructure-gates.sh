@@ -40,7 +40,7 @@ set -euo pipefail
 SELF=$(readlink -f "${BASH_SOURCE[0]}")
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
-BASELINES=artifacts/restructure-plan/baselines
+BASELINES=tests/baselines
 PLUGIN=Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj
 TESTS=tests/backend/JE.Tests.csproj
 
