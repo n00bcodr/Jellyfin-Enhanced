@@ -447,10 +447,12 @@
 
     /**
      * Share per-card pointer/focus reveal and the touch pin across all previews.
+     * A card whose tags "Hide tags on hover" would only fade stays as it is
+     * under the pointer or focus, so it can be looked at: the Hover view shows that.
      * The returned disposer removes every listener owned by this interaction.
      * @param {HTMLElement[]} cards
      * @param {HTMLElement} view - Resting/Hover buttons, identified by data-view.
-     * @param {{change?: (active: boolean) => void, touch?: () => void}} [options]
+     * @param {{change?: (active: boolean) => void, touch?: () => void, hides?: () => boolean}} [options] - `hides`: whether "Hide tags on hover" is on.
      * @returns {{sync: () => void, dispose: () => void}}
      */
     internal.bindTagPreviewInteraction = function(cards, view, options = {}) {
@@ -458,15 +460,22 @@
         const pointed = new Set();
         const focused = new Set();
         const listeners = [];
+        /** Whether hovering this card would only take its tags away (Summary and Minimal show their full chips instead). */
+        const onlyHides = (card) => {
+            const layout = card.querySelector('.je-tag-host')?.dataset.jeLayout;
+            return !!layout && layout !== 'summary' && layout !== 'minimal' && !!options.hides?.();
+        };
         /** Apply the preview hook without changing any library card selectors. */
         const sync = () => {
+            let active = pinned;
             for (const card of cards) {
-                const reveal = pinned || pointed.has(card) || focused.has(card);
+                const reveal = pinned || ((pointed.has(card) || focused.has(card)) && !onlyHides(card));
+                active ||= reveal;
                 card.classList.toggle('je-tag-reveal', reveal);
                 // The names a reveal floats out stay beside their icons, clear of other chips (core/tag-layout.js).
                 if (reveal) JE.core?.tagLayout?.fitReveal?.(card.querySelector('.je-tag-host'));
             }
-            options.change?.(pinned || pointed.size > 0 || focused.size > 0);
+            options.change?.(active);
         };
         /** Register a listener with this preview's lifetime. */
         const listen = (el, type, fn) => {
@@ -559,6 +568,7 @@
         const interaction = internal.bindTagPreviewInteraction(figures.map(figure => figure.querySelector('.je-mtp-card')), view, {
             change: active => withSource(() => { note.hidden = !(active && JE.currentSettings?.tagsHideOnHover); }),
             touch: options.touch,
+            hides: () => root.dataset.jeHideOnHover === 'true',
         });
         /** @type {Map<string, {figure: HTMLElement, card: HTMLElement, target: HTMLElement, look: string, source: string}>} */
         const drawn = new Map();

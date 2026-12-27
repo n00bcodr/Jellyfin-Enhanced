@@ -651,6 +651,7 @@
                 previewSide.dataset.jeHideOnHover = String(hidden);
                 dialog.querySelector('[data-tie-hover-note]').hidden = !(active && hidden);
             },
+            hides: () => !!JE.currentSettings?.tagsHideOnHover,
         });
 
         // The poster (the episode's still) under the tags.
