@@ -458,6 +458,9 @@ test('a boot batch of several groups runs as one paced list: one wait for idle t
   // Wrapped before the loader's first wait (it is still waiting for the bootstrap answer).
   const idle = boot.window.requestIdleCallback;
   boot.window.requestIdleCallback = (callback, options) => { idleWaits++; return idle(callback, options); };
+  // A slice also ends once its 10 ms budget is spent; a slow runner (coverage) can overrun it and add a wait.
+  // A stopped clock keeps the count about the pacing, not the machine.
+  boot.window.performance.now = () => 0;
   await boot.booted();
   assert.deepEqual(boot.asked, ['core,tags,details,reviews,hidden-content']);
   // One before the request is made, one before the modules run.
