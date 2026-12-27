@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHarness } from '../../helpers/harness.mjs';
 import { liveFixture } from '../../helpers/live.mjs';
 import { spoilerState as state } from '../../helpers/spoiler-state.mjs';
+import { tabsOfOneBrowser } from '../../helpers/tabs.mjs';
 
 // Spoiler Guard on an open page (docs/rewrite/live.md): its switch, its rules, the list as another device changed it, and
 // another user. Jellyfin's own cards are the loader's (bootstrap-kept-answers.test.mjs).
@@ -12,10 +13,10 @@ const settle = () => new Promise(resolve => { setTimeout(resolve, 20); });
 const image = (id, tag = '') => `<img src="/Items/${id}/Images/Primary${tag && `?tag=${tag}`}">`;
 
 /** An open page of `item`, with the pictures of others. `server` is what it says now. */
-async function open(t, { on = true, series = [], item = { Id: 'aa', Type: 'Series' }, html = '', apiClient = {}, fetch } = {}) {
+async function open(t, { on = true, series = [], item = { Id: 'aa', Type: 'Series' }, html = '', apiClient = {}, fetch, globals } = {}) {
     const fixture = liveFixture(), asked = [], tags = [], server = { state: state({ Series: Object.fromEntries(series.map(id => [id, {}])) }) };
     const h = createHarness({
-        apiClient, ...(fetch && { fetch }),
+        apiClient, ...(fetch && { fetch }), globals,
         url: `http://jellyfin.test/web/index.html#/details?id=${item.Id}`,
         html: `<div id="itemDetailPage"><div class="nameContainer"><h1>Title</h1></div><div class="detailButtons"><button class="btnMoreCommands"></button></div></div>${html}`,
         JE: {
@@ -220,6 +221,21 @@ test('a press whose message went to another tab is no answer to a later one', as
     assert.deepEqual(drawn(), [[true, false]]);
     say(['e1', false], ['s1', false], ['f5', false], ['s2', false]); // The whole show, on another device.
     assert.deepEqual(drawn(), [[true, true]], 'the page of an episode this one had heard nothing of, too');
+});
+
+test('Jellyfin tells one tab of a browser that a title was watched elsewhere: the others hear it from that one', async t => {
+    const told = listener(), BroadcastChannel = tabsOfOneBrowser();
+    const tab = async (client, user = 'user-a') => {
+        const h = await open(t, { series: ['aa'], item: { Id: 'e1', Type: 'Episode', SeriesId: 'aa' }, apiClient: { ...client, getCurrentUserId: () => user }, globals: { BroadcastChannel } });
+        return { h, drawn: withPages(h, [['aa'], ['e1']], []) };
+    };
+    const first = await tab(told.client), second = await tab(listener().client), another = await tab(listener().client, 'user-b');
+    told.say(['e1', true], ['season', false]);
+    assert.deepEqual([first, second, another].map(({ drawn }) => drawn().length), [1, 1, 0], 'both tabs of this user, once, and nobody else\'s');
+    told.say(['e1', true]);
+    assert.deepEqual([first, second].map(({ drawn }) => drawn().length), [0, 0], 'as watched as before');
+    for (const { h } of [first, second, another]) await h.admin({ SpoilerBlurEnabled: false });
+    assert.equal(BroadcastChannel.open, 0, 'the guard is off: nobody listens');
 });
 
 test('closing the player draws the page of a guarded episode again, also where no message comes, and once', async t => {

@@ -25,12 +25,12 @@ CASES = [
          after='return true; // MUTATION: allow a blocked title',
          test='TagsUseWholeValuesBlockedWinsAndGenresCannotGrantAccess', assertion='Assert.Equal'),
     dict(name='cookie-negative-cache', layer='backend', file=PLUGIN+'Infrastructure/Identity/RequestIdentityService.cs',
-         before='if (!recentMiss)', after='if (true)',
+         before='if (missKey == null || !_cookieMissCache.TryGetValue(missKey, out _))', after='if (true)',
          test='RepeatedForgedCookieDoesNotCauseSessionScanStorm', assertion='Expected invocation'),
     dict(name='stale-user-hidden-response', layer='frontend', file='client/src/features/hidden-content/hidden-content-data.ts',
          # Both guards: either one alone stops the old user's answer.
          before='            if (!requestToken.current() || (JE.session && !JE.session.isCurrent(requestEpoch))) return false;\n'
-                '            if (revision!==policyRevision || held!==storedCopy || before!==JSON.stringify(hiddenData)) return false;\n',
+                '            if (revision!==policyRevision || held!==storedCopy || before!==hiddenData) return false;\n',
          after='            /* MUTATION: accept stale user response */ void [requestEpoch, revision, held, before];\n',
          test='old-user hidden-content refresh cannot overwrite incoming preferences', assertion='ERR_ASSERTION',
          test_file='tests/frontend/features/hidden-content/features-hidden.test.mjs'),

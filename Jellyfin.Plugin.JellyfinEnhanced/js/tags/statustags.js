@@ -69,8 +69,12 @@
       addedSpan: first !== null && last !== null && count !== null ? { first, last, count, coveredThrough: toInt(span.CoveredThrough) } : null
     };
   }
-  function watchedAll(el) {
-    return !!(el?.closest(".card") || el)?.querySelector(".playedIndicator");
+  function ownPlayedButton(el, itemId) {
+    const page = itemId ? el?.closest(".detailImageContainer")?.closest("#itemDetailPage") : null;
+    return [...page?.querySelectorAll(".btnPlaystate") ?? []].find((button) => normId(button.dataset.id) === itemId) ?? null;
+  }
+  function watchedAll(el, itemId) {
+    return !!(el?.closest(".card") || el)?.querySelector(".playedIndicator") || !!el?.closest("[data-je-watched]") || ownPlayedButton(el, itemId)?.dataset.played === "true";
   }
   var BINGE_DROP_DAYS = 3;
   function releasedInOneDrop(premiereDay, finalDay) {
@@ -356,6 +360,7 @@
       return regularSeason(facts.last) || regularSeason(facts.regular) || regular(aggregate) || regular(readFacts((seriesId && data.season !== null ? JE.tagPipeline?.peekSeasonFacts?.(seriesId, data.season) : null) || {})) || regular(data);
     }
     function pickBadge(data, itemId, el) {
+      live.check.picking(el);
       const normalizedId = normId(itemId);
       const current = normalizedId ? JE.tagPipeline?.peekItemFacts?.(normalizedId) : null;
       if (current) Object.assign(data, readFacts(current), { latest: toMs(current.LatestEpisodeAdded) });
@@ -383,7 +388,7 @@
       const releaseDay = premiereDay(data.premiere);
       const comingSoon = releaseDay !== null && releaseDay > today;
       const addedRecently = isWithin(addedDate(data), now, justAddedMs);
-      const newEpisode = isWithin(data.latest, now, justAddedMs) && data.created !== null && now - data.created > justAddedMs && !watchedAll(el);
+      const newEpisode = () => isWithin(data.latest, now, justAddedMs) && data.created !== null && now - data.created > justAddedMs && !live.check.watched(el, normalizedId);
       const nextDay = airDay(facts?.next?.date);
       const lastDay = airDay(facts?.last?.date);
       const daysToNext = nextDay === null ? null : nextDay - today;
@@ -413,7 +418,7 @@
           if (showSchedule && nextDay !== null && daysToNext !== null && daysToNext >= 1 && daysToNext <= RETURNS_WITHIN_DAYS && lastDay !== null && nextDay - lastDay > RETURN_GAP_DAYS) {
             return makeBadge("returns_date", { date: formatAirDay(nextDay, daysToNext) });
           }
-          if (showNew && newEpisode) return makeBadge("new_episode");
+          if (showNew && newEpisode()) return makeBadge("new_episode");
           if (showSchedule && comingSoon) return makeBadge("coming_soon");
           if (showNew && isNewRelease) return makeBadge("new_series");
           break;
@@ -430,7 +435,7 @@
           if (showMilestones && facts?.last && lastAiredRecently && season !== null && facts.last.season === season && data.latestIndex && data.latestIndex.s === season && data.latestIndex.e === facts.last.episode && lastAiredEndsSeason(facts, data.latestIndex.isLast)) {
             return makeBadge("season_finale");
           }
-          if (showNew && newEpisode) return makeBadge("new_episode");
+          if (showNew && newEpisode()) return makeBadge("new_episode");
           break;
         }
         case "Episode": {
@@ -676,6 +681,47 @@
   var INSIDES = "[data-je-config-page], .osdPositionText, .osdDurationText, .startTimeText, .endTimeText, .endsAtText, .videoSubtitlesInner, .videoSecondarySubtitlesInner, .je-tag-host, #jellyfin-enhanced-panel";
   var isPageChange = (record) => (record.addedNodes.length > 0 || record.removedNodes.length > 0) && !(record.target instanceof Element && record.target.closest(INSIDES));
 
+  // client/src/features/media-tags/types/status/check-watch.ts
+  var PRIORITY = 1;
+  var PRESSED = { attributes: true, attributeFilter: ["data-played"] };
+  function createCheckWatch(page, changed) {
+    const cards = /* @__PURE__ */ new Map();
+    let listening = null;
+    let buttons = null;
+    function heard() {
+      const others = [];
+      for (const [el, card] of cards) {
+        if (!el.isConnected) cards.delete(el);
+        else if (watchedAll(el, card.itemId) !== card.before) {
+          card.before = !card.before;
+          if (card.itemId) others.push(card.itemId);
+        }
+      }
+      if (cards.size === 0) stop();
+      else if (others.length > 0) changed(others);
+    }
+    function picking(el) {
+      if (el) cards.delete(el);
+    }
+    function watched(el, itemId) {
+      const now = watchedAll(el, itemId), button = ownPlayedButton(el, itemId);
+      if (el) {
+        cards.set(el, { itemId, before: now });
+        listening ?? (listening = page()?.onBodyMutation("status-tags-check", heard, { priority: PRIORITY }) ?? null);
+      }
+      if (button && buttons) buttons.observe(button, PRESSED);
+      else if (button) buttons = page()?.createObserver("status-tags-played-button", heard, button, PRESSED) ?? null;
+      return now;
+    }
+    function stop() {
+      cards.clear();
+      listening?.unsubscribe();
+      buttons?.disconnect();
+      listening = buttons = null;
+    }
+    return { picking, watched, stop };
+  }
+
   // client/src/features/media-tags/types/status/series-watch.ts
   function createSeriesWatch(host) {
     let seriesObserver = null;
@@ -833,9 +879,13 @@
     const PARENT_FACTS_BATCH = 200;
     const trending = { data: null, fetchedAt: 0, retryAt: 0, promise: null };
     const seriesInfo = /* @__PURE__ */ new Map();
+    const checkWatch = createCheckWatch(() => JE.core.dom, (ids) => {
+      if (statusCtx) applyLivePass(statusCtx, ids);
+    });
     const { pickBadge, badgeDefinition, dateContext, isTrendingWanted, wantsDirectPlay, wantsSeriesFacts, versionOf, localDay, airDay } = createStatusBadges(JE, {
       trending: () => trending.data,
-      series: (id) => seriesInfo.get(id)?.facts ?? null
+      series: (id) => seriesInfo.get(id)?.facts ?? null,
+      check: checkWatch
     });
     JE.getStatusDateContext = dateContext;
     const seriesQueue = /* @__PURE__ */ new Set();
@@ -989,10 +1039,10 @@
           ctx.deletePersistent(String(id));
           ctx.hot?.delete(String(id));
         }
-        if (replacedAt.size + updatedIds.length > REPLACED_AT_CAP) {
+        if (!info?.letGo && replacedAt.size + updatedIds.length > REPLACED_AT_CAP) {
           staleBelowRev = trackRev;
           replacedAt.clear();
-        } else {
+        } else if (!info?.letGo) {
           for (const id of updatedIds) replacedAt.set(normId(id) ?? "", trackRev);
         }
         seriesWatch.check(ctx);
@@ -1201,6 +1251,7 @@
       }
       midnightTimer = seriesTimer = seriesRetryTimer = parentFactsTimer = null;
       seriesWatch.stop();
+      checkWatch.stop();
       seriesQueue.clear();
       parentFactsQueue.clear();
       parentFactsLoads.clear();

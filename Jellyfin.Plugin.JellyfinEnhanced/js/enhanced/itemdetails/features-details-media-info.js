@@ -221,6 +221,27 @@
             </svg>`;
   }
 
+  // client/src/features/shared/user-data.ts
+  function onUserData(name, client, heard) {
+    const user = () => client.getCurrentUserId?.() ?? "";
+    let tabs = null;
+    try {
+      tabs = new BroadcastChannel(`je-user-data-${name}`);
+    } catch {
+    }
+    if (tabs) tabs.onmessage = ({ data }) => {
+      if (data?.user === user()) heard(data.message);
+    };
+    const stop = client.subscribe?.(["UserDataChanged"], (message) => {
+      heard(message);
+      tabs?.postMessage({ user: user(), message });
+    });
+    return () => {
+      tabs?.close();
+      if (typeof stop === "function") stop();
+    };
+  }
+
   // client/src/features/details-providers/media-info.ts
   var JE = export1("Media info chips");
   var ctx = export5(JE);
@@ -266,7 +287,7 @@
     if (!client.subscribe || userData?.client === client) return;
     stopUserData();
     try {
-      userData = { client, stop: client.subscribe(["UserDataChanged"], forgetWatchProgress) };
+      userData = { client, stop: onUserData("progress", client, forgetWatchProgress) };
     } catch (error) {
       console.warn("🪼 Jellyfin Enhanced: no user data messages; watch progress is read again after the player closes:", error);
       userData = { client, stop: null };
@@ -700,7 +721,7 @@
     };
     const renderUnavailable = () => {
       applyLangStyles(placeholder);
-      placeholder.innerHTML = `<span class="material-icons" aria-hidden="true" style="font-size: inherit; margin-right: 0.3em;">translate</span> -`;
+      placeholder.innerHTML = `<span class="material-icons" aria-hidden="true" style="font-size: inherit; padding-right: 0.3em;">translate</span> -`;
     };
     const renderLanguages = (languages, tagMap = /* @__PURE__ */ new Map()) => {
       placeholder.innerHTML = "";
@@ -777,7 +798,7 @@
         scrollContainer.appendChild(langSpan);
         if (index < languages.length - 1) {
           const separator = document.createElement("span");
-          separator.style.margin = "0 0.25em";
+          separator.style.padding = "0 0.25em";
           separator.textContent = ", ";
           separator.style.whiteSpace = "nowrap";
           scrollContainer.appendChild(separator);

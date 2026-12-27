@@ -309,6 +309,23 @@ test('arrow keys on the grip resize in steps (Shift for big steps) and store the
   assert.equal(h.panel(), null);
 });
 
+test('on a TV the remote passes by the grip, which is there for a mouse only', async t => {
+  const h = setup(t);
+  h.document.documentElement.classList.add('layout-tv');
+  await h.open();
+  const grip = h.grip(), first = h.preset('default');
+  assert.equal(grip.hidden, false);
+  assert.equal(grip.matches(':not([tabindex="-1"])'), false, 'what jellyfin-web asks of a button before it stops there (focusManager.js)');
+  h.key(first, 'Tab', { shiftKey: true });
+  assert.notEqual(h.document.activeElement, grip, 'nor does the Tab key of a keyboard');
+  h.drag(grip, 20, 20);
+  const size = h.size(), passed = [];
+  assert.notDeepEqual(size, [1042, 722], 'a mouse changes the size');
+  h.document.addEventListener('keydown', event => { passed.push(event.key); });
+  h.key(grip, 'ArrowUp');
+  assert.deepEqual([passed, h.size()], [['ArrowUp'], size], 'an arrow after that leads on');
+});
+
 test('below 900px the controls and grip are hidden and the built-in size applies; widening brings the stored size back', async t => {
   const h = setup(t, { width: 420, height: 800, stored: '{"preset":"large"}' });
   await h.open();

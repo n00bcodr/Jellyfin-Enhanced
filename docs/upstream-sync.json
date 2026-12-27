@@ -6444,7 +6444,7 @@
       "class": "release",
       "features": [],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 16,
@@ -6473,7 +6473,7 @@
       "issues": [
         "#1129"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 5,
         "insertions": 35,
@@ -6501,7 +6501,7 @@
       "issues": [
         "#1144"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 21,
@@ -6530,7 +6530,7 @@
       "issues": [
         "#1145"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 2,
         "insertions": 5,
@@ -6558,7 +6558,7 @@
         "settings-panel"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 13,
@@ -6585,7 +6585,7 @@
       "issues": [
         "#574"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 7,
         "insertions": 294,
@@ -6617,7 +6617,7 @@
       "class": "test",
       "features": [],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 11,
@@ -6644,7 +6644,7 @@
       "issues": [
         "#1147"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 2,
         "insertions": 50,
@@ -6667,7 +6667,7 @@
       "class": "docs",
       "features": [],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 4,
@@ -6691,7 +6691,7 @@
         "media-tags"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 3,
         "insertions": 3,
@@ -6717,7 +6717,7 @@
         "media-tags"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 6,
         "insertions": 239,
@@ -6746,7 +6746,7 @@
       "issues": [
         "#1148"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 9,
         "insertions": 17,
@@ -6768,7 +6768,7 @@
       "class": "fix",
       "features": [],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 4,
         "insertions": 48,
@@ -6803,7 +6803,7 @@
       "issues": [
         "#1150"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 8,
         "insertions": 141,
@@ -6840,7 +6840,7 @@
       "issues": [
         "#1140"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 4,
         "insertions": 75,
@@ -6867,7 +6867,7 @@
         "admin"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 2,
         "insertions": 59,
@@ -6893,7 +6893,7 @@
         "media-tags"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 43,
         "insertions": 9670,
@@ -6940,7 +6940,7 @@
         "admin"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 14,
         "insertions": 331,
@@ -6970,7 +6970,7 @@
         "media-tags"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 52,
         "insertions": 1352,
@@ -7045,7 +7045,7 @@
         "admin"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 14,
         "insertions": 590,
@@ -7080,7 +7080,7 @@
       "class": "docs",
       "features": [],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 29,
         "insertions": 0,
@@ -7105,7 +7105,7 @@
         "admin"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 1,
@@ -7125,7 +7125,7 @@
       "class": "test",
       "features": [],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 7,
@@ -7147,7 +7147,7 @@
       "class": "test",
       "features": [],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 6,
         "insertions": 297,
@@ -7177,7 +7177,7 @@
         "seerr"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 3,
         "insertions": 27,
@@ -7206,7 +7206,7 @@
         "platform"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 12,
         "insertions": 97,
@@ -7252,7 +7252,7 @@
         "media-tags"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 5,
@@ -7276,7 +7276,7 @@
         "seerr"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 3,
         "insertions": 62,
@@ -7302,7 +7302,7 @@
         "seerr"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 4,
         "insertions": 69,
@@ -7329,7 +7329,7 @@
         "seerr"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 3,
         "insertions": 30,
@@ -7359,7 +7359,7 @@
       "issues": [
         "#1141"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 6,
         "insertions": 136,
@@ -7391,7 +7391,7 @@
         "settings"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 10,
         "insertions": 144,
@@ -7427,7 +7427,7 @@
         "downloads"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 2,
         "insertions": 8,
@@ -7461,7 +7461,7 @@
         "seerr"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 15,
         "insertions": 238,
@@ -7501,7 +7501,7 @@
         "downloads"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 2,
         "insertions": 2,
@@ -7528,7 +7528,7 @@
       "issues": [
         "#1149"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 32,
         "insertions": 5529,
@@ -7556,7 +7556,7 @@
         "spoiler-guard"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 18,
         "insertions": 113,
@@ -7586,7 +7586,7 @@
         "platform"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 5,
         "insertions": 53,
@@ -7619,7 +7619,7 @@
       "issues": [
         "#1156"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 6,
         "insertions": 1151,
@@ -7650,7 +7650,7 @@
       "issues": [
         "#1157"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 4,
         "insertions": 153,
@@ -7685,7 +7685,7 @@
         "#1154",
         "#1155"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 11,
         "insertions": 126,
@@ -7725,7 +7725,7 @@
       "issues": [
         "#1158"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 15,
         "insertions": 150,
@@ -7768,7 +7768,7 @@
       "issues": [
         "#1158"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 24,
         "insertions": 856,
@@ -7807,7 +7807,7 @@
       "unmappedPaths": [
         "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
       ],
-      "notes": "Ported on side branch sync/contract-616ed621 (from the landed main line 15d5ed6ca) for the maintainer's review of its contract change. Proxy (Shared/Seerr/SeerrHttpHelper.cs, Features/Seerr/JeSeerrController*.cs): a refused request carries Seerr's own message (ExtractSeerrMessage: a JSON string, trimmed, at most 200 characters; never on 401); a 202 is answered 409 nothing_to_request as a rejected write; a successful request also evicts the cached search, discover and collection answers; a seasons request whose mediaId is not a whole number is a mismatch. PluginServiceRegistrator: the Seerr client's primary handler becomes a SocketsHttpHandler (ConnectTimeout 10 s, ConnectCallback SeerrHttpHelper.ConnectAsync with a 5 s TCP connect). Upstream lets the write fail over on any connect timeout; here a connect that runs out of time becomes HttpRequestException(ConnectionError) around SocketException(TimedOut), which SeerrRequestOutcome.IsProvablyUnsent now accepts (a Linux cancelled connect throws SocketException(OperationAborted), so the callback decides by which token fired). The rewrite keeps its stricter write policy: an HTML challenge page or a stall after the TCP connect (TLS included) stays an unknown outcome and is not sent elsewhere, so upstream's failover for those is not ported (docs/rewrite/seerr-proxy-outcomes.md). Client (client/src/features/seerr/core and details/moreinfo): 4K popup closes only its own popup, a scroll within 300 ms of opening repositions it (upstream's popup.jeOpenedAt expando is the popup source's openedAt here), success sets status4k and the toasts use two new en.json keys; requestErrorText/hasRequestReason in runtime.ts; the advanced dialog lists only servers of the request's 4K mode (all when none matches); season statuses follow the request's own status (a failed request now blocks its seasons, as in Seerr); override rules in Seerr's formats, default non-4K server only, most specific wins, series keywords looked up (the season dialog passes its own), 4K and unjudgeable titles left to Seerr; More Info's disabled 4K options name the 4K state. Tests: upstream's ApiSeerrResponseCacheTests additions as tests/backend/Features/Seerr/ApiSeerrRequestFlowTests.cs (all six recorded failing before the port, over three runs as the proxy half grew), IntegrationHttpTests additions (IntegrationSeerrTests: 3 failing before; SeerrConnectTests call the new ConnectAsync and could not compile before it), seerr-request-fixes (6 of 15 failing before), seerr-4k-popup (3), request-submission (2), features-seerr-spoiler-guard (1) and the flows.spec.cjs server-list hunk; all pass after, with the Seerr browser specs (seerr-core-rewrite, seerr-details-rewrite, flows) in all three projects; SeerrRequestOutcomeContractTests gains the connect-timed-out row. Rewrite tests changed with the behaviour: seerr-review-boundaries and seerr-review-r2 (a failed request blocks), ApiSeerrProxyOutcomeTests.ExplicitSeerrRejectionStaysDefiniteAndIsNotSentAgain (Seerr's message now in the body except on 401) and its ProductionPrimary handler shape. Not ported: everything built on deferred a66d70c5 (the Request as picker, canSetRequestUser in user-status, requests-page-data's approve-with-options and the dialogs' showUser, sending userId only when the owner changes, and upstream's Request as tests); docs/advanced/api.md gets the POST jellyseerr/request sentence without the canSetRequestUser one. The branch's last commit changes the two JellyfinEnhancedSeerr lines in tests/backend/Architecture/service-factories.base.json."
+      "notes": "Ported on side branch sync/contract-616ed621 (from the landed main line 15d5ed6ca) for the maintainer's review of its contract change. Proxy (Shared/Seerr/SeerrHttpHelper.cs, Features/Seerr/JeSeerrController*.cs): a refused request carries Seerr's own message (ExtractSeerrMessage: a JSON string, trimmed, at most 200 characters; never on 401); a 202 is answered 409 nothing_to_request as a rejected write; a successful request also evicts the cached search, discover and collection answers; a seasons request whose mediaId is not a whole number is a mismatch. PluginServiceRegistrator: the Seerr client's primary handler becomes a SocketsHttpHandler (ConnectTimeout 10 s, ConnectCallback SeerrHttpHelper.ConnectAsync with a 5 s TCP connect). Upstream lets the write fail over on any connect timeout; here a connect that runs out of time becomes HttpRequestException(ConnectionError) around SocketException(TimedOut), which SeerrRequestOutcome.IsProvablyUnsent now accepts (a Linux cancelled connect throws SocketException(OperationAborted), so the callback decides by which token fired). The rewrite keeps its stricter write policy: an HTML challenge page or a stall after the TCP connect (TLS included) stays an unknown outcome and is not sent elsewhere, so upstream's failover for those is not ported (docs/rewrite/seerr-proxy-outcomes.md). Client (client/src/features/seerr/core and details/moreinfo): 4K popup closes only its own popup, a scroll within 300 ms of opening repositions it (upstream's popup.jeOpenedAt expando is the popup source's openedAt here), success sets status4k and the toasts use two new en.json keys; requestErrorText/hasRequestReason in runtime.ts; the advanced dialog lists only servers of the request's 4K mode (all when none matches); season statuses follow the request's own status (a failed request now blocks its seasons, as in Seerr); override rules in Seerr's formats, default non-4K server only, most specific wins, series keywords looked up (the season dialog passes its own), 4K and unjudgeable titles left to Seerr; More Info's disabled 4K options name the 4K state. Tests: upstream's ApiSeerrResponseCacheTests additions as tests/backend/Features/Seerr/ApiSeerrRequestFlowTests.cs (all six recorded failing before the port, over three runs as the proxy half grew), IntegrationHttpTests additions (IntegrationSeerrTests: 3 failing before; SeerrConnectTests call the new ConnectAsync and could not compile before it), seerr-request-fixes (6 of 15 failing before), seerr-4k-popup (3), request-submission (2), features-seerr-spoiler-guard (1) and the flows.spec.cjs server-list hunk; all pass after, with the Seerr browser specs (seerr-core-rewrite, seerr-details-rewrite, flows) in all three projects; SeerrRequestOutcomeContractTests gains the connect-timed-out row. Rewrite tests changed with the behaviour: seerr-review-boundaries and seerr-review-r2 (a failed request blocks), ApiSeerrProxyOutcomeTests.ExplicitSeerrRejectionStaysDefiniteAndIsNotSentAgain (Seerr's message now in the body except on 401) and its ProductionPrimary handler shape. Left out then: everything built on deferred a66d70c5 (the Request as picker, canSetRequestUser in user-status, requests-page-data's approve-with-options and the dialogs' showUser, sending userId only when the owner changes, and upstream's Request as tests); docs/advanced/api.md gets the POST jellyseerr/request sentence without the canSetRequestUser one. That part came after a66d70c5, with #5676: canSetRequestUser in user-status and in the four windows, and the page names the owner at an approval with options only when they change (the request dialogs never named yourself). Unlike upstream, user-status reads an administrator's Seerr account anew when only its number is still kept, so the answer is null only when Seerr cannot be read or no longer has the account. The branch's last commit changes the two JellyfinEnhancedSeerr lines in tests/backend/Architecture/service-factories.base.json."
     },
     {
       "sha": "e4835cd841cc93ce2becc5eed469d838d6ef77cf",
@@ -7821,7 +7821,7 @@
       "issues": [
         "#1160"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 3,
         "insertions": 36,
@@ -7849,7 +7849,7 @@
       "issues": [
         "#1159"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 32,
         "insertions": 96,
@@ -7877,7 +7877,7 @@
         "seerr"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 19,
         "insertions": 595,
@@ -7926,7 +7926,7 @@
         "shared"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 9,
         "insertions": 548,
@@ -7963,7 +7963,7 @@
       "issues": [
         "#1165"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 2,
         "insertions": 3,
@@ -7990,7 +7990,7 @@
       "issues": [
         "#1162"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 32,
         "insertions": 256,
@@ -8014,7 +8014,7 @@
         "chrome"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 6,
@@ -8040,7 +8040,7 @@
         "platform"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 17,
         "insertions": 1058,
@@ -8085,7 +8085,7 @@
         "platform"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 2,
         "insertions": 11,
@@ -8118,7 +8118,7 @@
         "#1163",
         "#1164"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 18,
         "insertions": 303,
@@ -8162,7 +8162,7 @@
       "issues": [
         "#1166"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 2,
         "insertions": 34,
@@ -8190,7 +8190,7 @@
       "issues": [
         "#1169"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 4,
         "insertions": 50,
@@ -8218,7 +8218,7 @@
       "issues": [
         "#1168"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 4,
@@ -8246,7 +8246,7 @@
       "issues": [
         "#1171"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 15,
         "insertions": 2494,
@@ -8293,7 +8293,7 @@
       "issues": [
         "#1174"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 4,
         "insertions": 4,
@@ -8322,7 +8322,7 @@
       "issues": [
         "#1173"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 4,
         "insertions": 133,
@@ -8352,7 +8352,7 @@
       "issues": [
         "#1175"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 5,
         "insertions": 69,
@@ -8378,7 +8378,7 @@
       "class": "test",
       "features": [],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 14,
@@ -8405,7 +8405,7 @@
       "issues": [
         "#1176"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 5,
         "insertions": 317,
@@ -8448,7 +8448,7 @@
       "issues": [
         "#1170"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 137,
         "insertions": 1136,
@@ -8567,7 +8567,8 @@
       "status": "ported",
       "rewriteCommits": [
         "5e7069f93fdbbf0f24fabe8cc478a35e2db0da7c",
-        "87e14c2af58436afd4ba96693853826f17bc39b6"
+        "87e14c2af58436afd4ba96693853826f17bc39b6",
+        "175ef43adc556f96a10797c821ba399ac6d031c1"
       ],
       "unmappedPaths": [
         "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
@@ -8580,7 +8581,7 @@
         "Jellyfin.Plugin.JellyfinEnhanced/packages.jf12.lock.json",
         "Jellyfin.Plugin.JellyfinEnhanced/packages.lock.json"
       ],
-      "notes": "This tree never had a Jellyfin 10.11 build, so the build-side half has no meaning here: the jf10 target and its #error checks, packages.jf10.lock.json, the lock-file rename (this csproj keeps packages.$(JellyfinTarget).lock.json and still accepts -p:JellyfinTarget=jf12 for its gates and lab tools), the CI jobs, the test runners (tests/run.py, tests/host, tests/runner, tests/inventory), JE.Tests.csproj, the poster harnesses' JellyfinTarget property and the tests/docs records; their jf12-only form here predates this commit. The source #if JF12 branches were already gone. Ported: HostCompatibilityService as upstream (unsupported means Jellyfin 13 and newer, no host target, expected asset or manifest URL; BuiltFor becomes a const), in Shared/Host. Difference: the rewrite also called hosts older than 12 unsupported with an upgrade message; a jf12 (.NET 10) build cannot load on those, so that branch is dropped with upstream's. GET host-compat answers {builtFor,hostVersion,pluginVersion,unsupported,stale,message} (route and authorization unchanged); the startup and plugin-load log lines say UNSUPPORTED JELLYFIN VERSION; the admin banner (template client/html/admin-config/configPage.html and page/whats-new.ts) drops the install row and its asset and manifest link, and its title says \"This Jellyfin version is not supported yet\". The Custom Tabs hint no longer checks for Jellyfin 12 (plugins.ts isJellyfin12 removed). The client drops the legacy X-Emby-Token and X-MediaBrowser-Token headers everywhere it still sent them (host api, avatar helper, branding, release dates, pause screen, Seerr ratings and discovery) and the .detailPageContent fallback (Seerr details rows and discovery). The Infrastructure GetAllUsers forwarder is removed and its callers use IUserManager.GetUsers(); their now-unused usings stay, as upstream left them. Comments that named 10.11 follow upstream's wording. ArrProgressService, UserIdentityCache, UserLookupMemo and arr/progress/arrival.js are not in this tree, and the rewrite's LeavingSoonService already read PrimaryVersionId as a Guid. Tests: upstream's admin host-compat test (at tests/frontend/admin/config/) and its CoreHostCompatibilityTests as is; the core, history-middle and downloads-regressions header assertions now check the Authorization header; the discovery-boundaries fixture uses Jellyfin 12's .detailPageSecondaryContainer; backend tests lose their NET9_0 branches. tests/fixtures/admin-config-baseline.json drops the three banner ids upstream removed. Docs: upstream's hunks where the rewrite's text matched; README, CONTRIBUTING, api.md, community-analytics.md and parts of installation.md had already been reworded for a jf12-only tree and keep that text; troubleshooting.md's unsupported-version section takes upstream's text; project-structure.md describes the new service and drops the forwarder. Follow-up (second rewrite commit, after the first final gate): tests/browser/core-boundaries.spec.cjs read the account token from the X-Emby-Token request header, which the client no longer sends; it reads it from the Authorization header now, with the same assertions."
+      "notes": "This tree never had a Jellyfin 10.11 build, so the build-side half has no meaning here: the jf10 target and its #error checks, packages.jf10.lock.json, the lock-file rename (this csproj keeps packages.$(JellyfinTarget).lock.json and still accepts -p:JellyfinTarget=jf12 for its gates and lab tools), the CI jobs, the test runners (tests/run.py, tests/host, tests/runner, tests/inventory), JE.Tests.csproj, the poster harnesses' JellyfinTarget property and the tests/docs records; their jf12-only form here predates this commit. The source #if JF12 branches were already gone. Ported: HostCompatibilityService as upstream (unsupported means Jellyfin 13 and newer, no host target, expected asset or manifest URL; BuiltFor becomes a const), in Shared/Host. Difference: the rewrite also called hosts older than 12 unsupported with an upgrade message; a jf12 (.NET 10) build cannot load on those, so that branch is dropped with upstream's. GET host-compat answers {builtFor,hostVersion,pluginVersion,unsupported,stale,message} (route and authorization unchanged); the startup and plugin-load log lines say UNSUPPORTED JELLYFIN VERSION; the admin banner (template client/html/admin-config/configPage.html and page/whats-new.ts) drops the install row and its asset and manifest link, and its title says \"This Jellyfin version is not supported yet\". The Custom Tabs hint no longer checks for Jellyfin 12 (plugins.ts isJellyfin12 removed). The client drops the legacy X-Emby-Token and X-MediaBrowser-Token headers everywhere it still sent them (host api, avatar helper, branding, release dates, pause screen, Seerr ratings and discovery) and the .detailPageContent fallback (Seerr details rows and discovery). The Infrastructure GetAllUsers forwarder is removed and its callers use IUserManager.GetUsers(); their now-unused usings stay, as upstream left them. Comments that named 10.11 follow upstream's wording. ArrProgressService, UserIdentityCache, UserLookupMemo and arr/progress/arrival.js are not in this tree, and the rewrite's LeavingSoonService already read PrimaryVersionId as a Guid. Tests: upstream's admin host-compat test (at tests/frontend/admin/config/) and its CoreHostCompatibilityTests as is; the core, history-middle and downloads-regressions header assertions now check the Authorization header; the discovery-boundaries fixture uses Jellyfin 12's .detailPageSecondaryContainer; backend tests lose their NET9_0 branches. tests/fixtures/admin-config-baseline.json drops the three banner ids upstream removed. Docs: upstream's hunks where the rewrite's text matched; README, CONTRIBUTING, api.md, community-analytics.md and parts of installation.md had already been reworded for a jf12-only tree and keep that text; troubleshooting.md's unsupported-version section takes upstream's text; project-structure.md describes the new service and drops the forwarder. Follow-up (second rewrite commit, after the first final gate): tests/browser/core-boundaries.spec.cjs read the account token from the X-Emby-Token request header, which the client no longer sends; it reads it from the Authorization header now, with the same assertions. Since 12.20.0.0 the check of the catalog uses upstream's newer checker, which knows releases for Jellyfin 12 only."
     },
     {
       "sha": "8abc91324284801cbf84b7c25ebc0c1024129acd",
@@ -8594,7 +8595,7 @@
       "issues": [
         "#1177"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 6,
         "insertions": 67,
@@ -8625,7 +8626,7 @@
       "issues": [
         "#1177"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 4,
         "insertions": 90,
@@ -8654,7 +8655,7 @@
       "issues": [
         "#958"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 30,
         "insertions": 2101,
@@ -8711,7 +8712,7 @@
       "class": "fix",
       "features": [],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 24,
@@ -8740,7 +8741,7 @@
       "issues": [
         "#1177"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 2,
         "insertions": 30,
@@ -8765,7 +8766,7 @@
         "platform"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 2,
         "insertions": 12,
@@ -8792,7 +8793,7 @@
       "issues": [
         "#1178"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 32,
         "insertions": 1228,
@@ -8816,7 +8817,7 @@
       "issues": [
         "#1179"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 3,
         "insertions": 4,
@@ -8849,7 +8850,7 @@
       "issues": [
         "#1180"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 26,
         "insertions": 332,
@@ -8909,7 +8910,7 @@
         "#1181",
         "#1182"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 21,
         "insertions": 595,
@@ -8957,7 +8958,7 @@
       "class": "release",
       "features": [],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 16,
@@ -8983,7 +8984,7 @@
       "issues": [
         "#1184"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 32,
         "insertions": 96,
@@ -9008,7 +9009,7 @@
         "media-tags"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 17,
         "insertions": 530,
@@ -9054,7 +9055,7 @@
         "seerr"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 38,
         "insertions": 522,
@@ -9121,7 +9122,7 @@
       "issues": [
         "#958"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 2,
         "insertions": 5,
@@ -9151,7 +9152,7 @@
       "issues": [
         "#958"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 4,
         "insertions": 28,
@@ -9184,7 +9185,7 @@
       "issues": [
         "#1186"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 2,
         "insertions": 8,
@@ -9209,7 +9210,7 @@
         "media-tags"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 1,
         "insertions": 3,
@@ -9231,7 +9232,7 @@
         "chrome"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 6,
         "insertions": 48,
@@ -9268,7 +9269,7 @@
         "#1181",
         "#1182"
       ],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 27,
         "insertions": 856,
@@ -9304,7 +9305,12 @@
         "tests/frontend/fixtures/plugin-configuration.json"
       ],
       "status": "ported",
-      "rewriteCommits": [],
+      "rewriteCommits": [
+        "f901f87fb1ff48caf33d4ebc196ce6be6fbce402",
+        "acb7b433b971205c442998e34e7bb522c156d1fb",
+        "54cc5c56e49ccc5116354ed86a0b4e9a48998e18",
+        "3780fa1a73e8a6f6f9d53f08a6a7e7aaa23f0a11"
+      ],
       "unmappedPaths": [
         "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
         "Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json"
@@ -9320,7 +9326,7 @@
         "downloads"
       ],
       "issues": [],
-      "release": null,
+      "release": "12.20.0.0",
       "size": {
         "files": 7,
         "insertions": 35,
@@ -9343,6 +9349,408 @@
         "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
       ],
       "notes": "Re-implemented in Features/Downloads/JeDownloadsController.Requests.cs (is4k added to full request rows only; fields=keys stays {type, tmdbId}) and client/src/features/downloads/ (types.ts, validation.ts, render-cards.ts, render.ts, init.ts, downloads.css). Differences from upstream: validation.ts (readItems) keeps is4k; .je-requests-status-chip uses --je-ink for background, border and text color so the plain-text 4K chip stays readable on light themes as well as dark themes, with whitespace between chips inside .je-request-chips; linked titles render as real `<a>` anchors (`#/details?id=...`) rather than divs, and both render.ts and init.ts leave modified clicks to the browser so keyboard Tab/Enter and middle/Ctrl/Cmd-click open-in-new-tab work on every mount; in TV layout (isTvLayout()), render-cards.ts sets `tabindex=\"-1\"` on the title link whenever the play button is shown (14a05c07a) so jellyfin-web's focus manager keeps one remote stop per card for opening the item (same pattern as Seerr cards). Tests in ApiDownloadsTests.RequestRowsReadTheStateOfTheRequestedQuality, history-recent-regressions.test.mjs, requests-remove-request.test.mjs and features-downloads-navigation.test.mjs; verified in the Jellyfin 12.4 lab on dark and light themes."
+    },
+    {
+      "sha": "7e194b9c3e710d587a233a9b74076e150b464963",
+      "date": "2026-12-25T12:57:45Z",
+      "subject": "feat(seerr): option to skip auto movie requests already in 4K",
+      "class": "feature",
+      "features": [
+        "admin",
+        "seerr",
+        "settings"
+      ],
+      "issues": [
+        "#1188"
+      ],
+      "release": "12.20.0.0",
+      "size": {
+        "files": 12,
+        "insertions": 54,
+        "deletions": 21
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/50-dependencies.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/AutoMovieRequestService.cs",
+        "docs/advanced/config-flag-groups.json",
+        "docs/seerr/seerr-features.md",
+        "docs/seerr/seerr-settings.md",
+        "tests/backend/ScheduledTasks/TaskAutoRequestTests.cs",
+        "tests/docs/coverage-matrix.md",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/fixtures/config-page-edited-settings.json",
+        "tests/frontend/fixtures/plugin-configuration.json"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "6eab62c93e8ee0bfc4c3753f467caf521afdfb2e",
+        "1102069d3af34f548792ba6b44cbf7c9643f5860"
+      ],
+      "notes": "The switch is read from the same settings snapshot as the rest of the request, not again later. If Seerr does not answer about the quality, v12 still requests nothing and asks again. Added for v12: the What's New index line, the live-settings list and the admin baseline; an extra test row for 'Seerr says nothing about 4K' (the film is requested)."
+    },
+    {
+      "sha": "90d855636e48b96b224b659a52238aee76986153",
+      "date": "2026-12-25T13:43:37Z",
+      "subject": "fix(seerr): all studios, release dates and language names in More Info",
+      "class": "fix",
+      "features": [
+        "seerr"
+      ],
+      "issues": [],
+      "release": "12.20.0.0",
+      "size": {
+        "files": 4,
+        "insertions": 236,
+        "deletions": 26
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-init.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-render.js",
+        "docs/seerr/seerr-features.md",
+        "tests/frontend/pages/pages-moreinfo-facts.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "bc74cf99925cb49f7c224d8f8868b30b3ff0310b"
+      ],
+      "notes": "`cn` and `xx` are named in the user's language (\"No dialogue\" for `xx`). Seerr's `englishName` is read as well as `english_name`. Unreadable dates and nameless studios are left out. Opened studios and focus survive a live redraw, and a held OK toggles once. An icon keeps its space in right-to-left languages; on a TV the window follows Read More and the facts scroll with the window. When the buttons are drawn anew the remote stays on its own, or goes to Close, never to Request."
+    },
+    {
+      "sha": "cbf0d7bbfc11a2d98ac46f9fab40e81ebdad2c86",
+      "date": "2026-12-25T13:58:54Z",
+      "subject": "chore(seerr): drop unused More Info styles",
+      "class": "ci",
+      "features": [
+        "seerr"
+      ],
+      "issues": [],
+      "release": "12.20.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 0,
+        "deletions": 34
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-styles.js"
+      ],
+      "status": "already-present",
+      "rewriteCommits": [],
+      "evidence": "All five unused styles (none of their class names is set by any code) were removed from client/src/features/seerr/details in ce303742b, before upstream did it."
+    },
+    {
+      "sha": "cc13e4e68c45401c3610f7f1f1e82cf116b75340",
+      "date": "2026-12-25T20:42:28Z",
+      "subject": "fix(analytics): renew a counting period too old to be accepted",
+      "class": "fix",
+      "features": [
+        "platform"
+      ],
+      "issues": [],
+      "release": "12.20.0.0",
+      "size": {
+        "files": 5,
+        "insertions": 87,
+        "deletions": 6
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/AnalyticsReportingService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/UsageEventCounterService.cs",
+        "docs/advanced/community-analytics.md",
+        "tests/backend/Core/CoreUsageTests.cs",
+        "tests/backend/Integrations/IntegrationAnalyticsTests.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "59ee88071694dece50bcb6e9535119cfa27463b2",
+        "74401a40f4f362bc3097a3a9aa11d6219bee0927"
+      ],
+      "notes": "A too old period starts yesterday, not today: the next one starts today, and of two reports with one start the backend keeps the higher count. The new start is written in the report's file-reading step, so switching reports off never waits for the disk. UsablePeriod is tested through real reports. The documentation sentence differs to match."
+    },
+    {
+      "sha": "6145c47ccff758772abf38a9988902847bf317ba",
+      "date": "2026-12-26T06:11:09Z",
+      "subject": "feat(player): slot and events for other plugins on the pause screen",
+      "class": "feature",
+      "features": [
+        "player"
+      ],
+      "issues": [
+        "#1189"
+      ],
+      "release": "12.20.0.0",
+      "size": {
+        "files": 7,
+        "insertions": 192,
+        "deletions": 2
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/pausescreen.js",
+        "docs/advanced/css-customization.md",
+        "docs/advanced/pause-screen-extensions.md",
+        "docs/advanced/project-structure.md",
+        "docs/enhanced/enhanced-features.md",
+        "mkdocs.yml",
+        "tests/frontend/features/features-pause.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "d4b365df44006a83fb6b8c6986fbec752f5906bb",
+        "56bd0b3732f104231d03a66e0327134a2c39bfad"
+      ],
+      "notes": "Beside a filled slot on a small phone held sideways, the texts are centred (the original lays the slot over them). A slot that a plugin removed is back at the next opening. If a plugin closes the screen as it opens, the others still hear shown before hidden. If the open screen turns out to show another title, it sends hidden, then shown. A section that leaves only an invisible marker does not move the texts. The documentation names two more ways of closing (the switch, Subtitle Sync), is linked from the docs' start page and has an icon. Space or Enter on the cross closes the pause screen and the video stays paused, as a press with the mouse does; in the original it plays on."
+    },
+    {
+      "sha": "079f26d6aa19649d8a5da424e42d122826add962",
+      "date": "2026-12-26T17:05:59+05:30",
+      "subject": "Translations update from Hosted Weblate (#1187)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [
+        "#1187"
+      ],
+      "release": "12.20.0.0",
+      "size": {
+        "files": 32,
+        "insertions": 160,
+        "deletions": 32
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ (32 files)"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "74ed67124c4f97f2d3c9f04eca81b375202d2c53"
+      ],
+      "notes": "Applied as is; each of the 32 files is upstream's plus `jellyseerr_not_requested`."
+    },
+    {
+      "sha": "2aed51070298047d673e117974aac3970e9042ea",
+      "date": "2026-12-26T11:40:14Z",
+      "subject": "v12.20.0.0",
+      "class": "release",
+      "features": [],
+      "issues": [],
+      "release": "12.20.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 2,
+        "deletions": 2
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "0e106aa3257b71e072015798cf3515ed275ca6ae"
+      ],
+      "notes": "AssemblyVersion and FileVersion 12.20.0.0, as upstream main. docs/advanced/api.md names the same version (upstream's still says 12.14.0.0)."
+    },
+    {
+      "sha": "7690c68a72dc2feeb1b45fad9a757e4a021b2745",
+      "date": "2026-12-26T12:12:55Z",
+      "subject": "v12.20.0.0 - Jellyfin Enhanced (synced from jellyfin-plugins)",
+      "class": "release",
+      "features": [],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 8,
+        "deletions": 0
+      },
+      "paths": [
+        "manifest.json"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "0e106aa3257b71e072015798cf3515ed275ca6ae"
+      ],
+      "with": "2aed51070298047d673e117974aac3970e9042ea",
+      "notes": "manifest.json is byte-identical to upstream's at 7690c68a: one catalog entry for 12.20.0.0, for Jellyfin 12 only. Release data about an artifact upstream published, not code; nothing is built or published by this commit."
+    },
+    {
+      "sha": "75e53be448d346a03551352640e67da052f0b301",
+      "date": "2026-12-26T18:31:53Z",
+      "subject": "feat(config): What's New lists new settings by release",
+      "class": "feature",
+      "features": [
+        "admin",
+        "media-tags"
+      ],
+      "issues": [
+        "#1192"
+      ],
+      "release": null,
+      "size": {
+        "files": 16,
+        "insertions": 703,
+        "deletions": 106
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/whats-new-releases.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/55-overview.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj",
+        "Jellyfin.Plugin.JellyfinEnhanced/Model/WhatsNewData.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/WhatsNewService.cs",
+        "docs/advanced/api.md",
+        "docs/advanced/project-structure.md",
+        "docs/enhanced/enhanced-settings.md",
+        "docs/getting-started/settings-overview.md",
+        "scripts/update_whats_new_releases.py",
+        "tests/backend/Core/CoreWhatsNewTests.cs",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/features/features-admin-config-appearance.test.mjs",
+        "tests/frontend/features/features-admin-tags-page-overview-layout.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "b62a3f5e0b6abee0fb5476db1accc915b0875371",
+        "65d7df3f388325712265b4d8dd06310e94fbd19c"
+      ],
+      "notes": "The record of releases (`whats-new-releases.json`) is the original's, byte for byte. Three settings exist only here (`arrBridgeMetadataWaitMinutes`, `arrBridgeStableSeconds`, `tagKindLooks`), so they say \"Not released yet\" until a release names them. The labels an older version stored in `whats-new.json` are put right at the start of the server. `scripts/update_whats_new_releases.py` reads this tree's files; a test fails when it and `WhatsNewService.cs` find different settings. The original's author runs it from a private build script; nothing here runs it by itself, `docs/upstream-sync-procedure.md` says when to."
+    },
+    {
+      "sha": "b0ba86214f7158561e0eab2c51e8c6b9a961b05e",
+      "date": "2026-12-27T05:42:25Z",
+      "subject": "fix(tags): flush tags and quality tag images leave no open pixel at the poster's edge",
+      "class": "fix",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 5,
+        "insertions": 92,
+        "deletions": 11
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/core/tag-layout.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/tag-layout-styles.js",
+        "docs/advanced/css-customization.md",
+        "tests/browser/quality-tag-images.spec.cjs",
+        "tests/browser/tag-whole-pixels.spec.cjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "b62a3f5e0b6abee0fb5476db1accc915b0875371",
+        "65d7df3f388325712265b4d8dd06310e94fbd19c"
+      ],
+      "notes": "Same rule, in `layout/snap-grid.ts` and `layout/tag-layout-styles.ts`. Left as in the original: in Firefox a tag at the middle of the right edge can end a pixel short on some cards."
+    },
+    {
+      "sha": "1a72dbd4bf49cb0179d3b4d6803702ac9143c647",
+      "date": "2026-12-27T05:49:21Z",
+      "subject": "fix(config): Media Tags preview shows your custom tag rules, not the sample label",
+      "class": "fix",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 2,
+        "insertions": 30,
+        "deletions": 2
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.js",
+        "tests/frontend/features/features-admin-tags-page-colours-status.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "b62a3f5e0b6abee0fb5476db1accc915b0875371",
+        "65d7df3f388325712265b4d8dd06310e94fbd19c"
+      ],
+      "notes": "In `admin/preview-mount.ts`; the hidden age ratings come from the public configuration as before."
+    },
+    {
+      "sha": "82cd77b0a3eb5b31c057119b8a6f9a728a324cca",
+      "date": "2026-12-27T06:06:16Z",
+      "subject": "fix(tags): pointing at a preview sample no longer fades its tags, the Hover view shows that",
+      "class": "fix",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 5,
+        "insertions": 46,
+        "deletions": 8
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-tag-preview.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/tag-item-editor.js",
+        "docs/enhanced/tags.md",
+        "tests/frontend/bootstrap/bootstrap-media-tags-hub.test.mjs",
+        "tests/frontend/bootstrap/bootstrap-tag-item-editor.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "b62a3f5e0b6abee0fb5476db1accc915b0875371",
+        "65d7df3f388325712265b4d8dd06310e94fbd19c"
+      ],
+      "notes": "The pointer and focus code of the previews moved to `settings/tag-preview-interaction.ts`; the item editor uses the same."
+    },
+    {
+      "sha": "224bb76980a74a7dbca522ae4a19ca9df301fabd",
+      "date": "2026-12-27T06:06:16Z",
+      "subject": "fix(config): one preview on the Media Tags tab, without the Colours editor's fixed samples",
+      "class": "fix",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 7,
+        "insertions": 7,
+        "deletions": 300
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/tag-styles-editor.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/sections/colours.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/tag-styles.js",
+        "tests/frontend/features/features-genre-styles.test.mjs",
+        "tests/frontend/features/features-tag-styles-editor.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "b62a3f5e0b6abee0fb5476db1accc915b0875371",
+        "65d7df3f388325712265b4d8dd06310e94fbd19c"
+      ],
+      "notes": "While a colour is dragged, the sample tag beside the controls shows it; the Live preview follows after the save, as in the original."
+    },
+    {
+      "sha": "dda6f78ff6308a8b3fbe4bdac10cf81d0fe0b038",
+      "date": "2026-12-27T09:53:28Z",
+      "subject": "fix(tests): stop the clock in the paced boot batch test so a slow runner cannot add an idle wait",
+      "class": "test",
+      "features": [
+        "platform"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 3,
+        "deletions": 0
+      },
+      "paths": [
+        "tests/frontend/bootstrap/bootstrap-loader-groups.test.mjs"
+      ],
+      "status": "already-present",
+      "rewriteCommits": [],
+      "evidence": "tests/frontend/bootstrap/bootstrap-loader-groups.test.mjs stops the loader's clock in this test and in the one after it."
     }
   ]
 }

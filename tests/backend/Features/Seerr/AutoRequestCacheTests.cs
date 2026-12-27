@@ -47,6 +47,10 @@ public class AutoRequestCacheTests
         public Guid Watcher => watcher.Id;
         public List<string> DetailReads { get; } = [];
         public int UserLists { get; private set; }
+        /// <summary>When Seerr's first account was made: each database says another time. The watcher is number 22 in the first, 23 in the next.</summary>
+        public string FirstMade { get; set; } = FirstDatabase;
+        public const string FirstDatabase = "2026-01-01T08:00:00.000Z";
+        public VirtualClock Clock { get; } = new(DateTimeOffset.UnixEpoch);
         public int RequestStatus { get; set; } = 201;
         /// <summary>The seasons of every series, as TMDB numbers them; its count leaves the specials out.</summary>
         public int[] SeasonNumbers { get; set; } = [1, 2];
@@ -62,10 +66,12 @@ public class AutoRequestCacheTests
             Config.TMDB_API_KEY = "test-tmdb";
             Config.JellyseerrUrls = "http://old-seerr.test";
             Config.JellyseerrApiKey = "old-key";
+            SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+            SeerrDatabases.Clock = Clock;
             BaseItem.LibraryManager = library.Object;
             var users = new Mock<IUserManager>();
             users.Setup(u => u.GetUserById(watcher.Id)).Returns(watcher);
-            transport = new IntegrationTransport((request, _) => Task.FromResult(Answer(request)));
+            transport = new IntegrationTransport((request, _) => Task.FromResult(Answer(request))) { SeerrDatabase = null };
             var server = Mock.Of<IServerConfigurationManager>(s => s.Configuration == new ServerConfiguration());
             var parental = new SeerrParentalFilter(transport, users.Object, Mock.Of<ILocalizationManager>(), server, plugin.Core.Logger);
             movies = new AutoMovieRequestService(transport, plugin.Core.Logger, users.Object, parental);
@@ -90,6 +96,7 @@ public class AutoRequestCacheTests
                 if (OnDetails?.Invoke(request.RequestUri.Host) is { } instead) return instead;
                 return Json(new { id = int.Parse(path["/api/v1/tv/".Length..]), numberOfSeasons = SeasonNumbers.Count(number => number > 0), padding = Padding, seasons = SeasonNumbers.Select(seasonNumber => new { seasonNumber, episodeCount = 10 }) });
             }
+            if (request.RequestUri.PathAndQuery == "/api/v1/user?take=1") return IntegrationTransport.Database(FirstMade);
             if (path == "/api/v1/user")
             {
                 UserLists++;
@@ -99,7 +106,7 @@ public class AutoRequestCacheTests
                     return Json(new { results = WatcherIdAt(request.RequestUri.Host) is { } id ? new[] { new { id, jellyfinUserId = watcher.Id.ToString("N") } } : [] });
                 }
                 var old = request.RequestUri.Host == "old-seerr.test" && request.Headers.GetValues("X-Api-Key").Single() == "old-key";
-                return Json(new { results = new[] { new { id = old ? 22 : 33, jellyfinUserId = watcher.Id.ToString("N") } } });
+                return Json(new { results = new[] { new { id = !old ? 33 : FirstMade == FirstDatabase ? 22 : 23, jellyfinUserId = watcher.Id.ToString("N") } } });
             }
             if (path == "/api/v1/request" && request.Method == HttpMethod.Post)
             {
@@ -134,6 +141,7 @@ public class AutoRequestCacheTests
         public void Dispose()
         {
             BaseItem.LibraryManager = previousLibrary;
+            SeerrDatabases.Clock = TimeProvider.System;
             transport.Dispose();
             plugin.Dispose();
         }
@@ -159,6 +167,21 @@ public class AutoRequestCacheTests
         await lab.Watch(season, 400);
         Assert.Equal(["22", "22", "33", "33"], lab.Requesters);
         Assert.Equal(2, lab.UserLists);
+    }
+
+    // The same after a new database took over the address and the key: nobody saved any settings then.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARequestIsMadeAsTheUserOfTheDatabaseThatAnswers(bool season)
+    {
+        using var lab = new Lab();
+        await lab.Watch(season, 100);
+        lab.FirstMade = "2026-02-02T08:00:00.000Z";
+        lab.Clock.Advance(SeerrDatabases.GoodForWrite);
+        await lab.Watch(season, 200);
+        await lab.Watch(season, 300);
+        Assert.Equal(["22", "23", "23"], lab.Requesters);
     }
 
     [Fact]

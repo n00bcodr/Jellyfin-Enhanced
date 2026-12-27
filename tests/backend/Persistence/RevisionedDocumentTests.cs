@@ -80,10 +80,13 @@ public class RevisionedDocumentTests
         Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!));
     }
 
-    [Fact]
-    public void MissingIsExplicitAndCanBeCreatedWithCompareAndSwap()
+    // A full disk leaves an empty file. Nothing is in it, so there is nothing to keep and nobody to tell.
+    [Theory]
+    [InlineData(null)][InlineData("")][InlineData(" \n")]
+    public void MissingIsExplicitAndCanBeCreatedWithCompareAndSwap(string? stored)
     {
         using var f = new CoreFixture();
+        if (stored != null) f.Write(User, stored);
         var missing = f.Manager.ReadUserConfigurationDocument(User, FileName);
         Assert.False(missing.Exists);
         Assert.Null(missing.Document);
@@ -96,19 +99,31 @@ public class RevisionedDocumentTests
         Assert.True(created.Exists);
         Assert.Equal(created.Revision, f.Manager.ReadUserConfigurationDocument(User, FileName).Revision);
         Assert.False(f.Manager.TryUpdateUserConfigurationDocument(User, FileName, missing.Revision, _ => new JObject(), out _));
+        Assert.Single(Directory.GetFiles(Path.Combine(f.ConfigRoot, User)));
     }
 
+    // Left where it was, such a file refused every later read and save: its owner could do nothing about it.
     [Theory]
-    [InlineData("")][InlineData(" ")][InlineData("null")][InlineData("{broken")]
+    [InlineData("null")][InlineData("{broken")][InlineData("\0\0")]
     [InlineData("{} {}")][InlineData("{\"a\":undefined}")]
-    public void CorruptionIsNotMissingAndNewReadsAndWritesNeverQuarantineIt(string text)
+    [InlineData("{\"a\":1")][InlineData("{\"a\":{\"b\":1}")][InlineData("[1")][InlineData("{")]
+    public void CorruptionIsReportedOnceByAReadOrAWriteAndKeptAside(string text)
     {
         using var f = new CoreFixture();
-        var path = f.Write(User, text);
-        Assert.Throws<InvalidDataException>(() => f.Manager.ReadUserConfigurationDocument(User, FileName));
-        Assert.Throws<InvalidDataException>(() => f.Manager.TryUpdateUserConfigurationDocument(User, FileName, UserConfigurationDocument.MissingRevision, _ => new JObject(), out _));
-        Assert.Equal(text, File.ReadAllText(path));
-        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!));
+        foreach (var act in new Action[]
+        {
+            () => f.Manager.ReadUserConfigurationDocument(User, FileName),
+            () => f.Manager.TryUpdateUserConfigurationDocument(User, FileName, UserConfigurationDocument.MissingRevision, _ => new JObject(), out _)
+        })
+        {
+            var path = f.Write(User, text);
+            Assert.Throws<InvalidDataException>(act);
+            var kept = Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!));
+            Assert.StartsWith(FileName + ".corrupt-", Path.GetFileName(kept));
+            Assert.Equal(text, File.ReadAllText(kept));
+            Assert.True(f.Manager.TryUpdateUserConfigurationDocument(User, FileName, f.Manager.ReadUserConfigurationDocument(User, FileName).Revision, _ => new JObject(), out _));
+            Directory.Delete(Path.GetDirectoryName(path)!, true);
+        }
     }
 
     // Up to 12.19 every document went through File.ReadAllText and Newtonsoft, so a file an administrator edited by
@@ -142,17 +157,77 @@ public class RevisionedDocumentTests
         Assert.Equal(text, File.ReadAllText(path));
     }
 
-    // A byte order mark names the encoding; it is no licence to replace what cannot be read, which the next save would keep.
+    // One letter that is none in the file's encoding costs its owner nothing: the rest is read, and the file as it was is kept
+    // before a save writes over it. Up to e905d459c it was moved aside whole.
     [Theory]
     [InlineData(new byte[] { 0xef, 0xbb, 0xbf, (byte)'{', (byte)'"', 0xff, (byte)'"', (byte)':', (byte)'1', (byte)'}' })]
     [InlineData(new byte[] { 0xff, 0xfe, (byte)'"', 0, 0x00, 0xd8, (byte)'"', 0 })]
-    public void BytesThatAreNoTextAreRefusedBehindAByteOrderMarkToo(byte[] bytes)
+    [InlineData(new byte[] { (byte)'{', (byte)'"', (byte)'a', (byte)'"', (byte)':', (byte)'"', 0xff, (byte)'"', (byte)'}' })]
+    public void ALetterThatIsNoTextIsReadAsASignAndTheFileIsKeptBeforeASave(byte[] bytes)
     {
         using var f = new CoreFixture();
         var path = f.Write(User, "{}");
         File.WriteAllBytes(path, bytes);
+        var read = f.Manager.ReadUserConfigurationDocument(User, FileName);
+        Assert.Contains('\uFFFD', read.Document!.ToString(Newtonsoft.Json.Formatting.None));
+        Assert.Equal(bytes, File.ReadAllBytes(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!))));
+
+        Assert.True(f.Manager.TryUpdateUserConfigurationDocument(User, FileName, read.Revision, _ => new JObject(), out _));
+        Assert.Equal("{}", File.ReadAllText(path));
+        Assert.Equal(bytes, File.ReadAllBytes(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.corrupt-*"))));
+    }
+
+    // A title pasted into the file by hand can bring a real tab or line break along. The TV app's address read such a file, and
+    // the page moved it aside whole (#5698).
+    [Theory]
+    [InlineData("{\"a\":\"one\ttwo\",\"b\":1.25}", "{\"a\":\"one\\ttwo\",\"b\":1.25}")]
+    [InlineData("{ // a note\n\"a\":\"one\r\ntwo\",\"a\":\"three\n\",\"b\":900719925474099312345678901234567890, }", "{\"a\":\"three\\n\",\"b\":900719925474099312345678901234567890}")]
+    public void ARealTabOrLineBreakInATextIsReadAndTheFileIsKeptBeforeASave(string text, string read)
+    {
+        using var f = new CoreFixture();
+        var path = f.Write(User, text);
+        var document = f.Manager.ReadUserConfigurationDocument(User, FileName);
+        Assert.Equal(read, document.Document!.ToString(Newtonsoft.Json.Formatting.None));
+        Assert.Equal("sha256:" + Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path))), document.Revision);
+        Assert.Equal(text, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!))));
+
+        Assert.True(f.Manager.TryUpdateUserConfigurationDocument(User, FileName, document.Revision, snapshot => snapshot.Document!, out _));
+        Assert.Equal(read, f.Manager.ReadUserConfigurationDocument(User, FileName).Document!.ToString(Newtonsoft.Json.Formatting.None));
+        Assert.Equal(text, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.corrupt-*"))));
+    }
+
+    // Such a file goes on only when it is whole, and when no number in it would become a word.
+    [Theory]
+    [InlineData("{\"a\":\"one\ttwo\",\"b\":1e400}")]
+    [InlineData("{\"a\":\"one\ttwo\",\"b\":NaN}")]
+    [InlineData("{\"a\":\"one\ttwo\"")]
+    [InlineData("{\"a\":\"one\ttwo\",")]
+    [InlineData("{\"a\":\"one\ttwo\",\"b\":")]
+    [InlineData("{\"a\":\"one\ttwo\",\"b\":[{\"c\":1}")]
+    [InlineData("{\"b\":{\"a\":\"one\ttwo\"}")]
+    [InlineData("{\"a\":\"one\ttwo\"} {}")]
+    public void ARealTabBesideRealDamageIsStillDamage(string text)
+    {
+        using var f = new CoreFixture();
+        var path = f.Write(User, text);
         Assert.Throws<InvalidDataException>(() => f.Manager.ReadUserConfigurationDocument(User, FileName));
-        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Equal(text, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.corrupt-*"))));
+    }
+
+    // Another program that rewrites a file empties it first, and JE can look right then.
+    [Theory]
+    [InlineData("")]
+    [InlineData("{\"DisplayLanguage\":")]
+    public void AFileThatIsJustBeingWrittenIsNotTakenForLost(string halfWritten)
+    {
+        using var f = new CoreFixture();
+        const string Whole = "{\"DisplayLanguage\":\"de\"}";
+        var path = f.Write(User, halfWritten);
+        var manager = new UserConfigurationManager(f.Paths.Object, f.Logger) { BeforeSecondLook = () => File.WriteAllText(path, Whole) };
+        Assert.Equal("de", (string?)manager.ReadUserConfigurationDocument(User, FileName).Document?["DisplayLanguage"]);
+        f.Write(User, halfWritten);
+        Assert.Equal("de", manager.GetUserConfigurationStrict<JellyfinEnhancedUserSettings>(User, FileName).DisplayLanguage);
+        Assert.Equal(Whole, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!))));
     }
 
     [Fact]
@@ -277,7 +352,7 @@ public class RevisionedDocumentTests
     }
 
     [Fact]
-    public void NonFiniteClrMutationAndInvalidUtf8LeaveOriginalBytesUntouched()
+    public void NonFiniteClrMutationLeavesOriginalBytesUntouched()
     {
         using var f = new CoreFixture();
         var path = f.Write(User, "{}");
@@ -286,10 +361,6 @@ public class RevisionedDocumentTests
             Assert.Throws<InvalidDataException>(() => f.Manager.TryUpdateUserConfigurationDocument(User, FileName, revision,
                 _ => new JObject { ["nested"] = new JArray(number) }, out _));
         Assert.Equal("{}", File.ReadAllText(path));
-        byte[] invalid = { (byte)'{', (byte)'"', (byte)'a', (byte)'"', (byte)':', (byte)'"', 0xff, (byte)'"', (byte)'}' };
-        File.WriteAllBytes(path, invalid);
-        Assert.Throws<InvalidDataException>(() => f.Manager.ReadUserConfigurationDocument(User, FileName));
-        Assert.Equal(invalid, File.ReadAllBytes(path));
     }
 
     [Fact]

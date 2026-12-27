@@ -1,5 +1,6 @@
 /** The language of Jellyfin's own interface, for client/src/bootstrap/loader/language.ts. */
-import { createModuleFinder, isObject } from '../core/jellyfin-modules';
+import { isRecord } from '../bootstrap/loader/keys';
+import { createModuleFinder } from '../core/jellyfin-modules';
 
 /** jellyfin-web's translations (lib/globalize). It keeps the chosen language in localStorage and reads it again when asked to. */
 interface HostTranslations { updateCurrentCulture(): unknown }
@@ -8,9 +9,8 @@ interface HostQueries { isFetching(): number; clear(): unknown }
 interface HostWindow extends Window {
     Events?: { on(target: object, name: string, callback: () => void): void };
 }
-const host = (): HostWindow => window;
-const isTranslations = (value: unknown): value is HostTranslations => isObject(value) && typeof value['updateCurrentCulture'] === 'function';
-const isQueries = (value: unknown): value is HostQueries => isObject(value) && typeof value['isFetching'] === 'function' && typeof value['clear'] === 'function';
+const isTranslations = (value: unknown): value is HostTranslations => isRecord(value) && typeof value['updateCurrentCulture'] === 'function';
+const isQueries = (value: unknown): value is HostQueries => isRecord(value) && typeof value['isFetching'] === 'function' && typeof value['clear'] === 'function';
 
 const hostModule = createModuleFinder('je-language');
 const ASK_AGAIN_MS = 100;
@@ -43,5 +43,5 @@ export function switchHostLanguage(): void {
 }
 /** Somebody chose another language in Jellyfin's own settings. */
 export function onHostLanguage(changed: () => void): void {
-    host().Events?.on(document, 'LANGUAGE_CHANGE', () => { if (!switching) changed(); });
+    (window as HostWindow).Events?.on(document, 'LANGUAGE_CHANGE', () => { if (!switching) changed(); });
 }

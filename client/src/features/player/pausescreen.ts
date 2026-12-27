@@ -1,5 +1,7 @@
+import { pressOnce } from '../../core/ui/held-key';
 import { isTvBackKey } from '../../core/ui/tv-back';
-import { continuesPlayback, formatRuntime, inWindow, pauseImageUrls, renderPauseProgress, windowOpen, worthRetrying } from './pause-view';
+import { continuesPlayback, formatRuntime, inWindow, isPress, pauseImageUrls, renderPauseProgress, windowOpen, worthRetrying } from './pause-view';
+import { createPauseExtensions } from './pause-extensions';
 import { createPlayerLifetime } from './lifetime';
 import { pauseStyles } from './pause-styles';
 import { playerHost } from './host';
@@ -57,6 +59,7 @@ JE.initializePauseScreen = function() {
         focusStart = document.createElement('div');
         focusEnd = document.createElement('div');
         closeButton = document.createElement('button');
+        extensions: ReturnType<typeof createPauseExtensions> | null = null;
         keyboardListener: ((e: KeyboardEvent) => void) | null = null;
         releaseReset: (() => void) | undefined;
         releaseUser: (() => void) | undefined;
@@ -167,6 +170,7 @@ JE.initializePauseScreen = function() {
           this.overlay.appendChild(this.focusStart);
           this.overlay.appendChild(this.overlayContent);
           this.overlay.appendChild(this.overlayDisc);
+          this.extensions = createPauseExtensions(this.overlay, this.overlayDisc);
           this.overlay.appendChild(this.focusEnd);
 
           document.body.appendChild(this.overlay);
@@ -248,25 +252,22 @@ JE.initializePauseScreen = function() {
             this.hideOverlay(true);
             return true;
           }
-          if (e.key === 'Enter' && document.activeElement === this.closeButton) {
-            swallow();
-            this.hideOverlay(true);
-            return true;
-          }
           return false;
         }
 
         setupKeyboardAccessibility() {
-          // Space/Enter resumes when overlay visible
+          // Space/Enter resumes when overlay visible; on the cross it closes the overlay only, as a click there does
           this.keyboardListener = (e) => {
             if (inWindow(e.target)) return;
             if (this.overlay.getAttribute('aria-hidden') === 'false') {
               if (JE.core.ui.isTvLayout() && this.handleRemoteKey(e)) return;
-              if (e.code === 'Space' || e.code === 'Enter') {
+              if (this.extensions?.ownsKey(e)) return;
+              if (isPress(e)) {
                 e.preventDefault();
                 e.stopPropagation(); // stop Jellyfin binding
-                this.hideOverlay();
-                this.resume();
+                const dismissed = document.activeElement === this.closeButton;
+                this.hideOverlay(dismissed);
+                if (!dismissed) this.resume();
               }
               // Keep Tab inside
               if (e.code === 'Tab') {
@@ -310,8 +311,11 @@ JE.initializePauseScreen = function() {
           void this.syncItem(video).then(itemId => { if ((itemId || !this.currentItemId) && video === this.currentVideo && video.paused) this.schedulePauseOverlayDelay(); });
         }
 
+        nameCross() { this.closeButton.setAttribute('aria-label', JE.t('awards_close')); }
+
         /** The interface has another language. */
         sayAgain() {
+          this.nameCross();
           if (!this.currentItemId || !this.currentVideo) return;
           this.readyItemId = null;
           void this.syncItem(this.currentVideo);
@@ -334,7 +338,8 @@ JE.initializePauseScreen = function() {
 
           const tryShowWhenIdle = () => {
             const video = this.currentVideo;
-            if (!video || !video.paused || video.ended) {
+            // (Dismissed: whatever was touched while the overlay showed has started the delay again.)
+            if (!video || !video.paused || video.ended || this._dismissedThisPause) {
               this.pauseScreenTimer = null;
               return;
             }
@@ -488,6 +493,7 @@ JE.initializePauseScreen = function() {
             if (itemId !== this.currentItemId || itemId !== this.readyItemId) {
               this.currentItemId = itemId;
               this.readyItemId = null;
+              if (this.overlay.getAttribute('aria-hidden') === 'false') this.extensions?.open(itemId); // another title than it opened with
               await this.fetchItemInfo(itemId);
             } else if (this.pictureMissed) {
               const record = this.itemCache.get(itemId);
@@ -558,6 +564,8 @@ JE.initializePauseScreen = function() {
         }
 
         showOverlay() {
+            // Each touch starts the delay again. By then a control of another plugin's section may have the focus.
+            if (this.overlay.getAttribute('aria-hidden') === 'false') return;
             if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
                 this.overlayDisc.style.animation = 'none';
             } else {
@@ -565,8 +573,10 @@ JE.initializePauseScreen = function() {
             }
             this.prevFocused = document.activeElement;
             document.documentElement.classList.add('pause-screen-active');
+            this.nameCross();
             this.overlay.setAttribute('aria-hidden', 'false');
             this.overlayContent.focus();
+            this.extensions?.open(this.currentItemId);
             }
 
         hideOverlay(dismissed = false) {
@@ -577,7 +587,8 @@ JE.initializePauseScreen = function() {
             if (dismissed) {
                 this._dismissedThisPause = true;
             }
-            if (restoreFocus instanceof HTMLElement && document.contains(restoreFocus)) restoreFocus.focus();
+            if (restoreFocus instanceof HTMLElement && document.contains(restoreFocus)) { pressOnce(); restoreFocus.focus(); }
+            this.extensions?.close();
         }
         clearDisplayData() {
           this.overlayPlot.textContent = "";
@@ -756,6 +767,7 @@ JE.initializePauseScreen = function() {
             this.keyboardListener = null;
           }
           if (this.overlay) this.clearState();
+          this.extensions?.destroy();
           if (this.observer) { this.observer.unsubscribe(); this.observer = null; }
 
           // Clean up interaction listeners

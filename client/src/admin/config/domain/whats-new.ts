@@ -12,6 +12,18 @@ export function mediaTagsLocations(value: unknown): Record<string, MediaTagsPlac
     return places;
 }
 
+/** Sorts release versions newest first, with '' (not released yet) before all of them. */
+export function compareReleases(a: string, b: string): number {
+    if (!a || !b) return a ? 1 : (b ? -1 : 0);
+    return b.localeCompare(a, 'en', { numeric: true });
+}
+
+/** GET whats-new `releaseDates`: the day of a "yyyy-mm-dd", the same in every time zone; null for anything else. */
+export function releaseDay(value: unknown): Date | null {
+    const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text(value) ?? '') ?? [];
+    return year && month && day ? new Date(Number(year), Number(month) - 1, Number(day)) : null;
+}
+
 /** A banner line that opens a place on the Media Tags tab. */
 export interface MediaTagsWhatsNewEntry {
     tab: string;

@@ -15,7 +15,7 @@
 #je-subtitle-sync .je-subsync-dialog {
     display: flex; flex-direction: column; width: min(680px, 100%); max-height: min(80vh, 760px);
     background: rgba(24,24,24,0.97); color: #fff; border: 1px solid rgba(255,255,255,0.12);
-    border-radius: 12px; box-shadow: 0 16px 48px rgba(0,0,0,0.6); overflow: hidden; font-size: 15px;
+    border-radius: 12px; box-shadow: 0 16px 48px rgba(0,0,0,0.6); overflow: hidden; font-size: 15px; outline: none;
 }
 #je-subtitle-sync .je-subsync-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 16px 8px 20px; }
 #je-subtitle-sync .je-subsync-titles { flex: 1; min-width: 0; }
@@ -60,6 +60,8 @@
 #je-subtitle-sync .je-subsync-empty { padding: 24px 20px; text-align: center; color: rgba(255,255,255,0.6); }
 #je-subtitle-sync .je-subsync-foot { padding: 8px 20px 12px; font-size: 0.8em; color: rgba(255,255,255,0.55); border-top: 1px solid rgba(255,255,255,0.08); }
 #je-subtitle-sync .material-icons { font-size: 22px; }
+/* Seen from across the room, and after a gamepad's key, which is no key to :focus-visible. */
+.layout-tv #je-subtitle-sync button:focus, .layout-tv #je-subtitle-sync input:focus, .layout-tv #je-subtitle-sync .je-subsync-dialog:focus { outline: 3px solid #fff; outline-offset: -3px; }
 @media (max-width: 600px) {
     #je-subtitle-sync { padding: 16px; align-items: flex-end; }
     #je-subtitle-sync .je-subsync-dialog { max-height: 85vh; }

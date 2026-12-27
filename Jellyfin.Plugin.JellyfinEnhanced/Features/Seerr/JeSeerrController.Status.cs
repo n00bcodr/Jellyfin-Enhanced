@@ -210,15 +210,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
 
             // Only reached with Seerr configured, a signed-in user that is not
-            // blocked, and no cached Seerr user id (or, for a non-admin, no
-            // cached Seerr user to read canRequestAdvanced from).
+            // blocked, and no cached Seerr user id or no cached Seerr user
+            // to read their rights from.
             // GetSeerrUserId uses the user ID cache (30-min TTL).
             // A successful user lookup implicitly proves Seerr is reachable.
-            var (jellyseerrUserId, lookupFailed) = await _seerrUserLookup.FindJellyseerrUserId(jellyfinUserId!, config);
+            var (jellyseerrUserId, lookupFailed) = await _seerrUserLookup.FindJellyseerrUserId(jellyfinUserId!, config, SeerrAccountUse.Shown);
             if (!string.IsNullOrEmpty(jellyseerrUserId))
             {
-                var (seerrUser, _) = await _seerrUserLookup.FindJellyseerrUser(jellyfinUserId!, config);
-                return Ok(LinkedSeerrUserStatus(jellyseerrUserId, IsAdminUser(), seerrUser));
+                var (seerrUser, _) = await _seerrUserLookup.FindJellyseerrUser(jellyfinUserId!, config, use: SeerrAccountUse.Shown);
+                return Ok(LinkedSeerrUserStatus(config!, jellyseerrUserId, IsAdminUser(), seerrUser));
             }
 
             // No user list could be read (a refused key, a failing Seerr): whether the user is linked is not known.
@@ -250,8 +250,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         /// <summary>
         /// The <c>jellyseerr/user-status</c> answer when it needs no Seerr round trip:
         /// Seerr not configured, no signed-in user, the user blocked from import, or
-        /// the user's Seerr id already in the user-id cache (and, for a non-admin,
-        /// their Seerr user in the user cache, for canRequestAdvanced). Null when
+        /// the user's Seerr id already in the user-id cache and their Seerr user
+        /// in the user cache, for what they may do there. Null when
         /// the full lookup is required. Shared by the endpoint and the bootstrap payload so
         /// both return the same object.
         /// </summary>
@@ -277,24 +277,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             var cachedId = Shared.Seerr.SeerrUserLookup.TryGetCachedJellyseerrUserId(jellyfinUserId, config);
             if (cachedId == null) return null;
 
-            // canRequestAdvanced: an admin always may; anyone else needs their
-            // Seerr user (permissions), which must already be in the user cache
-            // for this answer to need no Seerr round trip.
-            // autoApprove: from the Seerr user when it is already in the user cache, else left out (null).
-            var haveUser = TryGetCachedJellyseerrUser(jellyfinUserId, config, out var seerrUser);
-            // canViewIssues: likewise.
-            return haveUser || isAdmin
-                ? LinkedSeerrUserStatus(cachedId, isAdmin, haveUser ? seerrUser : null)
+            // What they may do in Seerr is in their Seerr user, which must already be in the user cache for this
+            // answer to need no Seerr round trip. An admin's too: a page keeps "not known" until it is loaded anew.
+            return TryGetCachedJellyseerrUser(jellyfinUserId, config, out var seerrUser)
+                ? LinkedSeerrUserStatus(config, cachedId, isAdmin, seerrUser)
                 : null;
         }
 
         /// <summary>The <c>jellyseerr/user-status</c> answer for a linked user.</summary>
-        private static object LinkedSeerrUserStatus(string jellyseerrUserId, bool isAdmin, JellyseerrUser? seerrUser)
+        private static object LinkedSeerrUserStatus(Configuration.PluginConfiguration config, string jellyseerrUserId, bool isAdmin, JellyseerrUser? seerrUser)
             => new
             {
                 active = true, userFound = true, jellyseerrUserId = jellyseerrUserId, reason = "linked",
-                canRequestAdvanced = CanRequestAdvanced(isAdmin, seerrUser), canViewIssues = CanViewIssues(isAdmin, seerrUser), autoApprove = AutoApproveFor(seerrUser)
+                canRequestAdvanced = CanRequestAdvanced(isAdmin, seerrUser), canSetRequestUser = CanSetRequestUser(seerrUser),
+                canViewIssues = CanViewIssues(isAdmin, seerrUser), autoApprove = AutoApproveFor(seerrUser), seerr = SeerrServices.SeerrOf(config)
             };
+
+        /// <summary>
+        /// Whether Seerr takes a request of this user for somebody else: only from who manages both users and requests, or
+        /// is an administrator there, whatever they are in Jellyfin. Null when the Seerr user is not known.
+        /// </summary>
+        private static bool? CanSetRequestUser(JellyseerrUser? user)
+            => user == null ? null : JellyseerrPermissionHelper.HasPermission(user.Permissions, JellyseerrPermission.ADMIN)
+                || JellyseerrPermissionHelper.HasPermission(user.Permissions, JellyseerrPermission.MANAGE_USERS | JellyseerrPermission.MANAGE_REQUESTS);
 
         /// <summary>
         /// Whether reading issues (<c>GET jellyseerr/issue</c>) is answered for the user, so that a page need not ask for

@@ -13,13 +13,13 @@ const MANIFEST = [...BOOT_MODULES, ...GROUPS.flatMap(group => group.modules)];
 const open = (t, options = {}) => bootLoader(t, { manifest: MANIFEST, groups: GROUPS, publicConfig: { HiddenContentEnabled: true },
   userSettings: { QualityTagsEnabled: true }, stored: {}, ...options });
 /** Everything the loader can do without the host's sign-in is done. */
-const waiting = (boot, bundles = 1) => until(() => boot.arrivals.length === bundles && boot.early.length === 2, 'the loader did not ask before the sign-in');
+const waiting = (boot, bundles = 1) => until(() => boot.arrivals.length === bundles && boot.early.length === 4, 'the loader did not ask before the sign-in');
 const bootstraps = boot => boot.hostRequests.filter(path => path === '/JellyfinEnhanced/bootstrap').length;
 
 test('with a saved sign-in the configuration and the code are asked for before Jellyfin has signed in, and not again', async t => {
   const boot = open(t);
   await waiting(boot);
-  assert.deepEqual(boot.early.map(request => request.path).sort(), ['/JellyfinEnhanced/bootstrap', `/Users/${USER_A}`]);
+  assert.deepEqual(boot.early.map(request => request.path).sort(), ['/JellyfinEnhanced/bootstrap', '/System/Info', '/System/Info/Public', `/Users/${USER_A}`]);
   assert.ok(boot.early.every(request => request.url.startsWith('http://jellyfin.test/') && request.authorization === 'MediaBrowser Token="stored-token"'));
   assert.deepEqual(boot.asked, ['core,tags,hidden-content']);
   assert.equal(boot.requests[0].priority, 'low');
@@ -27,7 +27,7 @@ test('with a saved sign-in the configuration and the code are asked for before J
   await boot.booted();
   // Nothing is asked for a second time: no bootstrap, no user record, no anonymous configuration.
   assert.deepEqual(boot.hostRequests, []);
-  assert.equal(boot.early.length, 2);
+  assert.equal(boot.early.length, 4);
   assert.deepEqual(boot.asked, ['core,tags,hidden-content']);
   assert.deepEqual(boot.log.filter(entry => entry.endsWith('.js')), [...BOOT_MODULES, 'fake/tags-1.js', 'fake/hidden-content-1.js']);
   assert.equal(boot.plugin.pluginConfig.HiddenContentEnabled, true);
@@ -44,7 +44,7 @@ for (const [label, scriptTiming, before, options] of [
   await waiting(boot, before);
   await new Promise(resolve => setTimeout(resolve, 2000));
   assert.equal(boot.asked.length, before);
-  assert.equal(boot.early.length, 2, 'the small answers are asked for either way');
+  assert.equal(boot.early.length, 4, 'the small answers are asked for either way');
   const ahead = [...boot.document.head.querySelectorAll('link[rel="prefetch"]')].map(link => link.href);
   boot.signIn();
   await boot.booted();
@@ -90,7 +90,7 @@ for (const [label, session] of [
 
 test('a saved sign-in the server no longer accepts changes nothing for whoever signs in next', async t => {
   const boot = open(t, { early: () => new Response('', { status: 401 }) });
-  await until(() => boot.hostRequests.includes('/JellyfinEnhanced/public-config') || boot.early.length === 2);
+  await until(() => boot.hostRequests.includes('/JellyfinEnhanced/public-config') || boot.early.length === 4);
   boot.signIn({ user: 'user-b', token: 'new-token' });
   await boot.booted();
   assert.equal(bootstraps(boot), 1);
@@ -100,7 +100,7 @@ test('a saved sign-in the server no longer accepts changes nothing for whoever s
 
 test('a request for the saved session that failed is made again once Jellyfin has signed in', async t => {
   const boot = open(t, { early: () => { throw new TypeError('Failed to fetch'); } });
-  await until(() => boot.early.length === 2);
+  await until(() => boot.early.length === 4);
   boot.signIn();
   await boot.booted();
   assert.equal(bootstraps(boot), 1);
@@ -127,7 +127,7 @@ test('the administrator policy comes from the user record: a private configurati
     if (path.endsWith('/component-scripts.json')) return MANIFEST;
     throw new Error('unavailable');
   } });
-  await until(() => boot.early.length === 2);
+  await until(() => boot.early.length === 4);
   assert.deepEqual(boot.asked, []);
   boot.signIn();
   await until(() => boot.plugin.initialized === true);

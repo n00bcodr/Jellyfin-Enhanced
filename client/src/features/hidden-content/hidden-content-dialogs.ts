@@ -397,16 +397,13 @@ import { host, registry, type HiddenHost } from './host';
     function confirmAndHide(itemData: HiddenItem, onHidden?: () => void, dialogOptions: DialogOptions = {}) {
         // A list that did not load can't be changed: say so before asking anything.
         if (internal.refuseEditIfNotLoaded()) return;
-        if (!dialogOptions.showEpisodeChoice && !dialogOptions.surface && isConfirmationSuppressed()) {
-            hideItem(itemData);
-            if (onHidden) onHidden();
-            return;
-        }
-        showHideConfirmation(itemData.name || JE.t('hidden_content_item'), () => {
+        const hide = () => {
             if (dialogOptions.onChooseEverywhere) { dialogOptions.onChooseEverywhere(); return; }
             hideItem(itemData);
             if (onHidden) onHidden();
-        }, dialogOptions);
+        };
+        if (!dialogOptions.showEpisodeChoice && !dialogOptions.surface && isConfirmationSuppressed()) hide();
+        else showHideConfirmation(itemData.name || JE.t('hidden_content_item'), hide, dialogOptions);
     }
 
     JE.session?.onUserChange('hidden-content-dialogs',()=>{document.querySelectorAll('.je-undo-toast,.je-hide-confirm-overlay').forEach(el=>el.remove());});

@@ -28,9 +28,12 @@ inheritance meaning. Future structured collection types require an explicit merg
 identity policy. Unknown fields are retained in storage, not exposed or accepted
 as additional typed settings. `IsAdmin` is computed from
 the caller for reads and removed from stored settings on writes. Missing files
-are initialized with CAS; corrupt files are neither quarantined nor replaced.
-A number or a switch that somebody wrote as text is read as such, see
-[persistence.md](persistence.md).
+are initialized with CAS, and so are empty ones. A cut-off or otherwise damaged file is kept as
+`settings.json.corrupt-*`, and the same read starts from the defaults. A file that
+cannot be opened is an error and stays as it is.
+A number or a switch that somebody wrote as text is read as such, and a value that does
+not fit its field is that field's default, see [persistence.md](persistence.md). The save
+puts the raw document right and keeps a copy of the file as it was.
 Success returns generated `SettingsSaveReceipt` (`{ Revision }`); a stale token
 returns HTTP 409 without changing content. Ordinary manager writes invalidate
 loaded revisions too. Revisions describe content, not write history; identical

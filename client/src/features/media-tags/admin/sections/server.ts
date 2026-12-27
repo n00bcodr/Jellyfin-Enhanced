@@ -163,7 +163,7 @@ installSection((A) => {
             const clear = findAs(body, '#clearTagsCacheBtn', HTMLButtonElement);
             if (clear) clear.hidden = cacheOn;
             const help = body.querySelector('[data-cache-help]');
-            if (help) help.textContent = A.fmt(cacheOn ? 'Rebuild re-computes every item\'s tags. Use it after an update changes how tags are worked out, or when asked to. Large libraries take a few minutes.' : 'Clearing makes every browser drop its tag data on its next load, which may be slow once.');
+            if (help) help.textContent = A.fmt(cacheOn ? 'Rebuild re-computes every item\'s tags. Use it after an update changes how tags are worked out, or when asked to. Large libraries take a few minutes.' : 'Clearing makes every browser drop its tag data: open pages at once, others when they are opened. Tags may come slowly once.');
         },
     });
 

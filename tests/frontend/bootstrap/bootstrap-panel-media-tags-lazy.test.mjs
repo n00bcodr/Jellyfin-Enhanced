@@ -188,6 +188,21 @@ test('Media Tags is there as it was when the panel is opened again, and is built
   assert.equal(french(), true);
 });
 
+// An <option> is plain text. An emoji in it has no font named for it as on the page (features/shared/icons.ts): the browser then loads the megabyte
+// of rules for Chinese, Japanese and Korean fonts and three of those fonts, and the first section chosen on a phone comes half a second later.
+// Of an icon font its word would stand there.
+test('the phone\'s section list has the names of the sections alone, whichever icons are chosen', async t => {
+  const names = {};
+  for (const style of ['none', 'emoji', 'mui', 'lucide']) {
+    const h = setup(t, { phone: true });
+    Object.assign(h.JE.pluginConfig, { UseIcons: style !== 'none', IconStyle: style });
+    await h.open();
+    names[style] = Array.from(h.$('#jePanelSection').options, option => option.textContent);
+  }
+  assert.ok(names.none.includes('Media Tags'));
+  for (const style of ['emoji', 'mui', 'lucide']) assert.deepEqual(names[style], names.none, style);
+});
+
 test('the panel opens at once with a Media Tags placeholder, asks for settings-media-tags when it is wanted, and builds the hub into that section', async t => {
   const h = setup(t);
   await h.open();

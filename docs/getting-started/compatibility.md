@@ -121,7 +121,7 @@ Connect only the services your chosen features need. The table shows where to se
 
 1. Open the admin page and enter credentials and instance settings in the relevant tab.
 2. Use addresses reachable from the Jellyfin server for API calls. Set browser-facing URL mappings separately.
-3. Click **Apply** and refresh your client.
+3. Click **Apply**. Open pages follow by themselves.
 
 !!! tip "Addresses inside containers"
 

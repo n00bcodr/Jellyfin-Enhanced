@@ -120,7 +120,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 throw new InvalidOperationException("Symbolic links are not supported in user configuration paths.");
         }
 
-        /// <summary>Reads an unwrapped JSON document and its byte-content revision. Corruption is never quarantined here.</summary>
+        /// <summary>
+        /// Reads an unwrapped JSON document and its byte-content revision. An empty file counts as none. One that is no JSON
+        /// document throws once and is kept beside its place, so the next read finds none. One that cannot be opened throws
+        /// and stays as it is. Letters that are none in its encoding read as a sign, and a save keeps the file as it was.
+        /// </summary>
         public UserConfigurationDocument ReadUserConfigurationDocument(string userId, string fileName)
         {
             lock (GetUserFileLock(userId, fileName))
@@ -133,7 +137,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// Applies a mutation only if the stored byte revision still matches. The callback receives
         /// the current snapshot (with its Document null for absent), so it can read raw text and retain fields unknown to typed models.
         /// On conflict it is not called, no event is emitted, and result contains the current document.
-        /// The callback must not write this document itself. Corrupt input throws without modifying it.
+        /// The callback must not write this document itself. Corrupt input throws and is kept as in <see cref="ReadUserConfigurationDocument"/>.
         /// </summary>
         public bool TryUpdateUserConfigurationDocument(string userId, string fileName, string expectedRevision,
             Func<UserConfigurationDocument, JToken> update, out UserConfigurationDocument result)
@@ -154,6 +158,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 var bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(updated, Formatting.Indented));
                 var committed = ParseDocument(bytes);
                 RefuseToOutgrowTheLimit(path, fileName, bytes.Length);
+                KeepBeforeSave(path, result.HasMisfits, result.Text);
                 WriteUserDocument(path, bytes);
                 result = committed;
                 NotifyUserConfigurationSaved(userId, fileName, bytes);
@@ -161,13 +166,34 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
         }
 
-        private static UserConfigurationDocument ReadDocument(string path)
+        /// <summary>
+        /// The wait before a file that is empty or cut off is taken for lost: another program may be writing it at this moment.
+        /// A test does here what that program would do.
+        /// </summary>
+        internal Action BeforeSecondLook { get; init; } = () => Thread.Sleep(20);
+
+        private UserConfigurationDocument ReadDocument(string path)
         {
-            byte[] bytes;
-            try { bytes = File.ReadAllBytes(path); }
-            catch (FileNotFoundException) { return UserConfigurationDocument.Missing(); }
-            catch (DirectoryNotFoundException) { return UserConfigurationDocument.Missing(); }
-            return ParseDocument(bytes);
+            for (var second = false; ; second = true)
+            {
+                byte[] bytes;
+                try { bytes = File.ReadAllBytes(path); }
+                catch (FileNotFoundException) { return UserConfigurationDocument.Missing(); }
+                catch (DirectoryNotFoundException) { return UserConfigurationDocument.Missing(); }
+                // A full disk leaves an empty file: with nothing in it, it counts as none.
+                var empty = bytes.AsSpan().Trim(" \t\r\n"u8).IsEmpty;
+                if (empty && second) return UserConfigurationDocument.Missing();
+                try { if (!empty) return ParseDocument(bytes); }
+                catch (InvalidDataException) when (!second) { }
+                catch (InvalidDataException)
+                {
+                    // Cut off: it never reads again, and in its place it would refuse every save of its owner.
+                    BackupCorruptFile(path);
+                    throw;
+                }
+
+                BeforeSecondLook();
+            }
         }
 
         private static UserConfigurationDocument ParseDocument(byte[] bytes)
@@ -176,25 +202,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             {
                 // Read what an administrator's editor leaves behind, as every release up to 12.19 did: a byte order
                 // mark (also of UTF-16), comments and a comma after the last entry. The hash covers the original bytes.
-                // Each encoding throws on bytes that are no text: replaced, they would be lost with the next save.
+                // Bytes that are no text read as a sign, as File.ReadAllText does it: KeepDamagedText sees to what a save writes over.
                 Encoding encoding = bytes.AsSpan() switch
                 {
-                    [0xff, 0xfe, ..] => new UnicodeEncoding(false, true, true),
-                    [0xfe, 0xff, ..] => new UnicodeEncoding(true, true, true),
-                    _ => new UTF8Encoding(true, true)
+                    [0xff, 0xfe, ..] => Encoding.Unicode,
+                    [0xfe, 0xff, ..] => Encoding.BigEndianUnicode,
+                    _ => Encoding.UTF8
                 };
                 var offset = bytes.AsSpan().StartsWith(encoding.Preamble) ? encoding.Preamble.Length : 0;
                 var text = encoding.GetString(bytes, offset, bytes.Length - offset);
-                using var validated = System.Text.Json.JsonDocument.Parse(text, new System.Text.Json.JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
+                using var validated = WhatFitsReader.Open(ref text, out var anew);
                 if (validated.RootElement.ValueKind == System.Text.Json.JsonValueKind.Null)
                     throw new InvalidDataException("User configuration document is literal null.");
                 var token = LosslessToken(validated.RootElement, stored: true);
                 var rootProperties = 0;
                 if (validated.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object)
                     foreach (var _ in validated.RootElement.EnumerateObject()) rootProperties++;
-                return new UserConfigurationDocument(token, "sha256:" + Convert.ToHexStringLower(SHA256.HashData(bytes)), text, token is JObject root && rootProperties > root.Count);
+                return new UserConfigurationDocument(token, "sha256:" + Convert.ToHexStringLower(SHA256.HashData(bytes)), text, token is JObject root && rootProperties > root.Count) { HasMisfits = anew };
             }
-            catch (Exception ex) when (ex is System.Text.Json.JsonException || ex is Newtonsoft.Json.JsonException || ex is DecoderFallbackException)
+            catch (Exception ex) when (ex is System.Text.Json.JsonException || ex is Newtonsoft.Json.JsonException)
             {
                 throw new InvalidDataException("User configuration document is corrupt; original bytes were preserved.", ex);
             }
@@ -245,7 +271,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                         return new JValue(number);
                     return new JRaw(literal);
                 case System.Text.Json.JsonValueKind.String:
-                    return new JValue(element.GetString());
+                    try { return new JValue(element.GetString()); }
+                    // Half an emoji, written as "\ud83d", is no text for this reader. In a stored file it stays as it stands there.
+                    catch (InvalidOperationException) when (stored) { return new JRaw(element.GetRawText()); }
                 case System.Text.Json.JsonValueKind.True:
                     return new JValue(true);
                 case System.Text.Json.JsonValueKind.False:
@@ -363,7 +391,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             NullValueHandling = NullValueHandling.Ignore,
         };
 
-        // Settings-only tolerances (#5622): unknown "$ref" fields and shape-slot maps/nulls.
+        // For the documents marked with KeepsWhatFits (#5622): unknown "$ref" fields and shape-slot maps/nulls.
         // Kept off Spoiler Guard and Hidden Content so metadata-shaped damage still fails closed.
         private static readonly JsonSerializerSettings StoredSettingsReadSettings = new()
         {
@@ -376,13 +404,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// The one way a user's file becomes its type, as every release up to 12.19 read it. These files are also edited by
         /// hand and by other tools: a number or a switch may be written as text, the last of two equal fields counts, and a
         /// null (a switch of JE 11.9 that nobody had set) is the default. Not for requests or for answers of other servers.
+        /// In a document marked with <see cref="KeepsWhatFitsAttribute"/> a value that still does not fit its field is the default, too.
         /// </summary>
-        internal static T? ParseStored<T>(string json)
-            => JsonConvert.DeserializeObject<T>(json, typeof(JellyfinEnhancedUserSettings).IsAssignableFrom(typeof(T)) ? StoredSettingsReadSettings : StoredReadSettings);
+        internal static T? ParseStored<T>(string json) => ParseStored<T>(json, out _);
+
+        /// <inheritdoc cref="ParseStored{T}(string)"/>
+        /// <param name="json">The text of the file.</param>
+        /// <param name="misfits">Whether a value was left out: the file is kept before a save writes over it.</param>
+        internal static T? ParseStored<T>(string json, out bool misfits)
+        {
+            misfits = false;
+            return KeepsWhatFitsAttribute.Marks(typeof(T))
+                ? WhatFitsReader.Read<T>(json, StoredSettingsReadSettings, out misfits)
+                : JsonConvert.DeserializeObject<T>(json, StoredReadSettings);
+        }
 
         /// <summary>Parses a sub-object from <c>settings.json</c> with the same settings-only tolerances as <see cref="ParseStored{T}"/>.</summary>
         internal static T? ParseStoredSettings<T>(string json)
-            => JsonConvert.DeserializeObject<T>(json, StoredSettingsReadSettings);
+            => WhatFitsReader.Read<T>(json, StoredSettingsReadSettings, out _);
 
         private sealed class StoredContractResolver : Newtonsoft.Json.Serialization.DefaultContractResolver
         {
@@ -393,7 +432,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 var property = base.CreateProperty(member, memberSerialization);
                 if (member.DeclaringType == typeof(TagShapeLook) && member.Name == nameof(TagShapeLook.Slots))
                     property.Converter = ShapeSlots;
+                if (property.PropertyType == typeof(double)) property.ValueProvider = new FiniteNumber(property.ValueProvider!);
                 return property;
+            }
+
+            // "NaN" is a number for the reader, and no answer can carry it: the whole page load would fail.
+            private sealed class FiniteNumber(Newtonsoft.Json.Serialization.IValueProvider field) : Newtonsoft.Json.Serialization.IValueProvider
+            {
+                public object? GetValue(object target) => field.GetValue(target);
+
+                public void SetValue(object target, object? value)
+                {
+                    if (value is double number && !double.IsFinite(number)) throw new JsonSerializationException("Not a finite number.");
+                    field.SetValue(target, value);
+                }
             }
         }
 
@@ -472,13 +524,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             return new T();
         }
 
-        // Strict read for RMW: existing empty/null/garbage is corruption; backs up to .corrupt-{ts} and throws.
+        // Strict read for RMW: existing null/garbage is corruption; backs up to .corrupt-{ts} and throws. So is an empty file,
+        // except of a document that KeepsWhatFits, where it counts as none. One that StaysWhenDamaged throws each time.
         // Who only reads takes ReadUserConfiguration: this one waits for a save, and a save waits for its listeners' locks.
         public T GetUserConfigurationStrict<T>(string userId, string fileName) where T : new()
         {
             lock (GetUserFileLock(userId, fileName))
             {
-                return ReadUserFileStrict<T>(userId, fileName, quarantineCorrupt: true);
+                return ReadUserFileStrict<T>(userId, fileName, quarantineCorrupt: true, out _);
             }
         }
 
@@ -487,19 +540,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// throws and stays as it is. It takes no lock, so it never waits for a save; saves replace the file whole.
         /// </summary>
         public T ReadUserConfiguration<T>(string userId, string fileName) where T : new()
-            => ReadUserFileStrict<T>(userId, fileName, quarantineCorrupt: false);
+            => ReadUserFileStrict<T>(userId, fileName, quarantineCorrupt: false, out _);
 
         /// <summary>As <see cref="ReadUserConfiguration"/>, for a route: a document that cannot be read is its own answer, never an empty one.</summary>
         /// <typeparam name="T">The document's type.</typeparam>
         /// <param name="userId">The user.</param>
         /// <param name="fileName">The document.</param>
         /// <param name="document">What was read (a new document when there is none).</param>
-        /// <returns>False when it cannot be read or parsed; the log says why.</returns>
+        /// <returns>False when it cannot be read or parsed; the log says why. A damaged one is put aside, so that is told once.</returns>
         public bool TryReadUserConfiguration<T>(string userId, string fileName, out T document) where T : new()
         {
             try
             {
-                document = ReadUserConfiguration<T>(userId, fileName);
+                document = GetUserConfigurationStrict<T>(userId, fileName);
                 return true;
             }
             catch (Exception)
@@ -509,53 +562,117 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
         }
 
-        private T ReadUserFileStrict<T>(string userId, string fileName, bool quarantineCorrupt) where T : new()
+        /// <param name="userId">The user.</param>
+        /// <param name="fileName">The document.</param>
+        /// <param name="quarantineCorrupt">Whether a damaged file is put aside, unless it <see cref="StaysWhenDamagedAttribute"/>; the caller holds the file's lock then.</param>
+        /// <param name="misfits">Whether a value did not fit and counts as its default: a caller that saves keeps the file first.</param>
+        /// <param name="emptyIsNone">Whether an empty file counts as none, where the document <see cref="KeepsWhatFitsAttribute"/>.</param>
+        private T ReadUserFileStrict<T>(string userId, string fileName, bool quarantineCorrupt, out bool misfits, bool emptyIsNone = true) where T : new()
         {
             var configPath = ResolveUserFile(userId, fileName);
+            misfits = false;
+            emptyIsNone &= KeepsWhatFitsAttribute.Marks(typeof(T));
 
-            string json;
-            try
+            for (var second = false; ; second = true)
             {
-                if (!IsThere(configPath)) return new T();
-                json = _files.ReadText(configPath);
-            }
-            catch (Exception ex)
-            {
-                // Not reading says nothing about the content (a lock, a dropped share):
-                // leave the file where it is and fail.
-                _logger.Error($"Failed to read '{fileName}' for user '{userId}': {ex.Message}");
-                throw;
-            }
-
-            if (string.IsNullOrWhiteSpace(json)
-                || string.Equals(json.Trim(), "null", StringComparison.Ordinal))
-            {
-                _logger.Error($"'{fileName}' for user '{userId}' exists but is empty or literal-null; refusing to overwrite.");
-                if (quarantineCorrupt) BackupCorruptFile(configPath);
-                throw new InvalidDataException($"'{fileName}' is empty or literal null; refusing to overwrite.");
-            }
-
-            try
-            {
-                var parsed = ParseStored<T>(json);
-                if (parsed == null)
+                string json;
+                try
                 {
-                    _logger.Error($"'{fileName}' for user '{userId}' deserialized to null; refusing to overwrite.");
-                    if (quarantineCorrupt) BackupCorruptFile(configPath);
-                    throw new InvalidDataException($"'{fileName}' deserialized to null.");
+                    if (!IsThere(configPath)) return new T();
+                    json = _files.ReadText(configPath);
                 }
-                return parsed;
+                catch (Exception ex)
+                {
+                    // Not reading says nothing about the content (a lock, a dropped share):
+                    // leave the file where it is and fail.
+                    _logger.Error($"Failed to read '{fileName}' for user '{userId}': {ex.Message}");
+                    throw;
+                }
+
+                var none = emptyIsNone && string.IsNullOrWhiteSpace(json);
+                try
+                {
+                    if (none && second) return new T();
+                    if (!none) return ParseWhole<T>(json, fileName, out misfits);
+                }
+                catch (Exception) when (quarantineCorrupt && !second) { }
+                catch (Exception ex)
+                {
+                    var stays = StaysWhenDamagedAttribute.Marks(typeof(T));
+                    if (!stays || IsNewDamage(configPath)) _logger.Error($"Failed to parse '{fileName}' for user '{userId}'{(stays ? ", which is left as it is" : string.Empty)}: {ex.Message}");
+                    if (quarantineCorrupt && !stays) BackupCorruptFile(configPath);
+                    throw;
+                }
+
+                BeforeSecondLook();
             }
-            catch (InvalidDataException)
+        }
+
+        /// <summary>Whether a strict read failed at what the file says, and not at reading it: it will not read the next time either.</summary>
+        internal static bool IsDamage(Exception failure) => failure is InvalidDataException or JsonException;
+
+        // The damaged files that stay where they are, as of when: every page load reads them, and the log says it once.
+        private readonly Shared.Limits.BoundedMap<string, DateTime> _damageTold = new(4096);
+
+        private bool IsNewDamage(string path)
+        {
+            var written = File.GetLastWriteTimeUtc(path);
+            if (_damageTold.TryGetValue(path, out var told) && told == written) return false;
+            _damageTold[path] = written;
+            return true;
+        }
+
+        /// <summary>What can still be read of a document that a read has just refused.</summary>
+        /// <param name="userId">The user.</param>
+        /// <param name="fileName">The document.</param>
+        /// <returns>Null when it is gone by now, or cannot be opened.</returns>
+        internal DamagedDocument? ReadDamaged(string userId, string fileName)
+        {
+            try
             {
-                throw;
+                var path = ResolveUserFile(userId, fileName);
+                return IsThere(path) ? DamagedDocument.Read(_files.ReadText(path)) : null;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _logger.Error($"Failed to parse '{fileName}' for user '{userId}': {ex.Message}");
-                if (quarantineCorrupt) BackupCorruptFile(configPath);
-                throw;
+                return null;
             }
+        }
+
+        /// <summary>
+        /// Starts a damaged document anew when its owner asks for it: what can still be read is saved, once a copy of the file
+        /// as it is lies beside it. A document that reads is left alone.
+        /// </summary>
+        /// <typeparam name="T">The document's type.</typeparam>
+        /// <param name="userId">The user.</param>
+        /// <param name="fileName">The document.</param>
+        /// <param name="readable">Makes the new document of what can still be read.</param>
+        /// <returns>What was saved; null when there was no damage.</returns>
+        internal T? StartAnew<T>(string userId, string fileName, Func<DamagedDocument, T> readable) where T : class, new()
+        {
+            lock (GetUserFileLock(userId, fileName))
+            {
+                try
+                {
+                    GetUserConfigurationStrict<T>(userId, fileName);
+                    return null;
+                }
+                catch (Exception ex) when (IsDamage(ex))
+                {
+                    var path = ResolveUserFile(userId, fileName);
+                    var left = readable(DamagedDocument.Read(_files.ReadText(path)));
+                    KeepBeforeSave(path, damaged: true);
+                    SaveUserConfiguration(userId, fileName, left);
+                    return left;
+                }
+            }
+        }
+
+        private static T ParseWhole<T>(string json, string fileName, out bool misfits)
+        {
+            if (string.IsNullOrWhiteSpace(json) || string.Equals(json.Trim(), "null", StringComparison.Ordinal))
+                throw new InvalidDataException($"'{fileName}' is empty or literal null; refusing to overwrite.");
+            return ParseStored<T>(json, out misfits) ?? throw new InvalidDataException($"'{fileName}' deserialized to null.");
         }
 
         // Locked read-modify-write: holds GetUserFileLock, strict-reads, mutates, and saves when the mutator returns > 0.
@@ -563,10 +680,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         {
             lock (GetUserFileLock(userId, fileName))
             {
-                var config = ReadUserFileStrict<T>(userId, fileName, quarantineCorrupt);
+                // A change that leaves damaged files alone (one setting for everybody) leaves an empty one, too: at the next
+                // page load its owner gets all of the administrator's defaults.
+                var config = ReadUserFileStrict<T>(userId, fileName, quarantineCorrupt, out var misfits, emptyIsNone: quarantineCorrupt);
                 var changed = mutate(config);
                 if (changed > 0)
                 {
+                    if (misfits) KeepBeforeSave(ResolveUserFile(userId, fileName), damaged: true);
                     SaveUserConfiguration(userId, fileName, config);
                 }
                 return changed;
@@ -574,8 +694,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         }
 
         /// <summary>
-        /// Saves a document the client sends whole. A stored one that cannot be read or parsed throws and stays as it is,
-        /// because it may still hold the user's data; a missing one is a first save.
+        /// Saves a document the client sends whole. A stored one that cannot be opened throws and stays as it is, one that
+        /// cannot be parsed throws once and is kept beside its place, because it may still hold the user's data (one that
+        /// <see cref="StaysWhenDamagedAttribute"/> throws each time); a missing or empty one is a first save.
         /// </summary>
         /// <typeparam name="T">The document's type.</typeparam>
         /// <param name="userId">The user.</param>
@@ -587,8 +708,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         {
             lock (GetUserFileLock(userId, fileName))
             {
-                var stored = ReadUserFileStrict<T>(userId, fileName, quarantineCorrupt: false);
-                if (isUnchanged?.Invoke(stored) != true)
+                var stored = ReadUserFileStrict<T>(userId, fileName, quarantineCorrupt: true, out var misfits);
+                if (misfits) KeepBeforeSave(ResolveUserFile(userId, fileName), damaged: true);
+                if (misfits || isUnchanged?.Invoke(stored) != true)
                 {
                     SaveUserConfiguration(userId, fileName, replacement);
                 }
@@ -609,7 +731,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                     var bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(token, Formatting.Indented));
                     var path = ResolveUserFile(userId, fileName);
                     RefuseToOutgrowTheLimit(path, fileName, bytes.Length);
-                    KeepDamagedText(path);
+                    KeepBeforeSave(path, damaged: false);
                     WriteUserDocument(path, bytes);
                     NotifyUserConfigurationSaved(userId, fileName, bytes);
                 }
@@ -710,7 +832,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                     + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture)
                     + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
                 _files.Replace(filePath, () => File.Move(filePath, backupPath));
-                _logger.Warning($"Corrupt config quarantined to {backupPath} (store will reset to defaults on next read)");
+                DropOldCopies(filePath, backupPath);
+                _logger.Warning($"{Path.GetFileName(filePath)} of user {Path.GetFileName(Path.GetDirectoryName(filePath))} is damaged and was put aside. It is kept as {backupPath}; until it is repaired and put back, this user starts without what is in it.");
             }
             catch (Exception ex)
             {
@@ -1052,19 +1175,40 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// </summary>
         /// <param name="filePath">The file.</param>
         /// <param name="text">What was read from it, where somebody just did: without a sign in it there is nothing to look for.</param>
-        private void KeepDamagedText(string filePath, string text = "\uFFFD")
+        /// <returns>False when it has such bytes and no copy could be kept.</returns>
+        private bool KeepDamagedText(string filePath, string text = "\uFFFD")
         {
-            if (!text.Contains('\uFFFD', StringComparison.Ordinal)) return;
+            if (!text.Contains('\uFFFD', StringComparison.Ordinal)) return true;
             try
             {
-                if (!File.Exists(filePath)) return;
+                if (!File.Exists(filePath)) return true;
                 var bytes = File.ReadAllBytes(filePath);
-                if (bytes is not ([0xff, 0xfe, ..] or [0xfe, 0xff, ..]) && !System.Text.Unicode.Utf8.IsValid(bytes)) BackupCorruptFileUnlocked(filePath);
+                if (bytes is [0xff, 0xfe, ..] or [0xfe, 0xff, ..]) new UnicodeEncoding(bytes[0] == 0xfe, true, throwOnInvalidBytes: true).GetCharCount(bytes);
+                else if (!System.Text.Unicode.Utf8.IsValid(bytes)) return BackupCorruptFileUnlocked(filePath);
+            }
+            catch (DecoderFallbackException)
+            {
+                return BackupCorruptFileUnlocked(filePath);
             }
             catch (Exception ex)
             {
                 _logger.Warning($"Could not check '{Path.GetFileName(filePath)}' for damaged text: {ex.Message}");
             }
+
+            return true;
+        }
+
+        /// <summary>
+        /// A save writes over what could not be read of a user's file, so a copy of the file as it is comes first, and without
+        /// one nothing is saved. Caller MUST hold the file's lock.
+        /// </summary>
+        /// <param name="filePath">The file.</param>
+        /// <param name="damaged">Whether something in it did not fit when it was read.</param>
+        /// <param name="text">As for <see cref="KeepDamagedText"/>.</param>
+        private void KeepBeforeSave(string filePath, bool damaged, string text = "\uFFFD")
+        {
+            if (!(damaged ? BackupCorruptFileUnlocked(filePath) : KeepDamagedText(filePath, text)))
+                throw new IOException($"No copy of the damaged '{Path.GetFileName(filePath)}' could be kept, so nothing was saved over it.");
         }
 
         /// <summary>
@@ -1074,22 +1218,43 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// MUST hold the file's lock. Never throws — backup failure is
         /// logged separately but doesn't mask the original error.
         /// </summary>
-        private void BackupCorruptFileUnlocked(string filePath)
+        /// <returns>Whether a copy of the file as it is now lies beside it.</returns>
+        private bool BackupCorruptFileUnlocked(string filePath)
         {
             try
             {
                 var content = File.ReadAllBytes(filePath);
-                var kept = Directory.GetFiles(Path.GetDirectoryName(filePath)!, Path.GetFileName(filePath) + ".corrupt-*");
-                if (kept.Any(copy => new FileInfo(copy).Length == content.Length && File.ReadAllBytes(copy).AsSpan().SequenceEqual(content))) return;
+                if (CopiesOf(filePath).Any(copy => new FileInfo(copy).Length == content.Length && File.ReadAllBytes(copy).AsSpan().SequenceEqual(content))) return true;
 
-                var backupPath = filePath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+                var backupPath = filePath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture);
                 if (File.Exists(backupPath)) backupPath += "-" + Guid.NewGuid().ToString("N")[..8];
                 WriteUserDocument(backupPath, content);
                 _logger.Warning($"Damaged {Path.GetFileName(filePath)} backed up to {backupPath}");
+                DropOldCopies(filePath, backupPath);
+                return true;
             }
             catch (Exception backupEx)
             {
                 _logger.Error($"Failed to back up damaged {Path.GetFileName(filePath)}: {backupEx.Message}");
+                return false;
+            }
+        }
+
+        // How many copies of one damaged file stay. Its owner can damage it again as often as they like, and each is as large as the file.
+        private const int KeptCopies = 5;
+
+        private static string[] CopiesOf(string filePath) => Directory.GetFiles(Path.GetDirectoryName(filePath)!, Path.GetFileName(filePath) + ".corrupt-*");
+
+        // Their names end in the time. The one just made stays whatever the clock says.
+        private void DropOldCopies(string filePath, string newest)
+        {
+            try
+            {
+                foreach (var old in CopiesOf(filePath).Where(copy => copy != newest).OrderDescending(StringComparer.Ordinal).Skip(KeptCopies - 1)) File.Delete(old);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.Warning($"Could not delete the oldest copies of the damaged {Path.GetFileName(filePath)}: {ex.Message}");
             }
         }
 
@@ -1144,6 +1309,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             if (store.Reviews.ContainsKey(asked)) return asked;
             return store.Reviews.Keys.FirstOrDefault(key => string.Equals(key, asked, StringComparison.OrdinalIgnoreCase))
                 ?? $"{userIdN.ToLowerInvariant()}:{mediaType}:{tmdbId}";
+        }
+
+        /// <summary>
+        /// A user's review of an item, or null: the one <see cref="UpsertReview"/> writes to. With <paramref name="onlyThisSpelling"/>
+        /// a review under another spelling of the id does not count, for who has just deleted the one under this.
+        /// </summary>
+        public UserReview? GetReview(string userIdN, string mediaType, string tmdbId, bool onlyThisSpelling)
+        {
+            lock (_reviewsFileLock)
+            {
+                var store = ReadStoreUnlocked();
+                return store.Reviews.GetValueOrDefault(onlyThisSpelling ? $"{userIdN}:{mediaType}:{tmdbId}" : ReviewKey(store, userIdN, mediaType, tmdbId));
+            }
         }
 
         /// <summary>

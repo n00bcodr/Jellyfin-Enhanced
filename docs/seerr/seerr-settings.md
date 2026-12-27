@@ -334,7 +334,7 @@ See [Watchlist Sync](seerr-features.md#watchlist-sync) for schedules, limits, an
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Requested media goes on the requester's watchlist** | Off | Puts a title requested through Seerr Search on the requester's Seerr watchlist as soon as the request is made, and adds requested movies/series to the requester's Jellyfin watchlist when library additions or updates match them, including requests made outside JE. |
+| **Requested media goes on the requester's watchlist** | Off | Puts a title requested through Seerr Search on the requester's Seerr watchlist as soon as the request is made, and adds requested movies/series to the requester's Jellyfin watchlist when library additions or updates match them, including requests made outside JE. A title requested for somebody else under **Request As** goes on nobody's Seerr watchlist, and on that person's Jellyfin watchlist when it arrives. |
 | **Seerr to Jellyfin: add Seerr watchlist items to Jellyfin** | Off | Enables incoming scheduled watchlist sync. That task also includes requests when the requested-media switch is on. |
 | **Jellyfin to Seerr: add Jellyfin watchlist items to Seerr** | Off | Enables outgoing scheduled watchlist sync for linked accounts and TMDB-identified movies/series. |
 | **Don't re-add items a user removed from Jellyfin** | On | Remembers processed items so removing one from Jellyfin's watchlist does not cause it to be added again during incoming sync/monitoring. Shown when removals are set to **Seerr decides** or **Never**. |
@@ -415,9 +415,19 @@ Request the next collection movie based on playback.
 | **Only request if released** | On | Skips a movie with a valid future release date. Missing/unparseable dates do not block a request. |
 | **Quality Profile Mode:** | **Default** | **Default** lets Seerr choose. **Original** copies settings from the watched movie's first Seerr request that was not declined. **Custom** sends the configured selections below. A 4K Radarr server is requested as a 4K request. |
 | **Use default instead of 4K fallback** | On | In **Original**, falls back to Seerr defaults when the copied request was 4K. Turn off to preserve those 4K settings. |
+| **Skip movies already in 4K** | Off | Skips the next movie when Seerr has it in 4K, or has a pending or processing 4K request for it, in every **Quality Profile Mode**. While off, only a 4K request is held back by a 4K copy, so a second, non-4K copy can be requested. |
 | **Radarr Server:** | Unset | Destination used only in **Custom**. A server marked **(4K)** is requested as a 4K request. |
 | **Quality Profile:** | Unset | Profile used only in **Custom**. |
 | **Root Folder:** | Empty | Folder used only in **Custom**. |
+
+!!! note "After changing to another Seerr"
+
+    The server, quality profile and root folder of **Custom** belong to the Seerr they were chosen in. Jellyfin Enhanced knows it by its API key, which every Seerr makes for itself.
+
+    - **You have to choose again** after you save another API key: that of another Seerr, or a new one you made in the same Seerr. Until then the old choice is not sent, movies are requested with Seerr's defaults, and the settings page says so above the three lists as soon as that Seerr answers with a Radarr server. When you save the former API key again, the old choice counts again.
+    - **Nothing changes** when the API key stays the same: Seerr moved to another address or behind `https`, or you added or removed an address.
+
+    A copy of your Seerr, or one that was given the same key with `API_KEY`, counts as the same Seerr. If its servers differ, choose again yourself.
 
 !!! note "Movie request requirements"
 

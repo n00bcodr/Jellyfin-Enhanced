@@ -3,13 +3,25 @@
  * video-OSD settings button and the user-preferences menu link.
  * Strict TypeScript replacement of the module split from ui.js (same markup, ids and behaviour).
  */
+import { leaveSteps } from './back-step';
 import { panelHost, type PanelBridge } from './host';
 import { escapeHtml } from '../../core/ui/escape-html';
+import { pressOnce } from '../../core/ui/held-key';
 import { createCustomElement } from '../shared/dom';
+import { openSettings } from '../shared/open-settings';
 import { osdElement } from '../shared/osd-playback';
 
-/** Opens the panel through the facade at click time (the panel module loads later). */
-const openPanel = (JE: Pick<PanelBridge, 'showEnhancedPanel'>): void => { void JE.showEnhancedPanel?.(); };
+/**
+ * Opens the panel through the facade (the panel module loads later), after the click: a menu of Jellyfin's that it closes
+ * gives the focus back to its button and shows the page to a screen reader again, which the panel then finds as it is.
+ * The key that pressed the entry, held too long, does not press that button. Two quick presses on a busy page open it once.
+ */
+const openPanel = (JE: Pick<PanelBridge, 'showEnhancedPanel'>): void => {
+    pressOnce();
+    clearTimeout(opening);
+    opening = setTimeout(() => { openSettings(JE); });
+};
+let opening: ReturnType<typeof setTimeout> | undefined;
 
 function installUiEntryPoints(JE: Pick<PanelBridge, 't' | 'live' | 'helpers' | 'core' | 'showEnhancedPanel' | 'isVideoPage' | 'isDetailsPage' | 'addPluginMenuButton' | 'addOsdSettingsButton' | 'addUserMenuLink' | 'addUserPreferencesLink'>): void {
 
@@ -234,4 +246,14 @@ function installUiEntryPoints(JE: Pick<PanelBridge, 't' | 'live' | 'helpers' | '
     });
 }
 
-installUiEntryPoints(panelHost());
+/**
+ * The steps of the settings without them would take a Back for themselves: those the page was loaded anew on, those behind a
+ * page that was opened from them, and those a Forward goes to. (Seen before JE's own pages keep that event to themselves. Not by
+ * `hashchange`: a slow page hears that one late, of two quick Backs both times on the second one's step.)
+ */
+const skipSteps = (): void => { if (!document.getElementById('jellyfin-enhanced-panel')) leaveSteps(); };
+const JE = panelHost();
+skipSteps();
+JE.core.lifecycle?.register('settings-step').addListener(window, 'popstate', skipSteps, true);
+
+installUiEntryPoints(JE);

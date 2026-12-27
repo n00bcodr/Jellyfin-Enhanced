@@ -1,6 +1,7 @@
+import type { StillSaving } from '../../core/answer-first';
 import { installOnce, enqueueWrite, pendingWrites, withTimeout } from './host';
 import { lease } from './host';
-import { readSaved } from '../shared/saved-answer';
+import { readSaved, saveOnStored } from '../shared/saved-answer';
 import { decodeDocument, decodeUsers, onlyHidesMore, record, sameValue, withPlainNames, type HiddenDocument, type HiddenItem } from './model';
 import { host, registry, type HiddenHost } from './host';
 /**
@@ -33,12 +34,22 @@ import { host, registry, type HiddenHost } from './host';
     // reset (empty) store to the NEW user's file and erase their data.
     let saveGeneration = 0;
 
+    /** Tells the sign-out, which waits for it, that the changes are stored or given up. */
+    let over: ReturnType<StillSaving> | undefined;
+    /** After each try: nothing is stored behind it, neither another save nor a retry. */
+    function ended(generation: number, error?: object) {
+        if (generation !== saveGeneration || saveTimeout || pendingRetryHandle != null) return;
+        over?.(error);
+        over = undefined;
+    }
+
     /**
      * Saves the hidden list. A single change is saved at once, together with everything else changed in the same step
      * (e.g. Unhide All): someone who hides a title and leaves the page has not lost it. Changes that follow within
      * SAVE_DEBOUNCE_MS of the last one share one save when they stop.
      */
     function debouncedSave() {
+        over ??= JE.stillSaving?.(callOff);
         const first = !burst;
         if (burst) clearTimeout(burst);
         burst = setTimeout(() => { burst = null; }, SAVE_DEBOUNCE_MS);
@@ -51,7 +62,7 @@ import { host, registry, type HiddenHost } from './host';
         const scheduledGeneration = saveGeneration;
         saveTimeout = setTimeout(async () => {
             saveTimeout = null;
-            if (scheduledGeneration !== saveGeneration || !identity.current()) return; // user switched since scheduling
+            if (scheduledGeneration !== saveGeneration || !identity.current()) { ended(scheduledGeneration); return; } // user switched since scheduling
             try {
                 // Route through directSaveHiddenContent (not JE.saveUserSettings) so a successful save can
                 // reconcile against any in-flight retry and a failure can re-enter the retry ladder.
@@ -62,6 +73,8 @@ import { host, registry, type HiddenHost } from './host';
             } catch (e) {
                 console.warn('🪼 Jellyfin Enhanced: debouncedSave failed; scheduling background retry', e);
                 if (scheduledGeneration === saveGeneration && identity.current() && pendingRetryHandle == null) scheduleFlushRetry(0, scheduledGeneration, e);
+            } finally {
+                ended(scheduledGeneration);
             }
         }, first ? 0 : SAVE_DEBOUNCE_MS);
     }
@@ -178,17 +191,25 @@ import { host, registry, type HiddenHost } from './host';
     // the list as text (with 2,000 hidden about 20 ms on a phone).
     // This session's changes are written onto the list as it is stored now, never onto an older copy: it is read again first,
     // unless the server says in a few bytes that it still is the one this session has.
+    // A list that changes on and on meanwhile is left to the retries.
     function directSaveHiddenContent() {
-        const save = enqueueWrite(JE,async(api)=>{
+        const generation = saveGeneration, asked = lease(JE);
+        const save = enqueueWrite(JE, api => saveOnStored(() => saveOnto(api, generation))).catch(async (error: unknown) => { await internal.noteDamage(error, asked); throw error; });
+        return JE.live?.wrote(save) ?? save;
+    }
+    async function saveOnto(api: ReturnType<typeof lease>['api'], generation: number) {
         assertWritable();
         const token = lease(JE), userId = api.getCurrentUserId();
         if (!userId) throw new Error('no current user');
         const held = storedText(), current = held !== null && !!JE.live && await withTimeout(JE.live.unchanged('hiddenContent'));
-        const stored = current && storedText() === held ? held : decodeDocument(await withTimeout(api.ajax({
+        const known = current && storedText() === held;
+        const read = known ? { body: held, stamp: JE.live?.stamp() } : await withTimeout(readSaved(await withTimeout(api.ajax({
             type: 'GET',
-            url: api.getUrl(`/JellyfinEnhanced/user-settings/${userId}/hidden-content.json?_=${Date.now()}`),
-            dataType: 'json'
-        })));
+            url: api.getUrl(`/JellyfinEnhanced/user-settings/${userId}/hidden-content.json?_=${Date.now()}`)
+        }))));
+        const stored = known ? held : decodeDocument(read.body);
+        // Called off while the list was read: what this session holds can be another user's by now.
+        if (generation !== saveGeneration) throw new Error('Stale hidden-content write');
         const { merged, saved } = rebaseOnto(stored), before = storedList();
         // Nothing of this session's to write (a change undone before the save ran, say).
         if (sameValue(merged, stored)) return saved();
@@ -196,14 +217,13 @@ import { host, registry, type HiddenHost } from './host';
             type: 'POST',
             url: api.getUrl(`/JellyfinEnhanced/user-settings/${userId}/hidden-content.json`),
             data: JSON.stringify(merged),
-            contentType: 'application/json'
+            contentType: 'application/json',
+            ...read.stamp && { headers: { 'X-JE-Live': read.stamp } }
         }));
         const { stamp } = await withTimeout(readSaved(answer)), written = saved();
         // (Somebody else can be signed in by now: this was not a save of theirs.)
         if (token.current()) JE.live?.saved({ document: 'hiddenContent', written, stamp, onlyHides: onlyHidesMore(before, written) });
         return written;
-        });
-        return JE.live?.wrote(save) ?? save;
     }
 
     // After a successful save, decide whether the server is caught up.
@@ -240,23 +260,24 @@ import { host, registry, type HiddenHost } from './host';
 
     function scheduleFlushRetry(attempt: number, generation: number, error: unknown) {
         if (generation !== saveGeneration) return;
-        // What is too large stays so: it is not sent again, only with the next change.
-        const tooLarge = Object(error).status === 413;
-        if (attempt >= FLUSH_RETRY_DELAYS_MS.length || tooLarge) {
+        // What is too large stays so: it is not sent again, only with the next change. A damaged list takes no change at all.
+        const tooLarge = Object(error).status === 413, damaged = internal.isDamaged();
+        if (attempt >= FLUSH_RETRY_DELAYS_MS.length || tooLarge || damaged) {
             console.error('🪼 Jellyfin Enhanced: hidden-content save not possible; local change may be lost on reload');
             // User-visible toast — the bulk-save endpoint is genuinely down at this point.
             try {
-                if (typeof JE?.toast === 'function') {
+                if (typeof JE?.toast === 'function' && !damaged) { // (That has been said.)
                     JE.toast(JE.t(tooLarge ? 'save_too_large' : 'hidden_content_not_saved_yet'), 5000, { failed: true });
                 }
             } catch (_) { /* toast helper unavailable, console.error above is best-effort */ }
             pendingRetryHandle = null;
+            ended(generation, Object(error));
             return;
         }
         if (generation !== saveGeneration) return; // save chain belongs to a previous user
         const identity=lease(JE);
         pendingRetryHandle = setTimeout(async () => {
-            if (generation !== saveGeneration || !identity.current()) {pendingRetryHandle=null;return;} // user switched since scheduling
+            if (generation !== saveGeneration || !identity.current()) {pendingRetryHandle=null;ended(generation);return;} // user switched since scheduling
             pendingRetryHandle = RETRY_INFLIGHT; // mark in-flight so a concurrent debouncedSave failure doesn't spawn a parallel ladder
             try {
                 const sent = await directSaveHiddenContent();
@@ -268,6 +289,8 @@ import { host, registry, type HiddenHost } from './host';
             } catch (err) {
                 console.warn(`🪼 Jellyfin Enhanced: hidden-content save retry ${attempt + 1} failed`, err);
                 if(identity.current())scheduleFlushRetry(attempt + 1, generation, err);else pendingRetryHandle=null;
+            } finally {
+                ended(generation);
             }
         }, FLUSH_RETRY_DELAYS_MS[attempt]);
     }
@@ -286,6 +309,8 @@ import { host, registry, type HiddenHost } from './host';
             console.warn('🪼 Jellyfin Enhanced: flushPendingSave failed; scheduling background retry', e);
             if (identity.current() && pendingRetryHandle == null) scheduleFlushRetry(0, generation, e);
             throw e;
+        } finally {
+            ended(generation);
         }
     }
 
@@ -299,16 +324,18 @@ import { host, registry, type HiddenHost } from './host';
         });
     } catch (_) { /* non-browser env, harmless */ }
 
-    // Invalidate every scheduled save/retry on a user switch (the generation
-    // guard in the timer bodies covers the in-flight sentinel this
-    // cancellation cannot reach).
-    host.JellyfinEnhanced.session?.onUserChange('hidden-content-save', () => {
+    // Invalidate every scheduled save/retry on a user switch, and as soon as a
+    // sign-out waits no longer (the generation guard in the timer bodies covers
+    // the in-flight sentinel this cancellation cannot reach).
+    function callOff() {
         saveGeneration++;
         if (saveTimeout) { clearTimeout(saveTimeout); saveTimeout = null; }
         if (burst) { clearTimeout(burst); burst = null; }
         cancelPendingRetry();
         pendingRetryHandle = null;
-    });
+        over = undefined;
+    }
+    host.JellyfinEnhanced.session?.onUserChange('hidden-content-save', callOff);
 
     Object.assign(internal, {
         debouncedSave,

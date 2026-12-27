@@ -41,7 +41,7 @@ export function createMaintenance(m: MaintenanceDeps) {
                 url: ApiClient.getUrl('/JellyfinEnhanced/MaintenanceMode/Users'),
                 dataType: 'json'
             }).then(function(users) {
-                if (request !== usersRequest) return;
+                if (request !== usersRequest || lifecycle.disposed) return;
                 const inner = asHtml(document.getElementById('je-mm-users-inner'));
                 if (!inner) return;
                 inner.innerHTML = '';
@@ -122,7 +122,7 @@ export function createMaintenance(m: MaintenanceDeps) {
                 // All users, chosen meanwhile, is a change, and not what the boxes filled in.
                 if (needInput(document.getElementById('mmUsers_select')).checked && maintenanceUserIds(text(m.autosave.stored.MaintenanceModeAffectedUsers)).length) m.autosave.listArrived('MaintenanceModeAffectedUsers');
             }).catch(function() {
-                if (request !== usersRequest) return;
+                if (request !== usersRequest || lifecycle.disposed) return;
                 usersLoaded = false;
                 const inner = asHtml(document.getElementById('je-mm-users-inner'));
                 if (!inner) return;
@@ -151,6 +151,7 @@ export function createMaintenance(m: MaintenanceDeps) {
                 url: ApiClient.getUrl('/JellyfinEnhanced/MaintenanceMode/Status'),
                 dataType: 'json'
             }).then(function(response) {
+                if (lifecycle.disposed) return;
                 const status = asObject(response);
                 const el = asHtml(document.getElementById('mmServerTimeHint'));
                 if (!el || !status || !status.ServerLocalTime) return;

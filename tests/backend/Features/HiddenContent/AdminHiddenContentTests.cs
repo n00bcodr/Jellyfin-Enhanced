@@ -22,7 +22,7 @@ public class AdminHiddenContentTests
     /// <summary>The controller an administrator calls, and the ids of the other users.</summary>
     private static (JeHiddenContentController Controller, string[] Users) AsAdmin(JE.Tests.ApiPluginFixture f, params string[] names)
     {
-        f.Plugin.Configuration.HiddenContentAdmin = true;
+        f.Plugin.Configuration.HiddenContentEnabled = f.Plugin.Configuration.HiddenContentAdmin = true;
         var people = names.Select(name => new User(name, "default", "default") { Id = Guid.NewGuid() }).ToArray();
         var users = new Mock<IUserManager>();
         foreach (var user in people) users.Setup(x => x.GetUserById(user.Id)).Returns(user);
@@ -148,22 +148,24 @@ public class AdminHiddenContentTests
     }
 
     // "Let admins view and manage other users' hidden content" is one switch: the ordinary file routes follow it too.
+    // While Hidden Content is off the page holds that switch, so what is stored in it opens nothing either.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void TheOrdinaryRoutesOpenAnotherUsersListOnlyWhileTheSwitchIsOn(bool allowed)
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void AnotherUsersListOpensOnlyWhileHiddenContentAndTheSwitchAreOn(bool enabled, bool admins)
     {
+        var allowed = enabled && admins;
         using var f = new JE.Tests.ApiPluginFixture();
         var (controller, users) = AsAdmin(f, "viewer"); var other = users[0];
-        f.Plugin.Configuration.HiddenContentAdmin = allowed;
+        f.Plugin.Configuration.HiddenContentEnabled = enabled;
+        f.Plugin.Configuration.HiddenContentAdmin = admins;
         f.Core.Manager.SaveUserConfiguration(other, File, new UserHiddenContent { Items = new() { ["a"] = Title("Movie", "a", name: "Private title") } });
 
-        var read = controller.GetUserHiddenContent(other);
-        var written = controller.SaveUserHiddenContent(other, new UserHiddenContent());
+        IActionResult[] answers = [controller.GetUserHiddenContent(other), controller.GetHiddenContentUsers(), controller.GetUserHiddenContentForAdmin(other),
+            controller.AdminHideForUser(other, [Title("Movie", "b")]), controller.AdminUnhideForUser(other, ["a"]), controller.SaveUserHiddenContent(other, new UserHiddenContent())];
 
-        Assert.Equal(allowed, read is OkObjectResult);
-        Assert.Equal(allowed, written is OkObjectResult);
-        if (!allowed) Assert.All([read, written], answer => Assert.IsType<ForbidResult>(answer));
+        Assert.All(answers, answer => Assert.IsType(allowed ? typeof(OkObjectResult) : typeof(ForbidResult), answer));
         Assert.Equal(allowed ? 0 : 1, f.Core.Manager.GetUserConfiguration<UserHiddenContent>(other, File).Items.Count);
     }
 
@@ -172,7 +174,7 @@ public class AdminHiddenContentTests
     {
         using var f = new JE.Tests.ApiPluginFixture();
         var (controller, users) = AsAdmin(f, "admin"); var own = users[0];
-        f.Plugin.Configuration.HiddenContentAdmin = false;
+        f.Plugin.Configuration.HiddenContentEnabled = f.Plugin.Configuration.HiddenContentAdmin = false;
         controller.HttpContext.User = PrivacyPolicyTests.Principal(Guid.ParseExact(own, "N"), true);
 
         Assert.IsType<OkObjectResult>(controller.SaveUserHiddenContent(own, new UserHiddenContent { Items = new() { ["a"] = Title("Movie", "a") } }));
@@ -184,7 +186,7 @@ public class AdminHiddenContentTests
     [Fact]
     public void TheUsersWithHiddenContentAreNamedByOneRead()
     {
-        using var f = new JE.Tests.ApiPluginFixture(); f.Plugin.Configuration.HiddenContentAdmin = true;
+        using var f = new JE.Tests.ApiPluginFixture(); f.Plugin.Configuration.HiddenContentEnabled = f.Plugin.Configuration.HiddenContentAdmin = true;
         var people = Enumerable.Range(0, 30).Select(i => new User($"viewer {i:00}", "default", "default") { Id = Guid.NewGuid() }).ToArray();
         var table = new UserTable(people); var users = new Mock<IUserManager>();
         // One hid nothing, one is deleted, and one is the administrator who asks.

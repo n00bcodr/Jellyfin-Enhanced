@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { resolve } from 'node:path';
 import { deferred, plain } from '../../../helpers/harness.mjs';
+import { pressEnter } from '../../../helpers/window-keys.mjs';
 import { BASE, LIBRARY, TWO_PAGES, serverPatch, sharedAdminPage } from '../../../helpers/admin-tags-page.mjs';
 
 const { boot, setup } = sharedAdminPage({ sections: ['rules', 'item-looks'] });
@@ -30,8 +31,9 @@ test('Rules: add, switch off, reorder, delete with undo, and JSON with the old c
   await h.save();
   assert.deepEqual(plain(h.server.TagLookRules.map((r) => [r.When[0].Field, r.Enabled])), [['library', true], ['type', false]]);
   h.$('.je-ta-rule[data-index="0"] [data-act="delete"]').click();
+  pressEnter(h, true);
   await h.save();
-  assert.equal(h.server.TagLookRules.length, 1);
+  assert.equal(h.server.TagLookRules.length, 1, 'one press deletes one rule, however long the key is held');
   h.$('.je-ta-snack .je-ta-button').click();
   await h.save();
   assert.equal(h.server.TagLookRules.length, 2, 'undo restores the deleted rule');
@@ -80,8 +82,9 @@ test('Rules: server-wide item looks are listed with titles; Remove saves and can
   assert.equal(h.$('[data-item-looks-empty]').hidden, true);
 
   rows()[0].querySelector('[data-act="remove"]').click();
+  pressEnter(h, true);
   await h.save();
-  assert.deepEqual(plain(h.server.TagLookItemOverrides.map((o) => o.ItemId)), [SERIES]);
+  assert.deepEqual(plain(h.server.TagLookItemOverrides.map((o) => o.ItemId)), [SERIES], 'the next one stays, however long the key is held');
   assert.deepEqual(Object.keys(h.patches.at(-1).Changes), ['TagLookItemOverrides']);
   assert.deepEqual(plain(h.patches.at(-1).Changes.TagLookItemOverrides.Expected), { [MOVIE]: stored[0] }, 'only the removed entry is expected');
   h.$('.je-ta-snack .je-ta-button').click();

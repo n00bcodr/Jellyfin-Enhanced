@@ -42,7 +42,8 @@ export interface RenderExtras {
 }
 /** Whether render() reads extras.parentSeries (or ratingParentSeries) for this season or episode. */
 export type NeedsParentSeries = (item: JsonRecord) => boolean;
-export interface RefreshInfo { replaced?: boolean }
+/** `letGo`: the entries are not held any more, to save memory; what the cards were drawn from is as true as before. */
+export interface RefreshInfo { replaced?: boolean; letGo?: boolean }
 export interface TagPipelineSpec {
     render(ctx: TagCtx, el: HTMLElement, item: JsonRecord, extras: RenderExtras): void;
     renderFromCache?(ctx: TagCtx, el: HTMLElement, itemId: string): boolean;
@@ -113,7 +114,10 @@ export interface PipelineApi {
     peekSeasonFacts(seriesId: string, season: number): JsonRecord | null;
     peekServerEntry(itemId: string): JsonRecord | null;
     getRenderer(name: string): PipelineRenderer | undefined;
-    itemLookFacts(itemId: string): Promise<JsonRecord | null>;
+    /** The renderers in the order they draw a card, which is how the tags of one corner stand. */
+    rendererNames(): string[];
+    itemLookFacts(itemId: string, whole?: boolean): Promise<JsonRecord | null>;
+    itemExtras(item: JsonRecord): Promise<RenderExtras>;
     serverEntries(): Iterable<JsonRecord>;
     waitForServerCache(ready: (entries: Iterable<JsonRecord>) => boolean, options?: { delays?: readonly number[] }): Promise<boolean>;
     stopWaitingForServerCache(): void;

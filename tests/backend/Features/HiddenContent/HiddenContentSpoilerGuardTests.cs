@@ -83,7 +83,7 @@ public class HiddenContentSpoilerGuardTests
     public void AnAdministratorReadingSomeoneElsesListDoesNotSeeTheTitlesTheyGuard()
     {
         using var lab = new Lab();
-        lab.Config.HiddenContentAdmin = true;
+        lab.Config.HiddenContentEnabled = lab.Config.HiddenContentAdmin = true;
         var other = new User("other", "default", "default") { Id = Guid.NewGuid() };
         lab.Users.Setup(u => u.GetUserById(other.Id)).Returns(other);
         lab.Plugin.Core.Manager.SaveUserConfiguration(other.Id.ToString("N"), File, new UserHiddenContent

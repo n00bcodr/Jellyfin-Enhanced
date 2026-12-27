@@ -392,6 +392,7 @@ const core: AdminTagsCore = {
     sections,
     registerSection,
     pageFields,
+    settingLabel: (key) => (pageFields().has(key) ? fieldName(sections, key) : undefined),
     seedUser,
     pageUrl,
     mainPageUrl,

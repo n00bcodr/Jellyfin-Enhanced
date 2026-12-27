@@ -12,9 +12,10 @@ using Newtonsoft.Json.Linq;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services;
 
 /// <summary>
-/// Strict, lossless boundary for one user's elsewhere.json. Only an absent file has
-/// defaults. An existing document is rejected, or its editable fields are read as up to
-/// 12.19 and the rest is returned as stored; a save changes only the editable fields it names.
+/// Lossless boundary for one user's elsewhere.json. An absent or empty file has the defaults, and a
+/// damaged one is absent after the store has reported it once. The editable fields of an existing
+/// document are read as up to 12.19, one that does not fit is its default, and the rest is returned
+/// as stored; a save changes only the editable fields it names.
 /// </summary>
 public sealed class ElsewhereDocumentService(UserConfigurationManager store)
 {
@@ -33,15 +34,14 @@ public sealed class ElsewhereDocumentService(UserConfigurationManager store)
         nameof(ElsewhereSettings.SeasonProviders)
     ];
 
-    /// <summary>Returns the validated document as JSON, or the typed defaults when the file is absent.</summary>
+    /// <summary>Returns the document as JSON, or the typed defaults when the file is absent.</summary>
     /// <param name="userId">The authorized user whose document is read.</param>
     /// <returns>JSON that retains every stored field and numeric literal.</returns>
-    /// <exception cref="InvalidDataException">The existing document is corrupt or has an invalid editable field.</exception>
+    /// <exception cref="InvalidDataException">The existing document is damaged; the store has put it aside.</exception>
     public string ReadJson(string userId)
     {
         var snapshot = store.ReadUserConfigurationDocument(userId, FileName);
-        var document = snapshot.Exists ? Validated(snapshot) : Defaults();
-        return document.ToString(Formatting.None);
+        return Editable(snapshot).ToString(Formatting.None);
     }
 
     /// <summary>
@@ -98,23 +98,22 @@ public sealed class ElsewhereDocumentService(UserConfigurationManager store)
 
     /// <summary>
     /// Merges an update into the current document under the shared revision check. This
-    /// protects a request from concurrent writers on the server; it does not detect a
-    /// client that edited an older copy, because the route carries no client revision.
+    /// protects a request from concurrent writers on the server; a client that edited an
+    /// older copy is refused before this, by the stamp it names (<c>JeControllerBase.RefuseOlder</c>).
     /// </summary>
     /// <param name="userId">The authorized user whose document is changed.</param>
     /// <param name="update">Fields from <see cref="TryParseUpdate"/>.</param>
     /// <returns>False when concurrent writers outlasted every attempt; nothing was merged.</returns>
-    /// <exception cref="InvalidDataException">The existing document is corrupt or has an invalid editable field.</exception>
+    /// <exception cref="InvalidDataException">The existing document is damaged; the store has put it aside.</exception>
     public bool TrySave(string userId, JObject update)
     {
         ArgumentNullException.ThrowIfNull(update);
         for (var attempt = 0; attempt < MaxSaveAttempts; attempt++)
         {
             var snapshot = store.ReadUserConfigurationDocument(userId, FileName);
-            var saved = store.TryUpdateUserConfigurationDocument(userId, FileName, snapshot.Revision, _ =>
+            var saved = store.TryUpdateUserConfigurationDocument(userId, FileName, snapshot.Revision, current =>
             {
-                // Called only while the file is still the one that was read.
-                var document = snapshot.Exists ? Validated(snapshot) : Defaults();
+                var document = Editable(current);
                 foreach (var field in update.Properties())
                 {
                     document[field.Name] = field.Value.DeepClone();
@@ -158,14 +157,19 @@ public sealed class ElsewhereDocumentService(UserConfigurationManager store)
     // Older documents can omit an editable field or hold null, and both mean "unset". Every other value is what the
     // typed reader makes of it, as up to 12.19: a switch may be text, a region a number, of two equal fields the last one
     // counts. That reader matches names case-insensitively while the client's are exact, so an accepted name is canonical.
-    private static JObject Validated(UserConfigurationDocument snapshot)
+    private static JObject Editable(UserConfigurationDocument snapshot)
     {
-        if (snapshot.Document is not JObject document)
+        if (!snapshot.Exists)
         {
-            throw new InvalidDataException("Elsewhere settings must be an object.");
+            return Defaults();
         }
 
         var read = JObject.FromObject(snapshot.Read<ElsewhereSettings>());
+        if (snapshot.Document is not JObject document)
+        {
+            return read;
+        }
+
         foreach (var name in EditableFields)
         {
             var matches = document.Properties().Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -175,11 +179,6 @@ public sealed class ElsewhereDocumentService(UserConfigurationManager store)
             }
 
             var value = matches.All(p => p.Value.Type == JTokenType.Null) ? JValue.CreateNull() : read[name]!;
-            if (value.Type != JTokenType.Null && !HasEditableType(name, value))
-            {
-                throw new InvalidDataException($"Elsewhere field {name} has an invalid value.");
-            }
-
             foreach (var other in matches[1..])
             {
                 other.Remove();

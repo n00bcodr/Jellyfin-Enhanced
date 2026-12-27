@@ -5,7 +5,7 @@ import { filled, idText, record, records, str, type JsonRecord } from '../domain
 import { avatarSource } from '../../../shared/url-domain';
 import { isResolved, issueDate, personName } from './issue-model';
 import { answerFirst } from '../../../../core/answer-first';
-import { mayHaveGoneThrough } from '../../../shared/seerr-failure';
+import { mayHaveGoneThrough, seerrHasChanged } from '../../../shared/seerr-failure';
 import { hideBrokenPictures } from '../../../../core/ui/broken-pictures';
 import { escapeHtml } from '../../../../core/ui/escape-html';
 import { dateLocale } from '../../../shared/date-locale';
@@ -88,7 +88,7 @@ function issueCardHtml(issue: JsonRecord, canSetStatus: boolean): string {
                             ${buttonHtml('primary', 'chat_bubble_outline', t('jellyseerr_issue_comment'), 'comment')}
                         </div>` : '';
     return `
-                                    <div class="jellyseerr-issue-card" data-issue-id="${id}">
+                                    <div class="jellyseerr-issue-card" data-issue-id="${id}" data-issue-key="${escapeHtml(issueKey(issue))}">
                                         <div class="jellyseerr-issue-summary">${summary}${avatarHtml(issue.createdBy)}<span class="jellyseerr-issue-reporter">${escapeHtml(userName(issue.createdBy))}</span></div>
                                         <div class="jellyseerr-issue-message">${message}</div>
                                         ${comments ? `<div class="jellyseerr-issue-comments">${comments}</div>` : ''}
@@ -97,24 +97,32 @@ function issueCardHtml(issue: JsonRecord, canSetStatus: boolean): string {
                                 `;
 }
 
+/** An issue is known by its number and the database of Seerr's it is from: with another one the same number is another issue. */
+export const issueKey = (issue: JsonRecord): string => [idText(issue.id) ?? '', str(issue.seerrDatabase)].filter(Boolean).join('@');
+const numberIn = (id: string): number => Number(id.split('@')[0]);
+const databaseIn = (id: string): string | undefined => id.split('@')[1];
+
 /** What is on its way to Seerr, by issue: every card of it shows that besides what Seerr says. */
 interface Comment { readonly key: string; readonly text: JsonRecord }
-const sending = new Map<number, Comment[]>();
+const sending = new Map<string, Comment[]>();
 let comments = 0;
 /** Text that Seerr did not take, by issue: it is in the box again, also in a dialog opened later. */
-const unsent = new Map<number, string>();
+const unsent = new Map<string, string>();
+/** Issues of a former database with such text, by title, when no dialog was open to show it: Seerr does not list them any more. */
+const leftOver = new Map<string, readonly JsonRecord[]>();
 /** The comments in there of which nobody knows whether Seerr took them, and how many like each there were before. */
-const unsure = new Map<number, ReadonlyArray<{ readonly message: string; readonly before: number }>>();
+const unsure = new Map<string, ReadonlyArray<{ readonly message: string; readonly before: number }>>();
 /** What Seerr has of an issue whose status is on its way to it. */
-const confirmed = new Map<number, IssueStatus>();
-/** How many changes of an issue Seerr has answered: what was read meanwhile can be the issue from before one. */
+const confirmed = new Map<string, IssueStatus>();
+/** How many changes of an issue Seerr has answered, by its number alone: what was read meanwhile can be the issue from before one. */
 const answered = new Map<number, number>();
-JE.session?.onUserChange?.('issue-thread', () => { sending.clear(); unsent.clear(); unsure.clear(); confirmed.clear(); answered.clear(); });
+JE.session?.onUserChange?.('issue-thread', () => { sending.clear(); unsent.clear(); leftOver.clear(); unsure.clear(); confirmed.clear(); answered.clear(); });
 export const answersTo = (id: number): number => answered.get(id) ?? 0;
-const hasAnswered = (id: number): void => { answered.set(id, answersTo(id) + 1); };
+const hasAnswered = (id: string): void => { answered.set(numberIn(id), answersTo(numberIn(id)) + 1); };
 
-const lineOf = (id: number): string => `seerr-issue:${id}`;
-const cardsOf = (id: number): NodeListOf<HTMLElement> => document.querySelectorAll<HTMLElement>(`.jellyseerr-issue-card[data-issue-id="${id}"]`);
+const lineOf = (id: string): string => `seerr-issue:${id}`;
+const cardsOf = (id: string): NodeListOf<HTMLElement> => document.querySelectorAll<HTMLElement>(`.jellyseerr-issue-card[data-issue-key="${id}"]`);
+const keyOf = (card: HTMLElement): string => card.dataset.issueKey ?? '';
 
 function elementsOf(html: string): Element[] {
     const template = document.createElement('template');
@@ -162,7 +170,7 @@ const saysOf = (comment: Element | undefined): string => ['-body', '-meta strong
 function showComments(card: HTMLElement, issue?: JsonRecord): void {
     let thread = card.querySelector('.jellyseerr-issue-comments');
     const own = thread ? [...thread.querySelectorAll('[data-sending]')] : [];
-    const waiting = (sending.get(Number(card.dataset.issueId)) ?? []).flatMap(({ key, text }) => {
+    const waiting = (sending.get(keyOf(card)) ?? []).flatMap(({ key, text }) => {
         const drawn = elementsOf(commentHtml(text));
         for (const comment of drawn) comment.setAttribute('data-sending', key);
         return drawn;
@@ -204,7 +212,7 @@ function without(text: string, message: string): string {
 }
 
 /** Seerr took comments after all, as `issue` shows: their text is not left in the box to be sent once more. */
-function clearTaken(id: number, issue: JsonRecord): void {
+function clearTaken(id: string, issue: JsonRecord): void {
     const has = records(issue.comments).slice(1), all = unsure.get(id) ?? [];
     const taken = all.filter(({ message, before }) => has.filter(comment => comment.message === message).length > before);
     if (!taken.length) return;
@@ -223,7 +231,7 @@ function clearTaken(id: number, issue: JsonRecord): void {
 
 /** An issue's card as an element, with what is on its way to Seerr. */
 export function issueCard(issue: JsonRecord, canSetStatus: boolean): Element {
-    const card = elementsOf(issueCardHtml(issue, canSetStatus))[0] as HTMLElement, id = Number(card.dataset.issueId);
+    const card = elementsOf(issueCardHtml(issue, canSetStatus))[0] as HTMLElement, id = keyOf(card);
     clearTaken(id, issue);
     const status = answerFirst(JE).unconfirmed(lineOf(id)), text = unsent.get(id);
     if (status === 'open' || status === 'resolved') showStatus(card, status);
@@ -232,21 +240,38 @@ export function issueCard(issue: JsonRecord, canSetStatus: boolean): Element {
     return card;
 }
 
+const withText = (issues: readonly JsonRecord[]): readonly JsonRecord[] => issues.filter(issue => unsent.has(issueKey(issue)));
+/** Seerr has another database, and the dialog with these issues is closed: the title's next one shows what was typed for them. */
+export function leaveOver(title: string, issues: readonly JsonRecord[]): void { leftOver.set(title, withText(issues)); }
+/** They are shown once, like those that stay in an open dialog. */
+export function takeLeftOver(title: string): readonly JsonRecord[] {
+    const issues = withText(leftOver.get(title) ?? []);
+    leftOver.delete(title);
+    return issues;
+}
+
 /**
  * How many open issues the title has. `waiting` is what a change does to the number for as long as Seerr has not answered it, 0
  * when nothing is on its way; `made`, with an answer, is what it did to the number that Seerr has.
  */
 export type CountOpen = (change: string, waiting: number, made?: number) => void;
 
-interface Thread { readonly sameAccount: () => boolean; readonly countOpen: CountOpen; readonly me: () => string }
+interface Thread {
+    readonly sameAccount: () => boolean;
+    readonly countOpen: CountOpen;
+    /** Seerr has another database: the dialog reads its issues. */
+    readonly renew: () => void;
+    readonly me: () => string;
+}
 
 /** Reads an issue again and corrects its cards, which stay where they are. */
-async function readAgain(id: number, sameAccount: () => boolean): Promise<void> {
+async function readAgain(id: string, sameAccount: () => boolean): Promise<void> {
     if (!cardsOf(id).length) return;
-    const answers = answersTo(id), issue = record(await JE.jellyseerrAPI?.fetchIssueById(id));
+    const number = numberIn(id), answers = answersTo(number), issue = record(await JE.jellyseerrAPI?.fetchIssueById(number));
     if (!sameAccount()) return;
-    if (answers !== answersTo(id)) return readAgain(id, sameAccount);
-    if (!issue) return;
+    if (answers !== answersTo(number)) return readAgain(id, sameAccount);
+    const mine = databaseIn(id), its = str(issue?.seerrDatabase);
+    if (!issue || (mine && its && mine !== its)) return;
     const settled = answerFirst(JE).unconfirmed(lineOf(id)) === undefined;
     for (const card of cardsOf(id)) {
         if (settled) showStatus(card, isResolved(issue.status) ? 'resolved' : 'open');
@@ -256,12 +281,12 @@ async function readAgain(id: number, sameAccount: () => boolean): Promise<void> 
 }
 
 /** An issue was read when Seerr had given that many `answers`, and drawn: one that came since is not in it. */
-export function catchUp(id: number, answers: number, sameAccount: () => boolean): void {
-    if (answers !== answersTo(id)) void readAgain(id, sameAccount);
+export function catchUp(id: string, answers: number, sameAccount: () => boolean): void {
+    if (answers !== answersTo(numberIn(id))) void readAgain(id, sameAccount);
 }
 
 /** Counts a status that is on its way; with an answer, `now` is what Seerr has. */
-function countStatus(id: number, count: CountOpen, now?: IssueStatus): void {
+function countStatus(id: string, count: CountOpen, now?: IssueStatus): void {
     const isOpen = (status: unknown): number => status === 'open' ? 1 : 0;
     const before = confirmed.get(id), wanted = answerFirst(JE).unconfirmed(lineOf(id)), has = now ?? before;
     if (wanted === undefined) confirmed.delete(id);
@@ -270,17 +295,19 @@ function countStatus(id: number, count: CountOpen, now?: IssueStatus): void {
 }
 
 /** Says that a change did not go through, or that nobody knows whether it did; then the issue is read again. */
-function notChanged(id: number, sameAccount: () => boolean, error: unknown): null {
+function notChanged(id: string, { sameAccount, renew }: Thread, error: unknown): null {
     if (!sameAccount()) return null;
-    console.error(`${logPrefix} Failed to update issue ${id}:`, error);
-    const unknown = mayHaveGoneThrough(error);
-    JE.toast?.(t(unknown ? 'requests_action_outcome_unknown' : 'jellyseerr_issue_update_error'), FAILURE_MS, { failed: true });
+    console.error(`${logPrefix} Failed to update issue ${numberIn(id)}:`, error);
+    const unknown = mayHaveGoneThrough(error), changed = seerrHasChanged(error);
+    JE.toast?.(t(changed ? 'seerr_changed' : unknown ? 'requests_action_outcome_unknown' : 'jellyseerr_issue_update_error'), FAILURE_MS, { failed: true });
+    if (changed) renew();
     if (unknown) void readAgain(id, sameAccount);
     return null;
 }
 
 /** `last`: nothing is sent for the issue after it, so that it can be read again. */
-function sendComment(id: number, message: string, last: boolean, { sameAccount, me }: Thread): { readonly refused: boolean } {
+function sendComment(id: string, message: string, last: boolean, thread: Thread): { readonly refused: boolean } {
+    const { sameAccount, me } = thread;
     const outcome = { refused: false }, api = JE.jellyseerrAPI;
     const before = [...cardsOf(id)[0]?.querySelectorAll('.jellyseerr-issue-comment-body') ?? []].filter(body => body.textContent === message).length;
     const comment: Comment = { key: String(++comments), text: { message, createdAt: new Date(Date.now() - 1000).toISOString(), user: { displayName: me() } } };
@@ -302,7 +329,7 @@ function sendComment(id: number, message: string, last: boolean, { sameAccount, 
                 for (const card of cardsOf(id)) { showComments(card); giveBack(card, message); }
             };
         },
-        send: () => api ? api.replyToIssue(id, message) : Promise.reject(new Error('Seerr is not available')),
+        send: () => api ? api.replyToIssue(numberIn(id), message, databaseIn(id)) : Promise.reject(new Error('Seerr is not available')),
         done() {
             hasAnswered(id);
             over();
@@ -318,7 +345,7 @@ function sendComment(id: number, message: string, last: boolean, { sameAccount, 
             hasAnswered(id);
             outcome.refused = true;
             if (mayHaveGoneThrough(error)) unsure.set(id, [...unsure.get(id) ?? [], { message, before }]);
-            return notChanged(id, sameAccount, error);
+            return notChanged(id, thread, error);
         }
     });
     return outcome;
@@ -343,7 +370,7 @@ function changeIssue(button: HTMLButtonElement, thread: Thread): void {
     const status: IssueStatus | null = wanted === 'open' || wanted === 'resolved' ? wanted : null;
     const message = input.value.trim();
     if (!status && !message) return;
-    const id = Number(card.dataset.issueId);
+    const id = keyOf(card);
     let comment: { readonly refused: boolean } | null = null;
     if (message) {
         // One can go on writing. Where the box would cover the comment that was just made, the button has the focus, also after
@@ -364,7 +391,7 @@ function changeIssue(button: HTMLButtonElement, thread: Thread): void {
             countStatus(id, countOpen);
             return () => { for (const each of cardsOf(id)) showStatus(each, former); };
         },
-        send: () => comment?.refused || !sameAccount() ? Promise.reject(new Error('Not sent')) : api.setIssueStatus(id, status),
+        send: () => comment?.refused || !sameAccount() ? Promise.reject(new Error('Not sent')) : api.setIssueStatus(numberIn(id), status, databaseIn(id)),
         done() {
             hasAnswered(id);
             countStatus(id, countOpen, status);
@@ -376,25 +403,25 @@ function changeIssue(button: HTMLButtonElement, thread: Thread): void {
             // (Of a comment that did not go through it was said already.)
             if (comment?.refused) return null;
             if (comment && sameAccount() && !mayHaveGoneThrough(error)) void readAgain(id, sameAccount);
-            return notChanged(id, sameAccount, error);
+            return notChanged(id, thread, error);
         }
     });
 }
 
 /** Lets the issue cards drawn into `body` take comments and status changes, for the account that opened the dialog. */
-export function wireIssueThread(body: Element, sameAccount: () => boolean, countOpen: CountOpen): void {
+export function wireIssueThread(body: Element, sameAccount: () => boolean, countOpen: CountOpen, renew: () => void): void {
     hideBrokenPictures(body);
     let name = '';
     // (Jellyfin's client keeps who is signed in.)
     apiClient().getCurrentUser?.().then(user => { name = str(record(user)?.Name) ?? ''; }).catch(() => {});
-    const thread: Thread = { sameAccount, countOpen, me: () => name };
+    const thread: Thread = { sameAccount, countOpen, renew, me: () => name };
     const replyButton = (event: Event): HTMLButtonElement | null =>
         event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.jellyseerr-issue-reply button') : null;
     body.addEventListener('input', event => {
         const target = event.target instanceof Element ? event.target : null;
         const card = target?.closest('.jellyseerr-issue-reply') ? target.closest<HTMLElement>('.jellyseerr-issue-card') : null;
         if (!card) return;
-        unsent.delete(Number(card.dataset.issueId));
+        unsent.delete(keyOf(card));
         syncReply(card);
     });
     body.addEventListener('click', event => {

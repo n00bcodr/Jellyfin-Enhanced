@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities;
@@ -17,7 +18,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
     /// applied by the tag cache projection, /tag-data and native posters), like collection-matched
     /// custom badges; the leaving collections a user cannot access are part of their
     /// accessRevision (<see cref="LeavingAccessSuffix"/>). Maintainerr's facts have no
-    /// collection provenance and are served to anyone who can see the item.
+    /// collection provenance and are served to anyone who can see the item. Reclaimerr goes by
+    /// files: the day of a film is the one the Leaving soon page has for the user (<see cref="FilmSigns"/>).
     /// </remarks>
     public partial class TagCacheService
     {
@@ -43,8 +45,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>An item's Leaving soon facts as <paramref name="user"/> may see them (the /tag-data projection).</summary>
         public TagLeaving? GetLeavingForUser(BaseItem item, JUser user)
         {
-            var leaving = GetLeaving(item);
+            var signs = SignsFor(user, [item.Id.ToString("N")]);
+            TagLeaving? Of(Guid id) => signs.Of(id.ToString("N"));
+            var leaving = item switch
+            {
+                Episode e => LeavingSoonService.Earliest(LeavingSoonService.Earliest(Of(e.Id), Of(e.SeasonId)), Of(e.SeriesId)),
+                Season s => LeavingSoonService.Earliest(Of(s.Id), Of(s.SeriesId)),
+                _ => Of(item.Id),
+            };
             return leaving?.Collections == null ? leaving : LeavingSoonService.Visible(leaving, AccessTo(user, leaving.Collections.Split(',')));
+        }
+
+        /// <summary>The sign on films as <paramref name="user"/> has it, of some items (N format).</summary>
+        private FilmSigns SignsFor(JUser user, IEnumerable<string>? only, FilmSigns? known = null)
+            => _leavingSoonService?.SignsFor(JellyfinEnhanced.Instance?.Configuration, user, only, known) ?? FilmSigns.None;
+
+        /// <summary>
+        /// The same for all films, which every part and every update of a whole list needs. Worked out once for as long as the access set
+        /// is kept and nothing else was read, and by one request while others wait for it.
+        /// </summary>
+        private FilmSigns SignsFor(JUser user, UserAccess access)
+        {
+            lock (access) return access.Signs = SignsFor(user, null, access.Signs);
         }
 
         private static TagCacheEntry WithVisibleLeaving(TagCacheEntry entry, ItemAccess access)
@@ -58,21 +80,35 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>
         /// The part of a user's accessRevision that covers collection-made Leaving facts: a digest
         /// of the leaving collections the user cannot access ("" when none), so a stored copy is
-        /// replaced when a collection's access changes even if no cache entry did.
+        /// replaced when a collection's access changes even if no cache entry did. The same for the
+        /// films whose sign is another one for this user than their entries in
+        /// <paramref name="cache"/> are stamped with: which files of a film somebody may open is
+        /// not in the revision otherwise, and answers are shared between users who have the same one.
         /// </summary>
-        private string LeavingAccessSuffix(HashSet<string> access)
+        private string LeavingAccessSuffix(HashSet<string> access, FilmSigns signs, IReadOnlyDictionary<string, TagCacheEntry> cache)
         {
             if (_leavingSoonService == null) return string.Empty;
             ulong sum = 0;
             var count = 0;
-            foreach (var id in _leavingSoonService.NamedCollectionIds(JellyfinEnhanced.Instance?.Configuration))
+            foreach (var (id, sign) in signs.Films)
+            {
+                if (!access.Contains(id) || !cache.TryGetValue(id, out var entry) || sign == entry.Leaving) continue;
+                sum = unchecked(sum + StableKeyHash(id + ":" + sign?.DeleteAt?.ToString(CultureInfo.InvariantCulture)));
+                count++;
+            }
+
+            var films = Digest(";f", count, sum) + signs.Unstamped;
+            (sum, count) = (0, 0);
+            foreach (var id in signs.Collections)
             {
                 if (access.Contains(id)) continue;
                 sum = unchecked(sum + StableKeyHash(id));
                 count++;
             }
 
-            return count == 0 ? string.Empty : ";l" + count.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + sum.ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
+            return Digest(";l", count, sum) + films;
+
+            static string Digest(string name, int count, ulong sum) => count == 0 ? string.Empty : name + count.ToString(CultureInfo.InvariantCulture) + ":" + sum.ToString("x16", CultureInfo.InvariantCulture);
         }
 
         /// <summary>
@@ -142,7 +178,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             long revision = 0;
-            var items = _leavingSoonService?.Items(config, out revision) ?? new Dictionary<string, TagLeaving>();
+            IReadOnlyCollection<string> notStamped = [];
+            var items = _leavingSoonService?.Items(config, out revision, out notStamped) ?? new Dictionary<string, TagLeaving>();
+            var shown = notStamped.ToHashSet(StringComparer.Ordinal);
             TagLeaving? Of(string? key) => key != null && items.TryGetValue(key, out var leaving) ? leaving : null;
             var seasons = new Dictionary<(string, int), string>();
             foreach (var pair in _cache)
@@ -163,7 +201,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     leaving = LeavingSoonService.Earliest(leaving, Of(entry.SeriesId));
                 }
 
-                if (leaving == entry.Leaving) continue;
+                if (leaving == entry.Leaving && !shown.Contains(pair.Key)) continue;
                 var copy = entry.Clone();
                 copy.Leaving = leaving;
                 copy.LastUpdated = NextStamp();

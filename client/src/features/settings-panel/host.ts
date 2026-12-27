@@ -95,7 +95,8 @@ export type PanelTagLayout = Pick<TagLayout,
 export interface CoreSurface {
     navigation: { onNavigate(callback: () => void): () => void; onViewPage(callback: () => void): unknown };
     dom: { afterNextPaint(callback: () => void): unknown };
-    ui?: { injectCss?(id: string, css: string): unknown; removeCss?(id: string): unknown; toast?(message: string, duration?: number): unknown };
+    lifecycle?: Pick<import('../../core/lifecycle').Lifecycle, 'register'>;
+    ui?: { isTvLayout?(): boolean; swallowTvBack?(): void; injectCss?(id: string, css: string): unknown; removeCss?(id: string): unknown; toast?(message: string, duration?: number): unknown };
     tagLayout?: PanelTagLayout;
     tagLook?: TagLook;
     mediaLanguage?: MediaLanguage;

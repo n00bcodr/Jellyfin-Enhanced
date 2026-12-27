@@ -2,7 +2,7 @@
 import { bridge, SEERR_LOG, translator, type MediaType, type TmdbId } from '../../host-details';
 import { idText, num, record, records, type JsonRecord } from '../domain/json';
 import { groupIssues } from './issue-model';
-import { answersTo, catchUp, issueCard, wireIssueThread, type CountOpen } from './issue-thread';
+import { answersTo, catchUp, issueCard, issueKey, leaveOver, takeLeftOver, wireIssueThread, type CountOpen } from './issue-thread';
 
 const JE = bridge();
 const t = translator(JE);
@@ -70,20 +70,62 @@ function sectionOf(type: string): Element {
     return section;
 }
 
+/** Only administrators close and reopen issues (upstream 5421beaa). */
+const maySetStatus = (): boolean => !!JE.helpers?.isAdmin?.();
+
+/** Puts into the dialog opened last what an earlier one of its title left over. */
+let showLeftOver = (): void => {};
+
 /** Lists the title's issues in the dialog for as long as it is open; `seen` hears of each. */
 export async function loadExistingIssues(modal: HTMLElement, tmdbId: TmdbId, mediaType: MediaType, open: () => boolean, sameAccount: () => boolean, countOpen: CountOpen, seen: (issue: JsonRecord) => void): Promise<void> {
-    const body = modal.querySelector('#jellyseerr-issues-body');
-    // "Loading…", until it says what came of it.
-    const last = body?.querySelector('#jellyseerr-issues-loading');
-    if (!body || !last) return;
+    const body = modal.querySelector<HTMLElement>('#jellyseerr-issues-body'), loading = body?.querySelector('#jellyseerr-issues-loading');
+    if (!body || !loading) return;
+    let turn = 0;
+    const title = `${mediaType}:${tmdbId}`, shown = new Map<string, JsonRecord>();
+    const read = (last: Element): Promise<void> => {
+        const mine = ++turn;
+        return listIssues(body, last, tmdbId, mediaType, () => open() && mine === turn, sameAccount, issue => { shown.set(issueKey(issue), issue); seen(issue); });
+    };
+    wireIssueThread(body, sameAccount, countOpen, () => {
+        if (!open()) { leaveOver(title, [...shown.values()]); return showLeftOver(); }
+        const held = body.contains(document.activeElement);
+        // What somebody typed for a former issue stays on its card, for them to copy.
+        for (const card of body.querySelectorAll<HTMLElement>('.jellyseerr-issue-card')) {
+            if (card.querySelector('textarea')?.value.trim()) continue;
+            card.remove();
+            shown.delete(card.dataset.issueKey ?? '');
+        }
+        for (const part of [...body.children]) if (!part.querySelector('.jellyseerr-issue-card')) part.remove();
+        if (held && !body.contains(document.activeElement)) { body.tabIndex = -1; body.focus({ preventScroll: true }); }
+        const last = document.createElement('div');
+        last.className = 'jellyseerr-issues-loading';
+        last.textContent = t('jellyseerr_loading_issues');
+        body.append(last);
+        void read(last);
+    });
+    await read(loading);
+    if (!open()) return;
+    // (With the former database back, its issue is in the list again, and the text on it.)
+    showLeftOver = () => {
+        if (open()) for (const issue of takeLeftOver(title)) if (!body.querySelector(`[data-issue-key="${issueKey(issue)}"]`)) {
+            shown.set(issueKey(issue), issue);
+            const section = sectionOf(String(issue.issueType));
+            section.append(issueCard(issue, maySetStatus()));
+            body.prepend(section);
+            JE.helpers?.hydrateAvatarImages?.(section);
+        }
+    };
+    showLeftOver();
+}
+
+/** `last`: "Loading…", until it says what came of it. */
+async function listIssues(body: Element, last: Element, tmdbId: TmdbId, mediaType: MediaType, open: () => boolean, sameAccount: () => boolean, seen: (issue: JsonRecord) => void): Promise<void> {
     const say = (className: string, message: string): void => {
         last.removeAttribute('id');
         last.className = className;
         last.textContent = message;
     };
-    // Only administrators close and reopen issues (upstream 5421beaa).
-    const canSetStatus = !!JE.helpers?.isAdmin?.();
-    wireIssueThread(body, sameAccount, countOpen);
+    const canSetStatus = maySetStatus();
 
     const issues: JsonRecord[] = [];
     /** As the list has them, before their comments are there. */
@@ -109,17 +151,17 @@ export async function loadExistingIssues(modal: HTMLElement, tmdbId: TmdbId, med
         // The list omits comments; a failed lookup keeps what the list had.
         const full = Promise.all(fresh.map(async issue => {
             const id = Number(issue.id), answers = answersTo(id);
-            try { return { id, answers, issue, whole: record(await JE.jellyseerrAPI?.fetchIssueById(issue.id)) }; }
-            catch { return { id, answers, issue, whole: null }; }
+            try { return { answers, issue, whole: record(await JE.jellyseerrAPI?.fetchIssueById(issue.id)) }; }
+            catch { return { answers, issue, whole: null }; }
         }));
         drawn = drawn.then(async () => {
             const read = await full;
             for (const { issue, whole } of read) issues.push(whole ?? issue);
             if (!open()) return;
             draw();
-            for (const { id, answers, whole } of read) {
+            for (const { answers, issue, whole } of read) {
                 if (whole) seen(whole);
-                catchUp(id, answers, sameAccount);
+                catchUp(issueKey(whole ?? issue), answers, sameAccount);
             }
         });
     };

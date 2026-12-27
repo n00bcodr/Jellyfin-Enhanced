@@ -32,20 +32,27 @@ function clock() {
 async function settle() { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); }
 
 /**
- * The plugin's hidden-content routes over one stored list. `failGets`/`failPosts` count down failures.
+ * The plugin's hidden-content routes over one stored list. `failGets`/`failPosts` count down failures. `damaged` is what
+ * can still be read of a stored file that is damaged: it is refused until somebody starts it anew.
  */
 function server(initial) {
-  const state = { stored: plain(initial), requests: [], failGets: 0, failPosts: 0 };
+  const state = { stored: plain(initial), requests: [], failGets: 0, failPosts: 0, damaged: null };
+  // Jellyfin's ApiClient hands out the whole answer when the server refuses.
+  const refused = (status, body) => { throw { status, json: async () => plain(body) }; };
   state.ajax = async request => {
     const url = new URL(request.url);
     state.requests.push({ type: request.type, path: url.pathname, data: request.data });
     if (url.pathname === '/JellyfinEnhanced/user-settings/user-a/hidden-content.json') {
       if (request.type === 'GET') {
         if (state.failGets > 0) { state.failGets--; throw Object.assign(new Error('read failed'), { status: 500 }); }
+        if (state.damaged) refused(500, { damaged: true, readable: state.damaged });
         return plain(state.stored);
       }
+      const { StartAnew: anew, ...sent } = JSON.parse(request.data);
+      if (state.damaged && !anew) refused(503, { damaged: true });
+      if (anew) { state.stored = state.damaged ?? state.stored; state.damaged = null; return { success: true }; }
       if (state.failPosts > 0) { state.failPosts--; throw Object.assign(new Error('write failed'), { status: 500 }); }
-      state.stored = JSON.parse(request.data);
+      state.stored = sent;
       return { success: true };
     }
     throw new Error(`Unexpected request ${request.type} ${url.pathname}`);
@@ -106,6 +113,61 @@ test('a change refused because the list is not there asks for the list, so tryin
   h.hc.hideItem(item('new'));
   await h.timers.advance(30000);
   assert.deepEqual(Object.keys(h.api.stored.items), ['a', 'b', 'new']);
+});
+
+test('what can still be read of a damaged list stays hidden; the person is told, and nothing is saved over it', async t => {
+  const h = setup(t, { loadedList: null, stored: list('a', 'b') });
+  h.api.damaged = list('a');
+  h.document.dispatchEvent(new h.window.Event('je:user-data-loaded'));
+  await h.timers.advance(0);
+  assert.deepEqual([h.hc.isHidden('a'), h.hc.shouldFilterSurface('search'), h.hc.isLoadOk(), h.toasts], [true, true, false, ['hidden_content_damaged']]);
+  let drawn = 0; h.window.addEventListener('je-hidden-content-changed', () => { drawn++; });
+  assert.equal(await h.hc.refresh(), false);
+  assert.deepEqual([drawn, h.toasts.length], [0, 1], 'the same answer again is no news');
+  for (const change of [() => h.hc.hideItem(item('new')), () => h.hc.unhideItem('a'), () => h.hc.updateSettings({ filterSearch: false })]) {
+    h.toasts.length = 0;
+    assert.throws(change, /unavailable/);
+    await h.timers.advance(0);
+    assert.deepEqual(h.toasts, ['hidden_content_damaged'], 'trying again is no help');
+  }
+  assert.deepEqual([h.hc.isHidden('a'), h.api.posts().length], [true, 0]);
+
+  assert.equal(await h.hc.startAnew(), true);
+  assert.deepEqual([Object.keys(h.api.stored.items), h.hc.isLoadOk(), h.hc.isDamaged()], [['a'], true, false]);
+  h.hc.hideItem(item('new'));
+  await h.timers.advance(1000);
+  assert.deepEqual(Object.keys(h.api.stored.items), ['a', 'new']);
+});
+
+test('a list that gets damaged while the page is open goes on hiding what it hid, and a change is not sent again and again', async t => {
+  const h = setup(t, { loadedList: list('a') });
+  h.api.damaged = { items: {}, settings: {} };
+  h.expectConsoleError(/save not possible/);
+  h.hc.hideItem(item('b'));
+  await h.timers.advance(60000);
+  assert.deepEqual(h.toasts.filter(message => /damaged|not_saved/.test(message)), ['hidden_content_damaged']);
+  assert.deepEqual([h.hc.isHidden('a'), h.hc.isHidden('b'), h.hc.isDamaged(), h.api.requests.length], [true, true, true, 1]);
+});
+
+test('a list that could not be started anew stays as it is', async t => {
+  const h = setup(t, { loadedList: null });
+  h.api.damaged = list('a');
+  h.document.dispatchEvent(new h.window.Event('je:user-data-loaded'));
+  await h.timers.advance(0);
+  const { ajax } = h.api;
+  h.api.ajax = request => request.type === 'POST' ? Promise.reject({ status: 500, json: async () => ({}) }) : ajax(request);
+  assert.equal(await h.hc.startAnew(), false);
+  assert.deepEqual([h.hc.isHidden('a'), h.hc.isDamaged(), h.hc.isLoadOk()], [true, true, false]);
+});
+
+test("another person's page does not take over that a list is damaged", async t => {
+  const h = setup(t, { loadedList: null });
+  h.api.damaged = list('a');
+  h.document.dispatchEvent(new h.window.Event('je:user-data-loaded'));
+  await h.timers.advance(0);
+  h.switchUser();
+  h.document.dispatchEvent(new h.window.Event('je:user-data-loaded'));
+  assert.deepEqual([h.hc.isHidden('a'), h.hc.isDamaged(), h.hc.isLoadOk()], [false, false, true]);
 });
 
 test("an administrator's request about another user's list that the server never answers counts as failed", async t => {
@@ -553,19 +615,30 @@ test('an entry changed on another device during a save shows here, and unchanged
   assert.equal(h.api.posts().length, 1, 'what came from the server is not sent back');
 });
 
-/** The page's JE.live over the server's count of this user's saves; an answer to a save carries it as ApiClient hands it out. */
+/**
+ * The page's JE.live over the server's count of this user's saves; an answer carries it as ApiClient hands it out. `between`: what
+ * others save after this page's look or read, and before its next save arrives. The server refuses a save that says it was made
+ * from an older count.
+ */
 function counted(h, { others = () => {} } = {}) {
-  const live = { count: 0, shown: 0, looks: 0, saved: [] }, ajax = h.api.ajax;
+  const live = { count: 0, shown: 0, looks: 0, saved: [], between: null }, ajax = h.api.ajax;
+  const stamp = () => `b,c.0,u.${live.count}`;
   h.api.ajax = async request => {
-    const body = await ajax(request);
-    if (request.type !== 'POST') return body;
+    if (request.type === 'POST') {
+      live.between?.();
+      const from = request.headers?.['X-JE-Live'];
+      if (from && from !== stamp()) { h.api.requests.push({ type: 'refused' }); throw { status: 409, json: async () => ({ success: false }) }; }
+    }
+    const from = stamp(), body = await ajax(request);
+    if (request.type !== 'POST') return request.dataType ? body : { headers: new Headers({ 'X-JE-Live': from }), json: async () => body };
     live.count++;
     others(live);
-    return request.dataType ? body : { headers: new Headers({ 'X-JE-Live': `b,c.0,u.${live.count}` }), json: async () => body };
+    return request.dataType ? body : { headers: new Headers({ 'X-JE-Live': stamp() }), json: async () => body };
   };
   h.JE.live = {
     wrote: save => save, seen() {},
     async unchanged(name) { assert.equal(name, 'hiddenContent'); live.looks++; return live.count === live.shown; },
+    stamp: () => `b,c.0,u.${live.shown}`,
     saved(save) { live.saved.push(save); if (save.stamp === `b,c.0,u.${live.shown + 1}`) live.shown++; }
   };
   return live;
@@ -617,6 +690,43 @@ test('a list another device has changed since is read first, and its change is k
   await h.timers.advance(1000);
   assert.deepEqual(kinds(h), ['GET', 'POST']);
   assert.deepEqual(keys(h.api.stored), ['a', 'b', 'other']);
+});
+
+/** What another tab, another device or the server itself does to the stored list, `times` times, each right before a save of this page arrives. */
+function meanwhile(h, live, change, times = 1) {
+  live.between = () => { if (times-- > 0) { change(h.api.stored.items, times); live.count++; } };
+}
+
+for (const [how, read] of [['the list it knew to be the stored one', false], ['the list it had just read', true]])
+  test(`two tabs hide a title in the same moment: neither is lost, although this one made its list from ${how}`, async t => {
+    const h = setup(t, { loadedList: list('a') }), live = counted(h);
+    if (read) live.count++;
+    meanwhile(h, live, items => { items.other = item('other'); });
+    h.hc.hideItem(item('b'));
+    await h.timers.advance(400);
+    assert.deepEqual(keys(h.api.stored), ['a', 'b', 'other']);
+    assert.equal(h.hc.isHidden('other') && h.hc.isHidden('b'), true, 'and both are hidden here');
+    assert.deepEqual(kinds(h), [...read ? ['GET'] : [], 'refused', 'GET', 'POST']);
+    assert.deepEqual(h.toasts.filter(toast => /not_saved|damaged/.test(toast)), []);
+  });
+
+test('what another tab shows again while this one saves is not hidden again', async t => {
+  const h = setup(t, { loadedList: list('a', 'other') }), live = counted(h);
+  meanwhile(h, live, items => { delete items.other; });
+  h.hc.hideItem(item('b'));
+  await h.timers.advance(400);
+  assert.deepEqual([keys(h.api.stored), h.hc.isHidden('other')], [['a', 'b'], false]);
+});
+
+test('a list that keeps changing is not asked for without end, and what was hidden here is saved with a retry', async t => {
+  const h = setup(t, { loadedList: list('a') }), live = counted(h);
+  meanwhile(h, live, (items, left) => { items[`other${left}`] = item(`other${left}`); }, 8);
+  h.hc.hideItem(item('b'));
+  await h.timers.advance(400);
+  assert.equal(kinds(h).filter(kind => kind === 'refused').length, 5);
+  assert.equal(h.hc.isHidden('b'), true);
+  await h.timers.advance(2000);
+  assert.deepEqual(keys(h.api.stored), ['a', 'b', ...Array.from({ length: 8 }, (_, i) => `other${i}`)]);
 });
 
 test('a server that does not say whether the list changed is given up on like any other request', async t => {

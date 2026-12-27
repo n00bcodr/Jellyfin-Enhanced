@@ -339,6 +339,21 @@
     return n === void 0 ? 1 : Math.max(1, Math.floor(n));
   }
 
+  // client/src/features/downloads/active-container.ts
+  var CONTAINER_ID = "je-downloads-container";
+  function standaloneContainer(state) {
+    if (!state.pageVisible) return null;
+    const page = document.getElementById("je-downloads-page");
+    return page && !page.classList.contains("hide") ? page.querySelector(`#${CONTAINER_ID}`) : null;
+  }
+  function tabContainer(state) {
+    const tab = state._customTabContainer;
+    return tab && document.contains(tab) && !window.location.hash.includes("userpluginsettings") ? tab : null;
+  }
+  function activeContainer(state) {
+    return standaloneContainer(state) ?? tabContainer(state) ?? document.getElementById(CONTAINER_ID);
+  }
+
   // client/generated-shared/stub/client/src/features/downloads/runtime.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/downloads/runtime");
   var export02 = /* @__PURE__ */ sharedExport(shared2, "runtime");
@@ -455,7 +470,7 @@
 
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say, report) {
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -472,6 +487,10 @@
         attempt(earlier);
       };
     }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -479,7 +498,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -487,20 +506,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text3 = press.failed(error);
+            if (text3 !== "") saved?.(Object(error));
             if (text3) say(text3);
           });
+          saved?.();
         }
       }
     }
@@ -533,11 +556,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget
     };
   }
   function answerFirst(JE) {
@@ -549,7 +568,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE.stillSaving?.(callOff)
     );
     JE.session?.onUserChange?.("answer-first", forget);
     return core.answerFirst = {
@@ -574,21 +594,6 @@
       if (made.some(({ decision }) => decision === "remove")) return [];
       return [made.reduce((now, { decision }) => decided(now, decision), item)];
     });
-  }
-
-  // client/src/features/downloads/active-container.ts
-  var CONTAINER_ID = "je-downloads-container";
-  function standaloneContainer(state) {
-    if (!state.pageVisible) return null;
-    const page = document.getElementById("je-downloads-page");
-    return page && !page.classList.contains("hide") ? page.querySelector(`#${CONTAINER_ID}`) : null;
-  }
-  function tabContainer(state) {
-    const tab = state._customTabContainer;
-    return tab && document.contains(tab) && !window.location.hash.includes("userpluginsettings") ? tab : null;
-  }
-  function activeContainer(state) {
-    return standaloneContainer(state) ?? tabContainer(state) ?? document.getElementById(CONTAINER_ID);
   }
 
   // client/src/features/shared/seerr-failure.ts
@@ -617,6 +622,8 @@
     const status = errorStatus(error);
     return status === null || status >= 500;
   }
+  var seerrHasChanged = (error) => errorBody(error).code === "seerr_changed";
+  var fromDatabase = (mark) => typeof mark === "string" && mark ? { headers: { "X-JE-Seerr": mark } } : {};
 
   // client/src/features/downloads/request-outcome.ts
   var ACTION_TIMEOUT_MS = 9e4;
@@ -624,6 +631,7 @@
     if (mayHaveGoneThrough(error)) {
       return { unknown: true, text: translate?.("requests_action_outcome_unknown") || "Couldn't confirm the result. The action may have gone through. Refresh to check." };
     }
+    if (seerrHasChanged(error)) return { unknown: false, text: translate?.("seerr_changed") || errorBody(error).message || failed };
     return { unknown: false, text: withReason && errorBody(error).message || failed };
   }
 
@@ -677,6 +685,7 @@
       const requestId = btn.getAttribute("data-request-id");
       return requestId && /^\d+$/.test(requestId) && btn.isConnected && !btn.disabled && !isIdle(btn) ? requestId : void 0;
     }
+    const databaseOf = (btn) => btn.closest(".je-request-card")?.dataset.seerr;
     function draw() {
       const active = document.activeElement, card = active?.closest(".je-request-card"), grid = card?.parentElement;
       const place = card && grid ? Array.from(grid.children).indexOf(card) : -1;
@@ -724,6 +733,9 @@
     function press(requestId, decision, lease, failed, send, { withReason = false, done } = {}) {
       let settle = () => {
       };
+      const decided2 = (by) => {
+        if (opening?.requestId === requestId) opening.decided += by;
+      };
       const drawLater = () => {
         list.draw(life.capture());
       };
@@ -734,9 +746,11 @@
         show() {
           uncount(requestId);
           settle = decide(requestId, decision);
+          decided2(1);
           draw();
           return () => {
             settle(false);
+            decided2(-1);
             counted(requestId, "undone");
             drawLater();
           };
@@ -752,9 +766,11 @@
         failed(error) {
           console.error(`${logPrefix} Failed to ${decision} request ${requestId}:`, error);
           ended();
+          if (seerrHasChanged(error)) owed = true;
           const failure = describeFailure(error, JE.t, failed, withReason);
           if (failure.unknown) {
             const known = decide(requestId, "unsure");
+            decided2(1);
             owed = false;
             drawLater();
             void list.readAnew().finally(() => {
@@ -766,18 +782,24 @@
         }
       });
     }
-    const call = (path, method, body) => () => JE.core.api.plugin(`/arr/requests/${path}`, { method, ...body ? { body } : {}, skipRetry: true, timeoutMs: ACTION_TIMEOUT_MS });
+    const call = (path, method, database, body) => () => JE.core.api.plugin(`/arr/requests/${path}`, { method, ...body ? { body } : {}, skipRetry: true, timeoutMs: ACTION_TIMEOUT_MS, ...fromDatabase(database) });
+    function refused(lease, text3) {
+      if (!lease.current() || list.owner()) return false;
+      JE.toast?.(JE.escapeHtml(text3), 4e3, { failed: true });
+      draw();
+      return true;
+    }
     function handleRequestAction(btn, action) {
       const requestId = requestOf(btn);
       if (!requestId || action !== "approve" && action !== "decline") return;
       JE.session?.checkNow?.("requests-action");
       const lease = life.capture();
-      if (!lease.current() || !list.owner()?.current()) return;
+      if (refused(lease, failureText(action)) || !lease.current() || !list.owner()?.current()) return;
       if (!state.canApproveRequests || shown(requestId)?.requestStatus !== 1) {
         JE.toast?.(JE.escapeHtml(failureText(action)), 4e3, { failed: true });
         return;
       }
-      press(requestId, action, lease, failureText(action), call(`${requestId}/${action}`, "POST"));
+      press(requestId, action, lease, failureText(action), call(`${requestId}/${action}`, "POST", databaseOf(btn)));
     }
     const wholeNumber = (value) => typeof value === "number" && Number.isInteger(value) ? value : void 0;
     async function isAnimeRequest(item) {
@@ -797,45 +819,64 @@
         html: createAdvancedOptionsHTML.bind(dialog),
         fill: populateAdvancedOptions.bind(dialog),
         read: readAdvancedOptions.bind(dialog),
-        servers: seerr.fetchAdvancedRequestData.bind(seerr)
+        servers: seerr.fetchAdvancedRequestData.bind(seerr),
+        /** Asks what this account may do in Seerr, which `mayNameUser` goes by. */
+        rights: () => seerr.checkUserStatus?.({ again: true }).catch(() => null),
+        mayNameUser: () => !!seerr.canSetRequestUser?.()
       };
     };
-    let opening = 0;
+    let opening;
     async function handleApproveWithOptions(btn) {
       const requestId = requestOf(btn);
       if (!requestId) return;
       JE.session?.checkNow?.("requests-action");
       const lease = life.capture();
       const pending = () => lease.current() && !!list.owner()?.current() && state.canApproveRequests && shown(requestId)?.requestStatus === 1;
-      if (!pending()) return;
-      const turn = ++opening, item = shown(requestId), likely = item?.type === "tv" ? "tv" : "movie";
+      if (refused(lease, failureText("approve")) || !pending()) return;
+      const turn = { requestId, decided: 0 };
+      opening = turn;
+      const passed = () => {
+        if (!turn.decided && lease.here()) JE.toast?.(JE.escapeHtml(failureText("approve")), 4e3, { failed: true });
+      };
+      const database = databaseOf(btn), choice = `${requestId}@${database ?? ""}`;
+      const item = shown(requestId), likely = item?.type === "tv" ? "tv" : "movie";
       const words = { title: JE.t?.("requests_approve_with_options") || "Approve with options", subtitle: btn.getAttribute("data-request-title") || "", buttonText: JE.t?.("requests_approve") || "Approve" };
       let standIn, left = false;
       try {
-        const asked = JE.core.api.plugin(`/arr/requests/${requestId}/options`, { timeoutMs: ACTION_TIMEOUT_MS });
+        const asked = JE.core.api.plugin(`/arr/requests/${requestId}/options`, { timeoutMs: ACTION_TIMEOUT_MS, ...fromDatabase(database) });
         asked.catch(() => {
         });
         const dialog = await loadDialog();
-        if (turn !== opening || !pending()) return;
+        if (turn !== opening) return;
+        if (!pending()) {
+          passed();
+          return;
+        }
         const waiting = dialog.create({ ...words, bodyHtml: "", loading: true, onSave() {
         }, onClose() {
           left = true;
         } });
         standIn = waiting;
         waiting.show();
-        const [options, anime, servers] = await Promise.all([asked, isAnimeRequest(item), dialog.servers(likely)]);
+        const [options, anime, servers, status] = await Promise.all([asked, isAnimeRequest(item), dialog.servers(likely), dialog.rights()]);
         const current = response(options), mediaType = current.type === "tv" ? "tv" : "movie";
-        const advanced = mediaType === likely ? servers : await dialog.servers(mediaType);
+        const lists = mediaType === likely ? servers : await dialog.servers(mediaType);
+        const advanced = record(lists) ? { ...record(status) ? { seerr: status.seerr } : {}, ...lists } : {};
         if (left) return;
         if (!pending()) {
           waiting.close?.();
-          if (lease.here()) JE.toast?.(JE.escapeHtml(failureText("approve")), 4e3, { failed: true });
+          passed();
           return;
         }
         const isAnime = mediaType === "tv" && anime;
+        const { seerr } = advanced, listed = Array.isArray(advanced.servers) ? advanced.servers : [];
+        const serverOf = (id2) => {
+          const server = listed.find((one) => record(one) && one.id === id2 && !one.unread);
+          return record(server) ? server.key ?? server.name : null;
+        };
         const instance = dialog.create({
           ...words,
-          bodyHtml: dialog.html("req", { showUser: JE.helpers.isAdmin(), isAnime }),
+          bodyHtml: dialog.html("req", { showUser: dialog.mayNameUser(), isAnime }),
           onSave: (modalEl, _button, closeFn) => {
             const settings = dialog.read(modalEl, "req");
             if (!settings) {
@@ -844,23 +885,25 @@
             }
             closeFn();
             if (!pending()) {
-              if (lease.here()) JE.toast?.(JE.escapeHtml(failureText("approve")), 4e3, { failed: true });
+              passed();
               return;
             }
             const body = { ...settings };
-            chosen.set(requestId, body);
-            press(requestId, "approve", lease, failureText("approve"), call(`${requestId}/approve`, "POST", body), { withReason: true, done: () => {
-              chosen.delete(requestId);
+            if (body.userId === current.userId) delete body.userId;
+            const person = modalEl.querySelector("#req-user option:checked")?.textContent;
+            chosen.set(choice, { ...body, server: serverOf(body.serverId), person });
+            press(requestId, "approve", lease, failureText("approve"), call(`${requestId}/approve`, "POST", database, body), { withReason: true, done: () => {
+              chosen.delete(choice);
             } });
           }
         });
         instance.show(waiting);
-        const earlier = chosen.get(requestId), whole = earlier?.profileId !== void 0;
-        const listed = record(advanced) && Array.isArray(advanced.servers) ? advanced.servers : [];
-        const again = whole && listed.some((server) => record(server) && server.id === earlier.serverId && !server.unread);
+        const former = chosen.get(choice), earlier = former?.seerr === seerr ? former : void 0, whole = earlier?.profileId !== void 0;
+        const there = whole ? serverOf(earlier.serverId) : null, again = there !== null && there === earlier?.server;
         const wanted = { ...current, ...again ? earlier : {}, userId: earlier?.userId ?? current.userId };
         const serverId = wholeNumber(wanted.serverId);
         const profileId = wholeNumber(wanted.profileId);
+        const requestedFor = earlier?.userId !== void 0 && typeof earlier.person === "string" ? { jellyfinUserId: null, name: earlier.person } : void 0;
         const rootFolder = typeof wanted.rootFolder === "string" && wanted.rootFolder ? wanted.rootFolder : void 0;
         const tags = Array.isArray(wanted.tags) ? wanted.tags.filter((tag) => typeof tag === "number") : void 0;
         dialog.fill(
@@ -868,18 +911,23 @@
           advanced,
           "req",
           current.is4k === true,
-          { serverId, profileId, rootFolder, tags, userId: wholeNumber(wanted.userId) },
+          { serverId, profileId, rootFolder, tags, userId: wholeNumber(wanted.userId), requestedFor },
           { isAnime }
         );
         const filled = dialog.read(instance.modalElement, "req");
-        if (whole && !again && !(record(filled) && filled.profileId === void 0)) {
+        if (whole && there === null && !(record(filled) && filled.profileId === void 0)) {
           JE.toast?.(JE.escapeHtml(JE.t?.("jellyseerr_err_load_server_options") || "Could not load the request options"), 3e3, { failed: true });
         }
       } catch (err) {
         console.error(`${logPrefix} Could not open approve options for request ${requestId}:`, err);
         if (left) return;
         standIn?.close?.();
-        if (lease.here()) JE.toast?.(JE.escapeHtml(JE.t?.("jellyseerr_err_load_server_options") || "Could not load the request options"), 4e3, { failed: true });
+        const unread = JE.t?.("jellyseerr_err_load_server_options") || "Could not load the request options";
+        if (lease.here()) JE.toast?.(JE.escapeHtml(seerrHasChanged(err) ? describeFailure(err, JE.t, unread).text : unread), 4e3, { failed: true });
+        if (seerrHasChanged(err)) {
+          owed = true;
+          void readTruth(lease);
+        }
       }
     }
     function confirmRemoval(text3, title) {
@@ -904,11 +952,11 @@ ${text3}` : text3));
       JE.session?.checkNow?.("requests-remove");
       const lease = life.capture();
       const removable = () => lease.current() && !!list.owner()?.current() && shown(requestId)?.canRemove === true;
-      if (!removable()) return;
-      const title = btn.getAttribute("data-request-title") || "";
+      const failed = JE.t?.("requests_remove_request_failed") || "Could not remove the request";
+      if (refused(lease, failed) || !removable()) return;
+      const title = btn.getAttribute("data-request-title") || "", database = databaseOf(btn);
       const dialogTitle = JE.t?.("requests_remove_request") || "Remove request";
       const question = (JE.t?.("requests_remove_request_confirm") || 'Remove the request for "{title}"? The media itself is not deleted.').replace("{title}", () => title);
-      const failed = JE.t?.("requests_remove_request_failed") || "Could not remove the request";
       const held = document.activeElement === btn, yes = await confirmRemoval(question, dialogTitle);
       if (held && btn.isConnected && document.activeElement === document.body) btn.focus({ preventScroll: true });
       if (!yes) return;
@@ -916,7 +964,7 @@ ${text3}` : text3));
         if (lease.here()) JE.toast?.(JE.escapeHtml(failed), 4e3, { failed: true });
         return;
       }
-      press(requestId, "remove", lease, failed, call(requestId, "DELETE"), {
+      press(requestId, "remove", lease, failed, call(requestId, "DELETE", database), {
         done: () => {
           JE.toast?.(JE.escapeHtml(JE.t?.("requests_remove_request_success") || "Request removed"), 3e3);
         }
@@ -943,7 +991,7 @@ ${text3}` : text3));
         uncounted.clear();
         chosen.clear();
         owed = false;
-        opening++;
+        opening = void 0;
       }
     };
   }
@@ -1314,6 +1362,7 @@ ${text3}` : text3));
       state.requestsError = state.requestsNoAccount = false;
       state.requestsTotalPages = pages(data.totalPages);
       state.canApproveRequests = data.canApproveRequests === true;
+      state.requestsDatabase = typeof data.seerrDatabase === "string" ? data.seerrDatabase : void 0;
       state.requestsOlder = data.older === true;
       state.requestsPartial = data.partial === true;
       requestsOwner = state.requestsOlder ? void 0 : life.captureIdentity();
@@ -1529,7 +1578,13 @@ ${text3}` : text3));
     const isOld = () => readAt > 0 && Date.now() - readAt > KEEP_MS2;
     function beginVisit() {
       restoreView();
-      if (!outdated && !isOld()) return;
+      if (!outdated && !isOld()) {
+        for (const section of state.notUpdated ?? []) if (Date.now() - givenAt[section] > KEEP_MS2) {
+          state[section] = [];
+          markUnread(section);
+        }
+        return;
+      }
       readAt = 0;
       outdated = false;
       resetLists();
@@ -1622,7 +1677,7 @@ ${text3}` : text3));
       if (outdated) beginVisit();
       else restoreView();
       state.isLoading = true;
-      if (state.unread?.has("requests")) renderPage();
+      if (state.unread?.has("requests") || !activeContainer(state)?.hasChildNodes()) renderPage();
       else if (state.unread?.size) show(life.capture());
       const read = {
         downloads: fetchDownloads,

@@ -2,7 +2,6 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Hosting;
-using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -12,7 +11,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
     /// Reads the Leaving soon facts once shortly after start (upstream b3f4c2ba). A snapshot saved by an older layout
     /// (or for another source) is dropped on load, and until a refresh the page, badges and rows would be empty, because
     /// the hourly task only runs on its own timer. A refresh that is not due (same source, interval not passed) does
-    /// nothing, so a normal restart costs no request.
+    /// nothing, so a normal restart costs no request. What was read from a source that is switched off by now is dropped.
     /// </summary>
     public sealed class LeavingSoonStartupRefresh : BackgroundService
     {
@@ -47,7 +46,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             try
             {
                 await Task.Delay(StartDelay, stoppingToken).ConfigureAwait(false);
-                if (!LeavingSoonSources.Configured(JellyfinEnhanced.Instance?.Configuration)) return;
                 await Cache.RefreshLeavingAsync(force: false, stoppingToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }

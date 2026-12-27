@@ -184,7 +184,7 @@ test('import previews, confirms and writes the changed fields through the locked
   h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagLayout: 'bands', StatusTagsJustAddedDays: 9, QualityTagsEnabled: true } }));
   h.click(h.action('next'));
   await h.settle();
-  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Tag Layout', 'Status Tags Just Added Days']);
+  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Default layout', 'Just added'], 'the names the tab itself gives them');
   h.click(h.action('apply'));
   await h.settle();
   assert.equal(h.confirms.length, 1, 'asked first');
@@ -230,7 +230,7 @@ test('import after another administrator changed a field this page never edited 
   h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagLayout: 'corners', StatusTagsJustAddedDays: 9 } }));
   h.click(h.action('next'));
   await h.settle();
-  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Tag Layout', 'Status Tags Just Added Days']);
+  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Default layout', 'Just added']);
   const n = h.patches.length;
   h.click(h.action('apply'));
   await h.settle();
@@ -284,7 +284,7 @@ test('import saves an edit still on its way before the preview, so the document\
   await saving;
   await h.settle();
   assert.equal(h.server.TagLayout, 'bands');
-  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Tag Layout', 'Status Tags Just Added Days'], 'compared with the saved edit');
+  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Default layout', 'Just added'], 'compared with the saved edit');
   h.click(h.action('apply'));
   await h.settle();
   assert.equal(h.server.TagLayout, 'corners', 'the document\'s layout');
@@ -324,14 +324,14 @@ test('import: an edit on the page after the preview to a field the document sets
   h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagLayout: 'corners', StatusTagsJustAddedDays: 9 } }));
   h.click(h.action('next'));
   await h.settle();
-  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Status Tags Just Added Days'], 'the layout is already corners');
+  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Just added'], 'the layout is already corners');
   h.ctx.set('TagLayout', 'bands');
   h.click(h.action('apply'));
   await h.settle();
   assert.equal(h.server.TagLayout, 'bands', 'the edit was saved first');
   assert.equal(h.server.StatusTagsJustAddedDays, 7, 'nothing applied from the old preview');
   assert.equal(h.status(), 'Settings on this page changed since the preview. This is the preview again: check it, then apply.');
-  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Tag Layout', 'Status Tags Just Added Days']);
+  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Default layout', 'Just added']);
   h.click(h.action('apply'));
   await h.settle();
   assert.equal(h.server.TagLayout, 'corners');
@@ -451,7 +451,7 @@ test('offer my settings uses the administrator\'s own export, and settings the s
   h.click(h.$('#jeTaOfferMine'));
   await h.settle();
   assert.ok(h.requests.some((r) => r.path.endsWith('/user-settings/user-a/media-tags/export')));
-  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-skip .je-pt-field'), (el) => el.textContent), ['Tag Scale']);
+  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-skip .je-pt-field'), (el) => el.textContent), ['Tag size']);
   h.click(h.action('offer'));
   await h.settle();
   assert.equal(h.status(), 'tag_portable_error_name', 'a name is required');
@@ -595,7 +595,7 @@ test('import after another administrator cleared a field (omitted by the configu
   h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { TagGroupCaps: { Quality: 2 }, StatusTagsJustAddedDays: 9 } }));
   h.click(h.action('next'));
   await h.settle();
-  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Tag Group Caps', 'Status Tags Just Added Days']);
+  assert.deepEqual(Array.from(h.dialog().querySelectorAll('.je-pt-change .je-pt-field'), (el) => el.textContent), ['Group placement', 'Just added']);
   assert.equal(h.ctx.config.TagGroupCaps, null, 'the page read the cleared field as cleared');
   const n = h.patches.length;
   h.click(h.action('apply'));

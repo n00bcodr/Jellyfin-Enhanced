@@ -16,7 +16,7 @@ const schedule = { status: 'Ended', lastAired: { date: '2026-10-29', season: 0, 
 const card = (id, type, played) => `<div class="card" data-id="${id}" data-type="${type}"><div class="cardScalable">${played ? '<div class="cardIndicators"><div class="playedIndicator"></div></div>' : ''}<div class="cardImageContainer"></div><div class="cardOverlayContainer"></div></div></div>`;
 
 /** Real pipeline + renderer, with only the HTTP boundaries replaced by caller-filtered fixtures. */
-async function setup(t, { cache = false, cards = [aggregate, finale], parent = aggregate, parents = [], facts = schedule, parentResponse = null, scanCost = 0, batchDelay = 0, played = false } = {}) {
+async function setup(t, { cache = false, cards = [aggregate, finale], parent = aggregate, parents = [], facts = schedule, parentResponse = null, scanCost = 0, batchDelay = 0, played = false, listeners = null } = {}) {
   const changes = new Map(), calls = [], idle = [], timers = new Map();
   let clock = 0, timerId = 0;
   /** Drive idle slices and their debounce timers in order, independent of CPU load. */
@@ -83,6 +83,21 @@ async function setup(t, { cache = false, cards = [aggregate, finale], parent = a
   t.after(() => h.close());
   h.window.Date.now = () => NOW;
   if (scanCost) { let elapsed = 0; h.window.performance.now = () => (elapsed += scanCost); }
+  if (listeners) {
+    // The page's one watcher itself, and who listens to it or to a single thing on the page.
+    h.load('core/dom-observer.js');
+    const { onBodyMutation, createObserver } = h.JE.core.dom;
+    h.JE.helpers.onBodyMutation = h.JE.core.dom.onBodyMutation = (id, ...rest) => {
+      const handle = onBodyMutation(id, ...rest);
+      listeners.add(id);
+      return { unsubscribe() { listeners.delete(id); handle.unsubscribe(); } };
+    };
+    h.JE.core.dom.createObserver = (id, ...rest) => {
+      const observer = createObserver(id, ...rest), disconnect = observer.disconnect.bind(observer);
+      listeners.add(id);
+      return Object.assign(observer, { disconnect() { listeners.delete(id); disconnect(); } });
+    };
+  }
   for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'tags/tag-pipeline.js', 'tags/status-vocabulary.js', 'tags/statustags.js']) h.load(file);
   h.JE.initializeStatusTags();
   h.JE.tagPipeline.initialize();
@@ -367,6 +382,111 @@ test('a fully watched season hides New Episode too, and only the card\'s own pla
   const mixed = await setup(t, { cards: [show, season], parent: show, facts: { status: 'Returning Series' }, played: SEASON });
   assert.equal(mixed.key(SERIES), 'newEpisode');
   assert.notEqual(mixed.key(SEASON), 'newEpisode');
+});
+
+/** A show and its season, each with an episode added yesterday: "New Episode" until they are watched in full. */
+const newShow = { ...aggregate, LatestEpisodeAired: NOW - DAY, Status: 'Ended' };
+const newSeason = { Id: SEASON, Type: 'Season', SeriesId: SERIES, SeriesTmdbId: '100', IndexNumber: 1, SeasonNumber: 1, DateCreated: OLD, LatestEpisodeAdded: NOW - DAY };
+/** The tag of each card of an item, in the order of the page. */
+const tagsOf = (h, id) => [...h.document.querySelectorAll(`.card[data-id="${id}"]`)].map(el => el.querySelector('.status-tag')?.dataset.jeStatus ?? null);
+/** How Jellyfin puts the check on a card that is on the page, and takes it off again. */
+const CHECKS = {
+  'an older card gets the check and loses it': (el, on) => {
+    if (!on) return el.querySelector('.playedIndicator').remove();
+    const check = el.ownerDocument.createElement('div');
+    check.className = 'playedIndicator indicator';
+    el.querySelector('.cardScalable').append(check);
+  },
+  'on a React card the count becomes the check': (el, on) => {
+    const mark = el.querySelector('.indicator') ?? el.querySelector('.cardScalable').appendChild(Object.assign(el.ownerDocument.createElement('div'), { className: 'countIndicator indicator', textContent: '49' }));
+    mark.className = on ? 'playedIndicator indicator' : 'countIndicator indicator';
+    mark.replaceChildren(on ? el.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'svg') : '49');
+  },
+};
+for (const [how, check] of Object.entries(CHECKS)) {
+  test(`New Episode goes and comes back with the played check of a card on the page: ${how}`, async t => {
+    const h = await setup(t, { cards: [newShow, newShow, newSeason], parent: newShow, facts: { status: 'Ended' }, listeners: new Set() });
+    h.JE.currentSettings.statusTagsSeriesStatus = true;
+    const [first, second] = h.document.querySelectorAll(`.card[data-id="${SERIES}"]`), season = h.document.querySelector(`.card[data-id="${SEASON}"]`);
+    assert.deepEqual([tagsOf(h, SERIES), tagsOf(h, SEASON)], [['newEpisode', 'newEpisode'], ['newEpisode']]);
+    const asked = h.calls.length;
+    const told = async (on, ...cards) => { for (const el of cards) check(el, on); await h.flush(); };
+    // Twice: a card stays followed.
+    for (const round of ['first', 'second']) {
+      await told(true, season);
+      assert.deepEqual([tagsOf(h, SERIES), tagsOf(h, SEASON)], [['newEpisode', 'newEpisode'], [null]], `${round} time: only the season is watched`);
+      await told(true, first, second);
+      assert.deepEqual([tagsOf(h, SERIES), tagsOf(h, SEASON)], [['ended', 'ended'], [null]], `${round} time: every card of the show follows`);
+      await told(false, first, second, season);
+      assert.deepEqual([tagsOf(h, SERIES), tagsOf(h, SEASON)], [['newEpisode', 'newEpisode'], ['newEpisode']], `${round} time: marked not watched again`);
+    }
+    assert.equal(h.calls.length, asked, 'the server is not asked for it');
+  });
+}
+
+test('a card drawn as watched says New Episode once its check is taken off', async t => {
+  const h = await setup(t, { cards: [newShow], parent: newShow, facts: { status: 'Ended' }, played: true, listeners: new Set() });
+  assert.deepEqual(tagsOf(h, SERIES), [null]);
+  h.document.querySelector('.playedIndicator').remove();
+  await h.flush();
+  assert.deepEqual(tagsOf(h, SERIES), ['newEpisode']);
+});
+
+/**
+ * Open a title's own page as Jellyfin draws it: a poster that has no check and names its title only in the picture's address,
+ * and in the same go the button beside the title.
+ */
+async function openOwnPage(h, item, { played, buttonFor = item.Id }) {
+  const page = h.document.createElement('div');
+  page.id = 'itemDetailPage';
+  page.innerHTML = `<div class="detailImageContainer"><div class="card portraitCard"><div class="cardBox"><div class="cardScalable"><div class="cardPadder"></div><div class="cardImageContainer" style="background-image: url('http://jellyfin.test/Items/${item.Id}/Images/Primary')"></div></div></div></div></div>
+    <div class="mainDetailButtons"><button class="btnPlaystate" data-id="${buttonFor}" data-type="${item.Type}" data-played="${played}"></button></div>`;
+  const tag = () => page.querySelector('.detailImageContainer .status-tag')?.dataset.jeStatus ?? null, said = [];
+  new h.window.MutationObserver(() => { if (tag() !== said.at(-1)) said.push(tag()); }).observe(page, { subtree: true, childList: true });
+  h.document.body.append(page);
+  await h.flush(500);
+  return { page, tag, said, press: async on => { page.querySelector('.btnPlaystate').setAttribute('data-played', String(on)); await h.flush(); } };
+}
+for (const item of [newShow, newSeason]) {
+  test(`the poster on the own page of a ${item.Type} goes by the page's own played button`, async t => {
+    const h = await setup(t, { cards: [], parent: newShow, parents: [newSeason], facts: { status: 'Ended' }, listeners: new Set() });
+    h.JE.currentSettings.statusTagsSeriesStatus = true;
+    const done = item === newShow ? 'ended' : null;
+    const own = await openOwnPage(h, item, { played: true });
+    assert.equal(own.tag(), done, 'opened watched');
+    assert.ok(!own.said.includes('newEpisode'), `nothing else was said while the page opened: ${own.said}`);
+    const asked = h.calls.length;
+    for (const on of [false, true, false]) {
+      await own.press(on);
+      assert.equal(own.tag(), on ? done : 'newEpisode', on ? 'marked watched' : 'marked not watched');
+    }
+    assert.equal(h.calls.length, asked, 'the server is not asked for it');
+  });
+}
+
+test('the played button of another title says nothing about a poster', async t => {
+  const h = await setup(t, { cards: [], parent: newShow, facts: { status: 'Ended' }, listeners: new Set() });
+  const own = await openOwnPage(h, newShow, { played: true, buttonFor: SEASON });
+  assert.equal(own.tag(), 'newEpisode');
+});
+
+test('the page is listened to for the played check only while a tag on it goes by that check', async t => {
+  // This show says "New Episode" until its schedule is there, "Series Finale" from then on.
+  const others = new Set();
+  const plain = await setup(t, { cards: [aggregate, finale], listeners: others });
+  plain.document.body.append(plain.document.createElement('p'));
+  await plain.flush();
+  const listeners = new Set();
+  const h = await setup(t, { cards: [newShow, finale], parent: newShow, facts: { status: 'Ended' }, listeners });
+  assert.equal(listeners.size, others.size + 1, 'one more listener, for the show with a new episode');
+  h.document.querySelector(`.card[data-id="${SERIES}"]`).remove();
+  await h.flush();
+  assert.deepEqual(listeners, others, 'gone with the last such card');
+  const { page } = await openOwnPage(h, newShow, { played: false });
+  assert.equal(listeners.size, others.size + 2, 'a poster on its own page: its button, too');
+  page.remove();
+  await h.flush();
+  assert.deepEqual(listeners, others, 'gone with that page');
 });
 
 test('Binge Ready is the series card only, up to the three-day limit, and needs a premiere date', async t => {

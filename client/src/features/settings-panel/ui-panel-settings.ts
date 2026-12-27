@@ -8,6 +8,8 @@
 import type { JsonValue } from '../../contracts/generated';
 import { apiClient, optionalApiClient, panelHost, registry, settingsPanelContext, type FontFamilyPreset, type FontSizePreset, type PanelBridge } from './host';
 import type { PanelContext } from './context';
+import { isPressKey } from '../../core/ui/held-key';
+import { isTvBackKey } from '../../core/ui/tv-back';
 import { closestTarget, controlChecked, controlValue, inputById, queryElements, requireId, selectById } from '../shared/dom';
 import { entryAt, isSafeCssColor } from '../shared/settings-values';
 import { installMediaTagsSettings } from './media-tags-settings';
@@ -21,6 +23,27 @@ type Deps = Pick<PanelBridge, 'internals' | 'core' | 'currentSettings' | 'userCo
 type SettingsContext = Pick<PanelContext, 'resetAutoCloseTimer'> & Partial<Pick<PanelContext, 'help' | 'registerSearch' | 'onClose' | 'onHide' | 'whenWanted' | 'saveLater' | 'mediaTagsPending'>>;
 type MiscContext = Pick<PanelContext, 'primaryAccentColor' | 'resetAutoCloseTimer' | 'closePanel'> & Partial<Pick<PanelContext, 'whenWanted'>>;
 type PresetType = 'style' | 'font-size' | 'font-family' | 'text-effect';
+
+type Way = readonly [right: number, down: number];
+const LEFT: Way = [-1, 0], UP: Way = [0, -1], RIGHT: Way = [1, 0], DOWN: Way = [0, 1];
+/**
+ * The way each arrow key goes. By number, as jellyfin-web knows them (keyboardNavigation.js): what a gamepad and an old TV send has
+ * another name, or none. Then the arrows of some remotes, and in the Xbox app the cross and the left stick.
+ */
+const ARROWS: Readonly<Record<number, Way>> = {
+    37: LEFT, 38: UP, 39: RIGHT, 40: DOWN,
+    138: UP, 139: DOWN, 140: LEFT, 141: RIGHT,
+    203: UP, 204: DOWN, 205: LEFT, 206: RIGHT,
+    211: UP, 212: DOWN, 213: RIGHT, 214: LEFT,
+};
+
+/** Marks the chosen one of a group of subtitle looks, or none: by its border, and in words for a screen reader. */
+const markChosen = (group: Element, chosen: Element | null, colour = 'transparent') => {
+    queryElements(group, '.preset-box').forEach(box => {
+        box.style.setProperty('border', `2px solid ${box === chosen ? colour : 'transparent'}`, 'important');
+        box.setAttribute('aria-pressed', String(box === chosen));
+    });
+};
 
 /** A random-source list item from /Items (untrusted). */
 interface SourceItem { id: string; name: string; type: unknown }
@@ -131,7 +154,7 @@ function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE))
             // Without this, digit keydowns bubble to the document and Jellyfin's
             // native player intercepts them as percent-seek shortcuts (0-9)
             // instead of letting them reach the input.
-            pauseScreenDelayInput.addEventListener('keydown', (e) => e.stopPropagation());
+            pauseScreenDelayInput.addEventListener('keydown', (e) => { if (!isTvBackKey(e)) e.stopPropagation(); });
             pauseScreenDelayInput.addEventListener('change', () => {
                 const val = clampPauseDelay(pauseScreenDelayInput.value);
                 pauseScreenDelayInput.value = String(val);
@@ -241,13 +264,9 @@ function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE))
             JE.currentSettings.customSubtitleBgColor = bgColor;
             JE.currentSettings.usingCustomColors = true;
 
-            // Remove border from all style presets
+            // None of the styles is the chosen one now
             const styleContainer = document.getElementById('subtitle-style-presets-container');
-            if (styleContainer) {
-                queryElements(styleContainer, '.preset-box').forEach(box => {
-                    box.style.setProperty('border', '2px solid transparent', 'important');
-                });
-            }
+            if (styleContainer) markChosen(styleContainer, null);
 
             // Update live preview
             const preview = document.getElementById('subtitleColorPreview');
@@ -278,6 +297,14 @@ function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE))
         const posPreview = document.getElementById('subtitlePositionPreview');
         const posResetBtn = document.getElementById('subtitlePositionReset');
 
+        /** Where the subtitles are, for a screen reader. */
+        const sayPosition = () => {
+            const { subtitleHorizontalPosition: x = 50, subtitleVerticalPosition: y = 95 } = JE.currentSettings;
+            posGrid?.setAttribute('aria-valuenow', String(x));
+            posGrid?.setAttribute('aria-valuetext', `${String(x)}%, ${String(y)}%`);
+        };
+        sayPosition();
+
         if (posGrid) {
             const updatePosition = (rawX: number, rawY: number) => {
                 const xPct = clampPosition(rawX);
@@ -289,6 +316,7 @@ function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE))
                 }
                 JE.currentSettings.subtitleHorizontalPosition = Math.round(xPct);
                 JE.currentSettings.subtitleVerticalPosition = Math.round(yPct);
+                sayPosition();
                 if (typeof JE.applySubtitlePosition === 'function') JE.applySubtitlePosition();
             };
 
@@ -339,6 +367,33 @@ function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE))
                 resetAutoCloseTimer();
             };
 
+            // The arrow keys move it too. With a remote they are the only way on to the next control as well: there OK takes
+            // hold of the position first, and OK again, or leaving it, lets go.
+            let moved = false;
+            posGrid.addEventListener('keydown', (e) => {
+                const tv = !!JE.core?.ui?.isTvLayout?.();
+                if (tv && isPressKey(e)) {
+                    e.preventDefault();
+                    if (!e.repeat) posGrid.classList.toggle('je-held');
+                    return;
+                }
+                const way = ARROWS[e.keyCode];
+                if (!way || e.altKey || e.ctrlKey || e.metaKey || (tv && !posGrid.classList.contains('je-held'))) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const step = e.shiftKey ? 10 : e.repeat ? 2 : 1;
+                updatePosition(Number(JE.currentSettings.subtitleHorizontalPosition ?? 50) + way[0] * step, Number(JE.currentSettings.subtitleVerticalPosition ?? 95) + way[1] * step);
+                moved = true;
+                ctx.saveLater?.();
+                resetAutoCloseTimer();
+            });
+            posGrid.addEventListener('keyup', () => {
+                if (!moved) return;
+                moved = false;
+                JE.saveUserSettings('settings.json', JE.currentSettings);
+            });
+            posGrid.addEventListener('blur', () => { posGrid.classList.remove('je-held'); });
+
             // The drag follows the pointer anywhere on the page; these document
             // listeners go with the panel (they used to outlive every closed one).
             document.addEventListener('mousemove', onMouseMove);
@@ -361,6 +416,7 @@ function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE))
                 JE.currentSettings.subtitleHorizontalPosition = 50;
                 JE.currentSettings.subtitleVerticalPosition = 95;
                 if (posPreview) { posPreview.style.left = '50%'; posPreview.style.top = 'auto'; posPreview.style.bottom = '5%'; }
+                sayPosition();
                 if (typeof JE.applySubtitlePosition === 'function') JE.applySubtitlePosition();
                 JE.saveUserSettings('settings.json', JE.currentSettings);
                 resetAutoCloseTimer();
@@ -453,11 +509,6 @@ function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE))
             if (!showReleaseNotesNotification) throw new TypeError('Release notes are unavailable');
             await showReleaseNotesNotification();
         });
-
-        /** Mark one preset box as the chosen one. */
-        const highlight = (box: Element | null) => {
-            if (box instanceof HTMLElement) box.style.setProperty('border', `2px solid ${primaryAccentColor}`, 'important');
-        };
 
         /** The colours the size/font/effect presets apply with (the saved custom colours). */
         const savedColors = () => ({
@@ -572,15 +623,12 @@ function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE))
                 JE.toast(toast);
 
                 JE.saveUserSettings('settings.json', JE.currentSettings);
-                queryElements(container, '.preset-box').forEach(box => {
-                    box.style.setProperty('border', '2px solid transparent', 'important');
-                });
-                presetBox.style.setProperty('border', `2px solid ${primaryAccentColor}`, 'important');
+                markChosen(container, presetBox, primaryAccentColor);
                 resetAutoCloseTimer();
             });
 
             const currentIndex = currentIndexFor(type);
-            if (currentIndex !== undefined) highlight(container.querySelector(`[data-preset-index="${String(currentIndex)}"]`));
+            if (currentIndex !== undefined) markChosen(container, container.querySelector(`[data-preset-index="${String(currentIndex)}"]`), primaryAccentColor);
         };
 
         setupPresetHandlers('subtitle-style-presets-container', 'style');

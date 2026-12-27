@@ -43,7 +43,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly Logger _logger;
         private readonly string _logTag;
-        private readonly BoundedMap<(string JellyfinUserId, string Address), (string ApiKeyHash, string SeerrUserId, DateTime CachedAt)> _ids = new(4096);
+        private readonly BoundedMap<(string JellyfinUserId, string Address), (string ApiKeyHash, string SeerrUserId, DateTime CachedAt, long Generation)> _ids = new(4096);
 
         /// <summary>
         /// Creates a sender with an empty id cache for one service.
@@ -137,9 +137,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             var cacheKey = (normalizedJellyfinUserId, url);
             var apiKeyHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config.JellyseerrApiKey)));
             var ttl = TimeSpan.FromMinutes(Math.Max(1, config.JellyseerrUserIdCacheTtlMinutes));
+            // Also with nothing kept: a number is kept only when it is known which database it is from.
+            cacheEnabled = cacheEnabled && await SeerrDatabases.IsStillAsync(_httpClientFactory, url, config.JellyseerrApiKey, forWrite: true);
+            var generation = SeerrCaches.UserCacheGeneration;
             if (cacheEnabled
                 && _ids.TryGetValue(cacheKey, out var cached)
                 && cached.ApiKeyHash == apiKeyHash
+                && cached.Generation == generation
                 && DateTime.UtcNow - cached.CachedAt < ttl)
             {
                 return cached.SeerrUserId;
@@ -158,7 +162,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 {
                     if (cacheEnabled)
                     {
-                        _ids[cacheKey] = (apiKeyHash, seerrUserId, DateTime.UtcNow);
+                        _ids[cacheKey] = (apiKeyHash, seerrUserId, DateTime.UtcNow, generation);
                     }
 
                     return seerrUserId;

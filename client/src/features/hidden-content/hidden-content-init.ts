@@ -105,6 +105,7 @@ import { isNamedByGuard } from './model';
         };
 
         console.log(`🪼 Jellyfin Enhanced: Hidden Content initialized (${getHiddenCount()} items hidden)`);
+        internal.askIfMissing();
     }
 
     JE.initializeHiddenContent = liveFeature(JE, {

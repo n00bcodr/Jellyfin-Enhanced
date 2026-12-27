@@ -228,8 +228,8 @@ def run(target, artifacts, browser=False):
 
             def compatibility():
                 info = host.request(prefix + "/host-compat", token=admin_token)
-                assert info["mismatch"] is False, info
-                assert info["builtFor"] == info["hostTarget"], info
+                assert info["unsupported"] is False and info["stale"] is False and info.get("message") is None, info
+                assert info["builtFor"] == target and info["hostVersion"] == report["server_version"], info
             host.check("plugin loads and matches host runtime", compatibility)
             def web_injection():
                 html = host.request("/web/index.html")

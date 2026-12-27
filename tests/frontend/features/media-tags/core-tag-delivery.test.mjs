@@ -20,6 +20,18 @@ test('a library page asks for the cards on and near the screen in one request, a
   assert.equal(page.drawn.length, 35, 'each card drawn once; cards far from the screen cost nothing');
 });
 
+test('a browser before Chrome 88 has the tags too, those of cards that come later as well, and none on the link over a card', async t => {
+  const page = await tagPage(t, row('a', 0, 4), { library: libraryOf(labelsIn(row('a', 0, 4)), 'later'), old: true });
+  await page.answer();
+  await page.rest();
+  await page.add(card('later', [0, 220, 180, 200]));
+  await page.answerAll();
+  await page.rest();
+  assert.deepEqual(page.tagged(), ['ac0', 'ac1', 'ac2', 'ac3', 'later']);
+  assert.equal(page.document.querySelectorAll('.probe-tag').length, 5);
+  assert.equal(page.document.querySelector('.cardOverlayContainer .probe-tag'), null);
+});
+
 test('a pageful of cards is asked for before any of them is measured, in one request with the cards further down', async t => {
   const html = grid('f', 20), measured = [];
   const page = await tagPage(t, '', { library: libraryOf(labelsIn(html)), answers: () => measured.push(page.boxReads) });

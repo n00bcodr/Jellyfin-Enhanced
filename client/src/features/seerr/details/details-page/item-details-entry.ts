@@ -1,9 +1,11 @@
 import { apiClient, bridge, identityLease, SEERR_LOG, translator, type MediaType, type UnrequestedSeasonsCheck } from '../../host-details';
-import { filled, idText, isRecord, record, records, str, type JsonRecord } from '../domain/json';
+import { detailOf, filled, idText, isRecord, record, records, str, type JsonRecord } from '../domain/json';
 import { anyTitle, tmdbIdOf } from '../domain/media';
+import { MEDIA_ASKED } from '../../core/ask';
 import { createDetailRows, detailsItemIdFromHash, findDetailPage, type DetailPage } from './rows';
 import { ASK_AGAIN, isAway } from '../../../shared/last-shown';
 import { liveFeature } from '../../../shared/live-feature';
+import { pressOnce } from '../../../../core/ui/held-key';
 import type { LiveChange, Undo } from '../../../../core/live';
 
 /**
@@ -26,6 +28,8 @@ const processedRequestMoreItems = new Set<string>();
 // Request More checks in flight, by item id. onNavigate and onViewPage both start one for
 // the same page; the second joins the first instead of aborting it and repeating its lookups.
 const requestMoreInFlight = new Map<string, Promise<void>>();
+/** The show the last check was about. */
+let requestMoreShow: { itemId: string; tmdbId: string } | null = null;
 // Separate controllers keep the slower rows fetch and the Request More check from
 // cancelling each other when the user moves between detail pages.
 let currentAbortController: AbortController | null = null;
@@ -361,10 +365,11 @@ function waitForChecker(signal: AbortSignal): Promise<UnrequestedSeasonsCheck | 
     }, signal, 50, 3000);
 }
 
-function buildSeriesRequestMoreButton(tvDetails: JsonRecord, stale: () => boolean): HTMLButtonElement {
+function buildSeriesRequestMoreButton(itemId: string, tvDetails: JsonRecord, stale: () => boolean): HTMLButtonElement {
     const label = t('jellyseerr_btn_request_more', 'Request More');
     const button = document.createElement('button');
     button.type = 'button';
+    button.dataset.series = itemId;
     button.className = `jellyseerr-request-button jellyseerr-button-request ${REQUEST_MORE_BTN_CLASS}`;
     button.title = label;
     // So the button sits next to the h2 text without its font size or block layout.
@@ -395,10 +400,18 @@ function buildSeriesRequestMoreButton(tvDetails: JsonRecord, stale: () => boolea
     return button;
 }
 
-function removeRequestMoreButtons(): void {
-    document.querySelectorAll(`.${REQUEST_MORE_BTN_CLASS}`).forEach(button => {
-        button.parentElement?.classList.remove(REQUEST_MORE_HEADING_CLASS);
+/** Takes the button off every page, or off those of one show. Who stood on it goes on from the first season: with a remote there is no way on from nowhere. */
+function removeRequestMoreButtons(itemId?: string): void {
+    document.querySelectorAll<HTMLElement>(`.${REQUEST_MORE_BTN_CLASS}`).forEach(button => {
+        if (itemId !== undefined && button.dataset.series !== itemId) return;
+        const heading = button.parentElement, held = button === document.activeElement;
+        heading?.classList.remove(REQUEST_MORE_HEADING_CLASS);
         button.remove();
+        // Its window, when it is still open, gives the focus back to the button as it closes.
+        button.focus = options => heading?.parentElement?.querySelector<HTMLElement>('.itemsContainer button, .itemsContainer a[href]')?.focus(options);
+        if (!held) return;
+        pressOnce();
+        button.focus({ preventScroll: true });
     });
 }
 
@@ -425,7 +438,8 @@ async function runSeriesRequestMoreCheck(itemId: string, renew = false): Promise
         if (stale()) return;
         if (unanswered) requestMoreAgain.later(itemId);
         if (!tmdbId || type !== 'tv') return;
-        const tvDetails = await api.fetchTvShowDetails(tmdbId, { skipCache: false, throwOnError: true });
+        requestMoreShow = { itemId, tmdbId: String(tmdbId) };
+        let tvDetails = await api.fetchTvShowDetails(tmdbId, { skipCache: false, throwOnError: true });
         if (stale() || !isRecord(tvDetails)) return;
 
         const checker = await waitForChecker(signal);
@@ -434,13 +448,18 @@ async function runSeriesRequestMoreCheck(itemId: string, renew = false): Promise
             console.warn(`${requestMoreLogPrefix} checkForUnrequestedSeasons unavailable after 3s, skipping`);
             return;
         }
-        const hasUnrequested = await checker(tvDetails, signal, { throwOnError: true });
-        if (stale()) return;
+        const hasUnrequested = await checker(tvDetails, signal, {
+            throwOnError: true,
+            // The browser keeps the details for half an hour; the window behind the button does not go by those either.
+            anew: async () => tvDetails = await api.fetchTvShowDetails(tmdbId, { skipCache: true, throwOnError: true })
+        });
+        if (stale() || !isRecord(tvDetails)) return;
         const name = filled(tvDetails.name) ?? anyTitle(tvDetails);
         if (!hasUnrequested) {
-            // Negative results count too: each check costs a lookup in Jellyfin and, unless that rules every season
-            // out, a request to Seerr, and a viewshow for this item would repeat them. Navigation clears this set.
+            // Negative results count too: a viewshow for this item would ask Seerr and Jellyfin again. Navigation clears this set.
             processedRequestMoreItems.add(itemId);
+            // (A page that comes back has the button it had.)
+            removeRequestMoreButtons(itemId);
             console.debug(`${requestMoreLogPrefix} No unrequested seasons for "${name}"`);
             return;
         }
@@ -456,7 +475,7 @@ async function runSeriesRequestMoreCheck(itemId: string, renew = false): Promise
         placed = true;
         const former = heading.querySelector<HTMLElement>(`.${REQUEST_MORE_BTN_CLASS}`);
         if (former && !renew) return;
-        const button = buildSeriesRequestMoreButton(tvDetails, () => !sameAccount());
+        const button = buildSeriesRequestMoreButton(itemId, tvDetails, () => !sameAccount());
         if (former) {
             const focused = document.activeElement === former;
             former.replaceWith(button);
@@ -491,6 +510,15 @@ function renderSeriesRequestMoreButton(itemId: string, renew = false): Promise<v
     });
     requestMoreInFlight.set(itemId, run);
     return run;
+}
+
+/** The page's show was requested in JE, or may have been (`unsure`): is a season left? The button stays until that is known. */
+function followRequest(event: Event): void {
+    const detail = detailOf(event), itemId = detailsItemIdFromHash();
+    if (!detail || detail.mediaType !== 'tv' || detail.is4k || (detail.step ?? 'unsure') !== 'unsure') return;
+    if (!itemId || requestMoreShow?.itemId !== itemId || requestMoreShow.tmdbId !== detail.tmdbId) return;
+    stopRequestMore();
+    void renderSeriesRequestMoreButton(itemId);
 }
 
 function handleItemDetailsPage(): void {
@@ -587,6 +615,10 @@ function start(undo: Undo): ((change: LiveChange) => void) | void {
         document.getElementById(REQUEST_MORE_STYLE)?.remove();
     });
     injectRequestMoreStyles();
+    for (const type of ['jellyseerr-tv-requested', MEDIA_ASKED]) {
+        document.addEventListener(type, followRequest);
+        undo(() => document.removeEventListener(type, followRequest));
+    }
 
     // Teardown runs on every navigation, hashchange, popstate and pushState alike, and is
     // wired first so cleanup always runs before handleItemDetailsPage.

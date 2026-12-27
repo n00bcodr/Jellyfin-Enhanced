@@ -47,6 +47,9 @@ export const testConcurrency = Number.isInteger(requestedConcurrency) && request
  */
 export const testArguments = ['--test-timeout=300000', `--test-concurrency=${testConcurrency}`];
 
+/** Some tests import the client's TypeScript as it is written. Node 22 before 22.18 (CI) reads it only when told to. */
+export const typeScriptFlags = process.features.typescript ? [] : ['--experimental-strip-types', '--disable-warning=ExperimentalWarning'];
+
 /** Dates and locale-formatted text must not depend on the machine running the tests. */
 export function testEnvironment(extra = {}) {
   // Every test process loads jsdom, the harness and esbuild's JS API. NODE_COMPILE_CACHE lets

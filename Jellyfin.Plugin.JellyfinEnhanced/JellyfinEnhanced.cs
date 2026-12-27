@@ -91,6 +91,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 var stored = (PluginConfiguration)XmlSerializer.DeserializeFromFile(typeof(PluginConfiguration), path)!;
                 DropPreparedShortcuts(stored);
                 Configuration = stored;
+                // A choice of an earlier release, which did not note it, counts as made in the Seerr it is stored with.
+                new Shared.Seerr.AutoMovieChoice(stored).Keep(stored);
             }
             catch (Exception ex)
             {
@@ -198,14 +200,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                         var dedupedReversed = new List<Shortcut>(originalShortcuts.Count);
                         var emptyKeyNames = new HashSet<string>(StringComparer.Ordinal);
                         var defaults = new PluginConfiguration().Shortcuts ?? new List<Shortcut>();
-                        // Actions that ship without a key: an empty key is their normal state, not damage.
-                        var unassigned = defaults.Where(d => string.IsNullOrEmpty(d.Key)).Select(d => d.Name).ToHashSet();
                         for (int i = originalShortcuts.Count - 1; i >= 0; i--)
                         {
                             var s = originalShortcuts[i];
                             var name = s?.Name ?? string.Empty;
                             if (string.IsNullOrEmpty(name)) continue;
-                            if (s?.Key == null || (s.Key.Length == 0 && !unassigned.Contains(name)))
+                            // (An empty key is no damage: the shortcut is off for everybody. A row without a key reads as one with an empty key.)
+                            if (s?.Key == null)
                             {
                                 emptyKeyNames.Add(name);
                                 continue;
@@ -334,10 +335,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
         // stay without the plugin. The tag puts itself in anew after 1, 2, 4... up to 30 seconds, for some eight minutes, as
         // the first script of the page nothing else can. Without > and quotation marks, for the tag is found again by a
         // pattern (UpdateIndexHtml), and in the JavaScript of old televisions.
+        // The browser may have kept what came in the script's place, so the address is asked past that copy first. Once the script
+        // comes, its load is not looked at again (AskAgainForPage). It is known by how it begins, which no web page, text or JSON
+        // does: "(() =" when it is built, "(function" in OtherBuildScript. Its type says less, as proxies change that.
         private const string AskAgain =
             "var t=this,n=+t.getAttribute('data-try')||0;if(n<20)setTimeout(function(){var s=document.createElement('script');"
             + "[].forEach.call(t.attributes,function(a){s.setAttribute(a.name,a.value)});s.setAttribute('data-try',n+1);"
-            + "if(t.parentNode)t.parentNode.replaceChild(s,t)},Math.min(30000,1000*Math.pow(2,n)))";
+            + "function put(){if(t.parentNode)t.parentNode.replaceChild(s,t)}"
+            + "fetch(t.src,{cache:'reload'}).then(function(r){return r.text().then(function(x){if(r.ok&&/^[(]([(]|function)/.test(x.trim()))s.removeAttribute('onload')})}).then(put,put)"
+            + "},Math.min(30000,1000*Math.pow(2,n)))";
+
+        // A proxy can answer for a Jellyfin that is down with a page or a text of its own, as a success. To the browser that is a script
+        // that has loaded, and nothing of the plugin is there then. (Nor is it in a browser too old for the script, which is
+        // therefore asked for once more and not for eight minutes.)
+        private const string AskAgainForPage = "window.JellyfinEnhanced||this.onerror()";
 
         // The single source of truth for the client-script tag. Consumed both by the
         // request-time injection middleware (ScriptInjectionStartupFilter) and by the
@@ -351,7 +362,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             // The readable script, which is not to be mistaken for the one a browser keeps for a year.
             var address = devMode ? cacheKey + "-dev" : cacheKey;
             var splash = Configuration?.EnableCustomSplashScreen == false ? " splash=\"off\"" : string.Empty;
-            return $"<script plugin=\"{Name}\" version=\"{cacheKey}\" dev=\"{(devMode ? "true" : "false")}\"{splash} src=\"../JellyfinEnhanced/script?v={address}\" onerror=\"{AskAgain}\" defer></script>";
+            return $"<script plugin=\"{Name}\" version=\"{cacheKey}\" dev=\"{(devMode ? "true" : "false")}\"{splash} src=\"../JellyfinEnhanced/script?v={address}\" onload=\"{AskAgainForPage}\" onerror=\"{AskAgain}\" defer></script>";
         }
 
         public void InjectScript()
@@ -467,6 +478,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 awardsBefore = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.AwardTagsService.ConfigurationIdentity(stored);
                 leavingBefore = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.LeavingSoonService.ConfigurationIdentity(stored);
                 _answersFrom = Shared.Seerr.ServiceAnswerSource.Of(stored);
+                var autoMovieChoice = new Shared.Seerr.AutoMovieChoice(stored);
 
                 var configuration = build(stored);
                 if (configuration == null) return false;
@@ -535,6 +547,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                     _logger.Warning($"Jellyfin Enhanced: Tag Styles not saved ({styleError}); keeping the current styles.");
                 }
 
+                if (configuration is PluginConfiguration choosing) autoMovieChoice.Keep(choosing);
                 Features.ArrSearch.Services.ArrInstanceConfiguration.Saving(configuration);
                 // Before the switch is on for all who read it: writing it can take long, or fail.
                 if (!analyticsWasEnabled && configuration is PluginConfiguration { AnalyticsEnabled: true }) _analyticsReportingService.SwitchOnUnwritten = true;

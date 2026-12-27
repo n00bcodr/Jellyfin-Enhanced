@@ -1,6 +1,7 @@
 import { read } from '../../host/bootstrap-pages-host';
 import { countBundleModule } from '../../host/component-groups-host';
 import { afterThisFrame, type FirstView } from './first-view';
+import { isRecord } from './keys';
 import { addressOf } from './script-tag';
 
 // Pacing. Running the component modules and starting their features costs main-thread time. As one task, or as
@@ -55,7 +56,7 @@ export async function getComponentScriptList(fromBootstrap: unknown): Promise<st
         if (attempt < MANIFEST_ATTEMPTS) console.warn('🪼 Jellyfin Enhanced: Could not load the component-script manifest; retrying.', lastError);
     }
     // ApiClient.ajax rejects with the fetch Response itself: name its status, not "[object Response]".
-    const status = typeof lastError === 'object' && lastError !== null && 'status' in lastError ? lastError.status : undefined;
+    const status = isRecord(lastError) ? lastError.status : undefined;
     const reason = lastError instanceof Error ? lastError.message : typeof status === 'number' ? `HTTP ${status}` : String(lastError);
     throw new Error(`Could not load the component-script manifest: ${reason}`);
 }

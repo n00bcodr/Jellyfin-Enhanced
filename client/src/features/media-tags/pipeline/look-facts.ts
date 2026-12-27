@@ -1,4 +1,4 @@
-import { isRecord, type JsonRecord, normalizeItemId, record, records } from './dto';
+import { isRecord, type JsonRecord, normalizeItemId, record, records, text } from './dto';
 import { logPrefix, type PipelineFns, type PipelineState } from './state';
 import type { TagRuntimeBridge } from './tag-pipeline';
 
@@ -123,15 +123,19 @@ export function createLookFacts(s: PipelineState, JE: TagRuntimeBridge, deps: Pi
      * matched: its tag entry, else the remembered facts, else
      * fetched from /tag-data (and remembered).
      * @param itemId - Normalised item id.
-     * @returns Null when the server has no such item.
+     * @param [whole] - Remembered facts are not enough: the /tag-data item is wanted, which the tags are drawn from.
+     * @returns Null when the server has no such item. Only a /tag-data item has its Id in it.
      */
-    async function itemLookFacts(itemId: string): Promise<JsonRecord|null> {
+    async function itemLookFacts(itemId: string, whole = false): Promise<JsonRecord|null> {
         const epoch = JE.session?.getEpoch?.();
-        if (deps.entryDue(itemId)) await deps.askEntries([itemId]);
+        // Asked for as for a card: not while one can be drawn from what is held, and an answer on its way is waited for.
+        const held = deps.drawableEntry(itemId);
+        if (held === undefined ? deps.entriesServed() : !held && deps.entryDue(itemId)) await deps.askEntries([itemId]);
         if (epoch !== JE.session?.getEpoch?.()) return null;
         const entry = deps.drawableEntry(itemId);
         if (entry) return entry;
-        const known = lookFactsMap().get(itemId);
+        const generation = s.entryGeneration;
+        const known = whole ? undefined : lookFactsMap().get(itemId);
         if (known && enrichedLookFacts(known)) return known;
         const userId = deps.apiClient().getCurrentUserId();
         const response = record(await deps.apiClient().ajax({
@@ -142,7 +146,9 @@ export function createLookFacts(s: PipelineState, JE: TagRuntimeBridge, deps: Pi
             contentType: 'application/json',
             dataType: 'json'
         }));
-        if (userId !== deps.apiClient().getCurrentUserId() || epoch !== JE.session?.getEpoch?.()) return null;
+        if (userId !== deps.apiClient().getCurrentUserId() || epoch !== JE.session?.getEpoch?.() || generation !== s.entryGeneration) return null;
+        // Made under another Spoiler Guard strip than the tags on the page: every card is looked at again.
+        if (deps.noteStripRevision(text(response.StripRevision))) deps.scanPage();
         const item = records(response.Items).find((i) => normalizeItemId(i.Id ?? '') === itemId) || null;
         if (item) rememberLookFacts(itemId, item);
         return item;

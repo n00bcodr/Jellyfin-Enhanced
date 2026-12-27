@@ -14,6 +14,7 @@
  * or unlock, the list's empty state when nothing is left, the new rule after
  * Add rule. Everything is built with DOM APIs (textContent), never innerHTML.
  */
+import { pressOnce } from '../../../core/ui/held-key';
 import type { Layout } from '../layout/layout-rules';
 import type { LookRule } from '../layout/tag-look';
 import { apiClient, optionalApiClient, panelHost, registry, type PanelBridge } from './host';
@@ -476,6 +477,7 @@ function installUiPanelTagLooks(JE: Deps): void {
                         openForm();
                     }
                     saveRules(all.filter((r) => r.id !== id));
+                    pressOnce();
                     focusOn(neighbour ? view.rows.get(neighbour.id)?.del : view.empty);
                     view.announce(JE.t('tag_looks_rule_deleted', { rule: conditionText(removed.when, state) }));
                 });
@@ -542,7 +544,7 @@ function installUiPanelTagLooks(JE: Deps): void {
             const text = el('span');
             text.append(el('strong', '', name), document.createTextNode(`${type}${outcomeText(lock)}`));
             const unlock = button(JE.t('tag_looks_unlock'), () => {
-                touch();
+                touch(); pressOnce();
                 // Focus goes to the next item's Unlock, else the previous one's, else the empty list.
                 const neighbour = ordered[index + 1]?.[0] || ordered[index - 1]?.[0] || null;
                 view.settle(look.unlockItems([id]), 'tag_look_unlocked_toast');

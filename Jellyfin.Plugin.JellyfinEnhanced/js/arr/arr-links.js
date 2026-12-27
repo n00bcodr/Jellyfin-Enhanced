@@ -562,7 +562,7 @@
       rescan = false;
       try {
         const itemId = export12();
-        const linksShown = () => [...visiblePage.querySelectorAll(".itemExternalLinks a:not(.arr-link, .arr-dropdown-item), .externalIdLinks a")].map((link) => link.href);
+        const linksShown = () => [...visiblePage.querySelectorAll(".itemExternalLinks a:not(.arr-link):not(.arr-dropdown-item), .externalIdLinks a")].map((link) => link.href);
         const idsShown = () => externalTmdbIds(linksShown());
         const looked = [itemId, ...linksShown()].join(" ");
         if (!itemId || itemId === noTitle || looked === noLinks || !idsShown().hasTmdbLink) return;

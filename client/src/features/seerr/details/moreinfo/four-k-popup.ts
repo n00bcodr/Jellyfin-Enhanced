@@ -26,7 +26,7 @@ export function attachFourKPopup(arrow: HTMLButtonElement, context: ActionContex
         menu = null;
         document.removeEventListener('click', onDocumentClick, true);
         document.removeEventListener('keydown', onBack, true);
-        if (focused) arrow.focus();
+        if (focused) { pressOnce(); arrow.focus(); }
     };
     // Capture: before the modal's own Back handling, which would close the modal.
     const onBack = (event: Event) => {

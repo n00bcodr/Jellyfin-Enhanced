@@ -370,18 +370,31 @@ test('without a view to wait for, no frame comes between the features that start
 
 test('in the time left over, JE runs beside the first view: slices of modules and of feature starts, each in its own idle time', async t => {
     const order = [];
-    let left = 0;
+    let left = 0, waits = null;
     const idle = (callback, options) => { queueMicrotask(() => { left = 100; if (!options?.timeout) order.push('idle'); callback({ didTimeout: false, timeRemaining: () => left }); }); return 1; };
     const step = name => () => { order.push(name); left = 0; };
     const h = boot(t, { idle, html: '<main></main>', route: '#/home', MessageChannel, modules: [
-        () => { step('core')(); for (const file of ['core/navigation.js', 'core/session.js', 'enhanced/config.js']) h.load(file); },
+        () => { waits = h.JE.loader.starting(); step('core')(); for (const file of ['core/navigation.js', 'core/session.js', 'enhanced/config.js']) h.load(file); },
         () => { step('features')(); h.JE.initializeEnhancedScript = () => { step('enhanced')(); h.JE.loader.starting().then(() => order.push('all started')); }; h.JE.initializePauseScreen = step('pause screen'); }
     ] });
     await until(() => h.JE.initialized);
     assert.deepEqual(order.slice(0, 8), ['idle', 'core', 'idle', 'features', 'idle', 'enhanced', 'idle', 'pause screen'], 'one slice per idle time');
     assert.ok(order.indexOf('all started') > order.indexOf('pause screen'), 'who waits for all of them is told after the last');
+    assert.ok(waits, 'a module can wait for them, too: a frame may come between two slices, and the header\'s buttons appear together');
+    await waits;
     assert.equal(h.JE.loader.starting(), null);
     assert.equal(h.document.querySelector('.card'), null, 'without waiting for a poster');
+});
+
+test('what the features have added is laid out in the slice of the last of them, not in the next frame, which has the tags to place', async t => {
+    const order = [];
+    const h = boot(t, { html: '<main><div class="card"></div></main>', route: '#/home', MessageChannel, modules: [
+        () => { for (const file of ['core/navigation.js', 'core/session.js', 'enhanced/config.js']) h.load(file); },
+        () => { h.JE.initializePauseScreen = () => { order.push('last feature'); h.window.requestAnimationFrame(() => { order.push('frame'); }); setTimeout(() => { order.push('next task'); }); }; }
+    ] });
+    h.document.body.getBoundingClientRect = () => { order.push('laid out'); return {}; };
+    await until(() => h.JE.initialized && order.includes('frame'));
+    assert.deepEqual(order, ['last feature', 'laid out', 'next task', 'frame']);
 });
 
 test('prefetched answers go out once, to the session that received them, while fresh', async t => {

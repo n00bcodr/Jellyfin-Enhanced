@@ -12,8 +12,6 @@ import { keptFor } from './kept-note';
 import { createOpenPages } from './open-pages';
 import { after } from './page-update';
 
-/** Kept answers can still come from the browser's store this long after the page has its configuration. */
-const STORE_MS = 10_000;
 /** What an answer can hold besides titles. */
 const NOT_TITLES: ReadonlySet<unknown> = new Set(['CollectionFolder', 'UserView', 'Genre', 'MusicGenre', 'Studio', 'Person', 'Year']);
 
@@ -37,7 +35,6 @@ function mixed(text: string): [high: number, low: number] {
     return [high, low];
 }
 const written = (high: number, low: number): string => `${(high >>> 0).toString(36)}.${(low >>> 0).toString(36)}`;
-const digest = (text: string): string => written(...mixed(text));
 
 /** The server names fields `ItemId`, the page `itemId`. */
 const fieldOf = (from: Record<string, unknown>, name: string): unknown => from[name] ?? from[name.charAt(0).toLowerCase() + name.slice(1)];
@@ -63,8 +60,8 @@ function rulesOf({ Live, PublicConfig, Prefetched, UserSettings }: BootstrapResp
     const counts = Live.Answers.split('.'), guard = Prefetched?.SpoilerBlurSeries;
     const guards = guard && [guard.Series, guard.Movies, guard.Collections].some(list => Object.keys(list ?? {}).length > 0);
     // Not every user is told each of the guard's settings: the count of all saves stands for those.
-    const guarded = guards ? digest(JSON.stringify([guard, counts.slice(0, 2), Object.entries(PublicConfig).filter(([name]) => name.startsWith('Spoiler')).sort()])) : '';
-    const switches = `${PublicConfig.HiddenContentEnabled} ${PublicConfig.RemoveContinueWatchingEnabled} `;
+    const guarded = guards ? written(...mixed(JSON.stringify([guard, counts.slice(0, 2), Object.entries(PublicConfig).filter(([name]) => name.startsWith('Spoiler')).sort()]))) : '';
+    const switches = `${PublicConfig.HiddenContentEnabled} ${PublicConfig.RemoveContinueWatchingEnabled || UserSettings.Settings?.RemoveContinueWatchingEnabled} `;
     // A digest of the account's rights (its libraries, its age limit), which a restart does not change.
     return { start: counts[0], account: counts[counts.length - 1], guarded, hidden: hiddenOf(UserSettings.HiddenContent, switches), switches };
 }
@@ -74,6 +71,8 @@ const textOf = (rules: Rules): string => [rules.start, rules.account, titlesOf(r
 const onlyRestarted = (before: unknown, { account }: Rules): boolean => typeof before === 'string' && before.endsWith(`|${account ?? ''}|`);
 
 export function createKeptAnswers(JE: LoaderNamespace) {
+    /** Kept answers can still come from the browser's store this long after the page has its configuration. */
+    const STORE_MS = 10_000;
     const pages = createOpenPages(JE);
     /** What the answers of this page are from. */
     let from: Rules | null = null;
@@ -83,12 +82,16 @@ export function createKeptAnswers(JE: LoaderNamespace) {
     let stopWatching: (() => void) | null = null;
 
     const isKept = (query: KeptQuery): boolean => holdsTitles(query.state.data);
-    /** Forgets those nothing shows. That also ends a request that renews one, and the row that waits for it stays empty: so not with `renewed` false. */
-    const forget = (client: QueryClient, renewed = true): void => { client.removeQueries({ predicate: query => !query.isActive() && (renewed || query.state.fetchStatus === 'idle') && isKept(query) }); };
-    /** Those on the page stay until their new answer is there. */
+    /** Forgets those nothing shows. Not one that is being renewed: that would end the request too, and the row that waits for it stay empty. */
+    const forget = (client: QueryClient): void => { client.removeQueries({ predicate: query => !query.isActive() && query.state.fetchStatus === 'idle' && isKept(query) }); };
+    /**
+     * Those on the page stay until their new answer is there. A request under way is given up for a new one, as its answer may be the old one and nothing
+     * on the page may hide what is too much in it. Whoever began it gets the new answer, but only once, and whoever joined it gets none (query-core
+     * 5.91.2): a row that waits has to ask again too (`pages.askAgain`).
+     */
     function drop(client: QueryClient): void {
         forget(client);
-        void client.refetchQueries({ predicate: query => query.isActive() && isKept(query) });
+        void client.refetchQueries({ predicate: isKept });
         forgetOnPage();
     }
     function forgetOnPage(): void {
@@ -99,6 +102,7 @@ export function createKeptAnswers(JE: LoaderNamespace) {
     /** The rules are noted down with the last of them: a page that is closed before starts without these answers. */
     function askOnceLeft(client: QueryClient, noteRules: () => void): void {
         forget(client);
+        void client.refetchQueries({ predicate: query => !query.isActive() && isKept(query) });
         for (const query of client.getQueryCache().getAll()) if (query.isActive() && isKept(query)) onPage.add(query);
         const look = (): void => {
             for (const query of [...onPage]) {
@@ -114,7 +118,7 @@ export function createKeptAnswers(JE: LoaderNamespace) {
         stopWatching = client.getQueryCache().subscribe(() => { attempt(look); });
         look();
     }
-    /** Under way since before the change, so the answer may be the old one. */
+    /** Under way since before the change, so the answer may be the old one. (With an older answer there: `drop`.) */
     function askUnderWayAgain(client: QueryClient): void {
         for (const query of client.getQueryCache().getAll()) {
             if (query.state.fetchStatus !== 'fetching' || query.state.data !== undefined) continue;
@@ -138,7 +142,7 @@ export function createKeptAnswers(JE: LoaderNamespace) {
         awaited(userId: string): void {
             if (user !== userId) attempt(() => {
                 const client = queryClient(), rules = client?.getQueryData(place(userId));
-                if (client && typeof rules === 'string' && !rules.endsWith('|')) forget(client, false);
+                if (client && typeof rules === 'string' && !rules.endsWith('|')) forget(client);
             });
         },
         /** This page starts, or another user is there, with this answer. */
@@ -155,10 +159,13 @@ export function createKeptAnswers(JE: LoaderNamespace) {
                 if (before === now || (!titlesOf(from) && (before === undefined || onlyRestarted(before, from)))) return;
                 drop(client);
                 if (before !== undefined) return;
-                // Jellyfin may not have read its store yet. What comes from there is older than this page.
+                // Jellyfin may not have read its store yet. What comes from there is older than this page, and comes all at once.
+                let due = false;
                 const stop = client.getQueryCache().subscribe(({ type, query }) => {
                     const at = (query?.state as { dataUpdatedAt?: number } | undefined)?.dataUpdatedAt;
-                    if (type === 'added' && query && at && at < performance.timeOrigin && isKept(query)) after(0, () => { attempt(() => { drop(client); }); });
+                    if (due || type !== 'added' || !query || !at || at >= performance.timeOrigin || !isKept(query)) return;
+                    due = true;
+                    after(0, () => { due = false; attempt(() => { drop(client); }); });
                 });
                 after(STORE_MS, stop);
             });

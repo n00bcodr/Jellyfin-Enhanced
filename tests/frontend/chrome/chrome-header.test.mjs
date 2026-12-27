@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHarness, deferred } from '../helpers/harness.mjs';
 import { chromeJs, until } from './helpers.mjs';
 import { advance } from '../helpers/runtime/clock.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
 
 const strip = '<div is="emby-tabs"><div class="emby-tabs-slider"><button class="emby-tab-button emby-tab-button-active" data-index="0"></button><button class="emby-tab-button" data-index="1"></button></div></div>';
 const homePage = '<div class="page" id="indexPage"><div class="tabContent pageTabContent is-active" data-index="0"></div><div class="tabContent pageTabContent" data-index="1"></div></div>';
@@ -378,6 +379,24 @@ test('header actions: OK held too long on Close does not open the More menu agai
   h.$('.je-launcher-close').click();
   h.more.click();
   assert.equal(h.panel.open, true, 'a pointer click works at once without keyup');
+});
+
+test('header actions: OK held too long on More does not close the menu it opened, and on Next page it opens nothing there', async t => {
+  const h = await menu(t), started = [];
+  for (const id of ['calendar', 'requests']) h.$(`#${id}`).addEventListener('click', () => started.push(id));
+  h.press('Escape');
+  h.closed();
+  const measured = h.window.HTMLElement.prototype.getBoundingClientRect; // One action fills a page.
+  h.window.HTMLElement.prototype.getBoundingClientRect = function () { return this.matches('.je-launcher-action') ? { left: 0, right: 0, top: 0, bottom: 400, width: 0, height: 400 } : measured.call(this); };
+  pressEnter(h);
+  assert.deepEqual([h.panel.open, h.focused()], [true, 'je-launcher-close']);
+  pressEnter(h, true);
+  assert.equal(h.panel.open, true, 'the key that opened it does not press Close');
+  h.$('[data-next]').focus();
+  pressEnter(h);
+  assert.equal(h.focused(), 'requests', 'the first action of the next page has the focus');
+  pressEnter(h, true);
+  assert.deepEqual([h.panel.open, started], [true, []]);
 });
 
 test('header actions: somebody else who closes the More menu leaves the page free', async t => {

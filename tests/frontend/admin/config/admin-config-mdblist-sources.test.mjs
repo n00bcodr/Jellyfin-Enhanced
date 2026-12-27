@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { settle, sharePage } from '../../helpers/admin-config-page.mjs';
+import { advance } from '../../helpers/runtime/clock.mjs';
 
 const MAIN = 'mdblistRatingsSourcesAdmin';
 const COPY = 'mdblistRatingsSourcesAdmin--mirror';
@@ -107,4 +108,73 @@ test('MDBList ratings list: with every source ticked again in the built-in order
   assert.equal(await tick('imdb', true), '');
   row(MAIN, 'tomatoes').querySelector('.je-cat-up').click();
   assert.match(await tick('imdb', true), /^tomatoes,tmdb,popcorn,imdb,/, 'an order of one\'s own is stored');
+});
+
+// #5693: with MDBList Ratings off no row of ratings is shown; the scales still count for poster tags.
+async function withScalesOnPosters(t, saved) {
+  const page = await boot(t, { ...SAVED, MdblistRatingsScaleOnPosters: true, ...saved });
+  const { h, list } = page;
+  const change = async (box, on) => { box.checked = on; box.dispatchEvent(new h.window.Event('change', { bubbles: true })); await settle(h.window); };
+  /** How many ticks, arrows up, arrows down and scales can be used, and what the list asks for. */
+  const usable = id => [...['.je-mdblist-source-toggle', '.je-cat-up', '.je-cat-down', '.je-mdblist-source-scale'].map(part => [...list(id).querySelectorAll(part)].filter(control => !control.disabled).length),
+    ...[...list(id).parentElement.querySelectorAll('.dep-hint-text')].map(hint => hint.textContent)];
+  return { ...page, change, usable, turn: on => change(h.document.getElementById('mdblistRatingsEnabled'), on) };
+}
+
+test('MDBList ratings list: while MDBList Ratings is off the ticks and the order are held, and the scales are not', async t => {
+  const { h, row, turn, usable } = await withScalesOnPosters(t, { MdblistRatingsEnabled: false });
+  const both = () => [usable(MAIN), usable(COPY)];
+  const held = [0, 0, 0, 11, 'Enable "Enable MDBList Ratings" to configure'];
+  assert.deepEqual(both(), [held, held]);
+  const scale = row(COPY, 'tmdb').querySelector('.je-mdblist-source-scale');
+  scale.value = '5';
+  scale.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  assert.equal(row(MAIN, 'tmdb').querySelector('.je-mdblist-source-scale').value, '5');
+  assert.deepEqual(both(), [held, held], 'a scale brings no arrow back');
+  await turn(true);
+  assert.deepEqual(both(), [[11, 10, 10, 11], [11, 10, 10, 11]]);
+  await turn(false);
+  assert.deepEqual(both(), [held, held]);
+});
+
+test('MDBList ratings list: that a list without a tick is not saved is told, with MDBList Ratings on and off', async t => {
+  const { h, list, row, change, turn } = await withScalesOnPosters(t, { MdblistRatingsSources: 'imdb' });
+  /** Said by the save, or beside each list. */
+  const told = () => [h.document.getElementById('jeChangesText'), list(MAIN), list(COPY)].map(place => /No MDBList rating sources are ticked/.test(place.textContent));
+  const tick = on => change(row(MAIN, 'imdb').querySelector('.je-mdblist-source-toggle'), on);
+  await tick(false);
+  await advance(600);
+  assert.deepEqual(told(), [true, false, false], 'on');
+  await turn(false);
+  await advance(600);
+  assert.deepEqual(told(), [false, true, true], 'off');
+  await turn(true);
+  await tick(true);
+  await advance(600);
+  assert.deepEqual([...told(), h.server.config.MdblistRatingsSources], [false, false, false, 'imdb']);
+});
+
+// #5704: the ticks and the order are read by the ratings row alone, and the scales by the row and by poster tags.
+test('MDBList ratings list: while the row on item details is off the ticks and the order are held too, and the scales unless poster tags use them', async t => {
+  const { h, list, row, change, turn, usable } = await withScalesOnPosters(t, { MdblistRatingsShowOnItemDetails: true });
+  const turnRow = on => change(h.document.getElementById('mdblistRatingsShowOnItemDetails'), on);
+  const turnPosters = on => change(h.document.getElementById('mdblistRatingsScaleOnPosters'), on);
+  const both = () => [usable(MAIN), usable(COPY)];
+  const free = [11, 10, 10, 11], ROW = 'Enable "Show Ratings Row on Item Details" to configure', RATINGS = 'Enable "Enable MDBList Ratings" to configure';
+  await turnRow(false);
+  assert.deepEqual(both(), [[0, 0, 0, 11, ROW], [0, 0, 0, 11, ROW]], 'the row off');
+  await turnPosters(false);
+  assert.deepEqual(both(), [[0, 0, 0, 0, ROW], [0, 0, 0, 0, ROW]], 'the row and the poster tags off');
+  await turn(false);
+  assert.deepEqual(both(), [[0, 0, 0, 0, RATINGS], [0, 0, 0, 0, RATINGS]], 'all off');
+  await turn(true);
+  await turnRow(true);
+  assert.deepEqual(both(), [free, free], 'the row on');
+  // A list without a tick can no longer be repaired then, so the save does not ask for it.
+  await change(row(MAIN, 'imdb').querySelector('.je-mdblist-source-toggle'), false);
+  await change(row(MAIN, 'tmdb').querySelector('.je-mdblist-source-toggle'), false);
+  await turnRow(false);
+  await advance(600);
+  assert.deepEqual([h.document.getElementById('jeChangesText'), list(MAIN)].map(place => /No MDBList rating sources are ticked/.test(place.textContent)), [false, true]);
+  assert.deepEqual([h.server.config.MdblistRatingsSources, h.server.config.MdblistRatingsShowOnItemDetails], ['imdb,tmdb', false], 'the stored list stays');
 });

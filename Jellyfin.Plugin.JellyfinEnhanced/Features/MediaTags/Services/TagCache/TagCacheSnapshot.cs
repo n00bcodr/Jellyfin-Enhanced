@@ -396,6 +396,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                         JsonSerializer.Serialize(stream, data, DiskJsonOptions);
                     }
 
+                    // Somebody met damaged tracks since the header was read: this file may say that their title has none, and nothing
+                    // would be wrong with that at the next start. The one before still has the damage to find.
+                    if (_entrySchema == DamagedSchema && data.SchemaVersion != DamagedSchema + SnapshotLayout)
+                        throw new InvalidDataException("a title's tracks turned out to be damaged meanwhile; the file before stays until all were read again");
+
                     File.Move(tempPath, CacheFilePath, overwrite: true);
                     // Its lines name the snapshot just replaced, so they would not be read either way.
                     File.Delete(JournalPath);

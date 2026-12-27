@@ -1,4 +1,4 @@
-import type { PipelineApi, PipelineRenderer, PipelineRendererConfig } from './contract';
+import type { PipelineApi, PipelineRenderer, PipelineRendererConfig, RenderExtras } from './contract';
 import { isRecord, type JsonRecord } from './dto';
 import type { HeldEntry } from './held-entries';
 import type { FirstEpisodeRef } from './series-lookup';
@@ -28,9 +28,10 @@ export const logPrefix = '🪼 Jellyfin Enhanced [TagPipeline]:';
 export const SERVER_BATCH_LIMIT = 200;
 /**
  * Card images whose item id lives on an ancestor's data-id / data-itemid. The link jellyfin-web lays over a card (at
- * once in its React libraries, elsewhere when the card is hovered) has the same class, and is not another card.
+ * once in its React libraries, elsewhere when the card is hovered) has the same class, and is not another card. (Said of its
+ * parent: engines before Chrome 88 take no path in a :not().)
  */
-export const CARD_IMAGE_SELECTOR = '.cardImageContainer:not(.cardOverlayContainer > *), div.listItemImage';
+export const CARD_IMAGE_SELECTOR = ':not(.cardOverlayContainer) > .cardImageContainer, div.listItemImage';
 
 /** The groups the renderers put on a card, and the marks they leave on it. */
 export const OVERLAYS = ['quality', 'rating', 'genre', 'language', 'age-rating', 'status', 'awards', 'logo', 'custom'];
@@ -132,6 +133,7 @@ export interface PipelineFns {
     dropKept: () => void;
     dropRecent: (signedOut?: boolean) => void;
     enrichedLookFacts: (facts: JsonRecord | undefined) => boolean;
+    drawnFrom: (itemId: string) => { readonly entry: JsonRecord } | undefined;
     entriesArrived: (changed?: readonly string[]) => void;
     entriesServed: () => boolean;
     entryDue: (id: string) => boolean;
@@ -150,7 +152,8 @@ export interface PipelineFns {
     idsNearScreen: () => string[];
     initialize: () => void;
     itemFactsExpiry: (id: string) => number;
-    itemLookFacts: (itemId: string) => Promise<JsonRecord | null>;
+    itemExtras: (item: JsonRecord) => Promise<RenderExtras>;
+    itemLookFacts: (itemId: string, whole?: boolean) => Promise<JsonRecord | null>;
     keepLeaving: (records: readonly MutationRecord[]) => void;
     keepRecent: (ids: readonly string[], news: boolean) => void;
     loadRecent: () => void;

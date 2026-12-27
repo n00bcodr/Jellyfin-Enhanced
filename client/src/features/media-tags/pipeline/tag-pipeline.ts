@@ -303,8 +303,11 @@ export function createTagPipeline(JE: TagRuntimeBridge) {
         peekServerEntry(itemId: string): JsonRecord|null { return deps.heldEntry(itemId)?.entry ?? null; },
         /** @param name - Renderer name (e.g. 'quality'). */
         getRenderer(name: string) { return s.renderers.get(name); },
+        rendererNames: () => [...s.renderers.keys()],
         /** The item data an item's cards are matched on by tag look rules (server entry, remembered, else fetched). */
         itemLookFacts: deps.itemLookFacts,
+        /** What a /tag-data item's tags are drawn with besides itself: its first episode, its series. */
+        itemExtras: deps.itemExtras,
         /** Every tag entry in memory: those of the cards seen last. */
         serverEntries: deps.heldEntries,
         waitForServerCache: deps.waitForServerCache,

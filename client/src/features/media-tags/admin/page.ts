@@ -10,7 +10,7 @@ import { activeElement, all, allAs, closest, find, focus, isDisabled, must, targ
 import { controlValue, fieldValue, fieldsHtml, type TextKit } from './fields';
 import { fmt, word, WORDS } from './format';
 import { hiddenLinkHtml, syncHiddenRow, watchAgeHiddenRow } from './hidden-rows';
-import { mountPreview } from './preview-mount';
+import { mountPreview, previewPlugin } from './preview-mount';
 import type { SaveStore, StoreEvent } from './save-store';
 import { createSectionBodies } from './section-bodies';
 import type { OpenTabOptions, PageApi, PageContext, PageOptions, SampleChip, SectionDef, SetOptions, TabDef, Target } from './types';
@@ -40,16 +40,16 @@ export interface PageDeps {
 }
 
 /**
- * A field's name for the save indicator: its control's label, else the field name spelled out.
+ * What the page calls a field: the words above its editor, else its control's label, else the field name spelled out.
  * @param sections
  * @param key - PluginConfiguration field.
  * @returns {string}
  */
 export function fieldName(sections: readonly SectionDef[], key: string): string {
-    for (const s of sections) {
-        for (const f of s.fields || []) {
-            if (f.key === key || f.orderKey === key) return fmt(f.label);
-        }
+    const editor = word(WORDS.editor, key);
+    if (editor) return editor;
+    for (const f of sections.flatMap((s) => s.fields || [])) {
+        if (f.key === key || f.orderKey === key) return fmt(f.label);
     }
     return key.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
 }
@@ -659,9 +659,7 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
     function drawPreview(): void {
         const createPreview = settingsUi(JE())?.createTagPreview;
         if (disposed || preview || typeof createPreview !== 'function') return;
-        // While it draws, this page's configuration stands in for the public one, which alone has the quality tag images (#958).
-        const plugin = () => ({ ...config, QualityTagImages: JE().pluginConfig?.QualityTagImages ?? null });
-        preview = mountPreview(root, createPreview, { source: () => ({ settings: deps.seedUser(config), plugin: plugin() }) });
+        preview = mountPreview(root, createPreview, { source: () => ({ settings: deps.seedUser(config), plugin: previewPlugin(config, JE().pluginConfig) }) });
         syncSpotlight();
     }
     // On a phone it is a closed row (admin-tags.css): the section is shown first. The sample chips of the sections use the

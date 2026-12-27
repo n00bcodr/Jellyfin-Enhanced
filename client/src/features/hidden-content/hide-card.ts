@@ -1,4 +1,5 @@
 import { host } from './host';
+import { keepMeasured, stepPastHidden } from '../shared/scroller';
 
 const ROWS_STYLE_ID = 'je-hidden-rows-style';
 const ROWS = ['.verticalSection', '.section', '.homeSection'];
@@ -75,6 +76,9 @@ export function hideCard(card: Element): void {
     card.classList.add('je-hidden');
     // (An episode in a list is no card: no row goes with it.)
     if (!card.classList.contains('card')) return;
+    document.addEventListener('click', stepPastHidden, true);
+    // Jellyfin does not see that a card goes or comes back: the row kept its arrows beside a rest that fits.
+    keepMeasured(card);
     passFocusOn(card as HTMLElement);
     if (!hasHas()) followRows(card);
     if (document.getElementById(ROWS_STYLE_ID)) return;
@@ -93,6 +97,7 @@ export function cardsShown(): void {
     if (hidden.every((card) => card.closest(LEFT_PAGE))) document.getElementById(ROWS_STYLE_ID)?.remove();
     else putStyle(ROWS_STYLE_ID, (hasHas() ? ROWS.map((row) => `${row}:has(.card.je-hidden):not(:has(.card:not(.je-hidden)))`).join() : `.${EMPTY_ROW}`) + '{display:none!important}');
     if (hidden.length) return;
+    document.removeEventListener('click', stepPastHidden, true);
     unwatch?.();
     unwatch = undefined;
 }

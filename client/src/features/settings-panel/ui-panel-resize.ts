@@ -157,6 +157,7 @@ function installUiPanelResize(JE: Deps): void {
         const reset = queryElement(help, '[data-je-panel-size-reset]');
         const presetButtons = queryElements(help, '[data-je-panel-size]');
         const handles = queryElements(help, '[data-je-resize]');
+        const grip = handles.find((handle) => handle.dataset.jeResize === 'both');
         JE.core.ui?.injectCss?.('je-panel-content', CONTENT_CSS);
         if (!controls && !handles.length) return;
         JE.core.ui?.injectCss?.('je-panel-resize', RESIZE_CSS);
@@ -232,6 +233,8 @@ function installUiPanelResize(JE: Deps): void {
         /** Apply the stored choice to the current window (no write); `apply` says the size it came to as well. */
         const fit = () => {
             const wide = desktop.matches;
+            // The arrows change the size there: a remote, which has nothing else to go on with, would never leave it again.
+            if (grip) grip.tabIndex = JE.core.ui?.isTvLayout?.() ? -1 : 0;
             if (controls) controls.hidden = !wide;
             handles.forEach((handle) => { handle.hidden = !wide; });
             if (!wide || size.preset === 'default') {
@@ -329,10 +332,9 @@ function installUiPanelResize(JE: Deps): void {
 
         // Arrow keys on the grip: Left/Right change the width, Up/Down the
         // height (Shift for bigger steps). Other keys (Escape, Tab) pass.
-        const grip = handles.find((handle) => handle.dataset.jeResize === 'both');
         grip?.addEventListener('keydown', (e) => {
             const steps = Object.prototype.hasOwnProperty.call(KEY_STEPS, e.key) ? KEY_STEPS[e.key] : undefined;
-            if (!sameIdentity() || !steps || !desktop.matches || e.altKey || e.ctrlKey || e.metaKey) return;
+            if (!sameIdentity() || !steps || !desktop.matches || grip.tabIndex < 0 || e.altKey || e.ctrlKey || e.metaKey) return;
             e.preventDefault();
             e.stopPropagation();
             const step = e.shiftKey ? KEY_STEP_LARGE : KEY_STEP;

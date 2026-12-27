@@ -255,9 +255,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                         if (userData is { Played: true } && !recent.Contains(jellyfinUserId)) continue;
                         if (userData != null && userData.Likes != true)
                         {
-                            _userDataManager.SaveLikes(user, e.Item, userData, true, _logger);
-                            addedCount++;
-                            addedUsers.Add(user.Username);
+                            var outcome = _userDataManager.SaveLikes(_libraryManager, user, e.Item, userData, true, _logger);
+                            if (outcome == MarkOutcome.LeftOut)
+                            {
+                                notYet?.TryAdd(jellyfinUserId, true); // they get it with the next save of the title
+                                continue;
+                            }
+
+                            if (outcome == MarkOutcome.Saved)
+                            {
+                                addedCount++;
+                                addedUsers.Add(user.Username);
+                            }
 
                             // Mark as processed if prevention is enabled
                             if (config.PreventWatchlistReAddition)

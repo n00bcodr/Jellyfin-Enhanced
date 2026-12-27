@@ -292,7 +292,7 @@
 
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say, report) {
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -309,6 +309,10 @@
         attempt(earlier);
       };
     }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -316,7 +320,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -324,20 +328,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text3 = press.failed(error);
+            if (text3 !== "") saved?.(Object(error));
             if (text3) say(text3);
           });
+          saved?.();
         }
       }
     }
@@ -370,11 +378,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget
     };
   }
   function answerFirst(JE) {
@@ -386,7 +390,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE.stillSaving?.(callOff)
     );
     JE.session?.onUserChange?.("answer-first", forget);
     return core.answerFirst = {
@@ -399,7 +404,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -508,7 +513,7 @@
 
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export25 = /* @__PURE__ */ sharedExport(shared2, "parseItemAttribute");
+  var export27 = /* @__PURE__ */ sharedExport(shared2, "parseItemAttribute");
 
   // client/src/features/seerr/core/request-clicks.ts
   function installRequestClicks(host) {
@@ -543,7 +548,7 @@
       const popup = item.closest(".jellyseerr-4k-popup");
       const source = popup ? internals.fourKSources?.get(popup) : void 0;
       const card = source?.card ?? (pressed instanceof Element ? pressed.closest(".jellyseerr-card") : null);
-      const resultItem = source?.item ?? export25(card?.querySelector(".jellyseerr-request-button")?.dataset.searchResultItem);
+      const resultItem = source?.item ?? export27(card?.querySelector(".jellyseerr-request-button")?.dataset.searchResultItem);
       const title = titleFor(card, resultItem, mediaType === "tv" ? "this show" : "this movie");
       closeFourKPopup(popup);
       if (mediaType === "tv") void ui().showSeasonSelectionModal?.(tmdbId, "tv", title, resultItem, true);
@@ -556,7 +561,7 @@
       const mediaType = button.dataset.mediaType;
       const tmdbId = button.dataset.tmdbId;
       const collectionId = button.dataset.collectionId;
-      const resultItem = export25(button.dataset.searchResultItem);
+      const resultItem = export27(button.dataset.searchResultItem);
       const card = button.closest(".jellyseerr-card");
       const title = titleFor(card, resultItem, mediaType === "movie" ? "this movie" : mediaType === "collection" ? "this collection" : "this show");
       if (mediaType === "collection" && collectionId) {
@@ -626,6 +631,13 @@
         });
       }
     })();
+  }
+
+  // client/src/features/shared/scroller.ts
+  function measureAgain(inside) {
+    const row = inside?.closest(".emby-scroller");
+    if (row?.getScrollEventName?.() !== "scrollanimate" || document.documentElement.classList.contains("layout-tv")) return;
+    if (row.clientWidth > 0) row.scroller?.reload();
   }
 
   // client/src/features/seerr/core/search.ts
@@ -780,6 +792,7 @@
             if (built) container.appendChild(built);
           }
         });
+        measureAgain(container);
       }
       function renderWhenQuiet(query, apply) {
         pendingRender = { query, apply };
@@ -1073,6 +1086,7 @@
             if (card) itemsContainer.appendChild(card);
           }
           ui.updateJellyseerrResults?.(results, isJellyseerrActive, jellyseerrUserFound, itemsContainer);
+          measureAgain(itemsContainer);
           if (searchHasMore) setupSearchInfiniteScroll(query);
           else if (results.length === 0) ui.clearInjectedSearchResults?.();
         } catch (error) {

@@ -154,6 +154,7 @@ hide:
 <div class="je-panel__body je-rows" markdown>
 
 - [:material-code-braces: **CSS customization** <span class="je-desc">Restyle JE using documented selectors.</span>](advanced/css-customization.md)
+- [:material-puzzle-outline: **Pause screen for plugin authors** <span class="je-desc">Add a section from your own plugin.</span>](advanced/pause-screen-extensions.md)
 - [:material-api: **API** <span class="je-desc">Explore authentication, endpoints and request formats.</span>](advanced/api.md)
 - [:material-chart-bar: **Community analytics** <span class="je-desc">Review optional reporting and browse aggregate statistics.</span>](advanced/community-analytics.md)
 - [:material-file-tree-outline: **Project structure** <span class="je-desc">Find server code, client modules, assets and data files.</span>](advanced/project-structure.md)

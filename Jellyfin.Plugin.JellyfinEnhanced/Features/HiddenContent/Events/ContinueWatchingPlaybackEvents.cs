@@ -65,23 +65,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.Events
         {
             try
             {
-                // Mirror the response filter's HC + RCW gate (HiddenContentResponseFilter.cs). When admin runs
-                // RCW=on / HC=off, the filter still strips continuewatching-scope entries; without this branch
-                // resume would never auto-clear those entries and the user would see them stay hidden forever.
-                var cfg = JellyfinEnhanced.Instance?.Configuration;
-                var hcEnabled = cfg?.HiddenContentEnabled == true;
-                var rcwEnabled = cfg?.RemoveContinueWatchingEnabled == true;
-                if (!hcEnabled && !rcwEnabled)
-                {
-                    return Task.CompletedTask;
-                }
-
                 var item = eventArgs?.Item;
                 var session = eventArgs?.Session;
                 if (item == null || session == null) return Task.CompletedTask;
 
                 var userId = session.UserId;
                 if (userId == Guid.Empty) return Task.CompletedTask;
+
+                // Mirror the response filter's HC + RCW gate (HiddenContentResponseFilter.cs). With RCW=on /
+                // HC=off, the filter still strips continuewatching-scope entries; without this branch
+                // resume would never auto-clear those entries and the user would see them stay hidden forever.
+                var hcEnabled = JellyfinEnhanced.Instance?.Configuration?.HiddenContentEnabled == true;
+                var rcwEnabled = HiddenContentResponseFilter.RemovalIsOn(_configManager, userId);
+                if (!hcEnabled && !rcwEnabled)
+                {
+                    return Task.CompletedTask;
+                }
 
                 var itemIdStr = item.Id.ToString();
                 var seriesIdStr = item is Episode ep && ep.SeriesId != Guid.Empty
@@ -297,7 +296,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.Events
         }
 
         /// <summary>Drops every entry for a removed id from one user's hidden-content.json.</summary>
-        /// <returns>False when the read-modify-write failed, as on a failed save; true when it ran or the file was set aside as empty or null.</returns>
+        /// <returns>False when the read-modify-write failed, as on a failed save; true when it ran or the file is damaged.</returns>
         private bool PruneOrphans(Guid userId, HashSet<Guid> removedIds)
         {
             try
@@ -323,14 +322,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.Events
             }
             catch (InvalidDataException ex)
             {
-                // The file was set aside, so nothing is left to prune.
+                // Nothing is saved over a damaged list. An entry of a title that is gone hides nothing.
                 _logger.Warning($"CW: skipping orphan-prune for user {userId} due to corrupt hidden-content.json: {ex.Message}");
                 return true;
             }
             catch (Exception ex)
             {
                 _logger.Warning($"CW: orphan-prune failed for user {userId}: {ex.Message}");
-                return false;
+                // (Each removal on its own would find the same.)
+                return UserConfigurationManager.IsDamage(ex);
             }
         }
     }

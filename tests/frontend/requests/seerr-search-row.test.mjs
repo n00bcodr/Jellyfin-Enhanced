@@ -47,7 +47,7 @@ async function searchPage(t, { box = '', answer, seamlessScroll, fetch } = {}) {
   h.JE.initializeJellyseerrScript();
   await advance(0);
 
-  const section = (title, type) => `<div class="verticalSection" id="${title}"><h2>${title}</h2><div class="card" data-type="${type}"></div></div>`;
+  const section = (title, type) => `<div class="verticalSection" id="${title}"><h2>${title}</h2><div is="emby-scroller" class="emby-scroller"><div class="card" data-type="${type}"></div></div></div>`;
   const jellyfin = {
     list: () => page.querySelector('.searchResults, .noItemsMessage:not(.jellyseerr-no-results-message)'),
     loading() { this.list()?.remove(); },
@@ -72,6 +72,47 @@ async function searchPage(t, { box = '', answer, seamlessScroll, fetch } = {}) {
     /** Jellyfin draws the page anew, with what the box holds. */
     reopen(text) { page.outerHTML = html.replace('<input', `<input value="${text}"`); },
     bodyChanged: () => bodyChanged(),
+  };
+}
+
+/**
+ * Jellyfin's row element and the pair of arrows it gets for a mouse, as in elements/emby-scroller, elements/emby-scrollbuttons
+ * and webcomponents.js, which tells them both that they entered or left the page: a row asks for its arrows each time it
+ * enters, and puts them before itself when their file is there. `come` is that file, for the asking rows it is given.
+ */
+function jellyfinArrows({ document, window }) {
+  const errors = [], asking = [], inPage = new Set();
+  const attempt = act => { try { act(); } catch (error) { errors.push(error.message); } };
+  const kinds = {
+    'emby-scroller': {
+      made: { addScrollEventListener(fn) { this.scroller?.add(fn); }, removeScrollEventListener(fn) { this.scroller?.delete(fn); } },
+      enter() { this.scroller = new Set(); asking.push(() => this.insertAdjacentHTML('beforebegin', '<div is="emby-scrollbuttons" class="emby-scrollbuttons padded-right"></div>')); },
+      leave() { this.scroller = null; },
+    },
+    'emby-scrollbuttons': {
+      enter() {
+        this.scroller = this.nextSibling;
+        this.parentNode.classList.add('emby-scroller-container');
+        this.innerHTML = '<button data-direction="left"></button><button data-direction="right"></button>';
+        this.scrollHandler = () => {};
+        this.scroller.addScrollEventListener(this.scrollHandler);
+        window.requestAnimationFrame(() => attempt(() => this.scrollHandler()));
+      },
+      leave() { if (this.scroller && this.scrollHandler) this.scroller.removeScrollEventListener(this.scrollHandler); this.scroller = this.scrollHandler = null; },
+    },
+  };
+  const each = (nodes, act) => { for (const node of nodes) if (node.localName) for (const el of [node, ...node.querySelectorAll('*')]) if (kinds[el.getAttribute('is')]) act(el, kinds[el.getAttribute('is')]); };
+  // (One failure ends the whole batch, as there.)
+  new window.MutationObserver(records => attempt(() => records.forEach(({ addedNodes, removedNodes }) => {
+    each(addedNodes, (el, kind) => { if (inPage.has(el)) return; inPage.add(el); Object.assign(el, kind.made); kind.enter.call(el); });
+    each(removedNodes, (el, kind) => { if (inPage.delete(el)) kind.leave.call(el); });
+  }))).observe(document, { childList: true, subtree: true });
+  return {
+    errors,
+    async come(count = asking.length) { asking.splice(0, count).forEach(put => put()); await advance(0); },
+    /** For every row on the page: its pairs of arrows, and whether they follow it. */
+    pairs: () => Object.fromEntries([...document.querySelectorAll('.searchResults .emby-scroller')].map(row => [row.parentElement.id || 'seerr',
+      [...row.parentElement.querySelectorAll('.emby-scrollbuttons')].map(pair => pair.childElementCount === 2 && pair.nextSibling === row && row.scroller.has(pair.scrollHandler) ? 'works' : 'dead')])),
   };
 }
 
@@ -246,6 +287,61 @@ test('the row moves without the arrows Jellyfin gave it: its scroller adds them 
   await advance(0);
   assert.deepEqual(s.order(), ['movies', 'seerr', 'people']);
   assert.equal(s.row().querySelectorAll('.emby-scrollbuttons').length, 0);
+});
+
+for (const [name, come] of [
+  ['at once', arrows => arrows.come()],
+  ['one after the other', async arrows => { for (let i = 0; i < 6; i++) await arrows.come(1); }],
+]) test(`a row that moves before Jellyfin has its arrows gets one pair, and no row beside it is left without: they come ${name}`, async t => {
+  const s = await searchPage(t), arrows = jellyfinArrows(s);
+  await s.type('dark');
+  await advance(ASKED);
+  await s.reply('dark', film(1), film(2));
+  s.jellyfin.results('movies', 'people');
+  await advance(0);
+  assert.deepEqual(s.order(), ['movies', 'seerr', 'people']);
+  await come(arrows);
+  await advance(100);
+  assert.deepEqual(arrows.errors, []);
+  assert.deepEqual(arrows.pairs(), { movies: ['works'], seerr: ['works'], people: ['works'] });
+});
+
+test('Seerr answers in the moment the waiting row gets its arrows: they go with it, and the page reports no error', async t => {
+  const s = await searchPage(t), arrows = jellyfinArrows(s);
+  await s.type('dark');
+  await advance(ASKED);
+  await arrows.come();
+  await advance(100);
+  s.jellyfin.results('movies', 'people');
+  await advance(0);
+  await arrows.come();
+  await s.reply('dark', film(1));
+  await arrows.come();
+  await advance(100);
+  assert.deepEqual(arrows.errors, []);
+  assert.deepEqual(arrows.pairs().seerr, ['works']);
+});
+
+test('the collections that join a search of one page, and a refresh with fewer titles: Jellyfin measures the row again, so that its arrows end with the last card', async t => {
+  const s = await searchPage(t);
+  s.JE.pluginConfig.ShowCollectionsInSearch = true;
+  s.JE.jellyseerrAPI.addCollections = async items => items.map(item => ({ ...item, collection: { id: item.id + 100, name: `Set ${item.id}` } }));
+  await s.type('dark');
+  await advance(ASKED);
+  s.jellyfin.results('movies');
+  await s.reply('dark', film(1), film(2));
+  // Jellyfin (elements/emby-scroller, lib/scroller) measures a row as it enters the page, not when cards come.
+  const row = s.row().querySelector('.emby-scroller'), cards = () => row.querySelectorAll('.jellyseerr-card').length;
+  let knows = cards();
+  Object.defineProperty(row, 'clientWidth', { value: 900 });
+  row.getScrollEventName = () => 'scrollanimate';
+  row.scroller = { reload() { knows = cards(); } };
+  assert.equal(knows, 2);
+  await advance(1000);
+  assert.deepEqual([cards(), knows], [4, 4]);
+  s.row().querySelector('.jellyseerr-refresh-btn').click();
+  await s.reply('dark', film(1));
+  assert.deepEqual([cards(), knows], [2, 2]);
 });
 
 test('a page that opens with a search in its box asks for it before any time has passed', async t => {

@@ -1,5 +1,9 @@
 using System.Text;
+using System.Text.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Settings;
 
 namespace JE.Tests.Persistence;
 
@@ -17,6 +21,10 @@ public class DamagedTextTests
         { "activity.json", "{\"Entries\":{\"a\":{\"UserId\":\"" + User + "\",\"ItemId\":\"Am\u00e9lie\",\"ActivityType\":\"Watched\",\"OccurredAt\":\"2026-01-01T00:00:00Z\"}}}" },
         { User + "/hidden-content.json", "{\"Items\":{\"a\":{\"ItemId\":\"a\",\"Name\":\"Am\u00e9lie\"}}}" },
         { User + "/spoilerblur.json", "{\"Movies\":{\"a\":{\"MovieId\":\"a\",\"MovieName\":\"Am\u00e9lie\"}}}" },
+        { User + "/settings.json", "{\"RandomSourceId\":\"Am\u00e9lie\"}" },
+        { User + "/shortcuts.json", "{\"Shortcuts\":[{\"Name\":\"Am\u00e9lie\",\"Key\":\"Q\"}]}" },
+        { User + "/elsewhere.json", "{\"Services\":[\"Am\u00e9lie\"]}" },
+        { User + "/bookmark.json", "{\"Bookmarks\":{\"a\":{\"ItemId\":\"a\",\"Name\":\"Am\u00e9lie\",\"Timestamp\":3}}}" },
     };
 
     private static int Save(CoreFixture f, string store)
@@ -32,6 +40,24 @@ public class DamagedTextTests
             case "hidden-content.json":
                 f.Manager.RmwUserConfiguration<UserHiddenContent>(User, "hidden-content.json", hidden => { hidden.Items["b"] = new() { ItemId = "b" }; return 1; });
                 return f.Manager.ReadUserConfiguration<UserHiddenContent>(User, "hidden-content.json").Items.Count;
+            case "settings.json":
+                var settings = new SettingsDocumentService(f.Manager);
+                var loaded = settings.Read(User, () => throw new InvalidOperationException("there are settings"), false);
+                loaded.Settings.AutoSkipIntro = true;
+                Assert.True(settings.TrySave(User, new() { Revision = loaded.Revision, Settings = loaded.Settings }, false, out var saved));
+                return (saved!.Settings.RandomSourceId.EndsWith("lie", StringComparison.Ordinal) ? 1 : 0) + (saved.Settings.AutoSkipIntro ? 1 : 0);
+            case "shortcuts.json":
+                f.Manager.RmwUserConfiguration<UserShortcuts>(User, "shortcuts.json", shortcuts => { shortcuts.Shortcuts.Add(new() { Name = "b", Key = "B" }); return 1; });
+                return f.Manager.ReadUserConfiguration<UserShortcuts>(User, "shortcuts.json").Shortcuts.Count;
+            case "elsewhere.json":
+                var elsewhere = new ElsewhereDocumentService(f.Manager);
+                Assert.True(elsewhere.TrySave(User, new() { ["Regions"] = new Newtonsoft.Json.Linq.JArray("DE") }));
+                var choices = JsonSerializer.Deserialize<ElsewhereSettings>(elsewhere.ReadJson(User))!;
+                return choices.Services.Count + choices.Regions.Count;
+            case "bookmark.json":
+                var bookmarks = new BookmarkDocumentService(f.Manager);
+                Assert.True(bookmarks.TryMutate(User, new() { Revision = bookmarks.Read(User).Revision, Operations = [new() { Kind = "create", Id = "b", Fields = JsonSerializer.SerializeToElement(new { itemId = "b" }) }] }, out _));
+                return f.Manager.ReadUserConfiguration<UserBookmark>(User, "bookmark.json").Bookmarks.Count;
             default:
                 f.Manager.RmwUserConfiguration<UserSpoilerBlur>(User, "spoilerblur.json", guard => { guard.Movies["b"] = new() { MovieId = "b" }; return 1; });
                 return f.Manager.ReadUserConfiguration<UserSpoilerBlur>(User, "spoilerblur.json").Movies.Count;

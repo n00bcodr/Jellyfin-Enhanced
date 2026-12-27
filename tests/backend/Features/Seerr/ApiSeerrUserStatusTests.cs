@@ -64,6 +64,54 @@ public class ApiSeerrUserStatusTests
         Assert.Equal(expected, (await Status(f)).GetProperty("canViewIssues").GetBoolean());
     }
 
+    // Upstream 616ed621: Seerr takes a request in somebody else's name only from who manages both users and requests.
+    [Theory]
+    [InlineData(JellyseerrPermission.REQUEST, false)]
+    [InlineData(JellyseerrPermission.MANAGE_REQUESTS, false)]
+    [InlineData(JellyseerrPermission.MANAGE_USERS, false)]
+    [InlineData(JellyseerrPermission.MANAGE_USERS | JellyseerrPermission.MANAGE_REQUESTS, true)]
+    [InlineData(JellyseerrPermission.ADMIN, true)]
+    public async Task TheStatusSaysWhetherAnAdministratorMayRequestForSomebodyElseInSeerr(JellyseerrPermission permissions, bool expected)
+    {
+        using var f = new SeerrFixture { Permissions = permissions };
+        f.SetUser(f.UserId, admin: true);
+        Assert.Equal(expected, (await Status(f)).GetProperty("canSetRequestUser").GetBoolean());
+        // The second answer comes from the user caches.
+        Assert.Equal(expected, (await Status(f)).GetProperty("canSetRequestUser").GetBoolean());
+    }
+
+    // The two caches do not run out together: any Seerr call fills the one of the accounts, only some the one of their numbers.
+    [Fact]
+    public async Task WhatAnAdministratorMayDoInSeerrIsReadAgainWhenOnlyTheNumberOfTheirAccountIsKept()
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST };
+        f.SetUser(f.UserId, admin: true);
+        await Status(f);
+        lock (SeerrCaches._userCacheLock) SeerrCaches._userCache.Clear();
+        var status = await Status(f);
+        Assert.Equal("27", status.GetProperty("jellyseerrUserId").GetString());
+        Assert.Equal(JsonValueKind.False, status.GetProperty("canSetRequestUser").ValueKind);
+    }
+
+    // A page keeps which Seerr its request windows were filled in from (#5413).
+    [Theory]
+    [InlineData("address")]
+    [InlineData("key")]
+    public async Task TheStatusSaysWhichSeerrItIsOfAndNothingAboutItsAddressOrKey(string saved)
+    {
+        using var f = new SeerrFixture();
+        var first = await f.Seerr();
+        Assert.Matches("^[0-9A-F]{16}$", first);
+        // The second answer comes from the user caches; somebody else's is of the same Seerr.
+        Assert.Equal(first, await f.Seerr());
+        f.SetUser(f.OtherUserId);
+        Assert.Equal(first, await f.Seerr());
+
+        f.SaveAnother(saved);
+        Assert.Matches("^[0-9A-F]{16}$", await f.Seerr());
+        Assert.NotEqual(first, await f.Seerr());
+    }
+
     [Fact]
     public async Task AnUnlinkedUserGetsNoAutoApproveClaim()
     {
@@ -73,5 +121,6 @@ public class ApiSeerrUserStatusTests
         Assert.False(status.GetProperty("userFound").GetBoolean());
         Assert.False(status.TryGetProperty("autoApprove", out _));
         Assert.False(status.TryGetProperty("canViewIssues", out _));
+        Assert.False(status.TryGetProperty("canSetRequestUser", out _));
     }
 }

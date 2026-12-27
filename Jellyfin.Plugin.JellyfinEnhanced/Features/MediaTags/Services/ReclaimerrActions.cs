@@ -122,6 +122,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             };
         }
 
+        /// <summary>
+        /// The day the item leaves as the Leaving soon page has it for the user, null for none. <see cref="State"/> has the first day that
+        /// any file leaves, which tells somebody of a file they may not open: it is for administrators.
+        /// </summary>
+        public long? DayFor(BaseItem item, JUser? user, PluginConfiguration config)
+        {
+            var id = item.Id.ToString("N");
+            return user == null ? null : _leaving.SignsFor(config, user, [id]).Of(id)?.DeleteAt;
+        }
+
         /// <summary>The exact day an action asked for, checked: in the future and within <see cref="MaxPostponeDays"/> days.</summary>
         private DateTimeOffset CheckedDate(DateTimeOffset at)
         {

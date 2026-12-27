@@ -1,6 +1,7 @@
 import type { SeerrApiClient, SeerrCoreBridge } from '../host-core';
 import type { ChosenAdvancedOptions } from './contract';
-import type { RequestableUser, RequestedFor, ServiceTag } from './types';
+import type { AdvancedRequestData, RequestableUser, RequestedFor, ServiceTag } from './types';
+import { pressOnce } from '../../../core/ui/held-key';
 import { isTvBackKey } from '../../../core/ui/tv-back';
 
 /**
@@ -13,7 +14,7 @@ const field = (root: ParentNode, id: string): string => {
     return element instanceof HTMLSelectElement || element instanceof HTMLInputElement ? element.value : '';
 };
 
-/** Marks the choice of a server that could not be read (AdvancedServer.unread): by itself it is a whole one. */
+/** Marks the choice of a server that could not be read (AdvancedServer.unread), or of none where no server could: by itself it is a whole one. */
 export const UNREAD_SERVER = 'unread';
 /** Marks yourself in the "Request as" list of a request dialog. */
 export const YOURSELF = 'yourself';
@@ -26,8 +27,8 @@ export function requester(root: ParentNode, idPrefix: string): { userId?: number
     const chosen = root.querySelector<HTMLOptionElement>(`#${idPrefix}-user option:checked`);
     const userId = chosen && !chosen.dataset[YOURSELF] ? parseInt(chosen.value, 10) : NaN;
     if (!chosen || !Number.isInteger(userId)) return {};
-    const { account } = chosen.dataset;
-    return account === undefined ? { userId } : { userId, requestedFor: { jellyfinUserId: account || null, name: chosen.textContent ?? '' } };
+    const { account, seerr } = chosen.dataset;
+    return account === undefined ? { userId } : { userId, requestedFor: { jellyfinUserId: account || null, name: chosen.textContent ?? '', ...(seerr ? { seerr } : {}) } };
 }
 
 /** Somebody in the list of a Seerr by their Jellyfin account: a number is only good within one Seerr, and names repeat. */
@@ -43,20 +44,34 @@ export function samePerson({ jellyfinUserId, name }: RequestedFor, userId: numbe
 }
 
 /**
- * The advanced options a dialog submits, or null while the server, quality profile or root folder is unset. Tags are
+ * Which server a number stands for, to be compared: another Seerr, or this one later on, has another server with that
+ * number. `key` is for who does not read the names. Undefined for one that cannot be told from another.
+ */
+export function whichServer({ servers, seerr }: AdvancedRequestData, serverId: number | undefined): string | undefined {
+    const server = servers.find(({ id }) => id === serverId), name = server?.key ?? server?.name;
+    return name ? JSON.stringify([seerr, serverId, name]) : undefined;
+}
+/** The server that is chosen, to be kept with the choice (AdvancedPreset.server). */
+export const chosenServer = (root: ParentNode, idPrefix: string): string | undefined => serverOption(root, idPrefix)?.dataset.which;
+const serverOption = (root: ParentNode, idPrefix: string) => root.querySelector<HTMLElement>(`#${idPrefix}-server option:checked`);
+
+/**
+ * The advanced options a dialog submits, or null while the server, quality profile or root folder is unset; nothing where it has none. Tags are
  * the chosen chips of the Tags field; userId is there only when the form has a "Request as" list (requester).
  */
 export function readAdvancedOptions(root: ParentNode, idPrefix: string): ChosenAdvancedOptions | null {
     if (!/^[A-Za-z0-9_-]+$/.test(idPrefix)) return null;
+    if (!root.querySelector(`#${idPrefix}-server`)) return {};
     const server = field(root, `${idPrefix}-server`);
     const quality = field(root, `${idPrefix}-quality`);
     const folder = field(root, `${idPrefix}-folder`);
-    const person = requester(root, idPrefix);
-    if (server && root.querySelector<HTMLElement>(`#${idPrefix}-server option:checked`)?.dataset[UNREAD_SERVER]) return { serverId: parseInt(server, 10), ...person };
+    const { seerr, [UNREAD_SERVER]: unread } = serverOption(root, idPrefix)?.dataset ?? {};
+    const rest = { ...requester(root, idPrefix), ...(seerr ? { seerr } : {}) };
+    if (unread) return { ...(server ? { serverId: parseInt(server, 10) } : {}), ...rest };
     if (!server || !quality || !folder) return null;
     const tags = Array.from(root.querySelectorAll<HTMLElement>(`#${idPrefix}-tags .jellyseerr-tag-chip.selected`))
         .map(chip => parseInt(chip.dataset.tagId || '', 10)).filter(id => Number.isInteger(id));
-    return { serverId: parseInt(server, 10), profileId: parseInt(quality, 10), rootFolder: folder, tags, ...person };
+    return { serverId: parseInt(server, 10), profileId: parseInt(quality, 10), rootFolder: folder, tags, ...rest };
 }
 
 /**
@@ -189,17 +204,22 @@ function userAvatar(document: Document, apiClient: SeerrApiClient | undefined, u
     if (id && /^[0-9a-f]{32}$|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) && apiClient) {
         const image = document.createElement('img');
         image.alt = '';
+        // Over the initial from the start: a list can have thousands of people, and only the pictures near the screen are asked for.
+        image.loading = 'lazy';
+        image.addEventListener('error', () => image.remove(), { once: true });
         image.addEventListener('load', () => { wrap.textContent = ''; wrap.appendChild(image); }, { once: true });
         image.src = apiClient.getUrl('UserImage', { userId: id });
+        wrap.appendChild(image);
     }
     return wrap;
 }
 
 /**
  * Replaces the "Request as" select with a list that shows each person's picture next to their name. The select
- * stays, hidden, as the value the form reads.
+ * stays, hidden, as the value the form reads. The returned function takes the people of its options, in their order (a row is only
+ * drawn when another person is there, and none is taken away), shows who is chosen now, and sets what is said under the list.
  */
-export function buildUserPicker(document: Document, JE: SeerrCoreBridge, apiClient: SeerrApiClient | undefined, select: HTMLSelectElement, users: readonly RequestableUser[]): void {
+export function buildUserPicker(document: Document, JE: SeerrCoreBridge, apiClient: SeerrApiClient | undefined, select: HTMLSelectElement): (people: readonly RequestableUser[], text: string) => void {
     select.style.display = 'none';
     const former = select.parentElement?.querySelector('.jellyseerr-user-picker');
     const focused = !!former?.contains(document.activeElement);
@@ -217,48 +237,62 @@ export function buildUserPicker(document: Document, JE: SeerrCoreBridge, apiClie
     list.className = 'jellyseerr-user-list';
     list.setAttribute('role', 'listbox');
     list.hidden = true;
+    const note = document.createElement('p');
+    note.className = 'jellyseerr-user-note';
+    note.setAttribute('role', 'status');
 
-    const byId = new Map(users.map(user => [String(user.id), user]));
+    // By their place and not by their number: who is chosen can still have the one of another Seerr, which is somebody else's here.
+    const drawn: RequestableUser[] = [];
     const close = () => { list.hidden = true; toggle.setAttribute('aria-expanded', 'false'); };
-    const renderToggle = () => {
-        toggle.textContent = '';
-        const user = byId.get(select.value);
-        if (!user) return;
+    const pictureAndName = (user: RequestableUser) => {
         const name = document.createElement('span');
         name.textContent = userLabel(user);
-        toggle.append(userAvatar(document, apiClient, user), name);
+        return [userAvatar(document, apiClient, user), name];
     };
-    for (const user of users) {
+    const renderToggle = () => {
+        toggle.textContent = '';
+        const user = drawn[select.selectedIndex];
+        if (user) toggle.append(...pictureAndName(user));
+    };
+    const addRow = (at: number) => {
         const item = document.createElement('button');
         item.type = 'button';
         item.className = 'jellyseerr-user-item';
         item.setAttribute('role', 'option');
-        const name = document.createElement('span');
-        name.textContent = userLabel(user);
-        item.append(userAvatar(document, apiClient, user), name);
         item.addEventListener('click', () => {
-            select.value = String(user.id);
+            select.selectedIndex = at;
             select.dispatchEvent(new Event('change', { bubbles: true }));
             renderToggle();
             close();
+            pressOnce();
             toggle.focus();
         });
-        list.appendChild(item);
-    }
+        return list.appendChild(item);
+    };
     toggle.addEventListener('click', () => {
         list.hidden = !list.hidden;
         toggle.setAttribute('aria-expanded', String(!list.hidden));
         if (list.hidden) return;
         const current = list.children[select.selectedIndex];
+        pressOnce(); // The key that opened the list must not choose from it.
         (current instanceof HTMLElement ? current : list.firstElementChild instanceof HTMLElement ? list.firstElementChild : null)?.focus();
-        list.scrollIntoView?.({ block: 'nearest' });
+        (note.textContent ? note : list).scrollIntoView?.({ block: 'nearest' });
     });
     picker.addEventListener('keydown', event => {
         if (isTvBackKey(event) && !list.hidden) { spendBack(JE, event); close(); toggle.focus(); }
     });
-    renderToggle();
-    picker.append(toggle, list);
+    picker.append(toggle, list, note);
     select.after(picker);
     // Drawn again under the keyboard or the remote, it keeps its place there.
     if (focused) toggle.focus();
+    return (people, text) => {
+        people.forEach((user, at) => {
+            if (user === drawn[at]) return;
+            const row = (drawn[at] && list.children[at]) || addRow(at);
+            row.replaceChildren(...pictureAndName(user));
+            drawn[at] = user;
+        });
+        renderToggle();
+        note.textContent = text;
+    };
 }

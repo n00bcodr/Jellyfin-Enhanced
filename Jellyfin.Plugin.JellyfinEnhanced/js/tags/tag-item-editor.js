@@ -65,7 +65,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -758,39 +758,50 @@
           return JE.t("tag_item_editor_source_default");
       }
     }
-    function drawTags(target, id, entry, item = null) {
-      const L = layoutApi();
-      if (!L) return false;
-      const pipeline = JE.tagPipeline;
-      L.ensureHost(target);
-      if (entry) L.setCardContext(target, entry, id);
-      for (const host of document.querySelectorAll(".je-tag-host")) {
-        if (target.contains(host) || L.cardIdentity(host) !== id) continue;
-        let copied = 0;
-        for (const group of L.GROUPS) {
-          const master = L.getGroup(host, group);
-          const copy = master?.cloneNode(true);
-          if (copy instanceof HTMLElement) {
-            L.commitGroup(target, group, copy);
-            copied++;
-          }
-        }
-        if (copied) return true;
+    function isOf(L, host, id) {
+      const named = L.cardIdentity(host);
+      return named ? named === id : !!host.closest(".cardScalable")?.querySelector(".cardImageContainer")?.style.backgroundImage.includes(`/${id}/`);
+    }
+    function shownTags(L, id, card, anywhere) {
+      const all = [...document.querySelectorAll(".je-tag-host")], shown = all.filter((el) => !el.closest(".hide"));
+      for (const host of [...shown.filter((el) => card?.contains(el)), ...shown, ...anywhere ? all : []]) {
+        if (host.parentElement?.closest("[data-je-shape]") || !isOf(L, host, id)) continue;
+        const groups = L.describe(host).map(({ group }) => group);
+        if (groups.length) return { host, groups };
       }
-      if (!pipeline?.getRenderer) return false;
-      const names = ["status", "quality", "genre", "rating", "agerating", "custom", "userreview", "language", "awards", "logos"];
-      for (const name of names) {
-        const renderer = pipeline.getRenderer(name);
+      return null;
+    }
+    function drawTags(target, id, card, data) {
+      const L = layoutApi();
+      if (!L) return { drawn: false, missing: false };
+      const pipeline = JE.tagPipeline, entry = pipeline?.peekServerEntry?.(id) || null;
+      L.ensureHost(target);
+      const shown = shownTags(L, id, card, !entry);
+      if (entry) L.setCardContext(target, entry, id);
+      else if (shown) {
+        for (const group of shown.groups) {
+          const copy = L.getGroup(shown.host, group)?.cloneNode(true);
+          if (copy instanceof HTMLElement) L.commitGroup(target, group, copy);
+        }
+        return { drawn: true, missing: false };
+      }
+      const place = (name) => {
+        const at = shown?.groups.findIndex((group) => group === L.normalizeGroup(name)) ?? -1;
+        return at < 0 ? L.GROUPS.length : at;
+      };
+      let missing = false;
+      for (const name of (pipeline?.rendererNames?.() ?? []).sort((a, b) => place(a) - place(b))) {
+        const renderer = pipeline?.getRenderer?.(name);
         if (!renderer || !renderer.isEnabled?.()) continue;
         try {
-          if (entry && renderer.renderFromServerCache) renderer.renderFromServerCache(target, entry, id);
-          else if (item && renderer.render) renderer.render(target, item, { renderTarget: target, stripRevision: pipeline.tagStripRevision?.() ?? null });
-          else if (renderer.renderFromCache) renderer.renderFromCache(target, id);
+          if (entry) renderer.renderFromServerCache?.(target, entry, id);
+          else if (data?.extras) renderer.render(target, data.facts, { ...data.extras, renderTarget: target });
+          else if (!renderer.renderFromCache?.(target, id)) missing = true;
         } catch (err) {
           console.warn(`${logPrefix} the item editor's sample could not draw ${name}:`, err);
         }
       }
-      return [...L.GROUPS].some((group) => L.hasGroup(target, group));
+      return { drawn: [...L.GROUPS].some((group) => L.hasGroup(target, group)), missing };
     }
     async function fetchItem(id) {
       try {
@@ -809,15 +820,23 @@
         return false;
       }
     }
-    async function lookFacts(id) {
+    async function itemData(id, whole = false) {
       try {
-        return await JE.tagPipeline?.itemLookFacts?.(id) ?? null;
+        const pipeline = JE.tagPipeline, facts = await pipeline?.itemLookFacts?.(id, whole);
+        return pipeline && facts ? { facts, extras: facts.Id ? await pipeline.itemExtras(facts) : null } : null;
       } catch {
         return null;
       }
     }
     function cardName(card) {
       return export14(card?.querySelector(".cardImageContainer[aria-label], .cardContent[aria-label]")?.getAttribute("aria-label")) ?? export14(card?.querySelector(".cardText")?.textContent?.trim());
+    }
+    function isWatched(item) {
+      const user = export11(item.UserData);
+      return !user.UnplayedItemCount && (user.Played === true || Number(user.PlayedPercentage) >= 100);
+    }
+    function hasTags(L, el) {
+      return [...el.closest("[data-id], [data-itemid]")?.querySelectorAll(".je-tag-host") ?? []].some((host) => [...L.GROUPS].some((group) => L.hasGroup(host, group)));
     }
     function itemOnPage(id, name, card, entry) {
       const type = export14(entry?.Type) ?? export14(card?.dataset.type), series = export14(entry?.SeriesId);
@@ -879,9 +898,10 @@
         }
       });
       const reading = options.item ? Promise.resolve(options.item) : fetchItem(id);
-      let item, admin, facts;
+      const held = serverEntry && opener && L.cardIdentity(opener) === id && hasTags(L, opener) ? { facts: serverEntry, extras: null } : null;
+      let item, admin, data;
       try {
-        [item, admin, facts] = await Promise.all([known ?? reading, serverMode || isAdministrator(), serverEntry ?? lookFacts(id), export4(JE)]);
+        [item, admin, data] = await Promise.all([known ?? reading, serverMode || isAdministrator(), held ?? itemData(id), export4(JE)]);
       } catch (err) {
         shell.close();
         throw err;
@@ -896,7 +916,8 @@
         return item ? refuse("tag_item_editor_unsupported") : refuse("panel_media_tags_load_failed", true);
       }
       opening = false;
-      const type = String(item.Type);
+      const type = String(item.Type), facts = data?.facts ?? null;
+      const watched = item.UserData && !opener?.closest?.(".card") ? isWatched(item) : !!itemCard?.querySelector(".playedIndicator");
       let name = String(item.Name || "");
       const seriesId = type === "Season" || type === "Episode" ? look.normalizeId(String(item.SeriesId || "")) : null;
       const hasSeries = type === "Series" || !!seriesId;
@@ -954,7 +975,7 @@
       const typeName = JE.t(vocabularyKey("type", type.toLowerCase()));
       shell.body.innerHTML = `
                 <div class="je-tie-side">
-                    <div class="je-tie-card" data-je-shape="${esc(shape)}" data-id="${esc(id)}" data-type="${esc(type)}" tabindex="0" aria-label="${tx("panel_media_tags_preview")}: ${esc(name || typeName)}"><div class="cardBox"><div class="je-tie-scalable cardScalable"></div><div class="cardText je-tie-card-title">${esc(name)}</div></div></div>
+                    <div class="je-tie-card" data-je-shape="${esc(shape)}" data-id="${esc(id)}" data-type="${esc(type)}"${watched ? " data-je-watched" : ""} tabindex="0" aria-label="${tx("panel_media_tags_preview")}: ${esc(name || typeName)}"><div class="cardBox"><div class="je-tie-scalable cardScalable"></div><div class="cardText je-tie-card-title">${esc(name)}</div></div></div>
                     <div><div class="je-tie-view je-tie-pills" role="group" aria-label="${tx("panel_media_tags_preview_view")}">
                         <button type="button" class="je-tie-pill" data-view="rest" aria-pressed="true">${tx("panel_settings_ui_tag_editor_preview_resting")}</button>
                         <button type="button" class="je-tie-pill" data-view="hover" aria-pressed="false">${tx("panel_settings_ui_tag_editor_preview_hover")}</button></div>
@@ -996,7 +1017,8 @@
           const hidden = !!JE.currentSettings?.tagsHideOnHover;
           previewSide.dataset.jeHideOnHover = String(hidden);
           hoverNote.hidden = !(active2 && hidden);
-        }
+        },
+        hides: () => !!JE.currentSettings?.tagsHideOnHover
       });
       const jump = must(dialog.querySelector("[data-tie-jump]"));
       const showPoster = (read2) => {
@@ -1024,11 +1046,19 @@
       }, { root: backdrop, threshold: 0 }) : null;
       const side = dialog.querySelector(".je-tie-side");
       if (sideWatch && side) sideWatch.observe(side);
-      const drawn = drawTags(target, id, serverEntry, serverEntry ? null : facts);
-      noteEl.hidden = drawn;
-      noteEl.textContent = drawn ? "" : JE.t("tag_item_editor_no_tags");
-      if (!drawn) dialog.querySelectorAll(".je-tie-view button").forEach((b) => {
-        b.disabled = true;
+      const showTags = (from) => {
+        const { drawn, missing } = drawTags(target, id, opener?.closest?.(".card") ?? null, from), more = missing && !!from;
+        noteEl.hidden = drawn || more;
+        noteEl.textContent = noteEl.hidden ? "" : JE.t("tag_item_editor_no_tags");
+        dialog.querySelectorAll(".je-tie-view button").forEach((b) => {
+          b.disabled = !drawn;
+        });
+        return more;
+      };
+      if (showTags(data)) void itemData(id, true).then((rest) => {
+        if (shell.isClosed()) return;
+        if (rest) L.clearCard(target);
+        showTags(rest);
       });
       let presentTimer = null;
       let dirty = false;

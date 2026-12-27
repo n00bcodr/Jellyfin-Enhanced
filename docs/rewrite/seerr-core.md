@@ -23,7 +23,7 @@ unchanged `component-scripts.json` order, to `client/src/features/seerr/core/`:
 `client/src/features/seerr/host-core.ts` is the only access to the legacy global:
 a structurally optional bridge (no assertions) naming each host API and
 sibling facade the group reads. Facade types for other owners are exported
-from `client/src/features/seerr/core/contract.ts`; status rules (`status.ts`),
+from `client/src/features/seerr/core/contract.ts`; status rules (`status.ts`), which seasons of a show are taken (`season-statuses.ts`, for the window and for Request More),
 decoders (`decode.ts`) and display rules (`display.ts`, `search-query.ts`,
 `override-rules.ts`) are pure and importable. No component manifest, shared
 contract, settings, locale, backend or other group was edited.

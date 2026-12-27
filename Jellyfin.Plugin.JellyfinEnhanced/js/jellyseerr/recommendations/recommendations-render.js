@@ -57,6 +57,9 @@
   var LOG_PREFIX = "🪼 Jellyfin Enhanced: Recommendations:";
   var PAGE_ID = "je-recommendations-page";
   var FILTER_MODULE = "recommendations";
+  function nameTvList(list) {
+    list.classList.toggle("itemsContainer-tv", document.documentElement.classList.contains("layout-tv"));
+  }
   function recommendationsHost() {
     const { JE } = discoveryHost();
     const own = discoveryContext(JE).own;
@@ -74,6 +77,51 @@
     const element2 = create.call(document, tag, is);
     if (element2.getAttribute("is") !== is) element2.setAttribute("is", is);
     return element2;
+  }
+
+  // client/src/features/shared/scroller.ts
+  function createScroller() {
+    const row = createCustomElement("div", "emby-scroller");
+    const insert = row.insertAdjacentHTML;
+    const pair = () => row.previousElementSibling?.classList.contains("emby-scrollbuttons") ? row.previousElementSibling : null;
+    row.insertAdjacentHTML = (position, html) => {
+      const former = position === "beforebegin" ? pair() : null;
+      if (former?.childElementCount === 0) return;
+      former?.remove();
+      insert.call(row, position, html);
+      const arrows = position === "beforebegin" ? pair() : null;
+      if (!arrows) return;
+      arrows.addEventListener("click", stepPastHidden, true);
+      let look = Reflect.get(arrows, "scrollHandler");
+      Object.defineProperty(arrows, "scrollHandler", { get: () => look ?? (() => {
+      }), set: (handler) => {
+        look = handler;
+      } });
+    };
+    return row;
+  }
+  var isMoved = (row) => row.scrollLeft !== 0 || !!row.getScrollPosition?.();
+  function hasArrows(row) {
+    const pair = row.previousElementSibling;
+    return !!pair?.classList.contains("emby-scrollbuttons") && pair.getClientRects().length > 0;
+  }
+  function stepPastHidden(event) {
+    const button = event.target instanceof Element ? event.target.closest(".emby-scrollbuttons-button") : null;
+    const row = button?.parentElement?.nextElementSibling;
+    const widths = Array.from(row?.querySelectorAll(".scrollSlider > *") ?? [], (card) => card.offsetWidth);
+    if (!button || !row?.scrollToPosition || !widths.includes(0)) return;
+    event.stopImmediatePropagation();
+    button.parentElement?.dispatchEvent(new MouseEvent("click", event));
+    const width = widths.find(Boolean), direction = document.documentElement.dir === "rtl" ? -1 : 1;
+    if (!width) return;
+    const at = (row.getScrollPosition?.() ?? 0) * direction, seen = row.offsetWidth;
+    const to = button.getAttribute("data-direction") === "left" ? at - Math.floor(seen / width) * width : at + seen;
+    row.scrollToPosition(Math.floor(to / width) * width * direction);
+  }
+  function measureAgain(inside) {
+    const row = inside?.closest(".emby-scroller");
+    if (row?.getScrollEventName?.() !== "scrollanimate" || document.documentElement.classList.contains("layout-tv")) return;
+    if (row.clientWidth > 0) row.scroller?.reload();
   }
 
   // client/src/core/ui/escape-html.ts
@@ -277,12 +325,16 @@
     };
     const left = makeButton("left");
     const right = makeButton("right");
+    let recounted = false;
     const measure = () => {
+      if (recounted && scroller.clientWidth > 0) {
+        recounted = false;
+        measureAgain(scroller);
+      }
       const canLeft = scroller.scrollLeft > 4;
-      const canRight = scroller.scrollLeft < scroller.scrollWidth - scroller.clientWidth - 4;
-      const items = scroller.firstElementChild;
-      const image = scroller.querySelector(".cardScalable");
-      const middle = items instanceof HTMLElement && image instanceof HTMLElement ? scroller.offsetTop + items.offsetTop + image.offsetTop + image.offsetHeight / 2 : null;
+      const canRight = !hasArrows(scroller) && scroller.scrollLeft < scroller.scrollWidth - scroller.clientWidth - 4;
+      const image = [...scroller.querySelectorAll(".cardScalable")].find((box) => box.getClientRects().length > 0)?.getBoundingClientRect();
+      const middle = image ? image.top + image.height / 2 - section.getBoundingClientRect().top : null;
       return () => {
         scroller.classList.toggle("je-fade-l", canLeft);
         scroller.classList.toggle("je-fade-r", canRight);
@@ -299,6 +351,16 @@
       if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
       owner?.disposers.push(() => observer.disconnect());
     }
+    const changes = new MutationObserver((records) => {
+      recounted || (recounted = records.some((record) => record.target !== section));
+      update();
+    });
+    for (const box of [section, scroller.firstElementChild]) if (box) changes.observe(box, { childList: true });
+    window.addEventListener("je-hidden-content-changed", update);
+    owner?.disposers.push(() => {
+      changes.disconnect();
+      window.removeEventListener("je-hidden-content-changed", update);
+    });
     update();
     owner?.disposers.push(() => {
       measuring.delete(measure);
@@ -306,12 +368,13 @@
   }
   function createRowShell() {
     const section = element("div", "verticalSection emby-scroller-container je-recommendations-section");
-    const scroller = createCustomElement("div", "emby-scroller");
-    scroller.className = "padded-top-focusscale padded-bottom-focusscale emby-scroller";
+    const scroller = createScroller();
+    scroller.className = "padded-top-focusscale padded-bottom-focusscale emby-scroller je-pad-left je-pad-right";
     scroller.dataset.horizontal = "true";
     scroller.dataset.centerfocus = "card";
     const items = createCustomElement("div", "emby-itemscontainer");
-    items.className = "focuscontainer-x itemsContainer scrollSlider je-pad-left je-pad-right";
+    items.className = "focuscontainer-x itemsContainer scrollSlider";
+    nameTvList(items);
     scroller.appendChild(items);
     return {
       section,
@@ -543,7 +606,7 @@
     }
     function correctRow(section, results, anyway) {
       const scroller = section.querySelector(".emby-scroller"), items = section.querySelector(".itemsContainer");
-      const keyed = section.contains(document.activeElement), inUse = keyed || section.matches(":hover") || (scroller?.scrollLeft ?? 0) > 0;
+      const keyed = section.contains(document.activeElement), inUse = keyed || section.matches(":hover") || !!scroller && isMoved(scroller);
       if (items) filterOf(JE).correctCards(items, results, { cardClass: "overflowPortraitCard", whole: anyway || !inUse });
       if (keyed && !section.contains(document.activeElement)) section.querySelector(FOCUSABLE)?.focus({ preventScroll: true });
       return section;
@@ -593,8 +656,8 @@
       const drawSoon = () => {
         if (titled || refused) drawFrame || (drawFrame = requestAnimationFrame(draw));
       };
-      const place = (title) => {
-        const spot = JE.core?.ui?.createSkeletonRows([title]) ?? element("div", "");
+      const place = (title, tiles = false) => {
+        const spot = JE.core?.ui?.createSkeletonRows([title], void 0, tiles) ?? element("div", "");
         spot.className = "je-pad-left je-pad-right";
         spot.removeAttribute("role");
         box.appendChild(spot);
@@ -626,9 +689,9 @@
       const shows = (kind) => part(P, "shownForType")(kind, filterOf(JE).getFilterMode(FILTER_MODULE));
       const places = new Map(part(P, "ROWS").filter((row) => shows(row.kind)).map((row) => [row, place(text(row.titleKey))]));
       const kinds = ["movie", "tv"].filter(shows);
-      const genrePlaces = kinds.map((kind) => [kind, place(text(kind === "movie" ? "recommendations_movie_genres" : "recommendations_tv_genres"))]);
-      if (shows("movie")) place(text("recommendations_studios"))(() => rows.createTileRow(text("recommendations_studios"), part(P, "STUDIOS"), "studio", owner));
-      if (shows("tv")) place(text("recommendations_networks"))(() => rows.createTileRow(text("recommendations_networks"), part(P, "NETWORKS"), "network", owner));
+      const genrePlaces = kinds.map((kind) => [kind, place(text(kind === "movie" ? "recommendations_movie_genres" : "recommendations_tv_genres"), true)]);
+      if (shows("movie")) place(text("recommendations_studios"), true)(() => rows.createTileRow(text("recommendations_studios"), part(P, "STUDIOS"), "studio", owner));
+      if (shows("tv")) place(text("recommendations_networks"), true)(() => rows.createTileRow(text("recommendations_networks"), part(P, "NETWORKS"), "network", owner));
       const last = /* @__PURE__ */ new Map(), genresDrawn = /* @__PURE__ */ new Map();
       let round = 0, renewing = false, unread = true;
       let pressed = 0;

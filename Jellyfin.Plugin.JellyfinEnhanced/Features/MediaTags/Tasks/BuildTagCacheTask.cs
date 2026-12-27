@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
+using MediaBrowser.Controller;
 using MediaBrowser.Model.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Hosting;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 {
@@ -19,12 +21,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         private readonly TagCacheService _tagCacheService;
         private readonly TagCacheMonitor _tagCacheMonitor;
         private readonly Logger _logger;
+        private readonly IServerApplicationHost _jellyfin;
 
-        public BuildTagCacheTask(TagCacheService tagCacheService, TagCacheMonitor tagCacheMonitor, Logger logger)
+        public BuildTagCacheTask(TagCacheService tagCacheService, TagCacheMonitor tagCacheMonitor, Logger logger, IServerApplicationHost jellyfin)
         {
             _tagCacheService = tagCacheService;
             _tagCacheMonitor = tagCacheMonitor;
             _logger = logger;
+            _jellyfin = jellyfin;
         }
 
         public string Name => "Refresh Tag Cache";
@@ -55,7 +59,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             };
         }
 
-        public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
+        public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
         {
             // Honor the "Server-Side Tag Cache" admin setting: when disabled, the
             // cache is fully out of service (released by the config transition
@@ -66,9 +70,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             {
                 _logger.Info("[TagCache] Server-Side Tag Cache is disabled; skipping cache refresh (tags will use batch fallback).");
                 progress.Report(100);
-                return Task.CompletedTask;
+                return;
             }
 
+            // The first start asks for the whole index, which reads every title: not before Jellyfin answers, and led by a
+            // thread of its own. The build itself still borrows shared threads for its pages and entries.
+            await JellyfinStart.DoneAsync(_jellyfin, cancellationToken).ConfigureAwait(false);
+            await OwnThread.Run(() => Refresh(progress, cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+
+        private void Refresh(IProgress<double> progress, CancellationToken cancellationToken)
+        {
             // Idle (nothing reads the cache): only look again for a reader — a
             // settings.json edited by hand raises no event. Found one: come back
             // with the same load and catch-up as turning the cache on.
@@ -85,7 +97,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 }
 
                 progress.Report(100);
-                return Task.CompletedTask;
+                return;
             }
 
             // Subscribe BEFORE building, not after: on the first run after
@@ -95,7 +107,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             // the rebuild lock is held) and apply to the new cache after the swap.
             _tagCacheMonitor.EnsureSubscribed();
             _tagCacheService.ReconcileCache(progress, cancellationToken);
-            return Task.CompletedTask;
         }
     }
 }

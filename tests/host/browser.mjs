@@ -32,7 +32,8 @@ try {
         camelAutoPause: body?.Settings?.autoPauseEnabled, legacyAutoPause: body?.AutoPauseEnabled });
     });
     try {
-      await page.goto(`${url}/web/index.html#!/login.html`, { waitUntil: 'domcontentloaded' });
+      // Not the address of the sign-in page: Jellyfin 12.4 would come back to it after the sign-in.
+      await page.goto(`${url}/web/`, { waitUntil: 'domcontentloaded' });
       const manual = page.getByRole('button', { name: /manual login|sign in manually/i });
       if (await manual.isVisible()) await manual.click();
       await page.getByLabel(/^User(name)?$/i).fill(username, { timeout: 45000 });
@@ -46,6 +47,9 @@ try {
       expect(payload.UserId).toBeTruthy();
       await page.waitForFunction(() => window.JellyfinEnhanced?.currentSettings && typeof window.JellyfinEnhanced?.showEnhancedPanel === 'function', null, { timeout: 60000 });
       if (fixture) {
+        // Bookmarks are loaded where they are needed (the player, their page), not at Home.
+        await page.waitForFunction(() => window.JellyfinEnhanced.initialized, null, { timeout: 60000 });
+        await page.evaluate(() => window.JellyfinEnhanced.loader.ensure(['bookmarks']));
         await page.waitForFunction(id => typeof window.JellyfinEnhanced?.bookmarks?.update === 'function'
           && typeof window.JellyfinEnhanced?.userConfig?.bookmarkRevision === 'string'
           && !!window.JellyfinEnhanced?.userConfig?.bookmark?.bookmarks?.[id], fixture.id);

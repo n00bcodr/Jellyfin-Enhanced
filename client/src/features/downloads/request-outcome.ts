@@ -1,4 +1,4 @@
-import { errorBody, mayHaveGoneThrough } from '../shared/seerr-failure';
+import { errorBody, mayHaveGoneThrough, seerrHasChanged } from '../shared/seerr-failure';
 
 /**
  * How long the page waits for approve, decline, remove and the options of a request. Longer than the server takes at worst
@@ -22,5 +22,6 @@ export function describeFailure(error: unknown, translate: ((key: string) => str
     if (mayHaveGoneThrough(error)) {
         return { unknown: true, text: translate?.('requests_action_outcome_unknown') || "Couldn't confirm the result. The action may have gone through. Refresh to check." };
     }
+    if (seerrHasChanged(error)) return { unknown: false, text: translate?.('seerr_changed') || errorBody(error).message || failed };
     return { unknown: false, text: (withReason && errorBody(error).message) || failed };
 }

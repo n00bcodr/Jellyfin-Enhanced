@@ -27,7 +27,7 @@
 
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say2, report) {
+  function createAnswerFirst(say2, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -44,6 +44,10 @@
         attempt(earlier);
       };
     }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -51,7 +55,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -59,20 +63,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text = press.failed(error);
+            if (text !== "") saved?.(Object(error));
             if (text) say2(text);
           });
+          saved?.();
         }
       }
     }
@@ -105,11 +113,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget
     };
   }
   function answerFirst(JE2) {
@@ -121,7 +125,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE2.stillSaving?.(callOff)
     );
     JE2.session?.onUserChange?.("answer-first", forget);
     return core.answerFirst = {
@@ -134,7 +139,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -288,6 +293,7 @@
     answers.press({
       key,
       state: enable,
+      own: true,
       show() {
         if (uncovered) {
           cover?.shield.end();

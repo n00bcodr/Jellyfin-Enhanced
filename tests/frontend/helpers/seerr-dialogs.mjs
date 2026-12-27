@@ -31,6 +31,7 @@ export function requestDialogs(t, je = {}) {
     dialogs: () => [...h.document.querySelectorAll('.jellyseerr-season-modal')],
     open: {
       movie: () => ui.showMovieRequestModal(7, 'Film', null),
+      fourK: () => ui.showMovieRequestModal(7, 'Film', null, true),
       season: () => ui.showSeasonSelectionModal(42, 'tv', 'Show', null),
       collection: () => ui.showCollectionRequestModal(9, 'Saga'),
     },

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHarness, loadKeyCombo } from '../helpers/harness.mjs';
 import { chromeJs } from './helpers.mjs';
 import { everyPageCore } from '../helpers/every-page-core.mjs';
+import { settle } from '../helpers/runtime/clock.mjs';
 
 function events(t, { settings = {}, config = {}, video = true } = {}) {
   const calls = [];
@@ -213,6 +214,21 @@ test('events: letters typed in an open list or menu pick an entry there and are 
   }
   assert.deepEqual(h.names(), []); assert.equal(h.window.location.hash, '#!/home');
   h.document.activeElement.blur(); assert.equal(h.key('h').defaultPrevented, true, 'with the menu left they work again');
+});
+
+test('events: ? pressed again, or held down, while the code of the settings is on its way asks for them once', async t => {
+  const h = events(t); let arrive;
+  const code = new Promise(resolve => { arrive = resolve; }), real = h.JE.showEnhancedPanel;
+  h.JE.initializeEnhancedScript(); h.calls.length = 0;
+  h.JE.showEnhancedPanel = Object.assign(() => code.then(real), { jeLazyGroup: 'settings' }); // What the loader leaves in its place.
+  h.document.body.insertAdjacentHTML('beforeend', '<div class="drawer"></div>');
+  Object.assign(h.JE.helpers, { debounce: run => run, onBodyMutation: (_name, run) => run(), getSidebarContainer: () => h.document.querySelector('.drawer') });
+  h.load('enhanced/settingspanel/ui-entry-points.js');
+  h.JE.addPluginMenuButton();
+  h.key('?'); h.key('?'); h.key('?', { repeat: true });
+  h.document.getElementById('jellyfinEnhancedSettingsLink').click(); await settle(); // Its own built file: it knows of the others all the same.
+  h.JE.showEnhancedPanel = real; arrive(); await code; await null;
+  assert.deepEqual(h.names(), ['panel'], 'a second call would close them again');
 });
 
 test('events: ? leaves a window that keeps the focus alone, and opens the settings everywhere else', t => {

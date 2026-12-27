@@ -124,9 +124,40 @@
     }
   }
 
+  // client/src/bootstrap/loader/keys.ts
+  var isRecord = (value) => typeof value === "object" && value !== null;
+
+  // client/src/host/jellyfin-pages-host.ts
+  var isClient = (value) => isRecord(value) && ["getQueryCache", "getQueryData", "setQueryData", "removeQueries", "refetchQueries"].every((name) => typeof value[name] === "function");
+  function queryClient() {
+    const root = document.getElementById("reactRoot");
+    const key = root && Object.keys(root).find((name) => name.startsWith("__reactContainer$"));
+    let fiber = key ? root[key] : null;
+    for (let steps = 0; fiber && steps < 30; fiber = fiber.child, steps++) {
+      const client = fiber.memoizedProps?.client;
+      if (isClient(client)) return client;
+    }
+    return null;
+  }
+  var storing = /* @__PURE__ */ new WeakSet();
+  function storeSavedSettings(api) {
+    const save = api?.updateDisplayPreferences;
+    if (!api || !save || storing.has(api)) return;
+    storing.add(api);
+    api.updateDisplayPreferences = function(id, settings, userId, client, ...rest) {
+      try {
+        const kept = queryClient()?.getQueryCache().find?.({ queryKey: ["User", userId, "DisplayPreferences", id, client] });
+        if (kept?.state.data && kept.state.status === "success" && kept.state.fetchStatus === "idle") kept.setState?.({ data: settings });
+      } catch (error) {
+        console.warn("🪼 Jellyfin Enhanced: a reload may bring back what this Jellyfin setting was before:", error);
+      }
+      return save.call(this, id, settings, userId, client, ...rest);
+    };
+  }
+
   // client/src/host/session-host.ts
   function forgetOthers(userId) {
-    for (const toast of document.querySelectorAll(".jellyfin-enhanced-toast")) toast.remove();
+    for (const toast of document.querySelectorAll(`.jellyfin-enhanced-toast${userId ? "" : ":not(.je-after-sign-out)"}`)) toast.remove();
     try {
       for (const key of Object.keys(sessionStorage)) {
         if (key.startsWith("je-discovery-resolution") && !(userId && key.includes(`:${userId}:`))) sessionStorage.removeItem(key);
@@ -170,8 +201,10 @@
     je.session = runtime.session;
     runtime.session.checkNow("startup");
     installAuthHook();
+    storeSavedSettings(host.ApiClient);
     je.core?.navigation?.onNavigate(() => {
       installAuthHook();
+      storeSavedSettings(host.ApiClient);
       runtime.session.checkNow("navigate");
     });
     window.setInterval(() => {

@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bootLoader, TAB_MODULES } from '../helpers/loader-harness.mjs';
+import { bootLoader, BOOT_MODULES, TAB_MODULES } from '../helpers/loader-harness.mjs';
 import { bootstrapFixture, USER_A } from '../contracts/fixtures.mjs';
 
 // The menus of Plugin Pages and Custom Tabs on a page that stays open (client/src/bootstrap/loader/plugin-menus.ts,
-// docs/rewrite/live.md). Both plugins' scripts are modelled on Plugin Pages 3.0 and Custom Tabs 0.3: what they draw, when,
-// and what they keep.
+// docs/rewrite/live.md); drawing them anew (features/chrome/plugin-menus.ts) comes with the first change that concerns them.
+// Both plugins' scripts are modelled on Plugin Pages 3.0 and Custom Tabs 0.3: what they draw, when, and what they keep.
+const SCRIPT = 'extras/plugin-icons.js', MODULES = [...TAB_MODULES, SCRIPT], GROUPS = [{ id: 'dashboard', after: [], modules: [SCRIPT] }];
 const wait = ms => new Promise(resolve => { setTimeout(resolve, ms); });
 const CALENDAR = { Id: 'Jellyfin.Plugin.JellyfinEnhanced.CalendarPage', Url: '/JellyfinEnhanced/calendarPage', DisplayText: 'Calendar' };
 const OTHER = { Id: 'Other.Page', Url: '/Other/page', DisplayText: 'Other' };
@@ -76,19 +77,19 @@ const home = panels => `<header></header><div class="mainDrawer-scrollContainer"
   <div class="emby-tabs-slider"><button class="emby-tab-button" data-index="0"></button><button class="emby-tab-button" data-index="1"></button></div>
   <main><div class="tabContent pageTabContent is-active" id="homeTab" data-index="0"></div><div class="tabContent pageTabContent" id="favoritesTab" data-index="1"></div>${panels}</main>`;
 
-async function open(t, { publicConfig = {}, pages, tabs, modern = false, hash = '#/home', real }) {
-  const server = { publicConfig, pages: pages ?? [], tabs: tabs ?? [], config: 0, answers: 0, asked: [] };
+async function open(t, { publicConfig = {}, pages, tabs, modern = false, hash = '#/home', real = BOOT_MODULES, expectedConsoleErrors, bundle, file }) {
+  const server = { publicConfig, pages: pages ?? [], tabs: tabs ?? [], config: 0, answers: 0, asked: [], build: '1.2.3-build123', start: 'start' };
   let say;
-  const stamp = () => `1.2.3-build123,start.${server.config},start.0`;
+  const stamp = () => `${server.build},${server.start}.${server.config},${server.start}.0`;
   const page = bootLoader(t, {
-    manifest: TAB_MODULES, groups: [], real, url: `http://jellyfin.test/web/index.html${hash}`,
+    manifest: MODULES, groups: GROUPS, real: [...real, SCRIPT], expectedConsoleErrors, bundle, file, url: `http://jellyfin.test/web/index.html${hash}`,
     // (Its server part puts the classic layout's panels into Home's own markup.)
     html: home(tabs && !modern ? tabs.map((_, i) => `<div class="tabContent pageTabContent" id="customTab_${i}" data-index="${i + 2}"></div>`).join('') : ''),
     apiClient: { _sdk: { webSocket: { socket: { readyState: 1 }, onStatusChange() {} } }, subscribe(_types, callback) { say = callback; } },
     ajax(path) {
       const name = path.replace(/^\/(JellyfinEnhanced\/)?/, '');
       if (name !== 'bootstrap') server.asked.push(name);
-      if (name === 'bootstrap') return bootstrapFixture({ UserId: USER_A, PublicConfig: { ...server.publicConfig }, HasPluginPages: !!pages, HasCustomTabs: !!tabs, Live: { Stamp: stamp(), Answers: `start.${server.answers}` }, ComponentScripts: TAB_MODULES, ComponentGroups: [] });
+      if (name === 'bootstrap') return bootstrapFixture({ UserId: USER_A, PublicConfig: { ...server.publicConfig }, HasPluginPages: !!pages, HasCustomTabs: !!tabs, Live: { Stamp: stamp(), Answers: `${server.start}.${server.answers}` }, ComponentScripts: MODULES, ComponentGroups: GROUPS });
       if (name === 'CustomTabs/Config') return server.tabs;
       if (name === 'PluginPages/User') return { Items: server.pages, TotalRecordCount: server.pages.length, StartIndex: 0 };
       if (name === 'live') return stamp();
@@ -107,16 +108,18 @@ async function open(t, { publicConfig = {}, pages, tabs, modern = false, hash = 
   await wait(2000);
   server.asked.length = 0;
   return Object.assign(page, { server,
+    /** How often what draws the menus was asked for. */
+    asks: () => page.asked.filter(ids => ids.split(',').includes('dashboard')).length,
     links: () => [...document.querySelectorAll('[data-plugin-pages]')].filter(link => window.getComputedStyle(link).display !== 'none').map(link => link.textContent),
     tabs: () => [...document.querySelectorAll('[id^="customTabButton_"]')].map(tab => tab.textContent),
     panels: () => [...document.querySelectorAll('main .tabContent[id^="customTab_"]')].map(panel => `${panel.dataset.index}:${panel.firstElementChild?.className ?? ''}`),
     active: () => [...document.querySelectorAll('.is-active')].map(panel => panel.id),
-    /** An administrator saved: `publicConfig` differs, or only what the server works out (`answers`). */
-    async save(publicConfig = null) {
+    /** An administrator saved: `publicConfig` differs, or only what the server works out (`answers`). `heard`: the stamp the page hears of it, when it is not the one of the answer. */
+    async save(publicConfig = null, heard = null) {
       server.asked.length = 0;
       if (publicConfig) Object.assign(server.publicConfig, publicConfig); else server.answers++;
       server.config++;
-      say({ Data: { JeLive: stamp() } });
+      say({ Data: { JeLive: heard ?? stamp() } });
       await wait(3000);
     } });
 }
@@ -168,7 +171,7 @@ test('Plugin Pages is not asked for a change that is none of its own, nor before
   const page = await open(t, { pages: [CALENDAR], publicConfig: { CalendarPageEnabled: true, CalendarUsePluginPages: true } });
   await page.save({ ShowAwards: true });
   await page.save();
-  assert.deepEqual(page.server.asked, []);
+  assert.deepEqual([page.server.asked, page.asks()], [[], 0]);
   page.document.querySelector('.pluginMenuOptions').remove();
   await page.save({ BookmarksUsePluginPages: true });
   assert.deepEqual(page.server.asked, []);
@@ -244,4 +247,61 @@ test('a tab of JE that goes while somebody has it open: Home is shown, and the a
   window.addEventListener('hashchange', () => went.push(window.location.hash));
   await page.save({ ActivityFeedUseNativeTab: false });
   assert.deepEqual([page.active(), went], [['homeTab'], ['#/home']]);
+});
+
+test('without the two plugins no change loads what draws their menus; with one it is loaded once', async t => {
+  const without = await open(t, { publicConfig: { CalendarPageEnabled: true, ActivityFeedEnabled: true } });
+  await without.save({ CalendarUsePluginPages: true, ActivityFeedUseCustomTabs: true });
+  await without.save();
+  assert.equal(without.asks(), 0);
+  const page = await open(t, { pages: [OTHER], publicConfig: { CalendarPageEnabled: true, CalendarUsePluginPages: false } });
+  assert.equal(page.asks(), 0);
+  for (const pages of [[OTHER, CALENDAR], [OTHER]]) {
+    page.server.pages = pages;
+    await page.save({ CalendarUsePluginPages: pages.includes(CALENDAR) });
+  }
+  assert.deepEqual([page.links(), page.asks()], [['Other'], 1]);
+});
+
+test('when what draws the menus did not come they stay as they are, and a later change asks for it again', async t => {
+  let down = true;
+  const page = await open(t, { pages: [OTHER, CALENDAR], publicConfig: { CalendarPageEnabled: true, CalendarUsePluginPages: true }, expectedConsoleErrors: [/redrawPluginMenus/, /Failed to load/],
+    bundle: ids => (down && ids?.includes('dashboard') ? { fail: true } : undefined), file: name => (down && name === SCRIPT ? 'error' : 'ok') });
+  page.server.pages = [OTHER];
+  await page.save({ CalendarUsePluginPages: false });
+  assert.deepEqual([page.asks(), page.links()], [1, ['Other']], 'what is not to be there is hidden all the same');
+  down = false;
+  page.server.pages = [OTHER, CALENDAR];
+  await page.save({ CalendarUsePluginPages: true });
+  assert.deepEqual([page.asks(), page.links()], [2, ['Other', 'Calendar']]);
+});
+
+test('several changes before it has come draw the menus once, as the last of them left the lists', async t => {
+  let come = () => {};
+  const hold = new Promise(resolve => { come = resolve; });
+  const page = await open(t, { pages: [OTHER], tabs: [marker('other')], publicConfig: { CalendarPageEnabled: true, CalendarUsePluginPages: false, CalendarUseCustomTabs: false },
+    bundle: ids => (ids?.includes('dashboard') ? { hold } : undefined) });
+  page.server.pages = [OTHER, CALENDAR];
+  await page.save({ CalendarUsePluginPages: true });
+  page.server.tabs = [marker('other'), marker('calendar')];
+  // Nothing of JE's own differs now: this one alone would not have the links drawn.
+  await page.save();
+  assert.deepEqual([page.asks(), page.links(), page.tabs()], [1, ['Other'], ['other']]);
+  page.server.asked.length = 0;
+  const drawn = [], watcher = new page.window.MutationObserver(records => drawn.push(...records.flatMap(record => [...record.addedNodes]).filter(node => node.id === 'customTabButton_1')));
+  watcher.observe(page.document.body, { childList: true, subtree: true });
+  come();
+  await wait(100);
+  assert.deepEqual([page.server.asked.filter(what => what === 'drawn anew').length, drawn.length], [1, 1]);
+  assert.deepEqual([page.links(), page.tabs()], [['Other', 'Calendar'], ['other', 'calendar']]);
+});
+
+test('after an update of the plugin an open page asks for nothing of its old build, which would have it load itself again at once', async t => {
+  for (const heard of [null, '1.2.3-build123,start.1,start.0']) {
+    const page = await open(t, { pages: [OTHER, CALENDAR], tabs: [marker('other')], publicConfig: { CalendarPageEnabled: true, CalendarUsePluginPages: true } });
+    Object.assign(page.server, { build: '1.2.4-build124', start: 'again' });
+    await page.save(null, heard);
+    await page.save({ CalendarPageEnabled: false });
+    assert.deepEqual([page.asks(), page.links()], [0, ['Other']], heard ? 'heard of before the update, fetched after it' : 'heard of after it');
+  }
 });

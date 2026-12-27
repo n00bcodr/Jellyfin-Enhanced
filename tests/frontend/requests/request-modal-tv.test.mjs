@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../helpers/harness.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
 
 function setup(t, tv) {
   const h = createHarness({ JE: { t: key => key, escapeHtml: value => String(value) } });
@@ -38,6 +39,19 @@ test('TV layout opens an in-dialog list for a select and applies the choice', t 
   assert.equal(changes, 1);
   assert.equal(created.modalElement.querySelector('.jellyseerr-tv-picker'), null);
   assert.equal(h.document.activeElement, select);
+});
+
+test('OK held too long on a select neither chooses from the list it opened nor opens the list again', t => {
+  const { h, created, select } = setup(t, true), list = () => created.modalElement.querySelector('.jellyseerr-tv-picker');
+  select.focus();
+  pressEnter(h);
+  pressEnter(h, true);
+  assert.ok(list(), 'the list stays open');
+  list().children[1].focus();
+  pressEnter(h);
+  assert.deepEqual([select.value, h.document.activeElement], ['2', select]);
+  pressEnter(h, true);
+  assert.equal(list(), null, 'the list stays closed');
 });
 
 test('Back closes only the list and not the dialog', t => {

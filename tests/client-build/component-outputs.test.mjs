@@ -2,6 +2,10 @@
 // restructure-base plus the approved additions, and nothing else.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { checkCheckout, componentOutputProblems, readApproved } from '../../scripts/check-component-outputs.mjs';
 
 const SHA = 'abcaa16d21dc3a02b2f524b8b7565360c8d6878e';
@@ -57,7 +61,45 @@ test('the approved list must say which upstream commit and why', () => {
   assert.throws(() => readApproved({}), /additions/);
 });
 
-test('this checkout passes against restructure-base', () => {
-  const { problems } = checkCheckout(new URL('../..', import.meta.url).pathname);
-  assert.deepEqual(problems, []);
+const here = checkCheckout(new URL('../..', import.meta.url).pathname);
+test('this checkout passes against restructure-base', t => {
+  for (const note of here.notes) t.diagnostic(note);
+  assert.deepEqual(here.problems, []);
+});
+
+test('every approved addition was looked for in its upstream commit', t => {
+  if (here.unfetched.length) t.skip(`${here.unfetched.length} not checked: this clone does not have the upstream commits`);
+});
+
+/** A small checkout with the kept copy of the base's lists; with a repository of its own that has the tag, or with none. */
+function checkout(t, { tag }) {
+  const root = mkdtempSync(join(tmpdir(), 'je-outputs-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (path, content) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), JSON.stringify(content)); };
+  put('Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json', ['// a note', 'a.js', 'b.js']);
+  put('client/entries/core.json', { 'js/a.js': 'client/src/a.ts', 'js/b.js': 'client/src/b.ts' });
+  put('scripts/component-outputs-approved.json', { additions: [] });
+  put('scripts/component-outputs-base.json', { scripts: ['// a note', 'a.js', 'b.js'], entries: { 'client/entries/core.json': ['js/a.js', 'js/b.js'] } });
+  if (tag) for (const args of [['init', '--quiet'], ['add', '-A'], ['commit', '--quiet', '-m', 'base'], ['tag', 'restructure-base']]) {
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'maintenance.auto=false', ...args], { cwd: root });
+  }
+  return { root, put };
+}
+
+test('a copy without the tag is held against the lists the repository keeps of it, and says so', t => {
+  const { root, put } = checkout(t, { tag: false });
+  const same = checkCheckout(root);
+  assert.deepEqual(same.problems, []);
+  assert.match(same.notes.join('\n'), /no tag restructure-base/);
+  put('client/entries/core.json', { 'js/a.js': 'client/src/a.ts' });
+  assert.match(checkCheckout(root).problems.join('\n'), /js\/b\.js was removed or renamed/);
+});
+
+test('where the tag is, the kept lists must be the tag\'s, and the tag\'s count', t => {
+  const { root, put } = checkout(t, { tag: true });
+  assert.deepEqual(checkCheckout(root), { problems: [], notes: [], unfetched: [] });
+  put('client/entries/core.json', { 'js/a.js': 'client/src/a.ts' });
+  put('scripts/component-outputs-base.json', { scripts: ['// a note', 'a.js', 'b.js'], entries: { 'client/entries/core.json': ['js/a.js'] } });
+  assert.match(checkCheckout(root).problems.join('\n'), /component-outputs-base\.json is not what restructure-base holds/);
+  assert.match(checkCheckout(root).problems.join('\n'), /js\/b\.js was removed or renamed/);
 });

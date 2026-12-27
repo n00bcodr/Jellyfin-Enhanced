@@ -10,7 +10,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
     /// </summary>
     internal static class SeerrUserPages
     {
-        private const int PageSize = 1000;
+        internal const int PageSize = 1000;
 
         // 100,000 users: an address that answers full pages for ever is not read for ever.
         private const int MaxPages = 100;

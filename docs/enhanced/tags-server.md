@@ -188,7 +188,7 @@ Use Tag Styles to recolour poster tags without writing CSS. You pick a preset, t
 3. Pick a **Preset**. It applies straight away and keeps any group or tag colours you set. The presets are always shown. Under the group tabs, **Preset for this group** gives one group its own preset (for example the Poster preset on Status only); **Same as the design** follows the main one.
 4. Choose a group tab (**Quality**, **Age**, **Rating**, **Genre**, **Status**, **Language**, **Awards**, **Logos**, **Custom**), then **Whole group** or one tag.
 5. Set **Background**, **Border** and **Text** with a swatch or any colour, and an **Opacity** of 40–100% on its own row. Watch the contrast badge and the preview; every status badge can be coloured, not only the first few.
-6. Each edit saves on its own. Refresh web clients to see the change; native posters redraw the next time they load.
+6. Each edit saves on its own. Open web pages follow by themselves; native posters redraw the next time they load.
 
 ![Picking a preset, colouring the Quality group and checking contrast in the Tag Styles editor](../images/admin/tag-styles.gif)
 

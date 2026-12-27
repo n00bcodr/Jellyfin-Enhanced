@@ -3,11 +3,19 @@
 (() => {
   // client/src/host/context.ts
   function featureContext(feature, core, slots) {
-    const shared = core.core?.featureContext;
-    if (typeof shared !== "function") {
+    const shared3 = core.core?.featureContext;
+    if (typeof shared3 !== "function") {
       throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
     }
-    return shared(feature, core, slots);
+    return shared3(feature, core, slots);
+  }
+  function sharedModule(id) {
+    const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
+    if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
+    return namespace;
+  }
+  function sharedExport(namespace, name) {
+    return namespace[name];
   }
 
   // client/src/features/seerr/origin.ts
@@ -130,6 +138,41 @@
     return `#!/details?id=${encodeURIComponent(itemId)}`;
   }
 
+  // client/generated-shared/stub/client/src/features/seerr/core/status.ts
+  var shared = /* @__PURE__ */ sharedModule("features/seerr/core/status");
+  var export1 = /* @__PURE__ */ sharedExport(shared, "MEDIA");
+  var export2 = /* @__PURE__ */ sharedExport(shared, "REQUEST");
+  var export4 = /* @__PURE__ */ sharedExport(shared, "effectiveMediaStatus");
+  var export9 = /* @__PURE__ */ sharedExport(shared, "isRequestable");
+
+  // client/src/features/seerr/core/season-statuses.ts
+  function seasonStatuses(info, is4k, jellyfinSeasonMap2) {
+    const statuses = /* @__PURE__ */ new Map();
+    for (const season of info?.seasons ?? []) {
+      const status = is4k ? season.status4k : season.status;
+      if (typeof status === "number" && typeof season.seasonNumber === "number") statuses.set(
+        season.seasonNumber,
+        export4(status, (is4k ? info?.jellyfinMediaId4k : info?.jellyfinMediaId) || null, jellyfinSeasonMap2, season.seasonNumber)
+      );
+    }
+    for (const request of info?.requests ?? []) {
+      if (!!request.is4k !== is4k) continue;
+      if (request.status === export2.DECLINED || request.status === export2.COMPLETED) continue;
+      for (const season of request.seasons ?? []) {
+        if (typeof season.seasonNumber !== "number") continue;
+        const requestStatus = request.status ?? season.status;
+        const active = requestStatus === export2.PENDING ? export1.PENDING : requestStatus === export2.APPROVED || requestStatus === export2.FAILED ? export1.PROCESSING : null;
+        const media = statuses.get(season.seasonNumber);
+        if (active !== null && (export9(media) || media === export1.PENDING && active === export1.PROCESSING)) statuses.set(season.seasonNumber, active);
+      }
+    }
+    return statuses;
+  }
+
+  // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
+  var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
+  var export19 = /* @__PURE__ */ sharedExport(shared2, "isMediaInfo");
+
   // client/src/features/seerr/details/domain/seasons.ts
   function seasonNumberOf(season) {
     return num(season.seasonNumber);
@@ -154,23 +197,6 @@
     if (guarded) return guarded;
     const date = str(season.airDate);
     return date && isIsoDate(date) ? date.slice(0, 4) : "";
-  }
-  function mergeSeasonStatuses(requests, tmdbId, mediaSeasons) {
-    const statuses = /* @__PURE__ */ new Map();
-    const note = (season) => {
-      const number = num(season.seasonNumber);
-      if (number === void 0) return;
-      const status = num(season.status);
-      const previous = statuses.get(number);
-      if (!previous || status !== void 0 && status > previous) statuses.set(number, status);
-    };
-    for (const request of records(requests)) {
-      const media = record(request.media);
-      if (request.type !== "tv" || !media || String(media.tmdbId) !== String(tmdbId)) continue;
-      records(request.seasons).forEach(note);
-    }
-    records(mediaSeasons).forEach(note);
-    return statuses;
   }
   function requestableSeasons(details) {
     const numbers = [];
@@ -199,28 +225,25 @@
   }
 
   // client/src/features/seerr/details/domain/request-more.ts
-  var NO_SEASON = {};
-  function createSeasonQuestion(rules, details) {
-    const seasons = requestableSeasons(details);
-    const mediaInfo = record(details.mediaInfo);
-    const jellyfinMediaId = filled(mediaInfo?.jellyfinMediaId);
-    const everySeason = Object.fromEntries(seasons.map((number) => [number, true]));
-    const statusesWith = (requests) => mergeSeasonStatuses(requests, details.id, mediaInfo?.seasons);
-    const requestable = (statuses, presence) => seasons.some((number) => rules.isRequestable(rules.effectiveMediaStatus(statuses.get(number), jellyfinMediaId, presence, number)));
-    const requestsCouldDecide = (presence) => [[], ...Object.values(rules.REQUEST).map((status) => [
-      { type: "tv", media: { tmdbId: details.id }, seasons: seasons.map((seasonNumber) => ({ seasonNumber, status })) }
-    ])].some((requests) => requestable(statusesWith(requests), presence));
+  function createSeasonQuestion(details) {
+    const info = export19(details.mediaInfo) ? details.mediaInfo : null, seasons = requestableSeasons(details);
+    const requestable = (presence) => {
+      const statuses = seasonStatuses(info, false, presence);
+      return seasons.some((number) => export9(statuses.get(number)));
+    };
+    const complete = (presence) => {
+      const statuses = seasonStatuses(info, false, presence);
+      return seasons.every((number) => statuses.get(number) === export1.AVAILABLE || statuses.get(number) === export1.PARTIALLY_AVAILABLE);
+    };
+    const jellyfinMediaId = info?.jellyfinMediaId || null;
     return {
-      seasons,
-      jellyfinMediaId,
-      statusesWith,
       requestable,
-      /** False when no request list can make a season requestable, given these seasons in Jellyfin; null: it may lack them all. */
-      needsRequests: (presence) => requestsCouldDecide(presence ?? NO_SEASON),
-      /** Whether the request list decides whatever Jellyfin has, so that it has to be read first. */
-      needsRequestsWhateverJellyfinHas: () => requestsCouldDecide(everySeason),
-      /** Whether the answer for these statuses depends on which seasons Jellyfin has. */
-      presenceDecides: (statuses) => requestable(statuses, NO_SEASON) !== requestable(statuses, everySeason)
+      complete,
+      /**
+       * The show in Jellyfin when the answer depends on which of its seasons are there, else null. Seerr keeps a season
+       * available after it left the library, and the show's id only tells when the whole show went.
+       */
+      decidedBy: jellyfinMediaId && requestable({}) !== requestable(Object.fromEntries(seasons.map((number) => [number, true]))) ? jellyfinMediaId : null
     };
   }
 
@@ -378,8 +401,8 @@
     const available = status === media?.AVAILABLE && !!seasonId || status === media?.PARTIALLY_AVAILABLE || !status && !!seasonId;
     const available4k = status4k === media?.AVAILABLE && !!seasonId4k || status4k === media?.PARTIALLY_AVAILABLE || !status4k && !!seasonId4k;
     const pills = [];
-    if (available) pills.push(seasonChip("available", hidden ? null : seasonId, "Available"));
-    if (available4k) pills.push(seasonChip("available-4k", hidden ? null : seasonId4k ?? seasonId, "4K Available"));
+    if (available) pills.push(seasonChip("available", hidden ? null : seasonId, escapeHtml(t("jellyseerr_btn_available", "Available"))));
+    if (available4k) pills.push(seasonChip("available-4k", hidden ? null : seasonId4k ?? seasonId, `4K ${escapeHtml(t("jellyseerr_btn_available", "Available"))}`));
     return pills.length ? `<div class="season-links">${pills.join("")}</div>` : "";
   }
   async function fetchJellyfinSeasonMap(seriesId) {
@@ -460,7 +483,7 @@
     }
     await load(0);
   }
-  async function fetchSeasonPresence(seriesId, signal, { timeoutMs, throwAway } = {}) {
+  async function fetchSeasonPresence(seriesId, signal, throwAway = false) {
     const client = apiClient();
     const userId = client.getCurrentUserId();
     if (!userId || !JE.core?.api) return null;
@@ -471,32 +494,28 @@
         IncludeItemTypes: "Season",
         Recursive: false,
         Fields: "IndexNumber"
-      }), { skipRetry: true, ...signal && { signal }, ...timeoutMs && { timeoutMs } }));
+      }), { skipRetry: true, ...signal && { signal } }));
     } catch (error) {
       if (throwAway && isAway(error)) throw error;
       return null;
     }
   }
-  var SEASON_LOOKUP_HEAD_START_MS = 3e3;
   async function checkForUnrequestedSeasons(details, signal, options) {
-    if (!isRecord(details)) return false;
+    if (!isRecord(details) || signal?.aborted) return false;
+    let presence = null;
+    const ask = async (of) => {
+      const question = createSeasonQuestion(of);
+      if (question.decidedBy) presence ?? (presence = await fetchSeasonPresence(question.decidedBy, signal, options?.throwOnError));
+      return question;
+    };
     try {
-      const { seerrStatus } = JE;
-      const coreApi = JE.core?.api;
-      if (!seerrStatus || !coreApi) throw new Error("Seerr status or core API unavailable");
-      const question = createSeasonQuestion(seerrStatus, details);
-      const { seasons, jellyfinMediaId } = question;
-      if (seasons.length === 0 || signal?.aborted) return false;
-      if (!question.needsRequests(null)) return false;
-      if (jellyfinMediaId && !question.needsRequestsWhateverJellyfinHas()) {
-        const presence2 = await fetchSeasonPresence(jellyfinMediaId, signal, { timeoutMs: SEASON_LOOKUP_HEAD_START_MS });
-        if (signal?.aborted || !question.needsRequests(presence2)) return false;
+      let question = await ask(details);
+      if (options?.anew && !signal?.aborted && !question.complete(presence)) {
+        const now = await options.anew();
+        if (!isRecord(now)) return false;
+        question = await ask(now);
       }
-      const reply = await coreApi.plugin("/jellyseerr/request?take=500&skip=0&filter=all", { skipRetry: true, ...signal && { signal } });
-      const statuses = question.statusesWith(records(record(reply)?.results));
-      const decides = jellyfinMediaId !== null && question.presenceDecides(statuses);
-      const presence = decides ? await fetchSeasonPresence(jellyfinMediaId, signal, { throwAway: options?.throwOnError === true }) : null;
-      return !signal?.aborted && question.requestable(statuses, presence);
+      return !signal?.aborted && question.requestable(presence);
     } catch (error) {
       if (signal?.aborted) return false;
       if (options?.throwOnError) throw error;

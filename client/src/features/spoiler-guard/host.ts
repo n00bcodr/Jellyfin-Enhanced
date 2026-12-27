@@ -4,6 +4,7 @@ import type { Lifecycle } from '../../core/lifecycle';
 import type { AnswerFirst } from '../../core/answer-first';
 import type { RequestOptions } from '../../core/api/types';
 import type { SpoilerBlurUserPrefs } from '../../contracts/generated';
+import type { FocusUi } from '../shared/modal-focus';
 import { featureContext, type FeatureContext } from '../../host/context';
 export type Prefs = Partial<SpoilerBlurUserPrefs> & Record<string, boolean | null | undefined>;
 export interface MutationResult { promoted?: string; removedFrom?: string; jellyfinId?: string; removed?: boolean; prefs?: Prefs; movieIds?: string[] }
@@ -16,6 +17,10 @@ export interface SpoilerSurface {
     whenLoaded: () => Promise<void>;
     isStateLoaded: () => boolean;
     isLoadOk: () => boolean;
+    /** The stored list is damaged: the server refuses it until it is repaired, or started anew by its owner. */
+    isDamaged: () => boolean;
+    /** Has the server go on with what it can still read of a damaged list, and reads that. False when it did not work. */
+    startAnew: () => Promise<boolean>;
     isLoaded: () => boolean;
     hasAnyState: () => boolean;
     everGuarded: () => boolean;
@@ -76,7 +81,7 @@ export interface SpoilerHost {
  internals?: { spoilerGuard?: Partial<SpoilerSurface> };
  session?: Session;
  pluginConfig?: { SpoilerBlurEnabled?: boolean; SpoilerStripReviews?: boolean; SpoilerKeepSeasonPosters?: boolean; SpoilerStripSeriesOverview?: boolean; SpoilerStripOverview?: boolean; SpoilerStripTags?: boolean; SpoilerStripChapters?: boolean; SpoilerStripTaglines?: boolean; SpoilerStripRatings?: boolean; SpoilerStripPremiereDate?: boolean; SpoilerReplaceTitle?: boolean; SpoilerStripCast?: boolean; SpoilerBlurTrickplay?: boolean; SpoilerAdvancedMode?: boolean };
- core: { answerFirst?: AnswerFirst; lifecycle?: Lifecycle; api: { plugin(path: string, options?: RequestOptions): Promise<unknown>; manager?: { clearCacheMatching(pattern: string): void } }; ui: { injectCss(id: string, css: string): void } };
+ core: { answerFirst?: AnswerFirst; lifecycle?: Lifecycle; api: { plugin(path: string, options?: RequestOptions): Promise<unknown>; manager?: { clearCacheMatching(pattern: string): void } }; ui: { injectCss(id: string, css: string): void } & FocusUi };
  takePrefetched?(key: 'SpoilerBlurSeries'): unknown;
  live?: Live;
  initialized?: boolean;
@@ -120,6 +125,8 @@ export function spoilerHost() {
   get whenLoaded() { return required("whenLoaded"); }, set whenLoaded(value) { registry.whenLoaded = value; },
   get isStateLoaded() { return required("isStateLoaded"); }, set isStateLoaded(value) { registry.isStateLoaded = value; },
   get isLoadOk() { return required("isLoadOk"); }, set isLoadOk(value) { registry.isLoadOk = value; },
+  get isDamaged() { return required("isDamaged"); }, set isDamaged(value) { registry.isDamaged = value; },
+  get startAnew() { return required("startAnew"); }, set startAnew(value) { registry.startAnew = value; },
   get isLoaded() { return required("isLoaded"); }, set isLoaded(value) { registry.isLoaded = value; },
   get hasAnyState() { return required("hasAnyState"); }, set hasAnyState(value) { registry.hasAnyState = value; },
   get everGuarded() { return required("everGuarded"); }, set everGuarded(value) { registry.everGuarded = value; },

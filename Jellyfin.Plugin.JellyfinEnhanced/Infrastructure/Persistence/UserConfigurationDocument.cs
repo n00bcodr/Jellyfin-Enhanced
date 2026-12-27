@@ -31,11 +31,19 @@ public sealed class UserConfigurationDocument
     internal string Text => _text;
     internal bool HasRepeatedRootProperty { get; }
 
-    /// <summary>The document as its type (<see cref="UserConfigurationManager.ParseStored"/>). Read from the text: there two equal fields are still two.</summary>
+    /// <summary>Whether something in it counts as its default because it does not fit: the store keeps the file before a save writes over it.</summary>
+    internal bool HasMisfits { get; set; }
+
+    /// <summary>The document as its type (<see cref="UserConfigurationManager.ParseStored{T}(string)"/>). Read from the text: there two equal fields are still two.</summary>
     /// <exception cref="InvalidDataException">A value that does not fit its field.</exception>
     internal T Read<T>() where T : class
     {
-        try { return UserConfigurationManager.ParseStored<T>(_text) ?? throw new InvalidDataException("User configuration document is empty."); }
+        try
+        {
+            var read = UserConfigurationManager.ParseStored<T>(_text, out var misfits) ?? throw new InvalidDataException("User configuration document is empty.");
+            HasMisfits |= misfits;
+            return read;
+        }
         catch (Newtonsoft.Json.JsonException ex) { throw new InvalidDataException("User configuration document has an invalid value.", ex); }
     }
 

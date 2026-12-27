@@ -55,7 +55,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         [Authorize]
         public Task<IActionResult> GetRadarrInstances()
         {
-            return ProxyJellyseerrRequest("/api/v1/service/radarr", HttpMethod.Get);
+            return ProxyJellyseerrRequest(RadarrServers, HttpMethod.Get);
         }
 
         // Sonarr title lookup for series TMDB has no TVDB id for (#653). Seerr
@@ -250,6 +250,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 : StatusCode(409, Shared.Seerr.SeerrProxyErrorResponse.Create("request_as_unknown", "Seerr does not know the person this request is for. Nothing was requested.", Shared.Seerr.SeerrRequestOutcome.NotSent));
         }
 
+        /// <summary>
+        /// The server, quality profile, folder and tags of a request are numbers and names of the Seerr they were chosen in. The page
+        /// may not have heard yet that another one was saved, or be in the middle of a collection. So it says which Seerr it was
+        /// (<see cref="Shared.Seerr.SeerrServices.SeerrOf"/>), in a field Seerr is not sent (<c>seerr</c>).
+        /// </summary>
+        /// <param name="content">The request.</param>
+        /// <param name="config">The Seerr it goes to.</param>
+        /// <returns>The request without that field, or why nothing is sent.</returns>
+        private (string? Content, IActionResult? Refused) ChosenInThisSeerr(string? content, PluginConfiguration config)
+        {
+            if (content == null || !content.Contains("\"seerr\"", StringComparison.Ordinal)
+                || System.Text.Json.Nodes.JsonNode.Parse(content) is not System.Text.Json.Nodes.JsonObject request) return (content, null);
+
+            var seerr = request["seerr"]?.ToString();
+            request.Remove("seerr");
+            if (seerr == null || seerr == Shared.Seerr.SeerrServices.SeerrOf(config) || !AdvancedRequestFields.Any(request.ContainsKey)) return (request.ToJsonString(), null);
+
+            var (status, body) = Shared.Seerr.SeerrServices.NoFolder([], "Nothing was requested.");
+            _logger.Warning("Nothing was requested: the server and folder were chosen in another Seerr than the one that is set up now.");
+            return (null, StatusCode(status, body));
+        }
+
         /// <summary>Whoever does not read the names of folders has chosen one by its number (<see cref="Shared.Seerr.SeerrServices"/>). Seerr is sent its path.</summary>
         /// <param name="content">The request.</param>
         /// <param name="config">The Seerr it goes to.</param>
@@ -279,7 +301,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         }
 
         /// <summary>
-        /// Spoiler Guard's "turn on when requested", for every route that sends a request to Seerr.
+        /// Spoiler Guard's "turn on when requested", for every route that sends a request to Seerr: for whoever the title was
+        /// requested for.
         /// </summary>
         /// <param name="result">The proxy's answer to the request.</param>
         /// <param name="requestBody">The request as the client sent it.</param>
@@ -299,7 +322,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 {
                     // Snapshot identity + body BEFORE Task.Run — HttpContext/User
                     // are invalid after we return; clone the request-scoped JsonElement.
-                    var userId = UserHelper.GetCurrentUserId(User);
+                    var userId = IsForSomebodyChosen(requestBody) ? RequesterIn(result) : UserHelper.GetCurrentUserId(User);
                     if (userId != null && userId != Guid.Empty)
                     {
                         var capturedUserId = userId.Value;
@@ -319,6 +342,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             {
                 _logger.Warning($"Spoiler Guard auto-on-request hook threw {ex.GetType().Name}: {ex.Message}");
             }
+        }
+
+        /// <summary>Whether a request names whom it is for ("Request as"); without that it is the caller's own.</summary>
+        private static bool IsForSomebodyChosen(JsonElement requestBody)
+        {
+            return requestBody.ValueKind == JsonValueKind.Object && (Has("userId") || Has("requestedFor"));
+
+            bool Has(string field) => requestBody.TryGetProperty(field, out var value) && value.ValueKind != JsonValueKind.Null;
+        }
+
+        /// <summary>The Jellyfin account Seerr's answer says a request belongs to, which nobody has to take the page's word for.</summary>
+        /// <param name="result">The proxy's answer to the request. It names accounts to Jellyfin administrators only (<see cref="SeerrAnswer"/>).</param>
+        /// <returns>Null when the answer names none.</returns>
+        private static Guid? RequesterIn(IActionResult result)
+        {
+            if (result is not ContentResult { Content: { } json }) return null;
+            using var answer = JsonDocument.Parse(json);
+            return answer.RootElement.ValueKind == JsonValueKind.Object
+                && answer.RootElement.TryGetProperty("requestedBy", out var requester) && requester.ValueKind == JsonValueKind.Object
+                && requester.TryGetProperty("jellyfinUserId", out var account) && account.ValueKind == JsonValueKind.String
+                && Guid.TryParse(account.GetString(), out var person) ? person : null;
         }
 
         // True only for a 2xx proxy result. 409 fails closed: it's an ambiguous
@@ -425,7 +469,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             // One Seerr for all of it: the caller's number is somebody else's at another.
             var settings = SeerrSettings();
             var jellyfinUserId = UserHelper.GetCurrentUserId(User)?.ToString() ?? "";
-            var (seerrUserId, _) = await _seerrUserLookup.FindJellyseerrUserId(jellyfinUserId, settings.Config);
+            var (seerrUserId, _) = await _seerrUserLookup.FindJellyseerrUserId(jellyfinUserId, settings.Config, Shared.Seerr.SeerrAccountUse.Kept);
             var key = Shared.Seerr.SeerrQuotas.KeyOf(settings.Config, jellyfinUserId, seerrUserId);
             if (settings.Config is { JellyseerrEnabled: true, JellyseerrDisableCache: false } && Shared.Seerr.SeerrQuotas.Last(key) is { } kept)
                 return Content(kept, "application/json");
@@ -433,7 +477,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             IActionResult? quotaResult = null;
             await Shared.Seerr.SeerrQuotas.ReadAsync(key, async () =>
             {
-                quotaResult = await ProxyJellyseerrRequest($"/api/v1/user/{seerrUserId}/quota", HttpMethod.Get, settings: settings);
+                quotaResult = await ProxyJellyseerrRequest($"/api/v1/user/{CallersNumber}/quota", HttpMethod.Get, callerResolved: user => seerrUserId = user?.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), settings: settings);
                 if (quotaResult is not ContentResult { StatusCode: null or 200 } cr) return null;
 
                 // Reset-time enrichment is best-effort — fall back to the un-enriched

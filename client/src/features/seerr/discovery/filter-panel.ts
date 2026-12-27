@@ -4,6 +4,7 @@
 // the menu's groups in filter-groups.ts. Published, with them, as JE.discoveryFilters.
 import type { DiscoveryApiClient, SeerrDiscoveryHost } from '../host-discovery';
 import panelCss from './discovery-filter-panel.css';
+import { pressOnce } from '../../../core/ui/held-key';
 import { heldAt } from './busy';
 import { injectStyleOnce } from './style-once';
 import { createFilterData } from './filter-data';
@@ -236,8 +237,10 @@ export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () =>
                 pieces.push(all);
             }
             line.replaceChildren(...pieces);
-            if (focusAt >= 0) (removes[Math.min(focusAt, removes.length - 1)] ?? button).focus();
-            else if (keyedAt >= 0) {
+            if (focusAt >= 0) {
+                pressOnce();
+                (removes[Math.min(focusAt, removes.length - 1)] ?? button).focus();
+            } else if (keyedAt >= 0) {
                 const again = line.querySelectorAll('button');
                 (again[Math.min(keyedAt, again.length - 1)] ?? button).focus();
             }

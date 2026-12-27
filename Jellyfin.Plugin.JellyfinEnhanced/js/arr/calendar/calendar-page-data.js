@@ -560,10 +560,19 @@
     function filtersKey() {
       return preferenceKey(JE, window.localStorage, STORAGE_KEYS.filters);
     }
+    function offersFilter(type) {
+      if (type === "Requests") return !!JE.pluginConfig?.JellyseerrEnabled && !state.settings.forceOnlyRequested;
+      if (type === "Watchlist") return state.settings.highlightFavorites;
+      if (type === "Watched") return state.settings.highlightWatchedSeries;
+      return type !== "Anime" || !!JE.pluginConfig?.ShokoConfigured;
+    }
+    let setAside = [];
+    let ownFilters = false;
     function saveFilters() {
+      ownFilters = true;
       try {
         window.localStorage?.setItem(filtersKey(), JSON.stringify({
-          filters: Array.from(state.activeFilters),
+          filters: [...state.activeFilters, ...setAside],
           mode: state.filterMatchMode,
           invert: state.filterInvert
         }));
@@ -671,11 +680,13 @@
       };
       if (!state.filtersRestored) {
         state.filtersRestored = true;
-        if (!restoreFilters() && state.settings.showOnlyRequested) state.activeFilters.add("Requests");
+        setAside = [];
+        ownFilters = restoreFilters();
       }
-      if (state.settings.forceOnlyRequested) {
-        state.activeFilters.delete("Requests");
-      }
+      if (!ownFilters) state.activeFilters = new Set(state.settings.showOnlyRequested ? ["Requests"] : []);
+      const chosen = [...state.activeFilters, ...setAside];
+      state.activeFilters = new Set(chosen.filter(offersFilter));
+      setAside = ownFilters ? chosen.filter((type) => !offersFilter(type)) : [];
     }
     function onOwnDays(events, start, end) {
       return events.flatMap((event) => {
@@ -960,6 +971,7 @@
     }
     P.state = state;
     P.STATUS_COLORS = STATUS_COLORS;
+    P.offersFilter = offersFilter;
     P.saveFilters = saveFilters;
     P.setStoredCollapse = setStoredCollapse;
     P.setStoredShowUnmonitored = setStoredShowUnmonitored;

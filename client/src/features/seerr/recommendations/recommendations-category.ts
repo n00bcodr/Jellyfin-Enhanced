@@ -13,7 +13,7 @@ import { createOpening, newCursor } from '../discovery/first-page';
 import { inShownOrder, rereadPages } from '../discovery/reread';
 import type { LiveChange } from '../../../core/live';
 import type { FeedPage, FilterMode, ProfilesHost, ScrollHint, ScrollResult, SeerrResult } from '../discovery/types';
-import { CATEGORY_PAGE_ID, FILTER_MODULE, LOG_PREFIX, PAGE_ID, part, recommendationsHost, SORT_MODULE } from './stage';
+import { CATEGORY_PAGE_ID, FILTER_MODULE, LOG_PREFIX, nameTvList, PAGE_ID, part, recommendationsHost, SORT_MODULE } from './stage';
 import type { CategoryFeed, CategoryState, ResolvedCategory } from './types';
 
 const SCROLL_ROOT = `#${CATEGORY_PAGE_ID} .content-primary`;
@@ -484,6 +484,7 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         const sortSlot = document.getElementById('je-recommendations-category-sort');
         const header = document.getElementById('je-recommendations-category-header');
         if (!filterSlot || !filtersSlot || !sortSlot || !header) return;
+        header.querySelector('#je-recommendations-category-back')?.setAttribute('aria-label', translate(JE, 'arr_search_back'));
         filterSlot.replaceChildren();
         const typed = st.feeds.filter(feed => feed.mediaType).length >= 2;
         if (categoryKey === 'trending' || st.filtered || (typed && facade.getFilterMode(FILTER_MODULE) !== facade.MODES.MIXED)) {
@@ -589,6 +590,7 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         const title = document.getElementById('je-recommendations-category-title');
         const container = document.getElementById('je-recommendations-category-container');
         if (!title || !container) return;
+        nameTvList(container);
         title.textContent = category.title;
         showControls(categoryKey, category, container);
         markHistory(categoryKey, fromUrl);

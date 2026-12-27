@@ -40,7 +40,7 @@ public class TaskRegressionTests
             new JellyseerrUserImportTask(null!, null!, f.Core.Logger),
             new JellyfinToSeerrWatchlistSyncTask(null!, null!, null!, null!, null!, null!, f.Core.Logger),
             new JellyseerrWatchlistSyncTask(null!, null!, null!, null!, null!, f.Core.Logger),
-            new BuildTagCacheTask(null!, null!, f.Core.Logger)
+            new BuildTagCacheTask(null!, null!, f.Core.Logger, null!)
         ];
         Assert.Equal(tasks.Length, tasks.Select(t => t.Key).Distinct().Count());
         foreach (var task in tasks)

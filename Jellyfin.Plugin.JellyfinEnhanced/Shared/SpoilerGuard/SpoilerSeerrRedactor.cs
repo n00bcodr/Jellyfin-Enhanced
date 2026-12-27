@@ -56,6 +56,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         private static readonly Regex TmdbSeason = new(@"^tv/(\d+)/season/(\d+)\z", RegexOptions.Compiled);
         private static readonly Regex TmdbEpisode = new(@"^tv/(\d+)/season/(\d+)/episode/(\d+)\z", RegexOptions.Compiled);
         private static readonly Regex TmdbReleaseDates = new(@"^movie/(\d+)/release_dates\z", RegexOptions.Compiled);
+        private static readonly Regex TmdbReviews = new(@"^(movie|tv)/(\d+)/reviews\z", RegexOptions.Compiled);
 
         private static readonly Dialect SeerrKeys = new(
             "voteAverage", "voteCount", "releaseDate", "firstAirDate", "lastAirDate", "lastEpisodeToAir",
@@ -68,7 +69,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             "season_number", "episode_number", "guest_stars", "media_type", "known_for");
 
         // The services a guarded title is known to by an id of theirs, and what marks such an id in a GuardIndex.
-        private static readonly (string Provider, string Prefix)[] OutsideIds = [("tmdb", "tmdb:"), ("tvdb", "tvdb:"), ("shoko series", "shoko:")];
+        private static readonly (string Provider, string Prefix)[] OutsideIds = [("tmdb", "tmdb:"), ("tvdb", "tvdb:"), ("shoko series", "shoko:"), ("anilist", "anilist:")];
 
         // Keyed by user. An entry is only trusted for the state object it was built
         // from: a write drops that object from the resolver's cache, so a new one
@@ -481,6 +482,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         }
 
         /// <summary>
+        /// Whether the caller's Spoiler Guard policy hides what others wrote about this title, its seasons and its episodes.
+        /// </summary>
+        /// <param name="mediaType">"movie" or "tv".</param>
+        /// <param name="tmdbId">The TMDB id.</param>
+        /// <param name="jellyfinUserId">The authenticated caller.</param>
+        /// <param name="httpContext">The current request.</param>
+        /// <param name="users">The request's user lookups, as for <see cref="HidesRatings"/>.</param>
+        /// <returns>True when no review of the title may be sent.</returns>
+        public bool HidesReviews(string mediaType, string tmdbId, string? jellyfinUserId, HttpContext httpContext, UserLookupMemo? users = null)
+            => LoadScope(jellyfinUserId, httpContext, users) is { } scope && HidesReviews(scope, mediaType == "tv", tmdbId);
+
+        /// <summary><see cref="HidesReviews(string, string, string?, HttpContext, UserLookupMemo?)"/> for the title AniList knows by this id.</summary>
+        /// <param name="anilistId">The AniList id.</param>
+        /// <param name="jellyfinUserId">The authenticated caller.</param>
+        /// <param name="httpContext">The current request.</param>
+        /// <param name="users">The request's user lookups.</param>
+        /// <returns>True when no review of the title may be sent.</returns>
+        public bool HidesAnilistReviews(int anilistId, string? jellyfinUserId, HttpContext httpContext, UserLookupMemo? users = null)
+        {
+            if (LoadScope(jellyfinUserId, httpContext, users) is not { } scope || !BuildPolicy(scope, true).Reviews) return false;
+            var token = "anilist:" + anilistId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return MatchTokens(scope, true, null, [token]) != null || scope.Index.MoviesFailed || scope.Index.Movies.ContainsKey(token);
+        }
+
+        // Having watched a film does not bring its reviews back, as it does the rest of it.
+        private bool HidesReviews(GuardScope scope, bool isSeries, string tmdbId)
+            => BuildPolicy(scope, isSeries).Reviews
+                && (Match(scope, isSeries, tmdbId, null, null) != null || (!isSeries && scope.Index.Movies.ContainsKey("tmdb:" + tmdbId)));
+
+        /// <summary>
         /// Loads the caller's guards for rows JE builds itself, which never pass through
         /// the proxies: the Requests page, Downloads and the calendar.
         /// </summary>
@@ -615,7 +646,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             foreach (var (id, direct) in films)
             {
                 AddMovieToken(index, JellyfinToken(id), id, direct);
-                if (outside.TryGetValue(id, out var ids) && ids.TryGetValue("tmdb", out var tmdb)) AddMovieToken(index, "tmdb:" + tmdb, id, direct);
+                if (!outside.TryGetValue(id, out var ids)) continue;
+                if (ids.TryGetValue("tmdb", out var tmdb)) AddMovieToken(index, "tmdb:" + tmdb, id, direct);
+                if (ids.TryGetValue("anilist", out var anilist)) AddMovieToken(index, "anilist:" + anilist, id, direct);
             }
 
             return index;
@@ -967,8 +1000,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             if (title.Success)
             {
                 var isSeries = title.Groups[1].Value == "tv";
+                // Asked for along with the title (append_to_response).
+                var without = root.ContainsKey("reviews") && HidesReviews(scope, isSeries, title.Groups[2].Value) && root.Remove("reviews");
                 var match = Match(scope, isSeries, title.Groups[2].Value, null, null);
-                if (match == null) return false;
+                if (match == null) return without;
                 RedactDetail(scope, root, BuildPolicy(scope, isSeries), TmdbKeys, isSeries, ProgressFor(scope, isSeries, match), match);
                 return true;
             }
@@ -994,6 +1029,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             if (releases.Success)
             {
                 if (!BuildPolicy(scope, false).Dates || Match(scope, false, releases.Groups[1].Value, null, null) == null) return false;
+                root["results"] = new JsonArray();
+                return true;
+            }
+
+            var reviews = TmdbReviews.Match(path);
+            if (reviews.Success)
+            {
+                if (!HidesReviews(scope, reviews.Groups[1].Value == "tv", reviews.Groups[2].Value)) return false;
                 root["results"] = new JsonArray();
                 return true;
             }

@@ -32,6 +32,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                     right.setAttribute('plugin', 'Jellyfin Enhanced');
                     right.setAttribute('version', key);
                     right.setAttribute('dev', 'false');
+                    // It asks again as the tag of any page does (JellyfinEnhanced.BuildScriptTag).
+                    ['onload', 'onerror'].forEach(function (name) { if (tag.hasAttribute(name)) right.setAttribute(name, tag.getAttribute(name)); });
                     tag.parentNode.replaceChild(right, tag);
                 } else {
                     window.__JE_OTHER_BUILD = key;

@@ -3,9 +3,6 @@
   "client/src/admin/config/page/arr.ts": {
     "R9-fail-empty createArr.wireSeerrArrImport": 1
   },
-  "client/src/features/media-tags/settings/ui-panel-tag-looks.ts": {
-    "R9-fail-empty installUiPanelTagLooks.loadGenres": 1
-  },
   "client/src/features/media-tags/types/direct-play/tag-direct-play.ts": {
     "R9-fail-empty createDirectPlay.userBitrate": 1
   },

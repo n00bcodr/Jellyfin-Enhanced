@@ -67,8 +67,8 @@ type AppBack = ((this: unknown, ...args: unknown[]) => unknown) & { jeTabsBack?:
 const OWN_ID_PREFIX = 'je-native-tab-';
 const RESERVED_ID_PREFIX = 'je-native-tab-reserved-';
 const DEEP_LINK_PARAM = 'jeTab';
-/** Seerr's More Info: it holds a same-URL history entry and closes on popstate. */
-const MORE_INFO = '.je-more-info-modal';
+/** Windows with a history entry at the page's address, which close on popstate: Seerr's More Info and, on a TV or a phone, JE's settings. */
+const ON_POPSTATE = '.je-more-info-modal, .layout-tv #jellyfin-enhanced-panel, .layout-mobile #jellyfin-enhanced-panel';
 /** The open Recommendations category page's back arrow. */
 const CATEGORY_BACK = '#je-recommendations-category-page:not(.hide) #je-recommendations-category-back';
 /** Windows that take a TV remote's Back themselves (ours, Jellyfin's dialogs; Seerr's modals mark the body instead). */
@@ -708,8 +708,8 @@ export function createNativeTabs(JE: NativeTabsBridge, readClient: () => NativeT
     function backWithinJe(): boolean {
         const router = host.Emby?.Page;
         if (typeof router?.canGoBack === 'function' && router.canGoBack()) return false;
-        // More Info closes on popstate, but this Back never reaches history on a Home URL.
-        if (document.querySelector(MORE_INFO)) { history.back(); return true; }
+        // They close on popstate, but this Back never reaches history on a Home URL.
+        if (document.querySelector(ON_POPSTATE)) { history.back(); return true; }
         // The category page closes by its own back arrow, which returns to the tab on a page its address opened.
         const category = document.querySelector<HTMLElement>(CATEGORY_BACK);
         if (category) { category.click(); return true; }

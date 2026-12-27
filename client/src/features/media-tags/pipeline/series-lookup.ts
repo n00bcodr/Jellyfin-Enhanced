@@ -1,4 +1,6 @@
-import { isRecord, type JsonRecord, memberRecord, members, normalizeItemId, record } from './dto';
+import type { RenderExtras } from './contract';
+import { idText, isRecord, type JsonRecord, memberRecord, members, normalizeItemId, record } from './dto';
+import { neededSeriesId } from './lookup-needs';
 import { firstItem, SERVER_BATCH_LIMIT, type PipelineFns, type PipelineState } from './state';
 import type { TagRuntimeBridge } from './tag-pipeline';
 
@@ -146,5 +148,22 @@ export function createSeriesLookup(s: PipelineState, JE: TagRuntimeBridge, deps:
         return s.parentSeriesCache.get(seriesId) ?? keep(s.parentSeriesCache, seriesId, () => nativeSeries(userId, seriesId));
     }
 
-    return { getFirstEpisode, warmFirstEpisodes, getParentSeries, warmParentSeries };
+    /**
+     * What the enabled renderers draw one /tag-data item with besides itself, looked up as for a card of it (queue.ts).
+     * @param item - The item, just answered.
+     */
+    async function itemExtras(item: JsonRecord): Promise<RenderExtras> {
+        const userId = deps.apiClient().getCurrentUserId() ?? '', stripRevision = s.tagStripRevision;
+        const enabled = [...s.renderers.values()].filter(renderer => renderer.isEnabled());
+        const first = isRecord(item.FirstEpisode) ? item.FirstEpisode : null;
+        const seriesId = neededSeriesId(item, enabled);
+        if (seriesId) warmParentSeries(userId, [seriesId]);
+        const [firstEpisode, parentSeries] = await Promise.all([
+            first?.NeedsStreamFetch && enabled.some(renderer => renderer.needsFirstEpisode) ? getFirstEpisode(userId, String(item.Id), idText(first.Id)) : first,
+            seriesId ? getParentSeries(userId, seriesId) : null,
+        ]);
+        return { firstEpisode, parentSeries, ratingParentSeries: item.CommunityRating || item.CriticRating ? null : parentSeries, stripRevision };
+    }
+
+    return { getFirstEpisode, warmFirstEpisodes, getParentSeries, warmParentSeries, itemExtras };
 }

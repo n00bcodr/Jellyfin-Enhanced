@@ -326,6 +326,9 @@
             "additionalProperties": {
               "$ref": "#/$defs/SpoilerBlurSeriesEntry"
             }
+          },
+          "StartAnew": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -3192,6 +3195,9 @@
           },
           "Settings": {
             "$ref": "#/$defs/HiddenContentSettings"
+          },
+          "StartAnew": {
+            "type": "boolean"
           }
         },
         "required": [

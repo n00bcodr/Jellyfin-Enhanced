@@ -26,6 +26,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
         Timeout,
         UrlNotAllowed,
         ConfigInvalid,
+
+        /// <summary>Another database answers than the one a number was read from (<see cref="SeerrNumberSource"/>).</summary>
+        DatabaseChanged,
     }
 
     // Message holds the technical text (URL, cf-ray, status) for admins/logs.

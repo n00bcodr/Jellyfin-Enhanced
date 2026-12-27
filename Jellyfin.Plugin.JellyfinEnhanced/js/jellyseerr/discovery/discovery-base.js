@@ -409,8 +409,8 @@
         if (signal.aborted || !(section.matches(".je-retry-row") || section.querySelector(".card, .jellyseerr-filters-none"))) return;
         const detached = !section.isConnected;
         if (!detached && !section.closest(".page.hide")) return;
-        const own = ".itemsContainer:not(.jellyseerr-discovery-section *)";
-        const container = shownView()?.querySelector(own) ?? document.querySelector(`.page:not(.hide) ${own}`) ?? document.querySelector(`.libraryPage:not(.hide) ${own}`) ?? listPage;
+        const own = (lists = []) => [...lists].find((list) => !list.closest(".jellyseerr-discovery-section"));
+        const container = own(shownView()?.querySelectorAll(".itemsContainer")) ?? own(document.querySelectorAll(".page:not(.hide) .itemsContainer")) ?? own(document.querySelectorAll(".libraryPage:not(.hide) .itemsContainer")) ?? listPage;
         if (!container.closest(".page, .libraryPage")?.contains(section)) placeInPage(container, section);
       });
       if (!handle) return;

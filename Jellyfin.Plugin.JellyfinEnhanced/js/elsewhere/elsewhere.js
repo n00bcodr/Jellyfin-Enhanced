@@ -23,7 +23,7 @@
 
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say, report) {
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -40,6 +40,10 @@
         attempt(earlier);
       };
     }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -47,7 +51,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -55,20 +59,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text2 = press.failed(error);
+            if (text2 !== "") saved?.(Object(error));
             if (text2) say(text2);
           });
+          saved?.();
         }
       }
     }
@@ -101,11 +109,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget
     };
   }
   function answerFirst(JE2) {
@@ -117,7 +121,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE2.stillSaving?.(callOff)
     );
     JE2.session?.onUserChange?.("answer-first", forget);
     return core.answerFirst = {
@@ -168,6 +173,27 @@
     };
   }
 
+  // client/src/features/shared/saved-answer.ts
+  var isWhole = (answer) => !!answer && typeof answer === "object" && "headers" in answer && "json" in answer && typeof answer.json === "function";
+  async function readSaved(answer) {
+    return isWhole(answer) ? { body: await answer.json(), stamp: answer.headers.get("X-JE-Live") } : { body: answer, stamp: null };
+  }
+  var CONFLICT_LIMIT = 4;
+  async function saveOnStored(save) {
+    for (let refused = 0; ; refused++) {
+      try {
+        return await save(refused);
+      } catch (error) {
+        if (Object(error).status !== 409 || refused === CONFLICT_LIMIT) throw error;
+      }
+    }
+  }
+  var sameList = (a, b) => a.length === b.length && a.every((entry, index) => entry === b[index]);
+  function withChanges(stored, before, now) {
+    return sameList(before, now) ? [...stored] : [...now.filter((entry) => stored.includes(entry) || !before.includes(entry)), ...stored.filter((entry) => !before.includes(entry) && !now.includes(entry))];
+  }
+  var choice = (earlier, change) => ({ saved: false, on: (stored) => change(earlier && !earlier.saved ? earlier.on(stored) : stored) });
+
   // client/generated-shared/stub/client/src/features/details-providers/links.ts
   var shared4 = /* @__PURE__ */ sharedModule("features/details-providers/links");
   var export02 = /* @__PURE__ */ sharedExport(shared4, "externalLink");
@@ -215,6 +241,26 @@
   function tmdbImage(size, path) {
     const file = isSafeTmdbImagePath(path) ? path : "";
     return file && `https://image.tmdb.org/t/p/${size}${file}`;
+  }
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
   }
 
   // client/src/features/details-providers/elsewhere-elements.ts
@@ -330,9 +376,18 @@
       const isHeld = target.contains(document.activeElement), next = target.nextElementSibling ?? target.previousElementSibling;
       const panel = target.closest(".streaming-lookup-container");
       target.remove();
-      if (isHeld) (next?.querySelector("button") ?? panel?.querySelector(".elsewhere-search-button"))?.focus({ preventScroll: true });
+      if (!isHeld) return;
+      pressOnce();
+      (next?.querySelector("button") ?? panel?.querySelector(".elsewhere-search-button"))?.focus({ preventScroll: true });
     };
     return button;
+  }
+
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
   }
 
   // client/src/features/details-providers/elsewhere-autocomplete.ts
@@ -430,6 +485,7 @@
           if (index > -1) {
             selectedValues.splice(index, 1);
             updateSelected();
+            pressOnce();
             (selectedContainer.querySelectorAll("button")[index] ?? input).focus();
           }
         };
@@ -502,6 +558,11 @@
     };
     input.onkeydown = (event) => {
       if (dropdown.style.display === "none") return;
+      if (isTvBackKey(event)) {
+        event.preventDefault();
+        setOpen(false);
+        return;
+      }
       switch (event.key) {
         case "ArrowDown":
           event.preventDefault();
@@ -519,10 +580,6 @@
           if (selectedIndex >= 0 && option !== void 0) selectOption(option);
           break;
         }
-        case "Escape":
-          event.preventDefault();
-          setOpen(false);
-          break;
       }
     };
     input.onblur = () => {
@@ -734,11 +791,18 @@
     const region = export53(value, "Region"), season = export53(value, "SeasonProviders");
     return (region == null || typeof region === "string") && strings(export53(value, "Regions")) && strings(export53(value, "Services")) && (season == null || typeof season === "boolean");
   }
-  var same = (a, b) => a.length === b.length && a.every((entry, index) => entry === b[index]);
+  function withChanged(stored, shown, now) {
+    const { region, regions, services, seasonProviders } = readUserElsewhere(stored, "");
+    return {
+      ...stored,
+      Region: now.region === shown.region ? region : now.region,
+      Regions: withChanges(regions, shown.regions, now.regions),
+      Services: withChanges(services, shown.services, now.services),
+      SeasonProviders: now.seasonProviders === shown.seasonProviders ? seasonProviders : now.seasonProviders
+    };
+  }
   function createElsewhereForm(JE2, options) {
     const { adminRegion, seerrRegion, regionName } = options;
-    let { document: source } = options;
-    let known = readUserElsewhere(source, adminRegion);
     const content = element("div", `
                 background: #181818;
                 padding: 20px;
@@ -836,17 +900,25 @@
     };
     const tags = (container) => [...container.querySelectorAll(".selected-tag")].map((tag) => (tag.dataset.value ?? "").trim());
     const chosen = () => ({
-      region: regionSelect.value,
+      region: seerrRegion ?? regionSelect.value,
       regions: tags(regionsContainer).map((tag) => /\(([A-Z]{2})\)$/.exec(tag)?.[1]).filter((code) => !!code),
       services: tags(servicesContainer),
-      seasonProviders: seasonCheckbox?.checked ?? known.seasonProviders
+      seasonProviders: seasonCheckbox?.checked ?? shown.seasonProviders
     });
-    const start = readUserElsewhere({ ...source, ...options.unsaved }, adminRegion);
-    const isUnsaved = (key) => key in options.unsaved;
-    put.region(seerrRegion ?? start.region);
-    put.regions(start.regions);
-    put.services(start.services);
-    put.seasonProviders(start.seasonProviders);
+    let made = options.earlier;
+    const unchanged = (document2) => {
+      const { region, ...rest } = readUserElsewhere(made?.on(document2) ?? document2, adminRegion);
+      return { region: seerrRegion ?? region, ...rest };
+    };
+    const changed = () => {
+      const from = shown, now = chosen();
+      return choice(made, (stored) => withChanged(stored, from, now));
+    };
+    let shown = unchanged(options.document);
+    put.region(shown.region);
+    put.regions(shown.regions);
+    put.services(shown.services);
+    put.seasonProviders(shown.seasonProviders);
     resetRegionBtn.onmouseenter = () => {
       resetRegionBtn.style.color = "#fff";
     };
@@ -860,23 +932,18 @@
       options.cancel();
     };
     save.onclick = () => {
-      const now = chosen(), changes = {};
-      if (!seerrRegion && (isUnsaved("Region") || now.region !== (export13(export53(source, "Region")) ?? ""))) changes.Region = now.region;
-      if (isUnsaved("Regions") || !same(now.regions, known.regions)) changes.Regions = now.regions;
-      if (isUnsaved("Services") || !same(now.services, known.services)) changes.Services = now.services;
-      if (isUnsaved("SeasonProviders") || now.seasonProviders !== known.seasonProviders) changes.SeasonProviders = now.seasonProviders;
-      options.save(changes);
+      options.save(changed());
     };
     return {
       content,
-      stored(next) {
-        const now = chosen(), before = known;
-        source = next;
-        known = readUserElsewhere(next, adminRegion);
-        if (!seerrRegion && !isUnsaved("Region") && now.region === before.region && known.region !== before.region) put.region(known.region);
-        if (!isUnsaved("Regions") && same(now.regions, before.regions) && !same(known.regions, before.regions)) put.regions(known.regions);
-        if (!isUnsaved("Services") && same(now.services, before.services) && !same(known.services, before.services)) put.services(known.services);
-        if (!isUnsaved("SeasonProviders") && now.seasonProviders === before.seasonProviders) put.seasonProviders(known.seasonProviders);
+      stored(document2) {
+        const now = chosen();
+        made = changed();
+        shown = unchanged(document2);
+        put.region(shown.region);
+        if (!sameList(shown.regions, now.regions)) put.regions(shown.regions);
+        if (!sameList(shown.services, now.services)) put.services(shown.services);
+        put.seasonProviders(shown.seasonProviders);
       }
     };
   }
@@ -961,33 +1028,6 @@
     return box;
   }
 
-  // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
-  function pressOnce() {
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("keyup", letGo, true);
-  }
-  function letGo() {
-    window.removeEventListener("keydown", onKey, true);
-    window.removeEventListener("keyup", letGo, true);
-  }
-  function onKey(event) {
-    if (!event.repeat) {
-      letGo();
-      return;
-    }
-    if (!isPressKey(event)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }
-
-  // client/src/core/ui/tv-back.ts
-  function isTvBackKey(event) {
-    const key = "key" in event ? event.key : void 0;
-    const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
-  }
-
   // client/src/features/shared/modal-focus.ts
   var CONTROLS = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]';
   var OPEN = "[data-je-window]";
@@ -1018,7 +1058,7 @@
     const onKey2 = (event) => {
       if ([...document.querySelectorAll(OPEN)].pop() !== dialog) return;
       if (isTvBackKey(event)) {
-        if (event.key === "Escape" && document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
+        if (document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         close();
@@ -1090,7 +1130,8 @@
     let formRequest = 0;
     let stopped = false;
     const unsaved = /* @__PURE__ */ new Set();
-    let refused = {};
+    const unsavedLast = () => [...unsaved].pop() ?? null;
+    let refused = null;
     let saves = 0;
     const filterServices = (services) => applyProviderFilters(services, admin.filters);
     const regionName = (code) => {
@@ -1161,9 +1202,9 @@
     async function readStored() {
       const client = export0(), user = client.getCurrentUserId();
       if (!user) throw new Error("Nobody is signed in");
-      const answer = await client.ajax({ type: "GET", url: client.getUrl(`/JellyfinEnhanced/user-settings/${user}/elsewhere.json?_=${Date.now()}`), dataType: "json" });
-      if (!isElsewhereDocument(answer)) throw new Error("Invalid Elsewhere settings document");
-      return answer;
+      const { body, stamp } = await readSaved(await client.ajax({ type: "GET", url: client.getUrl(`/JellyfinEnhanced/user-settings/${user}/elsewhere.json?_=${Date.now()}`) }));
+      if (!isElsewhereDocument(body)) throw new Error("Invalid Elsewhere settings document");
+      return { settings: body, stamp };
     }
     const savedRegion = () => export13(export53(JE.userConfig.elsewhere, "Region")) ?? "";
     function adopt(document2) {
@@ -1172,43 +1213,38 @@
       followChoices();
       if (savedRegion() !== before) window.dispatchEvent(new CustomEvent("je:elsewhere-region-changed"));
     }
-    function save(changes, read, readAfter) {
+    function save(chosen, read, readAfter) {
       const sameSession = export5(JE.session);
       answerFirst(JE).press({
         key: "elsewhere",
+        own: true,
         show() {
-          refused = {};
-          unsaved.add(changes);
+          refused = null;
+          unsaved.add(chosen);
           followChoices();
           return () => {
-            unsaved.delete(changes);
+            unsaved.delete(chosen);
             followChoices();
           };
         },
-        async send() {
-          const stored = readAfter === saves ? await read.catch(readStored) : await readStored();
+        send: () => saveOnStored(async (refusals) => {
+          const early = readAfter === saves && !refusals ? await read.catch(() => null) : null;
+          const { settings: stored, stamp } = early?.stamp ? early : await readStored();
           if (!sameSession()) throw new Error("Another user has signed in");
-          const { regions, services, seasonProviders } = readUserElsewhere(stored, admin.region);
-          const document2 = {
-            ...stored,
-            Region: export13(export53(stored, "Region")) ?? "",
-            Regions: regions,
-            Services: services,
-            SeasonProviders: seasonProviders,
-            ...changes
-          };
-          await JE.saveUserSettings("elsewhere.json", document2, { throwOnError: true, isCurrent: sameSession });
+          const document2 = chosen.on(stored);
+          await JE.saveUserSettings("elsewhere.json", document2, { throwOnError: true, isCurrent: sameSession, madeFrom: stamp });
           return document2;
-        },
+        }),
         done(document2) {
+          chosen.saved = true;
           saves++;
-          refused = {};
-          unsaved.delete(changes);
+          refused = null;
+          unsaved.delete(chosen);
           adopt(document2);
         },
         failed() {
-          if (unsaved.size) return null;
-          refused = changes;
+          if (unsaved.size) return "";
+          refused = chosen;
           return said(JE.t, "elsewhere_settings_save_failed", "Could not save your choices. Try again.");
         }
       });
@@ -1226,20 +1262,20 @@
       const show = (stored) => {
         form = createElsewhereForm(JE, {
           document: stored,
-          unsaved: Object.assign({}, refused, ...unsaved),
+          earlier: unsavedLast() ?? refused,
           adminRegion: admin.region,
           seerrRegion: followingSeerrRegion() ? seerrRegion : null,
           regions: availableRegions,
           providers: availableProviders,
           regionName,
           seasons: admin.seasonProviders,
-          save(changes) {
+          save(chosen) {
             if (!current()) return;
             closeSettingsForm();
-            save(changes, read, readAfter);
+            save(chosen, read, readAfter);
           },
           cancel() {
-            refused = {};
+            refused = null;
             closeSettingsForm();
           }
         });
@@ -1249,7 +1285,7 @@
       const known = JE.userConfig.elsewhere;
       if (isElsewhereDocument(known) && Object.keys(known).length) show(known);
       else modal.replaceChildren(element("p", "color: #fff;", said(JE.t, "elsewhere_settings_loading", "Loading your settings…")));
-      read.then((stored) => {
+      read.then(({ settings: stored }) => {
         if (!current()) return;
         const now = readAfter === saves ? stored : JE.userConfig.elsewhere ?? stored;
         adopt(now);
@@ -1298,7 +1334,7 @@
       });
       addStreamingLookup();
     }
-    const choices = () => readUserElsewhere(Object.assign({}, JE.userConfig.elsewhere, ...unsaved), admin.region);
+    const choices = () => readUserElsewhere(unsavedLast()?.on(JE.userConfig.elsewhere ?? {}) ?? JE.userConfig.elsewhere, admin.region);
     const inEffect = () => JSON.stringify([userRegion, userRegions, userServices, userSeasonProviders]);
     function readSettings() {
       const settings = choices();
@@ -1340,7 +1376,7 @@
       seerrRegion = null;
       regionRequest++;
       unsaved.clear();
-      refused = {};
+      refused = null;
       userRegion = admin.region;
       userRegions = [];
       userServices = [];

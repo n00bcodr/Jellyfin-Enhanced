@@ -199,11 +199,11 @@ public class PrivacyFieldFilterItemKindTests
         using var t = new Titles();
         BaseItem owner = of switch { "series" => t.Series, "season" => t.AddSeason(1), "episode" => t.Episode, _ => t.Film };
         var extra = t.AddExtra(owner, kind, "/media/extras/Secret ending.mkv");
-        foreach (var (controller, action, listed) in new[] { ("UserLibrary", "GetItem", false), ("UserLibrary", "GetSpecialFeatures", true), ("UserLibrary", "GetLocalTrailers", true), ("Items", "GetItems", true) })
+        foreach (var (controller, action, listed) in new[] { ("UserLibrary", "GetItem", false), ("UserLibrary", "GetSpecialFeatures", true), ("UserLibrary", "GetLocalTrailers", true), ("Items", "GetItems", true), ("Trailers", "GetTrailers", true) })
         {
             var dto = Titles.Dto(extra);
             dto.MediaSources = [new MediaSourceInfo { Name = extra.Name, Path = extra.Path }];
-            await t.F.Invoke(!listed ? dto : action == "GetItems" ? new QueryResult<BaseItemDto> { Items = [dto] } : new List<BaseItemDto> { dto }, controller, action, routeItem: owner.Id);
+            await t.F.Invoke(!listed ? dto : action is "GetItems" or "GetTrailers" ? new QueryResult<BaseItemDto> { Items = [dto] } : new List<BaseItemDto> { dto }, controller, action, routeItem: owner.Id);
             Assert.Equal((name, "Spoiler Guard activated"), (dto.Name, dto.Overview));
             Assert.DoesNotContain("Secret", dto.Path + dto.MediaSources[0].Name + dto.MediaSources[0].Path);
         }
@@ -677,7 +677,7 @@ public class PrivacyFieldFilterItemKindTests
         foreach (var action in (string[])[
             "Items.GetItems", "Items.GetItemsByUserIdLegacy", "Items.GetResumeItems", "Items.GetResumeItemsLegacy",
             "Library.GetAncestors", "Library.GetSimilarItems", "LiveTv.GetRecording", "LiveTv.GetRecordings", "Movies.GetMovieRecommendations",
-            "Playlists.GetPlaylistItems", "Suggestions.GetSuggestions", "Suggestions.GetSuggestionsLegacy",
+            "Playlists.GetPlaylistItems", "Suggestions.GetSuggestions", "Suggestions.GetSuggestionsLegacy", "Trailers.GetTrailers",
             "TvShows.GetEpisodes", "TvShows.GetNextUp", "TvShows.GetSeasons", "TvShows.GetUpcomingEpisodes",
             "UserLibrary.GetIntros", "UserLibrary.GetIntrosLegacy", "UserLibrary.GetItem", "UserLibrary.GetItemLegacy",
             "UserLibrary.GetLatestMedia", "UserLibrary.GetLatestMediaLegacy", "UserLibrary.GetLocalTrailers", "UserLibrary.GetLocalTrailersLegacy",
@@ -689,7 +689,7 @@ public class PrivacyFieldFilterItemKindTests
             "LiveTv.GetLiveTvChannels", "LiveTv.GetLiveTvPrograms", "LiveTv.GetProgram", "LiveTv.GetPrograms", "LiveTv.GetRecommendedPrograms",
             "LiveTv.GetRecordingFolders", "LiveTv.GetRecordingGroups", "LiveTv.GetRecordingsSeries", "MusicGenres.GetMusicGenre",
             "MusicGenres.GetMusicGenres", "Persons.GetPerson", "Persons.GetPersons", "Studios.GetStudio", "Studios.GetStudios",
-            "Trailers.GetTrailers", "UserLibrary.GetRootFolder", "UserLibrary.GetRootFolderLegacy", "Years.GetYear", "Years.GetYears"]) data.Add(action, false);
+            "UserLibrary.GetRootFolder", "UserLibrary.GetRootFolderLegacy", "Years.GetYear", "Years.GetYears"]) data.Add(action, false);
         return data;
     }
 

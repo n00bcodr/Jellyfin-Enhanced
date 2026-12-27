@@ -97,8 +97,9 @@ change can make that endpoint transactionally revisioned.
 
 Unknown-field preservation above applies at this client decoder boundary. The
 legacy bootstrap camel-case conversion and typed backend documents still limit
-end-to-end preservation, and unreadable-storage defaults can mask a malformed
-policy before this decoder sees it. Revisioned hidden-content transport and
+end-to-end preservation. A damaged list is no empty one: the server refuses it with
+`damaged: true` and what can still be read, which goes on hiding, and the page offers to
+start it anew (`docs/rewrite/persistence.md`). Revisioned hidden-content transport and
 persistence remain required backend work.
 
 The parent owns inventory regeneration, the combined gate, independent review,

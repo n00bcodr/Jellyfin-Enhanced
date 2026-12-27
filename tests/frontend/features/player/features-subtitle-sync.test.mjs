@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../../helpers/harness.mjs';
 import { playbackManager } from '../../helpers/watch-group.mjs';
+import { pressEnter } from '../../helpers/window-keys.mjs';
 
 // Subtitle sync (#1061, upstream 9d1d5e8f): client/src/features/player/subtitle-sync/ driven through its real
 // entry points (the OSD button, JE.toggleSubtitleSync, the shortcut in events.js) with the real
@@ -671,6 +672,162 @@ test('TV remote and gamepad keys work in the dialog', async t => {
     key(h.overlay().querySelector('.je-subsync-input'), back);
     assert.equal(h.overlay(), null, `Back (${back}) closes`);
   }
+});
+
+/** What has the focus, as somebody with a remote would say it. */
+const focused = (h) => {
+  const el = h.document.activeElement, row = el.closest('.je-subsync-row');
+  if (el.matches('.je-subsync-input')) return 'search';
+  if (el.matches('.je-subsync-close')) return 'Close';
+  if (el.matches('.je-subsync-dialog')) return 'window';
+  if (!h.overlay()?.contains(el)) return 'OUTSIDE';
+  return row ? `${el.matches('.je-subsync-jump') ? 'arrow of ' : ''}line ${row.dataset.index}` : el.textContent;
+};
+const press = (h, keyCode) => {
+  const event = new h.window.KeyboardEvent('keydown', { keyCode, bubbles: true, cancelable: true });
+  h.document.activeElement.dispatchEvent(event);
+  return focused(h);
+};
+
+// The numbers jellyfin-web's keyboardNavigation.js knows: arrow keys, a remote's own, a gamepad's cross and its left stick.
+for (const [device, up, down, left, right] of [
+  ['the arrow keys', 38, 40, 37, 39], ['a remote with keys of its own', 138, 139, 140, 141],
+  ['a gamepad\'s cross', 203, 204, 205, 206], ['a gamepad\'s stick', 211, 212, 214, 213]
+]) {
+  test(`everything in the dialog can be reached with ${device}: a line's arrow button, "Reset offset" and Close`, async t => {
+    const h = setup(t, { slider: '1' });
+    await openReported(h);
+    assert.equal(focused(h), 'search');
+    const line = press(h, down);
+    assert.match(line, /^line \d$/);
+    assert.equal(press(h, right), `arrow of ${line}`);
+    assert.equal(press(h, right), `arrow of ${line}`, 'nothing lies further');
+    assert.equal(press(h, left), line);
+    press(h, right);
+    assert.equal(press(h, down), `line ${Number(line.at(-1)) + 1}`, 'from an arrow button to the next line');
+    while (press(h, up) !== 'search') assert.match(focused(h), /^line/);
+    assert.deepEqual([press(h, up), press(h, up), press(h, up)], ['Reset offset', 'Close', 'Close']);
+    assert.deepEqual([press(h, down), press(h, down), press(h, up)], ['Reset offset', 'search', 'Reset offset']);
+    h.document.activeElement.click();
+    assert.deepEqual([h.offsets, focused(h)], [[0], 'search']);
+  });
+}
+
+test('the arrows leave the cursor of the search box and the browser\'s own Alt+Left alone, and follow a page that reads from the right', async t => {
+  const h = setup(t);
+  await openReported(h);
+  const send = (init) => { const e = new h.window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }); h.document.activeElement.dispatchEvent(e); return e.defaultPrevented; };
+  assert.deepEqual([send({ keyCode: 37 }), send({ keyCode: 39 }), focused(h)], [false, false, 'search']);
+  const line = press(h, 40);
+  press(h, 39);
+  assert.deepEqual([send({ keyCode: 37, altKey: true }), focused(h)], [false, `arrow of ${line}`]);
+  h.overlay().style.direction = 'rtl';
+  assert.deepEqual([press(h, 39), press(h, 37)], [line, `arrow of ${line}`]);
+});
+
+test('the button of a message is reached with a remote too', async t => {
+  const h = setup(t, { jf: async () => { throw new Error('offline'); } });
+  await openReported(h);
+  assert.deepEqual([focused(h), press(h, 40), press(h, 38), press(h, 38)], ['search', 'Try again', 'search', 'Close'], 'and "Reset offset", which is not shown, is left out');
+});
+
+/**
+ * What jellyfin-web 12 does when the pointer moves over `over`. Its player shows its controls and takes the focus for its pause
+ * button, unless focusManager's isCurrentlyFocusable() accepts the element that has it. And on a TV other than LG's its
+ * mouseManager focuses the nearest element around the pointer that focusManager's focusableParent() accepts.
+ */
+const movePointer = (h, over) => {
+  const el = h.document.activeElement;
+  if (el === h.document.body || (!el.matches('.focusable') && (el.disabled || el.getAttribute('tabindex') === '-1'))) h.document.querySelector('.btnAudio').focus();
+  over.closest('.focusable, input, textarea, select, button, a')?.focus();
+  return focused(h);
+};
+
+const LINES_OF_ANOTHER_TRACK = [{ startTime: 1, text: 'something else' }, { startTime: 5, text: 'and more' }];
+// Whatever has the focus can go: the next key of a remote would reach the player behind the window.
+for (const [what, opened, lose] of [
+  ['"Try again" is pressed', { jf: async () => { throw new Error('offline'); } }, h => { press(h, 40); assert.equal(focused(h), 'Try again'); pressEnter(h); }],
+  ['"Try again" is pressed and the lines come', { fails: 1 }, async h => { press(h, 40); assert.equal(focused(h), 'Try again'); pressEnter(h); await flush(); assert.equal(h.rows().length, 7); }],
+  ['the lines go because the track changed', {}, async h => { press(h, 40); h.tracks[0].cues = LINES_OF_ANOTHER_TRACK; h.trackListChanged(); await flush(20); assert.equal(h.rows().length, 0); }],
+  ['"Reload" is pressed', {}, async h => { h.tracks[0].cues = LINES_OF_ANOTHER_TRACK; h.trackListChanged(); await flush(20); press(h, 40); assert.equal(focused(h), 'Reload'); pressEnter(h); }],
+  ['the search hides the line', {}, async h => {
+    const box = h.overlay().querySelector('.je-subsync-input');
+    box.value = 'Aah';
+    box.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+    assert.match(press(h, 40), /^line/);
+    await flush(25);
+    assert.equal(h.rows().filter(row => !row.hidden).length, 1);
+  }],
+  ['"Reset offset" goes after it was pressed', { slider: '1', tv: true }, async h => { press(h, 38); assert.equal(focused(h), 'Reset offset'); h.tracks[0].cues.forEach(cue => { cue.startTime += 1; }); pressEnter(h); await flush(60); }]
+]) {
+  test(`the focus stays in the dialog when ${what}, and the next keys are still its own`, async t => {
+    let fails = opened.fails ?? 0;
+    const h = setup(t, fails ? { ...opened, jf: async () => { if (fails-- > 0) throw new Error('offline'); return structuredClone(STREAM); } } : opened), behind = [];
+    if (opened.tv) h.JE.core.ui = { isTvLayout: () => true };
+    h.document.addEventListener('keydown', e => behind.push(e.keyCode || e.key)); // jellyfin-web's player keys
+    await openReported(h);
+    await lose(h);
+    assert.equal(focused(h), 'window', 'not the search box: a TV and a phone would open their keyboard');
+    assert.equal(movePointer(h, h.overlay().querySelector('.je-subsync-title')), 'window', 'the pointer moves a little');
+    const status = h.text('.je-subsync-status');
+    pressEnter(h, true);
+    pressEnter(h);
+    await flush();
+    assert.deepEqual([focused(h), h.offsets.filter(Boolean), h.text('.je-subsync-status') === status || !status || !h.rows().length], ['window', [], true], 'OK, held or pressed again, does nothing');
+    if (h.rows().some(row => !row.hidden)) assert.match(press(h, 40), /^line/); else assert.match(press(h, 40), /^(Try again|Reload|window)$/);
+    while (!['Close', 'OUTSIDE'].includes(press(h, 38)));
+    assert.equal(focused(h), 'Close');
+    press(h, 461);
+    assert.deepEqual([h.overlay(), behind], [null, []], 'Back closes it');
+  });
+}
+
+test('the pointer leaves the focus where it is: in the search box, on a line, and on the dialog after a click beside its buttons', async t => {
+  const h = setup(t);
+  await openReported(h);
+  const title = h.overlay().querySelector('.je-subsync-title');
+  assert.equal(movePointer(h, title), 'search', 'what is typed goes on');
+  assert.deepEqual([press(h, 40), movePointer(h, title)], ['line 4', 'line 4']);
+  h.overlay().querySelector('.je-subsync-dialog').focus(); // Where a browser puts it for a click on the title.
+  assert.equal(movePointer(h, title), 'window');
+});
+
+test('the dialog takes no focus that was elsewhere, and Shift+Tab from the dialog itself stays in it', async t => {
+  const h = setup(t);
+  await openReported(h);
+  const elsewhere = h.document.querySelector('.btnAudio');
+  elsewhere.focus();
+  h.tracks[0].cues = LINES_OF_ANOTHER_TRACK;
+  h.trackListChanged();
+  await flush(20);
+  assert.equal(h.rows().length, 0);
+  assert.equal(h.document.activeElement, elsewhere);
+  const dialog = h.overlay().querySelector('.je-subsync-dialog');
+  dialog.focus();
+  for (const el of h.overlay().querySelectorAll('button, input')) Object.defineProperty(el, 'offsetParent', { value: dialog });
+  dialog.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+  assert.equal(focused(h), 'Reload');
+});
+
+test('OK held too long chooses no line, neither on the button nor in the search field, and does not open the closed dialog again', async t => {
+  const h = setup(t);
+  h.JE.addSubtitleSyncButton();
+  const button = h.document.getElementById('je-subtitle-sync-btn'), search = () => h.overlay().querySelector('.je-subsync-input');
+  button.focus();
+  pressEnter(h);
+  await flush();
+  pressEnter(h, true);
+  assert.equal(h.document.activeElement, search(), 'on the button');
+  pressEnter(h);
+  const line = h.document.activeElement;
+  assert.ok(line.matches('.je-subsync-line'), 'from the field into the lines');
+  pressEnter(h, true);
+  assert.deepEqual([h.document.activeElement, h.offsets], [line, []], 'in the search field');
+  h.overlay().querySelector('.je-subsync-close').focus();
+  pressEnter(h);
+  assert.deepEqual([h.overlay(), h.document.activeElement], [null, button]);
+  pressEnter(h, true);
+  assert.equal(h.overlay(), null, 'on Close');
 });
 
 test('an offset change that flips the cue track\'s mode (Firefox) is not a track change', async t => {

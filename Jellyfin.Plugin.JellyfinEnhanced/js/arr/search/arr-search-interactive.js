@@ -45,7 +45,7 @@
   var interactive_default = ".je-as-loading{flex-direction:column;gap:12px}\n.je-as-slow{display:flex;flex-direction:column;align-items:center;gap:8px}\n.je-as-slow .je-as-hint{margin:0}\n.je-as-hidden-note{display:flex;flex-direction:column;align-items:center;gap:10px}\n.je-as-grab.je-as-pending .material-icons{opacity:.8}\n.je-as-interactive .je-as-errors{margin-top:0}\n.je-as-more[hidden]{display:none}\n.je-as-truncated{display:flex;align-items:center;gap:8px;font-size:.85em;opacity:.8;margin:6px 0;overflow-wrap:anywhere}\n.je-as-truncated[hidden]{display:none}\n.je-as-truncated .material-icons{font-size:1.2em}\n";
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);

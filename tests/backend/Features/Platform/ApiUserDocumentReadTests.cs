@@ -22,7 +22,7 @@ public class ApiUserDocumentReadTests
     private const string Kept = "{\"Items\":{\"kept\":{\"ItemId\":\"kept\",\"Name\":\"Kept\"}},\"Settings\":{\"FilterSearch\":true}}";
     private const string Broken = "{\"Items\":{\"kept\":";
 
-    private sealed record Controllers(JePlatformController Platform, JeHiddenContentController Hidden, JeSettingsController Settings, string User);
+    private sealed record Controllers(JePlatformController Platform, JeHiddenContentController Hidden, JeSettingsController Settings, JeBookmarksController Bookmarks, string User);
 
     private static Controllers Build(ApiPluginFixture f, Guid user)
     {
@@ -32,6 +32,7 @@ public class ApiUserDocumentReadTests
         return new Controllers(platform,
             ApiAssetTests.Sibling<JeHiddenContentController>(platform, f.Core, f.Core.Manager, Mock.Of<IUserManager>()),
             ApiAssetTests.Sibling<JeSettingsController>(platform, f.Core, f.Core.Manager),
+            ApiAssetTests.Sibling<JeBookmarksController>(platform, f.Core, f.Core.Manager),
             user.ToString("N"));
     }
 
@@ -51,9 +52,17 @@ public class ApiUserDocumentReadTests
     }
 
     private static IActionResult Get(Controllers c, string file)
-        => file == "shortcuts.json" ? c.Settings.GetUserSettingsShortcuts(c.User) : c.Hidden.GetUserHiddenContent(c.User);
+        => file switch
+        {
+            "settings.json" => c.Settings.GetRevisionedSettings(c.User),
+            "bookmark.json" => c.Bookmarks.GetUserBookmark(c.User),
+            "shortcuts.json" => c.Settings.GetUserSettingsShortcuts(c.User),
+            _ => c.Hidden.GetUserHiddenContent(c.User)
+        };
 
     [Theory]
+    [InlineData("settings.json", "Settings")]
+    [InlineData("bookmark.json", "Bookmark")]
     [InlineData("hidden-content.json", "HiddenContent")]
     [InlineData("shortcuts.json", "Shortcuts")]
     public void ReadErrorIsReportedAndLeavesTheStoredListAlone(string file, string bootstrapKey)
@@ -77,7 +86,7 @@ public class ApiUserDocumentReadTests
     }
 
     [Theory]
-    [InlineData("hidden-content.json", "HiddenContent")]
+    [InlineData("bookmark.json", "Bookmark")]
     [InlineData("shortcuts.json", "Shortcuts")]
     public void UnparseableListIsReportedOnceThenSetAsideLikeASaveDoes(string file, string bootstrapKey)
     {
@@ -91,8 +100,89 @@ public class ApiUserDocumentReadTests
         // Content that does not parse never will: it is kept aside, as the save path already does,
         // so the next read starts from the defaults instead of failing on every page load.
         Assert.False(File.Exists(path));
-        Assert.Equal(Broken, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, file + ".corrupt-*"))));
+        var kept = Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, file + ".corrupt-*"));
+        Assert.Equal(Broken, File.ReadAllText(kept));
+        // No page says it, so the log has to, with the file to look for.
+        Assert.Single(File.ReadLines(f.Core.Logger.CurrentLogFilePath), line => line.Contains("[WARN]", StringComparison.Ordinal)
+            && line.Contains(file + " of user " + c.User + " is damaged and was put aside", StringComparison.Ordinal) && line.Contains(kept, StringComparison.Ordinal));
         Assert.IsType<OkObjectResult>(Get(c, file));
+    }
+
+    // Once set aside the list was gone, and from the next page on everything the person had hidden was shown again (#5697).
+    [Theory]
+    [InlineData(Broken)]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("{\"Items\":{\"kept\":{\"ItemId\":\"kept\",\"SeasonNumber\":\"abc\"}}}")]
+    public void ADamagedHiddenListIsRefusedEveryTimeAndStaysWhereItIs(string damaged)
+    {
+        using var f = new ApiPluginFixture();
+        var user = Guid.NewGuid();
+        const string file = "hidden-content.json";
+        var path = Store(f, user, file, damaged);
+        var c = Build(f, user);
+
+        for (var pageLoad = 0; pageLoad < 3; pageLoad++)
+        {
+            Assert.Equal(JsonValueKind.Null, UserSettings(c).GetProperty("HiddenContent").ValueKind);
+            var answer = Assert.IsAssignableFrom<ObjectResult>(Get(c, file));
+            Assert.Equal(500, answer.StatusCode);
+            // The page asks its owner to start anew only for a file that will never read, not for one that is busy.
+            Assert.True(JsonSerializer.SerializeToElement(answer.Value).GetProperty("damaged").GetBoolean());
+        }
+
+        Assert.Equal(damaged, File.ReadAllText(path));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.corrupt-*"));
+        // Read at every page load, and said once.
+        var line = Assert.Single(File.ReadLines(f.Core.Logger.CurrentLogFilePath), line => line.Contains(file, StringComparison.Ordinal));
+        Assert.Contains(c.User, line, StringComparison.Ordinal);
+    }
+
+    // The TV app and other programs use these addresses. They answered every time with an error, until somebody deleted the file.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheOldBookmarkAddressesTakeAnEmptyFileForNoneAndReportADamagedOneOnce(bool add)
+    {
+        using var f = new ApiPluginFixture();
+        var user = Guid.NewGuid();
+        var c = Build(f, user);
+        const string file = "bookmark.json";
+        IActionResult Ask() => add ? c.Bookmarks.AddUserBookmark(c.User, new() { ItemId = "a" }) : Get(c, file);
+
+        var path = Store(f, user, file, string.Empty);
+        Assert.IsType<OkObjectResult>(Ask());
+        Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
+
+        Store(f, user, file, Broken);
+        Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(Ask()).StatusCode);
+        Assert.IsType<OkObjectResult>(Ask());
+        Assert.Equal(Broken, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.corrupt-*"))));
+    }
+
+    // A full disk or a power cut leaves such a file. Every read failed on it and every save was refused, so the person
+    // had no settings until somebody deleted it on the server. Settings are no list: nobody has to be told first.
+    [Theory]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("\0\0\0\0")]
+    [InlineData("{\"DisplayLanguage\":\"de\",\"AutoSkip")]
+    public void DamagedSettingsAreKeptAsideAndTheSamePageLoadHasSettingsThatSave(string damaged)
+    {
+        using var f = new ApiPluginFixture();
+        var user = Guid.NewGuid();
+        var path = Store(f, user, "settings.json", damaged);
+        var c = Build(f, user);
+
+        var loaded = UserSettings(c);
+        Assert.Equal(JsonValueKind.Object, loaded.GetProperty("Settings").ValueKind);
+        var changed = loaded.GetProperty("Settings").Deserialize<JellyfinEnhancedUserSettings>()!;
+        changed.AutoSkipOutro = true;
+        Assert.IsType<JsonResult>(c.Settings.SaveRevisionedSettings(c.User, new() { Revision = loaded.GetProperty("SettingsRevision").GetString()!, Settings = changed }));
+
+        Assert.True(UserSettings(c).GetProperty("Settings").GetProperty("AutoSkipOutro").GetBoolean());
+        // What was in it is never lost; an empty file has nothing to keep.
+        Assert.Equal(damaged.Length == 0 ? [] : [damaged], Directory.GetFiles(Path.GetDirectoryName(path)!, "settings.json.corrupt-*").Select(File.ReadAllText));
     }
 
     // Here the strict read takes the file's lock before it reads (upstream reads once without it and again under
@@ -207,23 +297,22 @@ public class ApiUserDocumentReadTests
         Assert.Empty(shortcuts.Shortcuts);
     }
 
-    // Shown as empty, a damaged file looked like nothing had ever been saved. These two reads change nothing on disk.
+    // Shown as empty, a damaged file looked like nothing had ever been saved. Left where it was, it wrote two errors into
+    // Jellyfin's log at every page load (#5698): it is put aside as the shortcuts are, and the next page has the defaults.
     [Fact]
-    public void UnreadableElsewhereSettingsAndBookmarksAreNotAnsweredAsEmpty()
+    public void UnreadableElsewhereSettingsAreNotAnsweredAsEmpty()
     {
         using var f = new ApiPluginFixture();
         var user = Guid.NewGuid();
         var c = Build(f, user);
-        var bookmarks = ApiAssetTests.Sibling<JeBookmarksController>(c.Platform, f.Core, f.Core.Manager);
         Assert.NotEqual(JsonValueKind.Null, UserSettings(c).GetProperty("Elsewhere").ValueKind);
-        Assert.IsType<OkObjectResult>(bookmarks.GetUserBookmark(c.User));
-
         var elsewhere = Store(f, user, "elsewhere.json", "{\"Region\":");
-        var bookmark = Store(f, user, "bookmark.json", "{\"Bookmarks\":{");
         Assert.Equal(JsonValueKind.Null, UserSettings(c).GetProperty("Elsewhere").ValueKind);
-        Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(bookmarks.GetUserBookmark(c.User)).StatusCode);
-        Assert.Equal("{\"Region\":", File.ReadAllText(elsewhere));
-        Assert.Equal("{\"Bookmarks\":{", File.ReadAllText(bookmark));
-        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(elsewhere)!, "*.corrupt-*"));
+        Assert.Equal("{\"Region\":", File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(elsewhere)!, "*.corrupt-*"))));
+        int Told() => File.ReadLines(f.Core.Logger.CurrentLogFilePath).Count(line => line.Contains("elsewhere.json", StringComparison.Ordinal));
+        var told = Told();
+        for (var pageLoad = 0; pageLoad < 3; pageLoad++)
+            Assert.Equal(string.Empty, UserSettings(c).GetProperty("Elsewhere").GetProperty("Region").GetString());
+        Assert.Equal(told, Told());
     }
 }

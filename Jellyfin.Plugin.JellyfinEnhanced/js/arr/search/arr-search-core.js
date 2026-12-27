@@ -293,7 +293,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -567,8 +567,10 @@
     function close() {
       const closing = open;
       open = null;
-      closing?.list.remove();
-      closing?.select.focus();
+      if (!closing) return;
+      closing.list.remove();
+      pressOnce();
+      closing.select.focus();
     }
     function show(select) {
       close();
@@ -588,6 +590,7 @@
       }
       open = { list: list2, select };
       select.after(list2);
+      pressOnce();
       (list2.querySelector('[aria-selected="true"]') ?? list2.querySelector("button"))?.focus();
     }
     function intercept(event) {

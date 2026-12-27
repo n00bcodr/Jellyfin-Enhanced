@@ -40,10 +40,11 @@ function conditionHolds(controlId: string, equals: string | undefined): boolean 
 
 /**
  * Whether a showIf condition is met. A controller that is itself hidden by another showIf counts as off, so a field
- * depending on it hides with it (upstream da0ea773).
+ * depending on it hides with it (upstream da0ea773), and so does one that is held, for want of a key for example.
  */
 function conditionMet(controlId: string, equals: string | undefined): boolean {
-    return conditionHolds(controlId, equals) && !controlOf(controlId)?.closest('.jea-dep-hidden');
+    const controller = controlOf(controlId);
+    return conditionHolds(controlId, equals) && !controller?.disabled && !controller?.closest('.jea-dep-hidden');
 }
 
 /** A section whose main toggle is off hides its sub-settings (search mode and the main toggle itself keep them reachable). */
@@ -353,6 +354,10 @@ export function createEngine(): AdminEngine {
         markApplied() {
             lists().all.forEach(field => { base[field.id] = read(field); });
             refresh();
+        },
+        followHeld() {
+            syncMirrors();
+            syncShowIf();
         },
         setPerUser(properties) {
             properties.forEach(property => perUserProps.add(property));

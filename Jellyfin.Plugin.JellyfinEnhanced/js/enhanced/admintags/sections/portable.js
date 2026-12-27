@@ -300,7 +300,7 @@
             const fields = /* @__PURE__ */ new Set([...Object.keys(imported && typeof imported === "object" ? imported : {}), ...changes.map((c) => c.field)]);
             const snapshot = () => JSON.stringify(Array.from(fields, (f) => ctx.config[f] ?? null));
             const compared = snapshot();
-            d.body.innerHTML = P.previewHtml(answer || {});
+            d.body.innerHTML = P.previewHtml(answer || {}, { nameOf: A.settingLabel });
             d.foot.innerHTML = P.buttonHtml("back", "Back") + P.buttonHtml("cancel", "Cancel") + (changes.length ? P.buttonHtml("apply", A.fmt("Apply {count} {count|change|changes}", { count: changes.length }), { primary: true }) : "");
             d.foot.onclick = async (ev) => {
               const button = closest(ev, "[data-pt-action]");
@@ -389,7 +389,7 @@
                     <input id="jeTaOfferName" class="je-pt-input" type="text" maxlength="${MAX_NAME}" value="${ctx.esc(checked.name || "")}" data-pt-autofocus>
                     <label class="je-pt-label" for="jeTaOfferDesc">${ctx.tx("Description (optional)")}</label>
                     <textarea id="jeTaOfferDesc" class="je-pt-input" rows="2" maxlength="${MAX_DESCRIPTION}">${ctx.esc(checked.description || "")}</textarea>
-                    ${checked.skipped.length ? P.previewHtml({ skipped: checked.skipped }, { summary: false }) : ""}`;
+                    ${checked.skipped.length ? P.previewHtml({ skipped: checked.skipped }, { summary: false, nameOf: A.settingLabel }) : ""}`;
           d.foot.innerHTML = P.buttonHtml("cancel", "Cancel") + P.buttonHtml("offer", "Offer", { primary: true });
           let offeredId = "";
           d.foot.onclick = async (e) => {
@@ -449,7 +449,7 @@
           const skippedRaw = copy(member(preview, "skipped") ?? null);
           const skipped = Array.isArray(skippedRaw) ? skippedRaw : [];
           if (!isObject(importedRaw) || !Object.keys(importedRaw).length) {
-            d.body.innerHTML = P.previewHtml({ skipped }, { summary: false });
+            d.body.innerHTML = P.previewHtml({ skipped }, { summary: false, nameOf: A.settingLabel });
             d.status(P.errorText("empty"), "error");
             return;
           }

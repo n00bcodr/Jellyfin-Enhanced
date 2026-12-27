@@ -53,7 +53,7 @@ define({
             ]
         },
         'random-button': {
-            title: 'Random Button',
+            title: 'Random Button', keepOpen: true,
             fields: [
                 { id: 'randomButtonEnabled', prop: 'RandomButtonEnabled', type: 'toggle', perUser: true, main: true, label: 'Enable Random Button',
                   desc: 'Adds a "Play Random" button to the Jellyfin header that opens a random item from the user\'s accessible libraries.' },
@@ -178,7 +178,7 @@ define({
         },
 
         'mdblist': {
-            title: 'MDBList Ratings', iconImg: 'mdblist-static/favicon.ico',
+            title: 'MDBList Ratings', iconImg: 'mdblist-static/favicon.ico', keepOpen: true,
             items: [
                 tog('mdblistRatingsEnabled', 'Enable MDBList Ratings', UL('Shows TMDB, Rotten Tomatoes, IMDb, Trakt and other ratings on item-details pages', 'Can fill in Jellyfin\'s own missing Community/Critic Rating fields', 'Requires a free API key from mdblist.com'), { main: true }),
                 { type: 'custom', html: '<div class="inputContainer jea-row"><label class="inputLabel" for="mdblistApiKey">MDBList API Key</label>'
@@ -186,11 +186,11 @@ define({
                     + '<button type="button" id="checkMdblistStatusBtn" class="jea-btn">Check</button></div>'
                     + '<div id="mdblistStatusLine" class="jea-hint">&nbsp;</div></div>'
                     + '<div class="je-setting-description" data-desc-for="mdblistApiKey"><div class="fieldDescription">Your API key from <a class="sectionTitle" href="https://mdblist.com/preferences/#api" target="_blank" rel="noopener noreferrer">mdblist.com</a>.</div></div>' },
-                tog('mdblistRatingsShowOnItemDetails', 'Show Ratings Row on Item Details', 'Displays the MDBList ratings row on item-details pages.'),
-                tog('mdblistRatingsShowPercentSymbol', 'Show % Symbol', 'Appends "%" after each rating badge\'s number.'),
-                sel('mdblistRatingsScale', 'Rating Scale', [['100', '0-100 (MDBList score)'], ['10', '0-10'], ['5', '0-5'], ['source', 'Each source\'s own scale']], 'Scale of the numbers on the item-details ratings row. Each source\'s own scale shows IMDb, Metacritic User and MAL out of 10, Letterboxd out of 5 and the rest out of 100. Numbers out of 10 or 5 show one decimal (e.g. 6.4) and no % symbol. Default 0-100.'),
+                tog('mdblistRatingsShowOnItemDetails', 'Show Ratings Row on Item Details', 'Displays the MDBList ratings row on item-details pages.', { showIf: 'mdblistRatingsEnabled' }),
+                tog('mdblistRatingsShowPercentSymbol', 'Show % Symbol', 'Appends "%" after each rating badge\'s number.', { showIf: { anyOf: ['mdblistRatingsShowOnItemDetails', 'mdblistRatingsScaleOnPosters'] } }),
+                sel('mdblistRatingsScale', 'Rating Scale', [['100', '0-100 (MDBList score)'], ['10', '0-10'], ['5', '0-5'], ['source', 'Each source\'s own scale']], 'Scale of the numbers on the item-details ratings row. Each source\'s own scale shows IMDb, Metacritic User and MAL out of 10, Letterboxd out of 5 and the rest out of 100. Numbers out of 10 or 5 show one decimal (e.g. 6.4) and no % symbol. Default 0-100.', { showIf: { anyOf: ['mdblistRatingsShowOnItemDetails', 'mdblistRatingsScaleOnPosters'] } }),
                 tog('mdblistRatingsScaleOnPosters', 'Use These Scales on Poster Tags', 'Poster rating tags then write MDBList sources with the Rating Scale, row dropdowns and % setting. Community and critic ratings do not change. Off keeps the usual poster formats.'),
-                { type: 'group', title: 'Configure ratings shown', items: [
+                { type: 'group', title: 'Configure ratings shown', showIf: { anyOf: ['mdblistRatingsShowOnItemDetails', 'mdblistRatingsScaleOnPosters'] }, items: [
                     { type: 'note', html: 'Pick which ratings appear on the item-details row, and the order they\'re shown in. Use the '
                         + arrow('up') + ' / ' + arrow('down') + ' buttons to reorder. All checked by default. The dropdown on a row sets that source\'s scale; Default follows Rating Scale.' },
                     // Filled by renderMdblistSourcesAdmin (page/display-cards.ts); the Services tab copy gets its own list, kept in step there.
@@ -200,11 +200,11 @@ define({
                     tog('mdblistRatingsFetchEnabled', 'Fetch Ratings from MDBList', 'Enables the <strong>Fetch Ratings from MDBList</strong> scheduled task (Dashboard, Scheduled Tasks):' + UL(
                         'Looks up MDBList data for any movie/series whose cached ratings are missing or stale, and saves it. Doesn\'t touch Jellyfin\'s own rating fields',
                         'A found title stays cached for 7 days (3 days for a confirmed "no match") before being refetched. Already-fresh titles are skipped on a re-run, so it\'s safe to schedule this frequently, even daily',
-                        'Stops once today\'s quota drops to the reserve below')),
-                    { id: 'mdblistFetchReserve', type: 'number', manual: true, label: 'Fetch Task Reserve', min: 1, max: 100000, showIf: 'mdblistRatingsFetchEnabled',
+                        'Stops once today\'s quota drops to the reserve below'), { showIf: 'mdblistRatingsEnabled' }),
+                    { id: 'mdblistFetchReserve', type: 'number', manual: true, label: 'Fetch Task Reserve', min: 1, max: 100000,
                       desc: 'The fetch task stops once today\'s live remaining quota drops to this many, reserving that much for people browsing the library (an item-details page fetches live if nothing\'s cached yet).' }
                 ] },
-                { type: 'group', title: 'Sync ratings into Jellyfin (scheduled task)', items: [
+                { type: 'group', title: 'Sync ratings into Jellyfin (scheduled task)', showIf: 'mdblistRatingsEnabled', items: [
                     tog('mdblistRatingsAutoSyncEnabled', 'Sync Ratings from MDBList to Jellyfin', 'Enables the <strong>Sync Ratings from MDBList to Jellyfin</strong> scheduled task:' + UL(
                         'Sets Community / Critic Ratings (source selectable below, default TMDB / Rotten Tomatoes) from whatever\'s already cached (see Fetch above) into Jellyfin\'s own fields',
                         'Requires the <strong>Fetch Ratings from MDBList</strong> task to be enabled and run first')),

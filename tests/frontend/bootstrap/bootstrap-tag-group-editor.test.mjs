@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApiClient, createHarness } from '../helpers/harness.mjs';
 import { sharedWindow } from '../helpers/shared-window.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
 
 // Panel controls outside the Media Tags hub that the settings wiring binds by id.
 const otherToggles = ['autoPauseToggle', 'autoResumeToggle', 'autoPipToggle', 'autoSkipIntroToggle', 'autoSkipOutroToggle', 'autoSkipRecapToggle', 'autoSkipPreviewToggle', 'autoSkipCommercialToggle',
@@ -540,6 +541,8 @@ test('language Priority editor adds by name/code, moves/removes, preserves focus
   await search('jpn');
   assert.equal($('[data-language-priority-choice]').value, 'ja');
   await h.click($('[data-language-priority-action="add"]'));
+  pressEnter(h, true); await h.settle();
+  assert.deepEqual(h.saved().languageTagsPriority, ['ja'], 'the key of that press, held down, does not remove the language it added');
   await search('French');
   await h.click($('[data-language-priority-action="add"]'));
   assert.deepEqual(h.saved().languageTagsPriority, ['ja', 'fr']);
@@ -549,7 +552,8 @@ test('language Priority editor adds by name/code, moves/removes, preserves focus
   assert.deepEqual(h.saved().languageTagsPriority, ['fr', 'ja']);
   assert.equal(h.document.activeElement.closest('[data-language-priority-code]').dataset.languagePriorityCode, 'fr');
   await h.click($('[data-language-priority-code="ja"] [data-language-priority-action="remove"]'));
-  assert.deepEqual(h.saved().languageTagsPriority, ['fr']);
+  pressEnter(h, true); await h.settle();
+  assert.deepEqual(h.saved().languageTagsPriority, ['fr'], 'one press removes one language, however long the key is held');
   await h.change($('[data-language-priority-strict]'), 'true');
   assert.equal(h.saved().languageTagsPriorityStrict, true);
   assert.equal(h.preview().querySelectorAll('.language-flag').length, 1);

@@ -44,6 +44,14 @@
     });
   }
 
+  // client/src/features/shared/open-title.ts
+  function openItem(id) {
+    const host = window, router = host.Emby?.Page, at = router?.lastPath ?? "";
+    const still = at.startsWith("/details?") && new URLSearchParams(at.slice(9)).get("id") === id && at !== window.location.hash.slice(1);
+    if (still) window.location.hash = `#!${at}`;
+    else void router?.showItem?.(id);
+  }
+
   // client/src/features/shared/standalone-page.ts
   var BEHIND = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-behind");
   var TITLE = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-title");
@@ -286,7 +294,7 @@
             e.stopImmediatePropagation();
             const mediaId = playBtn.getAttribute("data-media-id");
             if (mediaId && host.Emby?.Page?.showItem) {
-              host.Emby.Page.showItem(mediaId);
+              openItem(mediaId);
             }
             return;
           }
@@ -298,7 +306,7 @@
               e.preventDefault();
               e.stopPropagation();
               e.stopImmediatePropagation();
-              host.Emby.Page.showItem(mediaId);
+              openItem(mediaId);
             }
             return;
           }

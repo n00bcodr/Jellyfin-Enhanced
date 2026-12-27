@@ -15,6 +15,7 @@
  * Upstream ships this as its own component script (enhanced/player/subtitle-sync.js). The component
  * list is pinned here, so auto-skip.ts, the entry before it in upstream's order, installs it.
  */
+import { pressOnce } from '../../../core/ui/held-key';
 import { isSafeCssColor } from '../../shared/settings-values';
 import type { PlayerBridge, PlayerFeatureContext, playerHost } from '../host';
 import {
@@ -23,7 +24,7 @@ import {
 } from './lines';
 import syncCss from './subtitle-sync.css';
 import { createTrackLookup, TIMEOUTS, trackLabel, type TrackAnswer } from './track';
-import { createView, OVERLAY_ID, part, searchInput, type DialogState } from './view';
+import { change, createView, focusWindow, OVERLAY_ID, part, searchInput, type DialogState } from './view';
 import { clientRendersSubtitles, createSubtitleWatch, cueSample, linesStillShown, rendererKey, rendererOf, sameRenderer, syncSupport, videoSrc } from './watch';
 import { createCustomElement } from '../../shared/dom';
 import { latinCombo } from '../../shared/latin-combo';
@@ -37,9 +38,10 @@ const SEARCH_DEBOUNCE_MS = 80;
  * aliases applied), so its Back, D-pad and select keys work in the dialog.
  */
 const KEY_CODE_NAMES: Readonly<Record<number, string>> = {
-    13: 'Enter', 27: 'Escape', 38: 'ArrowUp', 40: 'ArrowDown',
-    138: 'ArrowUp', 139: 'ArrowDown', 195: 'GamepadA', 196: 'Escape',
-    203: 'ArrowUp', 204: 'ArrowDown', 211: 'ArrowUp', 212: 'ArrowDown',
+    13: 'Enter', 27: 'Escape', 37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown',
+    138: 'ArrowUp', 139: 'ArrowDown', 140: 'ArrowLeft', 141: 'ArrowRight', 195: 'GamepadA', 196: 'Escape',
+    203: 'ArrowUp', 204: 'ArrowDown', 205: 'ArrowLeft', 206: 'ArrowRight',
+    211: 'ArrowUp', 212: 'ArrowDown', 213: 'ArrowRight', 214: 'ArrowLeft',
     461: 'Back', 10009: 'Back',
 };
 
@@ -141,7 +143,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
         state.lines = null;
         state.renderer = null;
         state.rows = new Map();
-        part(state, '.je-subsync-list').replaceChildren();
+        change(state, () => { part(state, '.je-subsync-list').replaceChildren(); });
         part(state, '.je-subsync-foot').textContent = '';
         view.refreshMeta(state);
         view.setStatus(state, tr('subtitle_sync_stale', 'These lines don\'t match the subtitles on screen.'), 'error', {
@@ -282,7 +284,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
     }
 
     /**
-     * Keys inside the dialog: Escape closes, arrows move between lines, Tab stays inside. No key reaches
+     * Keys inside the dialog: Escape closes, arrows move between lines and buttons, Tab stays inside. No key reaches
      * jellyfin-web's player keys (Space would pause) or JE's other shortcuts.
      */
     function onDialogKey(state: DialogState, e: KeyboardEvent): void {
@@ -299,9 +301,14 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
             if (view.moveFocus(state, target, key === 'ArrowDown' ? 1 : -1)) e.preventDefault();
             return;
         }
+        // (With Alt or Cmd they are the browser's: back and forward.)
+        if ((key === 'ArrowLeft' || key === 'ArrowRight') && !e.altKey && !e.metaKey) {
+            if (view.moveAside(state, target, key)) e.preventDefault();
+            return;
+        }
         if ((key === 'Enter' || key === 'GamepadA') && target.classList.contains('je-subsync-input')) {
             e.preventDefault();
-            view.moveFocus(state, target, 1);
+            if (view.moveFocus(state, target, 1)) pressOnce(); // The line it goes to is not chosen yet.
             return;
         }
         if (key === 'GamepadA' && target instanceof HTMLButtonElement) {
@@ -315,7 +322,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
             const first = focusable[0];
             const last = focusable[focusable.length - 1];
             if (!first || !last) return;
-            if (e.shiftKey && document.activeElement === first) {
+            if (e.shiftKey && (document.activeElement === first || target.matches('.je-subsync-dialog'))) {
                 e.preventDefault();
                 last.focus();
             } else if (!e.shiftKey && document.activeElement === last) {
@@ -349,7 +356,9 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
             view.refreshMeta(state);
             // jellyfin-web applies an offset 100 ms later (debounced); measure again after.
             setTimeout(() => { if (dialog === state) view.refreshMeta(state); }, 250);
-            searchInput(state)?.focus();
+            // On to the search. A TV would open its keyboard for that box.
+            if (JE.core?.ui?.isTvLayout?.()) focusWindow(state);
+            else searchInput(state)?.focus();
             return;
         }
         const row = target.closest<HTMLElement>('.je-subsync-row');
@@ -442,6 +451,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
 
         document.body.appendChild(overlay);
         view.refreshMeta(state);
+        pressOnce();
         searchInput(state)?.focus();
         void populate(state);
     }
@@ -504,6 +514,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
         }
         const back = state.returnFocus;
         if (back instanceof HTMLElement && back.isConnected) {
+            pressOnce();
             try { back.focus({ preventScroll: true }); } catch { /* focus is best effort */ }
         }
     }

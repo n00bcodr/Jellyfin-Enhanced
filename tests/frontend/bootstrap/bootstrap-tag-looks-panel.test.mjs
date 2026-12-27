@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, plain, deferred } from '../helpers/harness.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
 
 const KIDS = '22222222222222222222222222222222';
 const MOVIE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -280,6 +281,8 @@ test('focus recovers after every rule change: moves to an end, deletes in the mi
   // Deleting a middle rule: the next rule's Delete.
   h.click(h.buttonIn(row('c'), 'reviews_delete'));
   assert.equal(h.document.activeElement, h.buttonIn(row('a'), 'reviews_delete'));
+  pressEnter(h, true);
+  assert.ok(row('a'), 'the key of that press, held down, deletes no second rule');
   // Deleting the last one left: the previous rule's, then the empty list.
   h.click(h.buttonIn(row('a'), 'reviews_delete'));
   assert.equal(h.document.activeElement, h.buttonIn(row('b'), 'reviews_delete'));
@@ -353,6 +356,8 @@ test('the locked list loads titles once its tab shows, in batches of 50, and unl
   assert.equal(Object.keys(h.writes.at(-1).tagLayoutLocks).length, 59);
   assert.equal(h.toasts.at(-1), 'tag_look_unlocked_toast');
   assert.equal(h.document.activeElement?.dataset.jeFocusKey, second.dataset.jeFocusKey, 'focus moves to the next item\'s Unlock');
+  pressEnter(h, true);
+  assert.equal(h.document.activeElement.dataset.jeFocusKey, second.dataset.jeFocusKey, 'the key held down unlocks no second one');
 
   h.click(all);
   assert.equal(all.textContent, 'tag_looks_unlock_all_confirm', 'asks for a second click');

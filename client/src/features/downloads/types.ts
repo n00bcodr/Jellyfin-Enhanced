@@ -55,6 +55,8 @@ export interface State {
  requestsNoAccount?:boolean;
  downloads: Item[]; requests: Item[]; issues: Issue[]; history: Item[];
  requestsPage:number; requestsTotalPages:number; requestsFilter:string; canApproveRequests:boolean; requestsOlder?:boolean | 'live';
+ /** The mark of the Seerr database the requests are numbered by, where the server knew it: each card carries it. */
+ requestsDatabase?:string | undefined;
  /** What was decided about requests and the list read last does not say yet. */
  decisions?:Decisions;
  /** The requests shown are only the beginning of the list: placeholders follow them. */

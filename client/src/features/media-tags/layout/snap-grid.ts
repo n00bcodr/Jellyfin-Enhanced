@@ -105,6 +105,27 @@ export function createGridReader(epoch: () => number) {
  * @returns Layout units (64ths of a layout pixel) to move by.
  */
 export function snapUnits(value: number, scale: number): number {
-    const units = Math.round(value * scale * 64);
-    return Math.floor(units / 64 + 0.5) * 64 - units;
+    const units = toUnits(value, scale);
+    return wholePixel(units) * 64 - units;
+}
+
+const toUnits = (value: number, scale: number): number => Math.round(value * scale * 64);
+const wholePixel = (units: number): number => Math.floor(units / 64 + 0.5);
+
+/**
+ * snapUnits for a container of a Flush card. Moving its left or top to a whole pixel can leave its right or bottom a
+ * pixel short of the card's edge, which then shows as a line of artwork beside the chips. A container that ends at the
+ * edge is moved on to the pixel that reaches it; the host clips what passes the edge.
+ * @param start - Its left or top, CSS px from the grid's corner.
+ * @param size - Its width or height.
+ * @param edge - The host's right or bottom, from the same corner.
+ * @param scale - Layout pixels per CSS pixel.
+ * @returns Layout units to move by.
+ */
+export function flushSnapUnits(start: number, size: number, edge: number, scale: number): number {
+    const units = snapUnits(start, scale);
+    const end = toUnits(start + size, scale);
+    const wall = toUnits(edge, scale);
+    if (Math.abs(wall - end) > 32) return units;
+    return units + Math.max(0, wholePixel(wall) - wholePixel(end + units)) * 64;
 }

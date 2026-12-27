@@ -117,11 +117,10 @@ the shared-runtime R2 transient-null retry.
 
 Fourteen original owner candidates are independently verified at the R1 hashes.
 The R1 reviews left DETAILS-PROVIDERS-003 and -007 partially resolved and confirmed
--017/-018 plus DPB-001/002/005. Their remediation is implemented with focused
-before/after checks and awaits paired R2 review. DPB-004 remains an explicit
-mounted-provider-panel subcase of -003. The parent additionally reproduced and
+-017/-018 plus DPB-001/002/005. All of them are repaired and rechecked since. DPB-004
+is the mounted-provider-panel subcase of -003. The parent additionally reproduced and
 fixed REVIEW-DP-R2-01: a pending review-delete confirmation could issue a mutation
-after the account or item changed. That case also awaits independent review.
+after the account or item changed.
 
 See docs/rewrite/bug-ledger.json for current adjudicated counts, the original
 artifacts/rewrite-details-providers/bugs.json for historical owner claims, and

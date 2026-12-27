@@ -16,8 +16,9 @@ export function hideEarly(JE: LoaderNamespace, { PublicConfig, UserSettings }: B
     if (!pages || !hidden.size || !PublicConfig.HiddenContentEnabled || !Settings?.Enabled) return;
     const looked = new WeakSet<Element>();
     const hides = (card: HTMLElement): boolean => {
-        // Of its own rows Jellyfin has only Continue Watching and Next Up follow what is played. (Home Screen Sections, whose rows have a data-page, all of them.)
-        const row = card.closest('[data-page]') || !card.closest('[data-monitor*="playback"]') ? 'Library' : card.dataset.positionticks ? 'ContinueWatching' : 'NextUp';
+        // A row of Home Screen Sections (it has a data-page) says by its class what it shows. Of its own rows Jellyfin has only Continue Watching and Next Up follow what is played.
+        const section = card.closest('[data-page]'), both = card.closest(section ? '.ContinueWatchingNextUp' : '[data-monitor*="playback"]');
+        const row = section?.matches('.ContinueWatching') || (both && card.dataset.positionticks) ? 'ContinueWatching' : both || section?.matches('.NextUp') ? 'NextUp' : 'Library';
         const has = (scope: string, element: HTMLElement | null = card): boolean => !!element && hidden.has(`${scope} ${plainId(element.dataset.id)}`);
         return Settings[`Filter${row}`] && (has('global') || has('global', card.querySelector<HTMLElement>('[data-type="Series"][data-id]'))
             || (row !== 'Library' && (has('homesections') || has(row.toLowerCase()))));
@@ -31,6 +32,12 @@ export function hideEarly(JE: LoaderNamespace, { PublicConfig, UserSettings }: B
             looked.add(card);
             if (hides(card)) card.classList.add('je-hidden');
         }
+        // On a TV the highlight is on a card: the next one of its row takes it, or the last before it, else one of the page. (Elsewhere a card is no control and takes none.)
+        const lost = document.activeElement?.closest<HTMLElement>('.card.je-hidden');
+        if (lost) [lost.parentElement!, pages].some(place => {
+            const cards = [...place.querySelectorAll<HTMLElement>('.card')], before = cards.splice(0, cards.indexOf(lost)).reverse();
+            return [...cards, ...before].some(card => !card.matches('.je-hidden') && (card.focus(), card === document.activeElement));
+        });
     };
     const observer = new MutationObserver(look);
     // The rule of features-remove-home.ts, which finds it there.

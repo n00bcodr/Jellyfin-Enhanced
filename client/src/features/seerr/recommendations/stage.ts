@@ -15,6 +15,14 @@ export const SORT_MODULE = 'recommendationsCategory';
  */
 export const FILTER_MODULE = 'recommendations';
 
+/**
+ * Names a list of cards as Jellyfin names its own on a TV, where its cards are wider. Its list element (`emby-itemscontainer`)
+ * does that by itself, but comes with Home: after a reload of this page it is not there.
+ */
+export function nameTvList(list: HTMLElement): void {
+    list.classList.toggle('itemsContainer-tv', document.documentElement.classList.contains('layout-tv'));
+}
+
 export function recommendationsHost(): { JE: SeerrDiscoveryHost; P: RecommendationsStage } {
     const { JE } = discoveryHost();
     const own = discoveryContext(JE).own;

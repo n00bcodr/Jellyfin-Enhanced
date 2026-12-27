@@ -323,6 +323,9 @@ export const bootstrapSchema = {
           "additionalProperties": {
             "$ref": "#/$defs/SpoilerBlurSeriesEntry"
           }
+        },
+        "StartAnew": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -3189,6 +3192,9 @@ export const bootstrapSchema = {
         },
         "Settings": {
           "$ref": "#/$defs/HiddenContentSettings"
+        },
+        "StartAnew": {
+          "type": "boolean"
         }
       },
       "required": [

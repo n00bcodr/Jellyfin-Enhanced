@@ -1,7 +1,7 @@
 import { askPage, type SeerrCoreHost } from '../../host-core';
 import type { SeasonAnalysis, SeerrUiFacade } from '../contract';
 import { isMediaItem } from '../decode';
-import { analyzeSeasonStatuses, hasDownloads } from '../display';
+import { analyzeSeasonStatuses, hasDownloads, showStatus } from '../display';
 import { DISPLAY, MEDIA, getButtonConfig, resolve4kDisplayStatus, resolveDisplayStatus } from '../status';
 import type { SeerrMediaItem } from '../types';
 import { askAtOnce } from '../ask';
@@ -62,8 +62,9 @@ export function installButtons(host: SeerrCoreHost): void {
             button.classList.add('jellyseerr-button-tv');
             if (item.mediaInfo) button.dataset.mediaInfo = JSON.stringify(item.mediaInfo);
             const analysis = item.mediaInfo?.seasons ? analyzeSeasonStatuses(item.mediaInfo.seasons, JE.t) : null;
-            const overall = analysis ? analysis.overallStatus : (item.mediaInfo ? item.mediaInfo.status : 1);
-            configureTvShowButton(button, overall, analysis, item);
+            // (Some of it is there and nothing is left to ask for but the specials: "Request More".)
+            const more = analysis?.overallStatus === MEDIA.DELETED && !!analysis.availableCount;
+            configureTvShowButton(button, more ? MEDIA.DELETED : showStatus(item.mediaInfo, analysis), analysis, item);
         } else {
             configureMovieButton(button, item);
         }

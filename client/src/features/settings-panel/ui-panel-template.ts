@@ -88,9 +88,9 @@ function installUiPanelTemplate(JE: Deps, featureCtx = settingsPanelContext(JE))
                     previewStyle = `color: #fff; font-size: 1.5em; background-color: #8a8a8a; padding: 0 8px; border-radius: 4px; text-shadow: ${JE.getSubtitleTextShadow('transparent', index)};`;
                 }
                 return `
-                    <div class="preset-box ${type}-preset" data-preset-index="${index}" title="${escapeHtml(preset.name)}" style="display: flex; justify-content: center; align-items: center; padding: 8px; border: 2px solid transparent; border-radius: 8px; cursor: pointer; transition: all 0.2s; background: ${presetBoxBackground}; min-height: 30px;">
+                    <button type="button" class="preset-box ${type}-preset" data-preset-index="${index}" title="${escapeHtml(preset.name)}" aria-label="${escapeHtml(preset.name)}" aria-pressed="false" style="box-sizing: content-box; font: inherit; color: inherit; display: flex; justify-content: center; align-items: center; padding: 8px; border: 2px solid transparent; border-radius: 8px; cursor: pointer; transition: all 0.2s; background: ${presetBoxBackground}; min-height: 30px;">
                         <span style="display: inline-block; ${type === 'style' ? `width: 40px; height: 25px; border-radius: 4px; line-height: 25px;` : ''} ${previewStyle} text-align: center; font-weight: bold;">${escapeHtml(preset.previewText)}</span>
-                    </div>`;
+                    </button>`;
             }).join('');
             return html;
         };
@@ -124,6 +124,9 @@ function installUiPanelTemplate(JE: Deps, featureCtx = settingsPanelContext(JE))
                 #jellyfin-enhanced-panel .je-panel-search { width: 100%; box-sizing: border-box; padding: 9px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: rgba(0,0,0,0.25); color: #fff; font-family: inherit; font-size: 13px; outline: none; }
                 #jellyfin-enhanced-panel .je-panel-search:focus { border-color: ${primaryAccentColor}; }
                 #jellyfin-enhanced-panel .preset-box:hover { background: rgba(255,255,255,0.3) !important; }
+                #jellyfin-enhanced-panel .preset-box:focus-visible, #jellyfin-enhanced-panel #subtitlePositionGrid:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+                .layout-tv #jellyfin-enhanced-panel .preset-box:focus, .layout-tv #jellyfin-enhanced-panel #subtitlePositionGrid:focus { outline: 2px solid #fff; outline-offset: 2px; }
+                .layout-tv #jellyfin-enhanced-panel #subtitlePositionGrid.je-held { outline: 4px solid var(--je-panel-toggle-accent, #00a4dc); }
                 #jellyfin-enhanced-panel:focus { outline: none; }
                 #jellyfin-enhanced-panel .je-panel-search-results { list-style: none; margin: 0; padding: 4px; display: flex; flex-direction: column; gap: 2px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: rgba(0,0,0,0.3); max-height: 50%; overflow-y: auto; flex-shrink: 0; }
                 #jellyfin-enhanced-panel .je-panel-search-results[hidden] { display: none; }
@@ -318,7 +321,7 @@ function installUiPanelTemplate(JE: Deps, featureCtx = settingsPanelContext(JE))
                                 <span class="material-icons" aria-hidden="true" style="font-size:16px; line-height:1.4;">info</span>
                                 <span>${JE.t('panel_settings_subtitles_format_warning')}</span>
                             </div>
-                            <div style="margin-bottom: 16px;"><div style="font-weight: 600; margin-bottom: 8px;">${JE.t('panel_settings_subtitles_style')}</div><div id="subtitle-style-presets-container" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px;">${generatePresetHTML(JE.subtitlePresets, 'style')}</div></div>
+                            <div style="margin-bottom: 16px;"><div style="font-weight: 600; margin-bottom: 8px;">${JE.t('panel_settings_subtitles_style')}</div><div id="subtitle-style-presets-container" role="group" aria-label="${escapeHtml(JE.t('panel_settings_subtitles_style'))}" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px;">${generatePresetHTML(JE.subtitlePresets, 'style')}</div></div>
                             <div style="margin-bottom: 16px; padding: 12px; background: ${presetBoxBackground}; border-radius: 6px; border-left: 3px solid ${primaryAccentColor};">
                                 <div style="font-weight: 600; margin-bottom: 12px;">${JE.icon(JE.IconName.PAINT)}</div>
                                 <div class="je-subtitle-color-layout" style="display: flex; gap: 12px;">
@@ -341,15 +344,15 @@ function installUiPanelTemplate(JE: Deps, featureCtx = settingsPanelContext(JE))
                                     <div id="subtitleColorPreview" style="display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 600; border-radius: 6px; background: rgba(0,0,0,0.3); color: ${subtitleTextColor}; background-color: ${subtitleBgColor || '#00000000'}; text-shadow: ${previewTextShadow}; padding: 12px 20px; flex: 0.5; align-self: center;">AaBbCcDd</div>
                                 </div>
                             </div>
-                            <div style="margin-bottom: 16px;"><div style="font-weight: 600; margin-bottom: 8px;">${JE.t('panel_settings_subtitles_size')}</div><div id="font-size-presets-container" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px;">${generatePresetHTML(JE.fontSizePresets, 'font-size')}</div></div>
-                            <div style="margin-bottom: 16px;"><div style="font-weight: 600; margin-bottom: 8px;">${JE.t('panel_settings_subtitles_font')}</div><div id="font-family-presets-container" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px;">${generatePresetHTML(JE.fontFamilyPresets, 'font-family')}</div></div>
-                            <div style="margin-bottom: 16px;"><div style="font-weight: 600; margin-bottom: 8px;">${JE.t('panel_settings_subtitles_text_effect')}</div><div id="text-effect-presets-container" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px;">${generatePresetHTML(JE.subtitleTextEffectPresets, 'text-effect')}</div></div>
+                            <div style="margin-bottom: 16px;"><div style="font-weight: 600; margin-bottom: 8px;">${JE.t('panel_settings_subtitles_size')}</div><div id="font-size-presets-container" role="group" aria-label="${escapeHtml(JE.t('panel_settings_subtitles_size'))}" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px;">${generatePresetHTML(JE.fontSizePresets, 'font-size')}</div></div>
+                            <div style="margin-bottom: 16px;"><div style="font-weight: 600; margin-bottom: 8px;">${JE.t('panel_settings_subtitles_font')}</div><div id="font-family-presets-container" role="group" aria-label="${escapeHtml(JE.t('panel_settings_subtitles_font'))}" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px;">${generatePresetHTML(JE.fontFamilyPresets, 'font-family')}</div></div>
+                            <div style="margin-bottom: 16px;"><div style="font-weight: 600; margin-bottom: 8px;">${JE.t('panel_settings_subtitles_text_effect')}</div><div id="text-effect-presets-container" role="group" aria-label="${escapeHtml(JE.t('panel_settings_subtitles_text_effect'))}" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px;">${generatePresetHTML(JE.subtitleTextEffectPresets, 'text-effect')}</div></div>
                             <div style="padding: 12px; background: ${presetBoxBackground}; border-radius: 6px; border-left: 3px solid ${toggleAccentColor};">
                                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                                     <span style="font-weight: 600;">${JE.t('panel_settings_subtitles_position')}</span>
                                     <button id="subtitlePositionReset" aria-label="${escapeHtml(JE.t('panel_settings_ui_tag_editor_reset'))}" style="font-family:inherit; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.15); color:rgba(255,255,255,0.7); padding:3px 8px; border-radius:4px; font-size:11px; cursor:pointer; display:flex; align-items:center;"><span class="material-icons" aria-hidden="true" style="font-size:16px;">restart_alt</span></button>
                                 </div>
-                                <div id="subtitlePositionGrid" style="position:relative; width:min(60vw,280px); height:min(34vw,158px); background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.15); border-radius:6px; cursor:crosshair; user-select:none; overflow:hidden; margin: 0 auto;">
+                                <div id="subtitlePositionGrid" class="focusable" tabindex="0" role="slider" aria-label="${escapeHtml(JE.t('panel_settings_subtitles_position'))}" aria-valuemin="2" aria-valuemax="98" style="position:relative; width:min(60vw,280px); height:min(34vw,158px); background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.15); border-radius:6px; cursor:crosshair; user-select:none; overflow:hidden; margin: 0 auto;">
                                     <!-- Crosshair guides -->
                                     <div style="position:absolute;inset:0;pointer-events:none;">
                                         <div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(255,255,255,0.08);transform:translateX(-50%);"></div>

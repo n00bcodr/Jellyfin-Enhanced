@@ -28,6 +28,7 @@ function answer(url) {
   if (p.endsWith('/JellyfinEnhanced/genre/g1')) return { id: 'g1', name: 'Comedy', type: 'Genre' };
   if (p.endsWith('/tmdb/genres/tv')) return [{ id: 35, name: 'Comedy' }];
   if (p.endsWith('/tmdb/genres/movie')) return [{ id: 36, name: 'Comedy' }];
+  if (p.includes('/discover/tv') && feed.few) return { totalPages: 1, results: pageOf(url, 1000, 'tv').results.slice(0, 2) };
   if (p.includes('/discover/tv')) return pageOf(url, 1000, 'tv');
   if (p.includes('/discover/trending')) return pageOf(url, 5000, url.searchParams.get('page') % 2 ? 'movie' : 'tv');
   if (p.includes('/discover/')) return pageOf(url, 3000, 'movie');
@@ -35,13 +36,14 @@ function answer(url) {
 }
 // While `holding` is set, feed pages after the first are not answered yet (`release` answers them): a test can then
 // see a feed that has re-read only its first page, however fast the engine would go on filling its read-ahead buffer.
-const feed = { holding: false, held: [] };
+// `few`: Seerr has only two series for a row.
+const feed = { holding: false, held: [], few: false };
 async function release() {
   feed.holding = false;
   for (const route of feed.held.splice(0)) await route.fulfill({ contentType: 'application/json', body: JSON.stringify(answer(new URL(route.request().url()))) }).catch(() => {});
 }
 async function boot(page) {
-  feed.holding = false;
+  feed.holding = feed.few = false;
   feed.held.length = 0;
   await openPage(page, shell, { head, hash: '#/list?genreId=g1' });
   await page.evaluate(() => {
@@ -179,9 +181,253 @@ test('Back from a category shows the same rows at the same place, also when thei
   }
 });
 
+// Jellyfin gives a row its pair of arrows for a mouse, and shows and switches it off by these widths (elements/emby-scrollbuttons,
+// lib/scroller); it then moves the row by itself, which JE's own arrow and the fade beside it do not follow.
+test('a row of two titles has nothing to scroll for Jellyfin, and a row with Jellyfin\'s arrows has no second one', async ({ page }) => {
+  await boot(page);
+  feed.few = true;
+  await page.addStyleTag({ content: '.emby-scroller{padding:0 3.3%}.scrollSlider{display:block}' });
+  const mouse = await page.evaluate(() => { document.documentElement.dir = 'ltr'; window.JellyfinEnhanced.recommendationsPage.showPage(); return matchMedia('(hover: hover)').matches; });
+  const look = title => page.locator('.je-recommendations-section', { hasText: title }).evaluate(section => {
+    const row = section.querySelector('.emby-scroller'), slider = section.querySelector('.scrollSlider'), heading = section.querySelector('h2').parentElement;
+    const inside = box => parseFloat(getComputedStyle(box).paddingLeft) + parseFloat(getComputedStyle(box).paddingRight);
+    const start = section.querySelector('.card').getBoundingClientRect().left - heading.getBoundingClientRect().left - parseFloat(getComputedStyle(heading).paddingLeft);
+    return {
+      scrolls: Math.max(slider.offsetWidth, slider.scrollWidth) > row.offsetWidth - inside(row) - inside(slider) + 20, underItsHeading: start >= 0 && start <= 5,
+      arrow: getComputedStyle(section.querySelector('.je-scroll-btn.right')).display !== 'none', fade: getComputedStyle(row).maskImage !== 'none',
+    };
+  });
+  await expect.poll(() => look('recommendations_popular_tv').catch(() => null)).toEqual({ scrolls: false, underItsHeading: true, arrow: false, fade: false });
+  await expect.poll(() => look('recommendations_trending')).toEqual({ scrolls: true, underItsHeading: true, arrow: mouse, fade: mouse });
+  // The second pair is one that a style of the server hides: the row is not left without an arrow then.
+  await page.locator('.je-recommendations-section .emby-scroller').evaluateAll(all => all.slice(0, 2).forEach((row, index) => {
+    row.insertAdjacentHTML('beforebegin', `<div class="emby-scrollbuttons" style="${index ? 'display:none' : 'height:24px'}"></div>`);
+  }));
+  await expect.poll(() => look('recommendations_trending')).toEqual({ scrolls: true, underItsHeading: true, arrow: false, fade: false });
+  expect(await look('recommendations_popular_movies')).toEqual({ scrolls: true, underItsHeading: true, arrow: mouse, fade: mouse });
+});
+
+// Jellyfin's styles for a row come with its row element, which a page opened by its address or a reload has not loaded.
+// (The arrows are shown here in a browser without a mouse, too: they stand at the same place.)
+for (const [opened, styles] of [['by a reload', ''], ['from another page', '.emby-scroller-container,.cardBox{position:relative}']]) {
+  test(`the page opened ${opened}: JE's arrow stands at the middle of its row's pictures and moves that row`, async ({ page }) => {
+    await boot(page);
+    await page.addStyleTag({ content: `${styles}.scrollSlider{display:block}.cardScalable{height:120px}.je-scroll-btn.show{display:flex!important;opacity:1!important}` });
+    await page.evaluate(() => { window.JellyfinEnhanced.recommendationsPage.showPage(); });
+    const tiles = page.locator('.je-recommendations-section:has(.je-tile-image)');
+    await expect(tiles).toHaveCount(2);
+    const aside = () => tiles.evaluateAll(rows => rows.map(row => {
+      const middle = box => { const { top, height } = box.getBoundingClientRect(); return top + height / 2; };
+      return Math.abs(Math.round(middle(row.querySelector('.je-scroll-btn.right.show')) - middle(row.querySelector('.cardScalable'))));
+    }));
+    await expect.poll(() => aside().catch(() => null)).toEqual([0, 0]);
+    await tiles.last().locator('.je-scroll-btn.right').click();
+    await expect.poll(() => tiles.evaluateAll(rows => rows.map(row => row.querySelector('.emby-scroller').scrollLeft > 100))).toEqual([false, true]);
+  });
+}
+
+// Hidden Content's button on a Seerr card leaves the card where it is, without a width. Jellyfin counts in cards of the first
+// one's width and does not notice one that goes. The shipped cards; Jellyfin's row and arrows as they are for a mouse
+// (elements/emby-scroller, lib/scroller, elements/emby-scrollbuttons).
+const hiding = { tag: '@desktop-only' };
+async function rowOfCards(page, arrows = true) {
+  await boot(page);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addStyleTag({ content: '.emby-scroller{overflow:hidden}.scrollSlider{display:block!important}.card{margin:0}.cardScalable{height:200px}.je-scroll-btn.show{display:flex!important}' });
+  await page.evaluate(() => { window.JellyfinEnhanced.pluginConfig.JellyseerrEnabled = true; });
+  await runScriptsRouted(page, ['shared', ...['ui-icons', 'ui-styles', 'ui-popover', 'ui-badges', 'ui-cards'].map(name => `jellyseerr/ui/${name}.js`)], () => {});
+  await page.evaluate(() => {
+    const JE = window.JellyfinEnhanced, hidden = new Set(), changed = () => window.dispatchEvent(new CustomEvent('je-hidden-content-changed'));
+    document.documentElement.dir = 'ltr';
+    JE.jellyseerrAPI.resolveJellyseerrBaseUrl = () => '';
+    JE.hiddenContent = {
+      getSettings: () => ({ enabled: true }), isHiddenByTmdbId: id => hidden.has(id), filterJellyseerrResults: items => items.filter(({ id }) => !hidden.has(id)),
+      confirmAndHide({ tmdbId }, done) { hidden.add(tmdbId); changed(); done(); },
+    };
+    window.showAgain = () => { hidden.clear(); changed(); };
+    window.setUpRow = () => {
+      const row = document.querySelector('.je-recommendations-section .emby-scroller'), strip = row.firstElementChild;
+      let at = 0, size = 0;
+      const button = side => row.previousElementSibling.querySelector(`[data-direction=${side}]`);
+      row.getScrollEventName = () => 'scrollanimate';
+      row.getScrollPosition = () => at;
+      row.scrollToPosition = to => {
+        const end = Math.max(size - strip.clientWidth, 0);
+        at = Math.min(Math.max(to, 0), end);
+        strip.style.transform = `translateX(${-Math.round(at)}px)`;
+        for (const side of ['left', 'right']) button(side).classList.toggle('hide', size <= row.offsetWidth + 20);
+        button('left').disabled = at <= 0;
+        button('right').disabled = at >= end;
+      };
+      row.scroller = { reload() { size = Math.max(strip.offsetWidth, strip.scrollWidth); row.scrollToPosition(at); } };
+      row.insertAdjacentHTML('beforebegin', `<div class="emby-scrollbuttons">${['left', 'right'].map(side => `<button type="button" data-direction="${side}" class="emby-scrollbuttons-button">${side}</button>`).join('')}</div>`);
+      for (const side of ['left', 'right']) button(side).addEventListener('click', () => {
+        const items = [...strip.children], width = items[0].offsetWidth;
+        const first = Math.max(Math.floor(at / width) - 1, 0), last = Math.floor((at + row.offsetWidth) / width);
+        if (side === 'right') row.scrollToPosition(last * (items[last] || items[last - 1]).offsetWidth);
+        else row.scrollToPosition((first - Math.floor(row.offsetWidth / items[first].offsetWidth) + 1) * items[first].offsetWidth);
+      });
+      row.scroller.reload();
+    };
+    JE.recommendationsPage.showPage();
+  });
+  const section = page.locator('.je-recommendations-section').first(), cards = section.locator('.jellyseerr-card');
+  await expect(cards).toHaveCount(20);
+  if (arrows) await page.evaluate(() => window.setUpRow());
+  return {
+    errors, section, cards, arrow: side => section.locator(`.emby-scrollbuttons-button[data-direction="${side}"]`),
+    async hide(index) { await cards.nth(index).hover({ position: { x: 20, y: 20 } }); await cards.nth(index).locator('.je-hide-btn').click(); await expect(cards.nth(index)).toBeHidden(); },
+    /** The number of the first title that can be seen whole, and of the last. */
+    seen: () => section.evaluate(box => {
+      const { left, right } = box.querySelector('.emby-scroller').getBoundingClientRect();
+      const whole = [...box.querySelectorAll('.jellyseerr-card')].map((card, index) => ({ index, at: card.getBoundingClientRect() })).filter(({ at }) => at.width && at.left >= left - 1 && at.right <= right + 1);
+      return [whole[0].index, whole.at(-1).index];
+    }),
+  };
+}
+
+test('a hidden title does not stop the arrows of its row: they lead on from the last title that can be seen, and back', hiding, async ({ page }) => {
+  const { errors, cards, arrow, hide, seen } = await rowOfCards(page);
+  const order = () => cards.evaluateAll(all => all.map(card => card.dataset.tmdbId ?? card.querySelector('[data-tmdb-id]')?.dataset.tmdbId));
+  const before = await order();
+  await hide(0);
+  const [first, last] = await seen();
+  expect(first).toBe(1);
+  await arrow('right').click();
+  await expect.poll(seen, 'the first title is hidden').toEqual([last + 1, expect.any(Number)]);
+  await arrow('left').click();
+  await expect.poll(seen).toEqual([first, last]);
+  await hide(last + 1);
+  await arrow('right').click();
+  await expect.poll(seen, 'the title that was cut off at the edge is hidden').toEqual([last + 2, expect.any(Number)]);
+  while (await arrow('right').isEnabled()) await arrow('right').click();
+  expect((await seen())[1]).toBe(19);
+  expect(errors).toEqual([]);
+  await page.evaluate(() => window.showAgain());
+  await expect(cards.first()).toHaveCSS('display', 'inline-block');
+  expect(await order()).toEqual(before);
+});
+
+test('titles are hidden until the rest fits: the arrows of the row go, and come back with the titles', hiding, async ({ page }) => {
+  const { cards, arrow, hide } = await rowOfCards(page);
+  const fit = await page.evaluate(() => Math.floor(document.querySelector('.je-recommendations-section .emby-scroller').offsetWidth / document.querySelector('.jellyseerr-card').offsetWidth));
+  await cards.evaluateAll((all, count) => all.slice(count).forEach(card => card.remove()), fit + 1);
+  await page.evaluate(() => document.querySelector('.je-recommendations-section .emby-scroller').scroller.reload());
+  await expect(arrow('right')).not.toHaveClass(/hide/);
+  await hide(1);
+  await expect(arrow('right')).toHaveClass(/hide/);
+  await page.evaluate(() => window.showAgain());
+  await expect(arrow('right')).not.toHaveClass(/hide/);
+});
+
+test('without Jellyfin\'s arrows JE\'s own stays at the middle of the pictures when the first title is hidden, and goes when the rest fits', hiding, async ({ page }) => {
+  const { section, cards, hide } = await rowOfCards(page, false), arrow = section.locator('.je-scroll-btn.right');
+  await expect(arrow).toHaveClass(/show/);
+  await hide(0);
+  const aside = () => section.evaluate(box => {
+    const middle = part => { const { top, height } = part.getBoundingClientRect(); return top + height / 2; };
+    return Math.abs(Math.round(middle(box.querySelector('.je-scroll-btn.right')) - middle(box.querySelectorAll('.cardScalable')[1])));
+  });
+  await expect.poll(aside).toBeLessThan(2);
+  await cards.evaluateAll(all => all.slice(2).forEach(card => { card.querySelector('.je-hide-btn').click(); }));
+  await expect(arrow).not.toHaveClass(/show/);
+});
+
 // Upstream 6b8c9218: themes such as ElegantFin make the details page's .detailSection a four-column grid, and a discovery
 // section placed in it (section-chassis.ts appends it there) sat in the first column only, its cards in a quarter of the page.
 // One standard grid rule; the page itself runs in all three above.
+test('the first picture of a row stands under its heading, also when Jellyfin\'s Home was not opened before, in both reading directions', async ({ page }) => {
+  await boot(page);
+  // Of Jellyfin's styles only what is there from the start. Its rule for the first card of a row comes with Home.
+  await page.addStyleTag({ content: '.card{margin:0}.cardBox{margin:0.6em;height:200px}a.more{display:inline-flex}' });
+  await page.evaluate(() => {
+    const ui = window.JellyfinEnhanced.jellyseerrUI, bare = ui.createJellyseerrCard;
+    ui.createJellyseerrCard = item => { const card = bare(item); card.append(Object.assign(document.createElement('div'), { className: 'cardBox' })); return card; };
+    document.documentElement.dir = 'ltr';
+    window.JellyfinEnhanced.recommendationsPage.showPage();
+  });
+  await expect(page.locator('.je-recommendations-section')).toHaveCount(9);
+  await expect.poll(() => page.locator('.je-recommendations-section:not(:has(.cardBox))').count()).toBe(0);
+  /** How far the first picture stands from where the words of its heading begin, row by row. */
+  const off = () => page.evaluate(() => [...document.querySelectorAll('.je-recommendations-section')].map(row => {
+    const words = document.createRange(), side = document.documentElement.dir === 'rtl' ? 'right' : 'left';
+    words.selectNodeContents(row.querySelector('h2'));
+    return Math.round(Math.abs(row.querySelector('.cardBox').getBoundingClientRect()[side] - words.getBoundingClientRect()[side]));
+  }));
+  expect(await off()).toEqual(Array(9).fill(0));
+  await page.evaluate(() => { document.documentElement.dir = 'rtl'; });
+  expect(await off()).toEqual(Array(9).fill(0));
+  await page.locator('#je-recommendations-page a.sectionTitleTextButton').first().click();
+  const first = page.locator('#je-recommendations-category-page .card').first();
+  await expect(first).toBeVisible();
+  expect(await first.evaluate(card => card.getBoundingClientRect().right - card.firstElementChild.getBoundingClientRect().right), 'and the first of a list at its edge').toBeCloseTo(0, 1);
+});
+
+// Plain CSS, the same in every engine; the page itself runs in all three above.
+test('on a TV the posters, the tiles and their empty places are as wide as Jellyfin\'s there, also when its Home was not opened before', { tag: '@chromium-only' }, async ({ page }) => {
+  await boot(page);
+  // Jellyfin's own widths (components/cardbuilder/card.scss), there from the start. Its list element, which names a list on a TV, comes with Home.
+  await page.addStyleTag({ content: `.card{margin:0}.overflowPortraitCard{width:10.41vw}.overflowBackdropCard{width:18.7vw}.portraitCard{width:12.5%}
+    .itemsContainer-tv>.overflowPortraitCard{width:15.6vw}.itemsContainer-tv>.overflowBackdropCard{width:23.5vw}.itemsContainer-tv>.portraitCard{width:20%}` });
+  const layout = name => page.evaluate(now => { document.documentElement.className = `layout-${now}`; }, name);
+  /** The widths of the cards that `cards` finds, each once: in hundredths of the window, or of the list they are in. */
+  const widths = (cards, ofList = false) => page.evaluate(([sel, inList]) => [...new Set([...document.querySelectorAll(sel)].filter(card => card.offsetWidth).map(card => {
+    const list = getComputedStyle(card.parentElement), whole = inList ? card.parentElement.clientWidth - parseFloat(list.paddingLeft) - parseFloat(list.paddingRight) : innerWidth;
+    return Math.round(card.getBoundingClientRect().width / whole * 1000) / 10;
+  }))], [cards, ofList]);
+  await layout('tv');
+  const held = [];
+  await page.route('**/discover/**', route => { held.push(route); });
+  await page.evaluate(() => { window.JellyfinEnhanced.recommendationsPage.showPage(); });
+  await expect.poll(() => widths('.je-skeleton-row .card'), 'the empty places of the posters and of the tiles').toEqual([15.6, 23.5]);
+  await page.unroute('**/discover/**');
+  for (const route of held) await route.fulfill({ contentType: 'application/json', body: JSON.stringify(answer(new URL(route.request().url()))) });
+  await expect(page.locator('.je-recommendations-section')).toHaveCount(9);
+  expect(await widths('.je-recommendations-section .overflowPortraitCard'), 'the posters').toEqual([15.6]);
+  expect(await widths('.je-recommendations-tile'), 'the tiles').toEqual([23.5]);
+  // A category's list is made once and used again: it follows the layout it is opened in.
+  const more = page.locator('#je-recommendations-page a.sectionTitleTextButton').first(), poster = '#je-recommendations-category-page .card';
+  await more.click();
+  await expect.poll(() => widths(poster, true), 'the posters of a category').toEqual([20]);
+  await page.locator('#je-recommendations-category-back').click();
+  await layout('desktop');
+  await more.click();
+  await expect.poll(() => widths(poster, true), 'and off the TV').toEqual([12.5]);
+});
+
+// Plain CSS, the same in every engine; the page itself runs in all three above.
+test('the empty places stand where the pictures of the rows come, posters and flat tiles, so that nothing moves', { tag: '@chromium-only' }, async ({ page }) => {
+  await boot(page);
+  // Jellyfin's own styles for a row of cards and its heading, with and without a link (card.scss, librarybrowser.scss).
+  await page.addStyleTag({ content: `.itemsContainer{display:flex}.card{display:block;margin:0;height:auto;flex-shrink:0}.overflowPortraitCard{width:12vw}.overflowBackdropCard{width:20vw}
+    .cardBox{margin:0.6em}.cardBox-bottompadded{margin-bottom:1.8em}.cardPadder-overflowPortrait{padding-bottom:150%}.cardPadder-overflowBackdrop{padding-bottom:56.25%}
+    .cardScalable{position:relative}.cardContent{position:absolute;top:0;right:0;bottom:0;left:0}
+    div:not(.sectionTitleContainer-cards)>.sectionTitle-cards{margin:0;padding-top:0.5em;padding-bottom:0.2em}
+    .sectionTitleTextButton{display:inline-flex}.sectionTitleTextButton>.sectionTitle{margin:0 0 0.35em}` });
+  const held = [];
+  await page.route('**/discover/**', route => { held.push(route); });
+  await page.evaluate(() => {
+    window.JellyfinEnhanced.jellyseerrUI.createJellyseerrCard = () => Object.assign(document.createElement('div'), { className: 'card', innerHTML: `<div class="cardBox cardBox-bottompadded">
+      <div class="cardScalable"><div class="cardPadder cardPadder-overflowPortrait"></div></div><div style="height:3.2em">Its name and its year</div></div>` });
+    window.JellyfinEnhanced.recommendationsPage.showPage();
+  });
+  /** Where the first picture of each row is, in both reading directions: from the left, from the top, and its size. */
+  const pictures = rows => page.evaluate(sel => ['ltr', 'rtl'].flatMap(dir => {
+    document.documentElement.dir = dir;
+    return [...document.querySelectorAll(sel)].map(row => {
+      const { x, y, width, height } = row.querySelector('.cardScalable').getBoundingClientRect();
+      return [dir, row.querySelector('h2').textContent, ...[x, y + scrollY, width, height].map(Math.round)].join(' ');
+    });
+  }), rows);
+  await expect(page.locator('.je-skeleton-row')).toHaveCount(9);
+  const places = await pictures('.je-skeleton-row');
+  await page.unroute('**/discover/**');
+  for (const route of held) await route.fulfill({ contentType: 'application/json', body: JSON.stringify(answer(new URL(route.request().url()))) });
+  await expect(page.locator('.je-recommendations-section')).toHaveCount(9);
+  expect(places).toEqual(await pictures('.je-recommendations-section'));
+});
+
 test('a discovery section spans the whole details section when a theme lays that out as a grid', { tag: '@chromium-only' }, async ({ page }) => {
   await boot(page);
   const widths = await page.evaluate(() => {

@@ -27,19 +27,21 @@ public class CoreUsageTests
         using var f = new ApiPluginFixture();
         f.Plugin.Configuration.AnalyticsEnabled = true;
         f.Plugin.Configuration.AnalyticsShareUsageCounts = true;
+        // Counted from today, because a period that is too old for the backend is begun anew.
+        var period = DateTime.UtcNow.AddDays(-10).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         using (var service = new UsageEventCounterService(f.Core.Paths.Object, f.Core.Logger))
         {
             Parallel.For(0, 100, _ => service.Increment("seerr.request_submitted"));
             var sent = service.GetSnapshot();
             service.Increment("seerr.request_submitted");
             Assert.Equal(100, sent.Counters["seerr.request_submitted"]);
-            service.ResetForNewPeriod("2026-10-05", sent.Counters);
+            service.ResetForNewPeriod(period, sent.Counters);
             Assert.Equal(1, service.GetSnapshot().Counters["seerr.request_submitted"]);
         }
         using var restarted = new UsageEventCounterService(f.Core.Paths.Object, f.Core.Logger);
-        Assert.Equal("2026-10-05", restarted.GetSnapshot().PeriodStart);
+        Assert.Equal(period, restarted.GetSnapshot().PeriodStart);
         Assert.Equal(1, restarted.GetSnapshot().Counters["seerr.request_submitted"]);
-        restarted.ResetForNewPeriod("2026-10-06");
+        restarted.ResetForNewPeriod(DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         Assert.Empty(restarted.GetSnapshot().Counters);
     }
 

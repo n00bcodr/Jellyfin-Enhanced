@@ -117,7 +117,7 @@ Read TMDB community reviews on movie and series detail pages. You can browse the
 ### How to use
 
 1. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**, then the [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=tmdb-reviews) tab.
-2. Enter and test the shared **TMDB API Key**. Keep **Enable Elsewhere** on to edit the TMDB-review controls in the admin UI.
+2. Enter and test the shared **TMDB API Key**. **Enable Elsewhere** can stay off.
 3. Turn on **Show TMDB Reviews** and optionally turn on **Expand reviews by default**.
 4. Open a movie or series with a TMDB ID, and expand **Reviews ({count})**. Scroll horizontally through the cards; use **Read More** or **Read Less** for long text.
 
@@ -134,7 +134,7 @@ TMDB cards have blue borders and show the author, review date, supplied rating, 
 
     Requests fetch the first page in `en-US`, and the panel shows at most ten TMDB cards. **Reviews ({count})** counts fetched TMDB reviews plus visible local reviews, so the count can exceed the TMDB cards shown. Empty or failed lookups can leave **Reviews (0)**. Seasons and episodes support local reviews only.
 
-    Loading TMDB reviews needs the key and **Show TMDB Reviews**, independently of **Enable Elsewhere**. The admin controls have the extra UI dependency described in [TMDB Reviews settings](elsewhere-settings.md#tmdb-reviews).
+    Loading TMDB reviews needs the key and **Show TMDB Reviews**, independently of **Enable Elsewhere**. See [TMDB Reviews settings](elsewhere-settings.md#tmdb-reviews).
 
 !!! note "Spoiler Guard and reviews"
 

@@ -1,7 +1,7 @@
 .je-question {
   position: fixed;
   inset: 0;
-  z-index: 100010;
+  z-index: 1000001; /* over Jellyfin's own windows (999999): a menu can still be open or closing */
   display: flex;
   align-items: center;
   justify-content: center;

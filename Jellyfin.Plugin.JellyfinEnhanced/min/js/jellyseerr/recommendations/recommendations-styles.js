@@ -31,10 +31,10 @@
         padding-left: max(3.3vw, env(safe-area-inset-left)) !important;
       }
 
-      .je-recommendations-section .emby-scroller {
-        padding-left: 0 !important;
-        padding-right: 0 !important;
-      }
+      [dir="ltr"] .je-recommendations-section .card > .cardBox,
+      [dir="ltr"] #je-recommendations-category-container > .card > .cardBox { margin-left: 0; margin-right: 1.2em; }
+      [dir="rtl"] .je-recommendations-section .card > .cardBox,
+      [dir="rtl"] #je-recommendations-category-container > .card > .cardBox { margin-right: 0; margin-left: 1.2em; }
 
       .userPluginSettingsContainer .je-recommendations-page {
         margin-left: calc(-1 * max(3.3vw, env(safe-area-inset-left)));
@@ -56,6 +56,8 @@
 
 
       .je-recommendations-section {
+
+        position: relative;
         --je-fade: 56px;
       }
       .je-recommendations-section .emby-scroller {
@@ -353,5 +355,5 @@
         }
         .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-btn[data-on] .material-icons::after { display: block; }
       }
-    `;function s(e,r,t){let n=r.core?.featureContext;if(typeof n!="function")throw new Error(`${e}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);return n(e,r,t)}function c(){let e=window;return{JE:e.JellyfinEnhanced??(e.JellyfinEnhanced={}),api:()=>e.ApiClient}}var l=new WeakMap;function d(e){let r=l.get(e);return r||(r=s("seerr",e,{internalSlots:["recommendationsPage"],internalsObject:()=>e.internals??(e.internals={})}),l.set(e,r)),r}function m(){let{JE:e}=c(),r=d(e).own;return{JE:e,P:r.recommendationsPage??(r.recommendationsPage={})}}o("je-recommendations-icon-styles",i);m().P.injectTileStyles=()=>{o("je-recommendations-tile-styles",a)};})();
+    `;function s(e,r,t){let n=r.core?.featureContext;if(typeof n!="function")throw new Error(`${e}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);return n(e,r,t)}function l(){let e=window;return{JE:e.JellyfinEnhanced??(e.JellyfinEnhanced={}),api:()=>e.ApiClient}}var c=new WeakMap;function d(e){let r=c.get(e);return r||(r=s("seerr",e,{internalSlots:["recommendationsPage"],internalsObject:()=>e.internals??(e.internals={})}),c.set(e,r)),r}function m(){let{JE:e}=l(),r=d(e).own;return{JE:e,P:r.recommendationsPage??(r.recommendationsPage={})}}o("je-recommendations-icon-styles",i);m().P.injectTileStyles=()=>{o("je-recommendations-tile-styles",a)};})();
 })();

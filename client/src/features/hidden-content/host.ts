@@ -1,7 +1,8 @@
 import { isHomeAddress } from '../shared/tab-container';
+import type { PageLoader } from '../shared/standalone-page';
 import type { ObserveTabContainers } from '../shared/tab-container';
 import { featureContext, type FeatureContext } from '../../host/context';
-import type { AnswerFirst } from '../../core/answer-first';
+import type { AnswerFirst, StillSaving } from '../../core/answer-first';
 import type { Live } from '../../core/live';
 import type { HomeSurfaceApi, HomeSurface } from './home-model';
 import type { PageSurface } from './page-model';
@@ -20,6 +21,13 @@ export interface HiddenDataSurface {
  refuseEditIfNotLoaded():boolean;
  captureItemIntent(itemId:string):{current():boolean};
  isLoadOk():boolean;
+ /** The stored list is damaged: the server refuses it until it is repaired, or started anew by its owner. */
+ isDamaged():boolean; startAnew():Promise<boolean>;
+ /** Asks the person where they stand, after saying `why`, to start the list anew: with Hidden Content off it has no page. */
+ offerAnew(why:string):Promise<boolean>;
+ /** Whether a refusal says so; the first one is told to the person. */
+ noteDamage(refusal:unknown,asked:{current():boolean}):Promise<boolean>;
+ askIfMissing():void;
  getSettings(): Settings;
  rebuildSets(): void; shouldFilterSurface(surface: string): boolean; emitChange(): void;
  refresh(): Promise<boolean>; takeStored(document: unknown): void; markScopedHidden(id: string, scope?: string, storedOnly?: boolean, written?: HiddenItem): void;
@@ -52,10 +60,10 @@ export interface HiddenDataSurface {
 }
 export interface HiddenHost {
  internals?: { hiddenContentRuntime?: Runtime; features?:Partial<HomeSurfaceApi>; hiddenContent?: Partial<HiddenDataSurface>; hiddenContentPage?: Partial<PageSurface> };
- hiddenContent: Omit<HiddenDataSurface,'addLibraryHideButtonsSoon'|'hiddenIdSet'|'hiddenIdsByScope'|'takeStored'|'normalizeId'|'getHiddenData'|'rebuildSets'|'shouldFilterSurface'|'emitChange'|'resetFromUserConfig'|'debouncedSave'|'refreshNativeCardVisibility'|'restoreNativeCardsForIds'|'getCardSurface'|'getCardItemId'|'getCardShow'|'askForCardShow'|'onShowsLearnt'|'rememberShow'|'filterAllNativeCards'|'setupNativeObserver'|'injectCSS'|'assertWritable'|'refuseEditIfNotLoaded'|'captureItemIntent'|'rebaseOnto'|'storedList'|'storedText'>;
+ hiddenContent: Omit<HiddenDataSurface,'addLibraryHideButtonsSoon'|'hiddenIdSet'|'hiddenIdsByScope'|'takeStored'|'normalizeId'|'getHiddenData'|'rebuildSets'|'shouldFilterSurface'|'emitChange'|'resetFromUserConfig'|'debouncedSave'|'refreshNativeCardVisibility'|'restoreNativeCardsForIds'|'getCardSurface'|'getCardItemId'|'getCardShow'|'askForCardShow'|'onShowsLearnt'|'rememberShow'|'filterAllNativeCards'|'setupNativeObserver'|'injectCSS'|'assertWritable'|'refuseEditIfNotLoaded'|'isDamaged'|'startAnew'|'offerAnew'|'noteDamage'|'askIfMissing'|'captureItemIntent'|'rebaseOnto'|'storedList'|'storedText'>;
  hiddenContentPage: Pick<PageSurface,'showPage'|'hidePage'|'renderForCustomTab'|'renderPage'|'injectStyles'> & {initialize():void};
  initializeHiddenContentPage?:()=>void;
- live?: Live; initialized?: boolean;
+ live?: Live; stillSaving?: StillSaving; initialized?: boolean; loader?: PageLoader & {ensure(groups:readonly string[]):Promise<void>};
  pluginConfig?:{HiddenContentEnabled?:boolean;HiddenContentAdmin?:boolean;JellyseerrEnabled?:boolean;HiddenContentUsePluginPages?:boolean;HiddenContentUseCustomTabs?:boolean;HiddenContentUseNativeTab?:boolean};
  core:{answerFirst?:AnswerFirst;dom?:{afterNextPaint(callback:()=>void):unknown};api:{fetch(url:string):Promise<unknown>};ui:{skeletonGrid(count:number,options:{minWidth:string;height:string;label:string}):HTMLElement;swallowTvBack?():void;isTvBackKey?(event:Event):boolean;isTvLayout?():boolean;rememberFocus?():()=>void};lifecycle?:{register(name:string):{addListener(target:EventTarget,type:string,listener:(event:Event)=>void):void}}};
  nativeTabs:{register(id:string,title:string,mount:(panel:HTMLElement)=>void,icon:string):void};

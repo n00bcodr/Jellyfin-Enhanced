@@ -37,11 +37,11 @@ define({
               desc: 'When enabled, the selected action is applied to affected users as soon as you click Apply. A banner is shown on the Jellyfin login page. Admins are <strong>never</strong> affected. Disabling restores all users automatically.' },
             { id: 'maintenanceModeDurationMinutes', type: 'number', manual: true, showIf: 'maintenanceModeEnabled', min: 0, max: 525600, step: 1, label: 'Duration (minutes)',
               desc: '0 = stays on until you turn it off. Otherwise maintenance ends itself after this many minutes: the banner shows a live countdown and the toggle above switches off automatically. Changing the number restarts the clock; saving other settings does not.' },
-            { type: 'group', showIf: 'maintenanceModeEnabled', title: 'Messages', open: true, items: [
+            { type: 'group', showIf: { anyOf: ['maintenanceModeEnabled', 'maintenanceScheduleEnabled'] }, title: 'Messages', open: true, items: [
                 { id: 'maintenanceModeMessage', type: 'textarea', manual: true, rows: 2, label: 'Login Page Banner Message',
                   placeholder: 'This server is currently undergoing maintenance. Please try again later.',
                   desc: 'Shown as a red banner at the top of every page (login + home). Plain text only. Use <code>{countdown}</code> for the time remaining and <code>{ends_at}</code> for the end time; with a duration set and no token, the time remaining is appended automatically.' },
-                { id: 'maintenanceModeNotificationMessage', type: 'textarea', manual: true, rows: 2, label: 'Active Session Notification',
+                { id: 'maintenanceModeNotificationMessage', type: 'textarea', manual: true, showIf: 'maintenanceModeEnabled', rows: 2, label: 'Active Session Notification',
                   placeholder: 'Server maintenance is starting. Please finish up and try again later.',
                   desc: 'Sent as a native Jellyfin popup to anyone currently watching; reaches all clients (web, mobile, TV apps). Same <code>{countdown}</code> / <code>{ends_at}</code> tokens as the banner.' },
                 { id: 'maintenanceModeRemindOnPlayback', type: 'toggle', manual: true, label: 'Remind on playback start',
@@ -93,7 +93,7 @@ define({
         icon: 'code',
         items: [
             { id: 'devMode', prop: 'DevMode', type: 'toggle', label: 'Dev Mode',
-              desc: 'Disables JS caching so scripts are always re-fetched from the server. While it is on, everyone also sees the technical reason when Sonarr, Radarr, Shoko or Reclaimerr fails, not only administrators. Default: OFF.' },
+              desc: 'Disables JS caching so scripts are always re-fetched from the server. Pages follow the next time they are loaded. While it is on, everyone also sees the technical reason when Sonarr, Radarr, Shoko or Reclaimerr fails, not only administrators. Default: OFF.' },
             { type: 'note', tone: 'warn', html: 'Do not change this if you do not know why you are changing it.' }
         ]
     }

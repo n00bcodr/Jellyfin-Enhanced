@@ -32,7 +32,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                 return BadRequest(new { message = "Jellyfin User ID was not provided in claims." });
 
             // A badge that is only looked at never makes an account in Seerr.
-            var (account, lookupFailed) = await _seerrUserLookup.FindJellyseerrUser(jellyfinUserId, config, allowAutoImport: false);
+            var (account, lookupFailed) = await _seerrUserLookup.FindJellyseerrUser(jellyfinUserId, config, allowAutoImport: false, use: SeerrAccountUse.Shown);
             if (account == null)
                 return PendingCount(null, lookupFailed ? null : 0);
 

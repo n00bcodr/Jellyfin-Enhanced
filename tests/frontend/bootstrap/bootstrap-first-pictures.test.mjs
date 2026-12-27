@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bootstrapFixture, USER_A } from '../contracts/fixtures.mjs';
-import { BOOT_MODULES, bootLoader } from '../helpers/loader-harness.mjs';
+import { BOOT_MODULES, bootLoader, until } from '../helpers/loader-harness.mjs';
 
 // The posters of the first screen have their pictures in the frame that shows them, and JE's own work comes after them
 // (client/src/bootstrap/loader/first-pictures.ts, first-view.ts).
@@ -142,20 +142,149 @@ test('a row whose answer takes long holds JE up for a fifth of a second after th
   assert.deepEqual([next.own(), next.textContent], [true, 'an episode']);
 });
 
-test('whoever opens another page before the first screen is complete does not wait for it there', async t => {
-  const page = home(t);
+/** Somebody goes on before the first screen has all its pictures: Jellyfin fetches the next page while Home still stands there. */
+async function goesOn(t, address, options, before = () => {}) {
+  const page = home(t, { html: '<main><div class="page" id="indexPage"></div></main>', ...options });
   await page.bundled();
-  row(page);
-  page.poster('/a');
+  before(page);
+  page.poster('/a', { into: '#indexPage' });
   await page.frame();
   await turns(10);
   assert.deepEqual(page.log, []);
-  const opened = Date.now();
-  page.window.location.hash = '#/details?id=a';
-  page.document.querySelector('main').append(page.document.createElement('div'));
+  page.window.location.hash = address;
+  const opened = Date.now(), view = page.document.createElement('div');
+  view.className = 'page';
+  page.document.querySelector('main').append(view);
   await turns(30);
+  return Object.assign(page, { view, since: () => Date.now() - opened, show(name) { view.append(Object.assign(page.document.createElement('div'), { className: name })); } });
+}
+
+for (const [address, content] of [['#/details?id=a', 'itemName'], ['#/movies?topParentId=a', 'card']])
+test(`whoever opens ${address} before the first screen is complete: JE starts once that page shows its first ${content}, not while it is built`, async t => {
+  const page = await goesOn(t, address);
+  page.askedFor[0].came();
+  await turns(30);
+  assert.deepEqual([page.log, page.started], [[], []], 'nor for the pictures of the page before');
+  page.show(content);
+  await page.booted();
+  assert.deepEqual([page.log.at(-1), page.started], [START, ['enhanced']]);
+  assert.ok(page.since() < 900, `${page.since()} ms`);
+});
+
+for (const [address, content] of [['#/details?id=a', 'itemName'], ['#/movies?topParentId=a', 'card']])
+test(`${address} is not held up by what Home still lacks: the picture of a poster, a row without an answer`, async t => {
+  const page = await goesOn(t, address, {}, row);
+  page.show(content);
+  await page.booted();
+  assert.ok(page.since() < 900, `${page.since()} ms`);
+});
+
+test('a title that does not come holds JE up for three seconds at most', async t => {
+  const page = await goesOn(t, '#/details?id=a');
+  await page.booted();
+  assert.ok(page.since() >= 2900 && page.since() < 4500, `${page.since()} ms`);
+});
+
+test('whoever goes back before the title was there has JE as soon as the posters are complete', async t => {
+  const page = await goesOn(t, '#/details?id=a');
+  page.window.location.hash = '#/home';
+  page.view.remove();
+  page.askedFor[0].came();
+  await page.booted();
+  assert.ok(page.since() < 900, `${page.since()} ms`);
+});
+
+test('a page JE knows no first content of is not waited for', async t => {
+  const page = await goesOn(t, '#/search');
   assert.equal(page.log.at(-1), START);
-  assert.ok(Date.now() - opened < 200);
+  assert.ok(page.since() < 200, `${page.since()} ms`);
+});
+
+/** Home waits for its last picture; `press` is what a finger does on a poster. */
+async function nearlyComplete(t, options) {
+  const page = home(t, { html: '<main><div class="page" id="indexPage"></div></main>', ...options });
+  await page.bundled();
+  const poster = page.poster('/a', { into: '#indexPage' });
+  await page.frame();
+  await turns(10);
+  assert.deepEqual(page.log, []);
+  return Object.assign(page, { press: type => { poster.dispatchEvent(new page.window.Event(type, { bubbles: true })); }, complete() { page.askedFor[0].came(); } });
+}
+
+test('a finger on a poster as the first screen becomes complete: JE\'s start waits for what it opens, and for its first content', async t => {
+  const page = await nearlyComplete(t);
+  page.press('pointerdown');
+  page.complete();
+  await turns(20);
+  assert.deepEqual(page.log, [], 'the finger is down');
+  page.press('click');
+  await turns(20);
+  assert.deepEqual(page.log, [], 'Jellyfin is about to open the title');
+  page.window.location.hash = '#/details?id=a';
+  await turns(20);
+  assert.deepEqual(page.log, [], 'the title is on its way');
+  page.document.querySelector('main').append(Object.assign(page.document.createElement('div'), { className: 'itemName' }));
+  await page.frame();
+  await turns(20);
+  assert.deepEqual([page.log.at(-1), page.started], [START, ['enhanced']], 'at once when it stands there');
+  await page.booted();
+});
+
+test('a finger that comes while JE is starting: the rest waits for the title it opens', async t => {
+  let finger = () => {};
+  const started = [], page = await nearlyComplete(t, { modules: { [START]: JE => { JE.initializeEnhancedScript = () => { started.push('enhanced'); }; finger(); } } });
+  finger = () => { page.press('pointerdown'); page.press('click'); page.window.location.hash = '#/details?id=a'; };
+  page.complete();
+  await turns(60);
+  assert.deepEqual([page.log.at(-1), started], [START, []], 'no feature starts while the title is built');
+  page.document.querySelector('main').append(Object.assign(page.document.createElement('div'), { className: 'itemName' }));
+  await page.booted();
+  assert.deepEqual(started, ['enhanced']);
+  page.press('pointerdown');
+  await page.navigate('#/home');
+  assert.equal(page.plugin.loader.firstView(), null, 'once JE has started nothing waits for a press or a page any more');
+});
+
+test('a finger on another title as the first one is there: JE\'s start waits for the title that opens', async t => {
+  const page = home(t, { url: 'http://jellyfin.test/web/index.html#/details?id=a' }), main = page.document.querySelector('main');
+  const title = () => main.appendChild(Object.assign(page.document.createElement('div'), { className: 'page', innerHTML: '<h1 class="itemName"></h1>' }));
+  await page.bundled();
+  const first = title(), press = type => { first.dispatchEvent(new page.window.Event(type, { bubbles: true })); };
+  press('pointerdown');
+  await page.frame();
+  press('click');
+  page.window.location.hash = '#/details?id=b';
+  const opened = Date.now();
+  while (Date.now() - opened < 900) await turns(1);
+  assert.deepEqual(page.started, [], 'the first title still stands there');
+  title();
+  await page.booted();
+  assert.ok(Date.now() - opened < 1500, `${Date.now() - opened} ms`);
+});
+
+const asked = (page, what) => page.hostRequests.filter(path => path.endsWith(what)).length;
+for (const [label, options, over, meanwhile = () => {}] of [
+  ['the server is away', { ajax: () => { throw new Error('502 Bad Gateway'); }, expectedConsoleErrors: ['Failed to fetch public config', 'Failed to fetch version'] }, page => asked(page, '/public-config') > 1],
+  ['somebody else signs in while the server answers', {}, page => asked(page, '/bootstrap') > 1, page => { page.setUser('user-b'); }],
+  ['JE cannot start', { modules: { 'enhanced/config.js': JE => { JE.loadSettings = () => { throw new Error('broken'); }; } }, expectedConsoleErrors: ['CRITICAL INITIALIZATION FAILURE'] }, page => page.log.includes('enhanced/config.js')]
+]) test(`a start that is given up leaves nothing behind that a press wakes: ${label}`, async t => {
+  const page = home(t, options), { document, window } = page, watched = [], { observe } = window.MutationObserver.prototype;
+  meanwhile(page);
+  await until(() => over(page));
+  await new Promise(resolve => { setTimeout(resolve, 5000); });
+  window.MutationObserver.prototype.observe = function (...args) { watched.push(args[0].localName); return observe.apply(this, args); };
+  document.querySelector('main').dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+  assert.deepEqual(watched, []);
+});
+
+for (const [label, end] of [['a press that opens nothing', 'click'], ['a finger that only scrolls', 'pointercancel']]) test(`${label} does not hold JE up for long`, async t => {
+  const page = await nearlyComplete(t);
+  page.press('pointerdown');
+  page.press(end);
+  page.complete();
+  const over = Date.now();
+  await page.booted();
+  assert.ok(Date.now() - over < (end === 'click' ? 700 : 200), `${Date.now() - over} ms`);
 });
 
 test('a picture that does not come holds JE up for a second at most', async t => {

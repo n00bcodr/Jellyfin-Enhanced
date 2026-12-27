@@ -179,14 +179,39 @@ public class SeerrListReadsTests
         {
             var fails = true;
             data.Setup(d => d.SaveUserData(viewer, film, It.IsAny<UserItemData>(), It.IsAny<MediaBrowser.Model.Entities.UserDataSaveReason>(), It.IsAny<CancellationToken>()))
-                .Callback(() =>
+                .Callback((User _, BaseItem _, UserItemData saved, MediaBrowser.Model.Entities.UserDataSaveReason _, CancellationToken _) =>
                 {
-                    if (!fails) return;
+                    if (!fails)
+                    {
+                        state.TakeOver(saved);
+                        return;
+                    }
+
                     fails = false;
                     whileItWaits?.Invoke();
                     throw new InvalidOperationException("database is locked");
                 });
         }
+
+        /// <summary>A player saves its own state of the film right after each of JE's saves, until JE leaves its change out.</summary>
+        public void APlayerSavesEachTime()
+        {
+            var left = SavedMarks.MostSaves;
+            data.Setup(d => d.SaveUserData(viewer, film, It.IsAny<UserItemData>(), It.IsAny<MediaBrowser.Model.Entities.UserDataSaveReason>(), It.IsAny<CancellationToken>()))
+                .Callback((User _, BaseItem _, UserItemData saved, MediaBrowser.Model.Entities.UserDataSaveReason _, CancellationToken _) =>
+                {
+                    if (left-- <= 0)
+                    {
+                        state.TakeOver(saved);
+                        return;
+                    }
+
+                    state.PlaybackPositionTicks++;
+                    data.Raise(d => d.UserDataSaved += null, new UserDataSaveEventArgs { UserId = viewer.Id, Item = film, UserData = state, SaveReason = MediaBrowser.Model.Entities.UserDataSaveReason.PlaybackProgress });
+                });
+        }
+
+        public string Log => File.ReadAllText(plugin.Core.Logger.CurrentLogFilePath);
 
         public Task CopyRemovals() => new WatchlistRemovalSyncTask(library.Object, users.Object, data.Object, Likes, seerr, plugin.Core.Manager, plugin.Core.Logger).ExecuteAsync(new Progress<double>(), default);
 
@@ -421,12 +446,11 @@ public class SeerrListReadsTests
     }
 
     // The state that is changed is the object Jellyfin keeps. A change that was not saved must not look done to the next run,
-    // which would note the film as one that was on the list, and never put it there.
+    // which would note the film as one that was on the list, and never put it there. Nor must one that JE left out for a player.
     [Theory]
-    [InlineData("from Seerr")]
-    [InlineData("removals")]
-    [InlineData("arrives")]
-    public async Task AChangeJellyfinCouldNotSaveIsMadeByTheNextRun(string what)
+    [InlineData("from Seerr", false)][InlineData("removals", false)][InlineData("arrives", false)]
+    [InlineData("from Seerr", true)][InlineData("removals", true)][InlineData("arrives", true)]
+    public async Task AChangeJellyfinCouldNotSaveIsMadeByTheNextRun(string what, bool leftOut)
     {
         var wanted = what != "removals";
         using var lab = new Lab("http://up.test", liked: !wanted) { OnSeerrsList = true, RemovalsFrom = "seerr" };
@@ -437,11 +461,16 @@ public class SeerrListReadsTests
         }
 
         Func<Task> run = what switch { "removals" => lab.CopyRemovals, "arrives" => lab.Arrives, _ => lab.FromSeerr };
-        lab.TheNextSaveFails();
+        var done = wanted ? "✓ Added" : "Removed from Jellyfin watchlist";
+        if (leftOut) lab.APlayerSavesEachTime();
+        else lab.TheNextSaveFails();
         await Record.ExceptionAsync(run);
         Assert.Equal(!wanted, lab.OnJellyfinsList);
+        var firstRun = lab.Log;
         await run();
         Assert.Equal(wanted, lab.OnJellyfinsList);
+        Assert.DoesNotContain(done, firstRun);
+        Assert.Contains(done, lab.Log);
     }
 
     // Jellyfin reports a film that arrives more than once, and a save can wait a minute for the database. Whoever looks meanwhile
@@ -467,97 +496,20 @@ public class SeerrListReadsTests
     }
 
     // Seerr closes the request once the film is there. Then only JE knows who has not got it yet.
-    [Fact]
-    public async Task WhoDidNotGetTheFilmBecauseItCouldNotBeSavedGetsItWhenItIsSavedAgain()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhoDidNotGetTheFilmBecauseItCouldNotBeSavedGetsItWhenItIsSavedAgain(bool leftOut)
     {
         using var lab = new Lab("http://up.test") { LaterRequests = 1000 };
-        lab.TheNextSaveFails();
+        if (leftOut) lab.APlayerSavesEachTime();
+        else lab.TheNextSaveFails();
         await lab.Arrives();
         Assert.False(lab.OnJellyfinsList);
         lab.HereLongAgo = true;
         lab.ForgetsRequests();
         await lab.IsEdited();
         Assert.True(lab.OnJellyfinsList);
-    }
-
-    // A save can wait a minute for the database. When a playback ends meanwhile, Jellyfin saves an object of its own: before the
-    // one that waits, which then writes "watched" away, or after it, without the like. Both have to be there in the end.
-    [Theory]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public void WhatIsSavedWhileTheWatchlistWaitsForTheDatabaseIsKept(bool putOn, bool jellyfinIsFirst)
-    {
-        var (viewer, film) = (new User("viewer", "default", "default"), new Movie { Id = Guid.NewGuid() });
-        bool? had = putOn ? null : true, wanted = putOn ? true : null;
-        UserItemData stored = new() { Key = "film", Likes = had }, held = new() { Key = "film", Likes = had };
-        var (data, saves) = (new Mock<IUserDataManager>(), 0);
-        void Stored(UserItemData state)
-        {
-            stored = state;
-            data.Raise(d => d.UserDataSaved += null, new UserDataSaveEventArgs { UserId = viewer.Id, Item = film, UserData = state });
-        }
-
-        void ThePlaybackEnds() => Stored(new() { Key = "film", Likes = had, Played = true, PlayCount = 1, LastPlayedDate = new DateTime(2026, 1, 2) });
-        data.Setup(d => d.SaveUserData(viewer, film, It.IsAny<UserItemData>(), It.IsAny<MediaBrowser.Model.Entities.UserDataSaveReason>(), It.IsAny<CancellationToken>()))
-            .Callback((User _, BaseItem _, UserItemData state, MediaBrowser.Model.Entities.UserDataSaveReason _, CancellationToken _) =>
-            {
-                var first = saves++ == 0;
-                if (first && jellyfinIsFirst) ThePlaybackEnds();
-                Stored(state);
-                if (first && !jellyfinIsFirst) ThePlaybackEnds();
-            });
-        data.Object.SaveLikes(viewer, film, held, wanted);
-        Assert.Equal((true, 1, new DateTime(2026, 1, 2)), (stored.Played, stored.PlayCount, stored.LastPlayedDate));
-        Assert.Equal(wanted, stored.Likes);
-        Assert.Equal(2, saves);
-        data.VerifyRemove(d => d.UserDataSaved -= It.IsAny<EventHandler<UserDataSaveEventArgs>>(), Times.Once());
-    }
-
-    // A player that reports its position all the time must not keep the watchlist busy, nor somebody else or another title.
-    [Theory]
-    [InlineData("this one", 3)]
-    [InlineData("another title", 1)]
-    [InlineData("another person", 1)]
-    public void OnlySavesOfTheSameStateAreWaitedForAndNotForEver(string whose, int expected)
-    {
-        var (viewer, film) = (new User("viewer", "default", "default"), new Movie { Id = Guid.NewGuid() });
-        var (data, saves) = (new Mock<IUserDataManager>(), 0);
-        data.Setup(d => d.SaveUserData(viewer, film, It.IsAny<UserItemData>(), It.IsAny<MediaBrowser.Model.Entities.UserDataSaveReason>(), It.IsAny<CancellationToken>()))
-            .Callback(() =>
-            {
-                saves++;
-                data.Raise(d => d.UserDataSaved += null, new UserDataSaveEventArgs
-                {
-                    UserId = whose == "another person" ? Guid.NewGuid() : viewer.Id,
-                    Item = whose == "another title" ? new Movie { Id = Guid.NewGuid() } : film,
-                    UserData = new() { Key = "film", PlaybackPositionTicks = saves },
-                });
-            });
-        data.Object.SaveLikes(viewer, film, new() { Key = "film" }, true);
-        Assert.Equal(expected, saves);
-    }
-
-    // What is saved is a copy: a field of Jellyfin's that it did not know would be wiped.
-    [Fact]
-    public void AChangeOfTheWatchlistKeepsEverythingElseOfTheState()
-    {
-        var before = new UserItemData { Key = "film" };
-        var fields = typeof(UserItemData).GetProperties().Where(field => field.Name is not (nameof(UserItemData.Rating) or nameof(UserItemData.Likes))).ToArray();
-        foreach (var field in fields)
-        {
-            var type = Nullable.GetUnderlyingType(field.PropertyType) ?? field.PropertyType;
-            field.SetValue(before, type == typeof(DateTime) ? new DateTime(2026, 1, 2) : Convert.ChangeType(1, type, System.Globalization.CultureInfo.InvariantCulture));
-        }
-
-        UserItemData? saved = null;
-        var data = new Mock<IUserDataManager>();
-        data.Setup(d => d.SaveUserData(It.IsAny<User>(), It.IsAny<BaseItem>(), It.IsAny<UserItemData>(), It.IsAny<MediaBrowser.Model.Entities.UserDataSaveReason>(), It.IsAny<CancellationToken>()))
-            .Callback((User _, BaseItem _, UserItemData state, MediaBrowser.Model.Entities.UserDataSaveReason _, CancellationToken _) => saved = state);
-        data.Object.SaveLikes(new User("viewer", "default", "default"), new Movie(), before, true);
-        Assert.True(saved!.Likes);
-        Assert.All(fields, field => Assert.Equal(field.GetValue(before), field.GetValue(saved)));
     }
 
     [Fact]

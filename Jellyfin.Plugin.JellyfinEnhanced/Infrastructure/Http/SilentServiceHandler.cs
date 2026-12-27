@@ -14,8 +14,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
     /// service is away: whoever waits for something they only read is told so, and later requests are at once. The next request
     /// asks there again, so a service that is back is used right away. Anything a service says counts as an answer,
     /// also an error, and one that is only slow is waited for as long as before. What changes something there (a request for a
-    /// film, an approval) always has the service asked first, for all the time that may take, and is not given up once sent. A
-    /// request that asks whether the service is there (<see cref="Checks"/>) is always sent.
+    /// film, an approval) always has the service asked first, for all the time that may take, and is not given up once sent; so
+    /// does what is asked just before it (<see cref="BeforeChange"/>). A request that asks whether the service is there
+    /// (<see cref="Checks"/>) is always sent.
     /// </summary>
     internal sealed class SilentServiceHandler : DelegatingHandler
     {
@@ -35,6 +36,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
         private static readonly string[] Keys = ["X-Api-Key", "Authorization", "apikey"];
 
         private static readonly HttpRequestOptionsKey<bool> IsCheck = new("JellyfinEnhanced.IsCheck");
+        private static readonly HttpRequestOptionsKey<bool> IsBeforeChange = new("JellyfinEnhanced.IsBeforeChange");
 
         // As many as anybody configures; an address that was changed stays until then.
         private const int MostServices = 64;
@@ -59,6 +61,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
             return request;
         }
 
+        /// <summary>
+        /// Marks a question whose answer something waits for that changes something there: it is waited for as that is, or the change
+        /// would be refused by a service that has only been slow to answer.
+        /// </summary>
+        /// <param name="request">The request.</param>
+        /// <returns>The same request.</returns>
+        internal static HttpRequestMessage BeforeChange(HttpRequestMessage request)
+        {
+            request.Options.Set(IsBeforeChange, true);
+            return request;
+        }
+
         /// <summary>Whether a request failed because the service says nothing, as this handler or the system found.</summary>
         /// <param name="failure">Why it failed.</param>
         internal static bool SaysNothing(Exception failure) => failure is HttpRequestException { InnerException: SocketException { SocketErrorCode: SocketError.TimedOut } };
@@ -70,7 +84,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
             if (Services.Count >= MostServices) Services.Clear();
             var service = Services.GetOrAdd(root, _ => new Service());
             var checks = request.Options.TryGetValue(IsCheck, out _);
-            var reads = request.Method == HttpMethod.Get && !checks;
+            var reads = request.Method == HttpMethod.Get && !checks && !request.Options.TryGetValue(IsBeforeChange, out _);
             var keys = Array.ConvertAll(Keys, name => (Name: name, Value: request.Headers.NonValidated.TryGetValues(name, out var value) ? value.ToString() : null));
             if (!checks && service.IsAway && !await service.IsBackAsync(() => ProbeAsync(root, keys), reads, cancellationToken).ConfigureAwait(false)) throw Away(root);
 

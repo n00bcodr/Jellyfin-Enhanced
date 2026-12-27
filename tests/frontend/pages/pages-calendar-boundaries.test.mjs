@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHarness,deferred,plain} from '../helpers/harness.mjs';
 import {installJellyfinRouter} from '../helpers/jellyfin-router.mjs';
+import {liveFixture} from '../helpers/live.mjs';
 import {advance,settle,until} from '../helpers/runtime/clock.mjs';
 const entries=['styles','data','render-events','render-views','actions','init'];
-function setup(t, api=async()=>({events:[]})) {
+function setup(t, api=async()=>({events:[]}), more={}) {
  let epoch=0,server='one';const resets=new Map(),lives=new Map();
  const h=createHarness({url:'http://jellyfin.test/web/index.html#/home',JE:{currentSettings:{},pluginConfig:{CalendarPageEnabled:true},
  session:{getEpoch:()=>epoch,isCurrent:e=>e===epoch,getServerId:()=>server,userScopedKey:k=>`${k}:u`,onUserChange:(k,f)=>{resets.set(k,f);return()=>resets.delete(k);}},
@@ -12,7 +13,7 @@ function setup(t, api=async()=>({events:[]})) {
  helpers:{onNavigate:()=>()=>{},onSidebarRebuilt:()=>()=>{},isActiveTabContainer:el=>el.isConnected&&!el.closest('.hide')},
  core:{api:{plugin:api},ui:{injectCss:()=>{},skeletonGridHtml:()=>'<div>loading</div>'},lifecycle:{register:key=>{
  if(lives.has(key))return lives.get(key);const resources=[];const life={track:r=>(resources.push(r),r),untrack:r=>{const i=resources.indexOf(r);if(i>=0)resources.splice(i,1);},teardown:()=>{for(const f of resources.splice(0))f();},addListener:(el,type,fn,capture)=>{el.addEventListener(type,fn,capture);resources.push(()=>el.removeEventListener(type,fn,capture));}};lives.set(key,life);return life;
- }}}}});
+ }}},...more}});
  t.after(()=>{for(const l of lives.values())l.teardown();h.close();});
  for(const entry of entries)h.load(`arr/calendar/calendar-page-${entry}.js`);
  return {...h,P:h.JE.internals.calendarPage,change:(s=server)=>{epoch++;server=s;resets.forEach(f=>f());},lives};
@@ -227,6 +228,42 @@ test('"Show Requested Only (Default)" only chooses the filter for someone who ha
  h.P.state.filtersRestored=false;h.P.loadSettings();
  assert.deepEqual([...h.P.state.activeFilters],[],'so does a page reload');
  h.change('two');h.P.loadSettings();assert.deepEqual([...h.P.state.activeFilters],['Requests'],'another account starts with the default');
+});
+// Each saved filter with the setting of the administrator that offers it.
+for(const [filter,settings,label] of [['Watchlist',{CalendarHighlightFavorites:true},'calendar_watchlist'],['Watched',{CalendarHighlightWatchedSeries:true},'calendar_watched'],['Anime',{ShokoConfigured:true},'calendar_anime'],
+ ['Requests',{JellyseerrEnabled:true},'requests_requests']]) {
+ test(`the filter ${filter} counts only while the administrator offers it, and is on again when it comes back`,async t=>{
+  const {live,change}=liveFixture(),names=Object.keys(settings);
+  const h=setup(t,async path=>path.startsWith('/arr/requests')?{requests:[],totalPages:1}:{events:[event('one'),{...event('film'),releaseType:'DigitalRelease'}]},{live,pluginConfig:{CalendarPageEnabled:true,...settings}});
+  const shown=()=>['one','film'].filter(id=>h.document.querySelector(`[data-event-id="${id}"]`));
+  const on=()=>[...h.document.querySelectorAll('.je-calendar-legend-item.active')].map(el=>el.textContent).filter(text=>!text.includes('calendar_collapse_episodes')).map(text=>text.trim().split(/\s+/).pop());
+  const admin=(offers)=>{for(const name of names)h.JE.pluginConfig[name]=offers;};
+  h.P.state.currentDate=new Date(2026,2,8,12);h.JE.initializeCalendarPage();h.window.location.hash='#/calendar';h.JE.calendarPage.showPage();await settle();
+  h.P.toggleFilter(filter);assert.deepEqual([on(),shown()],[[label],[]],'nothing here is of that kind');
+  // Taken away and given back while the page is open.
+  admin(false);change({config:names});await settle();
+  assert.deepEqual([on(),shown()],[[],['one','film']],'without its button the filter does not count');
+  h.P.toggleFilter('Episode');assert.deepEqual([on(),shown()],[['calendar_episode'],['one']]);
+  assert.equal(h.document.querySelector('[data-filter-mode=all]').disabled,true,'one filter is on, not two');
+  h.P.toggleFilter('Episode');assert.deepEqual(shown(),['one','film']);
+  // The next page load finds what was saved.
+  h.P.state.activeFilters.clear();h.P.state.filtersRestored=false;await h.P.openRange();assert.deepEqual(shown(),['one','film']);
+  admin(true);change({config:names});await settle();
+  assert.deepEqual([on(),shown()],[[label],[]],'offered again, it is on as it was left');
+ });
+}
+test('"Force Only Requested Items" does not lose the filter Requests somebody had chosen',async t=>{
+ const h=requested(t);h.JE.pluginConfig.CalendarForceOnlyRequested=false;await h.P.loadAllData();h.P.toggleFilter('Requests');
+ h.JE.pluginConfig.CalendarForceOnlyRequested=true;await h.P.loadAllData();assert.deepEqual([...h.P.state.activeFilters],[]);h.P.toggleFilter('Available');h.P.toggleFilter('Available');
+ h.JE.pluginConfig.CalendarForceOnlyRequested=false;await h.P.loadAllData();assert.deepEqual([...h.P.state.activeFilters],['Requests']);
+});
+test('the default "Show Requested Only" is not saved as a choice while "Force Only Requested Items" hides its button',async t=>{
+ const h=requested(t);h.JE.pluginConfig.CalendarShowOnlyRequested=h.JE.pluginConfig.CalendarForceOnlyRequested=true;await h.P.loadAllData();
+ h.JE.pluginConfig.CalendarForceOnlyRequested=false;await h.P.loadAllData();assert.deepEqual([...h.P.state.activeFilters],['Requests'],'nobody has chosen anything: the default counts');
+ h.JE.pluginConfig.CalendarForceOnlyRequested=true;await h.P.loadAllData();h.P.toggleFilter('Episode');
+ h.JE.pluginConfig.CalendarShowOnlyRequested=h.JE.pluginConfig.CalendarForceOnlyRequested=false;
+ await h.P.loadAllData();assert.deepEqual([...h.P.state.activeFilters],['Episode']);
+ h.P.state.activeFilters.clear();h.P.state.filtersRestored=false;h.P.loadSettings();assert.deepEqual([...h.P.state.activeFilters],['Episode'],'nor after a page reload');
 });
 test('every filter of the calendar is a button that says whether it is on, and keeps the focus when the page is drawn anew',async t=>{
  const h=setup(t,async()=>({events:[event('one')]}));h.JE.pluginConfig.ShokoConfigured=true;h.JE.pluginConfig.JellyseerrEnabled=true;h.JE.calendarPage=h.P;h.P.state.currentDate=new Date(2026,2,8,12);h.P.state.settings.highlightFavorites=h.P.state.settings.highlightWatchedSeries=true;

@@ -19,9 +19,9 @@ const card = n => `<div class="card" data-id="${ID(n)}" data-type="Movie"><div c
  * changes pixels where translucent things overlap, whatever the containers' positions: that is the
  * compositor's doing, and not what this pins.)
  */
-async function open(page, settings, css = '', sized = true, standards = false) {
+async function open(page, settings, css = '', sized = true, standards = false, flow = true) {
   if (sized) await page.setViewportSize({ width: 900, height: 420 });
-  // (`standards`: with a doctype, as Jellyfin's pages have. Without one :hover does not match here.)
+  // (`standards`: with a doctype, as Jellyfin's pages have. Without one :hover does not match here. `flow`: as in settled().)
   await page.setContent(`${standards ? '<!doctype html>' : ''}<style>
     body { margin: 0; background: #223; font-family: sans-serif }
     .row { position: absolute; left: 20.796875px; top: 10.640625px; white-space: nowrap }
@@ -70,7 +70,7 @@ async function open(page, settings, css = '', sized = true, standards = false) {
     };
     window.draw();
   });
-  await settled(page);
+  await settled(page, flow);
 }
 
 /**
@@ -576,3 +576,61 @@ test('Bands: cards fitted before an icon font arrived are fitted again when it h
   expect(early.filter((state, i) => state !== fresh[i]).length, 'cards whose fit the word spoilt').toBeGreaterThan(3);
   expect(late).toEqual(fresh);
 });
+
+// Flush chips end at the card's own edge. On a card of fractional size a whole-pixel move left the chips at its right or
+// bottom a pixel short of it, and a clip that ends between two pixels faded a chip's last one: a line of artwork showed.
+for (const scale of [1, 1.5]) {
+  test(`Flush chips cover the artwork up to the card's edge at any card size, at a device scale of ${scale}`, async ({ page: usual, scaledPage, isMobile }, info) => {
+    test.skip(isMobile, 'the page is zoomed there: a pixel of the screenshot is no pixel of the layout');
+    test.skip(scale !== 1 && info.project.name !== 'chromium', 'one browser of Chromium\'s family is enough');
+    const page = scale === 1 ? usual : await scaledPage(scale, 1200, 900);
+    const CHIPS = ':is(.quality-overlay-label, .rating-tag, .age-rating-tag, .status-tag, .custom-tag)';
+    // Firefox draws a middle anchor, which a transform centres, from its own corner: on some cards its last pixel is short there.
+    const middle = info.project.name === 'firefox' ? [] : [{ group: 'custom', slot: 'mr' }];
+    // Black chips on white artwork, on a dark page: any light pixel across the edge a chip touches is artwork left open.
+    await open(page, { tagLayout: 'corners', tagEdgeSpacing: 'flush',
+      tagLayouts: { corners: { groups: [{ group: 'quality', slot: 'br' }, { group: 'rating', slot: 'tr' }, { group: 'ageRating', slot: 'bl' }, { group: 'status', slot: 'tl' }, ...middle] } } }, `
+      .cardImageContainer { background: #fff !important }
+      .je-tag-host :is(#over, ${CHIPS}) { background: #000 !important; color: #000 !important; box-shadow: none !important; text-shadow: none !important }
+      .je-tag-host :is(#over, ${CHIPS}) * { visibility: hidden !important }`, scale === 1, false, false);
+    const uncovered = [];
+    let edges = 0;
+    for (const [width, height] of [[181.34375, 272.015625], [177.5, 266.25], [184.21875, 276.328125], [190.59375, 285.890625], [169.8125, 254.71875], [186.6875, 280.03125], [173.28125, 259.921875], [195.4375, 293.15625]]) {
+      await page.addStyleTag({ content: `.card { width: ${width}px !important } .cardScalable { height: ${height}px !important }` });
+      await settled(page, false);
+      const png = (await page.screenshot({ clip: { x: 0, y: 0, width: 680, height: 320 }, animations: 'disabled', caret: 'hide' })).toString('base64');
+      const result = await page.evaluate(async ([png, chips]) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${png}`;
+        await image.decode();
+        const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+        const g = canvas.getContext('2d');
+        g.drawImage(image, 0, 0);
+        const density = image.width / 680;
+        const at = (x, y) => Math.max(...g.getImageData(x, y, 1, 1).data.slice(0, 3));
+        const out = [], count = { left: 0, top: 0, right: 0, bottom: 0 };
+        for (const host of document.querySelectorAll('.je-tag-host')) {
+          const h = host.getBoundingClientRect();
+          for (const chip of host.querySelectorAll(chips)) {
+            const r = chip.getBoundingClientRect();
+            if (!(r.width > 0) || getComputedStyle(chip).visibility === 'hidden') continue;
+            const x = Math.round((r.left + r.right) / 2 * density), y = Math.round((r.top + r.bottom) / 2 * density);
+            for (const side of Object.keys(count)) {
+              if (Math.abs(r[side] - h[side]) > 1) continue;
+              count[side]++;
+              const wall = Math.round(h[side] * density);
+              const line = [-4, -3, -2, -1, 0, 1, 2, 3].map(d => (side === 'left' || side === 'right' ? at(wall + d, y) : at(x, wall + d)));
+              if (Math.max(...line) > 55) out.push(`${chip.className} ${side} ${line}`);
+            }
+          }
+        }
+        return { out, count };
+      }, [png, CHIPS]);
+      expect(Math.min(...Object.values(result.count)), JSON.stringify(result.count)).toBeGreaterThanOrEqual(3);
+      edges += Object.values(result.count).reduce((sum, n) => sum + n, 0);
+      uncovered.push(...result.out.map(line => `${width}x${height}: ${line}`));
+    }
+    expect(edges).toBeGreaterThan(100);
+    expect(uncovered).toEqual([]);
+  });
+}

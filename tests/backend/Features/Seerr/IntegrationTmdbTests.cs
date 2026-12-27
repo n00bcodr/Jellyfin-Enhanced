@@ -247,6 +247,7 @@ public class IntegrationTmdbTests
             _cache = new TmdbResponseCache(_transport, TimeProvider.System);
             var users = new Mock<IUserManager>();
             users.Setup(u => u.GetUserById(_user.Id)).Returns(_user);
+            users.Setup(u => u.GetUserById(Guid.Empty)).Throws(new ArgumentException("Guid can't be empty"));
             var server = new Mock<IServerConfigurationManager>();
             server.Setup(s => s.Configuration).Returns(new ServerConfiguration { MetadataCountryCode = "US" });
             _filter = new SeerrParentalFilter(_transport, users.Object, Mock.Of<ILocalizationManager>(), server.Object, _plugin.Core.Logger);
@@ -255,11 +256,13 @@ public class IntegrationTmdbTests
 
         private IUserManager Users { get; }
 
+        /// <summary>The caller is a program with a Jellyfin API key: an administrator without a user, whose id is empty.</summary>
+        public bool ApiKey { get; init; }
+
         public Task<IActionResult> Get(string? path, string query = "")
         {
             var controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), _plugin.Core, Users, _filter, _cache);
-            controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
-                new Claim("Jellyfin-UserId", _user.Id.ToString()), new Claim(ClaimTypes.Role, "User")], "test"));
+            controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(ApiKey ? Guid.Empty : _user.Id, ApiKey);
             controller.Request.QueryString = new QueryString(query);
             return controller.ProxyTmdbRequest(path!);
         }
@@ -282,6 +285,14 @@ public class IntegrationTmdbTests
         Assert.Contains(timeout ? "timed out" : failure.Message, line);
         Assert.DoesNotContain("   at ", line);
         Assert.DoesNotContain("server-key", line);
+    }
+
+    // It has no parental limit because it is no person, and there is nobody to ask Jellyfin for.
+    [Fact]
+    public async Task AProgramWithAJellyfinApiKeyIsAnswered()
+    {
+        using var tmdb = new Passthrough { ApiKey = true };
+        Assert.IsType<ContentResult>(await tmdb.Get("search/movie", "?query=a"));
     }
 
     // Older settings may hold the key with the space it was pasted with.

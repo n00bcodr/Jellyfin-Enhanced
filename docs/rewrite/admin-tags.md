@@ -41,9 +41,9 @@ the other 19 when the tab opens or the page's search needs their labels: all ask
 - Pure helpers: `format.ts` (the page's English text and word tables), `fields.ts` (field values and
   markup), `custom-rules-model.ts`, `tag-style-contrast.ts`, `tag-styles-model.ts` (the catalog
   decoder).
-- `tag-styles-preview.ts`: the colour editor's preview, styled by the web client's own stylesheet generator.
-  A dragged colour (`setMany` with `live`) is painted on what shows it and saved as ever, without adding or
-  removing an element; the section refreshes the rest of the page when the colour rests for 150 ms.
+- A dragged colour (`setMany` with `live`) is painted on the editor's sample chip and tag list and saved as ever,
+  without adding or removing an element; the section refreshes the rest of the page when the colour rests for
+  150 ms, and the Live preview (the page's only one) follows the save.
 
 ## Text the server reads from the section modules
 
@@ -93,4 +93,4 @@ files (proved through the ported patterns), and visual layout.
 
 The permanent admin-tags-review tests cover malformed success/409 responses, identity replacement, overlapping held actions and queue recovery. The parent fixed four independently reproduced classes, preserving valid partial conflicts and field-level Retry. Real configuration-page, backend-reader and host checks remain integration gates. Evidence and before controls: artifacts/reviews/parent-remediation/admin-tags-r1/.
 
-The holdSaves callback receives a HeldSaveScope with isCurrent() and throwIfStale(). The scope expires on session replacement or callback completion. Asynchronous callers must check it after confirmation/read awaits and before each mutation or notification; a pre-start check cannot cancel a callback that has already started. Configuration-page integration of this scope is tracked as ATB-R2-001 and remains open until the callers and their generated journeys are independently verified.
+The holdSaves callback receives a HeldSaveScope with isCurrent() and throwIfStale(). The scope expires on session replacement or callback completion. Asynchronous callers must check it after confirmation/read awaits and before each mutation or notification; a pre-start check cannot cancel a callback that has already started. The configuration page's callers do (ATB-R2-001 in the bug ledger; the tests of that name in `tests/frontend/admin/config/admin-config-rewrite.test.mjs`).

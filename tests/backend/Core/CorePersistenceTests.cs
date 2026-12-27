@@ -23,7 +23,7 @@ public class CorePersistenceTests
     }
 
     [Theory]
-    [InlineData("")][InlineData(" ")][InlineData("null")][InlineData("{broken")]
+    [InlineData("null")][InlineData("{broken")]
     public void CorruptReadsAreLenientButStrictReadsQuarantineExactlyOnce(string content)
     {
         using var f = new CoreFixture();
@@ -34,6 +34,166 @@ public class CorePersistenceTests
         Assert.False(File.Exists(path));
         Assert.Equal(content, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.corrupt-*"))));
         Assert.Equal(5, f.Manager.GetUserConfigurationStrict<JellyfinEnhancedUserSettings>(User, "settings.json").PauseScreenDelaySeconds);
+    }
+
+    // A full disk leaves such a file. There is nothing in it to keep or to report; only what hides something still refuses.
+    [Theory]
+    [InlineData("")][InlineData(" ")]
+    public void AnEmptyFileCountsAsNoneExceptWhereItHidesSomething(string content)
+    {
+        using var f = new CoreFixture();
+        var path = f.Write(User, content);
+        Assert.Equal(5, f.Manager.GetUserConfigurationStrict<JellyfinEnhancedUserSettings>(User, "settings.json").PauseScreenDelaySeconds);
+        Assert.Equal(5, f.Manager.ReadUserConfiguration<JellyfinEnhancedUserSettings>(User, "settings.json").PauseScreenDelaySeconds);
+        Assert.Equal(content, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!))));
+        Assert.Throws<InvalidDataException>(() => f.Manager.ReadUserConfiguration<UserHiddenContent>(User, "settings.json"));
+        Assert.Throws<InvalidDataException>(() => f.Manager.ReadUserConfiguration<UserSpoilerBlur>(User, "settings.json"));
+    }
+
+    // One value that does not fit costs its field alone: the rest is read, and the next save writes a file that is right.
+    [Theory]
+    [InlineData("shortcuts.json", "{\"Shortcuts\":[{\"Name\":\"a\",\"Key\":{}},7,{\"Name\":\"b\",\"Key\":\"B\"}]}", "[{\"Name\":\"a\",\"Key\":\"\",\"Label\":\"\",\"Category\":\"\"},{\"Name\":\"b\",\"Key\":\"B\",\"Label\":\"\",\"Category\":\"\"}]")]
+    [InlineData("bookmark.json", "{\"Bookmarks\":{\"a\":{\"Name\":\"kept\",\"Timestamp\":\"abc\"},\"b\":{\"Timestamp\":\"NaN\"},\"c\":\"none\",\"d\":{\"Timestamp\":4}}}", "a kept 0, b  0, d  4")]
+    [InlineData("ddd-triggers.json", "{\"Triggers\":[153,\"abc\",9.5,\"201\"]}", "[153,201]")]
+    [InlineData("discovery-filter-profiles.json", "{\"Profiles\":[{\"Id\":\"a\",\"Name\":[],\"Filters\":\"x=1\"}]}", "[{\"Id\":\"a\",\"Name\":\"\",\"Filters\":\"x=1\"}]")]
+    [InlineData("media-tag-presets.json", "{\"Presets\":[{\"Id\":\"a\",\"Name\":\"n\",\"Settings\":{}}]}", "[{\"Id\":\"a\",\"Name\":\"n\",\"Description\":\"\",\"Settings\":\"{}\"}]")]
+    public void AValueThatDoesNotFitGetsItsDefaultAndTheFileIsKeptBeforeASave(string file, string stored, string read)
+    {
+        using var f = new CoreFixture();
+        var path = Path.Combine(Path.GetDirectoryName(f.Write(User, "{}"))!, file);
+        File.Delete(Path.Combine(Path.GetDirectoryName(path)!, "settings.json"));
+        File.WriteAllText(path, stored);
+        string Json(object value) => System.Text.Json.JsonSerializer.Serialize(value);
+        string Read(bool save)
+        {
+            string Of<T>(Func<T, string> text) where T : class, new()
+            {
+                if (save) Assert.Equal(1, f.Manager.RmwUserConfiguration<T>(User, file, _ => 1));
+                return text(save ? f.Manager.ReadUserConfiguration<T>(User, file) : f.Manager.GetUserConfigurationStrict<T>(User, file));
+            }
+
+            return file switch
+            {
+                "shortcuts.json" => Of<UserShortcuts>(x => Json(x.Shortcuts)),
+                "bookmark.json" => Of<UserBookmark>(x => string.Join(", ", x.Bookmarks.Select(b => $"{b.Key} {b.Value.Name} {b.Value.Timestamp}"))),
+                "ddd-triggers.json" => Of<DddSettings>(x => Json(x.Triggers)),
+                "discovery-filter-profiles.json" => Of<Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services.DiscoveryFilterProfiles.Store>(x => Json(x.Profiles)),
+                _ => Of<Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.MediaTagsPortable.UserPresetStore>(x => Json(x.Presets))
+            };
+        }
+
+        Assert.Equal(read, Read(save: false));
+        Assert.Equal(stored, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!))));
+        Assert.Equal(read, Read(save: true));
+        Assert.Equal(stored, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.corrupt-*"))));
+    }
+
+    // The same file with a real tab in a title, too: neither costs more than the value that does not fit (#5698).
+    [Fact]
+    public void AValueThatDoesNotFitBesideARealTabCostsNoMoreThanItself()
+    {
+        using var f = new CoreFixture();
+        var path = f.Write(User, "{\"DisplayLanguage\":\"d\te\",\"PauseScreenDelaySeconds\":\"abc\"}");
+        var read = f.Manager.GetUserConfigurationStrict<JellyfinEnhancedUserSettings>(User, "settings.json");
+        Assert.Equal(("d\te", 5), (read.DisplayLanguage, read.PauseScreenDelaySeconds));
+        Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
+    }
+
+    // Without the copy the value that does not fit would be gone for good, so nothing is saved until there is one (#5698).
+    [Theory]
+    [InlineData("a change")]
+    [InlineData("the whole document")]
+    [InlineData("a revision")]
+    [InlineData("letters that are none")]
+    public void NothingIsSavedOverADamagedFileOfWhichNoCopyCanBeKept(string save)
+    {
+        using var f = new CoreFixture();
+        var path = f.Write(User, "{\"DisplayLanguage\":\"fr\",\"PauseScreenDelaySeconds\":\"abc\"}");
+        if (save == "letters that are none") File.WriteAllBytes(path, [.. "{\"DisplayLanguage\":\""u8, 0xe9, .. "\"}"u8]);
+        var stored = File.ReadAllBytes(path);
+        void Save()
+        {
+            switch (save)
+            {
+                case "the whole document": f.Manager.ReplaceUserConfiguration(User, "settings.json", new JellyfinEnhancedUserSettings { DisplayLanguage = "de" }); break;
+                case "a revision":
+                    f.Manager.TryUpdateUserConfigurationDocument(User, "settings.json", f.Manager.ReadUserConfigurationDocument(User, "settings.json").Revision, current =>
+                    {
+                        current.Read<JellyfinEnhancedUserSettings>();
+                        return new Newtonsoft.Json.Linq.JObject { ["DisplayLanguage"] = "de" };
+                    }, out _);
+                    break;
+                default: f.Manager.RmwUserConfiguration<JellyfinEnhancedUserSettings>(User, "settings.json", settings => { settings.DisplayLanguage = "de"; return 1; }); break;
+            }
+        }
+
+        // An earlier copy that something holds open: whether it is this file cannot be told.
+        var earlier = path + ".corrupt-20200101000000";
+        File.WriteAllBytes(earlier, stored);
+        using (new FileStream(earlier, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) Assert.ThrowsAny<IOException>(Save);
+        Assert.Equal(stored, File.ReadAllBytes(path));
+
+        Save();
+        Assert.Equal("de", f.Manager.ReadUserConfiguration<JellyfinEnhancedUserSettings>(User, "settings.json").DisplayLanguage);
+        Assert.Equal(stored, File.ReadAllBytes(earlier));
+    }
+
+    // Nothing counted them, so a person who damages their own file again and again filled the server's disk (#5698).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OnlyTheNewestFewCopiesOfAFileAreKept(bool cutOff)
+    {
+        using var f = new CoreFixture();
+        var other = Path.Combine(f.ConfigRoot, User, "shortcuts.json.corrupt-20200101000000");
+        string Damaged(int time) => cutOff ? "{\"DisplayLanguage\":\"" + time : "{\"DisplayLanguage\":\"" + time + "\",\"PauseScreenDelaySeconds\":\"abc\"}";
+        for (var time = 0; time < 9; time++)
+        {
+            f.Write(User, Damaged(time));
+            File.WriteAllText(other, "another file's");
+            if (cutOff) Assert.ThrowsAny<Exception>(() => f.Manager.GetUserConfigurationStrict<JellyfinEnhancedUserSettings>(User, "settings.json"));
+            else f.Manager.RmwUserConfiguration<JellyfinEnhancedUserSettings>(User, "settings.json", _ => 1);
+        }
+
+        var kept = Directory.GetFiles(Path.GetDirectoryName(other)!, "settings.json.corrupt-*").Order(StringComparer.Ordinal).Select(File.ReadAllText).ToArray();
+        Assert.Equal(5, kept.Length);
+        Assert.Contains(Damaged(8), kept);
+        Assert.DoesNotContain(Damaged(0), kept);
+        Assert.True(File.Exists(other));
+    }
+
+    // Here a default would show what somebody hid, or ask again for a title they took off their list.
+    [Fact]
+    public void AValueThatDoesNotFitStillRefusesAListThatHidesOrRemoves()
+    {
+        using var f = new CoreFixture();
+        f.Write(User, "{\"Items\":{\"a\":{\"SeasonNumber\":\"abc\"}},\"Settings\":{\"Enabled\":\"abc\"},\"Prefs\":{\"HideCast\":\"abc\"},\"Synced\":\"abc\"}");
+        Assert.ThrowsAny<Exception>(() => f.Manager.ReadUserConfiguration<UserHiddenContent>(User, "settings.json"));
+        Assert.ThrowsAny<Exception>(() => f.Manager.ReadUserConfiguration<UserSpoilerBlur>(User, "settings.json"));
+        Assert.ThrowsAny<Exception>(() => f.Manager.ReadUserConfiguration<WatchlistSyncState>(User, "settings.json"));
+        Assert.ThrowsAny<Exception>(() => f.Manager.ReadUserConfiguration<ProcessedWatchlistItems>(User, "settings.json"));
+    }
+
+    // Without its file nothing is hidden or guarded any more, so no reader and no save may take it away (#5697).
+    [Theory]
+    [InlineData("{\"Items\":{\"a\":{\"SeasonNumber\":\"abc\"}},\"Prefs\":{\"HideCast\":\"abc\"}}")]
+    [InlineData("{\"Items\":{\"a\":")]
+    [InlineData("")]
+    public void ADamagedListThatHidesOrGuardsIsNeverMovedOrWrittenOver(string damaged)
+    {
+        using var f = new CoreFixture();
+        var path = f.Write(User, damaged);
+        void Refused<T>() where T : class, new()
+        {
+            Assert.ThrowsAny<Exception>(() => f.Manager.GetUserConfigurationStrict<T>(User, "settings.json"));
+            Assert.ThrowsAny<Exception>(() => f.Manager.RmwUserConfiguration<T>(User, "settings.json", _ => 1));
+            Assert.ThrowsAny<Exception>(() => f.Manager.ReplaceUserConfiguration(User, "settings.json", new T()));
+        }
+
+        Refused<UserHiddenContent>();
+        Refused<UserSpoilerBlur>();
+        Assert.Equal(damaged, File.ReadAllText(path));
+        Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
     }
 
     // Putting a corrupt file aside appends ".corrupt-<timestamp>-<id>"; if that rename fails, the original file is never deleted.
@@ -48,6 +208,7 @@ public class CorePersistenceTests
         File.WriteAllText(path, "{broken");
 
         Assert.ThrowsAny<Exception>(() => f.Manager.GetUserConfigurationStrict<JellyfinEnhancedUserSettings>(User, longName));
+        for (var read = 0; read < 2; read++) Assert.Throws<InvalidDataException>(() => f.Manager.ReadUserConfigurationDocument(User, longName));
 
         Assert.True(File.Exists(path));
         Assert.Equal("{broken", File.ReadAllText(path));

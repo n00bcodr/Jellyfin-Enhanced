@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createHarness, deferred } from '../../helpers/harness.mjs';
 import { contractValue } from '../../contracts/fixtures.mjs';
 import { liveFixture } from '../../helpers/live.mjs';
-import { advance } from '../../helpers/runtime/clock.mjs';
+import { advance, settle } from '../../helpers/runtime/clock.mjs';
+import { pressEnter } from '../../helpers/window-keys.mjs';
 
 // What opening the settings panel, moving about in it and closing it cost: elements built, requests, saves.
 
@@ -22,10 +23,10 @@ function panelHarness(t, phone = false) {
       themer: { getThemeVariables: () => ({ panelBg: '#000', secondaryBg: '#111', primaryAccent: '#0af', altAccent: '#222', blur: '0px', textColor: '#fff', logo: '' }) },
     },
     apiClient: { ajax: async request => { requests.push(request); await h.answers?.(request); if (request.url.includes('shortcuts.json')) return { Shortcuts: [] }; return request.type === 'POST' ? { Revision: `r${++revision}` } : contractValue('RevisionedSettingsResponse', { Revision: `r${revision}`, Settings: { IsAdmin: false } }); } },
-    globals: { matchMedia: () => ({ matches: phone, addEventListener() {}, removeEventListener() {} }) },
+    globals: { matchMedia: () => ({ get matches() { return phone; }, addEventListener() {}, removeEventListener() {} }) },
   });
   t.after(() => h.close());
-  for (const file of ['contracts/bootstrap.js', 'core/ui-kit.js', 'enhanced/config.js']) h.load(file);
+  for (const file of ['contracts/bootstrap.js', 'core/lifecycle.js', 'core/ui-kit.js', 'enhanced/config.js']) h.load(file);
   h.JE.currentSettings = h.JE.loadSettings();
   h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
   h.JE.core.dom ??= { afterNextPaint: callback => { h.window.setTimeout(callback, 20); } };
@@ -34,13 +35,15 @@ function panelHarness(t, phone = false) {
   h.load('enhanced/settingspanel/ui-panel.js');
   const ui = h.JE.internals.enhancedUi, closers = [];
   ui.buildPanelHtml = () => `<div class="panel-header"><div id="jePanelTitle">JE</div><button id="closeSettingsPanel">x</button></div>
-    <div class="je-panel-dock"><select id="jePanelSection"></select></div><div class="je-panel-body"><nav class="je-panel-nav"><input id="jePanelSearch"><ul id="jePanelSearchResults" hidden></ul><div class="je-panel-nav-items"></div></nav><div class="je-panel-main">
+    <div class="je-panel-dock"><select id="jePanelSection"></select></div><div class="je-panel-body"><nav class="je-panel-nav"><input id="jePanelSearch"><ul id="jePanelSearchResults" hidden></ul><div class="je-panel-nav-items"></div></nav><div class="je-panel-main"><button id="jePanelBack"></button>
     <section class="je-pane" data-pane="player"><h3 class="je-pane-title">Player</h3><input type="checkbox" id="autoPauseToggle"${h.JE.currentSettings.autoPauseEnabled ? ' checked' : ''}><input id="delay" type="number" value="5"><input type="checkbox" id="elsewhere"${h.elsewhere ? ' checked' : ''}><button class="shortcut-key" data-action="OpenSearch">/</button><button>Manage (${h.count ?? 0})</button></section>${h.JE.spoilerBlur?.buildSettingsHtml({ presetBoxBackground: '#111', toggleAccentColor: '#0af' }) ?? ''}
     <section class="je-pane" data-pane="ui"><h3 class="je-pane-title">Interface</h3></section></div></div>`;
   ui.wireMiscSettingsControls = ctx => { h.ctx = ctx; ctx.onClose(() => closers.push('down')); h.wired?.(ctx); };
   const posts = () => requests.filter(r => r.type === 'POST').map(r => JSON.parse(r.data).Settings);
   const on = id => h.document.getElementById(id), panel = () => on('jellyfin-enhanced-panel');
   return Object.assign(h, { live, userChanged, requests, closers, posts, on, panel,
+    /** A phone that is turned: upright it shows the sections as a list, sideways next to the open one. */
+    turn(upright) { phone = upright; },
     section: slug => panel().querySelector(`[data-tab="${slug}"]`), shown: () => panel().querySelector('.je-pane.active').dataset.pane,
     fire: (target, type) => target.dispatchEvent(new h.window.Event(type, { bubbles: true })),
     async open() { await h.JE.showEnhancedPanel(); await flush(); return panel(); },
@@ -66,6 +69,421 @@ test('a panel opened again is the one that was closed: nothing of it is built a 
   h.document.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(h.panel(), null);
   assert.equal(h.document.activeElement.id, 'opener');
+});
+
+test('on a TV the first control has the focus, never the whole panel, from which a remote reaches nothing', async t => {
+  const h = panelHarness(t), focused = () => h.document.activeElement.id;
+  h.document.documentElement.classList.add('layout-tv');
+  for (const time of ['the first time', 'opened again']) {
+    h.on('opener').focus();
+    const panel = await h.open();
+    assert.equal(focused(), 'closeSettingsPanel', time);
+    assert.ok(panel.classList.contains('focuscontainer'), 'its arrows stay in the panel');
+    const held = new h.window.KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    h.document.activeElement.dispatchEvent(held);
+    assert.equal(held.defaultPrevented, true, 'the key that opened it, held too long, does not press that control');
+    // A key that was set, for example, gives the focus to the panel.
+    h.section('ui').focus();
+    panel.focus();
+    assert.equal(focused(), 'closeSettingsPanel');
+    await h.shut();
+    assert.equal(focused(), 'opener');
+  }
+});
+
+test('OK held too long on Close does not press what opened the panel', async t => {
+  const h = panelHarness(t);
+  let pressed = 0;
+  h.on('opener').addEventListener('click', () => { pressed++; });
+  h.on('opener').focus();
+  await h.open();
+  h.on('closeSettingsPanel').focus();
+  pressEnter(h);
+  assert.deepEqual([h.panel(), h.document.activeElement.id], [null, 'opener']);
+  pressEnter(h, true);
+  assert.equal(pressed, 0);
+});
+
+/** Back on a TV: the keys of remotes, and a step back in the history, which the browsers of TVs and some apps take instead. */
+const BACKS = [['Escape', { key: 'Escape' }], ['the key of an LG remote', { key: 'GoBack', keyCode: 461 }], ['the key of a Samsung remote', { key: 'Unidentified', keyCode: 10009 }], ['a step in the history', null]];
+
+/** Home, a film's page and the settings over it, with Jellyfin's own answer to a Back that nobody took. */
+async function panelOverFilm(t, layout = 'tv') {
+  const h = panelHarness(t, layout === 'mobile'), { window, document } = h, { history } = window;
+  document.documentElement.classList.add(`layout-${layout}`);
+  for (const file of ['ui-panel-shortcut-editor.js', 'ui-entry-points.js']) h.load(`enhanced/settingspanel/${file}`);
+  for (const address of ['#/home', '#/details?id=1']) history.pushState({ idx: history.length }, '', address);
+  window.addEventListener('keydown', event => { if (!event.defaultPrevented) history.back(); });
+  h.on('opener').focus();
+  await h.open();
+  const press = (key, repeat = false) => (key ? document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { ...key, repeat, bubbles: true, cancelable: true })) : history.back());
+  return Object.assign(h, { history, press,
+    async back(key) { press(key); await advance(600); return h.where(); },
+    where: () => [window.location.hash, h.panel() ? 'settings' : 'page', document.activeElement.className || document.activeElement.id || 'nothing'] });
+}
+
+for (const [name, key] of BACKS) test(`on a TV the first Back (${name}) lets go of the key being set, the next closes the settings, and only then the page is left`, async t => {
+  const h = await panelOverFilm(t);
+  h.document.querySelector('.shortcut-key').focus();
+  assert.deepEqual(await h.back(key), ['#/details?id=1', 'settings', 'closeSettingsPanel']);
+  assert.equal(h.JE.state.activeShortcuts.OpenSearch, undefined, 'Back is no key to be set');
+  h.on('delay').focus();
+  assert.deepEqual(await h.back(key), ['#/details?id=1', 'page', 'opener']);
+  assert.equal((await h.back(key))[0], '#/home');
+});
+
+for (const [from, key] of [['the field', BACKS[1][1]], ['a result', BACKS[1][1]], ['a result, a step in the history', null]]) test(`on a TV the first Back (from ${from}) ends the search of the settings, and the next closes them`, async t => {
+  const h = await panelOverFilm(t), box = h.on('jePanelSearch');
+  h.ctx.registerSearch({ pane: 'ui', search: () => [{ label: 'Colour', path: 'Interface', run() {} }] });
+  box.value = 'interf';
+  h.fire(box, 'input');
+  const result = h.on('jePanelSearchResults').querySelector('button');
+  (from === 'the field' ? box : result).focus();
+  assert.deepEqual(await h.back(key), ['#/details?id=1', 'settings', from === 'the field' ? 'jePanelSearch' : 'tab-button active']);
+  assert.deepEqual([box.value, h.on('jePanelSearchResults').hidden, h.section('player').style.display], ['', true, '']);
+  assert.deepEqual(await h.back(key), ['#/details?id=1', 'page', 'opener']);
+});
+
+test("on a phone the browser's Back goes from a section to the list of sections, then closes the settings, and only then leaves the page", async t => {
+  const h = await panelOverFilm(t, 'mobile'), open = () => (h.panel() ? h.panel().querySelector('.je-pane-open') ? 'a section' : 'the list of sections' : 'page');
+  h.section('ui').click();
+  for (const next of ['the list of sections', 'page']) assert.deepEqual([(await h.back(null))[0], open()], ['#/details?id=1', next]);
+  assert.equal(h.document.activeElement.id, 'opener');
+  await h.open();
+  await h.shut();
+  await settle();
+  assert.equal((await h.back(null))[0], '#/home', 'closed with their button they leave no step behind');
+});
+
+/**
+ * The steps in the history a page adds, each with whether a press came before it since the last step back. The Back button of
+ * a browser passes over the others and may leave the site; `history.back()` does not, so no test sees that. (Escape is no press.)
+ */
+function stepsAdded(h) {
+  const { window, history } = h, { pushState } = history, added = [];
+  let pressed = false;
+  window.addEventListener('popstate', () => { pressed = false; }, true);
+  for (const type of ['click', 'keydown', 'input']) window.addEventListener(type, event => { if (event.key !== 'Escape') pressed = true; }, true);
+  history.pushState = function (...step) { added.push(pressed ? 'by a press' : 'by itself'); return pushState.apply(this, step); };
+  return added;
+}
+
+const search = h => { const box = h.on('jePanelSearch'); h.fire(box, 'click'); box.focus(); box.value = 'interf'; h.fire(box, 'input'); };
+const twoQuickBacks = async h => { h.window.addEventListener('popstate', () => { h.history.back(); }, { once: true }); await h.back(null); };
+/** A window as the tag settings draw them, opened from a section. */
+function innerWindow(h) {
+  h.section('player').focus();
+  h.panel().insertAdjacentHTML('beforeend', '<div class="je-inner" role="dialog" aria-modal="true" tabindex="-1"></div>');
+  const inside = h.panel().lastElementChild;
+  inside.addEventListener('keydown', event => { if (event.key !== 'Escape') return; event.stopPropagation(); inside.remove(); });
+  h.section('player').click();
+  return inside;
+}
+/** What lies over the list of sections, or over the page, in the settings; and how many Backs it takes. */
+const LAYERS = [
+  ['mobile', 'a section', 1, h => { h.section('ui').click(); }],
+  ['mobile', 'a key being set in a section', 2, h => { h.section('player').click(); h.document.querySelector('.shortcut-key').focus(); }],
+  ['mobile', 'the search', 1, search],
+  ['tv', 'the search', 1, search],
+  ['tv', 'a window inside', 1, h => { innerWindow(h).focus(); }],
+  ['mobile', 'a window over a section with the search open', 3, h => { search(h); innerWindow(h).focus(); }],
+];
+for (const [layout, name, over, go] of LAYERS) test(`${layout === 'tv' ? 'on a TV' : 'on a phone'} ${name} in the settings has its step in the history from the press that opened it, and Back adds none`, async t => {
+  const h = await panelOverFilm(t, layout), added = stepsAdded(h);
+  go(h);
+  for (let left = over; left >= 0; left--) assert.deepEqual((await h.back(null)).slice(0, 2), ['#/details?id=1', left ? 'settings' : 'page']);
+  assert.deepEqual(added, Array(over).fill('by a press'));
+  assert.equal((await h.back(null))[0], '#/home', 'and none is left behind');
+});
+
+/** What lies over the page, from the top. */
+const over = h => !h.panel() ? 'page' : [h.document.querySelector('.je-inner') && 'window', h.on('jePanelSearch').value && 'search', h.panel().querySelector('.je-pane-open') && 'section', 'settings'].filter(Boolean).join(', ');
+for (const [name, first, ways] of [
+  ['a window, the section, the settings', () => {}, ['window, section, settings', 'section, settings', 'settings', 'page']],
+  ['a window, the search, the section, the settings', search, ['window, search, section, settings', 'search, section, settings', 'section, settings', 'settings', 'page']],
+]) test(`on a phone each Back closes what is on top, wherever the focus is: ${name}`, async t => {
+  const h = await panelOverFilm(t, 'mobile'), seen = [];
+  first(h);
+  innerWindow(h);
+  h.panel().focus(); // A tap beside the window.
+  seen.push(over(h));
+  while (h.panel()) { await h.back(null); h.panel()?.focus(); seen.push(over(h)); }
+  assert.deepEqual(seen, ways);
+  assert.equal((await h.back(null))[0], '#/home');
+});
+
+test('on a phone the list of sections has one step in the history, also in a panel that was closed in a section and is shown again', async t => {
+  const h = await panelOverFilm(t, 'mobile'), first = h.panel();
+  h.section('ui').click();
+  await h.shut();
+  await settle();
+  const added = stepsAdded(h);
+  h.on('opener').click();
+  assert.equal(await h.open(), first);
+  assert.deepEqual(added, ['by a press']);
+});
+
+test('on a phone turned upright with the settings open Back goes from the section to the list of sections, and only then closes them', async t => {
+  const h = await panelOverFilm(t, 'mobile');
+  await h.shut();
+  await settle();
+  h.turn(false);
+  await h.open();
+  h.turn(true);
+  assert.ok(h.panel().querySelector('.je-pane-open'));
+  assert.deepEqual((await h.back(null)).slice(0, 2), ['#/details?id=1', 'settings']);
+  assert.equal(h.panel().querySelector('.je-pane-open'), null);
+  assert.deepEqual((await h.back(null)).slice(0, 2), ['#/details?id=1', 'page']);
+  assert.equal((await h.back(null))[0], '#/home');
+});
+
+for (const [name, leave, left = '#/details?id=1'] of [
+  ['the arrow above it and one Back', async h => { h.on('jePanelBack').click(); await settle(); await h.back(null); }],
+  ['Close', async h => { h.on('closeSettingsPanel').click(); await settle(); }],
+  ['two quick Backs', twoQuickBacks],
+  ['two Backs that the browser takes as one', async h => { h.history.go(-2); await advance(600); }],
+  ['a link to another page', async h => { h.on('closeSettingsPanel').click(); h.history.pushState({}, '', '#/hidden-content'); await settle(); await h.back(null); }],
+]) test(`on a phone nothing of the settings stays in the history after a section was left with ${name}`, async t => {
+  const h = await panelOverFilm(t, 'mobile');
+  h.section('ui').click();
+  await leave(h);
+  assert.deepEqual(h.where().slice(0, 2), [left, 'page']);
+  assert.equal((await h.back(null))[0], '#/home');
+});
+
+test('on a TV two quick Backs that are steps in the history close the search and the settings, and the page behind them stays', async t => {
+  const h = await panelOverFilm(t);
+  search(h);
+  await twoQuickBacks(h);
+  assert.deepEqual(h.where().slice(0, 2), ['#/details?id=1', 'page']);
+  assert.equal((await h.back(null))[0], '#/home');
+});
+
+test('a page that is loaded anew with a section of the settings open on a phone has none of their steps in its history any more', async t => {
+  const h = panelHarness(t, true), { history } = h.window;
+  for (const [address, state] of [['#/home', {}], ['#/movies', {}], ['#/movies', { jeSettings: 1 }], ['#/movies', { jeSettings: 2 }]]) history.pushState(state, '', address);
+  h.load('enhanced/settingspanel/ui-entry-points.js');
+  await settle();
+  history.back();
+  await settle();
+  assert.equal(h.window.location.hash, '#/home', 'the first Back leaves the page');
+});
+
+test('on a TV Back held too long closes the settings and not the page behind them', async t => {
+  const h = await panelOverFilm(t), [, key] = BACKS[1];
+  h.press(key);
+  h.press(key, true);
+  await advance(600);
+  h.press(key, true);
+  await settle();
+  assert.deepEqual(h.where(), ['#/details?id=1', 'page', 'opener']);
+});
+
+test('on a TV the settings leave no step of their own in the history: closed with their button, or for another page', async t => {
+  const h = await panelOverFilm(t);
+  await h.shut();
+  await settle();
+  assert.equal((await h.back(null))[0], '#/home');
+  h.history.pushState({}, '', '#/movies');
+  await h.open();
+  h.on('closeSettingsPanel').click();
+  h.history.pushState({}, '', '#/hidden-content');
+  await settle();
+  assert.equal(h.where()[0], '#/hidden-content', 'the page opened with the same press stays');
+  assert.equal((await h.back(null))[0], '#/movies');
+  assert.equal((await h.back(null))[0], '#/home');
+});
+
+/** A page of Jellyfin's that it leaves by itself, one step back, when nothing plays any more; and what plays there. */
+for (const [name, address, playing] of [['a film', '#/video', '<div class="videoPlayerContainer"><video></video></div>'], ['the music', '#/queue', '<audio class="mediaPlayerAudio hide" src="blob:song"></audio>']]) test(`on a TV Back over ${name} closes the settings and not the page, and when ${name} is over under them the page is left`, async t => {
+  const h = await panelOverFilm(t), { document } = h;
+  h.JE.core.navigation = { onNavigate(run) { const heard = () => { if (h.window.location.hash !== address) run(); }; h.window.addEventListener('popstate', heard); return () => h.window.removeEventListener('popstate', heard); } };
+  await h.shut();
+  h.history.pushState({}, '', address);
+  document.body.insertAdjacentHTML('beforeend', playing);
+  await h.open();
+  document.querySelector('.shortcut-key').focus();
+  assert.deepEqual((await h.back(null)).slice(0, 2), [address, 'settings'], 'what is on top is closed first');
+  assert.deepEqual((await h.back(null)).slice(0, 2), [address, 'page']);
+  await h.open();
+  // As Jellyfin ends them: the film's player is taken out of the page, the one for music stays, empty.
+  document.querySelector('.videoPlayerContainer')?.remove();
+  document.querySelector('audio')?.removeAttribute('src');
+  document.querySelector('.shortcut-key').focus();
+  assert.deepEqual((await h.back(null)).slice(0, 2), ['#/details?id=1', 'page'], 'Jellyfin goes back only once');
+  assert.equal((await h.back(null))[0], '#/home', 'and no press is lost afterwards');
+});
+
+test('on a phone that controls another device Back closes the settings over the remote control page and not the page', async t => {
+  const h = await panelOverFilm(t, 'mobile');
+  await h.shut();
+  h.history.pushState({}, '', '#/queue'); // What plays is elsewhere: nothing in this page plays it.
+  await h.open();
+  assert.deepEqual((await h.back(null)).slice(0, 2), ['#/queue', 'page']);
+  assert.equal((await h.back(null))[0], '#/details?id=1');
+});
+
+test('a page that is loaded anew with the settings open on a TV has not their step in its history any more', async t => {
+  const h = panelHarness(t), { history } = h.window;
+  for (const address of ['#/home', '#/movies']) history.pushState({}, '', address);
+  history.pushState({ jeSettings: true }, '', '#/movies');
+  h.load('enhanced/settingspanel/ui-entry-points.js');
+  await settle();
+  history.back();
+  await settle();
+  assert.equal(h.window.location.hash, '#/home', 'the first Back leaves the page');
+});
+
+test('a page opened from the settings on a TV and then loaded anew: each Back goes one page further back', async t => {
+  const h = panelHarness(t), { history } = h.window;
+  for (const [address, state] of [['#/home', {}], ['#/movies', {}], ['#/movies', { jeSettings: true }], ['#/hidden-content', {}]]) history.pushState(state, '', address);
+  h.load('enhanced/settingspanel/ui-entry-points.js');
+  const passed = [];
+  for (let press = 0; press < 2; press++) { history.back(); await settle(); passed.push(h.window.location.hash); }
+  assert.deepEqual(passed, ['#/movies', '#/home']);
+});
+
+/** How often something goes back over steps by itself. */
+function waysBack({ history }) {
+  const { go } = history, ways = [];
+  history.go = function (by) { ways.push(by); return go.call(this, by); };
+  return ways;
+}
+
+test('two quick Backs on a slow page, which hears of both only on a step the settings left behind, go back over that step once', async t => {
+  const h = panelHarness(t), { history } = h.window, { HashChangeEvent } = h.window;
+  for (const [address, state] of [['#/home', {}], ['#/movies', {}], ['#/movies', { jeSettings: 1 }], ['#/hidden-content', {}], ['#/details?id=1', {}]]) history.pushState(state, '', address);
+  h.load('enhanced/settingspanel/ui-entry-points.js');
+  history.go(-2);
+  const ways = waysBack({ history });
+  h.window.addEventListener('popstate', () => { h.window.dispatchEvent(new HashChangeEvent('hashchange')); }, { once: true });
+  await settle();
+  assert.deepEqual([h.window.location.hash, ways], ['#/movies', [-1]]);
+});
+
+test('two quick Backs that the browser takes as one, out of the settings to a step they left behind on an earlier page, go back over that step once', async t => {
+  const h = await panelOverFilm(t, 'mobile');
+  await h.shut();
+  await settle();
+  for (const [address, state] of [['#/details?id=1', { jeSettings: 1 }], ['#/hidden-content', {}]]) h.history.pushState(state, '', address);
+  h.JE.core.navigation = { onNavigate(run) { h.window.addEventListener('hashchange', run); return () => h.window.removeEventListener('hashchange', run); } };
+  await h.open();
+  const ways = waysBack(h);
+  h.history.go(-2);
+  await settle();
+  assert.deepEqual([h.where().slice(0, 2), ways], [['#/details?id=1', 'page'], [-2, -1]]);
+});
+
+test("after a browser's Forward to steps of the settings on a phone no Back is lost", async t => {
+  const h = await panelOverFilm(t, 'mobile');
+  h.section('ui').click();
+  for (let press = 0; press < 2; press++) await h.back(null);
+  for (let press = 0; press < 2; press++) { h.history.forward(); await advance(600); }
+  assert.deepEqual(h.where().slice(0, 2), ['#/details?id=1', 'page']);
+  assert.equal((await h.back(null))[0], '#/home');
+});
+
+/**
+ * One of Jellyfin's menus, as MUI draws it: open, it hides the page behind it from a screen reader. A press in it closes
+ * it, and only when that press has ended the focus goes back to its button and the page is shown again.
+ */
+function menuOfJellyfin(h, { id, button, inside }) {
+  const { document } = h, menu = Object.assign(document.createElement('div'), { id });
+  menu.innerHTML = `<div class="MuiBackdrop-root"></div><div>${inside}</div>`;
+  document.body.append(menu);
+  let hid = [];
+  menu.addEventListener('click', () => {
+    queueMicrotask(() => {
+      for (const link of menu.querySelectorAll('a')) link.focus = () => {}; // It is not on the screen any more.
+      button.focus();
+      for (const element of hid) element.removeAttribute('aria-hidden');
+    });
+  });
+  return { menu, open() {
+    hid = [...document.body.children].filter(element => element !== menu && !element.hasAttribute('aria-hidden'));
+    for (const element of hid) element.setAttribute('aria-hidden', 'true');
+    for (const link of menu.querySelectorAll('a')) delete link.focus;
+  } };
+}
+
+for (const [name, entry, inside] of [
+  ['the account menu', 'jellyfinEnhancedUserMenuLink', '<a href="#/mypreferencesmenu">Settings</a>'],
+  ['the side drawer', 'jellyfinEnhancedSettingsLink', '<div class="libraryMenuOptions"></div>'],
+]) test(`opened from ${name}, the panel hides the page from a screen reader and gives the focus back to the menu's button, each time`, async t => {
+  const h = panelHarness(t), button = h.on('opener'), { menu, open } = menuOfJellyfin(h, { id: 'app-user-menu', button, inside }), looks = [];
+  h.JE.helpers = { debounce: run => run, onBodyMutation: (_name, run) => { looks.push(run); }, getSidebarContainer: () => menu.lastChild };
+  h.load('enhanced/settingspanel/ui-entry-points.js');
+  h.JE.addPluginMenuButton(); h.JE.addUserMenuLink();
+  for (const run of looks) run();
+  const seen = [], look = () => `${h.document.activeElement === button ? 'the button' : h.document.activeElement.id} has the focus, the page is ${button.hasAttribute('aria-hidden') ? 'hidden' : 'shown'}`;
+  for (let time = 0; time < 3; time++) {
+    open();
+    h.on(entry).focus();
+    h.on(entry).click();
+    await settle();
+    const opened = look();
+    h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(h.panel(), null);
+    seen.push({ opened, closed: look() });
+  }
+  assert.deepEqual(seen, Array(3).fill({ opened: 'jellyfin-enhanced-panel has the focus, the page is hidden', closed: 'the button has the focus, the page is shown' }));
+});
+
+test('OK held too long on the entry in the account menu does not open that menu again while the panel is on its way', async t => {
+  const h = panelHarness(t), button = h.on('opener'), { open } = menuOfJellyfin(h, { id: 'app-user-menu', button, inside: '<a href="#/mypreferencesmenu">Settings</a>' });
+  let pressed = 0;
+  button.addEventListener('click', () => { pressed++; });
+  h.JE.helpers = { debounce: run => run, onBodyMutation() {} };
+  h.load('enhanced/settingspanel/ui-entry-points.js');
+  h.JE.addUserMenuLink();
+  open();
+  h.on('jellyfinEnhancedUserMenuLink').focus();
+  h.on('jellyfinEnhancedUserMenuLink').click();
+  await Promise.resolve();
+  assert.deepEqual([h.panel(), h.document.activeElement], [null, button], 'the menu is closed, the panel not there yet');
+  pressEnter(h, true);
+  assert.equal(pressed, 0);
+  await settle();
+  assert.ok(h.panel().contains(h.document.activeElement));
+});
+
+test('two quick presses on the entry in the account menu open the panel, and the second does not close it again', async t => {
+  const h = panelHarness(t), { open } = menuOfJellyfin(h, { id: 'app-user-menu', button: h.on('opener'), inside: '<a href="#/mypreferencesmenu">Settings</a>' });
+  h.JE.helpers = { debounce: run => run, onBodyMutation() {} };
+  h.load('enhanced/settingspanel/ui-entry-points.js');
+  h.JE.addUserMenuLink();
+  await h.open();
+  await h.shut();
+  open();
+  const entry = h.on('jellyfinEnhancedUserMenuLink');
+  entry.click(); entry.click();
+  await settle();
+  assert.ok(h.panel());
+});
+
+test('presses on an entry while the code of the settings is on its way open them once, and one after that failed asks again', async t => {
+  const h = panelHarness(t), { showEnhancedPanel } = h.JE, asked = [];
+  h.JE.helpers = { debounce: run => run, onBodyMutation: (_name, run) => run(), getSidebarContainer: () => h.document.querySelector('.drawer') };
+  h.document.body.insertAdjacentHTML('beforeend', '<div class="drawer"></div>');
+  h.load('enhanced/settingspanel/ui-entry-points.js');
+  h.JE.addPluginMenuButton();
+  /** What the loader leaves in its place (bootstrap/loader/group-triggers.ts): it makes each call once the code is there. */
+  const standIn = Object.assign(() => { const code = deferred(); asked.push(code); return code.promise.then(() => h.JE.showEnhancedPanel === standIn ? undefined : h.JE.showEnhancedPanel()); }, { jeLazyGroup: 'settings' });
+  h.JE.showEnhancedPanel = standIn;
+  const press = async () => { h.on('jellyfinEnhancedSettingsLink').click(); await advance(200); };
+  await press(); await press();
+  h.JE.showEnhancedPanel = showEnhancedPanel;
+  for (const code of asked) code.resolve();
+  await settle();
+  assert.ok(h.panel(), 'the second press did not close them again');
+  await h.shut(); await press();
+  assert.ok(h.panel());
+  await h.shut();
+  h.JE.showEnhancedPanel = standIn; asked.length = 0;
+  await press();
+  asked[0].resolve(); await settle();
+  await press();
+  assert.equal(asked.length, 2, 'the code did not come: the next press asks for it again');
 });
 
 test('a panel opened again never shows what is not set any more', async t => {

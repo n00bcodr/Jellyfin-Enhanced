@@ -349,7 +349,7 @@ Native apps and external players can benefit from server protection when they us
 
     The server filters supported image and item-metadata responses. It covers common item lists/details, episode and season lists, Next Up, upcoming/resume/latest items, search hints, suggestions/similar items, playlists, movie recommendations, Home Screen Sections rows, the session list (`GET /Sessions`: what each device is playing or viewing), the dashboard's activity list (the titles in who plays what), the extra files of a multi-part episode, trailers and special features, image information, playback information, item images, and trickplay images on recognized routes and response shapes.
 
-    JE's toggle buttons, preferences, confirmation, automatic page-image refresh, and Reviews-panel suppression require the injected web interface. That interface suppresses its Reviews panel according to your preferences. Other clients using JE's Reviews API need their own suppression behavior: the API does not filter reviews according to the viewer's Spoiler Guard state.
+    JE's toggle buttons, preferences, confirmation, automatic page-image refresh, and Reviews-panel suppression require the injected web interface. That interface suppresses its Reviews panel according to your preferences. The server leaves the texts of those reviews out of its answers as well, so other clients using JE's Reviews API get none either.
 
     The session list Jellyfin pushes over its web socket (`Sessions` messages: jellyfin-web's remote-control bar and the dashboard's device list) is filtered like `GET /Sessions`.
 
@@ -415,7 +415,7 @@ If protection does not look right, start with the checks that match what you see
 
 ### Preferences cannot be saved, or reviews disappear broadly
 
-Check server logs and [recorded health events](spoiler-guard-settings.md#health-spoiler-state-corruption-recovery). Repair or reconfigure the store if needed. Open web pages ask for it again by themselves, at the latest after five minutes.
+Check server logs and [recorded health events](spoiler-guard-settings.md#health-spoiler-state-corruption-recovery). If your list is damaged, your Spoiler Guard settings say so and offer **Start anew**; an administrator can repair the file instead. Open web pages ask for it again by themselves, at the latest after five minutes.
 
 ??? info "What happens when state loading fails"
 

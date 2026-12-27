@@ -1,5 +1,5 @@
-// A web string as JE.t resolves it for a locale (js/plugin.js): the locale's own file (the language file when the
-// regional one is missing), English where it has no such string, a plural form for a counted parameter. Native
+// A web string as JE.t resolves it for a locale (js/plugin.js): the nearest file of the locale's language
+// (filesFor), English where it has no such string, a plural form for a counted parameter. Native
 // posters read the same files (StatusRules.Text), so the parity fixtures and the web run use this instead of
 // assuming a locale falls back to English.
 import { existsSync, readFileSync } from 'node:fs';
@@ -7,11 +7,19 @@ import { existsSync, readFileSync } from 'node:fs';
 const dir = new URL('../../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/', import.meta.url);
 const cache = new Map();
 
+/** The files that speak a locale's language, nearest first: the web's rule (client/src/features/shared/translations.ts filesFor). */
+function filesFor(name) {
+    const [language, ...rest] = name.split('-');
+    if (language === 'nb' || language === 'nn') return ['no'];
+    if (language === 'zh') return rest.some(part => /^(?:hant|tw|hk|mo)$/i.test(part)) ? ['zh-HK', 'zh-CN'] : ['zh-CN', 'zh-HK'];
+    return [name, language];
+}
+
 /** @param {string} name A locale name such as 'de-DE'. @returns {Record<string, string>} Its strings, {} when none. */
 export function strings(name) {
     if (cache.has(name)) return cache.get(name);
     let found = {};
-    for (const candidate of [name, name.split('-')[0]]) {
+    for (const candidate of filesFor(name)) {
         const file = new URL(`${candidate}.json`, dir);
         if (existsSync(file)) { found = JSON.parse(readFileSync(file, 'utf8')); break; }
     }

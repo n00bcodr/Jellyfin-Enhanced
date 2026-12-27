@@ -122,7 +122,7 @@ Select a user card on the login screen to show that user's profile picture above
 
 ![Selected user's avatar above the Jellyfin password field](../images/other/login-avatar.webp)
 
-**How to use:** Enable **Profile Picture on Login** under admin [**Extras** → **UI Tweaks**](../open-in-jellyfin.md?tab=extras&card=ui-tweaks), save, and reload the signed-out login page. Select a user with a profile picture.
+**How to use:** Enable **Profile Picture on Login** under admin [**Extras** → **UI Tweaks**](../open-in-jellyfin.md?tab=extras&card=ui-tweaks). A sign-in page that is open already follows within about a minute. Select a user with a profile picture.
 
 Every option and default is in [Other settings → Extras](other-settings.md#extras).
 
@@ -368,7 +368,7 @@ See badges from your chosen rating sources on supported detail pages.
 
     Movies and series need TMDB IDs. Seasons and episodes use their parent series' TMDB ID and series ratings. Missing IDs, no usable rating data, or unsupported page markup can leave the page without a row.
 
-To hide the row, turn off **Show Ratings Row on Item Details**. An empty source list shows all returned sources, including when every badge checkbox is unchecked.
+To hide the row, turn off **Show Ratings Row on Item Details**. At least one source has to stay ticked: a list without a tick is not saved, and the settings page says so.
 
 ??? info "How it works"
 
@@ -579,7 +579,7 @@ Your saved personal language choice takes precedence over the admin default, eve
 
 ??? info "Translation loading and cache"
 
-    Automatic loading uses the browser's user language key when populated, then Jellyfin's resolved document language, with English as fallback. A server-saved choice supplies the starting browser value only when that key is absent; changing language on another device does not replace an existing browser choice.
+    Automatic loading uses the browser's user language key when populated, then Jellyfin's resolved document language, with English as fallback. A server-saved choice supplies the starting browser value only when that key is absent. A language chosen later in JE's settings, on another device too, is taken over; one chosen since in Jellyfin's own settings stays until then.
 
     JE reuses a valid versioned browser translation cache for up to 24 hours. When loading fresh data, it tries the bundled locale first and uses remote fallback through the server's local asset route when needed. Old-version browser entries are removed after a plugin update.
 
@@ -593,7 +593,7 @@ To clear your browser's cached translations, use **Clear Translation Cache** und
 
 ??? note "Details"
 
-    Loading still prefers bundled data. Upstream changes do not immediately replace a usable bundled locale in this release. The server **Refresh Translation Cache** task under **Dashboard** → **Scheduled Tasks** → **Jellyfin Enhanced** is a separate signal for clients on their next load and runs at startup.
+    Loading still prefers bundled data. Upstream changes do not immediately replace a usable bundled locale in this release. The server **Refresh Translation Cache** task under **Dashboard** → **Scheduled Tasks** → **Jellyfin Enhanced** is a separate signal: open pages fetch their translations again at once, others when they are opened. It runs at startup.
 
 ## Maintenance Mode
 
@@ -693,7 +693,7 @@ Run maintenance at the same time each day using the server's local clock.
 
     The daily window uses the shared **Affected Users** selection and its own messages/action. Saving unrelated settings with the manual toggle off does not end a running scheduled window.
 
-    Checks begin roughly 15 seconds after startup and repeat about every 30 seconds. Open/close transitions and expiry are not guaranteed at the exact second. Users already browsing get changed banner state on their next load; opening notifications are attempted separately.
+    Checks begin roughly 15 seconds after startup and repeat about every 30 seconds. Open/close transitions and expiry are not guaranteed at the exact second. Open pages show and remove the banner by themselves; opening notifications are attempted separately.
 
 ### Maintenance recovery
 

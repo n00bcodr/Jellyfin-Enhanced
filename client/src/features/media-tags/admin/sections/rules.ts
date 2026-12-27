@@ -26,6 +26,7 @@ registerSection({
     writes: ['TagLookItemOverrides'],
 */
 import type { JsonValue } from '../../../../contracts/generated';
+import { pressOnce } from '../../../../core/ui/held-key';
 import { apiClient, currentUserId } from '../host';
 import type { LayoutLock } from '../../layout/tag-look';
 import { activeElement, all, closest, find, findAs, focus, isDisabled, must, mustAs } from '../dom';
@@ -463,6 +464,7 @@ installSection((A, JE) => {
                         if (open.index >= at) edits.set(ctx, { ...open, index: open.index + 1 });
                         ctx.set('TagLookRules', now);
                     });
+                    pressOnce();
                     focus(body.querySelector(`.je-ta-rule[data-index="${Math.min(i, rules.length - 1)}"] [data-act="delete"]`) || body.querySelector('[data-rule="field"]'));
                 }
             });
@@ -721,6 +723,7 @@ installSection((A, JE) => {
                     ctx.snack(A.fmt('Server-wide look removed from {name}', { name }), () => {
                         if (ctx.isCurrent()) ctx.set('TagLookItemOverrides', copy(look.restoreItemOverrides(ctx.config.TagLookItemOverrides, removed)));
                     });
+                    pressOnce();
                     const nextRemove = find(body, '[data-item] [data-act="remove"]');
                     if (nextRemove) nextRemove.focus();
                     else {

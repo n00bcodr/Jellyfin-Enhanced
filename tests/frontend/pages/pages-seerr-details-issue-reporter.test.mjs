@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred, plain } from '../helpers/harness.mjs';
+import { withoutIs } from '../helpers/old-selectors.mjs';
 import { manualClock, sessionFixture, strictEscape } from '../helpers/seerr-details.mjs';
 
 // issue-reporter.js with the real report dialog (jellyseerr/modal.js): the report flow,
@@ -479,6 +480,16 @@ test('the button comes with Jellyfin\'s own, before Spoiler Guard\'s, and pages 
   assert.equal(asked(), 1, 'the answer of start-up');
   now += 60_000; h.navigate('m1'); assert.equal(asked(), 2, 'asked on the way to the page'); h.show(); await h.settle(); assert.equal(asked(), 2);
   h.switchUser(); await h.R.checkReportingAvailability(MOVIE); assert.equal(asked(), 3, 'another user asks for themselves');
+});
+
+test('a browser before Chrome 88 has the report button once, and loses it with the account', async t => {
+  const h = setup(t), buttons = () => h.document.querySelectorAll('.jellyseerr-report-issue-icon').length;
+  withoutIs(t, h);
+  await h.R.initialize(); await h.settle();
+  h.show(); await h.settle();
+  assert.equal(buttons(), 1);
+  h.switchUser();
+  assert.equal(buttons(), 0);
 });
 
 test('while an episode\'s series is read the button has its place, which goes again when there is nothing to report', async t => {

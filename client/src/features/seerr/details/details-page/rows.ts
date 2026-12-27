@@ -3,6 +3,7 @@ import { openableItemId } from '../../core/library-item';
 import { filled, record, str } from '../domain/json';
 import { detailsHref } from '../domain/links';
 import { createCustomElement } from '../../../shared/dom';
+import { createScroller } from '../../../shared/scroller';
 
 const logPrefix = `${SEERR_LOG} Seerr Item Details:`;
 
@@ -160,7 +161,7 @@ export function createDetailRows(JE: SeerrDetailsBridge, processedItems: Set<str
         titleElement.textContent = title;
         section.appendChild(titleElement);
 
-        const scroller = createCustomElement('div', 'emby-scroller');
+        const scroller = createScroller();
         scroller.className = 'padded-top-focusscale padded-bottom-focusscale no-padding emby-scroller';
         scroller.dataset.horizontal = 'true';
         scroller.dataset.centerfocus = 'card';

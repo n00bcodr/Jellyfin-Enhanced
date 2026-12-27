@@ -41,6 +41,13 @@
   // client/src/features/shared/latin-combo.ts
   var isQuestionMark = (key) => /^[?\u061f\uff1f]$/.test(key);
 
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+  }
+
   // client/src/features/settings-panel/shortcut-rules.ts
   var PLAYER_ACTIONS = /* @__PURE__ */ new Set([
     "BookmarkCurrentTime",
@@ -194,8 +201,9 @@
           if (e.key === "Tab") return;
           e.preventDefault();
           e.stopPropagation();
-          if (e.key === "Escape") {
+          if (isTvBackKey(e)) {
             leaveEditMode();
+            JE.core?.ui?.swallowTvBack?.();
             return;
           }
           const action = keyElement.dataset.action ?? "";

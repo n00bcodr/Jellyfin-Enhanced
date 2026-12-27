@@ -205,7 +205,8 @@ function spoilerState(t, plugin = async () => stateFixture(), JE = {}) {
 
 test('a guard change drops every response the server shapes per title', async t => {
   // '/arr/': the calendar's next month and the next page of the requests, on their way when the guard changes.
-  const expected = ['jellyseerr', 'tmdb', 'mdblist-ratings', '/arr/'];
+  // 'anilist': its reviews are left out of the answer while the title is guarded.
+  const expected = ['jellyseerr', 'tmdb', 'anilist', 'mdblist-ratings', '/arr/'];
   for (const [name, change] of [
     ['series on', s => s.enableForSeries('AA-BB')], ['series off', s => s.disableForSeries('AA-BB')],
     ['movie on', s => s.enableForMovie('AA-BB', 'Film')], ['movie off', s => s.disableForMovie('AA-BB')],

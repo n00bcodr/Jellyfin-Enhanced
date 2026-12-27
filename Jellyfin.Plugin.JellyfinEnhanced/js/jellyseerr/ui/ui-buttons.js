@@ -72,12 +72,13 @@
 
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export18 = /* @__PURE__ */ sharedExport(shared, "isMediaItem");
+  var export20 = /* @__PURE__ */ sharedExport(shared, "isMediaItem");
 
   // client/generated-shared/stub/client/src/features/seerr/core/display.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/display");
   var export0 = /* @__PURE__ */ sharedExport(shared2, "analyzeSeasonStatuses");
   var export5 = /* @__PURE__ */ sharedExport(shared2, "hasDownloads");
+  var export7 = /* @__PURE__ */ sharedExport(shared2, "showStatus");
 
   // client/generated-shared/stub/client/src/features/seerr/core/status.ts
   var shared3 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
@@ -95,7 +96,7 @@
 
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say, report) {
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -112,6 +113,10 @@
         attempt(earlier);
       };
     }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -119,7 +124,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -127,20 +132,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text3 = press.failed(error);
+            if (text3 !== "") saved?.(Object(error));
             if (text3) say(text3);
           });
+          saved?.();
         }
       }
     }
@@ -173,11 +182,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget
     };
   }
   function answerFirst(JE) {
@@ -189,7 +194,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE.stillSaving?.(callOff)
     );
     JE.session?.onUserChange?.("answer-first", forget);
     return core.answerFirst = {
@@ -202,7 +208,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -443,7 +449,7 @@
         button.classList.add("jellyseerr-button-no-user");
         return;
       }
-      if (!export18(value)) {
+      if (!export20(value)) {
         button.innerHTML = `<span>${JE.t("jellyseerr_btn_error")}</span>${icons().error}`;
         button.disabled = true;
         return;
@@ -456,8 +462,8 @@
         button.classList.add("jellyseerr-button-tv");
         if (item.mediaInfo) button.dataset.mediaInfo = JSON.stringify(item.mediaInfo);
         const analysis = item.mediaInfo?.seasons ? export0(item.mediaInfo.seasons, JE.t) : null;
-        const overall = analysis ? analysis.overallStatus : item.mediaInfo ? item.mediaInfo.status : 1;
-        configureTvShowButton(button, overall, analysis, item);
+        const more = analysis?.overallStatus === export1.DELETED && !!analysis.availableCount;
+        configureTvShowButton(button, more ? export1.DELETED : export7(item.mediaInfo, analysis), analysis, item);
       } else {
         configureMovieButton(button, item);
       }

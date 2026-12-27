@@ -233,7 +233,7 @@ define({
         ]
     },
     'arr-tags': {
-        title: 'Tags Sync', icon: 'label',
+        title: 'Tags Sync', icon: 'label', keepOpen: true,
         items: [
             { id: 'arrTagsSyncEnabled', prop: 'ArrTagsSyncEnabled', type: 'toggle', main: true, label: 'Enable Tags Sync',
               desc: 'Fetches all tags from Radarr and Sonarr instances defined above and adds them as Jellyfin tags.<br/><strong>Note:</strong> The sync runs once by itself after you save a change here. Set how often it runs after that in Dashboard &gt; Scheduled Tasks &gt; "Sync Tags from *arr to Jellyfin".' },
@@ -243,7 +243,7 @@ define({
               desc: 'When enabled, removes all existing tags starting with the prefix before adding new ones. This keeps tags in sync with your *arr applications.' },
             { id: 'arrTagsShowAsLinks', prop: 'ArrTagsShowAsLinks', type: 'toggle', default: true, label: 'Show synced tags as links',
               desc: 'Displays tags with the configured prefix as clickable links on item detail pages. Helpful if your theme hides tags.' },
-            { type: 'group', title: 'Tag Filters', items: [
+            { type: 'group', title: 'Tag Filters', showIf: { anyOf: ['arrTagsSyncEnabled', 'arrTagsShowAsLinks'] }, items: [
                 { id: 'arrTagsSyncFilter', prop: 'ArrTagsSyncFilter', type: 'textarea', rows: 3, label: 'Sync to Jellyfin Filter', placeholder: 'One per line',
                   desc: 'Only sync specific tags from *arr to Jellyfin. Enter one tag name per line (without the prefix).<br/>Leave empty to sync all tags.<br/><strong>Example:</strong> to only sync "1 - Jellyfish" and "trakt", enter:<br/><code>1 - Jellyfish</code><br/><code>trakt</code>' },
                 { id: 'arrTagsLinksFilter', prop: 'ArrTagsLinksFilter', type: 'textarea', rows: 3, label: 'Show as Links Filter', placeholder: 'One per line',

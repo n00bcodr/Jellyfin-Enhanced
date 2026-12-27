@@ -32,6 +32,7 @@
       return;
     }
     const style = document.createElement("style");
+    style.id = "je-bookmarks-library-styles";
     style.textContent = library_default;
     document.head.appendChild(style);
     lifetime.keep(() => style.remove());

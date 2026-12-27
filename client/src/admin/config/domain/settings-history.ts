@@ -1,6 +1,6 @@
 import type { JsonValue } from './config';
 import { settingValue, sameSetting } from './setting-changes';
-import { isSecretSetting } from './setting-policy';
+import { isSecretSetting, withMadeIn, withWhatBelongs } from './setting-policy';
 
 export interface FieldChange { from: JsonValue; to: JsonValue }
 
@@ -20,17 +20,31 @@ export interface UndoPlan {
     expected: Record<string, JsonValue>;
 }
 
-/** What a save changed, without the settings it left as they were and without credentials, which are never kept. */
+/**
+ * What a save changed, without the settings it left as they were and without credentials, which are never kept. Where a
+ * choice was made stays with it, changed or not: undoing it says that again. So do the profile and folder of a server: the
+ * server then notices when they were picked elsewhere since, and nobody undoes the server from under them unasked.
+ */
 export function changedFields(names: readonly string[], before: Readonly<Record<string, JsonValue | undefined>>, after: Readonly<Record<string, JsonValue | undefined>>): Record<string, FieldChange> {
-    return Object.fromEntries(names
-        .filter(name => !isSecretSetting(name) && !sameSetting(before[name], after[name]))
-        .map(name => [name, { from: settingValue(before[name]), to: settingValue(after[name]) }]));
+    const changed = names.filter(name => !isSecretSetting(name) && !sameSetting(before[name], after[name]));
+    return Object.fromEntries(withMadeIn(withWhatBelongs(changed))
+        .map(name => [name, { from: settingValue(before[name]), to: settingValue(name in after ? after[name] : before[name]) }]));
 }
 
-/** A later change to the same setting would be overwritten by undoing an earlier one on its own. */
+/** What two saves of one entry changed. A setting that only stays with a choice does not take the place of its own change. */
+export function addFields(before: Readonly<Record<string, FieldChange>>, more: Readonly<Record<string, FieldChange>>): Record<string, FieldChange> {
+    return { ...before, ...Object.fromEntries(Object.entries(more).filter(([name, { from, to }]) => !(name in before) || !sameSetting(from, to))) };
+}
+
+export const changedIn = (entry: HistoryEntry): string[] => Object.entries(entry.fields).filter(([, { from, to }]) => !sameSetting(from, to)).map(([name]) => name);
+
+/**
+ * A later change to the same setting would be overwritten by undoing an earlier one on its own, and a later profile or
+ * folder would be left with a server it was not chosen from.
+ */
 export function canUndoAlone(entries: readonly HistoryEntry[], index: number): boolean {
-    const names = Object.keys(entries[index]?.fields ?? {});
-    return !entries.slice(index + 1).some(later => names.some(name => name in later.fields));
+    const [names = [], ...later] = entries.slice(index).map(entry => withWhatBelongs(changedIn(entry)));
+    return !later.flat().some(name => names.includes(name));
 }
 
 /** Undo several entries (oldest first) in one save: the oldest value wins, and the newest is what the server should hold. */
@@ -46,8 +60,8 @@ export function undoPlan(entries: readonly HistoryEntry[]): UndoPlan {
 }
 
 const LONGEST_VALUE = 30;
-/** Jellyfin's ids of users or libraries, as a setting lists them. */
-const IDS = /^[0-9a-f]{8}-?([0-9a-f]{4}-?){3}[0-9a-f]{12}(?![^\s,])/i;
+/** Jellyfin's ids of users or libraries, as a setting lists them, and the server's mark of a Seerr. */
+const IDS = /^([0-9a-f]{8}-?([0-9a-f]{4}-?){3}[0-9a-f]{12}(?![^\s,])|[0-9A-F]{16}$)/i;
 
 /** A value in a few words, or null when it would not tell the reader anything: a list, or a credential. */
 function valueText(name: string, value: JsonValue): string | null {
@@ -72,7 +86,7 @@ export function shownValues(entry: HistoryEntry): readonly [string, string] | nu
 }
 
 export function entryName(entry: HistoryEntry, labelOf: (name: string) => string): string {
-    const names = Object.keys(entry.fields);
+    const names = changedIn(entry);
     const more = names.length > 1 ? ` (and ${names.length - 1} more)` : '';
     return labelOf(names[0] ?? '') + more;
 }

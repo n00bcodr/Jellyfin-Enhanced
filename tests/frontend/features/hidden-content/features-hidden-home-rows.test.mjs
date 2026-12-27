@@ -21,7 +21,7 @@ function setup(t, { items = {}, settings = {}, html = '', hash = '#/home', initi
     JE: { userConfig: { hiddenContent: { items, settings } }, pluginConfig: { HiddenContentEnabled: initialize }, currentSettings: { removeContinueWatchingEnabled: true },
       state: { removeContext: null }, t: key => key, escapeHtml: text => text, toast: () => {},
       session: { getEpoch: () => 0, isCurrent: () => true, onUserChange: () => () => {}, userScopedKey: key => key },
-      helpers: { isAdmin: () => false, debounce: fn => fn, onViewPage: fn => { views.push(fn); }, onBodyMutation: (name, fn) => observers.push(fn),
+      helpers: { isAdmin: () => false, debounce: fn => fn, onViewPage: fn => { views.push(fn); return () => { views.splice(views.indexOf(fn), 1); }; }, onBodyMutation: (name, fn) => observers.push(fn),
         addCSS: (id, css) => { const style = h.document.createElement('style'); style.id = id; style.textContent = css; h.document.head.append(style); },
         onSidebarRebuilt: () => {}, isActiveTabContainer: () => true, observeTabContainers: () => {}, ...helpers },
       core: { api: { fetch: async () => ({ Items: [] }) }, ui: { skeletonGridHtml: () => '', isTvLayout: () => tv } } } });
@@ -34,7 +34,7 @@ function setup(t, { items = {}, settings = {}, html = '', hash = '#/home', initi
     /** One animation frame: what it asks for next waits for the frame after it. */
     frame() { for (const fn of frames.splice(0)) fn(); },
     /** Jellyfin shows the page the address names: the view handlers run, then what they put off. */
-    async show(address) { h.window.location.hash = address; for (const fn of views) fn(); run(timers); await settle(); run(frames); await settle(); run(frames); },
+    async show(address) { h.window.location.hash = address; for (const fn of [...views]) fn(); run(timers); await settle(); run(frames); await settle(); run(frames); },
     /** Jellyfin puts new cards into a row, as a refreshed items container does. */
     async fill(container, markup) {
       this.arrive(container, markup);
@@ -223,6 +223,39 @@ test('Show on Cast/Actors alone puts a hide button on cast cards, and on no othe
   assert.deepEqual(withButton(), ['p2'], 'when Show Hide Buttons is turned on again');
 });
 
+for (const [name, id, left] of [
+  ['Hidden Content itself', 'hiddenContentEnabledToggle', []],
+  ['Show Hide Buttons', 'hiddenShowHideButtons', []],
+  ['the buttons in the library', 'hiddenShowButtonLibrary', ['person']],
+  ['the buttons on the cast', 'hiddenShowButtonCast', ['film', 'set']],
+  ['hiding collections', 'hiddenExperimentalCollections', ['film', 'person']],
+]) test(`switched off and on again in the panel, ${name} takes the hide buttons it stands for off the cards on screen and brings them back`, async t => {
+  const h = setup(t, { settings: { enabled: true, showHideButtons: true, showButtonLibrary: true, showButtonCast: true, experimentalHideCollections: true }, hash: '#/movies',
+    html: card('film') + card('set', 'BoxSet') + card('person', 'Person', 'personCard') + `<input type="checkbox" id="${id}" checked>` });
+  h.hc.addLibraryHideButtons();
+  h.load('enhanced/settingspanel/ui-panel-hidden-content.js');
+  h.JE.internals.enhancedUi.wireHiddenContentListeners({ resetAutoCloseTimer() {}, closePanel() {} });
+  const withButton = () => [...h.document.querySelectorAll('.card')].filter(el => el.querySelectorAll('.je-hide-btn').length === 1).map(el => el.dataset.id);
+  const toggle = h.document.getElementById(id), all = ['film', 'set', 'person'];
+  assert.deepEqual(withButton(), all);
+  toggle.click();
+  assert.deepEqual(withButton(), left);
+  toggle.click();
+  assert.deepEqual(withButton(), all);
+});
+
+for (const [name, id] of [["Seerr's cards", 'hiddenShowButtonJellyseerr'], ['the page of a title', 'hiddenShowButtonDetails']])
+  test(`the switch for the hide button on ${name} leaves the ones on the cards of the library as they are`, async t => {
+    const h = setup(t, { settings: { enabled: true, showHideButtons: true, showButtonLibrary: true }, hash: '#/movies', html: card('film') + `<input type="checkbox" id="${id}" checked>` });
+    h.hc.addLibraryHideButtons();
+    h.load('enhanced/settingspanel/ui-panel-hidden-content.js');
+    h.JE.internals.enhancedUi.wireHiddenContentListeners({ resetAutoCloseTimer() {}, closePanel() {} });
+    const button = h.document.querySelector('.je-hide-btn');
+    h.document.getElementById(id).click();
+    assert.ok(button);
+    assert.equal(h.document.querySelector('.je-hide-btn'), button);
+  });
+
 test('hide buttons, which nobody sees before a card is pointed at, do not hold up the cards: they are made in idle time, or as a card is reached', async t => {
   const ids = Array.from({ length: 40 }, (_, i) => `m${i}`), h = setup(t, { settings: { showButtonLibrary: true }, hash: '#/movies', html: '<div id="library"></div>' }), library = h.document.getElementById('library');
   const withButton = () => [...h.document.querySelectorAll('.card')].filter(el => el.querySelector('.je-hide-btn')).map(el => el.dataset.id);
@@ -243,16 +276,17 @@ test('hide buttons, which nobody sees before a card is pointed at, do not hold u
   assert.deepEqual(withButton(), [...ids, 'late']);
 });
 
-// With filtering off by default, the first removal creates the user's list on the server with filtering on.
-for (const enabled of [false, true]) test(`a removal ${enabled ? 'with filtering on reads nothing again' : 'learns that the server turned filtering on'}`, async t => {
-  const h = setup(t, { settings: { enabled } });
-  h.state.stored = { items: { a: entry('a', 'continuewatching') }, settings: { enabled: true } };
-  assert.equal(await h.JE.internals.features.removeFromHomeSurface('a', 'continuewatching'), true);
-  await settle();
-  assert.equal(h.hc.getSettings().enabled, true);
-  assert.equal(h.hc.isHiddenOnSurface('a', 'continuewatching'), true);
-  assert.equal(h.reads(), enabled ? 0 : 1);
-});
+// With filtering off by default, of everything or of that row, the first removal creates the user's list on the server with filtering on.
+for (const [what, settings] of [['turned filtering on', { enabled: false }], ['has the row filtered', { enabled: true, filterContinueWatching: false }], ['', { enabled: true }]])
+  test(`a removal ${what ? `learns that the server ${what}` : 'with filtering on reads nothing again'}`, async t => {
+    const h = setup(t, { settings });
+    h.state.stored = { items: { a: entry('a', 'continuewatching') }, settings: { enabled: true } };
+    assert.equal(await h.JE.internals.features.removeFromHomeSurface('a', 'continuewatching'), true);
+    await settle();
+    assert.deepEqual([h.hc.getSettings().enabled, h.hc.getSettings().filterContinueWatching], [true, true]);
+    assert.equal(h.hc.isHiddenOnSurface('a', 'continuewatching'), true);
+    assert.equal(h.reads(), what ? 1 : 0);
+  });
 
 test('a hidden title that reaches the page is never painted: not from a list Jellyfin kept, not in a row the server does not filter', async t => {
   const h = setup(t, { items: { a: entry('a'), b: entry('b', 'nextup'), c: entry('c', 'homesections') }, hash: '#/movies',
@@ -516,4 +550,126 @@ test('on a TV the highlight goes to the card beside the one taken off, whoever g
   assert.equal(at(), 'b', 'no card follows that can be seen: the one before');
   card('b').classList.remove('je-hidden'); card('b').focus();
   assert.equal(at(), 'b', 'back on the page');
+});
+
+test('the arrows Jellyfin gives a row for a mouse lead on past a hidden title, in both reading directions', async t => {
+  const pair = '<div class="emby-scrollbuttons"><button class="emby-scrollbuttons-button" data-direction="left"></button><button class="emby-scrollbuttons-button" data-direction="right"></button></div>';
+  const h = setup(t, { html: `<div class="verticalSection latest">${pair}<div class="emby-scroller"><div class="itemsContainer scrollSlider">${[...'abcdefghijklmnop'].map(id => card(id)).join('')}</div></div></div>` });
+  const scroller = h.document.querySelector('.emby-scroller'), strip = scroller.firstElementChild, errors = [];
+  h.window.addEventListener('error', event => { errors.push(event.message); event.preventDefault(); });
+  Object.defineProperty(h.window.HTMLElement.prototype, 'offsetWidth', { get() { return !this.classList.contains('card') ? 900 : this.classList.contains('je-hidden') ? 0 : 200; } });
+  let at = 0;
+  scroller.getScrollPosition = () => at;
+  scroller.scrollToPosition = to => { at = to; };
+  // As elements/emby-scrollbuttons/utils.ts: it counts in cards as wide as the first.
+  h.document.querySelector('[data-direction=right]').addEventListener('click', () => {
+    const items = [...strip.children], last = Math.floor((Math.abs(at) + scroller.offsetWidth) / items[0].offsetWidth);
+    scroller.scrollToPosition(last * (items[last] || items[last - 1]).offsetWidth);
+  });
+  // Whoever closes a list or a card's overview at a click elsewhere.
+  let presses = 0, heard = 0;
+  h.document.addEventListener('click', () => { heard++; });
+  const press = side => { presses++; h.document.querySelector(`[data-direction=${side}]`).click(); return at; };
+  await h.show('#/home');
+  assert.equal(press('right'), 800, 'no title is hidden: Jellyfin\'s own step');
+  at = 0;
+  for (const [id, what] of [['a', 'the first title'], ['e', 'the title at the edge too']]) {
+    h.hc.hideItem(entry(id)); h.frames(); await h.settle();
+    assert.deepEqual([press('right'), press('right'), press('left'), press('left')], [800, 1600, 800, 0], what);
+  }
+  h.document.documentElement.dir = 'rtl';
+  assert.deepEqual([press('right'), press('right'), press('left')], [-800, -1600, -800]);
+  assert.deepEqual([errors, heard], [[], presses]);
+});
+
+test('a press beside a hidden title in a row that only Jellyfin can move (its library tabs, elements/emby-scroller/Scroller.tsx) is Jellyfin\'s', async t => {
+  const h = setup(t, { hash: '#/movies', html: `<div class="verticalSection"><div class="emby-scrollbuttons"><button class="emby-scrollbuttons-button btnPrev"></button><button class="emby-scrollbuttons-button btnNext"></button></div><div class="emby-scroller"><div class="itemsContainer scrollSlider">${[...'abc'].map(id => card(id)).join('')}</div></div></div>` });
+  Object.defineProperty(h.window.HTMLElement.prototype, 'offsetWidth', { get() { return this.classList.contains('je-hidden') ? 0 : 200; } });
+  const pressed = [];
+  for (const button of h.document.querySelectorAll('button')) button.addEventListener('click', () => { pressed.push(button.classList[1]); });
+  h.hc.hideItem(entry('c')); h.frames(); await h.settle();
+  assert.equal(h.shown(h.document.querySelector('[data-id=c]')), false);
+  for (const button of h.document.querySelectorAll('.emby-scrollbuttons-button')) button.click();
+  assert.deepEqual(pressed, ['btnPrev', 'btnNext']);
+});
+
+/**
+ * Rows of Jellyfin's as a mouse gets them (elements/emby-scroller, lib/scroller): 900 wide, 400 for each title that can be seen. Jellyfin
+ * measures one when its own box changes, and shows the arrows by what it measured then: `stands` says the end it knows and the true one.
+ */
+function measured(h) {
+  const observers = new Set();
+  h.window.ResizeObserver = class {
+    sizes = new Map();
+    constructor(tell) { this.tell = tell; observers.add(this); }
+    observe(element) { this.sizes.set(element, 0); }
+    unobserve(element) { this.sizes.delete(element); }
+    disconnect() { this.sizes.clear(); }
+  };
+  const ends = [...h.document.querySelectorAll('.emby-scroller')].map(row => {
+    const strip = row.firstElementChild, width = () => row.closest('.hide') ? 0 : 900;
+    const end = () => width() && Math.max(900, 400 * strip.querySelectorAll('.card:not(.je-hidden)').length);
+    Object.defineProperty(row, 'clientWidth', { get: width });
+    Object.defineProperties(strip, { offsetWidth: { get: width }, scrollWidth: { get: end } });
+    const known = { end: end(), times: 0 };
+    row.getScrollEventName = () => 'scrollanimate';
+    row.getScrollSize = () => known.end;
+    row.scroller = { reload() { known.end = end(); known.times++; } };
+    return { known, end };
+  });
+  /** The browser lays the page out, and tells of the boxes that are another size since. */
+  const layout = () => {
+    for (const { tell, sizes } of observers) {
+      const other = [...sizes.keys()].filter(element => element.clientWidth !== sizes.get(element));
+      for (const element of other) sizes.set(element, element.clientWidth);
+      if (other.length) tell(other.map(target => ({ target })));
+    }
+  };
+  return { times: () => ends.map(({ known }) => known.times),
+    async stands() { for (let i = 0; i < 2; i++) { h.frames(); await h.settle(); layout(); } return ends.map(({ known, end }) => [known.end, end()]); } };
+}
+const strip = (ids, surface = 'latest') => `<div class="verticalSection ${surface}"><h2 class="sectionTitle">${surface}</h2><div class="emby-scroller"><div class="itemsContainer scrollSlider">${ids.map(id => card(id)).join('')}</div></div></div>`;
+
+test('a row of Jellyfin\'s is measured again when a title of it is hidden or shown again: its arrows go when the rest fits, and come back', async t => {
+  const h = setup(t, { items: { x: entry('x') }, html: strip(['a', 'b', 'c']) + strip(['d', 'e', 'f']) }), rows = measured(h);
+  await h.show('#/home');
+  assert.deepEqual([await rows.stands(), rows.times()], [[[1200, 1200], [1200, 1200]], [0, 0]], 'nothing in them is hidden');
+  h.hc.hideItem(entry('a'));
+  assert.deepEqual(await rows.stands(), [[900, 900], [1200, 1200]]);
+  h.hc.unhideItem('a');
+  assert.deepEqual(await rows.stands(), [[1200, 1200], [1200, 1200]]);
+  assert.equal(rows.times()[1], 0, 'the other row stays as it is');
+});
+
+test('a title hidden and shown again on other pages: the row on Home is right each time somebody comes back to it', async t => {
+  const h = setup(t, { items: { x: entry('x') }, html: `<div class="mainAnimatedPage page" id="indexPage">${strip(['a', 'b', 'c'])}</div><div class="mainAnimatedPage page hide" id="itemDetailPage"></div>` }), rows = measured(h);
+  const [home, other] = h.document.querySelectorAll('.mainAnimatedPage');
+  const go = async address => { for (const page of [home, other]) page.classList.toggle('hide', (page === home) !== (address === '#/home')); await h.show(address); return rows.stands(); };
+  await go('#/home');
+  await go('#/details?id=a');
+  h.hc.hideItem(entry('a')); await rows.stands();
+  assert.deepEqual(await go('#/home'), [[900, 900]]);
+  await go('#/hidden-content');
+  h.hc.unhideItem('a'); await rows.stands();
+  assert.deepEqual(await go('#/home'), [[1200, 1200]]);
+});
+
+for (const list of ['on', 'off']) test(`a removal from Continue Watching that the server refuses: the row ends where its titles end again (hidden list ${list})`, async t => {
+  const answer = deferred();
+  const h = setup(t, { initialize: list === 'on', html: strip(['a', 'b', 'c'], 'continuewatching'), answer: request => request.url.includes('/hide/a') ? answer.promise : null }), rows = measured(h);
+  await h.show('#/home');
+  const removed = h.JE.internals.features.removeFromHomeSurface('a', 'continuewatching', h.document.querySelector('[data-id=a]'));
+  assert.deepEqual(await rows.stands(), [[900, 900]]);
+  answer.reject(new Error('it is gone'));
+  assert.equal(await removed, false);
+  assert.deepEqual(await rows.stands(), [[1200, 1200]]);
+});
+
+test('Jellyfin draws a row anew, and the title that was hidden in it is not there any more: the row ends where its titles end', async t => {
+  const h = setup(t, { items: { x: entry('x') }, html: strip(['a', 'b', 'c']) }), rows = measured(h);
+  await h.show('#/home');
+  h.hc.hideItem(entry('a'));
+  assert.deepEqual(await rows.stands(), [[900, 900]]);
+  h.document.querySelector('.itemsContainer').innerHTML = card('b') + card('c') + card('d');
+  assert.deepEqual(await rows.stands(), [[1200, 1200]]);
 });

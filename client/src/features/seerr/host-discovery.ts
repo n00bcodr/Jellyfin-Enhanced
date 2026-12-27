@@ -95,7 +95,7 @@ export interface DiscoveryCore {
         /** Changes the address without it being a navigation for the plugin (the filters a page keeps in its address). */
         setAddressQuietly?(state: unknown, url: string, push?: boolean): void;
     };
-    ui?: { createSkeletonRows(titles: Array<string | null>): HTMLElement; isTvLayout?(): boolean; rememberFocus?(): () => void };
+    ui?: { createSkeletonRows(titles: Array<string | null>, cards?: number, tiles?: boolean): HTMLElement; isTvLayout?(): boolean; rememberFocus?(): () => void };
 }
 export interface SeerrDiscoveryHost {
     live?: Live;

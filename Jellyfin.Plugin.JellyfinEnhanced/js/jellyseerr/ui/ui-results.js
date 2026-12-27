@@ -40,9 +40,9 @@
 
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export18 = /* @__PURE__ */ sharedExport(shared, "isMediaItem");
-  var export21 = /* @__PURE__ */ sharedExport(shared, "isRecord");
-  var export22 = /* @__PURE__ */ sharedExport(shared, "isString");
+  var export20 = /* @__PURE__ */ sharedExport(shared, "isMediaItem");
+  var export23 = /* @__PURE__ */ sharedExport(shared, "isRecord");
+  var export24 = /* @__PURE__ */ sharedExport(shared, "isString");
 
   // client/generated-shared/stub/client/src/features/seerr/core/display.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/display");
@@ -75,6 +75,7 @@
   // client/generated-shared/stub/client/src/features/seerr/core/status.ts
   var shared3 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
   var export1 = /* @__PURE__ */ sharedExport(shared3, "MEDIA");
+  var export9 = /* @__PURE__ */ sharedExport(shared3, "isRequestable");
 
   // client/src/features/seerr/core/ask.ts
   var MEDIA_ASKED = "jellyseerr-media-asked";
@@ -155,7 +156,7 @@
         if (marks) markIn(root, mediaType, String(id), is4k, marks.before, true);
       }
     }
-    async function readAgain({ mediaType, tmdbId, is4k }) {
+    async function readAgain({ mediaType, tmdbId, is4k, status: asked }) {
       if (!document2.querySelector(`.jellyseerr-card [data-tmdb-id="${tmdbId}"][data-media-type="${mediaType}"]`)) return;
       const api = JE.jellyseerrAPI;
       let details;
@@ -164,10 +165,11 @@
       } catch {
         return;
       }
-      const info = export21(details) ? details.mediaInfo : null;
-      if (!export18({ id: 1, mediaType, mediaInfo: info }) || !info) return;
+      const info = export23(details) ? details.mediaInfo : null;
+      if (!export20({ id: 1, mediaType, mediaInfo: info }) || !info) return;
       const { status, status4k, seasons, requests, downloadStatus, downloadStatus4k } = info;
-      internals.titleChanged?.(mediaType, tmdbId, { seasons, requests, ...is4k ? { status4k, downloadStatus4k } : { status, downloadStatus } });
+      const now = (own2) => asked && export9(own2) ? asked : own2;
+      internals.titleChanged?.(mediaType, tmdbId, { seasons, requests, ...is4k ? { status4k: now(status4k), downloadStatus4k } : { status: now(status), downloadStatus } });
     }
     function onAsked(event) {
       const detail = event.detail;
@@ -203,9 +205,9 @@
     }
     function onRequested(event) {
       const detail = event instanceof CustomEvent ? event.detail : null;
-      if (!export21(detail)) return;
+      if (!export23(detail)) return;
       const { tmdbId, mediaType } = detail, is4k = detail.is4k === true;
-      if (!export22(tmdbId) && typeof tmdbId !== "number" || !tmdbId || !export22(mediaType) || !mediaType) return;
+      if (!export24(tmdbId) && typeof tmdbId !== "number" || !tmdbId || !export24(mediaType) || !mediaType) return;
       if (isAsked(own, mediaType, tmdbId, is4k)) return;
       markCardRequested(String(tmdbId), mediaType, is4k);
       if (mediaType === "movie") internals.titleChanged?.(mediaType, String(tmdbId), { [is4k ? "status4k" : "status"]: export1.PROCESSING });
@@ -385,6 +387,41 @@
     return element;
   }
 
+  // client/src/features/shared/scroller.ts
+  function createScroller() {
+    const row = createCustomElement("div", "emby-scroller");
+    const insert = row.insertAdjacentHTML;
+    const pair = () => row.previousElementSibling?.classList.contains("emby-scrollbuttons") ? row.previousElementSibling : null;
+    row.insertAdjacentHTML = (position, html) => {
+      const former = position === "beforebegin" ? pair() : null;
+      if (former?.childElementCount === 0) return;
+      former?.remove();
+      insert.call(row, position, html);
+      const arrows = position === "beforebegin" ? pair() : null;
+      if (!arrows) return;
+      arrows.addEventListener("click", stepPastHidden, true);
+      let look = Reflect.get(arrows, "scrollHandler");
+      Object.defineProperty(arrows, "scrollHandler", { get: () => look ?? (() => {
+      }), set: (handler) => {
+        look = handler;
+      } });
+    };
+    return row;
+  }
+  function stepPastHidden(event) {
+    const button = event.target instanceof Element ? event.target.closest(".emby-scrollbuttons-button") : null;
+    const row = button?.parentElement?.nextElementSibling;
+    const widths = Array.from(row?.querySelectorAll(".scrollSlider > *") ?? [], (card) => card.offsetWidth);
+    if (!button || !row?.scrollToPosition || !widths.includes(0)) return;
+    event.stopImmediatePropagation();
+    button.parentElement?.dispatchEvent(new MouseEvent("click", event));
+    const width = widths.find(Boolean), direction = document.documentElement.dir === "rtl" ? -1 : 1;
+    if (!width) return;
+    const at = (row.getScrollPosition?.() ?? 0) * direction, seen = row.offsetWidth;
+    const to = button.getAttribute("data-direction") === "left" ? at - Math.floor(seen / width) * width : at + seen;
+    row.scrollToPosition(Math.floor(to / width) * width * direction);
+  }
+
   // client/src/features/seerr/core/ui/results.ts
   var PLACEHOLDER_CARDS = 10;
   var MODE_TOOLTIPS = {
@@ -418,7 +455,7 @@
       try {
         const status = await JE.core?.api?.plugin("/BrandingStatus", { skipRetry: true });
         const client = host.apiClient();
-        if (!export21(status) || status[BRANDING_ICON] !== true || !client) return jellyfinLogo();
+        if (!export23(status) || status[BRANDING_ICON] !== true || !client) return jellyfinLogo();
         const headers = { Authorization: `MediaBrowser Token="${String(client.accessToken?.() ?? "")}"` };
         const image = await window2.fetch(client.getUrl("/JellyfinEnhanced/BrandingImage", { fileName: BRANDING_ICON }), { headers });
         return image.ok ? URL.createObjectURL(await image.blob()) : jellyfinLogo();
@@ -548,7 +585,7 @@
         document2.head.appendChild(style);
       }
       section.appendChild(title);
-      const scroller = createCustomElement("div", "emby-scroller");
+      const scroller = createScroller();
       scroller.className = "padded-top-focusscale padded-bottom-focusscale emby-scroller";
       scroller.dataset.horizontal = "true";
       scroller.dataset.centerfocus = "card";
@@ -591,7 +628,7 @@
         let oldMediaInfo;
         try {
           const old = JSON.parse(oldJson);
-          oldMediaInfo = export21(old) ? old.mediaInfo : void 0;
+          oldMediaInfo = export23(old) ? old.mediaInfo : void 0;
         } catch {
           continue;
         }

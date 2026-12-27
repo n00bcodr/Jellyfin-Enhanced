@@ -1,10 +1,11 @@
 import type { LoaderClient } from '../../host/bootstrap-pages-host';
+import { askAhead } from './ask-ahead';
 import { isRecord } from './keys';
 import { scriptServerUrl } from './script-tag';
 
 /**
- * A client for the session Jellyfin is about to restore. At a page load the host first checks the saved server (three
- * requests, one after another) and only then signs its own client in, although who that will be is in the saved
+ * A client for the session Jellyfin is about to restore. At a page load the host first checks the saved server (ask-ahead.ts)
+ * and only then signs its own client in, although who that will be is in the saved
  * credentials from the start. What JE asks for through this client is therefore under way meanwhile. It is only a guess:
  * nothing it answers is used before the host has signed in as the same user, on the same server and address, with the
  * same token (identity.ts `key`), and another session drops it.
@@ -29,9 +30,14 @@ export function storedSessionClient(): LoaderClient | null {
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             return dataType === 'json' ? response.json() : response.text();
         };
+        const user = askAhead(base, userId, token, server?.manualAddressOnly === true);
         return {
             ajax, getUrl, serverId, getCurrentUserId: () => userId, accessToken: () => token,
-            getCurrentUser: () => ajax({ type: 'GET', url: getUrl(`/Users/${userId}`), dataType: 'json' })
+            getCurrentUser: async () => {
+                const answer = await user;
+                if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+                return answer.clone().json();
+            }
         };
     } catch {
         return null;

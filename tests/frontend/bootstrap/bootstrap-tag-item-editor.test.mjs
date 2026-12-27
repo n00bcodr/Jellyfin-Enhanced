@@ -2,6 +2,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createHarness, plain, deferred } from '../helpers/harness.mjs';
+import { advance } from '../helpers/runtime/clock.mjs';
 import settingsMatrix from '../helpers/settings-matrix.cjs';
 import { sharedWindow } from '../helpers/shared-window.mjs';
 import { rivalWindow } from '../helpers/rival-window.mjs';
@@ -24,8 +25,8 @@ const card = (id, type) => `<div class="card overflowPortraitCard" data-id="${id
 const detailPage = '<div id="itemDetailPage" class="page"><div class="detailButtons"><button class="btnMoreCommands detailButton">⋮</button></div></div>';
 
 /** What a page of one test is made of: the server's answers and what the page sent, showed and registered. */
-const newState = ({ admin = false, tagData = (id) => ({ Id: id, Type: ITEMS[id]?.Type || 'Movie', LibraryId: KIDS, Genres: [] }) }) => ({
-  admin, tagData, writes: [], toasts: [], requests: [], patches: [],
+const newState = ({ admin = false, tagData = (id) => ({ Id: id, Type: ITEMS[id]?.Type || 'Movie', LibraryId: KIDS, Genres: [] }), tagCache = null }) => ({
+  admin, tagData, tagCache, writes: [], toasts: [], requests: [], patches: [],
   io: { saveStatus: 200, user: 'user-a', server: 'server-a', epoch: 0, config: { TagLookItemOverrides: null }, conflict: 0 },
 });
 
@@ -58,7 +59,8 @@ function openPage(at) {
         const { io, requests, writes, patches, tagData } = at.now;
         requests.push(target);
         const u = new URL(target);
-        if (u.pathname.includes('/JellyfinEnhanced/tag-data/')) return { Items: (await Promise.all(JSON.parse(data).map(tagData))).filter(Boolean) };
+        if (u.pathname.includes('/JellyfinEnhanced/tag-data/')) return { StripRevision: io.strip, Items: (await Promise.all(JSON.parse(data).map(tagData))).filter(Boolean) };
+        if (u.pathname.includes('/JellyfinEnhanced/tag-cache/') && at.now.tagCache) return { ready: true, stripRevision: io.strip, ...at.now.tagCache(u.searchParams.get('ids').split(',')) };
         if (u.pathname.endsWith('/JellyfinEnhanced/admin/configuration')) {
           const body = JSON.parse(data);
           patches.push(body);
@@ -1091,6 +1093,14 @@ test('the real item editor sample reacts to pointer, focus and the touch Hover p
   assert.equal(h.$('.je-tie-view [data-view="hover"]').getAttribute('aria-pressed'), 'true');
   h.click(h.$('.je-tie-view [data-view="rest"]'));
   assert.equal(reveal(), false);
+  // In Corners the pointer would only fade the tags (Hide tags on hover): they stay up, and the Hover view shows it.
+  sample.querySelector('.je-tag-host').dataset.jeLayout = 'corners';
+  sample.dispatchEvent(new h.window.Event('pointerenter'));
+  assert.equal(reveal(), false);
+  assert.equal(h.$('[data-tie-hover-note]').hidden, true);
+  h.click(h.$('.je-tie-view [data-view="hover"]'));
+  assert.equal(reveal(), true);
+  h.click(h.$('.je-tie-view [data-view="rest"]'));
   h.JE.tagItemEditor.close();
   sample.dispatchEvent(new h.window.Event('pointerenter'));
   assert.equal(reveal(), false, 'closing disposes the interaction handlers');
@@ -1229,4 +1239,257 @@ test('the chosen option of every choice carries je-tie-checked, for browsers wit
   assert.match(blocks.join(), /\.je-tie-tile\.je-tie-checked/);
   assert.match(blocks.join(), /\.je-tie-anchor\.je-tie-checked/);
   assert.doesNotMatch(rest, /je-tie-checked/);
+});
+
+// ── The tags of the title itself, however the editor was opened ────────
+
+const FILM = 'f1'.repeat(16), OTHER_FILM = 'f2'.repeat(16), SHOW = 'f3'.repeat(16), SEASON = 'f4'.repeat(16), PILOT = 'f5'.repeat(16);
+const media = (id, height, codec, audio) => ({
+  streams: [{ Type: 'Video', SourceId: id, Codec: codec, Height: height, Width: height * 16 / 9, VideoRangeType: 'SDR', DisplayTitle: `${height}p` }, { Type: 'Audio', SourceId: id, Codec: audio, Channels: 6, ChannelLayout: '5.1', Language: 'eng', DisplayTitle: audio }],
+  sources: [{ Id: id, Source: 'BluRay', Path: `${id}.mkv` }],
+});
+const FILM_MEDIA = media(FILM, 1080, 'hevc', 'eac3'), OTHER_MEDIA = media(OTHER_FILM, 720, 'h264', 'aac'), PILOT_MEDIA = media(PILOT, 2160, 'hevc', 'eac3');
+const FIRST = { Id: PILOT, Type: 'Episode', NeedsStreamFetch: true };
+/** Each title: what the server says of it for its poster (tag-cache), what it says of the item (tag-data), and the tags its card shows. */
+const TITLES = {
+  [FILM]: { type: 'Movie', facts: { Genres: ['Family'], CommunityRating: 7.5 }, media: FILM_MEDIA, tags: ['1080p', 'BluRay', 'HEVC', 'Dolby Digital+ 5.1', 'Family', '7.5'] },
+  [OTHER_FILM]: { type: 'Movie', facts: { Genres: ['Drama'], CommunityRating: 6.1 }, media: OTHER_MEDIA, tags: ['720p', 'BluRay', 'H264', '5.1', 'Drama', '6.1'] },
+  [SHOW]: { type: 'Series', facts: { Genres: ['Mystery'], CommunityRating: 7.4 }, media: PILOT_MEDIA, item: { FirstEpisode: FIRST }, tags: ['4K', 'BluRay', 'HEVC', 'Dolby Digital+ 5.1', 'Mystery', '7.4'] },
+  // A season without a rating of its own shows its series'. The poster's answer names it; the item's does not.
+  [SEASON]: { type: 'Season', facts: { Genres: ['Mystery'], SeriesId: SHOW }, media: PILOT_MEDIA, entry: { CommunityRating: 7.4 }, item: { FirstEpisode: FIRST }, tags: ['4K', 'BluRay', 'HEVC', 'Dolby Digital+ 5.1', 'Mystery', '7.4'] },
+  [PILOT]: { type: 'Episode', facts: { Genres: ['Mystery'], SeriesId: SHOW }, media: PILOT_MEDIA, entry: { CommunityRating: 7.4 }, tags: ['4K', 'BluRay', 'HEVC', 'Dolby Digital+ 5.1', 'Mystery', '7.4'] },
+};
+const entryOf = id => { const { type, facts, media: { streams, sources }, entry } = TITLES[id]; return { Type: type, LibraryId: KIDS, ...facts, ...entry, Source: 'BluRay', StreamData: { Streams: streams, Sources: sources } }; };
+const itemOf = id => {
+  if (!TITLES[id]) return null;
+  const { type, facts, media: { streams, sources }, item } = TITLES[id];
+  return { Id: id, Type: type, LibraryId: KIDS, ...facts, ...(item ?? { MediaStreams: streams, MediaSources: sources, Source: 'BluRay' }) };
+};
+const LOCK = { layout: 'corners', density: 'full', lockedAt: 4 };
+const DAY = 86_400_000, LONG_AGO = Date.now() - 400 * DAY, YESTERDAY = Date.now() - DAY;
+/** What the tags of the other kinds are drawn from, the same in both answers. */
+const EVERY_KIND = { OfficialRating: 'PG-13', AudioLanguages: ['eng'], Awards: { oscarWinner: true, oscarYear: 2020 }, Logos: [{ Kind: 'provider', Name: 'Netflix' }], CustomTags: ['kids'], DateCreated: LONG_AGO, PremiereDate: LONG_AGO };
+/** What the status tag goes by, and what it says while the title is not watched in full and after. */
+const STATUS = {
+  [FILM]: { facts: { Scenes: { PostCredits: true } }, says: ['post_credits', 'post_credits'] },
+  // An episode arrived yesterday: news only for who has not seen it.
+  [SHOW]: { facts: { Status: 'Continuing', LatestEpisodeAdded: YESTERDAY }, says: ['newEpisode', 'returning'] },
+  [SEASON]: { facts: { LatestEpisodeAdded: YESTERDAY }, says: ['newEpisode', undefined] },
+  [PILOT]: { facts: { PremiereDate: YESTERDAY }, says: ['newEpisode', 'newEpisode'] },
+};
+/** Where the tags of posters come from: the server's list of them (the default), or the items themselves (the administrator switched the list off). */
+const SOURCES = { list: true, items: false };
+
+/** A page with quality, genre and rating tags, the titles above and the settings' sample cards. `asked()`: the requests for tags since it was last called. */
+function titlesPage(t, { list, settings = {}, plugin = {}, on = ['Quality', 'Genre', 'Rating'], watched = false, ...options }) {
+  const names = { ...Object.fromEntries(Object.entries(TITLES).map(([id, { type }]) => [id, { Id: id, Name: `The ${type}`, Type: type, SeriesId: TITLES[id].facts.SeriesId, UserData: { Played: watched, UnplayedItemCount: watched ? 0 : 1 } }])) };
+  const h = setup(t, { own: true, tagData: itemOf, tagCache: ids => ({ items: Object.fromEntries(ids.filter(id => TITLES[id]).map(id => [id, entryOf(id)])), confirm: [] }),
+    ...options, plugin: { TagCacheServerMode: list, ...plugin }, settings: { qualityTagsEnabled: false, genreTagsEnabled: false, qualityTagsPreferredAudioLanguage: 'none', ...settings } });
+  h.io.strip = 'none';
+  Object.assign(h.JE.session, { isCurrent: epoch => epoch === h.io.epoch, getServerId: () => h.io.server });
+  h.window.ApiClient.getItem = async (user, id) => names[id] ?? null;
+  h.load('core/media-language.js');
+  for (const file of ['rating-sources', 'genretags', 'qualitytags', 'ratingtags', 'languagetags', 'ageratingtags', 'status-vocabulary', 'statustags', 'awardstags', 'logotags', 'customtags']) h.load(`tags/${file}.js`);
+  const turnOn = groups => { for (const group of groups) { h.JE.currentSettings[`${group[0].toLowerCase()}${group.slice(1)}TagsEnabled`] = true; h.JE[`initialize${group}Tags`](); } };
+  turnOn(on);
+  const L = h.JE.core.tagLayout;
+  /** The tags a card has, whatever its layout makes of them. */
+  const tagsOf = target => ['quality', 'genre', 'rating'].flatMap(group => [...L.getGroup(target, group)?.querySelectorAll('.quality-overlay-label, .genre-tag, .rating-text') ?? []].map(el => (el.title || el.textContent).trim()));
+  return { ...h, L, turnOn, preview: () => tagsOf(h.$('.je-tie-scalable')), onCard: id => tagsOf(h.$(`.card[data-id="${id}"] .cardScalable`)),
+    asked: () => h.requests.splice(0).filter(url => /tag-(cache|data)/.test(url)),
+    /** The cards of these titles on the page, with their tags. */
+    async show(...ids) {
+      h.$('#cards')?.remove();
+      h.document.body.insertAdjacentHTML('beforeend', `<div id="cards">${ids.map(id => watched ? card(id, TITLES[id].type).replace('<div class="cardOverlayContainer">', '<div class="cardIndicators"><div class="playedIndicator indicator"></div></div>$&') : card(id, TITLES[id].type)).join('')}</div>`);
+      h.JE.tagPipeline.scheduleScan();
+      await advance(300);
+    } };
+}
+
+for (const [source, list] of Object.entries(SOURCES)) for (const id of [FILM, SHOW, SEASON, PILOT]) {
+  const { type, tags } = TITLES[id];
+  test(`a locked ${type} that the page has not shown has the tags of its own card in the editor, in every layout (from the ${source})`, async t => {
+    const h = titlesPage(t, { list, settings: { tagLayoutLocks: { [id]: LOCK } } }), drawn = {};
+    /** All that a layout has made of a card's tags: chips, a pill, dots, a caption. */
+    const seen = root => [...root.querySelectorAll('.je-tag-host, .je-tag-caption')].map(el => `${el.dataset.jeLayout}: ${el.textContent.replace(/\s+/g, ' ')}`);
+    assert.equal(await h.open(id), true);
+    assert.deepEqual(h.preview(), tags);
+    for (const layout of ['bands', 'caption', 'summary', 'minimal', 'corners']) {
+      h.change(h.$(`.je-tie input[value="${layout}"]`), true);
+      await h.settle();
+      drawn[layout] = seen(h.$('.je-tie-card'));
+      assert.match(drawn[layout].join(), new RegExp(`${layout}: .*${layout === 'minimal' ? '' : tags[0]}`));
+    }
+    h.JE.tagItemEditor.close();
+    await h.show(id);
+    assert.deepEqual(h.onCard(id), tags);
+    for (const layout of Object.keys(drawn)) {
+      h.JE.currentSettings.tagLayoutLocks = { [id]: { ...LOCK, layout } };
+      h.JE.reinitializeTagLayout();
+      await advance(300);
+      assert.deepEqual(drawn[layout], seen(h.$(`#cards .card`)), `${layout}: what its card shows`);
+    }
+  });
+}
+
+for (const [source, list] of Object.entries(SOURCES)) for (const id of [FILM, SHOW, SEASON, PILOT]) {
+  test(`a ${TITLES[id].type} has every kind of tag in the editor that its card has, watched and not, opened from the card and without one (from the ${source})`, async t => {
+    const more = of => ({ ...of, ...EVERY_KIND, ...STATUS[id].facts });
+    for (const watched of [false, true]) {
+      const h = titlesPage(t, { list, tagData: async asked => more(itemOf(asked)), tagCache: ids => ({ items: Object.fromEntries(ids.map(asked => [asked, more(entryOf(asked))])), confirm: [] }),
+        watched,
+        settings: { languageTagsStyle: 'codes', statusTagsScenes: true, statusTagsSeriesStatus: true, statusTagsTrending: false }, on: ['Quality', 'Genre', 'Rating', 'Language', 'AgeRating', 'Status', 'Awards', 'Logo', 'Custom'], plugin: { CustomTagRules: [{ Id: 'kids', Label: 'Kids' }] } });
+      const all = target => Object.fromEntries([...h.L.GROUPS].map(group => [group, h.L.getGroup(target, group)?.innerHTML]));
+      await h.show(id);
+      const own = all(h.$('#cards .cardScalable'));
+      assert.deepEqual(Object.keys(own).filter(group => !own[group]), STATUS[id].says[+watched] ? [] : ['status'], 'the card has a tag of every kind');
+      assert.equal(h.$('#cards .status-tag')?.dataset.jeStatus, STATUS[id].says[+watched]);
+      await h.open(id, { opener: h.$('#cards [data-action="menu"]') });
+      assert.deepEqual(all(h.$('.je-tie-scalable')), own, `from its card, ${watched ? '' : 'not '}watched`);
+      h.JE.tagItemEditor.close();
+      h.$('#cards').remove();
+      await h.open(id);
+      assert.deepEqual(all(h.$('.je-tie-scalable')), own, `without a card, ${watched ? '' : 'not '}watched`);
+    }
+  });
+}
+
+for (const [source, list] of Object.entries(SOURCES)) {
+  test(`the tags of one corner stand in the editor in the order they have on the card (from the ${source})`, async t => {
+    const more = of => ({ ...of, ...EVERY_KIND, ...STATUS[SHOW].facts });
+    // The kinds are drawn on a card as they were switched on: here the genres before the status, and so on in the other corners.
+    const h = titlesPage(t, { list, tagData: async asked => more(itemOf(asked)), tagCache: ids => ({ items: Object.fromEntries(ids.map(asked => [asked, more(entryOf(asked))])), confirm: [] }),
+      settings: { statusTagsTrending: false, languageTagsStyle: 'codes' }, on: ['Genre', 'Status', 'Awards', 'Quality', 'Rating', 'AgeRating', 'Logo', 'Language'] });
+    const corners = root => Object.fromEntries([...root.querySelectorAll('.je-tag-slot')].map(slot => [slot.dataset.jeSlot, [...slot.children].map(el => el.dataset.jeGroup).filter(Boolean).join(', ')]));
+    await h.show(SHOW);
+    const own = corners(h.$('#cards .card'));
+    assert.equal(own.tr, 'genre, status');
+    await h.open(SHOW, { opener: h.$('#cards [data-action="menu"]') });
+    assert.deepEqual(corners(h.$('.je-tie-card')), own, 'from its card');
+    h.JE.tagItemEditor.close();
+    h.$('#cards').remove();
+    await h.open(SHOW);
+    assert.deepEqual(corners(h.$('.je-tie-card')), own, 'without a card');
+  });
+
+  test(`a status tag that came late to a corner stands in the editor where it stands on the card (from the ${source})`, async t => {
+    const more = of => ({ ...of, ...EVERY_KIND, ...STATUS[SEASON].facts });
+    const h = titlesPage(t, { list, tagData: async asked => more(itemOf(asked)), tagCache: ids => ({ items: Object.fromEntries(ids.map(asked => [asked, more(entryOf(asked))])), confirm: [] }),
+      watched: true, settings: { statusTagsTrending: false }, on: ['Status', 'Awards', 'Genre'] });
+    const corner = root => [...root.querySelectorAll('[data-je-slot="tr"] [data-je-group]')].map(el => el.dataset.jeGroup);
+    await h.show(SEASON);
+    assert.deepEqual(corner(h.$('#cards .card')), ['genre'], 'nothing is new in a season that was watched');
+    h.$('#cards .playedIndicator').remove(); // Marked unwatched.
+    await advance(500);
+    assert.deepEqual(corner(h.$('#cards .card')), ['genre', 'status']);
+    // The same season in a second row, drawn just now: there the status is the first.
+    h.$('#cards').insertAdjacentHTML('afterbegin', card(SEASON, 'Season'));
+    h.JE.tagPipeline.scheduleScan();
+    await advance(300);
+    for (const [row, order] of [['status', 'genre'], ['genre', 'status']].entries()) {
+      const own = h.$(`#cards .card:nth-child(${row + 1})`);
+      assert.deepEqual(corner(own), order);
+      await h.open(SEASON, { opener: own.querySelector('[data-action="menu"]') });
+      assert.deepEqual(corner(h.$('.je-tie-card')), order, `from the card of row ${row + 1}`);
+      h.JE.tagItemEditor.close();
+    }
+  });
+
+  test(`opened on a title's own page the editor has the order of the poster there, not of a card on the page before (from the ${source})`, async t => {
+    const more = of => ({ ...of, ...EVERY_KIND, ...STATUS[SEASON].facts });
+    const h = titlesPage(t, { list, tagData: async asked => more(itemOf(asked)), tagCache: ids => ({ items: Object.fromEntries(ids.map(asked => [asked, more(entryOf(asked))])), confirm: [] }),
+      settings: { statusTagsTrending: false }, on: ['Status', 'Genre'] });
+    const corner = root => [...root.querySelectorAll('[data-je-slot="tr"] [data-je-group]')].map(el => el.dataset.jeGroup);
+    await h.show(SEASON);
+    assert.deepEqual(corner(h.$('#cards .card')), ['status', 'genre']);
+    // Jellyfin keeps that page, hidden. The poster of the title's own page has no id on it: its artwork names the title.
+    h.$('#cards').className = 'page hide';
+    h.document.body.insertAdjacentHTML('beforeend', `<div id="itemDetailPage" class="page"><div class="detailImageContainer hide-mobile"><div class="card portraitCard"><div class="cardBox"><div class="cardScalable"><div class="cardImageContainer coveredImage cardContent" style="background-image: url('http://jellyfin.test/Items/${SEASON}/Images/Primary?tag=x')"></div></div></div></div></div><button class="btnPlaystate" data-id="${SEASON}" data-played="true"></button><button class="btnMoreCommands">⋮</button></div>`);
+    h.JE.tagPipeline.scheduleScan();
+    await advance(300);
+    h.$('.btnPlaystate').dataset.played = 'false'; // Marked unwatched there: the status comes late.
+    await advance(500);
+    assert.deepEqual(corner(h.$('.detailImageContainer')), ['genre', 'status']);
+    await h.open(SEASON, { opener: h.$('.btnMoreCommands') });
+    assert.deepEqual(corner(h.$('.je-tie-card')), ['genre', 'status']);
+  });
+}
+
+test('each title opened after another has its own tags', async t => {
+  const h = titlesPage(t, { list: true });
+  for (const id of [FILM, OTHER_FILM, FILM]) {
+    await h.open(id);
+    assert.deepEqual(h.preview(), TITLES[id].tags);
+  }
+});
+
+for (const [source, list] of Object.entries(SOURCES)) for (const onPage of [false, true]) {
+  test(`the sample in the settings goes on saying "Locked" and lends its tags to no title (${onPage ? 'the title is on the page too' : 'the title is nowhere else on the page'}, from the ${source})`, async t => {
+    const h = titlesPage(t, { list, settings: { tagLayoutLocks: { [FILM]: LOCK } } });
+    const mount = h.document.body.insertBefore(h.document.createElement('div'), h.document.body.firstChild);
+    h.JE.internals.enhancedUi.createTagPreview(mount);
+    if (onPage) await h.show(FILM);
+    const locked = () => [h.$('[data-sample="series"] [data-id]').dataset.id, h.$('[data-sample="series"] [data-source]').dataset.source];
+    assert.deepEqual(locked(), [FILM, 'lock']);
+    h.asked();
+    await h.open(FILM);
+    assert.deepEqual(h.preview(), TITLES[FILM].tags);
+    assert.deepEqual(locked(), [FILM, 'lock']);
+    if (onPage) assert.deepEqual(h.asked(), [], 'the page had all of it');
+  });
+}
+
+test('tags this browser still has are not asked for again; the ones it lacks come as soon as the server says them, and only into the window they are for', async t => {
+  let answer = null;
+  const h = titlesPage(t, { list: false, on: ['Quality'], tagData: async id => { await answer?.promise; return itemOf(id); } });
+  await h.show(FILM, OTHER_FILM);
+  h.$('#cards').remove();
+  h.asked();
+  await h.open(FILM);
+  assert.deepEqual([h.preview(), h.asked()], [TITLES[FILM].tags.slice(0, 4), []]);
+  h.JE.tagItemEditor.close();
+
+  h.turnOn(['Genre']);
+  for (const leave of [null, () => h.JE.tagItemEditor.close(), () => h.open(OTHER_FILM)]) {
+    h.JE.tagPipeline.getRenderer('genre').onServerCacheRefresh(null);
+    answer = deferred();
+    await h.open(FILM);
+    assert.deepEqual([h.preview(), h.asked().length], [TITLES[FILM].tags.slice(0, 4), 1], 'the form does not wait for the rest');
+    await leave?.();
+    answer.resolve();
+    await h.settle();
+    if (!leave) assert.deepEqual([h.preview(), h.$('[data-tie-note]').hidden], [TITLES[FILM].tags.slice(0, 5), true]);
+    else assert.deepEqual(h.editor() && h.preview(), h.editor() && TITLES[OTHER_FILM].tags.slice(0, 5));
+    h.JE.tagItemEditor.close();
+  }
+});
+
+for (const [from, door] of Object.entries({ 'elsewhere': null, 'a small row of a list': '#row button' })) test(`what Spoiler Guard has taken off a title since its card was drawn is not in the editor either, opened from ${from}`, async t => {
+  let guarded = false;
+  const h = titlesPage(t, { list: true, tagCache: ids => ({ items: Object.fromEntries(ids.map(id => [id, guarded ? { ...entryOf(id), CommunityRating: null, Genres: [] } : entryOf(id)])), confirm: ids }) });
+  await h.show(PILOT);
+  h.asked();
+  await h.open(PILOT, { opener: h.$('#cards [data-action="menu"]') });
+  assert.deepEqual([h.preview(), h.asked()], [TITLES[PILOT].tags, []], 'from its card: what the card shows, at once');
+  h.JE.tagItemEditor.close();
+  // Marked unwatched on another device: the guard's own revision stays the same, so the server has to be asked first.
+  guarded = true;
+  h.$('#cards').remove();
+  await advance(6000);
+  // (A small row of a list has the title's id, but never tags of its own.)
+  h.document.body.insertAdjacentHTML('beforeend', `<div class="listItem" id="row" data-id="${PILOT}" data-type="Episode"><div class="listItemImage"></div><button data-action="menu">⋮</button></div>`);
+  await h.open(PILOT, { opener: door && h.$(door) });
+  assert.deepEqual([h.preview(), h.asked().length], [TITLES[PILOT].tags.slice(0, 4), 1]);
+});
+
+test('tags kept from before Spoiler Guard covered a title leave the editor with the answer that says so', async t => {
+  let guarded = false;
+  const h = titlesPage(t, { list: false, on: ['Rating'], tagData: id => (guarded ? { ...itemOf(id), CommunityRating: null } : itemOf(id)) });
+  await h.show(FILM);
+  h.$('#cards').remove();
+  h.turnOn(['Quality']);
+  guarded = true;
+  h.io.strip = 'film-guarded';
+  await h.open(FILM);
+  assert.deepEqual(h.preview(), TITLES[FILM].tags.slice(0, 4));
 });

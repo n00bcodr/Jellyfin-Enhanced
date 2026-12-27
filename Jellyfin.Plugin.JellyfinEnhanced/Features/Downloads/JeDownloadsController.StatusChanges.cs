@@ -60,6 +60,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
 
             try
             {
+                // Taken before the list is, so that a request in it is never taken for one of a later database.
+                var database = config.JellyseerrDisableCache
+                    ? await SeerrDatabases.MarkAsync(_httpClientFactory, config.JellyseerrUrls, config.JellyseerrApiKey, forWrite: false)
+                    : SeerrDatabases.MarkOf(config.JellyseerrUrls, config.JellyseerrApiKey);
                 var (json, sourceUrl) = await FetchOwnRequestsAsync(config, jellyseerrUser.Id, aborted);
                 if (json == null) return unknown;
 
@@ -93,19 +97,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                 lock (_userConfigurationManager.GetUserFileLock(jellyfinUserId, RequestStatusChanges.FileName))
                 {
                     var (seen, recovered) = ReadRequestsSeen(jellyfinUserId);
+                    var changed = RequestStatusChanges.GoOnIn(ref seen, jellyseerrUser.Id, database) || recovered;
                     var rebaseline = recovered
                         || seen.SeerrUserId != jellyseerrUser.Id
                         || (seen.Seerr != null && !string.Equals(seen.Seerr, seerrSource, StringComparison.Ordinal));
                     if (markSeen || rebaseline)
-                    {
-                        var changed = RequestStatusChanges.MarkSeen(seen, jellyseerrUser.Id, seerrSource, entries);
-                        if (recovered || changed != 0)
-                            _userConfigurationManager.SaveUserConfiguration(jellyfinUserId, RequestStatusChanges.FileName, seen);
-                    }
+                        changed |= RequestStatusChanges.MarkSeen(seen, jellyseerrUser.Id, seerrSource, database, entries) != 0;
                     else
-                    {
                         count = RequestStatusChanges.Count(listed, seen);
-                    }
+
+                    if (changed)
+                        _userConfigurationManager.SaveUserConfiguration(jellyfinUserId, RequestStatusChanges.FileName, seen);
                 }
 
                 return StatusChanges(true, count);

@@ -509,7 +509,7 @@
   var headerButton = (JE3, id) => document.getElementById(id) ?? JE3.headerActions?.find?.(id) ?? null;
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -541,6 +541,13 @@
       control.setAttribute("aria-disabled", "true");
       pressOnce();
     } else control.removeAttribute("aria-disabled");
+  }
+
+  // client/src/features/shared/open-title.ts
+  function openTitle(hash) {
+    const host = window, router = host.Emby?.Page;
+    if (router?.show && router.lastPath !== hash.slice(1)) void router.show(hash);
+    else window.location.hash = router?.show ? hash.replace("#/", "#!/") : hash;
   }
 
   // client/src/features/details-providers/random-button.ts
@@ -636,7 +643,8 @@
     openedAt = Date.now();
     if (titles.missing || titles.empty !== null) forget2();
     const page = embyPage(), host = dashboard();
-    if (typeof page?.show === "function") page.show(detailsRoute(itemId, serverId()));
+    if (/details/.test(window.location.hash) && hashItemId() === itemId) window.location.replace(window.location.href.replace("#/", "#!/"));
+    else if (typeof page?.show === "function") openTitle(`#${detailsRoute(itemId, serverId())}`);
     else if (typeof host?.navigate === "function") host.navigate(`details.html?id=${itemId}`);
     else window.location.hash = `#!${detailsRoute(itemId, serverId())}`;
     if (titles.missing) JE2.toast(JE2.t("toast_random_source_missing"), 3e3);

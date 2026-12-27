@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using MediaBrowser.Controller.Entities;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 {
@@ -43,6 +44,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         /// <summary>The films that an entry names whole, whatever its state.</summary>
         public HashSet<int> Whole { get; set; } = new();
+
+        /// <summary>The film Jellyfin showed a hidden version under when the list was read. Absent in older snapshots until the next read.</summary>
+        public Dictionary<Guid, Guid> Mains { get; set; } = new();
 
         /// <summary>
         /// Whether an account may open an item, its library included; one Jellyfin throws about, not. A film's other files do not have
@@ -92,7 +96,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         internal IEnumerable<LeavingTitle> Listed(IEnumerable<LeavingTitle> others, Func<int, IReadOnlyList<FilmFile>?> filesOf, Func<Guid, BaseItem?> find, Func<BaseItem, bool> canOpen)
         {
-            var turns = Films.Select(f => (First: f.Value.Min(e => e.At), Titles: Cards(f.Key, f.Value, filesOf, find, canOpen)))
+            var turns = Films.Select(f => (First: f.Value.Min(e => e.At), Titles: Cards(f.Key, f.Value, filesOf, find, canOpen).Select(card => card.Title)))
                 .Concat(others.Select(o => (First: o.DeleteAt ?? long.MaxValue, Titles: (IEnumerable<LeavingTitle>)[o])));
             var waiting = new PriorityQueue<LeavingTitle, (long Day, int Turn)>();
             var count = 0;
@@ -105,22 +109,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             while (waiting.TryDequeue(out var title, out _)) yield return title;
         }
 
+        /// <summary>The day on the poster of each item of these films that leaves for the account: what <see cref="Listed"/> says of its card.</summary>
+        internal IEnumerable<(Guid Item, long Day)> Signs(IEnumerable<int> films, Func<int, IReadOnlyList<FilmFile>?> filesOf, Func<Guid, BaseItem?> find, Func<BaseItem, bool> canOpen)
+            => films.SelectMany(film => Cards(film, Films[film], filesOf, find, canOpen)).SelectMany(card => card.Items.Select(item => (item, card.Title.DeleteAt!.Value)));
+
         /// <summary>
         /// A film as the account sees it: one title for each card Jellyfin has for it (merged versions share one). A card of which a file
         /// stays shows the first file that goes; one that goes completely shows the day of the last file, and what all of them free. Files
-        /// that the account cannot open are not mentioned, in words or in bytes.
+        /// that the account cannot open are not mentioned, in words or in bytes. With each title the items whose posters stand for it: the
+        /// film's own, and those of the files that go.
         /// </summary>
-        private IEnumerable<LeavingTitle> Cards(int film, List<Entry> entries, Func<int, IReadOnlyList<FilmFile>?> filesOf, Func<Guid, BaseItem?> find, Func<BaseItem, bool> canOpen)
+        private IEnumerable<(LeavingTitle Title, IEnumerable<Guid> Items)> Cards(int film, List<Entry> entries, Func<int, IReadOnlyList<FilmFile>?> filesOf, Func<Guid, BaseItem?> find, Func<BaseItem, bool> canOpen)
         {
             var going = entries.SelectMany(entry => entry.Items.Select(id => (Entry: entry, Item: find(id)!))).Where(g => g.Item != null && canOpen(g.Item)).ToList();
             foreach (var card in going.GroupBy(g => CardOf(g.Item)))
             {
                 var shown = find(card.Key) is { } primary && canOpen(primary) ? card.Key : card.First().Item.Id;
+                var items = card.Select(g => g.Item.Id).Append(shown).Distinct();
                 var here = card.GroupBy(g => g.Entry).Select(e => (Entry: e.Key, Size: SizeOf(e.Key, e.Select(g => g.Item).ToList(), find))).OrderBy(e => e.Entry.At).ToList();
                 if (here.FirstOrDefault(e => e.Entry.File == null) is { Entry: { } whole } all)
                 {
                     // (One that was merged into another film after the last read is still itself.)
-                    yield return new LeavingTitle(whole.Items.Contains(card.Key) ? shown : card.First().Item.Id, whole.At, false, all.Size);
+                    yield return (new LeavingTitle(whole.Items.Contains(card.Key) ? shown : card.First().Item.Id, whole.At, false, all.Size), items);
                     continue;
                 }
 
@@ -129,9 +139,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 var known = Complete && filesOf(film) is { } files && numbers.All(n => files.Any(f => f.Id == n)) ? files : null;
                 var staying = known == null ? [] : Staying(film, numbers, known, find, canOpen).ToList();
                 var completely = known != null && staying.All(s => CardOf(s.Item) != card.Key);
-                yield return completely
+                yield return (completely
                     ? new LeavingTitle(shown, versions[^1].Entry.At, staying.Count > 0, versions.All(v => v.Size != null) ? versions.Sum(v => v.Size) : null)
-                    : new LeavingTitle(shown, versions[0].Entry.At, staying.Count > 0, versions[0].Size);
+                    : new LeavingTitle(shown, versions[0].Entry.At, staying.Count > 0, versions[0].Size), items);
             }
         }
 
@@ -145,5 +155,48 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         /// <summary>The card Jellyfin shows an item on: a hidden version of a merged film is on its main version's.</summary>
         private static Guid CardOf(BaseItem item) => item is Video { PrimaryVersionId: { } primary } && primary != Guid.Empty ? primary : item.Id;
+    }
+
+    /// <summary>
+    /// The Leaving soon sign on films as one account has it. The entries of the tag cache are stamped with the first day that any file of a
+    /// film leaves, one fact for everybody, and only when the cache is free after a read. What the sign says is what the list says
+    /// (<see cref="LeavingFilms.Listed"/>), from the last read.
+    /// </summary>
+    /// <param name="films">The items of the films on Reclaimerr's removal list (N format) → what the list says of them to the account, null for nothing.</param>
+    /// <param name="last">What the last read says of any other item, the same for everybody; null while no removal tool or collection is set.</param>
+    /// <param name="unstamped">Set while the entries are not stamped with the last read, or still are after everything was switched off.</param>
+    internal sealed class FilmSigns(IReadOnlyDictionary<string, TagLeaving?> films, Func<string, TagLeaving?>? last, string unstamped)
+    {
+        internal static readonly FilmSigns None = new(new Dictionary<string, TagLeaving?>(), null, string.Empty);
+
+        /// <summary>Nothing is known to leave, and the entries are not stamped with that.</summary>
+        internal static FilmSigns Nothing(string unstamped) => new(None.Films, _ => null, unstamped);
+
+        internal IReadOnlyDictionary<string, TagLeaving?> Films => films;
+
+        internal string Unstamped => unstamped;
+
+        /// <summary>The leaving collections (N format) of the same read.</summary>
+        internal IReadOnlyList<string> Collections { get; init; } = [];
+
+        /// <summary>What these were worked out from: they are good for as long as it is the same.</summary>
+        internal object? From { get; init; }
+
+        /// <summary>The sign of any item, a film or not.</summary>
+        internal TagLeaving? Of(string key) => films.TryGetValue(key, out var own) ? own : last?.Invoke(key);
+
+        /// <summary>Whether the sign of an entry can be another one than it is stamped with.</summary>
+        internal bool Concern(string key, TagCacheEntry entry) => films.ContainsKey(key) || (last != null && entry is { Type: "Movie", Leaving.DeleteAt: not null });
+
+        /// <summary>The entry with the account's sign. The shared entry is never changed.</summary>
+        internal TagCacheEntry On(string key, TagCacheEntry entry)
+        {
+            if (!Concern(key, entry)) return entry;
+            var sign = Of(key);
+            if (sign == entry.Leaving) return entry;
+            var signed = entry.Clone();
+            signed.Leaving = sign;
+            return signed;
+        }
     }
 }

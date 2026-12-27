@@ -164,6 +164,8 @@ export function createGroupLoader(hooks: GroupLoaderHooks) {
     const runs: Record<string, Promise<void>> = Object.create(null);
     /** Group id -> the request for its code made ahead of the batch that runs it (`prepare`), until that takes it. */
     const prepared = new Map<string, Promise<GroupBundles | null>>();
+    /** Asks for what is only prefetched so far. */
+    let takePrefetched: (() => void) | null = null;
     /** An answer was the whole bundle, whatever was asked for: asking ahead for more would only bring it again. */
     let wholeAnswered = false;
     /** Groups a page the user opened waits for: a batch holding one stops waiting for idle time, even if it began as a prefetch. */
@@ -254,20 +256,24 @@ export function createGroupLoader(hooks: GroupLoaderHooks) {
      * over the configuration it is made from; a second call asks only for what that one adds. Returns the planned groups,
      * null when there is nothing to plan with. Where the browser does not have them yet (`had`), they would share the connection
      * with Jellyfin's own code, which has to be there before anything can be drawn: then they are only prefetched, which the
-     * browser does once nothing else waits, and asked for after the sign-in.
+     * browser does once nothing else waits, and asked for when they have come, or by the next call: at the same address, so they come once.
      */
     function prepare(api: LoaderClient, bootstrap: { ComponentScripts?: unknown; ComponentGroups?: unknown },
         rules: { needed(order: readonly string[]): string[]; companions(id: string): readonly string[] }, had = true): string[] | null {
         const current = resolveComponentGroups(filterComponentManifest(bootstrap.ComponentScripts) ?? [], bootstrap.ComponentGroups);
         if (!current || isDevMode()) return null;
+        takePrefetched?.();
         const planned = withRequired(current, rules.needed(current.order), rules.companions);
         const ids = wholeAnswered ? [] : planned.filter(id => !prepared.has(id));
-        if (!had && ids.length) {
-            document.head.append(Object.assign(document.createElement('link'), { rel: 'prefetch', as: 'script', href: bundleUrl(api, current, ids) }));
-            return planned;
-        }
-        const request = ids.length ? fetchBundle(api, current, ids, 'low') : Promise.resolve(null);
-        for (const id of ids) prepared.set(id, request);
+        if (!ids.length) return planned;
+        const ask = (): void => {
+            takePrefetched = null;
+            const request = fetchBundle(api, current, ids, 'low');
+            for (const id of ids) prepared.set(id, request);
+        };
+        if (had) { ask(); return planned; }
+        takePrefetched = ask;
+        document.head.append(Object.assign(document.createElement('link'), { rel: 'prefetch', as: 'script', href: bundleUrl(api, current, ids), onload: () => takePrefetched?.() }));
         return planned;
     }
 

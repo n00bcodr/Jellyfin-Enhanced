@@ -18,14 +18,14 @@ export function createReviewForm({ t, escapeHtml }: { t(key: string, params?: Re
             ${!adding ? '' : `<h4 class="je-review-form-title">${t('reviews_add')}</h4>`}
             <div class="je-review-star-picker" role="radiogroup">
                 ${[1, 2, 3, 4, 5].map(n => `<button class="je-star-btn" data-value="${n}" type="button" aria-label="${escapeHtml(t('reviews_stars', { count: n }))}">${starIconHtml(0)}</button>`).join('')}
-                <button class="je-star-clear-btn" type="button"><span class="material-icons" aria-hidden="true">close</span></button>
+                <button class="je-star-clear-btn" type="button" aria-label="${escapeHtml(t('reviews_stars', { count: 0 }))}"><span class="material-icons" aria-hidden="true">close</span></button>
                 <span class="je-star-label" aria-live="polite"></span>
             </div>
             <textarea class="je-review-textarea" maxlength="2000">${escapeHtml(start?.content || '')}</textarea>
             <div class="je-review-char-counter"><span class="je-review-char-count">${start?.content?.length || 0}</span>/2000</div>
             <div class="je-review-form-btns">
-                <button class="je-review-btn je-review-submit-btn" type="button"><span class="material-icons" aria-hidden="true">save</span></button>
-                <button class="je-review-btn je-review-cancel-btn" type="button"><span class="material-icons" aria-hidden="true">close</span></button>
+                <button class="je-review-btn je-review-submit-btn" type="button" title="${escapeHtml(t('elsewhere_settings_save'))}"><span class="material-icons" aria-hidden="true">save</span></button>
+                <button class="je-review-btn je-review-cancel-btn" type="button" title="${escapeHtml(t('elsewhere_settings_cancel'))}"><span class="material-icons" aria-hidden="true">close</span></button>
             </div>
             <div class="je-review-form-error" aria-live="polite"></div>
         `;

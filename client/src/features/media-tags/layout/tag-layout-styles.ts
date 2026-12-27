@@ -38,7 +38,7 @@ export function createLayoutStyles(JE: TagRuntimeBridge) {
     /** Corners slots of a card with a non-default edge spacing (data-je-edge, set by core/tag-layout.js). */
     const EDGE = '.je-tag-host[data-je-layout="corners"][data-je-edge] > .je-tag-slot';
     /** Flush: a chip at the card's top has no top edge of its own. */
-    const FLUSH_TOP = `border-top-color: transparent !important; --je-flush-clip-top: 0px;
+    const FLUSH_TOP = `border-top-color: transparent !important; --je-flush-clip-top: -1px;
                 --je-flush-ring-top: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
                 border-top-left-radius: 0; border-top-right-radius: 0;`;
     const FLUSH = '.je-tag-host[data-je-layout="corners"][data-je-edge="flush"] > .je-tag-slot';
@@ -94,7 +94,9 @@ export function createLayoutStyles(JE: TagRuntimeBridge) {
         return `
             /* Flush removes the visible edge seam while preserving the chip's
                border-box metrics. Clip only the touching sides of its shadow;
-               the inward sides keep the group's original border and shadow. */
+               the inward sides keep the group's original border and shadow.
+               The touching sides leave 1px, which the host clips at the card's
+               edge: a cut between two pixels would fade the chip's last one. */
             ${flushChips(F)} {
                 --je-flush-clip-top: -12px; --je-flush-clip-right: -12px;
                 --je-flush-clip-bottom: -12px; --je-flush-clip-left: -12px;
@@ -106,12 +108,12 @@ export function createLayoutStyles(JE: TagRuntimeBridge) {
                 --je-flush-clip-bottom: -100vw; --je-flush-clip-left: -100vw;
             }
             ${flushChips(`${F}:is([data-je-slot="tl"], [data-je-slot="bl"], [data-je-slot="ml"])`)} {
-                border-left-color: transparent !important; --je-flush-clip-left: 0px;
+                border-left-color: transparent !important; --je-flush-clip-left: -1px;
                 --je-flush-ring-left: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
                 border-top-left-radius: 0; border-bottom-left-radius: 0;
             }
             ${flushChips(`${F}:is([data-je-slot="tr"], [data-je-slot="br"], [data-je-slot="mr"])`)} {
-                border-right-color: transparent !important; --je-flush-clip-right: 0px;
+                border-right-color: transparent !important; --je-flush-clip-right: -1px;
                 --je-flush-ring-right: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
                 border-top-right-radius: 0; border-bottom-right-radius: 0;
             }
@@ -129,7 +131,7 @@ export function createLayoutStyles(JE: TagRuntimeBridge) {
             ${flushChips(`${F}[data-je-slot="bc"]`, '[data-je-flush-bottom]')},
             ${each(`${F}[data-je-slot="bc"] ${CHIP_LINK}[data-je-flush-bottom] > `, LINKED_CHIPS)},
             ${F}:is([data-je-slot="bl"], [data-je-slot="br"]) > .je-tag-more:only-child {
-                border-bottom-color: transparent !important; --je-flush-clip-bottom: 0px;
+                border-bottom-color: transparent !important; --je-flush-clip-bottom: -1px;
                 --je-flush-ring-bottom: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
                 border-bottom-left-radius: 0; border-bottom-right-radius: 0;
             }
@@ -786,7 +788,7 @@ export function createLayoutStyles(JE: TagRuntimeBridge) {
                 flex-direction: column-reverse;
                 align-items: flex-end;
             }
-            ${SLOT}[data-je-slot="corner"] > [data-je-group] { align-items: flex-end; gap: calc(2px * var(--je-tag-scale, 1) * var(--je-tag-gap, 1)); }
+            ${SLOT}[data-je-slot="corner"] > [data-je-group] { flex-direction: column; align-items: flex-end; gap: calc(2px * var(--je-tag-scale, 1) * var(--je-tag-gap, 1)); }
             ${each('html .je-tag-host > .je-tag-slot[data-je-slot="corner"] ', SIZED_CHIPS)} {
                 font-size: calc(11px * var(--je-tag-scale, 1));
                 padding: calc(2px * var(--je-tag-scale, 1)) calc(5px * var(--je-tag-scale, 1));

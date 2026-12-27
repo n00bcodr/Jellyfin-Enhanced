@@ -71,7 +71,7 @@
 
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export18 = /* @__PURE__ */ sharedExport(shared, "isMediaItem");
+  var export20 = /* @__PURE__ */ sharedExport(shared, "isMediaItem");
 
   // client/generated-shared/stub/client/src/features/seerr/core/display.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/display");
@@ -125,6 +125,13 @@
     });
   }
 
+  // client/src/features/shared/scroller.ts
+  function measureAgain(inside) {
+    const row = inside?.closest(".emby-scroller");
+    if (row?.getScrollEventName?.() !== "scrollanimate" || document.documentElement.classList.contains("layout-tv")) return;
+    if (row.clientWidth > 0) row.scroller?.reload();
+  }
+
   // client/src/features/seerr/core/ui/cards-live.ts
   var surfaceOf = (card) => card.closest(".jellyseerr-section") ? "search" : card.closest(".jellyseerr-details-section") ? "recommendations" : "discovery";
   function followCardSettings({ JE, window: window2 }, cards) {
@@ -151,6 +158,9 @@
         const changed = () => {
           const hiddenContent = seerrCoreContext(JE).peer("hiddenContent");
           cards.hiddenContentChanged((card, item) => hiddenContent?.filterJellyseerrResults?.([item], surfaceOf(card)).length !== 0);
+          window2.requestAnimationFrame(() => {
+            for (const row of new Set(Array.from(window2.document.querySelectorAll(".jellyseerr-card"), (card) => card.closest(".emby-scroller")))) measureAgain(row);
+          });
         };
         window2.addEventListener("je-hidden-content-changed", changed);
         undo(() => {
@@ -168,7 +178,7 @@
   var export02 = /* @__PURE__ */ sharedExport(shared4, "ICONS");
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -197,6 +207,25 @@
   // client/src/core/ui/escape-html.ts
   function escapeHtml(value) {
     return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/features/shared/open-title.ts
+  function openItem(id) {
+    const host = window, router = host.Emby?.Page, at = router?.lastPath ?? "";
+    const still = at.startsWith("/details?") && new URLSearchParams(at.slice(9)).get("id") === id && at !== window.location.hash.slice(1);
+    if (still) window.location.hash = `#!${at}`;
+    else void router?.showItem?.(id);
+  }
+  var pressed = null;
+  function followTitleButton(event, href) {
+    const host = window;
+    const second = event instanceof MouseEvent && event.detail > 1 && pressed === event.currentTarget;
+    pressed = event.currentTarget;
+    if (!second && host.Emby?.Page?.lastPath !== href.slice(2)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event instanceof MouseEvent && event.detail > 1) return;
+    window.location.hash = href;
   }
 
   // client/src/features/shared/unseen-tap.ts
@@ -379,13 +408,12 @@
       }
       for (const [el, job] of [...iconJobs]) if (isReleased(el)) cancelIconJob(el, job);
     }
-    function getLibraryAvailability(item, seasonAnalysis) {
+    function getLibraryAvailability(item) {
       const info = item.mediaInfo;
       const jellyfinMediaId = openableItemId(info) ?? openableItemId(info, true);
       let effective;
       if (item.mediaType === "tv" && info?.seasons?.length) {
-        const analysis = seasonAnalysis || export0(info.seasons, JE.t);
-        effective = analysis.overallStatus;
+        effective = info.seasons.some(({ status }) => status === export1.AVAILABLE || status === export1.PARTIALLY_AVAILABLE) ? export1.PARTIALLY_AVAILABLE : export1.UNKNOWN;
       } else {
         effective = export4(info?.status, info?.jellyfinMediaId || info?.jellyfinMediaId4k);
       }
@@ -497,8 +525,8 @@
         ctx.mediaBadgeLabel("movie"),
         ctx.mediaBadgeLabel("tv"),
         ctx.mediaBadgeLabel("collection"),
-        items.map((item) => export18(item) ? cardItemInputs(item) : null),
-        ctx.showHideButtons ? items.map((item) => export18(item) ? seerr.peer("hiddenContent")?.isHiddenByTmdbId?.(item.id, item.mediaType) ?? false : null) : null
+        items.map((item) => export20(item) ? cardItemInputs(item) : null),
+        ctx.showHideButtons ? items.map((item) => export20(item) ? seerr.peer("hiddenContent")?.isHiddenByTmdbId?.(item.id, item.mediaType) ?? false : null) : null
       ]);
     }
     function setHideButtonState(hideBtn, hidden, ctx) {
@@ -547,7 +575,7 @@
       cardBox.appendChild(hideBtn);
     }
     function createJellyseerrCard(value, isJellyseerrActive, jellyseerrUserFound) {
-      if (!export18(value)) {
+      if (!export20(value)) {
         console.debug(`${LOG_UI} Skipped a malformed Seerr result`, value);
         return null;
       }
@@ -560,7 +588,7 @@
       const title = String((item.title || item.name) ?? "");
       const seasons = item.mediaType === "tv" ? item.mediaInfo?.seasons : null;
       const seasonAnalysis = seasons ? export0(seasons, JE.t) : null;
-      const { isAvailable, jellyfinMediaId } = getLibraryAvailability(item, seasonAnalysis);
+      const { isAvailable, jellyfinMediaId } = getLibraryAvailability(item);
       const card = document2.importNode(getCardTemplate(ctx.seerrIconUrl), true);
       bindViewOrigin(host, card);
       if (isAvailable) card.classList.add("jellyseerr-card-in-library");
@@ -623,9 +651,8 @@
     }
     function goToJellyfinItem(state) {
       try {
-        const page = host.window.Emby?.Page;
-        if (page?.showItem && state.jellyfinMediaId) {
-          page.showItem(state.jellyfinMediaId);
+        if (host.window.Emby?.Page?.showItem && state.jellyfinMediaId) {
+          openItem(state.jellyfinMediaId);
           return;
         }
       } catch {
@@ -694,7 +721,10 @@
       }
       const item = state.item;
       const href = link.getAttribute("href");
-      if (href && href.startsWith("#!/details?id=")) return;
+      if (href?.startsWith("#!/details?id=")) {
+        followTitleButton(event, href);
+        return;
+      }
       if (item.mediaType === "collection") {
         event.preventDefault();
         event.stopPropagation();
@@ -928,7 +958,7 @@
       }
     });
     ui.releasePosters = releasePosters;
-    ui.isInLibrary = (item) => export18(item) && getLibraryAvailability(item).isAvailable;
+    ui.isInLibrary = (item) => export20(item) && getLibraryAvailability(item).isAvailable;
     ui.cardInputsKey = cardInputsKey;
     ui.createJellyseerrCard = createJellyseerrCard;
     internals.createJellyseerrCard = createJellyseerrCard;

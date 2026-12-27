@@ -4,8 +4,9 @@ import type { RequestOptions } from '../../core/api/types';
 import { decodeState, decodeMutation, decodePrefs, record } from './wire';
 import { own } from './ownership';
 import { doubtKept } from '../../core/live';
+import { saysDamaged } from '../shared/damaged-list';
 import { spoilerHost } from './host';
-const { JE, internal, ctx } = spoilerHost();
+const { JE, internal, ctx, ApiClient } = spoilerHost();
 const owner = own(JE, 'state', false);
     const logPrefix = '🪼 Jellyfin Enhanced [SpoilerGuard]:';
 
@@ -28,6 +29,8 @@ const owner = own(JE, 'state', false);
     let userPrefs: Prefs = {};
     let loaded = false;
     let loadOk = false;
+    /** The stored list is damaged. It is told once, and nothing is known of it until it reads again. */
+    let damaged = false;
     let statePromise: Promise<void> | null = null;
     /** The list is being read; only the latest read counts, and whoever waits for an earlier one waits for it. */
     let reading = false;
@@ -38,7 +41,7 @@ const owner = own(JE, 'state', false);
     function invalidateGuardedResponses() {
         const manager = JE.core.api.manager;
         // (/arr/: a calendar month or a page of the requests that is on its way would be handed to whoever asks next.)
-        ['jellyseerr', 'tmdb', 'mdblist-ratings', '/arr/'].forEach(pattern => manager?.clearCacheMatching?.(pattern));
+        ['jellyseerr', 'tmdb', 'anilist', 'mdblist-ratings', '/arr/'].forEach(pattern => manager?.clearCacheMatching?.(pattern));
         window.dispatchEvent(new CustomEvent('je:spoiler-state-changed'));
     }
 
@@ -84,6 +87,10 @@ const owner = own(JE, 'state', false);
         const change = response.then(function(result) {
             if (token.current()) { doubtKept(JE.live); invalidateGuardedResponses(); }
             return result;
+        }, (error: unknown) => {
+            // The list got damaged since it was read: reading it again says so.
+            if (token.current() && !damaged && saysDamaged(Object(error).responseJSON)) void readAgain();
+            throw error;
         }).finally(() => {
             unanswered.delete(change);
             // A task later: by then the caller has recorded the change, or sent the next one of the same press.
@@ -136,6 +143,7 @@ const owner = own(JE, 'state', false);
         reading = false;
         loaded = true;
         loadOk = true;
+        damaged = false;
         retryDelay = 0;
         return known() !== had;
     }
@@ -229,6 +237,10 @@ const owner = own(JE, 'state', false);
                 reading = false;
                 loaded = true;
                 loadOk = false;
+                if (!damaged && saysDamaged(Object(err).responseJSON)) {
+                    damaged = true;
+                    JE.toast?.(JE.t('spoiler_guard_damaged'), 8000, { failed: true });
+                }
                 // The state stays unknown (consumers keep failing closed) until a
                 // later load succeeds: ask again after a growing delay.
                 statePromise = null;
@@ -261,6 +273,17 @@ const owner = own(JE, 'state', false);
 
     internal.isStateLoaded = function() { return loaded; };
     internal.isLoadOk = function() { return loadOk; };
+    internal.isDamaged = function() { return damaged; };
+    internal.startAnew = async function() {
+        try {
+            await request(`/user-settings/${encodeURIComponent(ApiClient.getCurrentUserId() ?? '')}/spoilerblur.json`, { method: 'POST', body: { StartAnew: true }, skipRetry: true });
+            await readAgain();
+            return loadOk;
+        } catch (e) {
+            console.warn(`${logPrefix} the damaged list could not be started anew:`, e);
+            return false;
+        }
+    };
     // True once the initial state request has settled (successfully or not).
     internal.isLoaded = function() { return loaded; };
     internal.guardKey = function(kind, id) {
@@ -455,6 +478,7 @@ const owner = own(JE, 'state', false);
         retryDelay = 0;
         loaded = false;
         loadOk = false;
+        damaged = false;
         enabledSeries.clear();
         enabledMovies.clear();
         movieVersions.clear();

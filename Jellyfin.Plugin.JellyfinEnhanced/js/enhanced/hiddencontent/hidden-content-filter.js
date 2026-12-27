@@ -96,6 +96,46 @@
   var hidingKey = (surface, itemId) => `home-hide:${surface}:${export14(itemId)}`;
   var REMOVED_FROM = "data-je-removed-from";
 
+  // client/src/features/shared/scroller.ts
+  function stepPastHidden(event) {
+    const button = event.target instanceof Element ? event.target.closest(".emby-scrollbuttons-button") : null;
+    const row = button?.parentElement?.nextElementSibling;
+    const widths = Array.from(row?.querySelectorAll(".scrollSlider > *") ?? [], (card) => card.offsetWidth);
+    if (!button || !row?.scrollToPosition || !widths.includes(0)) return;
+    event.stopImmediatePropagation();
+    button.parentElement?.dispatchEvent(new MouseEvent("click", event));
+    const width = widths.find(Boolean), direction = document.documentElement.dir === "rtl" ? -1 : 1;
+    if (!width) return;
+    const at = (row.getScrollPosition?.() ?? 0) * direction, seen = row.offsetWidth;
+    const to = button.getAttribute("data-direction") === "left" ? at - Math.floor(seen / width) * width : at + seen;
+    row.scrollToPosition(Math.floor(to / width) * width * direction);
+  }
+  function measureAgain(inside) {
+    const row = inside?.closest(".emby-scroller");
+    if (row?.getScrollEventName?.() !== "scrollanimate" || document.documentElement.classList.contains("layout-tv")) return;
+    if (row.clientWidth > 0) row.scroller?.reload();
+  }
+  function keepMeasured(inside) {
+    const row = inside.closest(".emby-scroller");
+    if (!row || row.jeKept || typeof ResizeObserver !== "function") return;
+    row.jeKept = true;
+    const sizes = new ResizeObserver(() => {
+      const cards = row.querySelector(".scrollSlider");
+      if (cards && row.getScrollSize?.() !== Math.max(cards.offsetWidth, cards.scrollWidth)) measureAgain(row);
+      if (row.isConnected) return;
+      sizes.disconnect();
+      changes.disconnect();
+      row.jeKept = false;
+    });
+    const look = () => {
+      sizes.unobserve(row);
+      sizes.observe(row);
+    };
+    const changes = new MutationObserver(look);
+    changes.observe(row, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    look();
+  }
+
   // client/src/features/hidden-content/hide-card.ts
   var ROWS_STYLE_ID = "je-hidden-rows-style";
   var ROWS = [".verticalSection", ".section", ".homeSection"];
@@ -142,6 +182,8 @@
   function hideCard(card) {
     card.classList.add("je-hidden");
     if (!card.classList.contains("card")) return;
+    document.addEventListener("click", stepPastHidden, true);
+    keepMeasured(card);
     passFocusOn(card);
     if (!hasHas()) followRows(card);
     if (document.getElementById(ROWS_STYLE_ID)) return;
@@ -153,6 +195,7 @@
     if (hidden.every((card) => card.closest(LEFT_PAGE))) document.getElementById(ROWS_STYLE_ID)?.remove();
     else putStyle(ROWS_STYLE_ID, (hasHas() ? ROWS.map((row) => `${row}:has(.card.je-hidden):not(:has(.card:not(.je-hidden)))`).join() : `.${EMPTY_ROW}`) + "{display:none!important}");
     if (hidden.length) return;
+    document.removeEventListener("click", stepPastHidden, true);
     unwatch?.();
     unwatch = void 0;
   }
@@ -279,7 +322,7 @@
     }
     function isHiddenCard(card, itemId) {
       const row = getCardSurface(card);
-      return hiddenIdSet.has(itemId) || row !== null && (isHiddenOnSurface(itemId, row) || [removalKey, hidingKey].some((key) => JE.core?.answerFirst?.unconfirmed(key(row, itemId)) !== void 0));
+      return hiddenIdSet.has(itemId) || row !== null && isHiddenOnSurface(itemId, row) || [removalKey, hidingKey].some((key) => JE.core?.answerFirst?.unconfirmed(key(row ?? "library", itemId)) !== void 0);
     }
     function checkAndHideByParentSeries(card, itemId) {
       if (!card || !itemId || !filtersCard(card)) return;

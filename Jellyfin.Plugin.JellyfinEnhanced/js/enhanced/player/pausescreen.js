@@ -1,6 +1,26 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   // client/src/core/ui/tv-back.ts
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
@@ -63,6 +83,7 @@
   }
   var WINDOWS = '[data-je-own-keys], #jellyfin-enhanced-panel, .je-bm-player-modal-overlay, .dialogContainer .dialog, .dialog.opened, .actionSheet, .MuiModal-root, [role="dialog"]:not(#pause-screen-overlay)';
   var inWindow = (target) => target instanceof Element && !!target.closest(WINDOWS);
+  var isPress = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13;
   var windowOpen = () => [...document.querySelectorAll(WINDOWS)].some((element) => {
     const { display, visibility } = getComputedStyle(element);
     return display !== "none" && visibility !== "hidden" && !element.closest('.hide, [hidden], [aria-hidden="true"]');
@@ -74,6 +95,68 @@
     if (kind === "Disc") return [...of(item.ParentId), ...of(item.SeriesId)];
     const [parent, tag] = kind === "Logo" ? [item.ParentLogoItemId, item.ParentLogoImageTag] : [item.ParentBackdropItemId, item.ParentBackdropImageTags?.[0]];
     return tag ? of(parent, tag) : [];
+  }
+
+  // client/src/features/player/pause-extensions.ts
+  var FIELD = 'input, select, textarea, [contenteditable]:not([contenteditable="false"])';
+  var CONTROL = 'button, a[href], summary, [role="button"]';
+  function createPauseExtensions(overlay, disc) {
+    const slot = document.createElement("div");
+    slot.id = "pause-screen-extensions";
+    disc.before(slot);
+    const filled = new MutationObserver(() => overlay.classList.toggle("pause-screen-extended", !slot.matches(":empty")));
+    filled.observe(slot, { childList: true });
+    let shown = null;
+    const waiting = [];
+    function tell(name, itemId) {
+      waiting.push(new CustomEvent(`je:pause-screen-${name}`, { detail: { itemId, container: slot } }));
+      if (waiting.length > 1) return;
+      while (waiting[0]) {
+        document.dispatchEvent(waiting[0]);
+        waiting.shift();
+      }
+    }
+    function ownsKey(event) {
+      if (!(event.target instanceof Node && slot.contains(event.target))) return false;
+      const target = event.composedPath()[0];
+      return target instanceof Element && (!!target.closest(FIELD) || isPress(event) && !!target.closest(CONTROL));
+    }
+    slot.addEventListener("wheel", (event) => event.stopPropagation(), { passive: true });
+    slot.addEventListener("keydown", (event) => {
+      if (ownsKey(event)) event.stopPropagation();
+    });
+    const pressFirst = (event) => {
+      if (!(event.target instanceof Node && slot.contains(event.target))) return;
+      for (const type of ["pointerdown", "pointerup"]) {
+        slot.addEventListener(type, (press) => press.stopPropagation(), { capture: true, once: true });
+        event.target.dispatchEvent(new Event(type, { bubbles: true }));
+      }
+    };
+    window.addEventListener("click", pressFirst, true);
+    function close() {
+      if (!shown) return;
+      const { itemId } = shown;
+      shown = null;
+      tell("hidden", itemId);
+    }
+    return {
+      ownsKey,
+      /** The pause screen describes this title. Each opening starts with an empty slot, in its place whatever a plugin did with it. */
+      open(itemId) {
+        if (shown?.itemId === itemId) return;
+        close();
+        slot.replaceChildren();
+        disc.before(slot);
+        shown = { itemId };
+        tell("shown", itemId);
+      },
+      /** It has closed. Nothing happens when it was not open. */
+      close,
+      destroy() {
+        filled.disconnect();
+        window.removeEventListener("click", pressFirst, true);
+      }
+    };
   }
 
   // client/src/host/context.ts
@@ -214,6 +297,22 @@
               filter: brightness(80%);
             }
 
+            /* The slot for other plugins (pause-extensions.ts): in the disc's place while it holds anything */
+            #pause-screen-extensions {
+              position: absolute;
+              top: 50vh;
+              right: var(--pause-screen-disc-right);
+              transform: translateY(-50%);
+              box-sizing: border-box;
+              width: var(--pause-screen-disc-w);
+              max-height: 70vh;
+              overflow-y: auto;
+              font-size: var(--pause-screen-text-size);
+              z-index: 1;
+            }
+            #pause-screen-extensions:empty { display: none; }
+            #pause-screen-extensions:not(:empty) ~ #pause-screen-disc { display: none; }
+
             @keyframes pause-screen-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
             /* Progress UI */
@@ -335,6 +434,7 @@
               #pause-screen-disc {
                 display: none; /* Hide disc on mobile layouts */
               }
+              #pause-screen-extensions { display: none; } /* no room beside the centred text */
               /* Three times side by side with room for their dots do not fit: each keeps to one line, apart without dots */
               #pause-screen-progress-meta { flex-wrap: wrap; justify-content: space-between; column-gap: 1em; }
               #pause-screen-progress-meta span { white-space: nowrap; }
@@ -355,6 +455,15 @@
               }
               #pause-screen-plot { height: 35vh; }
               #pause-screen-disc { display: block; } /* Show disc again in landscape */
+              #pause-screen-extensions { display: block; font-size: .85rem; }
+            }
+
+            /* A small phone held sideways: what is centred in the window would reach under a filled slot. It is centred beside it. */
+            @media (max-width: 768px) and (max-height: 500px) and (orientation: landscape) {
+              .pause-screen-extended #pause-screen-logo,
+              .pause-screen-extended #pause-screen-details,
+              .pause-screen-extended #pause-screen-plot { left: 38vw; max-width: 64vw; }
+              .pause-screen-extended #pause-screen-progress-wrap { width: 64vw; }
             }
 
             /* Reduced motion: stop spin */
@@ -434,6 +543,7 @@
         this.focusStart = document.createElement("div");
         this.focusEnd = document.createElement("div");
         this.closeButton = document.createElement("button");
+        this.extensions = null;
         this.keyboardListener = null;
         this.imageRequests = /* @__PURE__ */ new Set();
         this.init();
@@ -521,6 +631,7 @@
         this.overlay.appendChild(this.focusStart);
         this.overlay.appendChild(this.overlayContent);
         this.overlay.appendChild(this.overlayDisc);
+        this.extensions = createPauseExtensions(this.overlay, this.overlayDisc);
         this.overlay.appendChild(this.focusEnd);
         document.body.appendChild(this.overlay);
         this.overlay.addEventListener("click", (event) => {
@@ -597,11 +708,6 @@
           this.hideOverlay(true);
           return true;
         }
-        if (e.key === "Enter" && document.activeElement === this.closeButton) {
-          swallow();
-          this.hideOverlay(true);
-          return true;
-        }
         return false;
       }
       setupKeyboardAccessibility() {
@@ -609,11 +715,13 @@
           if (inWindow(e.target)) return;
           if (this.overlay.getAttribute("aria-hidden") === "false") {
             if (JE.core.ui.isTvLayout() && this.handleRemoteKey(e)) return;
-            if (e.code === "Space" || e.code === "Enter") {
+            if (this.extensions?.ownsKey(e)) return;
+            if (isPress(e)) {
               e.preventDefault();
               e.stopPropagation();
-              this.hideOverlay();
-              this.resume();
+              const dismissed = document.activeElement === this.closeButton;
+              this.hideOverlay(dismissed);
+              if (!dismissed) this.resume();
             }
             if (e.code === "Tab") {
               if (!this.overlay.contains(document.activeElement)) {
@@ -651,8 +759,12 @@
           if ((itemId || !this.currentItemId) && video === this.currentVideo && video.paused) this.schedulePauseOverlayDelay();
         });
       }
+      nameCross() {
+        this.closeButton.setAttribute("aria-label", JE.t("awards_close"));
+      }
       /** The interface has another language. */
       sayAgain() {
+        this.nameCross();
         if (!this.currentItemId || !this.currentVideo) return;
         this.readyItemId = null;
         void this.syncItem(this.currentVideo);
@@ -670,7 +782,7 @@
         }
         const tryShowWhenIdle = () => {
           const video = this.currentVideo;
-          if (!video || !video.paused || video.ended) {
+          if (!video || !video.paused || video.ended || this._dismissedThisPause) {
             this.pauseScreenTimer = null;
             return;
           }
@@ -801,6 +913,7 @@
           if (itemId !== this.currentItemId || itemId !== this.readyItemId) {
             this.currentItemId = itemId;
             this.readyItemId = null;
+            if (this.overlay.getAttribute("aria-hidden") === "false") this.extensions?.open(itemId);
             await this.fetchItemInfo(itemId);
           } else if (this.pictureMissed) {
             const record = this.itemCache.get(itemId);
@@ -858,6 +971,7 @@
         };
       }
       showOverlay() {
+        if (this.overlay.getAttribute("aria-hidden") === "false") return;
         if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
           this.overlayDisc.style.animation = "none";
         } else {
@@ -865,8 +979,10 @@
         }
         this.prevFocused = document.activeElement;
         document.documentElement.classList.add("pause-screen-active");
+        this.nameCross();
         this.overlay.setAttribute("aria-hidden", "false");
         this.overlayContent.focus();
+        this.extensions?.open(this.currentItemId);
       }
       hideOverlay(dismissed = false) {
         const restoreFocus = this.overlay.getAttribute("aria-hidden") === "false" ? this.prevFocused : null;
@@ -876,7 +992,11 @@
         if (dismissed) {
           this._dismissedThisPause = true;
         }
-        if (restoreFocus instanceof HTMLElement && document.contains(restoreFocus)) restoreFocus.focus();
+        if (restoreFocus instanceof HTMLElement && document.contains(restoreFocus)) {
+          pressOnce();
+          restoreFocus.focus();
+        }
+        this.extensions?.close();
       }
       clearDisplayData() {
         this.overlayPlot.textContent = "";
@@ -1064,6 +1184,7 @@
           this.keyboardListener = null;
         }
         if (this.overlay) this.clearState();
+        this.extensions?.destroy();
         if (this.observer) {
           this.observer.unsubscribe();
           this.observer = null;

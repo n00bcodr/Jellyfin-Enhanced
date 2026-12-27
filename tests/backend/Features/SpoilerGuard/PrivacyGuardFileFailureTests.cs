@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard;
@@ -23,23 +24,61 @@ public class PrivacyGuardFileFailureTests
     public static TheoryData<string> Routes() =>
     [
         "GET series", "GET prefs", "POST prefs", "POST series", "DELETE series", "POST movie", "DELETE movie",
-        "POST collection", "DELETE collection", "POST pending", "DELETE pending", "POST document",
+        "POST collection", "DELETE collection", "POST pending", "DELETE pending", "GET document", "POST document",
     ];
 
     [Theory]
     [MemberData(nameof(Routes))]
-    public void ADamagedFileIsReportedAndSetAside(string route)
+    public void ADamagedFileIsReportedEveryTimeStaysWhereItIsAndEverythingStaysGuarded(string route)
     {
-        foreach (var content in new[] { "{\"Series\":{", string.Empty })
+        // Set aside, the file was gone, and with the next answer nothing was guarded any more (#5697).
+        foreach (var content in new[] { "{\"Series\":{", string.Empty, "{\"Prefs\":{\"HideCast\":\"abc\"}}" })
         {
             using var caller = new Caller();
             File.WriteAllText(caller.Path, content);
-            var answer = Assert.IsType<ObjectResult>(caller.Call(route));
-            Assert.Equal(503, answer.StatusCode);
-            Assert.StartsWith("Spoiler Guard data was corrupt and has been backed up.", Message(answer), StringComparison.Ordinal);
-            Assert.Equal(content, File.ReadAllText(Assert.Single(Directory.GetFiles(System.IO.Path.GetDirectoryName(caller.Path)!, "*.corrupt-*"))));
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                Assert.Equal(caller.WholeLibrary, caller.Guarded());
+                var answer = Assert.IsType<ObjectResult>(caller.Call(route));
+                Assert.Equal(503, answer.StatusCode);
+                Assert.DoesNotContain("reset", Message(answer), StringComparison.Ordinal);
+                Assert.True(JsonSerializer.SerializeToElement(answer.Value).GetProperty("damaged").GetBoolean());
+            }
+
+            Assert.Equal(caller.WholeLibrary, caller.Guarded());
+            Assert.Equal(content, File.ReadAllText(caller.Path));
+            Assert.Equal([caller.Path], Directory.GetFiles(System.IO.Path.GetDirectoryName(caller.Path)!));
             Assert.True(SpoilerUserResolver.GetCorruptionLog().ContainsKey(caller.Key));
         }
+    }
+
+    // The way out for somebody who cannot get at the server's files.
+    [Theory]
+    [InlineData("{\"Series\":{\"a1\":{\"SeriesId\":\"a1\",\"SeriesName\":\"Show\"}},\"Movies\":{\"b1\":5,\"b2\":{\"MovieName\":[]}},\"Collections\":{\"c1\":{}},\"PendingTmdb\":{\"tv:42\":{\"MediaType\":{}}},\"Prefs\":{\"HideTags\":false,\"HideCast\":\"abc\",\"UseAdvancedCategories\":\"abc\"}}", "a1,b1,b2,c1,tv:42", false)]
+    [InlineData("{\"Series\":{\"a1\":{\"SeriesId\":\"a1\"}},\"Movies\":{\"b1\":{\"MovieId\":\"b1\",\"Mov", "a1,b1", null)]
+    [InlineData("{\"Series\":{\"$ref\":{\"SeriesId\":\"a1\"},\"a2\":{}},\"Prefs\":{\"UseAdvancedCategories\":\"abc\"}}", "ref,a2", null)]
+    [InlineData("not json", "", null)]
+    public void StartingAnewGoesOnWithWhatCanBeReadAndKeepsTheDamagedFile(string damaged, string left, bool? hideTags)
+    {
+        using var caller = new Caller();
+        File.WriteAllText(caller.Path, damaged);
+        Assert.IsType<OkObjectResult>(caller.StartAnew());
+        // (The answer names only what the caller's library has.)
+        Assert.IsType<OkObjectResult>(caller.Call("GET series"));
+        var state = Newtonsoft.Json.JsonConvert.DeserializeObject<UserSpoilerBlur>(File.ReadAllText(caller.Path))!;
+        Assert.Equal(left, string.Join(',', state.Series.Keys.Concat(state.Movies.Keys).Concat(state.Collections.Keys).Concat(state.PendingTmdb.Keys)));
+        Assert.Equal(state.Movies.Keys, state.Movies.Values.Select(movie => movie.MovieId));
+        // What cannot be read of the wishes counts as the stricter one: null is the administrator's rule, false no reveals.
+        Assert.Equal((hideTags, null, false), (state.Prefs.HideTags, state.Prefs.HideCast, state.Prefs.UseAdvancedCategories));
+        Assert.Equal(state.PendingTmdb.Count > 0, SpoilerSeerrPendingPromoter.IsAwaited("tv:42"));
+        Assert.Equal(damaged, File.ReadAllText(Assert.Single(Directory.GetFiles(System.IO.Path.GetDirectoryName(caller.Path)!, "*.corrupt-*"))));
+
+        // Asked again, by another tab say: a file that reads is never started anew.
+        var good = File.ReadAllText(caller.Path);
+        Assert.DoesNotContain("StartAnew", good, StringComparison.Ordinal);
+        Assert.IsType<OkObjectResult>(caller.StartAnew());
+        Assert.Equal(good, File.ReadAllText(caller.Path));
+        SpoilerSeerrPendingPromoter.UnregisterPending("tv:42", Guid.Parse(caller.Key));
     }
 
     [Theory]
@@ -108,6 +147,8 @@ public class PrivacyGuardFileFailureTests
             }
 
             library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([]);
+            library.Setup(l => l.GetItemIds(It.Is<InternalItemsQuery>(q => q.IncludeItemTypes.Contains(BaseItemKind.Series)))).Returns([_series.Id]);
+            library.Setup(l => l.GetItemIds(It.Is<InternalItemsQuery>(q => q.IncludeItemTypes.Contains(BaseItemKind.Movie)))).Returns([_movie.Id]);
             var users = Mock.Of<IUserManager>(u => u.GetUserById(_user.Id) == _user);
             _resolver = new SpoilerUserResolver(_plugin.Core.Manager, library.Object, _plugin.Core.Logger, null!);
             _controller = (JeSpoilerGuardController)ApiAssetTests.Controller(typeof(JeSpoilerGuardController), _plugin.Core, library.Object, users, _plugin.Core.Manager, _resolver);
@@ -119,6 +160,18 @@ public class PrivacyGuardFileFailureTests
         public string Key => _user.Id.ToString("N");
 
         public string Path { get; }
+
+        public string[] WholeLibrary => [_series.Id.ToString("N"), _movie.Id.ToString("N")];
+
+        /// <summary>What the server's own answers and pictures go by, read anew.</summary>
+        public string[] Guarded()
+        {
+            SpoilerUserResolver.InvalidateUser(Key);
+            var state = _resolver.LoadUserState(_user.Id);
+            return [.. state.Series.Keys, .. state.Movies.Keys];
+        }
+
+        public IActionResult StartAnew() => _controller.SaveUserSpoilerBlur(Key, JsonSerializer.Deserialize<UserSpoilerBlur>("{\"StartAnew\":true}")!);
 
         public IActionResult Call(string route) => route switch
         {
@@ -133,6 +186,7 @@ public class PrivacyGuardFileFailureTests
             "DELETE collection" => _controller.DisableSpoilerBlurForCollection(_collection.Id.ToString("N")),
             "POST pending" => _controller.EnableSpoilerBlurPending("movie", "603"),
             "DELETE pending" => _controller.DisableSpoilerBlurPending("movie", "603"),
+            "GET document" => _controller.GetUserSpoilerBlur(Key),
             "POST document" => _controller.SaveUserSpoilerBlur(Key, new UserSpoilerBlur()),
             _ => throw new ArgumentOutOfRangeException(nameof(route), route, null),
         };

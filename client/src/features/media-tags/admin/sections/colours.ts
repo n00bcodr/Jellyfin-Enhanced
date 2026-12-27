@@ -93,7 +93,6 @@ installSection((A, JE) => {
             const label = (selector: string, value: string) => { const el = body.querySelector(selector); if (el) el.textContent = value; };
             label('#tagStylePresetLabel', A.fmt('Preset'));
             label('#tagStyleTargetsLabel', A.fmt('Editing'));
-            label('#tagStylePreviewLabel', A.fmt('Preview'));
             label('#tagStylePresets', A.fmt('Loading…'));
             body.querySelector('#tagStyleTabs')?.setAttribute('aria-label', A.fmt('Tag group'));
             // Apply to and the user-preset switch are options most visits never change: one closed row.

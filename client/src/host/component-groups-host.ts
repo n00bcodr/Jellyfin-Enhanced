@@ -2,6 +2,7 @@
 // bootstrap-pages-host.ts, which the standalone pages also bundle: what only the loader needs stays out of them.
 import type { AnswerFirst } from '../core/answer-first';
 import type { OpeningPage } from '../core/api/give-way';
+import { isRecord } from '../bootstrap/loader/keys';
 
 /** The pace of a group load: see client/src/bootstrap/loader/group-loader.ts `ensure`. */
 export type GroupPace = 'boot' | 'background' | 'now';
@@ -44,10 +45,9 @@ interface BundleWindow extends Window {
     JE?: unknown;
     __JE_OTHER_BUILD?: string;
 }
-const bundleWindow = (): BundleWindow => window;
 
 /** The build the server runs, when this file was brought into a page of another one (Features/Platform/Services/OtherBuildScript.cs); '' otherwise. */
-export const broughtIntoOldPage = (): string => bundleWindow().__JE_OTHER_BUILD ?? '';
+export const broughtIntoOldPage = (): string => (window as BundleWindow).__JE_OTHER_BUILD ?? '';
 /** A cache key as the server sends it (`/JellyfinEnhanced/cache-key`): a proxy or a sign-in page can answer with success and HTML. */
 export const isCacheKey = (text: string): boolean => /^[\w.-]{1,64}$/.test(text);
 /** Whether that is what the server sent, with success, in place of a script of this page's build. */
@@ -58,22 +58,22 @@ export interface DefinedBundle { modules: unknown; total: unknown }
 
 /** Forget a previous whole bundle's module list before the script that defines the next one is requested. */
 export function resetBundleGlobals(): void {
-    bundleWindow().__JE_BUNDLE_MODULES = undefined;
+    (window as BundleWindow).__JE_BUNDLE_MODULES = undefined;
 }
 /** Take the whole bundle's module list exactly once; the functions are single-use. */
 export function takeBundle(): DefinedBundle {
-    const host = bundleWindow();
+    const host: BundleWindow = window;
     const bundle = { modules: host.__JE_BUNDLE_MODULES, total: host.__JE_BUNDLE_TOTAL };
     delete host.__JE_BUNDLE_MODULES;
     return bundle;
 }
 /** Take what a group bundle (bundle.js?g=...) defined for each of these groups, exactly once. */
 export function takeGroupBundles(ids: readonly string[]): Record<string, DefinedBundle | undefined> {
-    const defined = bundleWindow().__JE_BUNDLES ?? {};
+    const defined = (window as BundleWindow).__JE_BUNDLES ?? {};
     const taken: Record<string, DefinedBundle | undefined> = Object.create(null);
     for (const id of ids) {
         const bundle = defined[id];
-        taken[id] = typeof bundle === 'object' && bundle !== null && 'modules' in bundle && 'total' in bundle
+        taken[id] = isRecord(bundle) && 'modules' in bundle && 'total' in bundle
             ? { modules: bundle.modules, total: bundle.total } : undefined;
         delete defined[id];
     }
@@ -81,7 +81,7 @@ export function takeGroupBundles(ids: readonly string[]): Record<string, Defined
 }
 /** window.__JE_BUNDLE_PROGRESS counts the modules run since the page loaded. */
 export function countBundleModule(): void {
-    const host = bundleWindow();
+    const host: BundleWindow = window;
     host.__JE_BUNDLE_PROGRESS = Math.max(0, host.__JE_BUNDLE_PROGRESS || 0) + 1;
 }
 /**
@@ -89,6 +89,6 @@ export function countBundleModule(): void {
  * `window.JE` of its own.
  */
 export function aliasNamespace(namespace: object): void {
-    const host = bundleWindow();
+    const host: BundleWindow = window;
     if (!host.JE) host.JE = namespace;
 }

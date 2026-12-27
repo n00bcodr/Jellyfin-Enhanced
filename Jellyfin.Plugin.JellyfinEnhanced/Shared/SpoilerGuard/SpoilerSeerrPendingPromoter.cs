@@ -218,7 +218,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 {
                     lock (_pendingUsersGate) _withdrawn = null;
                 }
-            });
+            }, TaskCreationOptions.LongRunning); // at once, on a thread of its own: Jellyfin's start needs the shared ones
             lock (_pendingUsersGate) _withdrawn = [];
             _read = read;
             read.Start(TaskScheduler.Default);

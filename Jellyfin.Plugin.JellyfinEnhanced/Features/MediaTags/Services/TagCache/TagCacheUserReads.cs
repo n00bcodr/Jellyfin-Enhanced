@@ -96,6 +96,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
             var access = ResolveUserAccess(user);
             var accessibleSet = access.Ids;
+            var signs = SignsFor(user, access);
 
             // A delta whose cursor is at or past the newest stamp in this
             // generation, with no guarded riders to pick out, would walk every
@@ -107,7 +108,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 && since.Value >= Interlocked.Read(ref _maxTombstone)
                 && TryGetAccessDigest(access, generation, out var memoizedRevision))
             {
-                accessRevision = memoizedRevision + CollectionAccessSuffix(accessibleSet) + LeavingAccessSuffix(accessibleSet);
+                accessRevision = memoizedRevision + CollectionAccessSuffix(accessibleSet) + LeavingAccessSuffix(accessibleSet, signs, generation.Cache);
                 return new Dictionary<string, TagCacheEntry>();
             }
 
@@ -131,7 +132,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     continue;
                 }
 
-                result[kvp.Key] = ProjectForUser(kvp.Key, kvp.Value, accessibleSet, generation.Cache);
+                result[kvp.Key] = ProjectForUser(kvp.Key, signs.On(kvp.Key, kvp.Value), accessibleSet, generation.Cache);
                 if (facetOnly != null && since.HasValue && FacetPatchable(kvp.Value, since.Value)
                     && (alsoInclude == null || !alsoInclude(kvp.Key, kvp.Value)))
                 {
@@ -143,11 +144,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var keyRevision = FormatAccessRevision(excludedCount, excludedSum);
             // The collection matches' access is part of the revision (not of the memo,
             // which covers the cache keys only).
-            accessRevision = keyRevision + CollectionAccessSuffix(accessibleSet) + LeavingAccessSuffix(accessibleSet);
+            accessRevision = keyRevision + CollectionAccessSuffix(accessibleSet) + LeavingAccessSuffix(accessibleSet, signs, generation.Cache);
             // Only a walk that saw one unchanged state leaves results for other
             // requests: its digest as the memo and, for a whole-cache walk, its
             // result as shareable.
-            if (StoreAccessDigest(access, generation, keyRevision) && !since.HasValue && alsoInclude == null)
+            if (StoreAccessDigest(access, generation, keyRevision) && !since.HasValue && alsoInclude == null && signs.Unstamped.Length == 0)
             {
                 shareKey = new SerializedItemsKey(generation.Version, generation.Timestamp, generation.Epoch, accessRevision, lean);
             }
@@ -186,6 +187,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             if (!live) return result;
             var access = ResolveUserAccess(user);
             var accessibleSet = access.Ids;
+            var signs = SignsFor(user, access);
             // The shared sorted index (one read per key set, not one sort per page): the page starts after the
             // cursor and takes the next visible keys still in the cache.
             var keys = SortedKeys(generation.Cache);
@@ -195,7 +197,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             {
                 var key = keys[i];
                 if (!accessibleSet.Contains(key) || !generation.Cache.TryGetValue(key, out var entry)) continue;
-                result[key] = ProjectForUser(key, entry, accessibleSet, generation.Cache);
+                result[key] = ProjectForUser(key, signs.On(key, entry), accessibleSet, generation.Cache);
                 next = key;
             }
 
@@ -205,7 +207,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             for (; i < keys.Length && !more; i++) more = accessibleSet.Contains(keys[i]) && generation.Cache.ContainsKey(keys[i]);
             if (!more) next = null;
             // The excluded-key digest: memoized per access set and cache state, computed by a keys-only walk otherwise.
-            accessRevision = ResolveAccessDigest(access, generation) + CollectionAccessSuffix(accessibleSet) + LeavingAccessSuffix(accessibleSet);
+            accessRevision = ResolveAccessDigest(access, generation) + CollectionAccessSuffix(accessibleSet) + LeavingAccessSuffix(accessibleSet, signs, generation.Cache);
             return result;
         }
 

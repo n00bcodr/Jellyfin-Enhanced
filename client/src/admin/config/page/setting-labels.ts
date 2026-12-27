@@ -1,4 +1,5 @@
 import type { PageModules } from './modules';
+import { mediaTagsSurface } from '../../../host/admin-config-host';
 import { asHtml } from './dom';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
@@ -9,13 +10,26 @@ const LONGEST_LABEL = 60;
 const SONARR = { label: 'Sonarr instances', control: '#sonarrInstancesList' };
 const RADARR = { label: 'Radarr instances', control: '#radarrInstancesList' };
 
-/** Settings edited by a list rather than by one labelled control: their name, and the list. */
+/** Settings without one labelled control of their own: what the page calls them, and where they are edited. */
 const LISTS: Readonly<Record<string, { label: string; control: string }>> = {
+    AutoMovieRequestTriggerType: { label: 'When movie starts / After X minutes watched', control: '#autoMovieRequestTriggerOnStart' },
+    AutoMovieRequestCustomServerId: { label: 'Radarr Server', control: '#autoMovieRequestServer' },
+    AutoMovieRequestCustomProfileId: { label: 'Quality Profile', control: '#autoMovieRequestProfile' },
+    AutoMovieRequestCustomRootFolder: { label: 'Root Folder', control: '#autoMovieRequestRootFolder' },
+    JellyseerrImportBlockedUsers: { label: 'Blocked Users', control: '#jellyseerrImportBlockedUsers' },
+    SpoilerAutoEnableLibraryIds: { label: 'Auto-enable applies to', control: '#spoilerAutoEnableLibraryList' },
+    MaintenanceModeAction: { label: 'Maintenance Mode: Action', control: '#mmAction_accounts' },
+    MaintenanceModeAffectedUsers: { label: 'Maintenance Mode: Affected users', control: '#mmUsers_all' },
+    MaintenanceScheduleAction: { label: 'Maintenance Mode: Scheduled action', control: '#mmSchedAction_accounts' },
+    // Not on the page: it changes with the switch.
+    AnalyticsHasBeenConfigured: { label: 'Share Anonymous Usage Statistics', control: '#analyticsEnabled' },
     // The first instance is also stored in the settings there were before the list.
     SonarrInstances: SONARR, SonarrUrl: SONARR, SonarrApiKey: SONARR, SonarrUrlMappings: SONARR,
     RadarrInstances: RADARR, RadarrUrl: RADARR, RadarrApiKey: RADARR, RadarrUrlMappings: RADARR,
     MdblistRatingsSources: { label: 'MDBList rating sources', control: '#mdblistRatingsSourcesAdmin' },
     MdblistRatingsSourceScales: { label: 'MDBList rating source scales', control: '#mdblistRatingsSourcesAdmin' },
+    // Saved with the server that is picked, and alone when that has the same number in another Seerr.
+    AutoMovieRequestCustomSeerr: { label: 'Radarr Server', control: '#autoMovieRequestServer' },
     Shortcuts: { label: 'Keyboard shortcuts', control: '.je-sc-key' },
 };
 
@@ -50,7 +64,7 @@ export function createSettingLabels(m: SettingLabelsDeps) {
 
     /** What the page calls a setting; without a label anywhere, its own name in words. */
     function labelOf(name: string): string {
-        const known = JEAdmin.labelOf(name) ?? LISTS[name]?.label ?? seen[name];
+        const known = JEAdmin.labelOf(name) ?? LISTS[name]?.label ?? seen[name] ?? mediaTagsSurface()?.adminTags?.settingLabel?.(name);
         if (known) return known;
         const control = controlOf(name);
         return (control && drawnLabel(control)) || name.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2');

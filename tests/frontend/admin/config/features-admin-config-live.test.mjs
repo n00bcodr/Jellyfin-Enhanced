@@ -59,6 +59,21 @@ test('what is stored elsewhere shows without a reload, and nothing else on the p
     assert.deepEqual(page.patches, [], 'showing it stores nothing');
 });
 
+test('another Seerr saved while the page is open: its Radarr servers are offered, and the auto-request choice has to be made again', async (t) => {
+    const page = await open(t, { ...filled, AutoMovieRequestCustomSeerr: 'SEERR' });
+    const note = () => page.document.querySelector('#autoMovieRequestCustomSettings .jea-note:not([hidden])')?.textContent ?? '';
+    const { ajax } = page.window.ApiClient;
+    page.window.ApiClient.ajax = (request) => (request.url.endsWith('/jellyseerr/radarr') ? Promise.resolve([{ id: 2, name: 'Radarr of the new Seerr', seerrMark: 'NOW' }]) : ajax(request));
+    assert.deepEqual([page.box('autoMovieRequestServer').value, note()], ['2', '']);
+    await page.elsewhere({ JellyseerrUrls: 'http://new-seerr:5055', JellyseerrApiKey: 'key-of-the-new' });
+    const server = page.box('autoMovieRequestServer');
+    assert.deepEqual([...server.options].map((option) => option.textContent), ['Select Server...', 'Radarr of the new Seerr']);
+    assert.equal(server.value, '-1');
+    assert.match(note(), /chosen with another API key of Seerr/);
+    await saved(page);
+    assert.deepEqual(page.patches, [], 'nothing is stored for the administrator');
+});
+
 test('the page takes no notice of what it saved itself', async (t) => {
     const page = await open(t);
     const sonarr = card(page, 'sonarr');
@@ -73,7 +88,7 @@ test('the page takes no notice of what it saved itself', async (t) => {
 });
 
 test('somebody typing is not disturbed: the rest follows when they leave the box', async (t) => {
-    const page = await open(t);
+    const page = await open(t, { ...filled, MaintenanceModeEnabled: true });
     const box = type(page, 'maintenanceModeMessage', 'We are back at ');
     await page.elsewhere({ ShowFileSizes: !filled.ShowFileSizes, MaintenanceModeMessage: 'Theirs' });
     assert.equal(box.value, 'We are back at ');
@@ -99,7 +114,7 @@ test('somebody typing is not disturbed: the rest follows when they leave the box
 });
 
 test('text begun while the settings are read is not taken away either', async (t) => {
-    const page = await open(t);
+    const page = await open(t, { ...filled, MaintenanceModeEnabled: true });
     const answers = holdReads(page);
     await page.elsewhere({ MaintenanceModeMessage: 'Theirs', ShowFileSizes: !filled.ShowFileSizes });
     await answers.waiting();

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 {
@@ -43,6 +44,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         private static readonly Regex Value = new(@"^[A-Za-z0-9%._~:,/\-!*'()]{1,2000}\z", RegexOptions.Compiled);
 
         /// <summary>A user's saved profiles (<see cref="File"/>).</summary>
+        [KeepsWhatFits]
         public sealed class Store
         {
             /// <summary>Gets or sets the profiles, oldest first.</summary>

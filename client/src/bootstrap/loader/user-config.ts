@@ -3,7 +3,7 @@ import { client, read, type LoaderClient, type UserConfigView } from '../../host
 import { decodeBookmarkDocument } from '../../core/bookmark-document';
 import type { BootstrapClient } from './bootstrap-client';
 import { sessionUnchanged } from './bootstrap-client';
-import { hostAdministrator, requireObject, type IdentityScope } from './identity';
+import { hostAdministrator, type IdentityScope } from './identity';
 import { isRecord, toCamelCase } from './keys';
 import { emptyUserConfig } from './namespace';
 
@@ -28,7 +28,7 @@ function buildUserConfig(documents: Partial<Record<DocumentName, unknown>>): Use
         if (value === null && (name === 'hiddenContent' || name === 'shortcuts')) userConfig[name] = null;
         if (!isRecord(value)) continue;
         const converted = CAMEL_CASED.has(name) ? toCamelCase(value) : value;
-        if (name === 'settings') userConfig.settings = requireObject(converted) ?? {};
+        if (name === 'settings') userConfig.settings = isRecord(converted) ? converted : {};
         else userConfig[name] = converted;
     }
     return userConfig;

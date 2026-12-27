@@ -282,6 +282,8 @@ Copy Sonarr/Radarr tags into Jellyfin metadata and show them as clickable links.
 | **Show as Links Filter** | Empty | Newline-separated unprefixed names to show; empty shows all tags with the prefix. |
 | **Hide Specific Links Filter** | Empty | Newline-separated names to hide; hiding wins over the show filter. |
 
+Without a Sonarr or Radarr instance this card stays available: tags of earlier syncs are still shown as links, and a sync with **Clear old tags before sync** on removes them.
+
 !!! warning "Review cleanup and filter format"
     **Clear old tags before sync** also removes tags on unmatched items and on items whose source answered with no tags. A Radarr or Sonarr instance that cannot be read leaves that service's movies or series as they are for the run, and the run shows as failed in Scheduled Tasks; disable an instance you no longer use. Use commas or semicolons for **Sync to Jellyfin Filter**, even though the form says one per line.
 
@@ -355,7 +357,7 @@ These are admin (server) settings:
 | **Use Custom Tabs for Requests** | Off | Embeds Requests in a Custom Tabs tab. |
 | **Add the Custom Tabs entry for me** | Off | Creates a matching entry on save when the page and Custom Tabs mode are also enabled. |
 | **Enable Auto-Refresh** | On | Refreshes enabled sections; hidden browser tabs are skipped. |
-| **Poll Interval (seconds)** | 30 | How often enabled sections refresh. Shown when **Enable Auto-Refresh** is on; form range 30–300 seconds. Saving enforces a minimum of 30. It also sets how often the download ring and import pickup check Sonarr and Radarr, with or without auto-refresh; while either is on, the same field is also shown under [Search & Manage](#search-manage). |
+| **Poll Interval (seconds)** | 30 | How often enabled sections refresh while **Enable Auto-Refresh** is on, how often the number on the Requests tab is read, and how long the server keeps Sonarr's and Radarr's answers; form range 30–300 seconds. Saving enforces a minimum of 30. It also sets how often the download ring and import pickup check Sonarr and Radarr, with or without auto-refresh; while either is on, the same field is also shown under [Search & Manage](#search-manage). |
 
 !!! note "Download sources and viewer access"
     Queue/history require complete enabled Sonarr/Radarr credentials, not **Enable \*arr Links on Detail Pages**. Default viewer filtering also requires enabled/configured Seerr, a linked account, and matching requests. Without them, viewers can receive empty results.

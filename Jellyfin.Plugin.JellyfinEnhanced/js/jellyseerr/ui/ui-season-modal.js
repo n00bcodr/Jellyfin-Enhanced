@@ -77,7 +77,7 @@
 
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say, report) {
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -94,6 +94,10 @@
         attempt(earlier);
       };
     }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -101,7 +105,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -109,20 +113,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text3 = press.failed(error);
+            if (text3 !== "") saved?.(Object(error));
             if (text3) say(text3);
           });
+          saved?.();
         }
       }
     }
@@ -155,11 +163,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget
     };
   }
   function answerFirst(JE) {
@@ -171,7 +175,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE.stillSaving?.(callOff)
     );
     JE.session?.onUserChange?.("answer-first", forget);
     return core.answerFirst = {
@@ -184,7 +189,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -392,17 +397,41 @@
 
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export16 = /* @__PURE__ */ sharedExport(shared2, "decodeTvDetails");
-  var export20 = /* @__PURE__ */ sharedExport(shared2, "isNumber");
-  var export21 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
-  var export22 = /* @__PURE__ */ sharedExport(shared2, "isString");
+  var export17 = /* @__PURE__ */ sharedExport(shared2, "decodeTvDetails");
+  var export22 = /* @__PURE__ */ sharedExport(shared2, "isNumber");
+  var export23 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export24 = /* @__PURE__ */ sharedExport(shared2, "isString");
+
+  // client/src/features/seerr/core/season-statuses.ts
+  function seasonStatuses(info, is4k, jellyfinSeasonMap) {
+    const statuses = /* @__PURE__ */ new Map();
+    for (const season of info?.seasons ?? []) {
+      const status = is4k ? season.status4k : season.status;
+      if (typeof status === "number" && typeof season.seasonNumber === "number") statuses.set(
+        season.seasonNumber,
+        export4(status, (is4k ? info?.jellyfinMediaId4k : info?.jellyfinMediaId) || null, jellyfinSeasonMap, season.seasonNumber)
+      );
+    }
+    for (const request of info?.requests ?? []) {
+      if (!!request.is4k !== is4k) continue;
+      if (request.status === export2.DECLINED || request.status === export2.COMPLETED) continue;
+      for (const season of request.seasons ?? []) {
+        if (typeof season.seasonNumber !== "number") continue;
+        const requestStatus = request.status ?? season.status;
+        const active = requestStatus === export2.PENDING ? export1.PENDING : requestStatus === export2.APPROVED || requestStatus === export2.FAILED ? export1.PROCESSING : null;
+        const media = statuses.get(season.seasonNumber);
+        if (active !== null && (export9(media) || media === export1.PENDING && active === export1.PROCESSING)) statuses.set(season.seasonNumber, active);
+      }
+    }
+    return statuses;
+  }
 
   // client/src/features/seerr/core/anime-defaults.ts
   var ANIME_KEYWORD_ID = 210024;
   function isAnimeMedia(details) {
-    if (!export21(details)) return false;
+    if (!export23(details)) return false;
     const keywords = Array.isArray(details.jeRuleKeywords) ? details.jeRuleKeywords : details.keywords;
-    return Array.isArray(keywords) && keywords.some((keyword) => export21(keyword) && Number(keyword.id) === ANIME_KEYWORD_ID);
+    return Array.isArray(keywords) && keywords.some((keyword) => export23(keyword) && Number(keyword.id) === ANIME_KEYWORD_ID);
   }
 
   // client/src/features/seerr/core/advanced-options.ts
@@ -416,19 +445,23 @@
     const chosen = root.querySelector(`#${idPrefix}-user option:checked`);
     const userId = chosen && !chosen.dataset[YOURSELF] ? parseInt(chosen.value, 10) : NaN;
     if (!chosen || !Number.isInteger(userId)) return {};
-    const { account } = chosen.dataset;
-    return account === void 0 ? { userId } : { userId, requestedFor: { jellyfinUserId: account || null, name: chosen.textContent ?? "" } };
+    const { account, seerr } = chosen.dataset;
+    return account === void 0 ? { userId } : { userId, requestedFor: { jellyfinUserId: account || null, name: chosen.textContent ?? "", ...seerr ? { seerr } : {} } };
   }
+  var chosenServer = (root, idPrefix) => serverOption(root, idPrefix)?.dataset.which;
+  var serverOption = (root, idPrefix) => root.querySelector(`#${idPrefix}-server option:checked`);
   function readAdvancedOptions(root, idPrefix) {
     if (!/^[A-Za-z0-9_-]+$/.test(idPrefix)) return null;
+    if (!root.querySelector(`#${idPrefix}-server`)) return {};
     const server = field(root, `${idPrefix}-server`);
     const quality = field(root, `${idPrefix}-quality`);
     const folder = field(root, `${idPrefix}-folder`);
-    const person = requester(root, idPrefix);
-    if (server && root.querySelector(`#${idPrefix}-server option:checked`)?.dataset[UNREAD_SERVER]) return { serverId: parseInt(server, 10), ...person };
+    const { seerr, [UNREAD_SERVER]: unread } = serverOption(root, idPrefix)?.dataset ?? {};
+    const rest = { ...requester(root, idPrefix), ...seerr ? { seerr } : {} };
+    if (unread) return { ...server ? { serverId: parseInt(server, 10) } : {}, ...rest };
     if (!server || !quality || !folder) return null;
     const tags = Array.from(root.querySelectorAll(`#${idPrefix}-tags .jellyseerr-tag-chip.selected`)).map((chip) => parseInt(chip.dataset.tagId || "", 10)).filter((id) => Number.isInteger(id));
-    return { serverId: parseInt(server, 10), profileId: parseInt(quality, 10), rootFolder: folder, tags, ...person };
+    return { serverId: parseInt(server, 10), profileId: parseInt(quality, 10), rootFolder: folder, tags, ...rest };
   }
   function autoApproveNotice(JE, escapeHtml2, mediaType, is4k) {
     if (!JE.jellyseerrAPI?.willAutoApprove?.(mediaType, !!is4k)) return "";
@@ -446,7 +479,7 @@
   }
 
   // client/src/features/seerr/core/ui/season-modal.ts
-  var isValidDate = (value) => export22(value) && /^\d{4}-\d{2}-\d{2}/.test(value);
+  var isValidDate = (value) => export24(value) && /^\d{4}-\d{2}-\d{2}/.test(value);
   function readManualTvdbId(root) {
     const input = root.querySelector("#jellyseerr-tvdb-id");
     const raw = String(input instanceof HTMLInputElement ? input.value : "").trim();
@@ -469,30 +502,9 @@
       if (from.contains(document2.activeElement)) from.closest(".jellyseerr-season-modal")?.querySelector(".jellyseerr-modal-button")?.focus();
     }
     function updateSeasonList(seasonListElement, value, partialRequestsEnabled = true, enableSpecialEpisodes = false, is4kMode = false, jellyfinSeasonMap = null) {
-      const details = isTvView(value) ? value : export16(value);
+      const details = isTvView(value) ? value : export17(value);
       if (!seasonListElement || !details) return;
-      const showJellyfinId = is4kMode ? details.mediaInfo?.jellyfinMediaId4k || null : details.mediaInfo?.jellyfinMediaId || null;
-      const statusBySeason = /* @__PURE__ */ new Map();
-      for (const season of details.mediaInfo?.seasons || []) {
-        const status = is4kMode ? season.status4k : season.status;
-        if (status !== void 0 && status !== null && export20(season.seasonNumber)) statusBySeason.set(
-          season.seasonNumber,
-          export4(status, showJellyfinId, jellyfinSeasonMap, season.seasonNumber)
-        );
-      }
-      for (const request of details.mediaInfo?.requests || []) {
-        if (!!request.is4k !== !!is4kMode) continue;
-        if (request.status === export2.DECLINED || request.status === export2.COMPLETED) continue;
-        for (const season of request.seasons || []) {
-          if (!export20(season.seasonNumber)) continue;
-          const requestStatus = request.status ?? season.status;
-          const active = requestStatus === export2.PENDING ? export1.PENDING : requestStatus === export2.APPROVED || requestStatus === export2.FAILED ? export1.PROCESSING : null;
-          const media = statusBySeason.get(season.seasonNumber);
-          if (active !== null && (export9(media) || media === export1.PENDING && active === export1.PROCESSING)) {
-            statusBySeason.set(season.seasonNumber, active);
-          }
-        }
-      }
+      const statusBySeason = seasonStatuses(details.mediaInfo, is4kMode, jellyfinSeasonMap);
       const seasons = details.seasons.filter((s) => !!s.episodeCount && s.episodeCount > 0).filter((s) => s.seasonNumber !== 0 || enableSpecialEpisodes).slice().sort((a, b) => (a.seasonNumber || 0) - (b.seasonNumber || 0));
       const specials = enableSpecialEpisodes ? null : seasonListElement.querySelector('[data-season-number="0"]');
       if (specials) {
@@ -519,7 +531,7 @@
         const episodes = season.episodeCount || 0;
         let checkbox = seasonItem.querySelector(".jellyseerr-season-checkbox");
         if (!(checkbox instanceof HTMLInputElement)) {
-          seasonItem.innerHTML = `<input type="checkbox" class="jellyseerr-season-checkbox" data-season-number="${escapeHtml(seasonNumber)}">`;
+          seasonItem.innerHTML = `<input type="checkbox" class="jellyseerr-season-checkbox" id="jellyseerr-season-${escapeHtml(seasonNumber)}" data-season-number="${escapeHtml(seasonNumber)}">`;
           checkbox = seasonItem.firstElementChild;
         }
         if (!(checkbox instanceof HTMLInputElement)) continue;
@@ -528,10 +540,10 @@
         if (disabled) checkbox.checked = false;
         while (checkbox.nextSibling) checkbox.nextSibling.remove();
         checkbox.insertAdjacentHTML("afterend", `
-                <div class="jellyseerr-season-info">
-                    <div class="jellyseerr-season-name">${escapeHtml(seasonDisplayName(season, JE.t))}</div>
-                    <div class="jellyseerr-season-meta">${escapeHtml((season.airDate || season.jeYear || "").substring(0, 4))}<span class="jellyseerr-meta-eps"> &middot; ${escapeHtml(JE.t("jellyseerr_season_episode_count", { count: episodes }))}</span></div>
-                </div>
+                <label class="jellyseerr-season-info" for="jellyseerr-season-${escapeHtml(seasonNumber)}">
+                    <span class="jellyseerr-season-name">${escapeHtml(seasonDisplayName(season, JE.t))}</span>
+                    <span class="jellyseerr-season-meta">${escapeHtml((season.airDate || season.jeYear || "").substring(0, 4))}<span class="jellyseerr-meta-eps"> &middot; ${escapeHtml(JE.t("jellyseerr_season_episode_count", { count: episodes }))}</span></span>
+                </label>
                 <div class="jellyseerr-season-episodes">${escapeHtml(JE.t("jellyseerr_season_episode_count", { count: episodes }))}</div>
                 <div class="jellyseerr-season-status jellyseerr-season-status-${escapeHtml(cssClass)}">${escapeHtml(JE.t(labelKey))}</div>
             `);
@@ -547,7 +559,7 @@
       }
     }
     function isTvView(value) {
-      return export21(value) && Array.isArray(value.seasons) && "externalTvdbId" in value && "mediaInfo" in value;
+      return export23(value) && Array.isArray(value.seasons) && "externalTvdbId" in value && "mediaInfo" in value;
     }
     function buildTvdbMatchHTML() {
       return `
@@ -615,7 +627,7 @@
     async function jellyfinSeasons(seriesId) {
       const client = host.apiClient();
       const userId = client?.getCurrentUserId?.();
-      if (!client?.ajax || !export22(userId) || !userId) return null;
+      if (!client?.ajax || !export24(userId) || !userId) return null;
       try {
         const response = await client.ajax({
           type: "GET",
@@ -623,9 +635,9 @@
           dataType: "json"
         });
         const map = {};
-        const items = export21(response) && Array.isArray(response.Items) ? response.Items : [];
+        const items = export23(response) && Array.isArray(response.Items) ? response.Items : [];
         for (const season of items) {
-          const index = export21(season) ? Number(season.IndexNumber) : NaN;
+          const index = export23(season) ? Number(season.IndexNumber) : NaN;
           if (Number.isFinite(index) && index >= 0) map[index] = true;
         }
         return map;
@@ -654,11 +666,11 @@
       };
       const normalizedTitle = String(showTitle || "").trim();
       const genericTitle = ["this show", "this movie", "this collection"].includes(normalizedTitle.toLowerCase());
-      const fromItem = (key) => export21(searchResultItem) && export22(searchResultItem[key]) && searchResultItem[key] ? String(searchResultItem[key]) : null;
+      const fromItem = (key) => export23(searchResultItem) && export24(searchResultItem[key]) && searchResultItem[key] ? String(searchResultItem[key]) : null;
       const itemTitle = () => fromItem("name") || fromItem("title") || fromItem("originalName") || fromItem("originalTitle") || normalizedTitle;
       const dialogTitle = is4k ? `${JE.t("jellyseerr_modal_title")} - 4K` : JE.t("jellyseerr_modal_title");
       const buttonText = is4k ? JE.t("jellyseerr_btn_request_4k") || "Request in 4K" : void 0;
-      const heldSettings = onScreen && export16(searchResultItem)?.seasons.length ? api.knownRequestSettings() : null;
+      const heldSettings = onScreen && export17(searchResultItem)?.seasons.length ? api.knownRequestSettings() : null;
       const standIn = heldSettings ? void 0 : modal.create({
         title: dialogTitle,
         subtitle: !genericTitle && normalizedTitle || itemTitle(),
@@ -676,9 +688,9 @@
       const advancedData = showAdvanced ? api.fetchAdvancedRequestData("tv") : null;
       advancedData?.catch(() => void 0);
       if (!is4k) api.readRequestDefaults?.("tv");
-      const knownInfo = export21(searchResultItem) && export21(searchResultItem.mediaInfo) ? searchResultItem.mediaInfo : null;
+      const knownInfo = export23(searchResultItem) && export23(searchResultItem.mediaInfo) ? searchResultItem.mediaInfo : null;
       const knownSeriesId = knownInfo?.[is4k ? "jellyfinMediaId4k" : "jellyfinMediaId"];
-      const knownSeasons = export22(knownSeriesId) && knownSeriesId ? jellyfinSeasons(knownSeriesId) : null;
+      const knownSeasons = export24(knownSeriesId) && knownSeriesId ? jellyfinSeasons(knownSeriesId) : null;
       const asking = Promise.all([
         // (Settings that cannot be read: whole-show requests.)
         api.fetchRequestSettings().catch(() => ({ partialRequestsEnabled: false, enableSpecialEpisodes: false })),
@@ -688,8 +700,8 @@
       const [settings, rawDetails] = heldSettings ? [heldSettings, searchResultItem] : await asking;
       let { partialRequestsEnabled, enableSpecialEpisodes } = settings;
       const singleSeasonOnly = JE.pluginConfig?.JellyseerrSingleSeasonRequestOnly === true;
-      const tvDetails = export16(rawDetails);
-      const ruleSource = export21(searchResultItem) && export21(rawDetails) ? { ...searchResultItem, keywords: rawDetails.jeRuleKeywords || rawDetails.keywords } : searchResultItem;
+      const tvDetails = export17(rawDetails);
+      const ruleSource = export23(searchResultItem) && export23(rawDetails) ? { ...searchResultItem, keywords: rawDetails.jeRuleKeywords || rawDetails.keywords } : searchResultItem;
       if (!wanted()) {
         standIn?.close?.();
         return;
@@ -708,13 +720,12 @@
       }
       const resolvedShowTitle = !genericTitle && normalizedTitle || tvDetails.name || tvDetails.title || itemTitle() || JE.t("hidden_content_unknown_show");
       const isAnime = isAnimeMedia(rawDetails);
-      const storedTvdbId = export20(tvDetails.mediaInfo?.tvdbId) && Number.isInteger(tvDetails.mediaInfo.tvdbId) && tvDetails.mediaInfo.tvdbId > 0 ? tvDetails.mediaInfo.tvdbId : null;
+      const storedTvdbId = export22(tvDetails.mediaInfo?.tvdbId) && Number.isInteger(tvDetails.mediaInfo.tvdbId) && tvDetails.mediaInfo.tvdbId > 0 ? tvDetails.mediaInfo.tvdbId : null;
       const needsTvdbMatch = !tvDetails.externalTvdbId && !storedTvdbId;
       const bodyHtml = `${autoApproveNotice(JE, escapeHtml, "tv", is4k)}${needsTvdbMatch ? buildTvdbMatchHTML() : ""}<div class="jellyseerr-season-list">
             ${!singleSeasonOnly ? '<div class="jellyseerr-season-header-row"><input type="checkbox" class="jellyseerr-season-checkbox" id="jellyseerr-select-all-seasons"><label class="jellyseerr-season-header-label" for="jellyseerr-select-all-seasons">' + JE.t("jellyseerr_select_all_seasons") + "</label><div></div><div></div></div>" : ""}
-        </div>${showAdvanced ? modal.createAdvancedOptionsHTML("tv", { showUser: !!JE.helpers?.isAdmin?.(), isAnime }) : ""}`;
+        </div>${showAdvanced ? modal.createAdvancedOptionsHTML("tv", { showUser: !!api.canSetRequestUser?.(), isAnime }) : ""}`;
       let latestDetails = tvDetails;
-      let optionsFailed = false;
       const instance = modal.create({
         title: dialogTitle,
         subtitle: resolvedShowTitle,
@@ -736,8 +747,8 @@
               return;
             }
           }
-          const chosen = showAdvanced && !optionsFailed ? readAdvancedOptions(modalEl, "tv") : null;
-          if (showAdvanced && !optionsFailed && !chosen) {
+          const chosen = readAdvancedOptions(modalEl, "tv");
+          if (!chosen) {
             JE.toast?.(JE.t("jellyseerr_modal_toast_options_missing"), 3e3);
             return;
           }
@@ -753,6 +764,7 @@
             const out = regular.filter((s) => (s.episodeCount ?? 0) > 0);
             seasons = (out.length ? out : regular).map((s) => s.seasonNumber);
           }
+          const settings2 = showAdvanced ? { ...chosen, server: chosenServer(modalEl, "tv") } : null;
           closeFn();
           refused.delete(show);
           askAtOnce(askPage(host), {
@@ -760,7 +772,7 @@
             tmdbId,
             is4k,
             title: resolvedShowTitle,
-            send: () => seasons.length > 0 ? api.requestTvSeasons(tmdbId, seasons, chosen ?? {}, ruleSource, is4k, manualTvdbId) : api.requestMedia(tmdbId, "tv", chosen ?? {}, is4k, ruleSource, manualTvdbId),
+            send: () => seasons.length > 0 ? api.requestTvSeasons(tmdbId, seasons, chosen, ruleSource, is4k, manualTvdbId) : api.requestMedia(tmdbId, "tv", chosen, is4k, ruleSource, manualTvdbId),
             done() {
               JE.toast?.(JE.t("jellyseerr_modal_toast_request_success", {
                 count: partialRequestsEnabled ? seasons.length : "all",
@@ -768,7 +780,7 @@
               }), 4e3);
             },
             settled(made) {
-              if (!made) refused.set(show, { seasons, settings: chosen, tvdbId: manualTvdbId });
+              if (!made) refused.set(show, { seasons, settings: settings2, tvdbId: manualTvdbId });
             }
           });
         }
@@ -782,6 +794,7 @@
         if (former?.seasons.includes(Number(box.dataset.seasonNumber))) box.checked = true;
       }
       instance.show(standIn);
+      if (!showAdvanced && former?.settings?.requestedFor) modal.sayOwnRequest?.(former.settings.requestedFor.name);
       if (needsTvdbMatch) {
         const match = instance.modalElement.querySelector("#jellyseerr-tvdb-id");
         if (match && former?.tvdbId) match.value = String(former.tvdbId);
@@ -809,16 +822,16 @@
         const needingDates = details.seasons.filter((s) => (s.episodeCount ?? 0) > 0 && (!s.airDate && !s.jeYear || details.jeSpoilerGuard && s.seasonNumber > 1));
         if (!needingDates.length) return;
         const seasonFetches = needingDates.map((season) => api.fetchTvSeasonDetails(tmdbId, season.seasonNumber, followUp).then((detail) => {
-          const first = export21(detail) && Array.isArray(detail.episodes) ? detail.episodes[0] : void 0;
-          const date = export21(first) ? isValidDate(first.airDate) ? first.airDate : export22(first.jeYear) ? first.jeYear : null : null;
+          const first = export23(detail) && Array.isArray(detail.episodes) ? detail.episodes[0] : void 0;
+          const date = export23(first) ? isValidDate(first.airDate) ? first.airDate : export24(first.jeYear) ? first.jeYear : null : null;
           if (date) airDateCache.set(season.seasonNumber, date);
-          if (details.jeSpoilerGuard && export21(detail) && export22(detail.name) && detail.name) seasonNameCache.set(season.seasonNumber, detail.name);
+          if (details.jeSpoilerGuard && export23(detail) && export24(detail.name) && detail.name) seasonNameCache.set(season.seasonNumber, detail.name);
         }).catch(() => void 0));
         const tmdbFetch = JE.pluginConfig?.TmdbEnabled ? api.fetchTmdbTvDetails(tmdbId, followUp).then((tmdb) => {
-          if (!export21(tmdb) || !Array.isArray(tmdb.seasons)) return;
+          if (!export23(tmdb) || !Array.isArray(tmdb.seasons)) return;
           for (const s of tmdb.seasons) {
-            if (!export21(s) || !export20(s.season_number)) continue;
-            const date = isValidDate(s.air_date) ? s.air_date : export22(s.jeYear) ? s.jeYear : null;
+            if (!export23(s) || !export22(s.season_number)) continue;
+            const date = isValidDate(s.air_date) ? s.air_date : export24(s.jeYear) ? s.jeYear : null;
             if (date && !airDateCache.has(s.season_number)) airDateCache.set(s.season_number, date);
           }
         }).catch(() => void 0) : Promise.resolve();
@@ -866,7 +879,7 @@
         }
         if (refreshing) return;
         refreshing = true;
-        const fresh = export16(await api.fetchTvShowDetails(tmdbId, { skipCache: true }).finally(() => {
+        const fresh = export17(await api.fetchTvShowDetails(tmdbId, { skipCache: true }).finally(() => {
           refreshing = false;
         }));
         if (!fresh || !origin.current()) return;
@@ -875,7 +888,7 @@
         updateSelectAllState?.();
       }, 1e4);
       if (heldSettings) void Promise.all([asking, inLibrary]).then(([[now, raw], map]) => {
-        const fresh = export16(raw);
+        const fresh = export17(raw);
         if (filling.signal.aborted || !origin.current()) return;
         if (now.partialRequestsEnabled !== partialRequestsEnabled) {
           if (now.partialRequestsEnabled) {
@@ -894,14 +907,12 @@
       });
       else fillDates(rawDetails, tvDetails);
       if (advancedData) {
-        try {
-          const data = await advancedData;
-          if (origin.current()) modal.populateAdvancedOptions(instance.modalElement, data, "tv", is4k, former?.settings ?? null, { isAnime });
-        } catch (error) {
-          optionsFailed = true;
+        const data = await advancedData.catch((error) => {
           console.error(`${LOG_UI} Failed to load TV advanced options:`, error);
           if (origin.current()) JE.toast?.(JE.t("jellyseerr_err_load_server_options"), 3e3, { failed: true });
-        }
+          return null;
+        });
+        if (origin.current()) modal.populateAdvancedOptions(instance.modalElement, data, "tv", is4k, former?.settings ?? null, { isAnime });
       }
     }
     ui.showSeasonSelectionModal = showSeasonSelectionModal;

@@ -2,7 +2,6 @@ import type { BootstrapResponse } from '../../contracts/generated';
 import { client, read, type LoaderClient, type LoaderNamespace } from '../../host/bootstrap-pages-host';
 import { sessionUnchanged, type BootstrapClient } from './bootstrap-client';
 import type { IdentityScope } from './identity';
-import { requireObject } from './identity';
 import { isRecord } from './keys';
 import { keptFor } from './kept-note';
 import { emptyUserConfig } from './namespace';
@@ -30,13 +29,12 @@ export function createConfigLoader(JE: LoaderNamespace, contracts: BootstrapClie
     /** Replace whatever private keys were merged before; null leaves none behind. */
     function applyPrivateConfig(privateConfig: unknown): void {
         stripPrivateConfig();
-        const value = requireObject(privateConfig) ?? {};
+        const value = isRecord(privateConfig) ? privateConfig : {};
         privateConfigKeys = Object.keys(value);
         Object.assign(JE.pluginConfig, value);
     }
     function applyUserPublicConfig(publicConfig: unknown): void {
-        const value = requireObject(publicConfig);
-        for (const key of USER_SCOPED_PUBLIC_KEYS) JE.pluginConfig[key] = value ? (value[key] ?? null) : null;
+        for (const key of USER_SCOPED_PUBLIC_KEYS) JE.pluginConfig[key] = isRecord(publicConfig) ? (publicConfig[key] ?? null) : null;
     }
     /** Wipe every per-user global the moment an identity ends. */
     function resetUserScopedGlobals(): void {
@@ -66,11 +64,11 @@ export function createConfigLoader(JE: LoaderNamespace, contracts: BootstrapClie
      * Settings persist after uninstall, which would otherwise leave sidebar
      * injection skipped when the delivery plugin is gone.
      */
-    function applyDeliveryPluginFlags(hasCustomTabs: boolean, hasPluginPages: boolean): void {
-        JE.hasCustomTabs = hasCustomTabs;
-        pluginPagesInstalled = hasPluginPages;
-        if (!hasCustomTabs) for (const flag of CUSTOM_TAB_FLAGS) JE.pluginConfig[flag] = false;
-        if (!hasPluginPages) for (const flag of PLUGIN_PAGE_FLAGS) JE.pluginConfig[flag] = false;
+    function applyDeliveryPluginFlags({ HasCustomTabs, HasPluginPages }: Pick<BootstrapResponse, 'HasCustomTabs' | 'HasPluginPages'>): void {
+        JE.hasCustomTabs = HasCustomTabs;
+        pluginPagesInstalled = HasPluginPages;
+        if (!HasCustomTabs) for (const flag of CUSTOM_TAB_FLAGS) JE.pluginConfig[flag] = false;
+        if (!HasPluginPages) for (const flag of PLUGIN_PAGE_FLAGS) JE.pluginConfig[flag] = false;
     }
 
     /** Fallback for a failed bootstrap: derive the delivery flags from /Plugins. */
@@ -83,7 +81,7 @@ export function createConfigLoader(JE: LoaderNamespace, contracts: BootstrapClie
             // keeps serving, as does one deleted or superseded but not yet restarted.
             const running = (name: string) => installed.some(plugin => isRecord(plugin) && plugin.Name === name
                 && !NOT_RUNNING.includes(String(plugin.Status)));
-            applyDeliveryPluginFlags(running('Custom Tabs'), running('Plugin Pages'));
+            applyDeliveryPluginFlags({ HasCustomTabs: running('Custom Tabs'), HasPluginPages: running('Plugin Pages') });
         } catch (error) {
             console.warn('🪼 Jellyfin Enhanced: Could not verify installed plugins:', error);
         }
@@ -118,7 +116,7 @@ export function createConfigLoader(JE: LoaderNamespace, contracts: BootstrapClie
         Object.assign(JE.pluginConfig, bootstrap.PublicConfig);
         applyPrivateConfig(bootstrap.PrivateConfig);
         applyActiveStreamsAnswer(bootstrap);
-        applyDeliveryPluginFlags(bootstrap.HasCustomTabs === true, bootstrap.HasPluginPages === true);
+        applyDeliveryPluginFlags(bootstrap);
     }
 
     /**

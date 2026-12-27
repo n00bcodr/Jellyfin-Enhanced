@@ -1,8 +1,8 @@
 # Media Tags runtime slice
 
 This slice replaces the 19 production scripts that draw, cache and edit poster tags with
-strict TypeScript. It is part of the unfinished Jellyfin 12 rewrite; it is not a statement
-that the rewrite, or real-host validation of it, is complete. Baseline:
+strict TypeScript. It is part of the Jellyfin 12 rewrite, which is finished; this page is not a
+statement about its validation on real servers. Baseline:
 `2e0f9251bfe833cb58866e9e245ba62be69a69ad`. Entries are owned by
 `client/entries/tag-runtime.json`.
 

@@ -15,8 +15,14 @@ import {
 import type { DddCatalogTopic, DddEntry, DddTopic } from './provider-domain';
 import { holdFocus } from '../shared/modal-focus';
 import { dateLocale } from '../shared/date-locale';
+import { choice, readSaved, saveOnStored, withChanges } from '../shared/saved-answer';
+import type { Choice } from '../shared/saved-answer';
 
 const JE = bridge<DddBridge>('DoesTheDogDie');
+
+/** Picks made here, and all that were picked with them then. */
+interface Picks extends Choice<readonly number[], number[]> { readonly ids: ReadonlySet<number> }
+const listed = (ids: Iterable<number>): string => [...ids].sort((a, b) => a - b).join();
 
 function initializeDoesTheDogDieScript(undo: Undo): (change: LiveChange) => void {
     const logPrefix = '🪼 Jellyfin Enhanced: DoesTheDogDie:';
@@ -32,9 +38,9 @@ function initializeDoesTheDogDieScript(undo: Undo): (change: LiveChange) => void
     let picked: { owner: string; ids: ReadonlySet<number> } | null = null;
     let reading: { owner: string; ids: Promise<ReadonlySet<number> | null> } | null = null;
     /** Picks that are on their way to the server, over the ones it has. */
-    let pressed: ReadonlySet<number> | null = null;
+    let pressed: Picks | null = null;
     /** Picks the server did not take: the picker starts with them the next time. */
-    let refused: ReadonlySet<number> | null = null;
+    let refused: Picks | null = null;
     /** Draws the section on the page anew with the picks there are now. */
     let redraw: (() => void) | null = null;
     let catalogPromise: Promise<DddCatalogTopic[]> | null = null;
@@ -72,18 +78,22 @@ function initializeDoesTheDogDieScript(undo: Undo): (change: LiveChange) => void
         reading = mine;
         return mine.ids;
     }
+    /** The picks as the server has them now, and their stamp, for a save that is made from them. */
+    async function readStored(): Promise<{ ids: number[]; stamp: string | null }> {
+        const client = api();
+        const userId = client.getCurrentUserId();
+        const { body, stamp } = await readSaved(await client.ajax({
+            type: 'GET',
+            url: client.getUrl(`/JellyfinEnhanced/user-settings/${userId}/ddd-triggers.json?_=${Date.now()}`)
+        }));
+        const ids = decodeDddTriggers(body);
+        if (!ids) throw new Error('Invalid trigger document');
+        return { ids, stamp };
+    }
     async function readPicked(key: string): Promise<ReadonlySet<number> | null> {
         const asked = revision;
         try {
-            const client = api();
-            const userId = client.getCurrentUserId();
-            const doc: unknown = await client.ajax({
-                type: 'GET',
-                url: client.getUrl(`/JellyfinEnhanced/user-settings/${userId}/ddd-triggers.json?_=${Date.now()}`),
-                dataType: 'json'
-            });
-            const ids = decodeDddTriggers(doc);
-            if (!ids) throw new Error('Invalid trigger document');
+            const { ids } = await readStored();
             // A response for a previous account is never adopted, nor one from before a change.
             if (owner() !== key) return null;
             const read = new Set(ids);
@@ -227,7 +237,7 @@ function initializeDoesTheDogDieScript(undo: Undo): (change: LiveChange) => void
             list.textContent = JE.t('ddd_picker_failed');
             return;
         }
-        const draft = new Set(refused ?? pressed ?? current);
+        const earlier = refused ?? pressed, shown = earlier?.on([...current]) ?? [...current], draft = new Set(shown);
         // Every trigger has its row, which a search shows or hides.
         const rows: { topic: DddCatalogTopic; row: HTMLElement; heading: HTMLElement }[] = [];
         let lastGroup: string | null = null, heading = el('div');
@@ -258,31 +268,39 @@ function initializeDoesTheDogDieScript(undo: Undo): (change: LiveChange) => void
         save.disabled = false;
         save.addEventListener('click', () => {
             if (!modal.isConnected || owner() !== key) return;
-            savePicks(draft, key);
+            savePicks({ ids: draft, ...choice(earlier, stored => withChanges(stored, shown, [...draft])) }, key);
             close();
         });
     }
     /** The section shows the picks from the press on. */
-    function savePicks(ids: ReadonlySet<number>, key: string): void {
-        const presses = answerFirst(JE), Triggers = [...ids];
+    function savePicks(picks: Picks, key: string): void {
+        const presses = answerFirst(JE), chosen = listed(picks.ids);
         presses.press({
             key: 'content-warnings',
-            state: [...ids].sort((a, b) => a - b).join(),
+            own: true,
+            state: chosen,
             show() {
                 refused = null;
-                pressed = ids;
+                pressed = picks;
                 redraw?.();
                 return () => { pressed = null; redraw?.(); };
             },
-            async send() {
-                await JE.saveUserSettings('ddd-triggers.json', { Triggers }, { throwOnError: true, isCurrent: () => owner() === key });
-            },
-            done() {
+            send: () => saveOnStored(async () => {
+                const { ids, stamp } = await readStored();
+                if (owner() !== key) throw new Error('Another user has signed in');
+                const Triggers = picks.on(ids);
+                await JE.saveUserSettings('ddd-triggers.json', { Triggers }, { throwOnError: true, isCurrent: () => owner() === key, madeFrom: stamp });
+                return new Set(Triggers);
+            }),
+            done(ids) {
+                picks.saved = true;
                 picked = { owner: key, ids };
-                if (presses.unconfirmed('content-warnings') === undefined) pressed = null;
+                if (presses.unconfirmed('content-warnings') !== undefined) return;
+                pressed = null;
+                if (listed(ids) !== chosen) redraw?.();
             },
             failed() {
-                refused = ids;
+                refused = picks;
                 const text = JE.t('ddd_picker_save_failed');
                 return text && text !== 'ddd_picker_save_failed' ? text : 'Could not save your choices. Try again.';
             }
@@ -358,7 +376,7 @@ function initializeDoesTheDogDieScript(undo: Undo): (change: LiveChange) => void
             if (!lease.current()) return;
             const isExpanded = () => !!page.querySelector('.je-ddd-label');
             // (Saved while the warnings were on their way: those.)
-            const now = () => pressed ?? (picked?.owner === owner() ? picked.ids : picks);
+            const now = () => pressed?.ids ?? (picked?.owner === owner() ? picked.ids : picks);
             redraw = () => {
                 if (lease.current()) insertSection(page, buildSection(entry, now(), isExpanded()));
                 // Saved in a picker from before a change.
@@ -403,6 +421,7 @@ const DDD_CSS = `
                 .je-ddd-section { display: flex !important; flex-direction: column; width: 100%; min-width: 0; margin: 1.5em 0; }
                 .layout-tv .je-ddd-section:not([open]) > :not(summary) { display: none; } /* as .tmdb-reviews-section: a TV remote */
                 .je-ddd-section > summary { cursor: pointer; display: flex; align-items: center; gap: .5em; }
+                .je-ddd-section > summary::-webkit-details-marker { display: none; }
                 .je-ddd-gear { margin-left: auto; opacity: .75; cursor: pointer; font-size: 1.2em; padding: .2em; border-radius: 50%; }
                 .je-ddd-gear:hover { opacity: 1; background: rgba(255,255,255,.1); }
                 .je-ddd-section .expand-icon { transition: transform .2s ease-in-out; }

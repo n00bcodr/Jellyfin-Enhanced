@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHarness, englishT, jsRoot, plain } from '../helpers/harness.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
 
 const DISCOVERY = 'jellyseerr/discovery';
 const API = '/JellyfinEnhanced';
@@ -656,9 +657,11 @@ test('a person\'s titles are filtered here: by role, by years, by score and vote
   // Taken away with the keys on it, the keys go on to the next piece's own button; with none left, to the Filters button.
   const first = pieces()[0].querySelector('.jellyseerr-filters-remove');
   first.focus();
-  first.click();
+  pressEnter(h);
   assert.equal(shown(), '5');
   assert.equal(h.document.activeElement, pieces()[0].querySelector('.jellyseerr-filters-remove'));
+  pressEnter(h, true);
+  assert.equal(shown(), '5', 'the key of that press, held down, takes no second one away');
   pieces()[0].querySelector('.jellyseerr-filters-remove').click();
   assert.equal(h.document.activeElement, s.button);
   assert.equal(s.root.querySelector('.jellyseerr-filters-set'), null);
@@ -912,6 +915,8 @@ test('all / any chosen before anything is ticked is kept; the keys and a remote 
   kept('sheep').focus();
   kept('sheep').click();
   assert.equal(h.document.activeElement.textContent, 'sheep farm');
+  pressEnter(h, true);
+  assert.equal(h.document.activeElement.textContent, 'sheep farm', 'the key held down takes no second one away');
   h.document.activeElement.click();
   assert.equal(h.document.activeElement, search);
   assert.equal(body.querySelector('.jellyseerr-menu-match').hidden, true);
@@ -1127,10 +1132,12 @@ test('saved filters: the user\'s profiles first in the menu, saved under a name,
   assert.equal(last.querySelector('.material-icons').classList.contains('delete_outline'), true);
   assert.equal(last.getAttribute('aria-label'), 'Delete Top rated');
   last.focus();
-  last.click();
+  pressEnter(h);
   await until(() => body.querySelectorAll('.jellyseerr-menu-profile').length === 1, 'deleted');
   assert.deepEqual(asked.at(-1), ['DELETE', '/JellyfinEnhanced/user-settings/user-a/discovery-filter-profiles/b2']);
   assert.equal(h.document.activeElement, body.querySelector('.jellyseerr-menu-profile-delete'));
+  pressEnter(h, true);
+  assert.equal(h.document.activeElement.disabled, false, 'the key of that press, held down, deletes no second one');
   const status = body.querySelector('.jellyseerr-menu-note');
   assert.match(status.textContent, /Deleted “Top rated”/);
   // (The group's row counts what is left: none of them is what is set now.)

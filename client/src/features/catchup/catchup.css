@@ -26,6 +26,8 @@
 .je-catchup-card { position:absolute; top:50%; left:50%; translate:-50% -50%; width:min(100%, calc((100vh - 22rem - 100px) / 1.5)); width:min(100%, calc((100dvh - 22rem - 100px) / 1.5)); max-height:100%; border-radius:8px; overflow:hidden;
   background:var(--sw-panel-bg); border:1px solid var(--sw-line); box-shadow:0 6px 20px rgba(0,0,0,0.45);
   touch-action:none; user-select:none; will-change:transform; display:flex; flex-direction:column; }
+/* (A browser before Chrome 104, whose transform is the drag's.) */
+@supports not (translate:0) { .je-catchup-card { top:0; right:0; bottom:0; left:0; margin:auto; height:-webkit-fit-content; height:fit-content; } }
 .je-catchup-card.leaving { pointer-events:none; }
 .je-catchup-card.back { transform:scale(.95) translateY(10px); opacity:.6; pointer-events:none; }
 .je-catchup-card img { flex:none; aspect-ratio:2/3; width:100%; object-fit:cover; pointer-events:none; background:var(--je-catchup-panel,#101010); }

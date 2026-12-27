@@ -1,29 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { plain } from '../helpers/harness.mjs';
 import { deferred, moreInfoHarness, movie, realRequests, show, strictEscape } from '../helpers/seerr-details.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
+import { liveFixture } from '../helpers/live.mjs';
 
 // The real eight more-info scripts over stubbed Seerr facades: what reaches the page,
 // which account and title a write belongs to, and what is left when the modal goes.
 const ATTACK = '"><i data-pwned="1"></i><img src=x onerror=alert(1) x="';
 const available = { status: 5, jellyfinMediaId: 'lib-1' };
+/** The value of a row of the facts panel. */
+const fact = (root, label) => [...root.querySelectorAll('.je-more-info-stat-row')].find(row => row.querySelector('.je-more-info-stat-label').textContent === label)?.querySelector('.je-more-info-stat-value');
 
 test('every field of a reply reaches the page as text, in movies and in shows', async t => {
   const hostile = {
     id: 7, title: ATTACK, name: ATTACK, tagline: ATTACK, overview: ATTACK, status: ATTACK, posterPath: `/${ATTACK}`, backdropPath: `/${ATTACK}`,
     jeYear: ATTACK, originalLanguage: ATTACK, episodeRunTime: [ATTACK], runtime: ATTACK, budget: ATTACK, revenue: ATTACK,
     collection: { id: ATTACK, name: ATTACK, backdropPath: `/${ATTACK}` }, genres: [{ name: ATTACK }], keywords: [{ name: ATTACK }], createdBy: [{ name: ATTACK }],
-    productionCountries: [{ name: ATTACK, iso_3166_1: ATTACK }], productionCompanies: [{ name: ATTACK }],
+    productionCountries: [{ name: ATTACK, iso_3166_1: ATTACK }], productionCompanies: Array.from({ length: 5 }, () => ({ name: ATTACK })),
+    spokenLanguages: [{ iso_639_1: ATTACK, english_name: ATTACK }], releaseDate: ATTACK, firstAirDate: ATTACK, lastAirDate: ATTACK,
+    releases: { results: [{ iso_3166_1: ATTACK.toUpperCase(), release_dates: [{ type: 3, release_date: `2026-01-01${ATTACK}` }, { type: 4, release_date: ATTACK }] }] },
     watchProviders: [{ iso_3166_1: 'US', flatrate: [{ id: 1, name: ATTACK, logoPath: `/${ATTACK}` }] }],
     credits: { cast: [{ name: ATTACK, character: ATTACK, profilePath: `/${ATTACK}` }], crew: [{ job: 'Director', name: ATTACK }] },
     relatedVideos: [{ type: 'Trailer', site: 'YouTube', key: ATTACK, name: ATTACK, url: 'https://youtu.be/ok' }],
     seasons: [{ seasonNumber: 1, name: ATTACK, episodeCount: 1, overview: ATTACK, jeYear: ATTACK, posterPath: `/${ATTACK}` }]
   };
   const h = moreInfoHarness(t, { config: { ColoredRatingsEnabled: true } });
+  h.JE.userConfig = { elsewhere: { Region: ATTACK } };
   for (const type of ['movie', 'tv']) {
     const host = h.document.createElement('div');
     host.innerHTML = h.internal.buildModalContent(hostile, type);
     assert.equal(host.querySelector('[data-pwned], [onerror]'), null, type);
+    assert.equal(fact(host, 'jellyseerr_modal_studios').children[4].textContent, ATTACK);
+    if (type === 'movie') assert.match(fact(host, 'jellyseerr_modal_release_date').firstElementChild.title, /DATA-PWNED/);
     assert.match(host.querySelector('h1.title').textContent, /data-pwned/);
   }
   const logos = h.document.createElement('div');
@@ -360,6 +370,18 @@ test('an OK held down on a title or on the arrow for 4K does not ask for the fil
   assert.equal(key('keydown'), false);
 });
 
+test('an OK held down on the choice for 4K opens the choice of seasons, and not the menu again', async t => {
+  const h = moreInfoHarness(t, { config: { JellyseerrEnable4KTvRequests: true }, details: async id => show(id) });
+  await h.P.open(1, 'tv');
+  h.modal.querySelector('.jellyseerr-split-arrow').focus();
+  pressEnter(h);
+  assert.equal(h.document.activeElement, h.popup().querySelector('button'));
+  pressEnter(h);
+  assert.deepEqual([h.popup(), h.seasonPicks.length], [null, 1]);
+  pressEnter(h, true);
+  assert.equal(h.popup(), null);
+});
+
 test('Back pressed in a Jellyfin dialog above the 4K menu is left to that dialog', async t => {
   let spent = 0;
   const h = moreInfoHarness(t, { config: { JellyseerrEnable4KRequests: true } });
@@ -643,6 +665,66 @@ test('the window closes too when a link in it has put an entry on top of its own
   assert.equal(h.modal._isClosing, true);
 });
 
+for (const [where, address] of [["over a page of JE's at its own address", '#/downloads'], ['on the page of the same title', '#/details?id=lib-1']])
+test(`the Jellyfin button in More Info ${where} loads the title anew and closes the window, also when Jellyfin's router still stands at it`, async t => {
+  const h = moreInfoHarness(t, { details: async id => ({ ...movie(id), mediaInfo: available }) }), asked = [];
+  h.window.location.hash = address;
+  const router = h.window.Emby = { Page: { show: path => asked.push(path), lastPath: '/details?id=lib-1' } };
+  const press = async () => {
+    await h.P.open(1, 'movie');
+    const button = h.modal.querySelector('.je-more-info-fact.jellyfin'), entries = h.window.history.length;
+    // What Jellyfin's own link button does with a press.
+    button.addEventListener('click', event => { event.preventDefault(); router.Page.show(button.getAttribute('href')); });
+    button.firstElementChild.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    return [asked.splice(0), h.window.location.hash, h.window.history.length - entries];
+  };
+  assert.deepEqual(await press(), [[], '#!/details?id=lib-1', 1], 'Jellyfin sends this address on and loads the page');
+  h.clock.run(0); await h.settle();
+  assert.equal(h.modal._isClosing, true);
+  router.Page.lastPath = '/downloads';
+  assert.deepEqual((await press())[0], ['#!/details?id=lib-1'], 'any other press is the button\'s own');
+});
+
+test('a double click on the Jellyfin button in More Info loads the title once', async t => {
+  const h = moreInfoHarness(t, { details: async id => ({ ...movie(id), mediaInfo: available }) }), loaded = [];
+  // Jellyfin's router changes the address and knows at once where it stands. It loads a page anew whose address comes with `#!`.
+  const page = { lastPath: '/downloads', show(path) { loaded.push(path); h.window.location.hash = `#${page.lastPath = path.slice(2)}`; } };
+  h.window.Emby = { Page: page };
+  await h.P.open(1, 'movie');
+  const button = h.modal.querySelector('.je-more-info-fact.jellyfin');
+  button.addEventListener('click', event => { event.preventDefault(); page.show(button.getAttribute('href')); });
+  for (const detail of [1, 2]) button.firstElementChild.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+  assert.deepEqual([loaded, h.window.location.hash], [['#!/details?id=lib-1'], '#/details?id=lib-1']);
+});
+
+test('a double click on the Jellyfin button in More Info is one step for Back, also where the router moves only after the second click', async t => {
+  const h = moreInfoHarness(t, { details: async id => ({ ...movie(id), mediaInfo: available }) }), loaded = [];
+  h.window.Emby = { Page: { lastPath: '/home' } };
+  const press = async (...details) => {
+    await h.P.open(1, 'movie');
+    const button = h.modal.querySelector('.je-more-info-fact.jellyfin');
+    button.addEventListener('click', event => { event.preventDefault(); loaded.push(button.getAttribute('href')); });
+    for (const detail of details) button.firstElementChild.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+    return loaded.splice(0);
+  };
+  assert.deepEqual(await press(1, 2), ['#!/details?id=lib-1']);
+  assert.deepEqual(await press(2), ['#!/details?id=lib-1'], 'the first of the two was on the page under the window');
+});
+
+test('a double click on "Available" in More Info loads the title once', async t => {
+  const h = moreInfoHarness(t, { details: async id => ({ ...movie(id), mediaInfo: available }) }), address = '#/details?id=lib-1';
+  h.window.Emby = { Page: { lastPath: '/search', show() {} } };
+  await h.P.open(1, 'movie');
+  const link = [...h.modal.querySelectorAll('a[href="#!/details?id=lib-1"]')].find(one => !one.matches('[is]'));
+  const followed = detail => link.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+  assert.equal(followed(1), true, 'the browser follows it');
+  // Jellyfin goes on to the address without `#!`, and shows the page.
+  h.window.location.hash = address;
+  h.window.Emby.Page.lastPath = address.slice(1);
+  assert.equal(followed(2), false, 'the second click loads the title again');
+  assert.equal(h.window.location.hash, address);
+});
+
 test('arrow keys stay in the modal, and keys arrive however the shell sends them', async t => {
   const h = moreInfoHarness(t);
   await h.P.open(1, 'movie');
@@ -668,6 +750,19 @@ test('back with a dialog on top leaves the modal open', async t => {
   h.document.body.classList.add('jellyseerr-modal-is-open');
   h.window.dispatchEvent(new h.window.PopStateEvent('popstate'));
   assert.equal(h.modal._isClosing, undefined);
+});
+
+test('the marks of the seasons that are in the library are in the language of the page', async t => {
+  const h = moreInfoHarness(t, { details: async () => show(1, { mediaInfo: { status: 4, status4k: 4, jellyfinMediaId: 'lib', seasons: [{ seasonNumber: 1, status: 5, status4k: 4 }] } }) });
+  h.window.ApiClient.ajax = async () => ({ Items: [{ Id: 'jf-s1', IndexNumber: 1, Name: 'Season One' }] });
+  h.internal.checkForUnrequestedSeasons = async () => false;
+  // The words that German has, and English for the others, as on a page.
+  const [english, german] = ['en', 'de'].map(code => JSON.parse(readFileSync(new URL(`../../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/${code}.json`, import.meta.url), 'utf8')));
+  const words = { ...english, ...german, jellyseerr_btn_available: 'Verfügbar <b>' };
+  h.JE.t = key => words[key] ?? key;
+  await h.P.open(1, 'tv');
+  await h.settle();
+  assert.deepEqual([...h.modal.querySelectorAll('.season-link-chip')].map(chip => chip.textContent), ['Verfügbar <b>', '4K Verfügbar <b>']);
 });
 
 test('season links land on the modal they were asked for, and a failed lookup is asked again', async t => {
@@ -913,7 +1008,7 @@ test('an item this user cannot open is shown as available, without a link to it'
   assert.deepEqual([...new Set((await open(2, 'tv', series)).links)].sort(), ['jf-s1', 'lib']);
   const show2 = await open(2, 'tv', { ...series, ...hidden });
   assert.deepEqual(show2.links, []);
-  assert.match(show2.text, /Season One[^]*Available/);
+  assert.match(show2.text, /Season One[^]*jellyseerr_btn_available/);
 });
 
 test('a season lookup for a closed modal never fills it', async t => {
@@ -971,12 +1066,230 @@ test('facts panel dates are written in the UI language, and in English when that
     core.mediaLanguage = { dateLocale: () => locale };
     const host = h.document.createElement('div');
     host.innerHTML = h.internal.buildModalContent(type === 'movie' ? movie(1, data) : show(1, data), type);
-    return [...host.querySelectorAll('.je-more-info-stat-row')].map(row => [row.querySelector('.je-more-info-stat-label').textContent, row.querySelector('.je-more-info-stat-value').textContent]);
+    return [...host.querySelectorAll('.je-more-info-stat-row')].map(row => [row.querySelector('.je-more-info-stat-label').textContent, row.querySelector('.je-more-info-stat-value').lastChild.textContent]);
   };
   assert.deepEqual(released('de').find(([label]) => label === 'jellyseerr_modal_release_date'), ['jellyseerr_modal_release_date', '1. Januar 2021']);
   assert.deepEqual(released('fr', 'tv', { firstAirDate: '2019-03-31', lastAirDate: '2020-12-31' }).filter(([label]) => /air_date/.test(label)),
     [['jellyseerr_modal_first_air_date', '31 mars 2019'], ['jellyseerr_modal_last_air_date', '31 décembre 2020']]);
   assert.deepEqual(released('not a locale!').find(([label]) => label === 'jellyseerr_modal_release_date'), ['jellyseerr_modal_release_date', 'January 1, 2021']);
+});
+
+// Upstream 90d85563: every studio, the release dates by kind and country, and languages by name.
+/** More Info with JE's own names of languages; `draw` gives the window's body for a title. */
+function facts(t, options = {}) {
+  const h = moreInfoHarness(t, { config: { DEFAULT_REGION: 'IE' }, ...options });
+  h.load('core/media-language.js');
+  const speak = language => h.document.documentElement.setAttribute('lang', language);
+  speak('en-US');
+  const draw = (data, type = 'movie') => { const host = h.document.createElement('div'); host.innerHTML = h.internal.buildModalContent(type === 'movie' ? movie(1, data) : show(1, data), type); return host; };
+  /** Each release as [what it is and where, the day]. */
+  const releases = root => [...(fact(root, 'jellyseerr_modal_release_date')?.children ?? [])].map(line => [line.getAttribute('title'), line.lastChild.textContent]);
+  return { ...h, get modal() { return h.modal; }, speak, draw, releases };
+}
+const release = (type, day) => ({ type, release_date: `${day}T00:00:00.000Z` });
+const released = (country, ...release_dates) => ({ iso_3166_1: country, release_dates });
+
+test('a film shows its cinema, digital and physical dates from the user\'s country, else the US, in the order of time and without premieres', t => {
+  const h = facts(t);
+  const both = { releaseDate: '2026-11-13', releases: { results: [
+    released('RU', release(5, '2026-01-01')),
+    released('US', release(1, '2026-10-01'), release(2, '2026-11-13'), release(3, '2026-11-25'), release(4, '2026-12-15')),
+    released('IE', release(1, '2026-10-10'), release(3, '2026-11-27'), release(3, '2026-11-20')),
+    released('DE', release(5, '2026-10-30'))
+  ] } };
+  const window = h.draw(both);
+  assert.deepEqual(h.releases(window), [['calendar_cinema_release (IE)', 'November 20, 2026'], ['calendar_digital_release (US)', 'December 15, 2026']]);
+  assert.deepEqual([...fact(window, 'jellyseerr_modal_release_date').querySelectorAll('span')].map(icon => [icon.textContent, icon.getAttribute('aria-label')]),
+    [['local_movies', 'calendar_cinema_release (IE)'], ['cloud', 'calendar_digital_release (US)']]);
+  h.JE.userConfig = { elsewhere: { Region: 'de' } };
+  assert.deepEqual(h.releases(h.draw(both)), [['calendar_physical_release (DE)', 'October 30, 2026'], ['calendar_cinema_release (US)', 'November 25, 2026'], ['calendar_digital_release (US)', 'December 15, 2026']]);
+});
+
+for (const [name, data, lines] of [
+  ['a limited run counts where there is no wide one', { releases: { results: [released('IE', release(2, '2026-02-02'))] } }, [['calendar_cinema_release (IE)', 'February 2, 2026']]],
+  ['TMDB\'s own date stands when neither country has one', { releases: { results: [released('KR', release(3, '2026-01-01'))] } }, [[null, 'January 1, 2026']]],
+  ['TMDB\'s own date stands before a digital one', { releases: { results: [released('US', release(4, '2026-03-03'))] } }, [[null, 'January 1, 2026'], ['calendar_digital_release (US)', 'March 3, 2026']]],
+  ['TMDB\'s own date is not repeated after an earlier or equal digital one', { releases: { results: [released('US', release(4, '2026-01-01'))] } }, [['calendar_digital_release (US)', 'January 1, 2026']]],
+  ['a date nobody can read is none', { releases: { results: [released('IE', { type: 3, release_date: 'soon' }, { type: 3 }, null, release(3, '2026-13-45')), null, 7] } }, [[null, 'January 1, 2026']]],
+  ['nothing known of releases', {}, [[null, 'January 1, 2026']]],
+  ['releases of another form', { releases: { results: 'none' } }, [[null, 'January 1, 2026']]]
+]) test(`the release dates of a film: ${name}`, t => {
+  const h = facts(t);
+  assert.deepEqual(h.releases(h.draw({ releaseDate: '2026-01-01', ...data })), lines);
+});
+
+test('a film whose dates Spoiler Guard took away has no row for them', t => {
+  const h = facts(t);
+  assert.equal(fact(h.draw({ jeYear: '2026', releases: { results: [released('IE', { type: 3, certification: '16' })] } }), 'jellyseerr_modal_release_date'), undefined);
+});
+
+test('the original language is named in the user\'s language, also by the codes that only TMDB has', t => {
+  const h = facts(t);
+  const name = data => fact(h.draw(data), 'jellyseerr_modal_original_language').textContent;
+  const unknown = { originalLanguage: 'zz', spokenLanguages: [null, { iso_639_1: 'en', english_name: 'English' }, { iso_639_1: 'zz', english_name: 'Elvish' }] };
+  assert.deepEqual([name({ originalLanguage: 'en' }), name({ originalLanguage: 'cn' }), name(unknown), name({ originalLanguage: 'zz' })], ['English', 'Cantonese', 'Elvish', 'ZZ']);
+  assert.equal(name({ originalLanguage: 'zz', spokenLanguages: [{ iso_639_1: 'zz', englishName: 'Elvish' }] }), 'Elvish', 'as Seerr writes them for a series');
+  h.speak('fr');
+  h.JE.t = key => ({ audio_language_no_dialogue: 'Aucun dialogue' })[key] ?? key;
+  assert.deepEqual([name({ originalLanguage: 'en' }), name({ originalLanguage: 'cn' }), name({ originalLanguage: 'xx' })], ['Anglais', 'Cantonais', 'Aucun dialogue']);
+  // A browser without names for languages.
+  h.JE.core.mediaLanguage = {};
+  assert.deepEqual([name(unknown), name({ originalLanguage: 'en' })], ['Elvish', 'EN']);
+});
+
+test('three studios are shown and the others wait behind Read More, which a press opens and closes', async t => {
+  const studios = count => Array.from({ length: count }, (_, i) => ({ name: `Studio ${i + 1} <b>` }));
+  const h = facts(t, { details: async id => movie(id, { productionCompanies: [...studios(5), { name: '' }, {}] }) });
+  const few = fact(h.draw({ productionCompanies: [...studios(3), { name: null }] }), 'jellyseerr_modal_studios');
+  assert.deepEqual([few.children.length, few.querySelector('button')], [3, null], 'a studio without a name is none');
+  assert.equal(fact(h.draw({ productionCompanies: [] }), 'jellyseerr_modal_studios'), undefined);
+  await h.P.open(1, 'movie');
+  const row = fact(h.modal, 'jellyseerr_modal_studios'), button = row.querySelector('button');
+  const state = () => [[...row.querySelectorAll('div:not([hidden])')].map(line => line.textContent).join(), button.textContent, button.getAttribute('aria-expanded')];
+  const three = ['Studio 1 <b>,Studio 2 <b>,Studio 3 <b>', 'reviews_read_more', 'false'];
+  assert.deepEqual(state(), three);
+  button.click();
+  assert.deepEqual(state(), ['Studio 1 <b>,Studio 2 <b>,Studio 3 <b>,Studio 4 <b>,Studio 5 <b>', 'reviews_read_less', 'true']);
+  button.click();
+  assert.deepEqual(state(), three);
+});
+
+test('an OK held down on Read More opens the studios once', async t => {
+  const h = facts(t, { details: async id => movie(id, { productionCompanies: Array.from({ length: 5 }, (_, i) => ({ name: `S${i}` })) }) });
+  await h.P.open(1, 'movie');
+  const button = h.modal.querySelector('.je-more-info-studios-toggle');
+  button.focus();
+  pressEnter(h);
+  for (let i = 0; i < 3; i++) pressEnter(h, true);
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+});
+
+test('the days a series was on carry the TV icon', t => {
+  const h = facts(t);
+  const window = h.draw({ firstAirDate: '2026-02-03', lastAirDate: '2026-04-05' }, 'tv');
+  for (const [label, day] of [['jellyseerr_modal_first_air_date', 'February 3, 2026'], ['jellyseerr_modal_last_air_date', 'April 5, 2026']]) {
+    assert.deepEqual([fact(window, label).querySelector('span').textContent, fact(window, label).lastChild.textContent], ['tv', day]);
+  }
+});
+
+test('another language or country chosen while the window is open is there at once, and the studios stay as they were', async t => {
+  const { live, change } = liveFixture();
+  let asked = 0;
+  const h = facts(t, { je: { live }, config: { DEFAULT_REGION: 'IE', JellyseerrEnabled: true }, details: async id => { asked++; return movie(id, {
+    originalLanguage: 'en', productionCompanies: Array.from({ length: 5 }, (_, i) => ({ name: `S${i}` })),
+    releases: { results: [released('IE', release(3, '2026-11-20')), released('DE', release(3, '2026-11-19'))] } }); } });
+  await h.P.open(1, 'movie');
+  await h.settle();
+  const modal = h.modal, seen = () => [h.releases(h.modal)[0], fact(h.modal, 'jellyseerr_modal_original_language').textContent];
+  assert.deepEqual(seen(), [['calendar_cinema_release (IE)', 'November 20, 2026'], 'English']);
+  h.modal.querySelector('.je-more-info-studios-toggle').click();
+  h.modal.querySelector('.je-more-info-studios-toggle').focus();
+  h.speak('de');
+  change({ words: true });
+  await h.settle();
+  assert.deepEqual(seen(), [['calendar_cinema_release (IE)', '20. November 2026'], 'Englisch']);
+  h.JE.pluginConfig.DEFAULT_REGION = 'DE';
+  change({ config: ['DEFAULT_REGION'] });
+  await h.settle();
+  assert.deepEqual(seen(), [['calendar_cinema_release (DE)', '19. November 2026'], 'Englisch']);
+  const button = h.modal.querySelector('.je-more-info-studios-toggle');
+  assert.deepEqual([button.getAttribute('aria-expanded'), h.modal.querySelectorAll('[data-extra-studio]:not([hidden])').length, h.document.activeElement === button], ['true', 2, true]);
+  assert.deepEqual([h.modal === modal, asked], [true, 1], 'the same window, and Seerr is not asked again');
+});
+
+for (const [what, selector, nth] of [['Read More', '.je-more-info-studios-toggle', 0], ['the second trailer', '.trailer-item', 1], ['a link below the facts', '.je-more-info-fact', 2]]) test(`a window drawn anew on a TV stays where it was scrolled to, and the remote stays on ${what} without a step elsewhere`, async t => {
+  const { live, change } = liveFixture();
+  const h = facts(t, { je: { live }, config: { JellyseerrEnabled: true }, details: async id => movie(id, { originalLanguage: 'en', productionCompanies: Array.from({ length: 5 }, (_, i) => ({ name: `S${i}` })),
+    relatedVideos: [1, 2, 3].map(i => ({ site: 'YouTube', type: 'Trailer', key: `abcdefghij${i}`, name: `T${i}`, url: `https://www.youtube.com/watch?v=abcdefghij${i}` })) }) });
+  h.JE.core.ui.isTvLayout = () => true;
+  await h.P.open(1, 'movie');
+  await h.settle();
+  const control = () => h.modal.querySelectorAll(selector)[nth], before = control();
+  before.focus();
+  assert.equal(h.document.activeElement, before);
+  // (On a wide window that is no TV the facts scroll on their own beside the rest.)
+  const places = { '.modal-content': 180, '.je-more-info-right-panel': 90 }, part = name => h.modal.querySelector(name);
+  for (const [name, top] of Object.entries(places)) part(name).scrollTop = top;
+  // Jellyfin scrolls to whatever gets the focus on a TV, also when that lasted for a moment only.
+  const focused = [];
+  h.document.addEventListener('focusin', event => focused.push(event.target));
+  h.speak('de');
+  change({ words: true });
+  await h.settle();
+  assert.equal(fact(h.modal, 'jellyseerr_modal_original_language').textContent, 'Englisch');
+  assert.deepEqual(Object.fromEntries(Object.keys(places).map(name => [name, part(name).scrollTop])), places);
+  assert.notEqual(control(), before, 'it is drawn anew');
+  assert.deepEqual(focused.map(one => one.className), [before.className]);
+  assert.equal(focused[0], control());
+});
+
+/** An open window with 4K and Spoiler Guard's button, on a TV or not. `redraw` changes something elsewhere that draws the window anew. */
+async function drawnAnew(t, { tv = true, details = id => movie(id, { originalLanguage: 'en' }) } = {}) {
+  const { live, change } = liveFixture();
+  const h = facts(t, { je: { live }, config: { JellyseerrEnabled: true, JellyseerrEnable4KRequests: true }, details: async id => details(id) });
+  h.JE.core.ui.isTvLayout = () => tv;
+  h.JE.spoilerBlur = { appendSeerrToggle(mount) { const button = h.document.createElement('button'); button.className = 'je-spoiler-pending-btn'; mount.append(button); } };
+  await h.P.open(1, 'movie');
+  await h.settle();
+  return { ...h, get modal() { return h.modal; }, focused: () => h.document.activeElement, async redraw(how) {
+    if (how === 'all of it') h.speak('de');
+    change(how === 'all of it' ? { words: true } : how === 'its details' ? { answers: true } : { config: ['DEFAULT_REGION'] });
+    await h.settle();
+  } };
+}
+const waits = (h, tv) => (tv ? h.modal.querySelector('.modal-close') : h.modal);
+
+for (const how of ['only its actions', 'all of it']) {
+  for (const [what, selector] of [['Spoiler Guard\'s button', '.je-spoiler-pending-btn'], ['the arrow for 4K', '.jellyseerr-split-arrow']])
+    test(`the remote stays on ${what} when the window is drawn anew, ${how}`, async t => {
+      const h = await drawnAnew(t), content = h.modal.querySelector('.modal-content'), before = h.modal.querySelector(selector);
+      before.focus();
+      const focused = [];
+      h.document.addEventListener('focusin', event => focused.push(event.target));
+      await h.redraw(how);
+      assert.equal(h.modal.querySelector('.modal-content') === content, how === 'only its actions');
+      assert.notEqual(h.modal.querySelector(selector), before, 'it is drawn anew');
+      assert.equal(h.focused().className, before.className);
+      assert.deepEqual(focused, [h.modal.querySelector(selector)], 'without a step elsewhere');
+    });
+  for (const tv of [true, false]) test(`the open 4K menu goes when the window is drawn anew, ${how}, and the focus to ${tv ? 'Close on a TV' : 'the window'}`, async t => {
+    const h = await drawnAnew(t, { tv });
+    h.modal.querySelector('.jellyseerr-split-arrow').click();
+    assert.ok(h.popup().contains(h.focused()));
+    await h.redraw(how);
+    assert.equal(h.popup(), null);
+    assert.equal(h.focused(), waits(h, tv));
+  });
+}
+
+for (const tv of [true, false]) test(`Request in 4K does not take the focus of the Request that is gone (${tv ? 'TV' : 'desktop'})`, async t => {
+  let there = false;
+  const h = await drawnAnew(t, { tv, details: id => movie(id, there ? { mediaInfo: { ...available, status4k: 1 } } : {}) });
+  h.modal.querySelector('.jellyseerr-request-button').focus();
+  there = true;
+  await h.redraw('its details');
+  assert.equal(h.modal.querySelectorAll('.jellyseerr-request-button').length, 1);
+  assert.match(h.modal.querySelector('.jellyseerr-request-button').textContent, /4k/i);
+  assert.equal(h.focused(), waits(h, tv));
+});
+
+test('a second OK on a TV after Request does not ask for the film in 4K', async t => {
+  const h = await drawnAnew(t);
+  const press = () => { h.document.activeElement.click(); return h.settle(); };
+  h.modal.querySelector('.jellyseerr-request-button').focus();
+  await press();
+  assert.match(h.modal.querySelector('.jellyseerr-request-button').textContent, /4k/i);
+  const on = h.focused(), close = waits(h, true);
+  await press();
+  assert.deepEqual(h.requests.map(([id, type,, is4k]) => [id, type, is4k]), [[1, 'movie', false]]);
+  assert.equal(on, close);
+});
+
+test('a remote whose button went before the window was drawn anew is on Close then', async t => {
+  const h = await drawnAnew(t);
+  h.document.activeElement.blur();
+  await h.redraw('only its actions');
+  assert.equal(h.focused(), waits(h, true));
 });
 
 test('a backfilled season date keeps its year in every time zone', async t => {
@@ -1029,7 +1342,7 @@ test('the shared registry and public facade keep their names, and the modal its 
   for (const name of ['fetchRatings', 'fetchMediaDetails', 'getContentRating', 'showError', 'formatCurrency', 'backfillSeasonMetadata', 'getSeasonStatusInfo', 'getSeasonJellyfinId',
     'buildSeasonAvailabilityLinks', 'fetchJellyfinSeasonMap', 'enrichSeasonCardsWithJellyfinLinks', 'checkForUnrequestedSeasons', 'buildSeasonsSection', 'buildRatingLogos', 'buildMediaFacts', 'placeRatings',
     'buildStatusChip', 'resolveStatusLabel', 'buildDownloadBars', 'buildModalContent', 'buildRightPanel', 'buildStreamingProviders', 'buildCollectionCard', 'buildKeywordsSection', 'buildCrewSection',
-    'buildTrailersSection', 'buildCastSection', 'buildPersonPlaceholder', 'buildTvActions', 'buildSingleTv4kButton', 'buildTvRequestMoreButton', 'buildSingle4kButton', 'buildMovieActions',
+    'buildTrailersSection', 'buildCastSection', 'buildPersonPlaceholder', 'toggleStudios', 'buildTvActions', 'buildSingleTv4kButton', 'buildTvRequestMoreButton', 'buildSingle4kButton', 'buildMovieActions',
     'showAsked', 'maybeRenderMoreInfoQuotaChip', 'renderActions']) assert.equal(typeof h.internal[name], 'function', name);
   for (const name of ['open', 'close', 'checkForUnrequestedSeasons']) assert.equal(typeof h.P[name], 'function', name);
   await h.P.open(1, 'movie');

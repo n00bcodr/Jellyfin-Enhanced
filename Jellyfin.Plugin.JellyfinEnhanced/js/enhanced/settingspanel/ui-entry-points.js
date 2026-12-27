@@ -1,6 +1,17 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/settings-panel/back-step.ts
+  var MARK = "jeSettings";
+  var stateNow = () => {
+    const state = window.history.state;
+    return typeof state === "object" && state !== null ? state : {};
+  };
+  var depth = () => Number(Reflect.get(stateNow(), MARK)) || 0;
+  var leaveSteps = (more = 0) => {
+    if (depth() + more) window.history.go(-depth() - more);
+  };
+
   // client/src/features/shared/panel-host.ts
   function panelHost() {
     const host = window;
@@ -13,12 +24,42 @@
     return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
   }
 
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   // client/src/features/shared/dom.ts
   function createCustomElement(tag, is) {
     const create = document.createElement;
     const element = create.call(document, tag, is);
     if (element.getAttribute("is") !== is) element.setAttribute("is", is);
     return element;
+  }
+
+  // client/src/features/shared/open-settings.ts
+  function openSettings(JE2) {
+    const open = JE2.showEnhancedPanel;
+    if (!open || open.jeAsked) return;
+    open.jeAsked = !!open.jeLazyGroup;
+    void Promise.resolve(JE2.showEnhancedPanel?.()).finally(() => {
+      open.jeAsked = false;
+    });
   }
 
   // client/src/features/shared/osd-playback.ts
@@ -32,13 +73,18 @@
   }
 
   // client/src/features/settings-panel/ui-entry-points.ts
-  var openPanel = (JE) => {
-    void JE.showEnhancedPanel?.();
+  var openPanel = (JE2) => {
+    pressOnce();
+    clearTimeout(opening);
+    opening = setTimeout(() => {
+      openSettings(JE2);
+    });
   };
-  function installUiEntryPoints(JE) {
-    JE.isVideoPage = () => window.location.hash.startsWith("#/video");
-    JE.isDetailsPage = () => window.location.hash.includes("/details?id=");
-    JE.addPluginMenuButton = () => {
+  var opening;
+  function installUiEntryPoints(JE2) {
+    JE2.isVideoPage = () => window.location.hash.startsWith("#/video");
+    JE2.isDetailsPage = () => window.location.hash.includes("/details?id=");
+    JE2.addPluginMenuButton = () => {
       const addMenuButton = (sidebar) => {
         let jellyfinEnhancedSection = sidebar.querySelector(".jellyfinEnhancedSection");
         if (!jellyfinEnhancedSection) {
@@ -59,31 +105,31 @@
           jellyfinEnhancedLink.id = "jellyfinEnhancedSettingsLink";
           jellyfinEnhancedLink.innerHTML = `
                     <span class="material-icons navMenuOptionIcon" aria-hidden="true">tune</span>
-                    <span class="sectionName navMenuOptionText">${escapeHtml(JE.t("panel_menu_link"))}</span>
+                    <span class="sectionName navMenuOptionText">${escapeHtml(JE2.t("panel_menu_link"))}</span>
                 `;
           jellyfinEnhancedLink.addEventListener("click", (e) => {
             e.preventDefault();
-            openPanel(JE);
+            openPanel(JE2);
           });
           jellyfinEnhancedSection.appendChild(jellyfinEnhancedLink);
         }
       };
-      const addMenuButtonDebounced = JE.helpers.debounce(() => {
+      const addMenuButtonDebounced = JE2.helpers.debounce(() => {
         if (document.getElementById("jellyfinEnhancedSettingsLink")) return;
-        const sidebar = JE.helpers.getSidebarContainer();
+        const sidebar = JE2.helpers.getSidebarContainer();
         if (sidebar && !sidebar.querySelector("#jellyfinEnhancedSettingsLink")) {
           addMenuButton(sidebar);
         }
       }, 300);
       let menuLink = null;
-      JE.helpers.onBodyMutation("ui-menu-button", () => {
+      JE2.helpers.onBodyMutation("ui-menu-button", () => {
         if (menuLink && menuLink.isConnected) return;
         menuLink = document.getElementById("jellyfinEnhancedSettingsLink");
         if (menuLink) return;
         addMenuButtonDebounced();
       }, { outsideCards: true });
     };
-    JE.addOsdSettingsButton = () => {
+    JE2.addOsdSettingsButton = () => {
       if (osdElement("#enhancedSettingsBtn")) return;
       const controlsContainer = osdElement(".videoOsdBottom .buttons.focuscontainer-x");
       if (!controlsContainer) return;
@@ -96,13 +142,13 @@
       enhancedSettingsBtn.innerHTML = '<span class="largePaperIconButton material-icons" aria-hidden="true">tune</span>';
       enhancedSettingsBtn.onclick = (e) => {
         e.stopPropagation();
-        openPanel(JE);
+        openPanel(JE2);
       };
       const parent = nativeSettingsButton.parentElement;
       if (!parent) throw new TypeError("The OSD settings button has no parent");
       parent.insertBefore(enhancedSettingsBtn, nativeSettingsButton);
     };
-    JE.addUserMenuLink = () => {
+    JE2.addUserMenuLink = () => {
       const inject = () => {
         if (document.getElementById("jellyfinEnhancedUserMenuLink")) return;
         const settingsLink = document.querySelector('#app-user-menu a[href="#/mypreferencesmenu"]');
@@ -126,15 +172,15 @@
           e.stopPropagation();
           const backdrop = document.getElementById("app-user-menu")?.querySelector(":scope > .MuiBackdrop-root");
           if (backdrop instanceof HTMLElement) backdrop.click();
-          openPanel(JE);
+          openPanel(JE2);
         });
         settingsLink.insertAdjacentElement("afterend", link);
       };
       inject();
-      JE.helpers.onBodyMutation("user-menu-link", inject, { outsideCards: true });
+      JE2.helpers.onBodyMutation("user-menu-link", inject, { outsideCards: true });
     };
     let userPrefsViewHookInstalled = false;
-    JE.addUserPreferencesLink = () => {
+    JE2.addUserPreferencesLink = () => {
       const addLinkToMenu = () => {
         const menuContainer = document.querySelector("#myPreferencesMenuPage:not(.hide) .verticalSection");
         if (!menuContainer) return false;
@@ -151,13 +197,13 @@
                 <div class="listItem">
                     <span class="material-icons listItemIcon listItemIcon-transparent tune" aria-hidden="true"></span>
                     <div class="listItemBody">
-                        <div class="listItemBodyText">${escapeHtml(JE.t("panel_menu_link_user_settings"))}</div>
+                        <div class="listItemBodyText">${escapeHtml(JE2.t("panel_menu_link_user_settings"))}</div>
                     </div>
                 </div>
             `;
         enhancedLink.addEventListener("click", (e) => {
           e.preventDefault();
-          openPanel(JE);
+          openPanel(JE2);
         });
         menuContainer.appendChild(enhancedLink);
         return true;
@@ -165,14 +211,14 @@
       if (addLinkToMenu()) return;
       if (userPrefsViewHookInstalled) return;
       userPrefsViewHookInstalled = true;
-      JE.core.navigation.onViewPage(() => {
-        if (!addLinkToMenu()) JE.core.dom.afterNextPaint(addLinkToMenu);
+      JE2.core.navigation.onViewPage(() => {
+        if (!addLinkToMenu()) JE2.core.dom.afterNextPaint(addLinkToMenu);
       });
     };
     const rename = (selector, key) => {
-      for (const text of document.querySelectorAll(selector)) text.textContent = JE.t(key);
+      for (const text of document.querySelectorAll(selector)) text.textContent = JE2.t(key);
     };
-    JE.live?.feature({
+    JE2.live?.feature({
       name: "settings-menu-links",
       words: true,
       apply() {
@@ -181,7 +227,13 @@
       }
     });
   }
-  installUiEntryPoints(panelHost());
+  var skipSteps = () => {
+    if (!document.getElementById("jellyfin-enhanced-panel")) leaveSteps();
+  };
+  var JE = panelHost();
+  skipSteps();
+  JE.core.lifecycle?.register("settings-step").addListener(window, "popstate", skipSteps, true);
+  installUiEntryPoints(JE);
 })();
 })();
 //# sourceMappingURL=ui-entry-points.js.map

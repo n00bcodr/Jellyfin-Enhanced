@@ -21,3 +21,29 @@ export function waitsForApply(name: string): boolean {
 export function serviceOf(name: string): string {
     return /^(?:[A-Z][a-z]+|[A-Z]+)/.exec(name)?.[0] ?? name;
 }
+
+/** Numbers and names that say something only together with the Seerr they were chosen in. */
+export const AUTO_MOVIE_CHOICE = {
+    choice: ['AutoMovieRequestCustomServerId', 'AutoMovieRequestCustomProfileId', 'AutoMovieRequestCustomRootFolder'],
+    madeIn: 'AutoMovieRequestCustomSeerr',
+} as const;
+
+const ofChoice = (name: string): boolean => name === AUTO_MOVIE_CHOICE.madeIn || AUTO_MOVIE_CHOICE.choice.some(each => each === name);
+
+/**
+ * These changed settings, and with a choice for automatic requests always where it was made, also when that is the same
+ * as before: the server compares it with what it holds, which another tab may have replaced with one of another Seerr.
+ */
+export function withMadeIn(names: readonly string[]): readonly string[] {
+    return names.some(ofChoice) && !names.includes(AUTO_MOVIE_CHOICE.madeIn) ? [...names, AUTO_MOVIE_CHOICE.madeIn] : names;
+}
+
+/** These changed settings, and with another server for automatic requests, or one of another Seerr, the profile and folder: they belong to it. */
+export function withWhatBelongs(names: readonly string[]): readonly string[] {
+    return names.includes('AutoMovieRequestCustomServerId') || names.includes(AUTO_MOVIE_CHOICE.madeIn) ? [...names, ...AUTO_MOVIE_CHOICE.choice] : names;
+}
+
+/** What is not saved when the administrator keeps the values of these settings from elsewhere: a choice is kept as a whole. */
+export function keptTogether(kept: readonly string[], names: readonly string[]): readonly string[] {
+    return kept.some(ofChoice) ? [...new Set([...kept, ...names.filter(ofChoice)])] : kept;
+}

@@ -1,4 +1,6 @@
 /** The Elsewhere settings form's pickers: type to filter, arrow keys and Enter to pick, each pick a removable tag. */
+import { pressOnce } from '../../core/ui/held-key';
+import { isTvBackKey } from '../../core/ui/tv-back';
 import type { DebounceHelper } from './host';
 
 let lists = 0;
@@ -106,6 +108,7 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
                 if (index > -1) {
                     selectedValues.splice(index, 1);
                     updateSelected();
+                    pressOnce();
                     (selectedContainer.querySelectorAll('button')[index] ?? input).focus();
                 }
             };
@@ -176,6 +179,12 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
     };
     input.onkeydown = event => {
         if (dropdown.style.display === 'none') return;
+        if (isTvBackKey(event)) {
+            // Left alone, it is also Jellyfin's Back on a TV.
+            event.preventDefault();
+            setOpen(false);
+            return;
+        }
         switch (event.key) {
             case 'ArrowDown':
                 event.preventDefault();
@@ -193,11 +202,6 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
                 if (selectedIndex >= 0 && option !== undefined) selectOption(option);
                 break;
             }
-            case 'Escape':
-                // Left alone, it is also Jellyfin's Back on a TV.
-                event.preventDefault();
-                setOpen(false);
-                break;
         }
     };
     input.onblur = () => {

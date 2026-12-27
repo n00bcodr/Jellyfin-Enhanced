@@ -138,6 +138,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             ReclaimerrApi.VersionException v => v.Message,
             HttpRequestException { StatusCode: { } code } => "HTTP " + ((int)code).ToString(CultureInfo.InvariantCulture),
             HttpRequestException { InnerException: Shared.Arr.RefusedAddressException } => "address not allowed",
+            // It was asked, and may have done it.
+            IOException or HttpRequestException { HttpRequestError: not HttpRequestError.SecureConnectionError, InnerException: IOException } => "the connection was lost before the whole answer came",
             HttpRequestException => "not reachable",
             TaskCanceledException or TimeoutException => "timed out",
             LeavingSoonService.DateRangeException => "a delete date is out of range",

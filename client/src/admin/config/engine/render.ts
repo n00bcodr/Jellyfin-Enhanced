@@ -168,12 +168,13 @@ export function sectionHtml(input: SectionSpec, sections: SectionMap, state: Ren
     const icon = section.iconImg ? `<img class="je-legend-icon-img" data-je-cdn="${esc(section.iconImg)}" alt="">`
         : (section.icon ? `<i class="material-icons je-legend-icon" aria-hidden="true">${section.icon}</i>` : '');
     const items = itemsOf(section, sections);
-    // The main toggle stays visible; everything after it sits in .jea-sub, which collapses while the main toggle is off.
+    // The main toggle stays visible; everything after it sits in .jea-sub, which collapses while the main toggle is off (not in a keepOpen section).
     const mainIndex = items.findIndex(item => isField(item) && item.main);
     const top = mainIndex < 0 ? [] : items.slice(0, mainIndex + 1);
     const rest = mainIndex < 0 ? items : items.slice(mainIndex + 1);
     const body = top.map(item => itemHtml(item, state)).join('') + (rest.length ? `<div class="jea-sub">${rest.map(item => itemHtml(item, state)).join('')}</div>` : '');
+    const unfolded = (source ?? input).keepOpen ? ' data-jea-keep-open' : '';
     const banner = fieldsOf(section, sections).some(field => isPerUser(field, state.perUserProps))
         ? '<div class="jea-apply" hidden><div class="jea-apply-text"></div><span class="jea-apply-actions"><button type="button" class="jea-btn jea-btn-primary jea-apply-sel" title="Copies only the settings listed here into the personal settings of every user">Apply the above</button><button type="button" class="jea-btn jea-apply-btn" title="Copies every plugin setting that users also hold personally into every user, replacing their own values">Apply all plugin settings</button></span></div>' : '';
-    return `<fieldset class="jea-section${section.class ? ' ' + section.class : ''}"${section.id ? ` id="${section.id}"` : ''}${attributes(section.attrs)}><legend class="sectionTitle">${icon}${esc(section.title ?? '')}</legend><div class="configSection">${body}</div>${banner}</fieldset>`;
+    return `<fieldset class="jea-section${section.class ? ' ' + section.class : ''}"${section.id ? ` id="${section.id}"` : ''}${attributes(section.attrs)}${unfolded}><legend class="sectionTitle">${icon}${esc(section.title ?? '')}</legend><div class="configSection">${body}</div>${banner}</fieldset>`;
 }

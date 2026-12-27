@@ -785,6 +785,12 @@
             overflow-y: auto;
         }
 
+
+        html.layout-tv .je-more-info-right-panel {
+            position: static;
+            max-height: none;
+        }
+
         .je-more-info-ratings-row {
             display: flex;
             flex-wrap: wrap;

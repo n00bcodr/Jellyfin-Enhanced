@@ -8,10 +8,12 @@ import { liveFeature } from '../shared/live-feature';
 import { sessionLease, hashItemId, lookupDetailsItem, visibleDetailPage } from './page';
 import { onDetailsDrawn, onDetailsRedrawn } from '../shared/details-drawn';
 import { errorBody } from '../shared/seerr-failure';
+import { readSaved, saveOnStored } from '../shared/saved-answer';
 import { externalLink, pathSegment, safeHref } from './links';
 import { brandingIcon, resolveBrandingIconUrl } from './elsewhere-branding';
 import { controlButton, createServiceBadge, element, INK, showPanel } from './elsewhere-elements';
 import { createElsewhereForm, isElsewhereDocument, said } from './elsewhere-form';
+import type { ElsewhereChoice } from './elsewhere-form';
 import { searchResults } from './elsewhere-search';
 import { field, int, list, str, text } from './wire';
 import {
@@ -76,10 +78,11 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
     let settingsGeneration = 0;
     let formRequest = 0;
     let stopped = false;
-    /** Choices that are on their way to the server, over the ones it has. */
-    const unsaved = new Set<Partial<ElsewhereSettings>>();
+    /** Choices that are on their way to the server, over the ones it has. The last one goes on top of those before it. */
+    const unsaved = new Set<ElsewhereChoice>();
+    const unsavedLast = () => [...unsaved].pop() ?? null;
     /** Choices it did not take: the form starts with them the next time. */
-    let refused: Partial<ElsewhereSettings> = {};
+    let refused: ElsewhereChoice | null = null;
     let saves = 0;
     const filterServices = (services: StreamingService[] | undefined) =>
         applyProviderFilters(services, admin.filters);
@@ -142,13 +145,13 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
         return modal;
     }
 
-    /** The settings as the server has them now. */
-    async function readStored(): Promise<object> {
+    /** The settings as the server has them now, and their stamp, for a save that is made from them. */
+    async function readStored(): Promise<{ settings: object; stamp: string | null }> {
         const client = api(), user = client.getCurrentUserId();
         if (!user) throw new Error('Nobody is signed in');
-        const answer: unknown = await client.ajax({ type: 'GET', url: client.getUrl(`/JellyfinEnhanced/user-settings/${user}/elsewhere.json?_=${Date.now()}`), dataType: 'json' });
-        if (!isElsewhereDocument(answer)) throw new Error('Invalid Elsewhere settings document');
-        return answer;
+        const { body, stamp } = await readSaved(await client.ajax({ type: 'GET', url: client.getUrl(`/JellyfinEnhanced/user-settings/${user}/elsewhere.json?_=${Date.now()}`) }));
+        if (!isElsewhereDocument(body)) throw new Error('Invalid Elsewhere settings document');
+        return { settings: body, stamp };
     }
     const savedRegion = () => text(field(JE.userConfig.elsewhere, 'Region')) ?? '';
     /** What the server has stored: the page follows where it is something else. */
@@ -160,33 +163,33 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
     }
     /**
      * Saves over what the server has, never over what was only known here: a page that could not read somebody's settings has
-     * stand-ins for them. The panels show the choices from the press on.
+     * stand-ins for them. What another tab or device chose since stays, also in the same list. The panels show the choices from the press on.
      */
-    function save(changes: Partial<ElsewhereSettings>, read: Promise<object>, readAfter: number): void {
+    function save(chosen: ElsewhereChoice, read: ReturnType<typeof readStored>, readAfter: number): void {
         const sameSession = sessionLease(JE.session);
         answerFirst(JE).press<ElsewhereSettings>({
             key: 'elsewhere',
+            own: true,
             show() {
-                refused = {};
-                unsaved.add(changes);
+                refused = null;
+                unsaved.add(chosen);
                 followChoices();
-                return () => { unsaved.delete(changes); followChoices(); };
+                return () => { unsaved.delete(chosen); followChoices(); };
             },
-            async send() {
-                const stored = readAfter === saves ? await read.catch(readStored) : await readStored();
+            send: () => saveOnStored(async refusals => {
+                // What was read when the form opened will do where the server can say that it is older than what is stored now.
+                const early = readAfter === saves && !refusals ? await read.catch(() => null) : null;
+                const { settings: stored, stamp } = early?.stamp ? early : await readStored();
                 if (!sameSession()) throw new Error('Another user has signed in');
-                const { regions, services, seasonProviders } = readUserElsewhere(stored, admin.region);
-                const document: ElsewhereSettings = {
-                    ...stored, Region: text(field(stored, 'Region')) ?? '', Regions: regions, Services: services, SeasonProviders: seasonProviders, ...changes
-                };
-                await JE.saveUserSettings('elsewhere.json', document, { throwOnError: true, isCurrent: sameSession });
+                const document = chosen.on(stored);
+                await JE.saveUserSettings('elsewhere.json', document, { throwOnError: true, isCurrent: sameSession, madeFrom: stamp });
                 return document;
-            },
-            done(document) { saves++; refused = {}; unsaved.delete(changes); adopt(document); },
+            }),
+            done(document) { chosen.saved = true; saves++; refused = null; unsaved.delete(chosen); adopt(document); },
             failed() {
                 // Chosen again since, in a form that began with these: that is sent next.
-                if (unsaved.size) return null;
-                refused = changes;
+                if (unsaved.size) return '';
+                refused = chosen;
                 return said(JE.t, 'elsewhere_settings_save_failed', 'Could not save your choices. Try again.');
             }
         });
@@ -205,14 +208,14 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
         let form: ReturnType<typeof createElsewhereForm> | null = null;
         const show = (stored: object) => {
             form = createElsewhereForm(JE, {
-                document: stored, unsaved: Object.assign({}, refused, ...unsaved), adminRegion: admin.region, seerrRegion: followingSeerrRegion() ? seerrRegion : null,
+                document: stored, earlier: unsavedLast() ?? refused, adminRegion: admin.region, seerrRegion: followingSeerrRegion() ? seerrRegion : null,
                 regions: availableRegions, providers: availableProviders, regionName, seasons: admin.seasonProviders,
-                save(changes) {
+                save(chosen) {
                     if (!current()) return;
                     closeSettingsForm();
-                    save(changes, read, readAfter);
+                    save(chosen, read, readAfter);
                 },
-                cancel() { refused = {}; closeSettingsForm(); }
+                cancel() { refused = null; closeSettingsForm(); }
             });
             modal.replaceChildren(form.content);
             focusWindow(JE, modal);
@@ -220,7 +223,7 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
         const known = JE.userConfig.elsewhere;
         if (isElsewhereDocument(known) && Object.keys(known).length) show(known);
         else modal.replaceChildren(element('p', 'color: #fff;', said(JE.t, 'elsewhere_settings_loading', 'Loading your settings…')));
-        read.then(stored => {
+        read.then(({ settings: stored }) => {
             if (!current()) return;
             // What was read before a save here had ended may not know of it.
             const now = readAfter === saves ? stored : JE.userConfig.elsewhere ?? stored;
@@ -268,7 +271,7 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
         });
         addStreamingLookup();
     }
-    const choices = () => readUserElsewhere(Object.assign({}, JE.userConfig.elsewhere, ...unsaved), admin.region);
+    const choices = () => readUserElsewhere(unsavedLast()?.on(JE.userConfig.elsewhere ?? {}) ?? JE.userConfig.elsewhere, admin.region);
     const inEffect = () => JSON.stringify([userRegion, userRegions, userServices, userSeasonProviders]);
     function readSettings(): void {
         const settings = choices();
@@ -312,7 +315,7 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
         seerrRegion = null;
         regionRequest++;
         unsaved.clear();
-        refused = {};
+        refused = null;
         userRegion = admin.region;
         userRegions = [];
         userServices = [];

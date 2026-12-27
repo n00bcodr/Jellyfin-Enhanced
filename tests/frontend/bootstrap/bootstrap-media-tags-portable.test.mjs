@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { createApiClient, createHarness } from '../helpers/harness.mjs';
 import { sharedWindow } from '../helpers/shared-window.mjs';
 import { liveFixture } from '../helpers/live.mjs';
+import { advance } from '../helpers/runtime/clock.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
 
 // Media Tags import, export and presets in the settings panel hub
 // (settingspanel/ui-panel-tag-portable.js): the real panel host, hub and
@@ -260,6 +262,103 @@ test('export shows the server document, downloads it and copies it; Escape close
   assert.equal(h.dialog(), null, 'the dialog closed');
   assert.ok(h.$('#jellyfin-enhanced-panel'), 'the panel stayed open');
   assert.equal(h.document.activeElement, button, 'focus went back to Export');
+});
+
+for (const [name, key] of [['the key of an LG remote', { key: 'GoBack', keyCode: 461 }], ['the key of a Samsung remote', { key: 'Unidentified', keyCode: 10009 }], ['a step in the history', null]]) test(`on a TV Back (${name}) closes the export window and nothing behind it`, async t => {
+  const h = setup(t), button = () => h.$('[data-tp="export"]');
+  h.document.documentElement.classList.add('layout-tv');
+  await h.open();
+  button().focus();
+  h.click(button());
+  await h.settle();
+  assert.ok(h.dialog().contains(h.document.activeElement));
+  const press = repeat => { const event = new h.window.KeyboardEvent('keydown', { ...key, repeat, bubbles: true, cancelable: true }); h.document.activeElement.dispatchEvent(event); return event.defaultPrevented; };
+  if (key) assert.deepEqual([press(false), press(true)], [true, true], 'Jellyfin hears neither the key nor its repeats');
+  else h.window.history.back();
+  await advance(600);
+  assert.deepEqual([h.dialog(), !!h.$('#jellyfin-enhanced-panel'), h.document.activeElement], [null, true, button()]);
+});
+
+for (const [name, key] of [['a key', { key: 'Escape' }], ['a step in the history', null]]) test(`on a TV Back (${name}) closes each window of the tag settings and nothing behind it, also when the focus is beside the window`, async t => {
+  const h = setup(t, { mine: [{ id: 'p1', name: 'Mine', description: '', settings: { TagGap: 'tight' } }] });
+  h.document.documentElement.classList.add('layout-tv');
+  h.window.navigator.clipboard.writeText = async () => { throw new Error('No clipboard here'); }; // Then sharing shows the text.
+  await h.open();
+  for (const window of ['export', 'import', 'save-preset', 'import-preset', 'apply', 'share']) {
+    h.click(h.$(`${['apply', 'share'].includes(window) ? '[data-tp-source="mine"] ' : ''}[data-tp="${window}"]`));
+    await h.settle();
+    assert.ok(h.dialog(), window);
+    h.$('#jellyfin-enhanced-panel').focus(); // A press beside it; or its button was disabled while the server was asked.
+    assert.ok(!h.dialog().contains(h.document.activeElement));
+    if (key) h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true }));
+    else h.window.history.back();
+    await advance(600);
+    assert.deepEqual([window, h.dialog(), !!h.$('#jellyfin-enhanced-panel')], [window, null, true]);
+  }
+});
+
+test('on a TV the arrows stay inside the windows of the tag settings: for sharing, for bringing in, and what a preset changes', async t => {
+  const h = setup(t, { mine: [{ id: 'p1', name: 'Mine', description: '', settings: { TagGap: 'tight' } }] });
+  await h.open();
+  for (const name of ['export', 'import', 'save-preset', 'import-preset', 'apply']) {
+    h.click(h.$(`${name === 'apply' ? '[data-tp-source="mine"] ' : ''}[data-tp="${name}"]`));
+    await h.settle();
+    // Jellyfin looks for the next control in there, by its place on the screen (focusManager.js).
+    assert.equal(h.document.activeElement.closest('.focuscontainer'), h.dialog() ?? 'a window', name);
+    h.click(h.dialog().querySelector('[data-pt-close]'));
+  }
+});
+
+test('Enter held too long on Apply of a preset shows what would change and does not apply it, and on Close does not show it again', async t => {
+  const h = setup(t, { mine: [{ id: 'p1', name: 'Mine', description: '', settings: { TagGap: 'tight' } }] });
+  await h.open();
+  const button = h.$('[data-tp-source="mine"] [data-tp="apply"]');
+  button.focus();
+  pressEnter(h);
+  await h.settle();
+  assert.equal(h.document.activeElement, h.action('apply'), 'the changes are shown, with the focus on their Apply');
+  pressEnter(h, true);
+  await h.settle();
+  assert.ok(h.dialog(), 'the dialog waits for an answer');
+  h.dialog().querySelector('[data-pt-close]').focus();
+  pressEnter(h);
+  assert.deepEqual([h.dialog(), h.document.activeElement], [null, button]);
+  pressEnter(h, true);
+  await h.settle();
+  assert.equal(h.dialog(), null, 'the dialog stays closed');
+  assert.notEqual(h.server.settings.TagGap, 'tight');
+});
+
+test('Enter held too long on Undo does not open the import window', async t => {
+  const h = setup(t, { mine: [{ id: 'p1', name: 'Mine', description: '', settings: { TagGap: 'tight' } }] });
+  await h.open();
+  h.click(h.$('[data-tp-source="mine"] [data-tp="apply"]'));
+  await h.settle();
+  h.click(h.action('apply'));
+  await h.settle();
+  const undo = h.$('[data-tp-undo] [data-tp="undo"]');
+  undo.focus();
+  pressEnter(h);
+  await h.settle();
+  assert.equal(h.document.activeElement, h.$('[data-tp="import"]'));
+  pressEnter(h, true);
+  await h.settle();
+  assert.equal(h.dialog(), null);
+});
+
+test('Enter held too long on Preview does not import what it shows', async t => {
+  const h = setup(t);
+  await h.open();
+  h.click(h.$('[data-tp="import"]'));
+  h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-user', settings: { TagGap: 'tight' } }));
+  h.action('next').focus();
+  pressEnter(h);
+  await h.settle();
+  assert.equal(h.document.activeElement, h.action('apply'));
+  pressEnter(h, true);
+  await h.settle();
+  assert.ok(h.dialog(), 'the dialog waits for an answer');
+  assert.notEqual(h.server.settings.TagGap, 'tight');
 });
 
 test('import checks the document on the server, shows changes and skipped fields, applies after a confirmation and undoes', async t => {

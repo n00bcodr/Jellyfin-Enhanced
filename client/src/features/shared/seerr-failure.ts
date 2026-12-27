@@ -34,6 +34,14 @@ export function mayHaveGoneThrough(error: unknown): boolean {
     const status = errorStatus(error);
     return status === null || status >= 500;
 }
+/** Whether a write was not sent because the number in it is from another database than the one Seerr has now. */
+export const seerrHasChanged = (error: unknown): boolean => errorBody(error).code === 'seerr_changed';
+/**
+ * Says with a write that names something by a number of Seerr's which database the number is from: the `seerrDatabase` that
+ * was read with it. Each one counts from one, so in another the same number is something else. The read of a film or a series
+ * gets that mark only when it asks with the same header, whatever is in it.
+ */
+export const fromDatabase = (mark: unknown): { headers?: Record<string, string> } => typeof mark === 'string' && mark ? { headers: { 'X-JE-Seerr': mark } } : {};
 /**
  * Why something could not be read from Seerr, as plain text in the user's language. A refusal keeps the server's own reason
  * (no permission, not allowed for this account). A 401 without that body is Jellyfin's: the sign-in has ended. For

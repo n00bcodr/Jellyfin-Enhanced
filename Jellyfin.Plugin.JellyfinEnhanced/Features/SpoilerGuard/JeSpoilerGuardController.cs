@@ -56,14 +56,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 return authorizationResult;
             }
 
-            // Lenient read on purpose: this is an inspection surface, so a corrupt
-            // file should still return the (empty) default rather than 503 — the
-            // user-facing spoiler-blur endpoints already handle strict reads,
-            // backups and corruption reporting.
-            var state = _userConfigurationManager.GetUserConfiguration<UserSpoilerBlur>(
-                authorizedUserId, Services.SpoilerBlurImageFilter.SpoilerBlurFileName);
-            // Never name a title the file's owner may not see, as GET spoiler-blur/series does not.
-            return Ok(SpoilerTitleVisibility.WithoutHiddenTitles(_libraryManager, () => _userManager.GetUserById(Guid.ParseExact(authorizedUserId, "N")), state));
+            try
+            {
+                // Never an empty list in place of one that cannot be read: it would say that nothing is guarded.
+                var state = _userConfigurationManager.ReadUserConfiguration<UserSpoilerBlur>(
+                    authorizedUserId, Services.SpoilerBlurImageFilter.SpoilerBlurFileName);
+                // Never name a title the file's owner may not see, as GET spoiler-blur/series does not.
+                return Ok(SpoilerTitleVisibility.WithoutHiddenTitles(_libraryManager, () => _userManager.GetUserById(Guid.ParseExact(authorizedUserId, "N")), state));
+            }
+            catch (Exception ex)
+            {
+                return GuardFileFailure(ex, authorizedUserId, "read Spoiler Guard state", "Failed to read Spoiler Guard state.");
+            }
         }
 
         // Hard cap per spoiler-list dict on the raw full-state save endpoint:
@@ -117,6 +121,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 // The promoter's gate changes under the file's lock too, so it says what the file says.
                 lock (_userConfigurationManager.GetUserFileLock(authorizedUserId, fileName))
                 {
+                    if (userConfiguration.StartAnew)
+                    {
+                        if (_userConfigurationManager.StartAnew(authorizedUserId, fileName, DamagedSpoilerGuard.Read) is { } left)
+                        {
+                            foreach (var key in left.PendingTmdb.Keys) SpoilerSeerrPendingPromoter.RegisterPending(key, Guid.ParseExact(authorizedUserId, "N"));
+                            _logger.Info($"Started the damaged {fileName} of {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} anew with what could still be read");
+                        }
+
+                        return Ok(new { success = true, file = fileName });
+                    }
+
                     // A damaged file throws here, before anything is written over it.
                     var stored = _userConfigurationManager.GetUserConfigurationStrict<UserSpoilerBlur>(authorizedUserId, fileName);
 
@@ -156,8 +171,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
         // Returns a snapshot of any spoilerblur.json corruption events
         // that have been logged this process-lifetime. Diagnostic endpoint:
         // there is no UI consumer yet — it exists so an admin (or a user,
-        // for their own events) can check whether Spoiler Guard preferences
-        // were reset after a corrupt-file backup, without shell access.
+        // for their own events) can check whether a Spoiler Guard file was
+        // found damaged, without shell access.
         // Per-user — each user only sees their OWN corruption events.
         // Admins see all users (so they can advise affected users).
         [HttpGet("spoiler-blur/health")]
@@ -351,7 +366,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
             var fileName = Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
 
             // Distinguish "file missing" (empty + 200, normal first-time state)
-            // from "corrupt/unreadable" (503 + backup-made hint). A lenient read
+            // from "corrupt/unreadable" (503). A lenient read
             // silently returns empty on parse error — the user would think their
             // spoiler list was wiped.
             if (!_userConfigurationManager.UserConfigurationExists(userKey, fileName))
@@ -486,8 +501,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
 
             try
             {
-                // RmwUserConfiguration reads strict: it refuses corrupt JSON (backs up
-                // to *.corrupt-<ts>) instead of returning empty + clobbering other opt-ins.
+                // RmwUserConfiguration reads strict: it refuses corrupt JSON
+                // instead of returning empty + clobbering other opt-ins.
                 _userConfigurationManager.RmwUserConfiguration<UserSpoilerBlur>(
                     userKey, fileName, state =>
                 {
@@ -984,18 +999,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
         }
 
         /// <summary>
-        /// The answer when an action could not read or write the caller's spoilerblur.json. A damaged file has been
-        /// backed up by the strict read, so the user is told and GET spoiler-blur/health lists it; anything else is a plain
-        /// failure, and the file stays as it is.
+        /// The answer when an action could not read or write the caller's spoilerblur.json, which stays as it is. A damaged
+        /// file will not read the next time either: the page says so and offers to start it anew, and GET spoiler-blur/health
+        /// lists it. Anything else is a plain failure.
         /// </summary>
         private ObjectResult GuardFileFailure(Exception ex, string userKey, string attempt, string message)
         {
             var user = _userDisplayResolver.ResolveUserDisplay(userKey);
-            if (ex is InvalidDataException or Newtonsoft.Json.JsonException)
+            if (UserConfigurationManager.IsDamage(ex))
             {
-                _logger.Warning($"spoilerblur.json corrupt for {user} (backed up): {ex.Message}");
+                // The strict read has logged why.
                 SpoilerUserResolver.RecordCorruption(userKey, user, ex.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
+                return StatusCode(503, new { success = false, damaged = true, message = "The Spoiler Guard data is damaged and was left as it is. What was guarded stays guarded, and other titles can be guarded too. It can be repaired on the server or started anew in the settings under Spoiler Guard." });
             }
 
             _logger.Error($"Failed to {attempt} for {user}: {ex.GetType().Name}: {ex.Message}");

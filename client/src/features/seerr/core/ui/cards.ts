@@ -1,5 +1,5 @@
 import { seerrCoreContext, type SeerrCoreHost } from '../../host-core';
-import type { SeasonAnalysis, SeerrUiFacade } from '../contract';
+import type { SeerrUiFacade } from '../contract';
 import { isMediaItem } from '../decode';
 import { analyzeSeasonStatuses } from '../display';
 import { openableItemId } from '../library-item';
@@ -11,6 +11,7 @@ import { ICONS } from './icon-markup';
 import { pressOnce } from '../../../../core/ui/held-key';
 import { isTvBackKey } from '../../../../core/ui/tv-back';
 import { escapeHtml } from '../../../../core/ui/escape-html';
+import { followTitleButton, openItem } from '../../../shared/open-title';
 import { isUnseenTap } from '../../../shared/unseen-tap';
 import { tmdbImage } from '../../../../core/tmdb-image';
 
@@ -226,14 +227,13 @@ export function installCards(host: SeerrCoreHost): void {
     }
 
     /** Whether the card shows the "in library" state (and links to Jellyfin). */
-    function getLibraryAvailability(item: SeerrMediaItem, seasonAnalysis?: SeasonAnalysis | null): { isAvailable: boolean; jellyfinMediaId: string | null } {
+    function getLibraryAvailability(item: SeerrMediaItem): { isAvailable: boolean; jellyfinMediaId: string | null } {
         const info = item.mediaInfo;
         const jellyfinMediaId = openableItemId(info) ?? openableItemId(info, true);
-        // A stale show-level id is not enough for TV: the seasons decide.
+        // A stale show-level id is not enough for TV: the seasons decide, the specials among them.
         let effective: number;
         if (item.mediaType === 'tv' && info?.seasons?.length) {
-            const analysis = seasonAnalysis || analyzeSeasonStatuses(info.seasons, JE.t);
-            effective = analysis.overallStatus;
+            effective = info.seasons.some(({ status }) => status === MEDIA.AVAILABLE || status === MEDIA.PARTIALLY_AVAILABLE) ? MEDIA.PARTIALLY_AVAILABLE : MEDIA.UNKNOWN;
         } else {
             effective = effectiveMediaStatus(info?.status, info?.jellyfinMediaId || info?.jellyfinMediaId4k);
         }
@@ -415,7 +415,7 @@ export function installCards(host: SeerrCoreHost): void {
         const title = String((item.title || item.name) ?? '');
         const seasons = item.mediaType === 'tv' ? item.mediaInfo?.seasons : null;
         const seasonAnalysis = seasons ? analyzeSeasonStatuses(seasons, JE.t) : null;
-        const { isAvailable, jellyfinMediaId } = getLibraryAvailability(item, seasonAnalysis);
+        const { isAvailable, jellyfinMediaId } = getLibraryAvailability(item);
 
         const card = document.importNode(getCardTemplate(ctx.seerrIconUrl), true);
         bindViewOrigin(host, card);
@@ -471,8 +471,7 @@ export function installCards(host: SeerrCoreHost): void {
 
     function goToJellyfinItem(state: CardState): void {
         try {
-            const page = host.window.Emby?.Page;
-            if (page?.showItem && state.jellyfinMediaId) { page.showItem(state.jellyfinMediaId); return; }
+            if (host.window.Emby?.Page?.showItem && state.jellyfinMediaId) { openItem(state.jellyfinMediaId); return; }
         } catch { /* fall through to the hash route */ }
         if (state.jellyfinHref) window.location.hash = state.jellyfinHref;
     }
@@ -545,7 +544,7 @@ export function installCards(host: SeerrCoreHost): void {
         if (!state || !card || !isViewCurrent(host, card)) { event.preventDefault(); event.stopPropagation(); return; }
         const item = state.item;
         const href = link.getAttribute('href');
-        if (href && href.startsWith('#!/details?id=')) return;
+        if (href?.startsWith('#!/details?id=')) { followTitleButton(event, href); return; }
         if (item.mediaType === 'collection') {
             event.preventDefault();
             event.stopPropagation();

@@ -1,6 +1,9 @@
 // A link in our Markdown leads somewhere: the file is there, and so is the heading. (Links into the settings page: admin/config/admin-config-address.test.mjs.)
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { repoRoot } from './scan.mjs';
 import { brokenLinks, markdownFiles, moved, sourceFiles } from '../helpers/markdown-links.mjs';
 
@@ -8,6 +11,12 @@ test('no page links to a file or a heading that is gone', () => {
   const files = markdownFiles();
   assert.ok(files.length > 80 && files.includes('README.md') && files.includes('docs/index.md'), `the pages are found (${files.length})`);
   assert.deepEqual(files.flatMap(file => brokenLinks(repoRoot, file)), [], 'after moving or renaming a page or heading, search for its old name');
+});
+
+test('no link was left unchecked for want of its folder', t => {
+  const unseen = [];
+  for (const file of markdownFiles()) brokenLinks(repoRoot, file, undefined, undefined, unseen);
+  if (unseen.length) t.skip(`not checked, a public copy is made without the folder: ${unseen.join(', ')}`);
 });
 
 test('no text of the plugin sends a user to a page or heading of the documentation that is gone', () => {
@@ -31,4 +40,14 @@ test('the check sees each kind of broken link, and no other', () => {
   ].join('\n');
   assert.deepEqual(brokenLinks(repoRoot, 'docs/planted.md', page).map(line => line.replace(/^docs\/planted\.md:/, '').split(':')[0]).sort(),
     ['1 ../gone.png', '1 ../gone/', '1 gone.md', '2 #gone', '2 ../CONTRIBUTING.md#gone', '3 /Jellyfin-Enhanced/latest/enhanced/tags.md', '3 /Jellyfin-Enhanced/latest/gone/', '3 /Jellyfin-Enhanced/latest/seerr/', '4 gone-too.md']);
+});
+
+test('a link into a folder that only the maintainer\'s copy has is no broken one where the whole folder is left out', t => {
+  const root = mkdtempSync(join(tmpdir(), 'je-links-')), page = '[a](.forgejo/CONTRIBUTING.md) [b](gone/CONTRIBUTING.md)';
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const unseen = [];
+  assert.deepEqual(brokenLinks(root, 'README.md', page, undefined, unseen), ['README.md:1 gone/CONTRIBUTING.md: no such file']);
+  assert.deepEqual(unseen, ['README.md:1 .forgejo/CONTRIBUTING.md'], 'and it is said which one nobody looked at');
+  mkdirSync(join(root, '.forgejo'));
+  assert.equal(brokenLinks(root, 'README.md', page).length, 2, 'where the folder is, its files are looked for');
 });

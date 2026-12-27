@@ -150,7 +150,8 @@ export function createLoginImage(readClient: () => LoginClient | undefined) {
         const label = userLabel();
         if (!input || !form || form.classList.contains('hide')) { resetFormState(); return; }
         const username = input.value.trim();
-        if (!username) { resetFormState(); return; }
+        // While somebody is writing a name its field stays: "tom" can be the beginning of "tommy".
+        if (!username || document.activeElement === input) { resetFormState(); return; }
 
         let userId: string | null = null;
         let base: string | null = null;
@@ -204,7 +205,7 @@ export function createLoginImage(readClient: () => LoginClient | undefined) {
             blurOverlay.className = 'progressive-blur-overlay';
             blurOverlay.style.cssText = `
                 position: absolute;
-                inset: 0;
+                top: 0; right: 0; bottom: 0; left: 0;
                 background-image: url("${lowQualityUrl}");
                 background-size: cover;
                 background-position: center;
@@ -252,6 +253,9 @@ export function createLoginImage(readClient: () => LoginClient | undefined) {
         cleanup();
         const onInput = (): void => debouncedUpdate();
         input.addEventListener('input', onInput);
+        // (The name is written once the password is next.)
+        const password = form.querySelector('#txtManualPassword');
+        password?.addEventListener('focus', onInput);
         // Form visibility changes, e.g. switching to passwordless login.
         const formObserver = new MutationObserver(() => {
             if (!form.classList.contains('hide')) debouncedUpdate();
@@ -270,6 +274,7 @@ export function createLoginImage(readClient: () => LoginClient | undefined) {
             input, form,
             dispose() {
                 input.removeEventListener('input', onInput);
+                password?.removeEventListener('focus', onInput);
                 formObserver.disconnect();
                 cardsObserver?.disconnect();
             }

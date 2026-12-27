@@ -3,7 +3,7 @@ import { liveFeature } from '../../../shared/live-feature';
 import { MEDIA_ASKED, isAsked, isWaiting, type AskedDetail } from '../ask';
 import { isMediaItem, isRecord, isString } from '../decode';
 import { groupInternals } from '../runtime';
-import { MEDIA } from '../status';
+import { MEDIA, isRequestable } from '../status';
 import type { SeerrMediaInfo, SeerrMediaItem } from '../types';
 import { ICONS } from './icon-markup';
 
@@ -100,7 +100,7 @@ export function installAskedMarks(host: SeerrCoreHost): void {
     }
 
     /** Reads what Seerr has of a title now, and draws its cards from that. */
-    async function readAgain({ mediaType, tmdbId, is4k }: AskedDetail): Promise<void> {
+    async function readAgain({ mediaType, tmdbId, is4k, status: asked }: AskedDetail): Promise<void> {
         if (!document.querySelector(`.jellyseerr-card [data-tmdb-id="${tmdbId}"][data-media-type="${mediaType}"]`)) return;
         const api = JE.jellyseerrAPI;
         let details: unknown;
@@ -109,7 +109,9 @@ export function installAskedMarks(host: SeerrCoreHost): void {
         const info = isRecord(details) ? details.mediaInfo : null;
         if (!isMediaItem({ id: 1, mediaType, mediaInfo: info }) || !info) return;
         const { status, status4k, seasons, requests, downloadStatus, downloadStatus4k } = info as SeerrMediaInfo;
-        internals.titleChanged?.(mediaType, tmdbId, { seasons, requests, ...(is4k ? { status4k, downloadStatus4k } : { status, downloadStatus }) });
+        // (Seerr goes on calling a deleted show that until somebody says yes to the request it just took.)
+        const now = (own?: number | null) => (asked && isRequestable(own) ? asked : own);
+        internals.titleChanged?.(mediaType, tmdbId, { seasons, requests, ...(is4k ? { status4k: now(status4k), downloadStatus4k } : { status: now(status), downloadStatus }) });
     }
 
     function onAsked(event: Event): void {

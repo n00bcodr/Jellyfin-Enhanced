@@ -86,6 +86,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome.Services
                 return;
             }
 
+            // Jellyfin's own picture too: a browser that is told nothing uses it unasked for a tenth of its age, and would
+            // go on showing it for days after an upload, a removal or DisableBrandingMiddleware.
+            context.Response.Headers.CacheControl = "no-cache";
+
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || config.DisableBrandingMiddleware)
             {
@@ -217,7 +221,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome.Services
         private static string Unweaken(string etag) =>
             etag.StartsWith("W/", StringComparison.Ordinal) ? etag.Substring(2) : etag;
 
-        private static string? MatchBrandingAsset(string? path)
+        internal static string? MatchBrandingAsset(string? path)
         {
             if (string.IsNullOrEmpty(path) || path.IndexOf("/web/", StringComparison.OrdinalIgnoreCase) < 0)
             {

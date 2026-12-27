@@ -11,8 +11,12 @@ import { apiClient, currentUserKey, panelHost, registry, settingsPanelContext, t
 import type { PanelContext, PanelTheme, SearchProvider } from './context';
 import type { LiveChange } from '../../core/live';
 import { isQuestionMark } from '../shared/latin-combo';
+import { pressOnce } from '../../core/ui/held-key';
+import { isTvBackKey } from '../../core/ui/tv-back';
 import { closestTarget, queryElement, queryElements, queryInput } from '../shared/dom';
+import { focusWindow } from '../shared/modal-focus';
 import { createPageHold } from '../shared/page-hold';
+import { createBackStep } from './back-step';
 import { focusAgain, focusedControl, type FocusedControl } from './panel-refresh';
 import { isEditableKeyboardTarget, watchUse } from './panel-in-use';
 import { buildSectionNav } from './section-nav';
@@ -61,6 +65,7 @@ function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
     const internal = registry(JE);
     const mediaTags = createMediaTagsSection(JE, internal);
     const refreshSettings = createSettingsRefresh(JE);
+    const backStep = createBackStep();
 
     /** Closes the open panel through its full teardown. */
     let closeOpenPanel: (() => void) | null = null;
@@ -252,7 +257,11 @@ function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
         help.setAttribute('role', 'dialog');
         help.setAttribute('aria-modal', 'true');
         help.setAttribute('aria-labelledby', 'jePanelTitle');
+        // Jellyfin's remote navigation stays inside a focuscontainer.
+        help.className = 'focuscontainer';
         help.tabIndex = -1;
+        // Whoever gives the focus to the panel itself: on a TV that is its first control.
+        help.addEventListener('focusin', (e) => { if (e.target === help) focusWindow(JE, help); });
         Object.assign(help.style, {
             position: 'fixed',
             top: '50%',
@@ -339,10 +348,11 @@ function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
             for (const fn of hiding) fn();
             if (keepIt) saveNow();
             stopNavigation?.();
+            backStep.close();
             help.remove();
             // Before giving focus back: the listeners would keep it, and the opener must not be hidden when it takes it.
             page.release();
-            if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+            if (opener && opener.isConnected) { pressOnce(); opener.focus({ preventScroll: true }); }
             document.removeEventListener('keydown', closeHelp);
             document.removeEventListener('mousemove', handleMouseMove);
             document.removeEventListener('mouseup', handleMouseUp);
@@ -475,12 +485,12 @@ function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
 
         // Keep Tab inside the dialog: past the last control it wraps to the
         // first, and Shift+Tab before the first wraps to the last. Hidden and
-        // inert controls (the phone layer not shown) don't count.
+        // inert controls (the phone layer not shown) don't count, nor what Tab passes by.
         const tabbables = () => {
             // An unchecked radio is skipped by Tab when its group has a checked one.
             const checkedGroups = new Set(queryElements(help, 'input[type="radio"]:checked').map((r) => r instanceof HTMLInputElement ? r.name : ''));
             return queryElements(help, 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
-                .filter((el) => !el.closest('[inert], [hidden]') && el.getClientRects().length > 0
+                .filter((el) => el.tabIndex >= 0 && !el.closest('[inert], [hidden]') && el.getClientRects().length > 0
                     && !(el instanceof HTMLInputElement && el.type === 'radio' && !el.checked && checkedGroups.has(el.name)));
         };
         help.addEventListener('keydown', (e) => {
@@ -514,14 +524,36 @@ function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
         // '?' is a close shortcut, so it must not fire while the caret sits in the
         // section search box (or any other panel text field) — otherwise typing a
         // question mark dismisses the panel mid-search.
+        const sendBack = (to: Element) => { to.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); };
+        /** The window that lies over the settings. */
+        const windowOver = () => queryElements(help, '[aria-modal="true"]').pop();
         const closeHelp = (ev: Event) => {
-            const keyboardClose = ev instanceof KeyboardEvent && ev.type === 'keydown'
-                && (ev.key === 'Escape' || (isQuestionMark(ev.key) && !isEditableKeyboardTarget(ev.target)));
-            if (keyboardClose || (ev.type === 'click' && ev.target instanceof Element && ev.target.id === 'closeSettingsPanel')) {
+            const isBack = ev.type === 'keydown' && isTvBackKey(ev);
+            const isQuestion = ev instanceof KeyboardEvent && ev.type === 'keydown' && isQuestionMark(ev.key) && !isEditableKeyboardTarget(ev.target);
+            // Jellyfin goes back a page with a Back that nobody took, and with what is left of one held too long.
+            if (isBack) ev.preventDefault();
+            // What is on top closes first, wherever the focus is: a press beside a window takes it out of there.
+            const over = isBack && windowOver();
+            if (over && !(ev.target instanceof Node && over.contains(ev.target))) { ev.stopPropagation(); sendBack(over); return; }
+            if (isBack) JE.core?.ui?.swallowTvBack?.();
+            if (isBack && (nav?.leaveSearch() || (stepping && nav?.leaveSection()))) { ev.stopPropagation(); return; }
+            if (isBack || isQuestion || (ev.type === 'click' && ev.target instanceof Element && ev.target.id === 'closeSettingsPanel')) {
                 ev.stopPropagation();
                 closePanel();
             }
         };
+
+        /** A step back in the history is the same as the key. (On a phone a section is on top of the list.) */
+        let stepping = false;
+        const stepBack = (left: number) => {
+            const active = document.activeElement;
+            stepping = true;
+            sendBack(help.contains(active) && active || help);
+            stepping = false;
+            if (!left) closePanel(); // (A TV takes no second Back in half a second for one.)
+        };
+        /** How many such steps there are from here to the page: one for each thing that lies on another. */
+        const levels = () => 1 + (nav?.levels() ?? 0) + Number(!!windowOver() || !!queryElement(help, '.shortcut-key:focus'));
 
         // Typed characters and Space stay inside the panel: otherwise jellyfin-web's player
         // handlers on document run too (K/J/L/Space pause and seek while typing in search).
@@ -587,6 +619,7 @@ function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
                 shownBefore = true;
                 // Desktop restores the last-open section; a phone starts on the list of sections.
                 nav?.start(at?.pane ?? JE.currentSettings.lastOpenedTab, !!at?.paneOpen);
+                if (/\blayout-(?:tv|mobile)\b/.test(document.documentElement.className)) backStep.open(stepBack, levels);
                 resetAutoCloseTimer();
                 // Last: these style the panel and lay it out, which is then done once, for the section that is open.
                 const column = main();

@@ -82,17 +82,18 @@
   var export9 = /* @__PURE__ */ sharedExport(shared, "decodeProfiles");
   var export10 = /* @__PURE__ */ sharedExport(shared, "decodeRelatedPage");
   var export11 = /* @__PURE__ */ sharedExport(shared, "decodeRequestSettings");
-  var export12 = /* @__PURE__ */ sharedExport(shared, "decodeSearchPage");
-  var export13 = /* @__PURE__ */ sharedExport(shared, "decodeServer");
-  var export14 = /* @__PURE__ */ sharedExport(shared, "decodeServiceTags");
-  var export15 = /* @__PURE__ */ sharedExport(shared, "decodeSonarrCandidates");
-  var export17 = /* @__PURE__ */ sharedExport(shared, "isCollectionRef");
-  var export19 = /* @__PURE__ */ sharedExport(shared, "isMovieCollection");
-  var export20 = /* @__PURE__ */ sharedExport(shared, "isNumber");
-  var export21 = /* @__PURE__ */ sharedExport(shared, "isRecord");
-  var export22 = /* @__PURE__ */ sharedExport(shared, "isString");
-  var export23 = /* @__PURE__ */ sharedExport(shared, "isUserQuota");
-  var export24 = /* @__PURE__ */ sharedExport(shared, "isUserStatus");
+  var export12 = /* @__PURE__ */ sharedExport(shared, "decodeRequestableUsers");
+  var export13 = /* @__PURE__ */ sharedExport(shared, "decodeSearchPage");
+  var export14 = /* @__PURE__ */ sharedExport(shared, "decodeServer");
+  var export15 = /* @__PURE__ */ sharedExport(shared, "decodeServiceTags");
+  var export16 = /* @__PURE__ */ sharedExport(shared, "decodeSonarrCandidates");
+  var export18 = /* @__PURE__ */ sharedExport(shared, "isCollectionRef");
+  var export21 = /* @__PURE__ */ sharedExport(shared, "isMovieCollection");
+  var export22 = /* @__PURE__ */ sharedExport(shared, "isNumber");
+  var export23 = /* @__PURE__ */ sharedExport(shared, "isRecord");
+  var export24 = /* @__PURE__ */ sharedExport(shared, "isString");
+  var export25 = /* @__PURE__ */ sharedExport(shared, "isUserQuota");
+  var export26 = /* @__PURE__ */ sharedExport(shared, "isUserStatus");
 
   // client/src/core/ui/escape-html.ts
   function escapeHtml(value) {
@@ -125,6 +126,8 @@
     const status = errorStatus(error);
     return status === null || status >= 500;
   }
+  var seerrHasChanged = (error) => errorBody(error).code === "seerr_changed";
+  var fromDatabase = (mark) => typeof mark === "string" && mark ? { headers: { "X-JE-Seerr": mark } } : {};
   function readFailureText(error, translate, isAdmin) {
     const status = errorStatus(error);
     const { message, code } = errorBody(error);
@@ -183,17 +186,17 @@
 
   // client/generated-shared/stub/client/src/features/seerr/core/status.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
-  var export16 = /* @__PURE__ */ sharedExport(shared2, "MEDIA");
-  var export25 = /* @__PURE__ */ sharedExport(shared2, "REQUEST");
+  var export17 = /* @__PURE__ */ sharedExport(shared2, "MEDIA");
+  var export27 = /* @__PURE__ */ sharedExport(shared2, "REQUEST");
   var export42 = /* @__PURE__ */ sharedExport(shared2, "effectiveMediaStatus");
   var export92 = /* @__PURE__ */ sharedExport(shared2, "isRequestable");
 
   // client/src/features/seerr/core/ask.ts
   function statusAfter(answer, is4k) {
     const { status, media } = answer ?? {};
-    if (status === export25.PENDING) return export16.PENDING;
-    if (status === export25.APPROVED) return export16.PROCESSING;
-    return Number(is4k ? media?.status4k : media?.status) || export16.PROCESSING;
+    if (status === export27.PENDING) return export17.PENDING;
+    if (status === export27.APPROVED) return export17.PROCESSING;
+    return Number(is4k ? media?.status4k : media?.status) || export17.PROCESSING;
   }
 
   // client/src/features/seerr/core/movie-requests.ts
@@ -231,10 +234,10 @@
       answerFromNow() {
         const before = count, mine = session, keeps = current(), withRequests = fromNow(() => true);
         return (answer) => {
-          if (count <= before || mine !== session || !keeps() || !export21(answer)) return answer;
+          if (count <= before || mine !== session || !keeps() || !export23(answer)) return answer;
           const { results, cast, crew, parts } = answer;
-          const now = (title) => export21(title) ? withRequests([title])[0] : title;
-          const typed = (list) => list.map((entry) => export21(entry) && export22(entry.mediaType) ? now(entry) : entry);
+          const now = (title) => export23(title) ? withRequests([title])[0] : title;
+          const typed = (list) => list.map((entry) => export23(entry) && export24(entry.mediaType) ? now(entry) : entry);
           return {
             ...answer,
             ...Array.isArray(results) && { results: typed(results) },
@@ -250,22 +253,22 @@
   // client/src/features/seerr/core/override-rules.ts
   var ANIME_KEYWORD_ID = 210024;
   function ruleKeywordIds(value) {
-    if (!export21(value)) return null;
+    if (!export23(value)) return null;
     const keywords = value.jeRuleKeywords || value.keywords;
-    return Array.isArray(keywords) ? keywords.map((keyword) => Number(export21(keyword) ? keyword.id : NaN)) : null;
+    return Array.isArray(keywords) ? keywords.map((keyword) => Number(export23(keyword) ? keyword.id : NaN)) : null;
   }
   function ruleMedia(value) {
-    if (!export21(value)) return { originalLanguage: null, genreIds: null, keywordIds: null };
-    const genreIds = Array.isArray(value.genreIds) ? value.genreIds.map(Number) : Array.isArray(value.genres) ? value.genres.map((genre) => Number(export21(genre) ? genre.id : NaN)) : null;
+    if (!export23(value)) return { originalLanguage: null, genreIds: null, keywordIds: null };
+    const genreIds = Array.isArray(value.genreIds) ? value.genreIds.map(Number) : Array.isArray(value.genres) ? value.genres.map((genre) => Number(export23(genre) ? genre.id : NaN)) : null;
     return {
-      originalLanguage: export22(value.originalLanguage) && value.originalLanguage ? value.originalLanguage : null,
+      originalLanguage: export24(value.originalLanguage) && value.originalLanguage ? value.originalLanguage : null,
       genreIds,
       keywordIds: ruleKeywordIds(value)
     };
   }
   var ids = (text3) => String(text3).split(",").map((part) => Number(part.trim())).filter(Number.isFinite);
   function ruleTags(tags) {
-    if (Array.isArray(tags)) return tags.map((tag) => export20(tag) ? tag : parseInt(tag, 10)).filter((tag) => !Number.isNaN(tag));
+    if (Array.isArray(tags)) return tags.map((tag) => export22(tag) ? tag : parseInt(tag, 10)).filter((tag) => !Number.isNaN(tag));
     return tags ? ids(tags) : void 0;
   }
   var specificity = (rule) => [rule.genre, rule.language, rule.keywords].filter((value) => String(value ?? "").trim() !== "").length;
@@ -295,6 +298,44 @@
     return { rule, settings };
   }
 
+  // client/src/features/seerr/core/requestable-users.ts
+  var LOG = "🪼 Jellyfin Enhanced: Seerr API:";
+  function userListOrNull(answer) {
+    if (!export23(answer) || !Array.isArray(answer.results)) return null;
+    const total = export23(answer.pageInfo) ? answer.pageInfo.results : null;
+    return { users: answer.results, moreUsers: export22(total) && total > answer.results.length };
+  }
+  function createRequestableUsers(JE, read) {
+    return {
+      /** The first thousand: the servers of a request window wait for them, and not for the others. */
+      async first() {
+        if (!JE.helpers?.isAdmin?.()) return { users: [] };
+        try {
+          return await read("/user?take=1000", userListOrNull) ?? { users: [] };
+        } catch (error) {
+          if (isAbortError(error)) throw error;
+          console.debug(`${LOG} Could not list Seerr users for "Request as":`, error);
+          return { users: [] };
+        }
+      },
+      all: async () => {
+        let users = [], whole = false;
+        try {
+          await read("/user?take=100000", (answer) => {
+            const listed = userListOrNull(answer);
+            users = listed?.users ?? [];
+            whole = listed?.moreUsers === false;
+            return whole || null;
+          });
+        } catch (error) {
+          if (isAbortError(error)) throw error;
+          console.warn(`${LOG} Could not list all Seerr users for "Request as":`, error);
+        }
+        return { users: export12(users), whole };
+      }
+    };
+  }
+
   // client/src/features/seerr/core/streaming-region.ts
   var REGION_UNREAD_MS = 60 * 1e3;
   function createStreamingRegion(JE, api, coreApi, url) {
@@ -312,7 +353,7 @@
           }
           return region;
         };
-        const pending = Promise.resolve().then(() => coreApi().fetch(url("/JellyfinEnhanced/jellyseerr/streaming-region"), { givesWay: true })).then((data) => current() ? read(export21(data) && export22(data.region) && /^[A-Z]{2}$/.test(data.region) ? data.region : null) : null, () => read(null));
+        const pending = Promise.resolve().then(() => coreApi().fetch(url("/JellyfinEnhanced/jellyseerr/streaming-region"), { givesWay: true })).then((data) => current() ? read(export23(data) && export24(data.region) && /^[A-Z]{2}$/.test(data.region) ? data.region : null) : null, () => read(null));
         streamingRegionPromise = pending;
         return pending;
       },
@@ -370,7 +411,7 @@ ${beginning}`);
   }
 
   // client/src/features/seerr/core/api.ts
-  var LOG = "🪼 Jellyfin Enhanced: Seerr API:";
+  var LOG2 = "🪼 Jellyfin Enhanced: Seerr API:";
   var NEGATIVE_USER_STATUS_TTL_MS = 60 * 1e3;
   var OVERRIDE_RULES_TTL_MS = 5 * 60 * 1e3;
   var ISSUE_WRITE_SETTLES_MS = 2 * 60 * 1e3;
@@ -379,7 +420,7 @@ ${beginning}`);
   var MOVIE_COLLECTIONS_MAX_ENTRIES = 1e3;
   var MOVIE_COLLECTIONS_IDS_PER_REQUEST = 40;
   var BANNER_REASONS = ["blocked", "unlinked", "no_user"];
-  var SETTING_KEYS = ["serverId", "profileId", "rootFolder", "languageProfileId", "tags", "is4k", "userId", "requestedFor"];
+  var SETTING_KEYS = ["serverId", "profileId", "rootFolder", "languageProfileId", "tags", "is4k", "userId", "requestedFor", "seerr"];
   var segment = (value) => encodeURIComponent(String(value));
   function readOptions(options) {
     const out = {};
@@ -394,20 +435,20 @@ ${beginning}`);
     const out = {};
     for (const key of SETTING_KEYS) {
       const entry = Reflect.get(value, key);
-      if (key === "rootFolder") {
-        if (export22(entry)) out.rootFolder = entry;
+      if (key === "rootFolder" || key === "seerr") {
+        if (export24(entry)) out[key] = entry;
       } else if (key === "is4k") {
         if (typeof entry === "boolean") out.is4k = entry;
       } else if (key === "tags") {
-        if (Array.isArray(entry)) out.tags = entry.filter(export20);
+        if (Array.isArray(entry)) out.tags = entry.filter(export22);
       } else if (key === "requestedFor") {
-        if (export21(entry)) out.requestedFor = { jellyfinUserId: export22(entry.jellyfinUserId) ? entry.jellyfinUserId : null, name: export22(entry.name) ? entry.name : "" };
-      } else if (export20(entry)) out[key] = entry;
+        if (export23(entry)) out.requestedFor = { jellyfinUserId: export24(entry.jellyfinUserId) ? entry.jellyfinUserId : null, name: export24(entry.name) ? entry.name : "" };
+      } else if (export22(entry)) out[key] = entry;
     }
     return out;
   }
   function positiveInteger(value) {
-    const number = export20(value) ? value : export22(value) ? parseInt(value, 10) : NaN;
+    const number = export22(value) ? value : export24(value) ? parseInt(value, 10) : NaN;
     return Number.isInteger(number) && number > 0 ? number : null;
   }
   function installApi(host) {
@@ -415,6 +456,7 @@ ${beginning}`);
     if (!firstInstall(JE, "api")) return;
     let cachedUserStatus = null;
     let cachedUserStatusAt = 0;
+    let mayChooseOptions = false;
     let userStatusLookup = null;
     let cachedOverrideRules = null;
     let overrideRulesCachedAt = 0;
@@ -458,61 +500,49 @@ ${beginning}`);
       }
     }
     async function readUserStatus() {
-      const keeps = mayKeep();
+      const mayBeKept = mayKeep();
+      const kept = (status) => {
+        if (!mayBeKept()) return status;
+        cachedUserStatus = status;
+        cachedUserStatusAt = Date.now();
+        if (status.reason !== "unreachable" && status.reason !== "disabled") mayChooseOptions = status.canRequestAdvanced === true;
+        api.surfaceUserStatusBanner(status);
+        return status;
+      };
       try {
         const prefetched = JE.takePrefetched?.("SeerrUserStatus");
-        const raw = export24(prefetched) ? prefetched : await get("/user-status", { skipCache: true });
-        if (!export24(raw)) throw new export0("user status");
-        if (keeps()) {
-          cachedUserStatus = raw;
-          cachedUserStatusAt = Date.now();
-          api.surfaceUserStatusBanner(raw);
-        }
-        return raw;
+        const raw = export26(prefetched) ? prefetched : await get("/user-status", { skipCache: true });
+        if (!export26(raw)) throw new export0("user status");
+        return kept(raw);
       } catch (error) {
-        console.warn(`${LOG} Status check failed:`, error);
+        console.warn(`${LOG2} Status check failed:`, error);
         const body = errorBody(error);
         const refused = errorStatus(error) === 401, signedOut = refused && !body.code && !body.message;
         const reason = body.code || (signedOut ? "signed_out" : refused ? "no_user" : "unreachable");
         const fallback = { active: false, userFound: false, reason };
         const message = signedOut ? JE.t("error_signed_out") : body.message;
         if (message) fallback.message = message;
-        if (keeps()) {
-          cachedUserStatus = fallback;
-          cachedUserStatusAt = Date.now();
-          api.surfaceUserStatusBanner(fallback);
-        }
-        return fallback;
+        return kept(fallback);
       }
     }
-    function post(path, body) {
-      return coreApi().plugin(`/jellyseerr${path}`, { method: "POST", body, skipRetry: true });
+    function post(path, body, database) {
+      return coreApi().plugin(`/jellyseerr${path}`, { method: "POST", body, skipRetry: true, ...fromDatabase(database) });
     }
     const forgetIssues = () => JE.requestManager?.clearCacheMatching?.(seerrKey("/issue"));
     let issuesSettleAt = 0;
     const readIssue = (path, decode) => read(`/issue${path}`, decode, { skipCache: Date.now() < issuesSettleAt });
-    async function postIssue(path, body) {
+    async function postIssue(path, body, database) {
       try {
-        return await post(`/issue${path}`, body);
+        return await post(`/issue${path}`, body, database);
       } catch (error) {
+        if (seerrHasChanged(error)) JE.requestManager?.clearCacheMatching?.(seerrKey(""));
         if (mayHaveGoneThrough(error)) issuesSettleAt = Date.now() + ISSUE_WRITE_SETTLES_MS;
         throw error;
       } finally {
         forgetIssues();
       }
     }
-    const detailsOrNull = (value) => export21(value) && export20(value.id) ? value : null;
-    async function requestableUsers() {
-      if (!JE.helpers?.isAdmin?.()) return [];
-      try {
-        const listed = await read("/user?take=1000", (answer) => export21(answer) && Array.isArray(answer.results) ? answer : null);
-        return listed?.results ?? [];
-      } catch (error) {
-        if (isAbortError(error)) throw error;
-        console.debug(`${LOG} Could not list Seerr users for "Request as":`, error);
-        return [];
-      }
-    }
+    const detailsOrNull = (value) => export23(value) && export22(value.id) ? value : null;
     function recallMovieCollection(tmdbId) {
       const entry = movieCollections.get(tmdbId);
       if (!entry) return void 0;
@@ -537,7 +567,7 @@ ${beginning}`);
       try {
         for (const pattern of requestStatePatterns(mediaType, String(tmdbId))) manager.clearCacheMatching(pattern);
       } catch (error) {
-        console.warn(`${LOG} Cache invalidation failed:`, error);
+        console.warn(`${LOG2} Cache invalidation failed:`, error);
       }
     }
     function emitMediaRequested(tmdbId, mediaType, is4k) {
@@ -546,6 +576,7 @@ ${beginning}`);
       if (type === "tv") host.document.dispatchEvent(new CustomEvent("jellyseerr-tv-requested", { detail: { tmdbId: String(tmdbId), mediaType: "tv", is4k } }));
     }
     const { took, drop: dropMovieRequests, requestsFromNow, answerFromNow } = createMovieRequests(mayKeep);
+    const requestableUsers = createRequestableUsers(JE, read);
     async function submitRequest(tmdbIdValue, mediaType, advancedSettings, is4k, mediaData, extraBody, tvdbId) {
       const origin = captureOrigin(host);
       const tmdbId = positiveInteger(tmdbIdValue);
@@ -554,13 +585,13 @@ ${beginning}`);
         recordOutcome(JE, { ...outcomeBase, kind: "not-sent", stale: false });
         throw new RequestNotSentError("invalid-input", `Invalid Seerr request target: ${mediaType} ${String(tmdbIdValue)}`);
       }
-      const supplied = export21(advancedSettings) ? advancedSettings : {};
+      const supplied = export23(advancedSettings) ? advancedSettings : {}, person = supplied.requestedFor;
       let settings = forwardedSettings(supplied);
-      if (Object.keys(supplied).length === 0 && mediaData) {
-        const override = await api.evaluateOverrideRules(mediaData, mediaType, is4k);
+      if (Object.keys(settings).every((key) => key === "userId" || key === "requestedFor") && mediaData) {
+        const override = await api.evaluateOverrideRules(mediaData, mediaType, is4k, settings.userId, export23(person) && export24(person.seerr) ? person.seerr : void 0);
         if (override) {
-          console.debug(`${LOG} Applying override rule settings:`, override);
-          settings = forwardedSettings(override);
+          console.debug(`${LOG2} Applying override rule settings:`, override);
+          settings = { ...settings, ...forwardedSettings(override) };
         }
       }
       if (!origin.current()) {
@@ -596,14 +627,14 @@ ${beginning}`);
           try {
             emitMediaRequested(tmdbId, mediaType, is4k);
           } catch (error) {
-            console.warn(`${LOG} Request event failed:`, error);
+            console.warn(`${LOG2} Request event failed:`, error);
           }
           try {
             JE.helpers?.trackUsage?.("seerr.request_submitted");
           } catch (error) {
-            console.debug(`${LOG} Usage tracking failed:`, error);
+            console.debug(`${LOG2} Usage tracking failed:`, error);
           }
-          void api.addToWatchlist(tmdbId, mediaType);
+          if (settings.userId === void 0) void api.addToWatchlist(tmdbId, mediaType);
         }
       }
       return result;
@@ -615,14 +646,14 @@ ${beginning}`);
         return await read(`/${mediaType}/${segment(tmdbId)}/${relation}?page=${page}`, export10, options);
       } catch (error) {
         if (isAbortError(error) || typeof pageOrOptions === "object" && pageOrOptions.throwOnError) throw error;
-        console.error(`${LOG} Failed to fetch ${relation} ${mediaType} for TMDB ID ${tmdbId}:`, error);
+        console.error(`${LOG2} Failed to fetch ${relation} ${mediaType} for TMDB ID ${tmdbId}:`, error);
         return { results: [], page: 1, totalPages: 0, totalResults: 0 };
       }
     }
     const api = {
       followUpOptions(details) {
-        if (!export21(details) || !details.jeSpoilerGuard) return void 0;
-        const items = Array.isArray(details.jeSpoilerGuardItems) ? details.jeSpoilerGuardItems.filter(export22) : [];
+        if (!export23(details) || !details.jeSpoilerGuard) return void 0;
+        const items = Array.isArray(details.jeSpoilerGuardItems) ? details.jeSpoilerGuardItems.filter(export24) : [];
         return { skipCache: true, headers: { "X-JE-Spoiler-Guarded": items.length ? items.join(",") : "1" } };
       },
       async checkUserStatus(options) {
@@ -643,21 +674,22 @@ ${beginning}`);
       },
       surfaceUserStatusBanner(status) {
         try {
-          if (!export21(status) || status.active && status.userFound) return;
-          const reason = export22(status.reason) ? status.reason : void 0;
+          if (!export23(status) || status.active && status.userFound) return;
+          const reason = export24(status.reason) ? status.reason : void 0;
           if (reason === "disabled") return;
           if (host.window.__JE_userStatusBannerShown === reason) return;
           host.window.__JE_userStatusBannerShown = reason ?? null;
-          const raw = export22(status.message) && status.message || (reason && BANNER_REASONS.includes(reason) ? JE.t(`seerr_status_${reason}`) : readFailureText(null, JE.t, JE.helpers?.isAdmin?.() === true));
+          const raw = export24(status.message) && status.message || (reason && BANNER_REASONS.includes(reason) ? JE.t(`seerr_status_${reason}`) : readFailureText(null, JE.t, JE.helpers?.isAdmin?.() === true));
           if (typeof JE.toast === "function") JE.toast(escapeHtml(raw), 6e3, { failed: true });
-          else console.warn(`${LOG} ${raw}`);
+          else console.warn(`${LOG2} ${raw}`);
         } catch (error) {
-          console.debug(`${LOG} surfaceUserStatusBanner threw:`, error);
+          console.debug(`${LOG2} surfaceUserStatusBanner threw:`, error);
         }
       },
       shouldShowAdvanced() {
-        return !!JE.pluginConfig?.JellyseerrShowAdvanced && cachedUserStatus?.canRequestAdvanced === true;
+        return !!JE.pluginConfig?.JellyseerrShowAdvanced && mayChooseOptions;
       },
+      canSetRequestUser: () => !!JE.helpers?.isAdmin?.() && cachedUserStatus?.canSetRequestUser !== false,
       willAutoApprove(mediaType, is4k) {
         const status = cachedUserStatus?.autoApprove;
         if (!status) return false;
@@ -676,10 +708,10 @@ ${beginning}`);
           const language = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(browserLanguage) ? browserLanguage : "en";
           const fetchOptions = { skipCache };
           if (signal) fetchOptions.signal = signal;
-          return await read(`/search?query=${encodeURIComponent(query)}&page=${page}&language=${language}`, export12, fetchOptions);
+          return await read(`/search?query=${encodeURIComponent(query)}&page=${page}&language=${language}`, export13, fetchOptions);
         } catch (error) {
           if (isAbortError(error) || throwOnError) throw error;
-          console.error('%s Search failed for query "%s":', LOG, query, error);
+          console.error('%s Search failed for query "%s":', LOG2, query, error);
           return { results: [], totalResults: 0 };
         }
       },
@@ -688,13 +720,13 @@ ${beginning}`);
         const fetchOptions = signal ? { signal } : {};
         try {
           const seerr = await read(`/movie/${segment(tmdbId)}`, detailsOrNull, fetchOptions);
-          const c = export21(seerr) && export17(seerr.collection) ? seerr.collection : null;
+          const c = export23(seerr) && export18(seerr.collection) ? seerr.collection : null;
           if (c?.id) return { id: c.id, name: c.name ?? null, posterPath: c.posterPath ?? null, backdropPath: c.backdropPath ?? null };
           if (JE.pluginConfig?.TmdbEnabled) return export2(await tmdbGet(`/movie/${segment(tmdbId)}`, fetchOptions));
           return null;
         } catch (error) {
           if (isAbortError(error)) throw error;
-          console.debug(`${LOG} No collection found for movie ${tmdbId}:`, error);
+          console.debug(`${LOG2} No collection found for movie ${tmdbId}:`, error);
           return null;
         }
       },
@@ -716,16 +748,16 @@ ${beginning}`);
             const fetchOptions = { skipCache: true };
             if (signal) fetchOptions.signal = signal;
             const data = await get(`/movie-collections?ids=${chunk.join(",")}`, fetchOptions);
-            const answers = export21(data) && export21(data.results) ? data.results : {};
+            const answers = export23(data) && export23(data.results) ? data.results : {};
             for (const [key, collection] of Object.entries(answers)) {
               const id = Number(key);
               if (!Number.isInteger(id)) continue;
               if (!collection) answered.set(id, null);
-              else if (export19(collection)) answered.set(id, collection);
+              else if (export21(collection)) answered.set(id, collection);
             }
           }
         } catch (error) {
-          if (!isAbortError(error)) console.debug(`${LOG} Collection lookup failed:`, error);
+          if (!isAbortError(error)) console.debug(`${LOG2} Collection lookup failed:`, error);
         }
         if (keeps()) answered.forEach((collection, id) => rememberMovieCollection(id, collection));
         results.forEach((item, i) => {
@@ -741,18 +773,18 @@ ${beginning}`);
           return await read(`/tv/${segment(tmdbId)}`, detailsOrNull, readOptions(options));
         } catch (error) {
           if (options?.throwOnError) throw error;
-          console.error(`${LOG} Failed to fetch TV show details for TMDB ID ${tmdbId}:`, error);
+          console.error(`${LOG2} Failed to fetch TV show details for TMDB ID ${tmdbId}:`, error);
           return null;
         }
       },
       async fetchSonarrLookup(tmdbId) {
-        return read(`/sonarr/lookup/${segment(tmdbId)}`, export15);
+        return read(`/sonarr/lookup/${segment(tmdbId)}`, export16);
       },
       async fetchTvSeasonDetails(tmdbId, seasonNumber, options) {
         try {
           return await read(`/tv/${segment(tmdbId)}/season/${segment(seasonNumber)}`, detailsOrNull, readOptions(options));
         } catch (error) {
-          console.debug(`${LOG} Failed to fetch season ${seasonNumber} for TMDB ID ${tmdbId}:`, error);
+          console.debug(`${LOG2} Failed to fetch season ${seasonNumber} for TMDB ID ${tmdbId}:`, error);
           return null;
         }
       },
@@ -760,7 +792,7 @@ ${beginning}`);
         try {
           return detailsOrNull(await tmdbGet(`/tv/${segment(tmdbId)}`, readOptions(options)));
         } catch (error) {
-          console.debug(`${LOG} Failed to fetch TMDB TV details for ID ${tmdbId}:`, error);
+          console.debug(`${LOG2} Failed to fetch TMDB TV details for ID ${tmdbId}:`, error);
           return null;
         }
       },
@@ -776,17 +808,17 @@ ${beginning}`);
           }
           return rules;
         } catch (error) {
-          console.error(`${LOG} Failed to fetch override rules:`, error);
+          console.error(`${LOG2} Failed to fetch override rules:`, error);
           return cachedOverrideRules || [];
         }
       },
       async getCurrentJellyseerrUserId() {
         try {
-          const status = await api.checkUserStatus();
+          const status = await api.checkUserStatus({ again: true });
           const id = status?.jellyseerrUserId;
           return id || id === 0 ? String(id) : null;
         } catch (error) {
-          console.warn(`${LOG} Failed to get current Seerr user ID:`, error);
+          console.warn(`${LOG2} Failed to get current Seerr user ID:`, error);
           return null;
         }
       },
@@ -795,12 +827,12 @@ ${beginning}`);
         requestDefaultsReadAt.set(mediaType, Date.now());
         void api.fetchOverrideRules().then((rules) => rules.length ? read(serverListing(mediaType), export7) : null).catch(() => void 0);
       },
-      async evaluateOverrideRules(mediaData, mediaType, is4k = false) {
+      async evaluateOverrideRules(mediaData, mediaType, is4k = false, userId, seerr) {
         if (is4k || !mediaData) return null;
         try {
           const rules = await api.fetchOverrideRules();
           if (!rules || rules.length === 0) {
-            console.debug(`${LOG} No override rules configured`);
+            console.debug(`${LOG2} No override rules configured`);
             return null;
           }
           const servers = await read(serverListing(mediaType), export7).catch(() => null);
@@ -809,17 +841,20 @@ ${beginning}`);
           const serviceIdKey = mediaType === "movie" ? "radarrServiceId" : "sonarrServiceId";
           if (!rules.some((rule2) => rule2[serviceIdKey] === defaultServer.id)) return null;
           const media = ruleMedia(mediaData);
-          const id = export21(mediaData) ? mediaData.id : void 0;
-          if (mediaType === "tv" && media.keywordIds === null && (export20(id) || export22(id)) && id) {
+          const id = export23(mediaData) ? mediaData.id : void 0;
+          if (mediaType === "tv" && media.keywordIds === null && (export22(id) || export24(id)) && id) {
             media.keywordIds = ruleKeywordIds(await api.fetchTvShowDetails(id));
           }
-          const match = await matchOverrideRule(rules, media, mediaType, defaultServer.id, () => api.getCurrentJellyseerrUserId());
+          const match = await matchOverrideRule(rules, media, mediaType, defaultServer.id, async () => {
+            if (userId === void 0) return api.getCurrentJellyseerrUserId();
+            return !seerr || (await api.checkUserStatus({ again: true })).seerr === seerr ? String(userId) : null;
+          });
           if (!match) {
-            console.debug(`${LOG} No matching override rules found`);
+            console.debug(`${LOG2} No matching override rules found`);
             return null;
           }
           const { rule, settings } = match;
-          console.debug(`${LOG} Matched override rule ${String(rule.id)}:`, {
+          console.debug(`${LOG2} Matched override rule ${String(rule.id)}:`, {
             language: rule.language,
             genre: rule.genre,
             profileId: rule.profileId,
@@ -827,7 +862,7 @@ ${beginning}`);
           });
           return settings;
         } catch (error) {
-          console.error(`${LOG} Error evaluating override rules:`, error);
+          console.error(`${LOG2} Error evaluating override rules:`, error);
           return null;
         }
       },
@@ -869,49 +904,51 @@ ${beginning}`);
         try {
           return await readIssue(`/${segment(issueId)}`, detailsOrNull);
         } catch (error) {
-          console.warn(`${LOG} Failed to fetch issue ${issueId}:`, error);
+          console.warn(`${LOG2} Failed to fetch issue ${issueId}:`, error);
           return null;
         }
       },
       // Upstream 5421beaa: comment on, close or reopen an issue.
-      async replyToIssue(issueId, message) {
-        await postIssue(`/${segment(issueId)}/comment`, { message });
+      async replyToIssue(issueId, message, database) {
+        await postIssue(`/${segment(issueId)}/comment`, { message }, database);
       },
-      async setIssueStatus(issueId, status) {
-        await postIssue(`/${segment(issueId)}/status`, { status });
+      async setIssueStatus(issueId, status, database) {
+        await postIssue(`/${segment(issueId)}/status`, { status }, database);
       },
       async fetchAdvancedRequestData(mediaType) {
         const serverType = mediaType === "movie" ? "radarr" : "sonarr";
+        const { seerr } = dropped ? await api.checkUserStatus() : cachedUserStatus ?? {};
         const listed = await read(`/${serverType}`, export7);
         const servers = await Promise.all(listed.map(async (server) => {
           try {
-            const record = await read(`/${serverType}/${server.id}`, export13);
+            const record = await read(`/${serverType}/${server.id}`, export14);
             return {
               ...server,
               ...export4(record.server),
               qualityProfiles: export9(record.profiles),
               rootFolders: export5(record.rootFolders),
-              tags: export14(record.tags)
+              tags: export15(record.tags)
             };
           } catch (error) {
-            console.error(`${LOG} Could not fetch details for ${serverType} server ID ${server.id}:`, error);
+            console.error(`${LOG2} Could not fetch details for ${serverType} server ID ${server.id}:`, error);
             return { ...server, unread: true, qualityProfiles: [], rootFolders: [], tags: [] };
           }
         }));
         const currentUserId = positiveInteger(cachedUserStatus?.jellyseerrUserId);
-        return export1({ servers, users: await requestableUsers(), currentUserId });
+        return export1({ servers, ...await requestableUsers.first(), currentUserId, seerr });
       },
+      fetchRequestableUsers: () => requestableUsers.all(),
       async fetchUserQuota(options = {}) {
         if (host.liveBridge()?.pluginConfig?.JellyseerrShowQuotaInfo === false) return null;
         try {
-          const quota = await read("/quota", (answer) => export23(answer) && ("movie" in answer || "tv" in answer) ? answer : null, readOptions(options));
+          const quota = await read("/quota", (answer) => export25(answer) && ("movie" in answer || "tv" in answer) ? answer : null, readOptions(options));
           if (quota) return quota;
-          console.warn(`${LOG} Quota response was not a quota document`);
+          console.warn(`${LOG2} Quota response was not a quota document`);
           return null;
         } catch (error) {
           const status = errorStatus(error);
-          if (status === 404 || status === 503) console.debug(`${LOG} Quota fetch failed:`, error);
-          else console.warn(`${LOG} Quota fetch failed:`, error);
+          if (status === 404 || status === 503) console.debug(`${LOG2} Quota fetch failed:`, error);
+          else console.warn(`${LOG2} Quota fetch failed:`, error);
           return null;
         }
       },
@@ -922,7 +959,7 @@ ${beginning}`);
           if (keeps()) lastRequestSettings = settings;
           return settings;
         } catch (error) {
-          console.warn(`${LOG} Failed to fetch request settings:`, error);
+          console.warn(`${LOG2} Failed to fetch request settings:`, error);
           return lastRequestSettings || { partialRequestsEnabled: false, enableSpecialEpisodes: false };
         }
       },
@@ -931,11 +968,11 @@ ${beginning}`);
         try {
           const config = host.liveBridge()?.pluginConfig;
           if (!config) {
-            console.debug(`${LOG} Plugin config not loaded yet`);
+            console.debug(`${LOG2} Plugin config not loaded yet`);
             return false;
           }
           if (!config.AddRequestedMediaToWatchlist || !config.JellyseerrEnabled) {
-            console.debug(`${LOG} Watchlist auto-add is disabled (AddRequestedMediaToWatchlist: ${String(config.AddRequestedMediaToWatchlist)}, JellyseerrEnabled: ${String(config.JellyseerrEnabled)})`);
+            console.debug(`${LOG2} Watchlist auto-add is disabled (AddRequestedMediaToWatchlist: ${String(config.AddRequestedMediaToWatchlist)}, JellyseerrEnabled: ${String(config.JellyseerrEnabled)})`);
             return false;
           }
           const id = parseInt(String(tmdbId), 10);
@@ -948,7 +985,7 @@ ${beginning}`);
           }
           return true;
         } catch (error) {
-          console.error(`${LOG} Error adding the request to the Seerr watchlist:`, error);
+          console.error(`${LOG2} Error adding the request to the Seerr watchlist:`, error);
           return false;
         }
       },
@@ -958,15 +995,15 @@ ${beginning}`);
           const issueType = parseInt(String(problemType), 10) || 4;
           let details = null;
           try {
-            if (mediaType === "movie" || mediaType === "tv") details = await read(`/${mediaType}/${segment(mediaId)}`, detailsOrNull);
+            if (mediaType === "movie" || mediaType === "tv") details = await read(`/${mediaType}/${segment(mediaId)}`, detailsOrNull, { skipCache: true, ...fromDatabase("?") });
           } catch (error) {
             throw new RequestNotSentError("unread", error instanceof Error ? error.message : String(error), errorStatus(error));
           }
-          const mediaInfo = export21(details) && export21(details.mediaInfo) ? details.mediaInfo : null;
+          const mediaInfo = export23(details) && export23(details.mediaInfo) ? details.mediaInfo : null;
           const internalId = mediaInfo ? positiveInteger(mediaInfo.id) : null;
           if (!internalId) throw new RequestNotSentError("unread", `Could not find Jellyseerr media id (mediaInfo.id) for TMDB id ${mediaId} (${mediaType})`);
           if (!origin.current()) throw new RequestNotSentError("identity-changed", "The signed-in account changed before the issue was sent");
-          console.debug(`${LOG} Retrieved internal media id for issue report:`, internalId);
+          console.debug(`${LOG2} Retrieved internal media id for issue report:`, internalId);
           const body = {
             mediaId: internalId,
             issueType,
@@ -974,12 +1011,12 @@ ${beginning}`);
             problemEpisode: parseInt(String(problemEpisode), 10) || 0,
             message: message || ""
           };
-          console.debug(`${LOG} Sending issue report with body:`, body);
-          const result = await postIssue("", body);
-          console.debug(`${LOG} Issue reported for Seerr media ID ${internalId} (TMDB ${mediaId}, ${mediaType}): ${String(problemType)}`);
+          console.debug(`${LOG2} Sending issue report with body:`, body);
+          const result = await postIssue("", body, mediaInfo?.seerrDatabase);
+          console.debug(`${LOG2} Issue reported for Seerr media ID ${internalId} (TMDB ${mediaId}, ${mediaType}): ${String(problemType)}`);
           return result;
         } catch (error) {
-          console.error(`${LOG} Failed to report issue for TMDB ID ${mediaId}:`, error);
+          console.error(`${LOG2} Failed to report issue for TMDB ID ${mediaId}:`, error);
           throw error;
         }
       },
@@ -992,7 +1029,7 @@ ${beginning}`);
           return await read(`/movie/${segment(tmdbId)}`, detailsOrNull, readOptions(options));
         } catch (error) {
           if (options?.throwOnError) throw error;
-          console.error(`${LOG} Failed to fetch movie details for TMDB ID ${tmdbId}:`, error);
+          console.error(`${LOG2} Failed to fetch movie details for TMDB ID ${tmdbId}:`, error);
           return null;
         }
       },
@@ -1001,7 +1038,7 @@ ${beginning}`);
           return await read(`/collection/${segment(collectionId)}`, detailsOrNull);
         } catch (error) {
           if (options?.throwOnError) throw error;
-          console.error(`${LOG} Failed to fetch collection details for ID ${collectionId}:`, error);
+          console.error(`${LOG2} Failed to fetch collection details for ID ${collectionId}:`, error);
           return null;
         }
       },
@@ -1015,7 +1052,7 @@ ${beginning}`);
           const slider = onFresh && managed ? await managed(`/JellyfinEnhanced/jellyseerr${path}`, "recommendations", { onFresh, check, kept: true }) : await get(path);
           return Array.isArray(slider) ? slider : null;
         } catch (error) {
-          console.error(`${LOG} Failed to fetch genre slider for ${type}:`, error);
+          console.error(`${LOG2} Failed to fetch genre slider for ${type}:`, error);
           return null;
         }
       },
@@ -1057,6 +1094,7 @@ ${beginning}`);
     }
     JE.session?.onUserChange("jellyseerr-api", () => {
       drop();
+      mayChooseOptions = false;
       host.window.__JE_userStatusBannerShown = null;
     });
     JE.live?.feature({ name: "seerr-api", first: true, answers: true, config: ["JellyseerrEnabled", "JellyseerrAutoImportUsers", "ElsewhereUseSeerrRegion"], apply: drop });

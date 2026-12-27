@@ -344,7 +344,7 @@
       const skipTitleStop = watchButton && JE.core?.ui?.isTvLayout?.() ? ' tabindex="-1"' : "";
       const titleHtml = item.jellyfinMediaId && !(item.untitled && !item.title) ? `<a class="je-request-title je-request-title-link" href="#/details?id=${encodeURIComponent(item.jellyfinMediaId)}" data-media-id="${escapeHtml2(item.jellyfinMediaId)}"${skipTitleStop}>${titleContent}</a>` : `<div class="je-request-title">${titleContent}</div>`;
       return `
-            <div class="je-request-card${item.isOrphaned ? " je-request-card-orphaned" : ""}" ${itemKey(item)}>
+            <div class="je-request-card${item.isOrphaned ? " je-request-card-orphaned" : ""}" ${itemKey(item)}${state.requestsDatabase ? ` data-seerr="${escapeHtml2(state.requestsDatabase)}"` : ""}>
                 <div class="je-request-poster-col">
                     ${posterHtml}
                     ${externalLinksHtml}

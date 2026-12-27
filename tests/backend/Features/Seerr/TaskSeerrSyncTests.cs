@@ -135,7 +135,8 @@ public class TaskSeerrSyncTests
         data.Setup(d => d.GetUserData(allowed, otherUsersMovie)).Returns(new UserItemData { Key = "other", Likes = false });
         data.AnswersBatches();
         var writes = 0;
-        data.Setup(d => d.SaveUserData(allowed, movie, It.Is<UserItemData>(saved => saved.Likes == true), MediaBrowser.Model.Entities.UserDataSaveReason.UpdateUserRating, It.IsAny<CancellationToken>())).Callback(() => writes++);
+        data.Setup(d => d.SaveUserData(allowed, movie, It.Is<UserItemData>(saved => saved.Likes == true), MediaBrowser.Model.Entities.UserDataSaveReason.UpdateUserRating, It.IsAny<CancellationToken>()))
+            .Callback((User _, BaseItem _, UserItemData saved, MediaBrowser.Model.Entities.UserDataSaveReason _, CancellationToken _) => { writes++; userData.TakeOver(saved); });
         var identities = new List<string>();
         using var cts = new CancellationTokenSource();
         using var transport = new IntegrationTransport((request, _) =>

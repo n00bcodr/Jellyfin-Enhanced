@@ -1,5 +1,6 @@
 import type { SeerrDetailsBridge } from '../../host-details';
 import { SEERR_LOG } from '../../host-details';
+import { measureAgain } from '../../../shared/scroller';
 import { record } from '../domain/json';
 
 /**
@@ -500,10 +501,14 @@ export function createScrollEngine(JE: SeerrDetailsBridge) {
             // The row can shrink with no input on it: a card hidden through the hide dialog,
             // or cards taken out of the track. Re-arm the poll to refill on its next tick.
             listen(window, 'je-hidden-content-changed', armPoll);
-            const track = section.querySelector(trackSelector);
+            const track = section.querySelector(trackSelector), row = section.querySelector(scrollerSelector);
+            // Jellyfin's arrows end at the last card it knows of. (Now too: a refresh exchanges the cards while nothing watches.)
+            let frame = 0;
+            const measureRow = () => { frame ||= requestAnimationFrame(() => { frame = 0; if (row) measureAgain(row); }); };
+            measureRow();
             if (track && typeof MutationObserver !== 'undefined') {
                 // The track's own children only: no subtree, no attributes.
-                const trackObserver = new MutationObserver(() => armPoll());
+                const trackObserver = new MutationObserver(() => { armPoll(); measureRow(); });
                 trackObserver.observe(track, { childList: true });
                 listeners.push(() => trackObserver.disconnect());
             }

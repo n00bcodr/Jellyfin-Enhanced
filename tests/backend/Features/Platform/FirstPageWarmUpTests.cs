@@ -15,6 +15,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Globalization;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
@@ -43,6 +44,8 @@ public class FirstPageWarmUpTests
             .Select(name => typeof(JeMediaTagsController).GetField(name, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!).Select(field => (field, field.GetValue(null)))];
         public readonly Mock<IUserManager> Users = new();
         public readonly ConcurrentQueue<(string Route, string Caller, string? Outcome)> Asked = new();
+        /// <summary>The request each of them was, and what work it left running would still see of it.</summary>
+        public readonly ConcurrentQueue<(string? Address, ExecutionContext Left)> Requests = new();
         public readonly Guid Film = Guid.NewGuid();
         public volatile bool Ready = true;
         public bool HasTitles = true;
@@ -63,9 +66,9 @@ public class FirstPageWarmUpTests
             var jellyfin = new Mock<IServerApplicationHost>();
             jellyfin.SetupGet(host => host.CoreStartupHasCompleted).Returns(() => { Interlocked.Increment(ref Looks); return Ready; });
             var maintenance = new MaintenanceModeService(Users.Object, Mock.Of<ISessionManager>(), core.Paths.Object, core.Logger);
-            var collection = new ServiceCollection().AddLogging().AddSingleton(new System.Diagnostics.DiagnosticListener("JE.Tests"))
+            var collection = new ServiceCollection().AddLogging().AddHttpContextAccessor().AddSingleton(new System.Diagnostics.DiagnosticListener("JE.Tests"))
                 .AddSingleton(life.Object).AddSingleton(jellyfin.Object).AddSingleton(core.Manager).AddSingleton(Users.Object).AddSingleton(library.Object).AddSingleton(Tags);
-            collection.AddControllers(mvc => mvc.Filters.Add(new Noted(Asked))).AddApplicationPart(typeof(Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced).Assembly);
+            collection.AddControllers(mvc => mvc.Filters.Add(new Noted(Asked, Requests))).AddApplicationPart(typeof(Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced).Assembly);
             collection.AddSingleton<IControllerActivator>(new Activator(type => ApiAssetTests.Controller(type, core, maintenance, core.Manager, Users.Object, library.Object, Tags, _outside)));
             _services = collection.BuildServiceProvider();
             new ScriptInjectionStartupFilter(core.Logger).Configure(_ => { })(new ApplicationBuilder(_services));
@@ -93,6 +96,14 @@ public class FirstPageWarmUpTests
             return new FirstPageWarmUp(_services, _fixture.Core.Logger, CancellationToken.None).RunAsync();
         }
 
+        /// <summary>The address of the request that work with this context belongs to now.</summary>
+        public string? AddressIn(ExecutionContext work)
+        {
+            string? address = null;
+            ExecutionContext.Run(work, _ => address = _services.GetRequiredService<IHttpContextAccessor>().HttpContext?.Request.Path.Value, null);
+            return address;
+        }
+
         public string[] Files() => [.. Directory.EnumerateFileSystemEntries(_fixture.Core.ConfigRoot, "*", SearchOption.AllDirectories).Select(path => path + (File.Exists(path) ? File.ReadAllText(path) : "")).Order()];
 
         public void Dispose()
@@ -118,10 +129,11 @@ public class FirstPageWarmUpTests
         }
 
         // Around the action: what was asked, for whom, and what came of it (none when the test's server has not what it needs).
-        private sealed class Noted(ConcurrentQueue<(string, string, string?)> asked) : IAsyncActionFilter
+        private sealed class Noted(ConcurrentQueue<(string, string, string?)> asked, ConcurrentQueue<(string?, ExecutionContext)> requests) : IAsyncActionFilter
         {
             public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
             {
+                requests.Enqueue((context.HttpContext.RequestServices.GetRequiredService<IHttpContextAccessor>().HttpContext?.Request.Path.Value, ExecutionContext.Capture()!));
                 var done = await next();
                 var user = context.HttpContext.User;
                 asked.Enqueue((context.ActionDescriptor.AttributeRouteInfo!.Template!["JellyfinEnhanced/".Length..] + context.HttpContext.Request.QueryString,
@@ -151,6 +163,22 @@ public class FirstPageWarmUpTests
         Assert.All(server.Asked, asked => Assert.Equal($"Administrator {admin.Id:N}", asked.Caller));
         Assert.Equal(files, server.Files());
         Assert.Empty(server.AskedOutside);
+    }
+
+    /// <summary>
+    /// Some of JE's code runs only for a request to JE (<c>RememberedUsers</c>): the first visitor would wait for it, had the
+    /// start not asked as one. Each ends like a visitor's, so that nothing later on the server passes for a request to JE.
+    /// </summary>
+    [Fact]
+    public async Task WhatTheStartAsksAreRequestsToJeThatEnd()
+    {
+        using var server = new Server();
+        server.Person(administrator: true, withSettings: true);
+
+        await server.RunAsync();
+
+        Assert.Equal(server.Asked.Select(asked => "/JellyfinEnhanced/" + asked.Route.Split('?')[0]), server.Requests.Select(request => request.Address));
+        Assert.All(server.Requests, request => Assert.Null(server.AddressIn(request.Left)));
     }
 
     // Asked without titles the route answers with the tags of the whole library, as web pages of the release before want them.

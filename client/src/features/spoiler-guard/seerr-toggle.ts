@@ -104,7 +104,7 @@ const owner = own(JE, 'seerr-toggle', false);
                 };
             };
             if (enable) answers.press({
-                key, state: true, failed,
+                key, state: true, own: true, failed,
                 show() {
                     if (content && uncovered) shield(content, JE, internal.getUserPrefs(), kindOf(mediaType));
                     return drawn();
@@ -116,7 +116,7 @@ const owner = own(JE, 'seerr-toggle', false);
                 }
             });
             else answers.press({
-                key, state: false, failed, show: drawn,
+                key, state: false, own: true, failed, show: drawn,
                 async send() {
                     const result = await internal.disableForTmdb(mediaType, tmdbId);
                     // The server's list reaches what a TMDB id can't: an item without one, and a title held twice, where that

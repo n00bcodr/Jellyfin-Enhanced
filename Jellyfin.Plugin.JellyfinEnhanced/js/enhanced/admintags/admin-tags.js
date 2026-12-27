@@ -396,7 +396,23 @@
       list: "Recommended: corners, compact (quality, status and rating, up to 2 each)"
     },
     styleTarget: { web: "Web", native: "Native posters", both: "Both" },
-    colourTarget: { web: "Web only", native: "Native posters only", both: "Web + native posters" }
+    colourTarget: { web: "Web only", native: "Native posters only", both: "Web + native posters" },
+    // Fields an editor of several controls writes: what stands above it.
+    editor: {
+      TagGroupScopes: "Where to show",
+      TagLayouts: "Group placement",
+      TagGroupOrder: "Group placement",
+      TagGroupCaps: "Group placement",
+      TagShapeOverrides: "Card shapes",
+      TagLookRules: "Default tag look rules",
+      TagLookItemOverrides: "Server-wide item looks",
+      TagStyleOverrides: "Tag colours and text",
+      TagStylePreset: "Tag colours and text",
+      TagHiddenValues: "Tag colours and text",
+      TagTextOverrides: "Tag colours and text",
+      TagCacheExcludedLibraryIds: "Libraries to exclude",
+      ClearLocalStorageTimestamp: "Clear all browser caches"
+    }
   };
   function word(table, key) {
     return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : void 0;
@@ -568,6 +584,15 @@
   }
 
   // client/src/features/media-tags/admin/preview-mount.ts
+  function previewPlugin(config, shared) {
+    const rules = Array.isArray(config.CustomTagRules) ? config.CustomTagRules : [];
+    return {
+      ...config,
+      CustomTagRules: rules.map((rule, i) => ({ ...typeof rule === "object" ? rule : {}, Id: `preview:${i}` })),
+      TagHiddenAgeRatings: shared?.TagHiddenAgeRatings ?? [],
+      QualityTagImages: shared?.QualityTagImages ?? null
+    };
+  }
   function mountPreview(root, create, options) {
     const mount2 = must(root, ".je-ta-preview-mount");
     const preview = create(mount2, options);
@@ -611,10 +636,10 @@
 
   // client/src/features/media-tags/admin/page.ts
   function fieldName(sections2, key) {
-    for (const s of sections2) {
-      for (const f of s.fields || []) {
-        if (f.key === key || f.orderKey === key) return fmt(f.label);
-      }
+    const editor = word(WORDS.editor, key);
+    if (editor) return editor;
+    for (const f of sections2.flatMap((s) => s.fields || [])) {
+      if (f.key === key || f.orderKey === key) return fmt(f.label);
     }
     return key.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
   }
@@ -1089,8 +1114,7 @@
     function drawPreview() {
       const createPreview = settingsUi(JE2())?.createTagPreview;
       if (disposed || preview || typeof createPreview !== "function") return;
-      const plugin = () => ({ ...config, QualityTagImages: JE2().pluginConfig?.QualityTagImages ?? null });
-      preview = mountPreview(root, createPreview, { source: () => ({ settings: deps.seedUser(config), plugin: plugin() }) });
+      preview = mountPreview(root, createPreview, { source: () => ({ settings: deps.seedUser(config), plugin: previewPlugin(config, JE2().pluginConfig) }) });
       syncSpotlight();
     }
     if (phone?.matches) requestAnimationFrame(() => setTimeout(drawPreview, 0));
@@ -2036,6 +2060,7 @@ ${text}`));
     sections,
     registerSection,
     pageFields,
+    settingLabel: (key) => pageFields().has(key) ? fieldName(sections, key) : void 0,
     seedUser,
     pageUrl,
     mainPageUrl,

@@ -81,7 +81,7 @@ const owner = own(JE, 'detail-button', true);
             if (isHere()) unshield(page);
         };
         answers.press({
-            key, state: enable,
+            key, state: enable, own: true,
             show() {
                 if (uncovered) {
                     cover?.shield.end();

@@ -7,9 +7,10 @@ import { panelHost, registry, settingsPanelContext, type PanelBridge } from './h
 import type { PanelContext } from './context';
 import { queryElement, queryElements } from '../shared/dom';
 import { isQuestionMark } from '../shared/latin-combo';
+import { isTvBackKey } from '../../core/ui/tv-back';
 import { overrideFor, rejectsBinding } from './shortcut-rules';
 
-type Deps = Pick<PanelBridge, 'internals' | 'pluginConfig' | 'userConfig' | 'state' | 't' | 'saveUserSettings' | 'keyCombo'>;
+type Deps = Pick<PanelBridge, 'internals' | 'pluginConfig' | 'userConfig' | 'state' | 't' | 'saveUserSettings' | 'keyCombo' | 'core'>;
 
 function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
     const internal = registry(JE);
@@ -138,8 +139,9 @@ function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPanelContex
                 e.preventDefault();
                 e.stopPropagation();
 
-                if (e.key === 'Escape') {
+                if (isTvBackKey(e)) {
                     leaveEditMode();
+                    JE.core?.ui?.swallowTvBack?.();
                     return;
                 }
 

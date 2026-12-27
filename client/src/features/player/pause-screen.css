@@ -121,6 +121,22 @@
               filter: brightness(80%);
             }
 
+            /* The slot for other plugins (pause-extensions.ts): in the disc's place while it holds anything */
+            #pause-screen-extensions {
+              position: absolute;
+              top: 50vh;
+              right: var(--pause-screen-disc-right);
+              transform: translateY(-50%);
+              box-sizing: border-box;
+              width: var(--pause-screen-disc-w);
+              max-height: 70vh;
+              overflow-y: auto;
+              font-size: var(--pause-screen-text-size);
+              z-index: 1;
+            }
+            #pause-screen-extensions:empty { display: none; }
+            #pause-screen-extensions:not(:empty) ~ #pause-screen-disc { display: none; }
+
             @keyframes pause-screen-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
             /* Progress UI */
@@ -242,6 +258,7 @@
               #pause-screen-disc {
                 display: none; /* Hide disc on mobile layouts */
               }
+              #pause-screen-extensions { display: none; } /* no room beside the centred text */
               /* Three times side by side with room for their dots do not fit: each keeps to one line, apart without dots */
               #pause-screen-progress-meta { flex-wrap: wrap; justify-content: space-between; column-gap: 1em; }
               #pause-screen-progress-meta span { white-space: nowrap; }
@@ -262,6 +279,15 @@
               }
               #pause-screen-plot { height: 35vh; }
               #pause-screen-disc { display: block; } /* Show disc again in landscape */
+              #pause-screen-extensions { display: block; font-size: .85rem; }
+            }
+
+            /* A small phone held sideways: what is centred in the window would reach under a filled slot. It is centred beside it. */
+            @media (max-width: 768px) and (max-height: 500px) and (orientation: landscape) {
+              .pause-screen-extended #pause-screen-logo,
+              .pause-screen-extended #pause-screen-details,
+              .pause-screen-extended #pause-screen-plot { left: 38vw; max-width: 64vw; }
+              .pause-screen-extended #pause-screen-progress-wrap { width: 64vw; }
             }
 
             /* Reduced motion: stop spin */

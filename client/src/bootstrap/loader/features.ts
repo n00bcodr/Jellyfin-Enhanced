@@ -91,6 +91,16 @@ export function groupHasEnabledFeature(JE: LoaderNamespace, id: string): boolean
     return FEATURE_INITIALIZERS.some(([group, , condition]) => group === id && (!condition || !!condition(config, settings)));
 }
 
+/** Start the feature at this path, if it is here. One that throws takes no other with it: the console names it, and the caller goes on. */
+export function startFeature(JE: LoaderNamespace, path: string): void {
+    const { owner, value } = readExport(JE, path);
+    try {
+        if (typeof value === 'function') Reflect.apply(value, owner, []);
+    } catch (error) {
+        console.error(`🪼 Jellyfin Enhanced: '${path}' threw while starting.`, error);
+    }
+}
+
 /**
  * Per-user tag toggles can differ between users, and the boot-time conditional
  * initialization only ran for the first user. These initializers are idempotent, so
@@ -99,8 +109,7 @@ export function groupHasEnabledFeature(JE: LoaderNamespace, id: string): boolean
  */
 export function reinitializeUserTags(JE: LoaderNamespace): void {
     for (const [group, path, condition] of FEATURE_INITIALIZERS) {
-        const { owner, value } = readExport(JE, path);
-        if (group === 'tags' && path.endsWith('Tags') && typeof value === 'function' && condition?.(JE.pluginConfig || {}, JE.currentSettings || {})) Reflect.apply(value, owner, []);
+        if (group === 'tags' && path.endsWith('Tags') && condition?.(JE.pluginConfig || {}, JE.currentSettings || {})) startFeature(JE, path);
     }
 }
 
@@ -115,9 +124,9 @@ export function featureStarts(JE: LoaderNamespace, ids: readonly string[], known
     return FEATURE_INITIALIZERS.filter(([group]) => ids.includes(known(group) ? group : 'core')).map(([, path, condition]) => () => {
         if (onlyNew && ran.has(path)) return;
         if (condition && !condition(JE.pluginConfig || {}, JE.currentSettings || {})) return;
-        const { owner, value } = readExport(JE, path);
+        const { value } = readExport(JE, path);
         if (typeof value !== 'function' || lazyGroupOf(value)) return;
         ran.add(path);
-        Reflect.apply(value, owner, []);
+        startFeature(JE, path);
     });
 }

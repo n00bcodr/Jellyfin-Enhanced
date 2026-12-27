@@ -1,6 +1,6 @@
 import type { PageModules } from './modules';
 import { needControl, needHtml, showText } from './dom';
-import { agoText, canUndoAlone, entryName, shownValues, type HistoryEntry } from '../domain/settings-history';
+import { agoText, canUndoAlone, changedIn, entryName, shownValues, type HistoryEntry } from '../domain/settings-history';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
 export type ChangesViewDeps = Pick<PageModules, 'context' | 'autosave' | 'settingLabels'>;
@@ -112,7 +112,7 @@ export function createChangesView(m: ChangesViewDeps) {
     function row(entry: HistoryEntry, index: number): HTMLElement {
         const line = make('div', 'je-changes-row');
         const what = make('div', 'je-changes-what');
-        what.title = Object.keys(entry.fields).map(labelOf).join(', ');
+        what.title = m.settingLabels.labelsOf(changedIn(entry)).join(', ');
         what.append(make('b', '', entryName(entry, labelOf)));
         const where = make('small', '', entry.where ? entry.where + ' · ' : '');
         const when = make('time', '', agoText(entry.at, Date.now()));

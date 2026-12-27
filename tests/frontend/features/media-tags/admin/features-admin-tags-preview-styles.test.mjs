@@ -66,6 +66,36 @@ test('the preview shows the quality tag images, which only the public configurat
   assert.match(pictured[0].querySelector('img').src, /quality-tag-image\/4k\?v=v7$/);
 });
 
+test('the preview shows the custom tag rules on this page with their icons, and the sample label only while there are none', async t => {
+  // The page's configuration has the rules as they are stored: without the ids the public configuration adds.
+  const h = setup(t, { CustomTagsEnabled: true, CustomTagRules: [{ Match: 'tag', Value: 'strm', Label: 'Strm', Icon: 'cloud' }, { Match: 'tag', Value: 'x', Label: 'Extra', Icon: '' }] }, ['group-custom']);
+  await h.settle();
+  const chips = () => [...h.root.querySelectorAll('#jeTaPreviewBody [data-sample="movie"] .custom-tag')]
+    .map(chip => [chip.querySelector('.custom-tag-text').textContent, chip.querySelector('.custom-tag-icon')?.textContent ?? null]);
+  assert.deepEqual(chips(), [['Strm', 'cloud'], ['Extra', null]]);
+  assert.deepEqual(Object.keys(h.ctx.config.CustomTagRules[0]).sort(), ['Icon', 'Label', 'Match', 'Value'], 'the preview\'s ids stay out of the configuration');
+  // An edit that is not saved yet, too.
+  h.ctx.setMany({ CustomTagRules: [{ Match: 'tag', Value: 'x', Label: 'Extra', Icon: 'star' }] });
+  h.ctx.preview.refresh();
+  await h.settle();
+  assert.deepEqual(chips(), [['Extra', 'star']]);
+  h.ctx.setMany({ CustomTagRules: [] });
+  h.ctx.preview.refresh();
+  await h.settle();
+  assert.deepEqual(chips().map(([label]) => label), [h.JE.t('custom_tags_sample')]);
+});
+
+test('the preview leaves out hidden age ratings, whose list only the public configuration has', async t => {
+  const h = setup(t, { AgeRatingTagsEnabled: true, TagHiddenValues: { AgeRating: ['pg13'] } }, ['overview'], { TagHiddenAgeRatings: ['PG-13'] });
+  await h.settle();
+  const shown = () => [...h.root.querySelectorAll('#jeTaPreviewBody .age-rating-tag')].map(chip => chip.textContent);
+  assert.ok(shown().length > 0 && !shown().includes('PG-13'), shown().join());
+  h.JE.pluginConfig.TagHiddenAgeRatings = [];
+  h.ctx.preview.refresh();
+  await h.settle();
+  assert.ok(shown().includes('PG-13'), shown().join());
+});
+
 test('draft group changes load styles before saving; reverse defaults hide groups; hub follows personal settings', async t => {
   const h = setup(t, { StatusTagsEnabled: false, GenreTagsEnabled: false }, ['group-status', 'group-genre']);
   const preview = h.root.querySelector('#jeTaPreviewBody');

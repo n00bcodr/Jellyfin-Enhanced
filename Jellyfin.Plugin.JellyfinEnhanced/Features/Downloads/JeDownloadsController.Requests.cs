@@ -15,14 +15,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
         [HttpGet("arr/requests")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [Authorize]
-        public async Task<IActionResult> GetRequests([FromQuery] int take = 20, [FromQuery] int skip = 0, [FromQuery] string? filter = null, [FromQuery] bool userOnly = false, [FromQuery] string? fields = null)
+        public Task<IActionResult> GetRequests([FromQuery] int take = 20, [FromQuery] int skip = 0, [FromQuery] string? filter = null, [FromQuery] bool userOnly = false, [FromQuery] string? fields = null)
+            => GetRequestsAsync(take, skip, filter, userOnly, fields, onlyLast: OpensPage && JellyfinEnhanced.Instance?.Configuration is { JellyseerrDisableCache: false });
+
+        /// <param name="onlyLast">Only the last list, which needs no Seerr: so the caller's kept account is good enough for it (<see cref="SeerrDatabases"/>).</param>
+        /// <param name="taken">What the look for the last list went by: the settings can be saved meanwhile, and the whole answer is of one Seerr. Null: the present ones.</param>
+        private async Task<IActionResult> GetRequestsAsync(int take, int skip, string? filter, bool userOnly, string? fields, bool onlyLast, (long TitleGeneration, Configuration.PluginConfiguration Config)? taken = null)
         {
             take = Math.Clamp(take, 1, 200);
             skip = Math.Max(0, skip);
 
             // Before the configuration: a save replaces it first, then clears the title cache.
-            var titleGeneration = TmdbEnrichmentGeneration;
-            var config = JellyfinEnhanced.Instance?.Configuration;
+            var titleGeneration = taken?.TitleGeneration ?? TmdbEnrichmentGeneration;
+            var config = taken?.Config ?? JellyfinEnhanced.Instance?.Configuration;
             if (config == null)
                 return StatusCode(500, "Plugin configuration not available");
 
@@ -53,7 +58,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                     return BadRequest(new { message = "Jellyfin User ID was not provided in claims." });
                 }
 
-                var (jellyseerrUser, lookupFailed) = await _seerrUserLookup.FindJellyseerrUser(jellyfinUserId, config);
+                var (jellyseerrUser, lookupFailed) = await _seerrUserLookup.FindJellyseerrUser(jellyfinUserId, config, use: onlyLast ? SeerrAccountUse.Kept : SeerrAccountUse.Asked);
 
                 if (jellyseerrUser == null && lookupFailed)
                     return SeerrAccountUnavailable();
@@ -102,9 +107,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                     filterParam += $"&requestedBy={jellyseerrUser.Id}";
                 }
 
+                // Taken before the list is, so that a request in it is never taken for one of a later database.
+                var database = config.JellyseerrDisableCache
+                    ? await SeerrDatabases.MarkAsync(_httpClientFactory, config.JellyseerrUrls, config.JellyseerrApiKey, forWrite: false)
+                    : SeerrDatabases.MarkOf(config.JellyseerrUrls, config.JellyseerrApiKey);
                 // What this caller may see of the last list, and all they may do, is decided below as for a new one.
                 var query = $"?take={seerrTake}&skip={seerrSkip}{filterParam}";
                 var opening = OpensPage && !config.JellyseerrDisableCache ? SeerrRequestLists.Last(allUrls, config.JellyseerrApiKey, query, askedAs) : null;
+                if (onlyLast && opening == null) return await GetRequestsAsync(take, skip, filter, userOnly, fields, onlyLast: false, (titleGeneration, config));
                 var older = opening != null;
                 // Nothing to show yet: this page gets the list as soon as Seerr has given it, before the title details,
                 // which it is told with the whole answer it asks for at once.
@@ -112,7 +122,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
 
                 // Asked for together with the list, which neither needs: with it they would be two more waits in a row.
                 // Keys rows carry no dates, so they need neither the region nor the next air times.
-                var releaseRegionRead = keysOnly ? Task.FromResult(string.Empty) : ResolveReleaseRegionAsync(config, client, jellyfinUserId, jellyseerrUser.Id, older);
+                var releaseRegionRead = keysOnly ? Task.FromResult(string.Empty) : ResolveReleaseRegionAsync(config, client, jellyfinUserId, jellyseerrUser, older);
                 var sonarrNextAiringRead = keysOnly ? Task.FromResult(new Dictionary<int, DateTime>()) : GetSonarrNextAiringAsync(config, older, HttpContext.RequestAborted);
 
                 // Only when no address answers is it a failure (502).
@@ -455,6 +465,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                     totalPages = totalPages,
                     totalResults = totalResults,
                     canApproveRequests = canApproveRequests,
+                    seerrDatabase = database,
                     older = older
                 });
             }
@@ -496,6 +507,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
         /// <param name="outcome">For an action: it was not sent. Null for a read.</param>
         private ObjectResult SeerrAccountUnavailable(SeerrRequestOutcome? outcome = null)
             => StatusCode(502, new SeerrError { Code = SeerrErrorCode.Unreachable }.ToProxyErrorResponse(admin: false, outcome));
+
+        /// <summary>The same for an action, or that the request it names is one of another database.</summary>
+        private ObjectResult SeerrAccountUnavailable(SeerrRequestActions seerr, SeerrRequestOutcome? outcome)
+            => seerr.IsOfFormerSeerr ? StatusCode(409, SeerrNumberSource.Changed(outcome)) : SeerrAccountUnavailable(outcome);
 
         // Approved, not yet available, and past the grace period (10 min) for Radarr to pick it up. The
         // period counts from the later of createdAt and updatedAt, so a just-approved old request is not
@@ -608,6 +623,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
 
             if (options != null && options.HasValues)
             {
+                // In another Seerr, saved since they were chosen, the request, the server and the person are all others.
+                if (HasValue(options["seerr"]) && !ctx!.Seerr.Is(options["seerr"]!.ToString()))
+                {
+                    var (status, refused) = SeerrServices.NoFolder([], "The request was not approved.");
+                    return StatusCode(status, refused);
+                }
+
                 var (current, readFailure) = await ctx!.Seerr.ReadAsync(requestId, ctx.SeerrUserId);
                 if (current == null)
                     return SeerrFailed(readFailure!.BeforeAnyWrite());
@@ -642,6 +664,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                     var value = HasValue(options[field]) ? options[field] : current[field];
                     if (HasValue(value)) edit[field] = value;
                 }
+
+                // Sonarr 3's language profile is a number of the request's own server, and the page does not ask for one. On another
+                // server it is a different one or none. Left out it would stay, so Seerr is told 0: the default one of that server.
+                if (HasValue(edit["languageProfileId"]) && !HasValue(options["languageProfileId"]) && HasValue(options["serverId"])
+                    && options["serverId"]!.Value<int>() != current["serverId"]?.Value<int?>())
+                    edit["languageProfileId"] = 0;
                 if (mediaType == "tv")
                     edit["seasons"] = new JArray(((current["seasons"] as JArray) ?? new JArray()).Select(x => x["seasonNumber"]?.Value<int>() ?? 0));
 
@@ -683,8 +711,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
         private ObjectResult SeerrFailed(SeerrRequestActions.Failure failure, bool optionsSaved = false)
         {
             var error = failure.Error;
-            var status = error.Code is SeerrErrorCode.Unauthorized or SeerrErrorCode.Forbidden or SeerrErrorCode.UpstreamError ? error.HttpStatus : 502;
-            var body = error.ToProxyErrorResponse(IsAdminUser(), failure.Outcome);
+            var changed = error.Code == SeerrErrorCode.DatabaseChanged;
+            var status = changed ? 409 : error.Code is SeerrErrorCode.Unauthorized or SeerrErrorCode.Forbidden or SeerrErrorCode.UpstreamError ? error.HttpStatus : 502;
+            var body = changed ? SeerrNumberSource.Changed(failure.Outcome) : error.ToProxyErrorResponse(IsAdminUser(), failure.Outcome);
             if (optionsSaved && failure.Outcome != SeerrRequestOutcome.Unknown)
                 body = body with { Message = $"The options were saved, but the request was not approved: {body.Message}" };
             return StatusCode(status, body);
@@ -697,7 +726,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
         /// <summary>The Seerr calls of one action, whose time starts now.</summary>
         private SeerrRequestActions StartSeerrAction(Configuration.PluginConfiguration config)
         {
-            var seerr = new SeerrRequestActions(_httpClientFactory, config, _logger, HttpContext.RequestAborted);
+            var seerr = new SeerrRequestActions(_httpClientFactory, config, _logger, HttpContext.RequestAborted, database: Request.Headers[SeerrNumberSource.Header]);
             HttpContext.Response.RegisterForDispose(seerr);
             return seerr;
         }
@@ -721,7 +750,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
             var seerr = StartSeerrAction(config);
             var (jellyseerrUser, lookupFailed) = await seerr.FindAccountAsync(_seerrUserLookup, callerId.ToString());
             if (jellyseerrUser == null && lookupFailed)
-                return (null, SeerrAccountUnavailable(refused));
+                return (null, SeerrAccountUnavailable(seerr, refused));
             if (jellyseerrUser == null)
                 return (null, NotFound(new { message = "Current user is not linked to a Seerr account." }));
 
@@ -759,7 +788,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
             var seerr = StartSeerrAction(config);
             var (jellyseerrUser, lookupFailed) = await seerr.FindAccountAsync(_seerrUserLookup, jellyfinUserId);
             if (jellyseerrUser == null && lookupFailed)
-                return SeerrAccountUnavailable(SeerrRequestOutcome.NotSent);
+                return SeerrAccountUnavailable(seerr, SeerrRequestOutcome.NotSent);
             if (jellyseerrUser == null)
                 return NotFound(new { message = "Current user is not linked to a Seerr account." });
 
@@ -809,11 +838,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
         /// releaseRegion in the item details' release dates): their Seerr streaming region when the admin follows it,
         /// else the country they picked in Elsewhere, else the admin's DEFAULT_REGION (upstream e550fe19).
         /// </summary>
-        private async Task<string> ResolveReleaseRegionAsync(Configuration.PluginConfiguration config, HttpClient httpClient, string jellyfinUserId, int seerrUserId, bool last)
+        private async Task<string> ResolveReleaseRegionAsync(Configuration.PluginConfiguration config, HttpClient httpClient, string jellyfinUserId, JellyseerrUser seerrUser, bool last)
         {
             if (config.ElsewhereUseSeerrRegion && config.JellyseerrEnabled)
             {
-                var (seerrRegion, _) = await Shared.Seerr.SeerrStreamingRegion.ReadAsync(config, httpClient, seerrUserId, last, _logger, HttpContext.RequestAborted).ConfigureAwait(false);
+                var (seerrRegion, _) = await Shared.Seerr.SeerrStreamingRegion.ReadAsync(config, httpClient, seerrUser, () => _seerrUserLookup.FindJellyseerrUser(jellyfinUserId, config), last, _logger, HttpContext.RequestAborted).ConfigureAwait(false);
                 if (seerrRegion != null)
                 {
                     return seerrRegion;

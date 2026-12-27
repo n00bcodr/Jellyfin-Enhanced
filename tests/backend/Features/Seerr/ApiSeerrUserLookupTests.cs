@@ -11,6 +11,7 @@ using Moq;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
@@ -50,6 +51,20 @@ public class ApiSeerrUserLookupTests
         public Func<string, HttpResponseMessage> ImportAnswer { get; set; } = _ => IntegrationTransport.Response("{\"id\":99}");
         // A host's answer for the users after the first thousand: (how many were read before, host) -> response.
         public Func<int, string, HttpResponseMessage> LaterPage { get; set; } = (skip, host) => throw new InvalidOperationException($"unexpected page {skip} at {host}");
+        // Called before that answer, with what ends the request: a page that hangs.
+        public Func<int, CancellationToken, Task> BeforeLaterPage { get; set; } = (_, _) => Task.CompletedTask;
+        // When the first account of each host was made; null: it does not say. And how often that was asked.
+        public ConcurrentDictionary<string, string?> FirstMade { get; } = new() { ["seerr-a.invalid"] = "2026-01-01T08:00:00.000Z", ["seerr-b.invalid"] = "2026-01-01T08:00:00.000Z" };
+        public int Looks;
+        // What it says instead of that, and the questions (by number) that wait for theirs before they are answered.
+        public Func<HttpResponseMessage>? FirstMadeAnswer { get; set; }
+        public ConcurrentDictionary<int, TaskCompletionSource> HeldLooks { get; } = new();
+        // Nothing answers any more.
+        public bool Away { get; set; }
+        // What Seerr answers at a path, instead of the number 99 only.
+        public ConcurrentDictionary<string, Func<HttpResponseMessage>> Answers { get; } = new();
+        // The last request that was made.
+        public string? Requested { get; private set; }
         // While set, user-list downloads wait for it before answering.
         public TaskCompletionSource? Gate { get; set; }
         // User-list download number n at a host also waits for Holds[(host, n)] before answering.
@@ -66,7 +81,7 @@ public class ApiSeerrUserLookupTests
         public Fixture(string urls = UrlA)
         {
             SeerrCaches.ClearAllSeerrCachesOnConfigChange();
-            SeerrUserListDownloads.Clock = Clock;
+            SeerrUserListDownloads.Clock = SeerrDatabases.Clock = Clock;
             SeerrUserListDownloads.UserListBatchWindow = TimeSpan.Zero;
             // A lookup that waits by mistake would wait for ever.
             hang = new Timer(_ => Clock.Advance(TimeSpan.FromHours(1)), null, Until.Hang, Timeout.InfiniteTimeSpan);
@@ -76,11 +91,23 @@ public class ApiSeerrUserLookupTests
             config.JellyseerrUrls = urls;
             config.JellyseerrApiKey = "test-secret";
             config.SpoilerAutoEnableOnSeerrRequest = false;
-            Transport = new IntegrationTransport(async (request, _) =>
+            Transport = new IntegrationTransport(async (request, ct) =>
             {
                 var host = request.RequestUri!.Host;
                 var path = request.RequestUri.PathAndQuery;
                 var key = request.Headers.GetValues("X-Api-Key").Single();
+                if (Away)
+                {
+                    if (request.Headers.TryGetValues("X-Api-User", out var inTheNameOf)) CallsAs.Enqueue((host, inTheNameOf.Single()));
+                    throw new HttpRequestException(HttpRequestError.ConnectionError, "Connection refused");
+                }
+                if (path == "/api/v1/user?take=1")
+                {
+                    // It has read its first account when the question arrives, whatever takes over while it answers.
+                    var firstMade = FirstMade[host];
+                    if (HeldLooks.TryGetValue(Interlocked.Increment(ref Looks), out var held)) await held.Task;
+                    return FirstMadeAnswer?.Invoke() ?? IntegrationTransport.Database(firstMade);
+                }
                 if (path == "/api/v1/user?take=1000")
                 {
                     var call = listCalls.AddOrUpdate(host, 1, (_, n) => n + 1);
@@ -99,11 +126,18 @@ public class ApiSeerrUserLookupTests
                 if (path.StartsWith("/api/v1/user?take=1000&skip="))
                 {
                     Calls.Enqueue((host, path, key, request.Method));
-                    return LaterPage(int.Parse(path["/api/v1/user?take=1000&skip=".Length..]), host);
+                    var skip = int.Parse(path["/api/v1/user?take=1000&skip=".Length..]);
+                    await BeforeLaterPage(skip, ct);
+                    return LaterPage(skip, host);
                 }
                 Calls.Enqueue((host, path, key, request.Method));
                 if (request.Headers.TryGetValues("X-Api-User", out var asUser)) CallsAs.Enqueue((host, asUser.Single()));
+                if (Answers.TryGetValue(path, out var answer)) return answer();
                 if (path == "/api/v1/user/import-from-jellyfin") return ImportAnswer(host);
+                if (path == "/api/v1/request" && request.Method == HttpMethod.Post) Requested = await request.Content!.ReadAsStringAsync();
+                if (path.StartsWith("/api/v1/user/") && path.EndsWith("/settings/main")) return IntegrationTransport.Response("{\"username\":\"\",\"streamingRegion\":\"AU\"}");
+                if (path == "/api/v1/settings/main") return IntegrationTransport.Response("{\"partialRequestsEnabled\":true,\"streamingRegion\":\"GB\"}");
+                if (path.EndsWith("/quota")) return IntegrationTransport.Response("{\"movie\":{\"used\":0,\"restricted\":false},\"tv\":{\"used\":0,\"restricted\":false}}");
                 if (path == "/api/v1/status") return IntegrationTransport.Response("{\"version\":\"3.0.0\"}");
                 // Seerr request 5 was made by Seerr user 27.
                 if (path == "/api/v1/request/5")
@@ -113,7 +147,7 @@ public class ApiSeerrUserLookupTests
                         : IntegrationTransport.Response("{\"id\":5,\"status\":2,\"requestedBy\":{\"id\":27}}");
                 }
                 return IntegrationTransport.Response("{\"id\":99}");
-            });
+            }) { SeerrDatabase = null };
             filter = new SeerrParentalFilter(Transport, Users.Object, Mock.Of<ILocalizationManager>(), Mock.Of<IServerConfigurationManager>(), Plugin.Core.Logger);
         }
 
@@ -153,10 +187,10 @@ public class ApiSeerrUserLookupTests
         {
             hang.Dispose();
             Gate?.TrySetResult();
-            foreach (var hold in Holds.Values) hold.TrySetResult();
+            foreach (var hold in Holds.Values.Concat(HeldLooks.Values)) hold.TrySetResult();
             Transport.Dispose();
             SeerrUserListDownloads.UserListBatchWindow = BatchWindow;
-            SeerrUserListDownloads.Clock = TimeProvider.System;
+            SeerrUserListDownloads.Clock = SeerrDatabases.Clock = TimeProvider.System;
             SeerrCaches.ClearAllSeerrCachesOnConfigChange();
             Plugin.Dispose();
         }
@@ -620,7 +654,7 @@ public class ApiSeerrUserLookupTests
         SeerrCaches.ClearAllSeerrCachesOnConfigChange();
         // Its own download at once, not the one queued before the clear (that one waits for the first).
         var after = f.Controller(alice).GetJellyseerrUserStatus();
-        Assert.Equal(2, f.ListCalls(UrlA));
+        await f.WaitForListCalls(2);
         Assert.Equal("27", Status(await after).GetProperty("jellyseerrUserId").GetString());
         slow.SetResult();
 
@@ -648,7 +682,7 @@ public class ApiSeerrUserLookupTests
         typeof(MediaBrowser.Common.Plugins.BasePlugin<PluginConfiguration>).GetProperty("Configuration")!.SetValue(f.Plugin.Plugin, saved);
         // Its own download at once, not the one queued with the old key.
         var after = f.Controller(alice).GetJellyseerrUserStatus();
-        Assert.Equal(2, f.ListCalls(UrlA));
+        await f.WaitForListCalls(2);
         f.Gate.SetResult();
         await Task.WhenAll(first, before, after);
 
@@ -750,6 +784,7 @@ public class ApiSeerrUserLookupTests
         f.Lists["seerr-a.invalid"].Add((alice.ToString("N"), 27, JellyseerrPermission.REQUEST));
         f.Lists["seerr-a.invalid"].Add((bob.ToString("N"), 38, JellyseerrPermission.REQUEST | JellyseerrPermission.REQUEST_ADVANCED));
         f.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await SeerrDatabases.IsStillAsync(f.Transport, UrlA, "test-secret", forWrite: false);
 
         // A page load: the status check and proxied Seerr reads, for two users at once. They
         // all miss before the first lookup's download is sent, so they share it.
@@ -994,6 +1029,565 @@ public class ApiSeerrUserLookupTests
         f.LaterPage = (_, _) => IntegrationTransport.Response(UserPage(1001, (late, 1027)));
 
         Assert.Equal("1027", Status(await f.Controller(late).GetJellyseerrUserStatus()).GetProperty("jellyseerrUserId").GetString());
+    }
+
+    // "Request as": the administrator sees everybody, also when a later page does not come. A page or less is asked for as it is.
+    [Theory]
+    // Somebody deleted between two pages: those behind them move up, and one is on neither. The list does not pass for a whole one.
+    [InlineData(100000, 200, 2, 1002, 1003)]
+    [InlineData(100000, 200, 2, 1002)]
+    [InlineData(1001, 200, 2, 1001)]
+    [InlineData(100000, 404, 2, 1000)]
+    [InlineData(1000, 200, 1, 1000)]
+    public async Task TheUserListOfAnAdministratorHasEverybody(int take, int laterStatus, int pages, int users, int total = 1002)
+    {
+        using var f = new Fixture();
+        var admin = Guid.NewGuid();
+        f.ListAnswer = (_, _) => IntegrationTransport.Response(UserPage(total, [(admin, 27), .. Enumerable.Range(100, 999).Select(id => (Guid.NewGuid(), id))]));
+        f.LaterPage = (_, _) => IntegrationTransport.Response(laterStatus == 200 ? UserPage(1002, (Guid.NewGuid(), 2001), (Guid.NewGuid(), 2002)) : "{}", laterStatus);
+        var controller = f.Controller(admin, admin: true);
+        await controller.GetJellyseerrUserStatus(); // (The administrator's own account: another read of the first page.)
+        f.Calls.Clear();
+
+        var answer = Assert.IsType<ContentResult>(await controller.GetJellyseerrUsers(take));
+
+        using var list = JsonDocument.Parse(answer.Content!);
+        Assert.Equal(users, list.RootElement.GetProperty("results").GetArrayLength());
+        Assert.Equal(total, list.RootElement.GetProperty("pageInfo").GetProperty("results").GetInt32());
+        Assert.Equal(pages, f.Calls.Count);
+    }
+
+    // A browser waits 15 seconds for the whole of it. What hangs is the third part, or, with nothing kept, the look who asks for the second.
+    [Theory]
+    [InlineData(false, 2000)]
+    [InlineData(true, 1000)]
+    public async Task APartOfTheUserListThatHangsDoesNotHoldBackThoseReadBefore(bool nothingKept, int users)
+    {
+        using var f = new Fixture();
+        f.Plugin.Plugin.Configuration.JellyseerrDisableCache = nothingKept;
+        var admin = Guid.NewGuid();
+        f.ListAnswer = (_, _) => IntegrationTransport.Response(UserPage(5000, [(admin, 27), .. Enumerable.Range(100, 999).Select(id => (Guid.NewGuid(), id))]));
+        f.LaterPage = (_, _) => IntegrationTransport.Response(FullPage(5000));
+        var (hangs, givenUp) = (new TaskCompletionSource(), new TaskCompletionSource());
+        f.BeforeLaterPage = async (skip, ct) =>
+        {
+            if (skip < 2000) return;
+            using var end = ct.Register(() => givenUp.TrySetResult());
+            hangs.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        };
+        if (nothingKept) f.Holds[("seerr-a.invalid", 3)] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var asked = f.Controller(admin, admin: true).GetJellyseerrUsers(100000);
+        await (nothingKept ? f.WaitForListCalls(3) : hangs.Task.WaitAsync(Until.Hang));
+        f.Clock.Advance(TimeSpan.FromSeconds(10));
+
+        Assert.True(nothingKept || givenUp.Task.IsCompleted, "the part that hangs is still waited for");
+        using var list = JsonDocument.Parse(Assert.IsType<ContentResult>(await asked.WaitAsync(Until.Hang)).Content!);
+        Assert.Equal(users, list.RootElement.GetProperty("results").GetArrayLength());
+        Assert.Equal(5000, list.RootElement.GetProperty("pageInfo").GetProperty("results").GetInt32());
+    }
+
+    // ── Another database behind the same address and key ──
+    // It counts its accounts from one again, so a number kept from the former one is somebody else's there.
+
+    // Alice was the first account of the former database, Bob is the first of the new one.
+    private static (Guid Alice, Guid Bob) TwoPeople(Fixture f, JellyseerrPermission alices = JellyseerrPermission.REQUEST)
+    {
+        var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
+        f.Lists["seerr-a.invalid"] = [(alice.ToString("N"), 1, alices), (bob.ToString("N"), 2, JellyseerrPermission.REQUEST)];
+        return (alice, bob);
+    }
+
+    private static void NewDatabase(Fixture f, Guid alice, Guid bob, string? firstMade = "2026-02-02T08:00:00.000Z", JellyseerrPermission alices = JellyseerrPermission.REQUEST)
+    {
+        f.Lists["seerr-a.invalid"] = [(bob.ToString("N"), 1, JellyseerrPermission.REQUEST), (alice.ToString("N"), 2, alices)];
+        f.FirstMade["seerr-a.invalid"] = firstMade;
+    }
+
+    private static Task<IActionResult> RequestFilm(Fixture f, Guid user, int film)
+        => f.Controller(user).JellyseerrRequest(JsonSerializer.SerializeToElement(new { mediaType = "movie", mediaId = film }));
+
+    [Theory]
+    [InlineData(false, 30)]
+    [InlineData(true, 5)]
+    public async Task ANumberOfTheFormerDatabaseIsNotSentToTheNewOne(bool write, int seconds)
+    {
+        using var f = new Fixture();
+        var (alice, bob) = TwoPeople(f);
+        await f.Controller(alice).GetMovie(603);
+        await f.Controller(bob).GetMovie(603);
+        Assert.Equal(["1", "2"], f.CallsAs.Select(c => c.User));
+
+        NewDatabase(f, alice, bob);
+        f.Clock.Advance(TimeSpan.FromSeconds(seconds));
+        if (write) await RequestFilm(f, alice, 604); else await f.Controller(alice).GetMovie(604);
+        Assert.Equal(["1", "2", "2"], f.CallsAs.Select(c => c.User));
+        // What the former one said is gone with it, Bob's kept number too.
+        await f.Controller(bob).GetMovie(603);
+        Assert.Equal(["1", "2", "2", "1"], f.CallsAs.Select(c => c.User));
+    }
+
+    // Alice could do nothing in the former one, and may do everything in the new one.
+    [Theory]
+    [InlineData("request", 5)]
+    [InlineData("issues", 30)]
+    [InlineData("services", 30)]
+    [InlineData("rules", 30)]
+    public async Task TheRightsOfTheFormerAccountRefuseNothing(string what, int seconds)
+    {
+        using var f = new Fixture();
+        var (alice, bob) = TwoPeople(f, JellyseerrPermission.NONE);
+        await f.Controller(alice).GetMovie(603);
+        NewDatabase(f, alice, bob, alices: JellyseerrPermission.ADMIN);
+        f.Clock.Advance(TimeSpan.FromSeconds(seconds));
+        await (what switch
+        {
+            "request" => RequestFilm(f, alice, 604),
+            "issues" => f.Controller(alice).GetJellyseerrIssues(null),
+            "services" => f.Controller(alice).GetSonarrInstances(),
+            _ => f.Controller(alice).GetOverrideRules(),
+        });
+        Assert.Equal(["1", "2"], f.CallsAs.Select(c => c.User));
+    }
+
+    // Both name an account in the question itself, not only who asks it.
+    [Theory]
+    [InlineData("2026-01-01T08:00:00.000Z", "2026-02-02T08:00:00.000Z")]
+    [InlineData(null, null)]
+    public async Task TheFirstQuotaAndTheFirstRequestForSomebodyElseGoToTheNewNumbers(string? former, string? present)
+    {
+        using var f = new Fixture();
+        var (alice, bob) = TwoPeople(f);
+        f.FirstMade["seerr-a.invalid"] = former;
+        await f.Controller(alice).GetMovie(603);
+
+        NewDatabase(f, alice, bob, present);
+        f.Clock.Advance(SeerrDatabases.GoodFor);
+        Assert.IsType<ContentResult>(await f.Controller(alice).GetJellyseerrQuota());
+        Assert.Equal(["/api/v1/user/2/quota"], f.Calls.Select(c => c.Path).Where(path => path.EndsWith("/quota")));
+
+        // Alice, an administrator, still has a page open on which Bob is number 2.
+        SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+        TwoPeople(f);
+        f.Lists["seerr-a.invalid"] = [(alice.ToString("N"), 1, JellyseerrPermission.ADMIN), (bob.ToString("N"), 2, JellyseerrPermission.REQUEST)];
+        f.FirstMade["seerr-a.invalid"] = former;
+        await f.Controller(alice, admin: true).GetMovie(603);
+        NewDatabase(f, alice, bob, present, JellyseerrPermission.ADMIN);
+        f.Clock.Advance(SeerrDatabases.GoodForWrite);
+        Assert.IsType<ContentResult>(await f.Controller(alice, admin: true).JellyseerrRequest(JsonSerializer.SerializeToElement(
+            new { mediaType = "movie", mediaId = 604, userId = 2, requestedFor = new { jellyfinUserId = bob.ToString("N"), name = "Bob" } })));
+        Assert.Equal(1, JsonDocument.Parse(f.Requested!).RootElement.GetProperty("userId").GetInt32());
+        Assert.Equal("2", f.CallsAs.Last().User);
+    }
+
+    // ── A change that names something by a number of Seerr's ──
+
+    // Film 603 is Seerr's media 7, and issue 5 was reported for it: in the former database. In the new one both numbers are something else.
+    private static (Guid Alice, Guid Bob) TwoPeopleAndAnIssue(Fixture f)
+    {
+        var people = TwoPeople(f, JellyseerrPermission.ADMIN);
+        f.Answers["/api/v1/movie/603"] = () => IntegrationTransport.Response("{\"id\":603,\"title\":\"Amélie\",\"mediaInfo\":{\"id\":7,\"status\":5}}");
+        f.Answers["/api/v1/issue/5"] = () => IntegrationTransport.Response("{\"id\":5,\"status\":1,\"media\":{\"id\":7,\"mediaType\":\"movie\",\"tmdbId\":603},\"createdBy\":{\"id\":1}}");
+        return people;
+    }
+
+    // What the page shows, and the mark that came with its number.
+    private static async Task<string?> MarkFor(string change, Fixture f, Guid user)
+    {
+        var controller = f.Controller(user, admin: true);
+        if (change == "report") controller.Request.Headers["X-JE-Seerr"] = "?";
+        var read = change == "report" ? await controller.GetMovie(603) : await controller.GetJellyseerrIssueById(5);
+        var shown = JsonDocument.Parse(Assert.IsType<ContentResult>(read).Content!).RootElement;
+        var numbered = change == "report" ? shown.GetProperty("mediaInfo") : shown;
+        Assert.Equal(change == "report" ? 7 : 5, numbered.GetProperty("id").GetInt32());
+        return numbered.TryGetProperty("seerrDatabase", out var mark) ? mark.GetString() : null;
+    }
+
+    private static Task<IActionResult> Change(string change, Fixture f, Guid user, string? mark)
+    {
+        var controller = f.Controller(user, admin: true);
+        if (mark != null) controller.Request.Headers["X-JE-Seerr"] = mark;
+        return change switch
+        {
+            "report" => controller.ReportJellyseerrIssue(JsonSerializer.SerializeToElement(new { issueType = 1, message = "No sound", mediaId = 7 })),
+            "comment" => controller.ReplyToJellyseerrIssue(5, JsonSerializer.SerializeToElement(new { message = "Fixed now" })),
+            _ => controller.SetJellyseerrIssueStatus(5, JsonSerializer.SerializeToElement(new { status = "resolved" })),
+        };
+    }
+
+    private static string[] Sent(Fixture f) => f.Calls.Where(c => c.Method != HttpMethod.Get).Select(c => $"{c.Host} {c.Path}").ToArray();
+
+    private static (int Status, string? Code, string? Outcome) Refusal(IActionResult result)
+    {
+        var refused = Assert.IsAssignableFrom<ObjectResult>(result);
+        var body = JsonSerializer.SerializeToElement(refused.Value);
+        string? Text(string name) => body.TryGetProperty(name, out var value) ? value.GetString() : null;
+        return (refused.StatusCode ?? 200, Text("code"), Text("requestOutcome"));
+    }
+
+    // The page was read before another database took over. That one was found by somebody else's page, or is found by this change; an
+    // app that does not send the mark is stopped by what its own change finds.
+    [Theory]
+    [InlineData("report", true, true)]
+    [InlineData("report", true, false)]
+    [InlineData("report", false, false)]
+    [InlineData("comment", true, true)]
+    [InlineData("comment", true, false)]
+    [InlineData("comment", false, false)]
+    [InlineData("status", true, true)]
+    [InlineData("status", true, false)]
+    [InlineData("status", false, false)]
+    public async Task ANumberOfTheFormerDatabaseIsNotChangedInTheNewOne(string change, bool marked, bool found)
+    {
+        using var f = new Fixture();
+        var (alice, bob) = TwoPeopleAndAnIssue(f);
+        var mark = await MarkFor(change, f, alice);
+        NewDatabase(f, alice, bob, alices: JellyseerrPermission.ADMIN);
+        f.Clock.Advance(found || !marked ? SeerrDatabases.GoodFor : SeerrDatabases.GoodForWrite);
+        if (found) await f.Controller(bob).GetMovie(604);
+
+        var refused = await Change(change, f, alice, marked ? mark : null);
+        Assert.Empty(Sent(f));
+        Assert.Equal((409, "seerr_changed", "not_sent"), Refusal(refused));
+        // Read again, the number is one of the present database.
+        Assert.IsType<OkObjectResult>(await Change(change, f, alice, await MarkFor(change, f, alice)));
+        Assert.Single(Sent(f));
+    }
+
+    // Jellyfin was restarted, or somebody saved the settings, while the page was open: it is the same Seerr, and nothing is lost.
+    [Theory]
+    [InlineData("report")]
+    [InlineData("comment")]
+    [InlineData("status")]
+    public async Task ANumberIsStillGoodWhenOnlyWhatJeKeptOfSeerrIsGone(string change)
+    {
+        using var f = new Fixture();
+        var (alice, _) = TwoPeopleAndAnIssue(f);
+        var mark = await MarkFor(change, f, alice);
+        Assert.False(string.IsNullOrEmpty(mark));
+        SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+        Assert.IsType<OkObjectResult>(await Change(change, f, alice, mark));
+        Assert.Single(Sent(f));
+    }
+
+    // That is not "another database": the person can press again. A page that never got a mark goes on as ever.
+    [Theory]
+    [InlineData("report", true, "{\"message\":\"SQLITE_BUSY\"}", 500)]
+    [InlineData("comment", true, "{\"results\":[{\"id\":1}]}", 200)]
+    [InlineData("status", true, "<html>Login</html>", 200)]
+    [InlineData("report", false, "{\"message\":\"SQLITE_BUSY\"}", 500)]
+    [InlineData("comment", false, "{\"results\":[{\"id\":1}]}", 200)]
+    [InlineData("status", false, "<html>Login</html>", 200)]
+    public async Task ASeerrThatDoesNotSayWhichDatabaseItHasIsNotCalledAnotherOne(string change, bool marked, string body, int status)
+    {
+        using var f = new Fixture();
+        var (alice, _) = TwoPeopleAndAnIssue(f);
+        var mark = marked ? await MarkFor(change, f, alice) : null;
+        f.Clock.Advance(SeerrDatabases.GoodFor);
+        f.FirstMadeAnswer = () => IntegrationTransport.Response(body, status);
+        if (!marked) SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+        if (!marked) Assert.Null(await MarkFor(change, f, alice));
+
+        var answer = await Change(change, f, alice, mark);
+        if (!marked) Assert.IsType<OkObjectResult>(answer); else Assert.Equal((502, "unreachable", "not_sent"), Refusal(answer));
+        Assert.Equal(marked ? 0 : 1, Sent(f).Length);
+
+        f.FirstMadeAnswer = null;
+        Assert.IsType<OkObjectResult>(await Change(change, f, alice, mark));
+    }
+
+    // Seerr is replaced in the settings while the issue is read, so the number is one of the Seerr it was read from.
+    [Fact]
+    public async Task AnIssueIsChangedInTheSeerrItWasReadFrom()
+    {
+        using var f = new Fixture();
+        var (alice, _) = TwoPeopleAndAnIssue(f);
+        f.Lists["seerr-b.invalid"] = f.Lists["seerr-a.invalid"];
+        var issue = f.Answers["/api/v1/issue/5"];
+        f.Answers["/api/v1/issue/5"] = () =>
+        {
+            f.Plugin.Plugin.UpdateConfiguration(new PluginConfiguration
+            {
+                JellyseerrEnabled = true, JellyseerrAutoImportUsers = false, JellyseerrUrls = UrlB, JellyseerrApiKey = "test-secret", SpoilerAutoEnableOnSeerrRequest = false,
+            });
+            SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+            return issue();
+        };
+        await Change("comment", f, alice, null);
+        Assert.DoesNotContain(Sent(f), call => call.StartsWith("seerr-b.invalid", StringComparison.Ordinal));
+    }
+
+    // Every way a report gets the number of a title: from Seerr, from what is kept, and while nothing is kept at all. Who does not
+    // ask for the mark gets the answer as it is.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATitleSaysWhichDatabaseItsNumberIsFrom(bool nothingKept)
+    {
+        using var f = new Fixture();
+        var (alice, bob) = TwoPeopleAndAnIssue(f);
+        f.Plugin.Plugin.Configuration.JellyseerrDisableCache = nothingKept;
+        f.Answers["/api/v1/tv/1399"] = () => IntegrationTransport.Response("{\"id\":1399,\"mediaInfo\":{\"id\":7,\"status\":5}}");
+        async Task<string?> Mark(Func<JeSeerrController, Task<IActionResult>> read)
+        {
+            Assert.DoesNotContain("seerrDatabase", Assert.IsType<ContentResult>(await read(f.Controller(alice))).Content);
+            var asking = f.Controller(alice);
+            asking.Request.Headers["X-JE-Seerr"] = "?";
+            return JsonDocument.Parse(Assert.IsType<ContentResult>(await read(asking)).Content!).RootElement.GetProperty("mediaInfo").GetProperty("seerrDatabase").GetString();
+        }
+
+        var former = await Mark(c => c.GetMovie(603));
+        Assert.Equal((former, former), (await Mark(c => c.GetMovie(603)), await Mark(c => c.GetTvShow(1399))));
+
+        NewDatabase(f, alice, bob);
+        f.Clock.Advance(SeerrDatabases.GoodFor);
+        await RequestFilm(f, bob, 604);
+        Assert.NotEqual(former, await Mark(c => c.GetMovie(603)));
+        // A title that nobody has requested has no number.
+        Assert.Equal("{\"id\":99}", Assert.IsType<ContentResult>(await f.Controller(alice).GetMovie(605)).Content);
+    }
+
+    // They ask which streaming region the account has, by its number.
+    [Fact]
+    public async Task TheStreamingRegionIsReadForTheNumberInTheNewDatabase()
+    {
+        using var f = new Fixture();
+        var (alice, bob) = TwoPeople(f);
+        await f.Controller(alice).GetMovie(603);
+        NewDatabase(f, alice, bob);
+        f.Clock.Advance(SeerrDatabases.GoodFor);
+        Assert.Equal("AU", Status(await f.Controller(alice).GetSeerrStreamingRegion()).GetProperty("region").GetString());
+        Assert.Equal(["/api/v1/user/2/settings/main"], f.Calls.Select(c => c.Path).Where(path => path.EndsWith("/settings/main")));
+    }
+
+    // Their rights are other ones, and a page keeps those until it hears that the server answers differently.
+    [Fact]
+    public async Task OpenPagesAreToldWhenAnotherDatabaseWasFound()
+    {
+        using var f = new Fixture();
+        var (alice, bob) = TwoPeople(f);
+        var told = 0;
+        void Note(string? user) => told += user == null ? 1 : 0;
+        LiveState.Current.Changed += Note;
+        try
+        {
+            await f.Controller(alice).GetMovie(603);
+            f.Clock.Advance(SeerrDatabases.GoodFor);
+            await f.Controller(alice).GetMovie(604);
+            Assert.Equal((0, 2), (told, f.Looks));
+            NewDatabase(f, alice, bob);
+            f.Clock.Advance(SeerrDatabases.GoodFor);
+            await f.Controller(alice).GetMovie(605);
+            Assert.Equal(1, told);
+        }
+        finally { LiveState.Current.Changed -= Note; }
+    }
+
+    // Somebody else's request finds the new database while this one still reads the former one's list.
+    [Fact]
+    public async Task ANumberThatWasReadBeforeAnotherRequestFoundTheNewDatabaseIsNotSentEither()
+    {
+        using var f = new Fixture();
+        var (alice, bob) = TwoPeople(f);
+        await f.Controller(bob).GetMovie(603);
+        var hold = f.Holds[("seerr-a.invalid", 2)] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = f.Controller(alice).GetMovie(603);
+        await f.WaitForListCalls(2);
+
+        NewDatabase(f, alice, bob);
+        f.Clock.Advance(SeerrDatabases.GoodFor);
+        await f.Controller(bob).GetMovie(604);
+        hold.SetResult();
+        await waiting;
+        Assert.Equal(["2", "1", "2"], f.CallsAs.Select(c => c.User));
+    }
+
+    // A read asked which database answers, a moment before another one took over. Who presses now is not to go by that, and what
+    // the read hears in the end is not to bring the former one back.
+    [Fact]
+    public async Task AChangeAsksForItselfWhichDatabaseAnswersWhileAReadStillWaitsToHear()
+    {
+        using var f = new Fixture();
+        var (alice, bob) = TwoPeople(f);
+        var told = 0;
+        void Note(string? user) => told += user == null ? 1 : 0;
+        LiveState.Current.Changed += Note;
+        try
+        {
+            await f.Controller(alice).GetMovie(603);
+            f.Clock.Advance(SeerrDatabases.GoodFor);
+            var late = f.HeldLooks[2] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var read = SeerrDatabases.IsStillAsync(f.Transport, UrlA, "test-secret", forWrite: false);
+            await Until.True(() => f.Looks == 2, "the read asks which database answers");
+
+            NewDatabase(f, alice, bob);
+            var pressed = RequestFilm(f, alice, 604);
+            await Until.True(() => f.Looks == 3, "the change asks for itself which database answers");
+            Assert.IsType<ContentResult>(await pressed);
+            Assert.Equal(["1", "2"], f.CallsAs.Select(c => c.User));
+
+            late.SetResult();
+            Assert.False(await read);
+            await RequestFilm(f, alice, 605);
+            Assert.Equal(["1", "2", "2"], f.CallsAs.Select(c => c.User));
+            Assert.Equal((1, 3), (told, f.Looks));
+        }
+        finally { LiveState.Current.Changed -= Note; }
+    }
+
+    // An error, a proxy's page, half an answer, or the same moment written differently is not another database: nobody is told of
+    // one, and the account that was found is still there afterwards.
+    [Theory]
+    [InlineData("{\"message\":\"busy\"}", 500)]
+    [InlineData("<html>Bad Gateway</html>", 502)]
+    [InlineData("<html>Sign in</html>", 200)]
+    [InlineData("{\"results\":[{\"id\":1,\"crea", 200)]
+    [InlineData("{\"message\":\"Login required\"}", 200)]
+    [InlineData("{\"results\":[]}", 200)]
+    [InlineData("{\"results\":[{\"id\":1}]}", 200)]
+    [InlineData("{\"results\":[{\"id\":1,\"createdAt\":null}]}", 200)]
+    [InlineData("{\"results\":[{\"id\":1,\"createdAt\":\"\"}]}", 200)]
+    [InlineData("{\"results\":[{\"id\":1,\"createdAt\":\"unknown\"}]}", 200)]
+    [InlineData("{\"results\":[{\"id\":1,\"createdAt\":\"2026-01-01T16:00:00+08:00\"}]}", 200)]
+    public async Task ASeerrThatDoesNotSayWhenItsFirstAccountWasMadeIsNotAnotherOne(string body, int status)
+    {
+        using var f = new Fixture();
+        var (alice, _) = TwoPeople(f);
+        var told = 0;
+        void Note(string? user) => told += user == null ? 1 : 0;
+        LiveState.Current.Changed += Note;
+        try
+        {
+            await f.Controller(alice).GetMovie(603);
+            f.FirstMadeAnswer = () => IntegrationTransport.Response(body, status, body.StartsWith('<') ? "text/html" : "application/json");
+            f.Clock.Advance(SeerrDatabases.GoodFor);
+            Assert.IsType<ContentResult>(await f.Controller(alice).GetMovie(604));
+            f.Clock.Advance(SeerrDatabases.GoodFor);
+            Assert.IsType<ContentResult>(await RequestFilm(f, alice, 605));
+
+            f.FirstMadeAnswer = null;
+            f.Clock.Advance(SeerrDatabases.GoodFor);
+            var lists = f.ListCalls(UrlA);
+            Assert.IsType<ContentResult>(await f.Controller(alice).GetMovie(606));
+            Assert.Equal((0, lists), (told, f.ListCalls(UrlA)));
+            Assert.All(f.CallsAs, call => Assert.Equal("1", call.User));
+        }
+        finally { LiveState.Current.Changed -= Note; }
+    }
+
+    // What a page shows on every screen does not wait for that question. It is asked all the same, and the pages hear of another one.
+    [Fact]
+    public async Task WhatIsKeptOfAPersonIsShownWithoutWaitingForTheDatabase()
+    {
+        using var f = new Fixture();
+        var config = f.Plugin.Plugin.Configuration;
+        (config.DownloadsPageEnabled, config.DownloadsTabBadgeEnabled) = (true, true);
+        var (alice, bob) = TwoPeople(f);
+        await f.Controller(alice).GetMovie(603);
+        var told = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Note(string? user) { if (user == null) told.TrySetResult(); }
+        LiveState.Current.Changed += Note;
+        try
+        {
+            NewDatabase(f, alice, bob);
+            f.Clock.Advance(SeerrDatabases.GoodFor);
+            var slow = f.HeldLooks[2] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var badge = f.Downloads(alice).GetPendingRequestCount();
+            var status = f.Controller(alice).GetJellyseerrUserStatus();
+            Assert.Equal((true, true), (badge.IsCompleted, status.IsCompleted));
+            Assert.False(Status(await badge).GetProperty("canApprove").GetBoolean());
+            Assert.Equal("1", Status(await status).GetProperty("jellyseerrUserId").GetString());
+
+            slow.SetResult();
+            await told.Task.WaitAsync(Until.Hang);
+            await Until.True(() => SeerrUserLookup.TryGetCachedJellyseerrUserId(alice.ToString(), config) == null, "the former number is forgotten");
+            Assert.Equal("2", Status(await f.Controller(alice).GetJellyseerrUserStatus()).GetProperty("jellyseerrUserId").GetString());
+        }
+        finally { LiveState.Current.Changed -= Note; }
+    }
+
+    // Seerr's list of users failed when the page asked, and works a moment later: the country of the person it names then is theirs,
+    // not that of everybody without an account.
+    [Fact]
+    public async Task TheStreamingRegionOfOnePersonIsNotKeptForPeopleWithoutAnAccount()
+    {
+        using var f = new Fixture();
+        var (alice, _) = TwoPeople(f);
+        f.ListAnswer = (call, _) => call == 1 ? IntegrationTransport.Response("{\"message\":\"busy\"}", 503) : null;
+        async Task<string?> Region(Guid user) => Status(await f.Controller(user).GetSeerrStreamingRegion()).GetProperty("region").GetString();
+
+        Assert.Equal("GB", await Region(alice));
+        Assert.Equal("GB", await Region(Guid.NewGuid()));
+        Assert.Equal("AU", await Region(alice));
+    }
+
+    // Nobody knows which database will answer when it is back.
+    [Fact]
+    public async Task WhileSeerrDoesNotAnswerWhatIsKeptIsShownAndNothingIsAskedInAnybodysName()
+    {
+        using var f = new Fixture();
+        var (alice, _) = TwoPeople(f);
+        await f.Controller(alice).GetMovie(603);
+        f.Away = true;
+        f.Clock.Advance(SeerrDatabases.GoodFor);
+
+        Assert.IsType<ContentResult>(await f.Controller(alice).GetMovie(603));
+        Assert.IsNotType<ContentResult>(await f.Controller(alice).GetMovie(604));
+        Assert.IsNotType<ContentResult>(await RequestFilm(f, alice, 604));
+        Assert.Single(f.CallsAs);
+
+        // The same one again: nothing kept was lost.
+        f.Away = false;
+        await f.Controller(alice).GetMovie(604);
+        Assert.Equal(["1", "1"], f.CallsAs.Select(c => c.User));
+        Assert.Equal(1, f.ListCalls(UrlA));
+    }
+
+    // None of it sends the person's number to Seerr.
+    [Fact]
+    public async Task WhileSeerrDoesNotAnswerWhatJeKnowsOfAPersonIsStillShown()
+    {
+        using var f = new Fixture();
+        var config = f.Plugin.Plugin.Configuration;
+        (config.DownloadsPageEnabled, config.DownloadsTabBadgeEnabled, config.DownloadsFilterByUserRequests) = (true, true, false);
+        var (alice, _) = TwoPeople(f, JellyseerrPermission.MANAGE_REQUESTS);
+        await f.Controller(alice).GetMovie(603);
+        Assert.Equal("AU", Status(await f.Controller(alice).GetSeerrStreamingRegion()).GetProperty("region").GetString());
+        var asked = f.Calls.Count;
+        f.Away = true;
+        f.Clock.Advance(SeerrDatabases.GoodFor);
+
+        Assert.True(Status(await f.Downloads(alice).GetPendingRequestCount()).GetProperty("canApprove").GetBoolean());
+        Assert.Equal("linked", Status(await f.Controller(alice).GetJellyseerrUserStatus()).GetProperty("reason").GetString());
+        Assert.Equal("AU", Status(await f.Controller(alice).GetSeerrStreamingRegion()).GetProperty("region").GetString());
+        Assert.Equal(asked, f.Calls.Count);
+        Assert.Single(f.CallsAs);
+    }
+
+    [Fact]
+    public async Task ASeerrThatDoesNotSayWhichDatabaseItHasIsAskedForItsUsersEachTime()
+    {
+        using var f = new Fixture();
+        var (alice, bob) = TwoPeople(f);
+        f.FirstMade["seerr-a.invalid"] = null;
+        await f.Controller(alice).GetMovie(603);
+        NewDatabase(f, alice, bob, firstMade: null);
+        await f.Controller(alice).GetMovie(604);
+        Assert.Equal(["1", "2"], f.CallsAs.Select(c => c.User));
+    }
+
+    [Fact]
+    public async Task WhichDatabaseAnswersIsAskedOnceForEverybodyAndNotForEachRequest()
+    {
+        using var f = new Fixture();
+        var (alice, bob) = TwoPeople(f);
+        await Task.WhenAll(Enumerable.Range(1, 10).Select(film => f.Controller(film % 2 == 0 ? alice : bob).GetMovie(film)));
+        for (var film = 11; film < 20; film++) await f.Controller(alice).GetMovie(film);
+        Assert.Equal(1, f.Looks);
+        f.Clock.Advance(SeerrDatabases.GoodFor);
+        await Task.WhenAll(Enumerable.Range(20, 10).Select(film => f.Controller(film % 2 == 0 ? alice : bob).GetMovie(film)));
+        Assert.Equal(2, f.Looks);
     }
 
     // ── The integration is switched off ──

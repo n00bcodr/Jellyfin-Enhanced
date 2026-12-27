@@ -4,7 +4,7 @@ import { clearPhantom4k, openingDetails, ownMediaInfo, parseMediaType, replaceDe
 import { MEDIA_ASKED, type AskedDetail } from '../../core/ask';
 import { MEDIA, isRequestable } from '../../core/status';
 import { createModalScope, isLive } from './scope';
-import { focusFirstAction } from './focus';
+import { FOCUSABLE, focusFirstAction, holdFocus, leaveFocus } from './focus';
 import { dismissChildDialog } from './child-dialog';
 import { showPhone } from './phone-qr';
 import { qrcode } from './qr-code';
@@ -12,14 +12,17 @@ import { openTrailer } from './trailer-player';
 import { pressOnce } from '../../../../core/ui/held-key';
 import { isTvBackKey } from '../../../../core/ui/tv-back';
 import type { LiveChange } from '../../../../core/live';
+import { followTitleButton } from '../../../shared/open-title';
 
 const JE = bridge();
 const internal = moreInfoRegistry(JE);
 const { state } = internal;
 const logPrefix = `${SEERR_LOG} Jellyseerr More Info:`;
 const moreInfoModal: MoreInfoFacade = JE.jellyseerrMoreInfo ?? (JE.jellyseerrMoreInfo = {});
-const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const DIALOG_OPEN_CLASS = 'jellyseerr-modal-is-open';
+const STUDIOS_TOGGLE = '.je-more-info-studios-toggle';
+/** What scrolls in the window: all of it below the picture, and on a wide one that is no TV the facts on their own (more-info.css). */
+const SCROLLERS = ['.modal-content', '.je-more-info-right-panel'] as const;
 const EXIT_MS = 300;
 /** Says that the title could not be loaded, and why when an error tells. */
 const sayFailed = (error?: unknown): void => sibling(internal, 'showError')(JE.t?.('jellyseerr_modal_load_failed') ?? '', error);
@@ -183,8 +186,22 @@ function wireButtons(modal: MoreInfoModalElement, data: JsonRecord, mediaType: M
         else openTrailer(JE, internal, modal, button);
     });
     modal.addEventListener('click', event => {
+        const studios = event.target instanceof Element ? event.target.closest<HTMLElement>(STUDIOS_TOGGLE) : null;
+        if (!studios) return;
+        pressOnce();
+        sibling(internal, 'toggleStudios')(studios);
+        // The studios open above the button, and a remote only sees where it stands.
+        if (JE.core?.ui?.isTvLayout?.()) studios.scrollIntoView?.({ block: 'nearest' });
+    });
+    modal.addEventListener('click', event => {
         if (event.target === modal || (event.target instanceof Element && event.target.classList.contains('modal-overlay'))) dismissModal();
     });
+    // The Jellyfin button and the links of the seasons, before they hear of the press. (The window closes as the address changes.)
+    // The status is a plain link, which the browser follows by itself: of that one only the second click of a double click is taken.
+    modal.addEventListener('click', event => {
+        const link = event.target instanceof Element ? event.target.closest('a[href^="#!/details?"]') : null;
+        if (link && (event.detail > 1 || link.matches('[is]'))) followTitleButton(event, link.getAttribute('href') ?? '');
+    }, true);
     const silent = (event: Event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -216,16 +233,21 @@ function listen(scope: ModalScope, type: string, listener: (event: Event) => voi
     scope.onDispose(() => document.removeEventListener(type, listener, capture));
 }
 
-/** The details of a modal that opened on its card's data (`full`: drawn whole) take the place of what stood in for them. */
+/** The details of a modal that opened on its card's data, or new ones (`full`: drawn whole), take the place of what stood there; who had scrolled or pressed something there finds it as it was. */
 function fillModal(modal: MoreInfoModalElement, full: HTMLElement, data: JsonRecord, mediaType: MediaType): MoreInfoModalElement {
     const poster = modal.querySelector<HTMLImageElement>('.header-poster img');
     const newPoster = full.querySelector<HTMLImageElement>('.header-poster img');
     // The same picture stays as it is: drawn again it would blink.
     if (poster && newPoster && poster.src === newPoster.src) newPoster.replaceWith(poster);
+    const allStudios = modal.querySelector(`${STUDIOS_TOGGLE}[aria-expanded="true"]`) !== null;
+    const giveBack = holdFocus(modal), opening = modal.hasAttribute('aria-busy');
+    const places = SCROLLERS.map(part => modal.querySelector(part)?.scrollTop ?? 0);
     for (const part of ['.modal-backdrop', '.modal-content']) {
         const next = full.querySelector(part);
         if (next) modal.querySelector(part)?.replaceWith(next);
     }
+    const studios = allStudios ? modal.querySelector<HTMLElement>(STUDIOS_TOGGLE) : null;
+    if (studios) sibling(internal, 'toggleStudios')(studios);
     modal.removeAttribute('aria-busy');
     const refreshButton = modal.querySelector<HTMLButtonElement>('.modal-refresh');
     if (refreshButton) refreshButton.disabled = false;
@@ -235,11 +257,15 @@ function fillModal(modal: MoreInfoModalElement, full: HTMLElement, data: JsonRec
         if (words) modal.querySelector(button)?.setAttribute(name, words);
     }
     nameModal(modal);
-    drawState(modal, data, mediaType);
+    drawState(modal, data, mediaType, giveBack);
+    SCROLLERS.forEach((part, index) => {
+        const box = places[index] ? modal.querySelector(part) : null;
+        if (box) box.scrollTop = places[index] ?? 0;
+    });
+    if (giveBack()) return modal;
     // The remote waited on the window itself (showModal): there is a button for it now.
-    if (JE.core?.ui?.isTvLayout?.() && (document.activeElement === modal || !modal.contains(document.activeElement))) focusFirstAction(modal);
-    // Its control went with what the details replaced.
-    else if (document.activeElement === document.body) modal.focus({ preventScroll: true });
+    if (opening && JE.core?.ui?.isTvLayout?.() && (document.activeElement === modal || !modal.contains(document.activeElement))) focusFirstAction(modal);
+    else if (document.activeElement === document.body) leaveFocus(modal);
     return modal;
 }
 
@@ -249,9 +275,9 @@ function nameModal(modal: MoreInfoModalElement): void {
     if (title) modal.setAttribute('aria-label', title);
 }
 
-/** The title's actions and season links, from its details. */
-function drawState(modal: MoreInfoModalElement, data: JsonRecord, mediaType: MediaType): void {
-    sibling(internal, 'renderActions')(data, mediaType, modal);
+/** The title's actions and season links, from its details. (`giveBack`: as renderActions takes it.) */
+function drawState(modal: MoreInfoModalElement, data: JsonRecord, mediaType: MediaType, giveBack?: () => boolean): void {
+    sibling(internal, 'renderActions')(data, mediaType, modal, giveBack);
     if (mediaType === 'tv') void sibling(internal, 'enrichSeasonCardsWithJellyfinLinks')(data, modal);
 }
 
@@ -315,7 +341,7 @@ function showModal(data: JsonRecord, mediaType: MediaType, opening = false, open
         const refreshButton = modal.querySelector<HTMLButtonElement>('.modal-refresh');
         if (refreshButton) refreshButton.disabled = true;
         modal.setAttribute('aria-busy', 'true');
-    } else drawState(modal, data, mediaType);
+    } else drawState(modal, data, mediaType, holdFocus(modal)); // (Its first focus comes below.)
 
     const onRequested = refreshAfterRequest(data, mediaType, modal);
     listen(scope, mediaType === 'tv' ? 'jellyseerr-tv-requested' : 'jellyseerr-media-requested', event => { void onRequested(event); });
@@ -374,13 +400,8 @@ async function follow(change: LiveChange): Promise<void> {
     const { ratings: _later, ...rest } = data;
     const html = sibling(internal, 'buildModalContent')(rest, mediaType);
     if (html === open.html && !switched) { drawState(modal, data, mediaType); return; }
-    const container = modal.querySelector('.modal-container');
-    const at = container?.scrollTop ?? 0, onSwitch = document.activeElement?.closest('.je-spoiler-pending-btn') != null;
     showModal(data, mediaType, false, modal);
     shown = { modal, data, mediaType, html, guarded };
-    if (container) container.scrollTop = at;
-    // Whoever pressed it by keyboard or remote is still on it.
-    if (onSwitch) modal.querySelector<HTMLElement>('.je-spoiler-pending-btn')?.focus({ preventScroll: true });
     backfillSeasons(data, mediaType);
     if (!switched) return;
     const ratings = await sibling(internal, 'fetchRatings')(tmdbIdOf(data), mediaType, data, modal._scope?.signal).catch(() => null);

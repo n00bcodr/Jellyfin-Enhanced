@@ -54,6 +54,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Live
         private const long RightsMs = 10 * 60_000;
         private readonly ConcurrentDictionary<string, (long Count, long Until, string Digest)> _rights = new(StringComparer.Ordinal);
         private readonly BoundedMap<string, (string Stamp, string Digest)> _titles = new(4096, TimeSpan.FromMilliseconds(RightsMs), StringComparer.Ordinal);
+        /// <summary>The devices that opened a page of JE, and whether Jellyfin had a session of theirs since.</summary>
         private readonly BoundedMap<string, bool> _devices = new(4096, comparer: StringComparer.Ordinal);
         private Lazy<Dictionary<string, string>>? _settings;
         private long _config;
@@ -119,6 +120,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Live
         /// <summary>The stamp of one user (N format).</summary>
         public string For(string userId)
             => $"{Build},{Part(Interlocked.Read(ref _config))},{Part(_users.GetValueOrDefault(userId))}";
+
+        /// <summary>
+        /// Whether none of this user's own data was saved since the server gave out that stamp. Files are counted under their lock:
+        /// whoever holds it hears of every save of that file.
+        /// </summary>
+        public bool IsStillAsOf(string userId, string stamp)
+            => stamp.EndsWith("," + Part(_users.GetValueOrDefault(userId)), StringComparison.Ordinal);
 
         private string Part(long count) => _start + "." + count.ToString(CultureInfo.InvariantCulture);
 
@@ -192,15 +200,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Live
         /// <summary>A page of JE is open on this device: only such devices are told of a change.</summary>
         public void Opened(string? device)
         {
-            if (!string.IsNullOrEmpty(device)) _devices.TryAdd(device, true);
+            if (!string.IsNullOrEmpty(device)) _devices[device] = false;
         }
 
         public bool IsOpen(string? device) => !string.IsNullOrEmpty(device) && _devices.TryGetValue(device, out _);
 
-        /// <summary>Forget the devices that have no session any more.</summary>
+        /// <summary>
+        /// Forget the devices that have no session any more. One that has none yet stays: a page asks for what it shows, and
+        /// its session begins a moment later, with its socket.
+        /// </summary>
         public void Forget(ICollection<string> connected)
         {
-            _devices.RemoveWhere((device, _) => !connected.Contains(device));
+            _devices.RemoveWhere((device, hadSession) => hadSession && !connected.Contains(device));
+            foreach (var device in connected.Where(IsOpen)) _devices[device] = true;
         }
 
         // One short digest per setting: some of them are secrets, and none has to be kept a second time.

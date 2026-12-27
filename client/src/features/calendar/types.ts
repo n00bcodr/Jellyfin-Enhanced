@@ -31,7 +31,7 @@ export interface CalendarState {
 export interface CalendarInternal {
  state: CalendarState; initializeEntry(): void;
  STATUS_COLORS: {CinemaRelease: string; DigitalRelease: string; PhysicalRelease: string; Episode: string; Anime: string};
- saveFilters(): void; setStoredCollapse(value: boolean): void; setStoredShowUnmonitored(value: boolean): void; loadSettings(): void;
+ offersFilter(type: string): boolean; saveFilters(): void; setStoredCollapse(value: boolean): void; setStoredShowUnmonitored(value: boolean): void; loadSettings(): void;
  months: ReturnType<typeof createMonths>; showRange(start: Date, end: Date): boolean;
  fetchCalendarEvents(start: Date, end: Date, only?: 'missing' | 'stale' | 'look'): Promise<boolean | null>; ensureRequestData(): Promise<void>; refreshRequestData(): Promise<void>; outdate(shown: boolean): void;
  filterEvents(events: CalendarEvent[]): CalendarEvent[]; groupEventsByDate(events: CalendarEvent[]): Record<string, CalendarEvent[]>;

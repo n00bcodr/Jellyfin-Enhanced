@@ -134,6 +134,8 @@ Admin settings under [**Seerr** → **Search & Requests**](../open-in-jellyfin.m
 
     Linked Jellyfin/Seerr administrators and users with `REQUEST_ADVANCED` or `MANAGE_REQUESTS` can use advanced options. Other users' advanced fields are hidden and stripped if sent.
 
+    **Request As** is there for Jellyfin administrators whose linked Seerr account may request for others (`MANAGE_USERS` and `MANAGE_REQUESTS`, or a Seerr administrator). A request is your own unless you choose somebody else, and under **Approve with options** it stays with whoever asked for it unless you choose another person. The list has everybody in Seerr. With more than 1,000 people the first 1,000 are there at once and the others join them when Seerr has sent them; if it does not send them all within 10 seconds, the window says that the list is not complete, and asks again the next time. When a request for somebody else was not taken and its window is opened again, it is still for them, also while Seerr's servers cannot be loaded (the request then goes to Seerr's default server); if Seerr does not have them any more, the window says that the request is in your own name again.
+
     Servers are sorted alphabetically, and a 4K request lists only 4K servers (a normal request only normal ones), because Seerr ignores a server of the other kind and falls back to its default. JE selects the matching normal/4K default and any supplied profile/folder defaults. Folder labels can include free space. Override rules follow Seerr's own formats (comma-separated genre, keyword and tag ids, pipe-separated languages) and the most specific matching rule wins; only rules of the default normal server count, and when JE cannot judge a title (for example a series whose keywords are unknown) it sends nothing and Seerr decides, as it does for 4K requests. Values you pick in the dialog win.
 
     Users with any library or parental limit read **Radarr 1**, **Radarr 2** and **Root Folder 1**, **Root Folder 2**, in Seerr's order, instead of the names and paths an administrator gave them; one server alone is **Radarr** or **Sonarr**. Quality profiles and tags keep their names.
@@ -241,6 +243,8 @@ Admin settings under [**Seerr** → **Discovery & UI Extras**](../open-in-jellyf
 ??? note "Details"
 
     More Info shows metadata, content rating, overview, requester names/avatars, and normal/4K status. Depending on upstream data, it includes download bars, cast/crew, trailers, keywords, collection membership, external links, and TV seasons with availability badges that link to the library when a Jellyfin season ID is resolved.
+
+    Movies list their cinema, digital, and physical release dates, each for your streaming country (your Seerr region when followed, else your Elsewhere region, else the server default) and otherwise for the US. Hover over a date to see its type and country. Festival premieres are left out. **Read More** under **Studios** lists the rest when there are more than three.
 
     It does not continuously poll. It shows up to 20 cast entries, 20 keywords, and six trailers. **View on SIMKL** is available when an IMDb ID exists, with no separate switch.
 
@@ -815,7 +819,7 @@ Server automations can request the next season or collection movie based on play
 
     Automatic movie/season services send requests directly to Seerr, as the watcher's user at the address that gets the request. With several Seerr addresses, the next one gets the request only when it could not be sent to the one before: a request that Seerr refused or never answered is not made a second time.
 
-    Requested-media watchlist monitoring also initializes at startup when enabled. It excludes blocked users too.
+    Requested-media watchlist monitoring follows its switch at once, without a restart. It excludes blocked users too.
 
 #### Auto Season Request
 
@@ -846,6 +850,8 @@ Admin trigger settings; every option and default is in the [complete trigger and
     JE considers the entry immediately after the watched movie in Seerr's returned collection parts. It does not locally sort that array or search farther ahead if that next entry is already available/pending/processing or skipped by release checking.
 
     User/movie checks are throttled to about once per hour. When TMDB or Seerr gives no answer (also about the age rating, for a user with a parental limit), the check is made again after 30 seconds, 2 minutes and 10 minutes while the movie plays. **Original** copies Seerr request settings rather than the watched file's quality. Unusable original settings and an empty **Custom** configuration fall back to **Default**. The default **Use default instead of 4K fallback** behavior also falls back when original settings were 4K.
+
+    Seerr tracks 4K and non-4K copies separately. A movie you have only in 4K is still requested in non-4K unless **Skip movies already in 4K** is on.
 
 #### Auto Request Removal
 

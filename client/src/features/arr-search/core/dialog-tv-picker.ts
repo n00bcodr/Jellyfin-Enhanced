@@ -1,3 +1,4 @@
+import { pressOnce } from '../../../core/ui/held-key';
 import type { ArrSearchHost } from '../host';
 import { el } from './dom';
 
@@ -20,8 +21,10 @@ export function createTvPicker(JE: ArrSearchHost, dialog: HTMLElement): TvPicker
     function close(): void {
         const closing = open;
         open = null;
-        closing?.list.remove();
-        closing?.select.focus();
+        if (!closing) return;
+        closing.list.remove();
+        pressOnce();
+        closing.select.focus();
     }
     function show(select: HTMLSelectElement): void {
         close();
@@ -41,6 +44,7 @@ export function createTvPicker(JE: ArrSearchHost, dialog: HTMLElement): TvPicker
         }
         open = { list, select };
         select.after(list);
+        pressOnce(); // The key that opened the list must not choose from it.
         (list.querySelector<HTMLElement>('[aria-selected="true"]') ?? list.querySelector<HTMLElement>('button'))?.focus();
     }
     function intercept(event: Event): void {

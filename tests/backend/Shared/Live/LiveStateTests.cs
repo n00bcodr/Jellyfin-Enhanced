@@ -232,6 +232,7 @@ public class LiveStateTests
         live.Opened("tv");
         live.Opened("phone");
         live.Opened(null);
+        live.Forget(["tv", "phone"]); // both have one
 
         live.Forget(["phone"]);
 

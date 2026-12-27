@@ -311,6 +311,151 @@ public class ApiRequestStatusChangesTests
         Assert.Equal(1, await ChangeCount(f));
     }
 
+    // A new database counts its requests from one, and its accounts too: the numbers seen before are other requests there. What was
+    // decided there since the person last looked is news, what is older was never theirs to miss.
+    [Theory]
+    [InlineData(27, false)]
+    [InlineData(27, true)]
+    [InlineData(38, false)]
+    public async Task NothingCountsAsSeenInAnotherDatabaseThatWasSeenInTheFormerOne(int numberThere, bool nothingKept)
+    {
+        var clock = new VirtualClock(DateTimeOffset.UnixEpoch);
+        SeerrDatabases.Clock = clock;
+        try
+        {
+            object[] now = [OwnRequest(1, 5, 5), OwnRequest(2, 2, 3)];
+            using var f = StatusChangesSeerr(() => now);
+            f.Plugin.Plugin.Configuration.JellyseerrDisableCache = nothingKept;
+            await OpenRequestsPage(f);
+            Assert.Equal(0, await ChangeCount(f));
+
+            f.Transport.SeerrDatabase = () => IntegrationTransport.Database("2026-12-02T08:00:00.000Z");
+            clock.Advance(SeerrDatabases.GoodFor);
+            f.Number = _ => numberThere;
+            f.Reply = _ => IntegrationTransport.Response(JsonSerializer.Serialize(new { results = now }));
+            now =
+            [
+                OwnRequest(1, 2, 3, updated: "2026-12-03T10:00:00.000Z", requestedById: numberThere),
+                OwnRequest(2, 1, 2, updated: "2026-12-03T10:00:00.000Z", requestedById: numberThere),
+                OwnRequest(3, 5, 5, updated: "2026-11-01T10:00:00.000Z", requestedById: numberThere),
+            ];
+            Assert.Equal(1, await ChangeCount(f));
+            now[1] = OwnRequest(2, 3, 1, updated: "2026-12-04T10:00:00.000Z", requestedById: numberThere);
+            Assert.Equal(2, await ChangeCount(f));
+            await OpenRequestsPage(f);
+            Assert.Equal(0, await ChangeCount(f));
+            // Jellyfin starts again: it is the same database as before that.
+            SeerrDatabases.Forget();
+            Assert.Equal(0, await ChangeCount(f));
+        }
+        finally { SeerrDatabases.Clock = TimeProvider.System; }
+    }
+
+    // A backup that is put back brings the former database again. What was seen there is no news then: not the newest of it, and not the
+    // whole of it either when the page was opened in between, where the person had no requests yet.
+    [Theory]
+    [InlineData(27, false, 1)]
+    [InlineData(27, true, 1)]
+    [InlineData(38, false, 1)]
+    [InlineData(38, true, 1)]
+    [InlineData(27, false, 2)]
+    [InlineData(27, true, 2)]
+    public async Task WhatWasSeenStaysSeenWhenTheFormerDatabaseIsBack(int numberThere, bool pageOpened, int databasesBetween)
+    {
+        var clock = new VirtualClock(DateTimeOffset.UnixEpoch);
+        SeerrDatabases.Clock = clock;
+        try
+        {
+            object[] former = [OwnRequest(1, 5, 5, updated: "2026-10-01T10:00:00.000Z"), OwnRequest(2, 3, 1), OwnRequest(3, 1, 2, updated: "2026-11-01T10:00:00.000Z")];
+            var now = former;
+            using var f = StatusChangesSeerr(() => now);
+            f.Reply = _ => IntegrationTransport.Response(JsonSerializer.Serialize(new { results = now }));
+            void Exchange(string firstAccount, int number, object[] requests)
+            {
+                f.Transport.SeerrDatabase = () => IntegrationTransport.Database(firstAccount);
+                f.Number = _ => number;
+                now = requests;
+                clock.Advance(SeerrDatabases.GoodFor);
+            }
+
+            await OpenRequestsPage(f);
+            for (var day = 2; day < 2 + databasesBetween; day++)
+            {
+                Exchange($"2026-12-0{day}T08:00:00.000Z", numberThere, []);
+                Assert.Equal(0, await ChangeCount(f));
+                if (pageOpened) await OpenRequestsPage(f);
+                now = [OwnRequest(2, 3, 1, updated: $"2026-12-0{day}T10:00:00.000Z", requestedById: numberThere)];
+                Assert.Equal(1, await ChangeCount(f));
+            }
+
+            Exchange("2026-01-01T08:00:00.000Z", 27, former);
+            Assert.Equal(0, await ChangeCount(f));
+            now = [former[0], former[1], OwnRequest(3, 2, 3, updated: "2026-12-05T10:00:00.000Z")];
+            Assert.Equal(1, await ChangeCount(f));
+        }
+        finally { SeerrDatabases.Clock = TimeProvider.System; }
+    }
+
+    // Without a request seen there is nothing to tell old from new by: it begins as on the first day.
+    [Fact]
+    public async Task ADatabaseWithAnOldHistoryIsNoNewsToWhoHadSeenNoRequests()
+    {
+        var clock = new VirtualClock(DateTimeOffset.UnixEpoch);
+        SeerrDatabases.Clock = clock;
+        try
+        {
+            object[] now = [];
+            using var f = StatusChangesSeerr(() => now);
+            await OpenRequestsPage(f);
+            f.Transport.SeerrDatabase = () => IntegrationTransport.Database("2025-12-02T08:00:00.000Z");
+            clock.Advance(SeerrDatabases.GoodFor);
+            now = [OwnRequest(1, 5, 5), OwnRequest(2, 1, 2)];
+            Assert.Equal(0, await ChangeCount(f));
+            now = [OwnRequest(1, 5, 5), OwnRequest(2, 2, 3)];
+            Assert.Equal(1, await ChangeCount(f));
+        }
+        finally { SeerrDatabases.Clock = TimeProvider.System; }
+    }
+
+    // An error is no answer to which database it is, and a file from before that was asked does not say either: what was seen stays seen.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhatWasSeenStaysSeenWhenNobodySaysWhichDatabaseItIs(bool olderFile)
+    {
+        var clock = new VirtualClock(DateTimeOffset.UnixEpoch);
+        SeerrDatabases.Clock = clock;
+        try
+        {
+            object[] now = [OwnRequest(1, 5, 5), OwnRequest(2, 1, 2)];
+            using var f = StatusChangesSeerr(() => now);
+            await OpenRequestsPage(f);
+            if (olderFile)
+            {
+                var seen = f.Plugin.Core.Manager.ReadUserConfiguration<RequestsSeen>(f.UserId.ToString(), "requests-seen.json");
+                var path = Path.Combine(f.Plugin.Core.ConfigRoot, f.UserId.ToString("N"), "requests-seen.json");
+                File.WriteAllText(path, JsonSerializer.Serialize(new { seen.SeerrUserId, seen.Seerr, seen.SeenUpTo, seen.States }));
+            }
+            else
+            {
+                f.Transport.SeerrDatabase = () => IntegrationTransport.Response("{\"message\":\"down\"}", 500);
+            }
+
+            clock.Advance(SeerrDatabases.GoodFor);
+            // Back to approved after its file was removed: no approval.
+            now = [OwnRequest(1, 2, 3, updated: "2026-12-02T10:00:00.000Z"), OwnRequest(2, 2, 3, updated: "2026-12-02T10:00:00.000Z")];
+            Assert.Equal(1, await ChangeCount(f));
+            f.Transport.SeerrDatabase = () => IntegrationTransport.Database("2026-01-01T08:00:00.000Z");
+            clock.Advance(SeerrDatabases.GoodFor);
+            Assert.Equal(1, await ChangeCount(f));
+            // From then on another database is noticed, whether or not the page was opened meanwhile.
+            f.Transport.SeerrDatabase = () => IntegrationTransport.Database("2026-12-02T08:00:00.000Z");
+            clock.Advance(SeerrDatabases.GoodFor);
+            Assert.Equal(2, await ChangeCount(f));
+        }
+        finally { SeerrDatabases.Clock = TimeProvider.System; }
+    }
+
     [Fact]
     public async Task ACallerWhoWentAwayIsNotAFailureOfSeerr()
     {

@@ -1,10 +1,13 @@
+using System.Reflection;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.Events;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
 using JE.Tests.Features.SpoilerGuard;
 using MediaBrowser.Controller.Entities;
@@ -19,6 +22,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -105,6 +109,18 @@ public class PrivacyHiddenContentTests
         finally { BaseItem.LibraryManager = before; }
     }
 
+    // The button of a library card stored a show without saying that it is one. The page hid its episodes all the same.
+    [Theory]
+    [InlineData("")]
+    [InlineData("Series")]
+    public async Task TheEpisodesOfAHiddenShowAreHiddenAlsoWhenTheListDoesNotSayThatItIsAShow(string type)
+    {
+        using var f = new JE.Tests.ApiPluginFixture(); f.Plugin.Configuration.HiddenContentEnabled = true;
+        var user = Guid.NewGuid(); var show = Guid.NewGuid(); var other = Guid.NewGuid(); Save(f, user, Hide(show, type: type));
+        var body = Rows(new BaseItemDto { Id = show }, new() { Id = Guid.NewGuid(), SeriesId = show }, new() { Id = other, SeriesId = Guid.NewGuid() });
+        Assert.Equal([other], Assert.IsType<QueryResult<BaseItemDto>>(await Run(f, user, "Items", "GetItems", body)).Items.Select(item => item.Id));
+    }
+
     // Other apps search with /Search/Hints. A hint names the show of an episode, but not its id.
     [Theory]
     [InlineData("global", true)]
@@ -166,6 +182,133 @@ public class PrivacyHiddenContentTests
         }
         var hints = Assert.IsType<SearchHintResult>(await Run(f, user, "Search", "GetSearchHints", new SearchHintResult([.. items.Select(x => new SearchHint { Id = x.Id })], total)));
         Assert.Equal((returned - 1, expected), (hints.SearchHints.Count, hints.TotalRecordCount));
+    }
+
+    private static string Store(JE.Tests.ApiPluginFixture f, Guid user, string text)
+    {
+        var path = Path.Combine(f.Core.ConfigRoot, user.ToString("N"), "hidden-content.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, text);
+        HiddenContentResponseFilter.InvalidateUser(user.ToString("N"));
+        return path;
+    }
+
+    private const string Film = "11111111-1111-1111-1111-111111111111", Show = "22222222-2222-2222-2222-222222222222";
+
+    // One value that does not fit cost the whole list, and right after a start the server let everything through (#5697).
+    [Theory]
+    [InlineData("{\"Items\":{\"" + Film + "\":{\"ItemId\":\"" + Film + "\",\"SeasonNumber\":\"abc\"},\"" + Show + "\":{\"ItemId\":\"" + Show + "\",\"Type\":\"Series\"}},\"Settings\":{\"FilterSearch\":false}}", false)]
+    [InlineData("{\"Items\":{\"" + Film + "\":5,\"" + Show + "\":{\"ItemId\":{},\"Type\":[],\"HideScope\":{}}},\"Settings\":{\"Enabled\":\"abc\",\"FilterLibrary\":\"abc\",\"FilterSearch\":\"abc\"}}", true)]
+    [InlineData("{\"Items\":{\"" + Film + "\":{\"ItemId\":\"" + Film + "\",\"Type\":\"Movie\"},\"" + Show + "\":{\"ItemId\":\"" + Show + "\",\"Ty", true)]
+    [InlineData("{\"Items\":{\"" + Film + "\":{\"ItemId\":\"" + Film + "\",\"Type\":\"Movie\"},\"" + Show + "\":", true)]
+    public async Task WhatCanStillBeReadOfADamagedListStaysHiddenRightAfterAStart(string damaged, bool searchToo)
+    {
+        using var f = new JE.Tests.ApiPluginFixture(); f.Plugin.Configuration.HiddenContentEnabled = true;
+        var user = Guid.NewGuid(); var path = Store(f, user, damaged); var other = Guid.NewGuid();
+        for (var pageLoad = 0; pageLoad < 2; pageLoad++)
+        {
+            var body = Rows(new BaseItemDto { Id = Guid.Parse(Film) }, new() { Id = Guid.Parse(Show) }, new() { Id = Guid.NewGuid(), SeriesId = Guid.Parse(Show) }, new() { Id = other });
+            Assert.Equal([other], Assert.IsType<QueryResult<BaseItemDto>>(await Run(f, user, "Items", "GetItems", body)).Items.Select(item => item.Id));
+            var found = Assert.IsType<SearchHintResult>(await Run(f, user, "Search", "GetSearchHints", new SearchHintResult([new() { Id = Guid.Parse(Film) }], 1)));
+            Assert.Equal(searchToo ? 0 : 1, found.SearchHints.Count);
+
+            // JE's page asks for the list, which put the file aside.
+            Assert.ThrowsAny<Exception>(() => new HiddenContentDocumentService(f.Core.Manager).LoadUserHiddenContentDocument(user.ToString("N"), () => null));
+            HiddenContentResponseFilter.InvalidateUser(user.ToString("N"));
+        }
+
+        Assert.Equal(damaged, File.ReadAllText(path));
+        Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
+    }
+
+    // A file that was busy says nothing about the list: what is known of it must not count as the list as last read.
+    [Fact]
+    public async Task AFileThatWasBusyAtTheStartDoesNotStandForTheListLater()
+    {
+        using var f = new JE.Tests.ApiPluginFixture(); f.Plugin.Configuration.HiddenContentEnabled = true;
+        var user = Guid.NewGuid(); var path = Store(f, user, "{\"Items\":{\"" + Film + "\":{\"ItemId\":\"" + Film + "\"},\"");
+        async Task<int> Shown() => Assert.IsType<QueryResult<BaseItemDto>>(await Run(f, user, "Items", "GetItems", Rows(new BaseItemDto { Id = Guid.Parse(Film) }))).Items.Count;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) await Shown();
+        HiddenContentResponseFilter.InvalidateUser(user.ToString("N"));
+        Assert.Equal(0, await Shown());
+    }
+
+    /// <summary>The controller as <paramref name="user"/> calls it, who may also manage the lists of others.</summary>
+    private static JeHiddenContentController As(JE.Tests.ApiPluginFixture f, User user, BaseItem? item = null)
+    {
+        f.Plugin.Configuration.HiddenContentEnabled = f.Plugin.Configuration.HiddenContentAdmin = true;
+        var users = new Mock<IUserManager>(); users.Setup(x => x.GetUserById(user.Id)).Returns(user);
+        var library = new Mock<ILibraryManager>(); if (item != null) library.Setup(x => x.GetItemById<BaseItem>(item.Id, user)).Returns(item);
+        var hidden = (JeHiddenContentController)JE.Tests.ApiAssetTests.Controller(typeof(JeHiddenContentController), f.Core, users.Object, library.Object, f.Core.Manager);
+        hidden.HttpContext.User = PrivacyPolicyTests.Principal(user.Id, true);
+        return hidden;
+    }
+
+    [Theory]
+    [InlineData("save")]
+    [InlineData("admin hide")]
+    [InlineData("admin unhide")]
+    [InlineData("Continue Watching hide")]
+    [InlineData("Continue Watching unhide")]
+    [InlineData("Next Up hide")]
+    public void NothingIsSavedOverADamagedListAndItStaysWhereItIs(string route)
+    {
+        using var f = new JE.Tests.ApiPluginFixture();
+        var user = new User("viewer", "default", "default") { Id = Guid.NewGuid() }; var id = user.Id.ToString("N");
+        var film = new Movie { Id = Guid.Parse(Film), Name = "Film" };
+        const string Damaged = "{\"Items\":{\"kept\":{\"ItemId\":\"kept\",\"SeasonNumber\":\"abc\"}}}";
+        var path = Store(f, user.Id, Damaged); var hidden = As(f, user, film);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var answer = Assert.IsType<ObjectResult>(route switch
+            {
+                "save" => hidden.SaveUserHiddenContent(id, new UserHiddenContent()),
+                "admin hide" => hidden.AdminHideForUser(id, [new() { ItemId = "another" }]),
+                "admin unhide" => hidden.AdminUnhideForUser(id, ["kept"]),
+                "Continue Watching hide" => hidden.HideFromContinueWatching(Film),
+                "Continue Watching unhide" => hidden.UnhideFromContinueWatching(Film),
+                _ => hidden.HideFromNextUp(Film),
+            });
+            Assert.Equal(503, answer.StatusCode);
+            var body = System.Text.Json.JsonSerializer.SerializeToElement(answer.Value);
+            Assert.True(body.GetProperty("damaged").GetBoolean());
+            var message = body.GetProperty("message").GetString()!;
+            Assert.DoesNotContain("retry", message, StringComparison.OrdinalIgnoreCase);
+            // Removals work without Hidden Content, and then it has no page.
+            Assert.DoesNotContain("page", message, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.Equal(Damaged, File.ReadAllText(path));
+        Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
+    }
+
+    // The way out for somebody who cannot get at the server's files.
+    [Theory]
+    [InlineData("{\"Items\":{\"" + Film + "\":{\"ItemId\":\"" + Film + "\",\"Name\":\"Film\"},\"" + Show + "\":{\"ItemId\":\"" + Show + "\",\"SeasonNumber\":\"abc\"}},\"Settings\":{\"FilterCalendar\":false}}", new[] { Film, Show }, false)]
+    [InlineData("{\"Items\":{\"" + Film + "\":{\"ItemId\":\"" + Film + "\",\"Name\":\"Film\"},\"" + Show + "\":{\"Ite", new[] { Film, Show }, true)]
+    [InlineData("{\"Items\":{\"$ref\":{\"ItemId\":\"" + Film + "\"},\"" + Show + "\":{\"ItemId\":\"" + Show + "\"}}}", new[] { Film, Show }, true)]
+    [InlineData("not json", new string[0], true)]
+    public async Task StartingAnewGoesOnWithWhatCanBeReadAndKeepsTheDamagedFile(string damaged, string[] left, bool filterCalendar)
+    {
+        using var f = new JE.Tests.ApiPluginFixture(); f.Plugin.Configuration.HiddenContentEnabled = true;
+        var user = new User("viewer", "default", "default") { Id = Guid.NewGuid() }; var id = user.Id.ToString("N");
+        var path = Store(f, user.Id, damaged); var hidden = As(f, user);
+        UserHiddenContent Asked() => System.Text.Json.JsonSerializer.Deserialize<UserHiddenContent>("{\"Items\":{},\"Settings\":{},\"StartAnew\":true}")!;
+
+        Assert.IsType<OkObjectResult>(hidden.SaveUserHiddenContent(id, Asked()));
+        var list = Assert.IsType<UserHiddenContent>(Assert.IsType<OkObjectResult>(hidden.GetUserHiddenContent(id)).Value);
+        Assert.Equal(left, list.Items.Values.Select(item => item.ItemId));
+        Assert.Equal(filterCalendar, list.Settings.FilterCalendar);
+        Assert.Equal(damaged, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.corrupt-*"))));
+        Assert.DoesNotContain("StartAnew", File.ReadAllText(path), StringComparison.Ordinal);
+        var shown = Assert.IsType<QueryResult<BaseItemDto>>(await Run(f, user.Id, "Items", "GetItems", Rows(new BaseItemDto { Id = Guid.Parse(Film) })));
+        Assert.Equal(left.Length == 0 ? 1 : 0, shown.Items.Count);
+
+        // Asked again, by another tab say: a list that reads is never started anew.
+        f.Core.Manager.SaveUserConfiguration(id, "hidden-content.json", Hide(Guid.Parse(Show)));
+        var good = File.ReadAllText(path);
+        Assert.IsType<OkObjectResult>(hidden.SaveUserHiddenContent(id, Asked()));
+        Assert.Equal(good, File.ReadAllText(path));
+        Assert.Equal(2, Directory.GetFiles(Path.GetDirectoryName(path)!).Length);
     }
 
     [Fact]
@@ -374,6 +517,71 @@ public class PrivacyHiddenContentTests
         Assert.Single(Assert.IsType<QueryResult<BaseItemDto>>(await Run(f, user, "Items", "GetItems", Rows(new BaseItemDto { Id = hidden }))).Items);
     }
 
+    // Both of the administrator's switches are off, as they are after an install: theirs is only the default of the one in the user's own settings.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARemovedTitleStaysAwayForWhoTurnedTheRemovalOnThemselves(bool on)
+    {
+        using var f = new JE.Tests.ApiPluginFixture();
+        var user = Guid.NewGuid(); var film = new Movie { Id = Guid.NewGuid() };
+        async Task<int> Shown(string action) => Assert.IsType<QueryResult<BaseItemDto>>(await Run(f, user, "Items", action, Rows(new BaseItemDto { Id = film.Id }))).Items.Count;
+        f.Core.Manager.SaveUserConfiguration(user.ToString("N"), "settings.json", new JellyfinEnhancedUserSettings { RemoveContinueWatchingEnabled = on });
+        Save(f, user, Hide(film.Id));
+        Assert.Equal(1, await Shown("GetItems")); // Hidden Content is off: a library shows everything.
+        Save(f, user, Hide(film.Id, "continuewatching"));
+        Assert.Equal(on ? 0 : 1, await Shown("GetResumeItems"));
+        // Played again, it is back.
+        using var usage = new UsageEventCounterService(f.Core.Paths.Object, f.Core.Logger);
+        await new ContinueWatchingPlaybackConsumer(f.Core.Manager, usage, f.Core.Logger).OnEvent(new PlaybackStartEventArgs
+        { Item = film, Session = new SessionInfo(Mock.Of<ISessionManager>(), NullLogger.Instance) { UserId = user } });
+        Assert.Equal(1, await Shown("GetResumeItems"));
+    }
+
+    // Two tabs, two devices, or the page and an administrator: the page saves its whole list, made from the one it read a moment ago.
+    [Fact]
+    public void AListMadeFromAnOlderOneIsRefusedAndTakesNothingBack()
+    {
+        using var f = new JE.Tests.ApiPluginFixture(); f.Plugin.Configuration.HiddenContentEnabled = true;
+        f.Core.Manager.UserConfigurationSaved += LiveState.Current.UserFileSaved; // as LivePushService does on a server
+        var user = Guid.NewGuid(); var id = user.ToString("N");
+        var page = (JeHiddenContentController)JE.Tests.ApiAssetTests.Controller(typeof(JeHiddenContentController), f.Core, Mock.Of<IUserManager>(), Mock.Of<ILibraryManager>(), f.Core.Manager);
+        page.HttpContext.User = PrivacyPolicyTests.Principal(user);
+        void Save(string key) => f.Core.Manager.RmwUserConfiguration<UserHiddenContent>(id, "hidden-content.json", list => { list.Items[key] = new HiddenContentItem { ItemId = key }; return 1; });
+        IActionResult Send(params string[] keys) => page.SaveUserHiddenContent(id, new UserHiddenContent { Items = keys.ToDictionary(key => key, key => new HiddenContentItem { ItemId = key }) });
+        string[] Stored() => [.. f.Core.Manager.GetUserConfiguration<UserHiddenContent>(id, "hidden-content.json").Items.Keys.Order()];
+
+        // What the answer says is from before the read, although somebody saves before it is sent.
+        Assert.IsType<OkObjectResult>(page.GetUserHiddenContent(id));
+        Save("other");
+        typeof(JeControllerBase).GetCustomAttribute<LiveStampAttribute>()!.OnResultExecuting(new ResultExecutingContext(new ActionContext(page.HttpContext, new RouteData(), new ActionDescriptor()), [], new OkResult(), page));
+        page.Request.Headers[LiveState.Header] = page.Response.Headers[LiveState.Header];
+        Assert.Equal(StatusCodes.Status409Conflict, Assert.IsAssignableFrom<IStatusCodeActionResult>(Send("mine")).StatusCode);
+        Assert.Equal(["other"], Stored());
+
+        // Read again, and once more from what its own save was answered.
+        page.Response.Headers.Clear();
+        Assert.IsType<OkObjectResult>(page.GetUserHiddenContent(id));
+        page.Request.Headers[LiveState.Header] = page.Response.Headers[LiveState.Header];
+        Assert.IsType<OkObjectResult>(Send("mine", "other"));
+        page.Request.Headers[LiveState.Header] = LiveState.Current.For(id);
+        Assert.IsType<OkObjectResult>(Send("mine", "more", "other"));
+        // A page from before an update says nothing of it, and saves as it always did.
+        page.Request.Headers.Remove(LiveState.Header);
+        Assert.IsType<OkObjectResult>(Send("mine"));
+        Assert.Equal(["mine"], Stored());
+        // An administrator's page speaks of the administrator's own data, not of the list of somebody else.
+        f.Plugin.Configuration.HiddenContentAdmin = true;
+        var admin = Guid.NewGuid();
+        page.HttpContext.User = PrivacyPolicyTests.Principal(admin, admin: true);
+        page.Response.Headers.Clear();
+        Assert.IsType<OkObjectResult>(page.GetUserHiddenContent(id));
+        Assert.False(page.Response.Headers.ContainsKey(LiveState.Header));
+        page.Request.Headers[LiveState.Header] = LiveState.Current.For(admin.ToString("N"));
+        Assert.IsType<OkObjectResult>(Send("managed"));
+        Assert.Equal(["managed"], Stored());
+    }
+
     // The web client reads the list on every page load, long before the user removes anything.
     [Theory]
     [InlineData(false)]
@@ -398,6 +606,32 @@ public class PrivacyHiddenContentTests
         Assert.Equal((!turnedOff, true), (stored.Settings.Enabled, stored.Settings.FilterSearch));
         var row = Assert.IsType<QueryResult<BaseItemDto>>(await Run(f, user.Id, "Items", "GetResumeItems", Rows(new BaseItemDto { Id = film.Id })));
         Assert.Equal(turnedOff ? 1 : 0, row.Items.Count);
+    }
+
+    // The settings page holds the defaults of Hidden Content while both switches are off, and the user has no page for them: a row that is not
+    // filtered would give the title back for good.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARemovedTitleStaysAwayAlsoWhereTheDefaultsDoNotFilterItsRow(bool hiddenContent)
+    {
+        using var f = new JE.Tests.ApiPluginFixture(); f.Plugin.Configuration.HiddenContentEnabled = hiddenContent;
+        f.Plugin.Configuration.HiddenContentDefaultFilterContinueWatching = f.Plugin.Configuration.HiddenContentDefaultFilterNextUp = f.Plugin.Configuration.HiddenContentDefaultFilterLibrary = false;
+        var user = new User("viewer", "default", "default") { Id = Guid.NewGuid() }; var id = user.Id.ToString("N");
+        var begun = new Movie { Id = Guid.NewGuid(), Name = "Film" }; var next = new Movie { Id = Guid.NewGuid(), Name = "Next" };
+        var users = new Mock<IUserManager>(); users.Setup(x => x.GetUserById(user.Id)).Returns(user);
+        var library = new Mock<ILibraryManager>();
+        foreach (var film in new[] { begun, next }) library.Setup(x => x.GetItemById<BaseItem>(film.Id, user)).Returns(film);
+        f.Core.Manager.SaveUserConfiguration(id, "settings.json", new JellyfinEnhancedUserSettings { RemoveContinueWatchingEnabled = true });
+        var hidden = (JeHiddenContentController)JE.Tests.ApiAssetTests.Controller(typeof(JeHiddenContentController), f.Core, users.Object, library.Object, f.Core.Manager);
+        hidden.HttpContext.User = PrivacyPolicyTests.Principal(user.Id);
+
+        Assert.IsType<OkObjectResult>(hidden.HideFromContinueWatching(begun.Id.ToString("N")));
+        Assert.IsType<OkObjectResult>(hidden.HideFromNextUp(next.Id.ToString("N")));
+
+        async Task<int> Shown(string controller, string action, Movie film) => Assert.IsType<QueryResult<BaseItemDto>>(await Run(f, user.Id, controller, action, Rows(new BaseItemDto { Id = film.Id }))).Items.Count;
+        Assert.Equal((0, 0), (await Shown("Items", "GetResumeItems", begun), await Shown("TvShows", "GetNextUp", next)));
+        Assert.False(f.Core.Manager.GetUserConfiguration<UserHiddenContent>(id, "hidden-content.json").Settings.FilterLibrary); // The others stay the administrator's.
     }
 
     [Theory]

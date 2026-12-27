@@ -59,6 +59,10 @@ export const moved = JSON.parse(readFileSync(join(repoRoot, 'docs/javascripts/ex
 
 const GITHUB = /^(\.\.\/)+(security|issues|discussions|releases|pulls?|actions|wiki)\b/;
 
+/** Folders that only the maintainer's copy has: a public one is made without them. */
+const OWN = ['.forgejo', 'artifacts/restructure-plan/step-logs'];
+const leftOut = (root, place) => OWN.some(folder => place.startsWith(`${folder}/`) && !existsSync(join(root, folder)));
+
 /** Where a link can lead. The site serves docs/a/page.md as a/page/ and no folder without an index, and leaves the paths in a page's HTML as they are. */
 function places(file, path, html) {
   if (!path) return [file];
@@ -72,16 +76,18 @@ function places(file, path, html) {
  * @param {string} root the repository
  * @param {string} file repo-relative path of the page, or of a source file: then only addresses of the documentation count
  * @param {string} text the page, and {object} sentOn the redirects (given apart, so that a test can plant a fault)
+ * @param {string[]} unseen gets the links into a folder that this copy was made without: nobody can say here whether they lead somewhere
  * @returns {string[]} `file:line target: what is wrong`
  */
-export function brokenLinks(root, file, text = readFileSync(join(root, file), 'utf8'), sentOn = moved) {
+export function brokenLinks(root, file, text = readFileSync(join(root, file), 'utf8'), sentOn = moved, unseen = []) {
   const pages = new Map(), out = [];
   const anchors = path => { if (!pages.has(path)) pages.set(path, anchorsOf(path === file ? text : readFileSync(join(root, path), 'utf8'))); return pages.get(path); };
   for (const { target, line, html } of (file.endsWith('.md') ? linksOf : siteLinksOf)(text)) {
     const [, path, hash] = /^([^#?]*)(?:\?[^#]*)?(?:#(.*))?$/.exec(target);
     const wrong = why => out.push(`${file}:${line} ${target}: ${why}`);
     if (GITHUB.test(path)) continue;
-    const to = places(file, decodeURIComponent(path), html).find(place => !place.startsWith('..') && (place === file || existsSync(join(root, place))));
+    const all = places(file, decodeURIComponent(path), html), to = all.find(place => !place.startsWith('..') && (place === file || existsSync(join(root, place))));
+    if (!to && all.some(place => leftOut(root, place))) { unseen.push(`${file}:${line} ${target}`); continue; }
     if (!to) { wrong('no such file'); continue; }
     if (!hash || !/\.md$/.test(to) || anchors(to).has(decodeURIComponent(hash))) continue;
     // Sent on, it has to arrive.

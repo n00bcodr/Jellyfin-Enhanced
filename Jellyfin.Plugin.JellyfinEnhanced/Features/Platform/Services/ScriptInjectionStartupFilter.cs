@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Plugin.JellyfinEnhanced.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -25,8 +26,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
     /// the web folder (the legacy on-disk rewrite needs a writable web folder /
     /// root container and is wiped on every jellyfin-web update).
     ///
+    /// Two small versions of jellyfin-web's font sheet go the same way, and a script beside the tag that has the page
+    /// use it (<see cref="WebFontSheet"/>).
+    /// jellyfin-web's other files only get a rule for keeping them (<see cref="WebFiles"/>).
+    ///
     /// The filter is deliberately defensive and additive:
-    ///   - only ever touches the web index.html response;
+    ///   - only ever rewrites the responses for the web index.html and those versions of the sheet;
     ///   - idempotent: no-ops if the script tag is already present (e.g. a legacy
     ///     on-disk rewrite already added it);
     ///   - on any error it serves the original response unchanged, never throwing
@@ -65,7 +70,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// <summary>Largest injected page kept in the cache (jellyfin-web's index.html is about 5 KB).</summary>
         internal const int MaxCacheableBytes = 512 * 1024;
 
-        /// <summary>Most cached entries (one per shell path spelling: /web/, /web/index.html, base-url variants).</summary>
+        /// <summary>Most cached entries (one per path spelling: /web/, /web/index.html, the two font sheets, base-url variants).</summary>
         internal const int MaxCachedEntries = 4;
 
         // The page is small and rewritten once per source version: the slowest levels cost well under a millisecond.
@@ -74,6 +79,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         private readonly Logger _logger;
         private readonly object _cacheLock = new();
         private readonly Dictionary<string, Entry> _cache = new(StringComparer.Ordinal);
+        private readonly WebFontSheet _fonts = new();
         private long _sequence;
         private int _loggedOnce;
         private int _loggedOverflow;
@@ -90,7 +96,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             _ = StartAhead.DescribeRoutesAsync(services);
         }
 
-        /// <summary>One cached injected page and the source validators it was built from.</summary>
+        /// <summary>What is made of one of jellyfin-web's files.</summary>
+        /// <param name="Tag">What it is made with: another one makes the file anew.</param>
+        /// <param name="MediaType">What the file has to be.</param>
+        /// <param name="Rewrite">The new text; null when the file has to stay as it is.</param>
+        /// <param name="CacheControl">How long a browser may keep it, unless Jellyfin says so itself.</param>
+        private sealed record Change(string Tag, string MediaType, Func<string, string?> Rewrite, string CacheControl = "");
+
+        /// <summary>One cached rewritten file and the source validators it was built from.</summary>
         private sealed record Entry(string ScriptTag, string SourceETag, string SourceLastModified, string CacheControl, ServedFile Page)
         {
             internal long Used { get; set; }
@@ -111,14 +124,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 // Accept-Encoding removed below, leaves the source body as plain text.
                 app.Use(InvokeAsync);
                 next(app);
-                FirstPageWarmUp.Attach(app.ApplicationServices, _logger);
+                StartupService.Attach(app.ApplicationServices, _logger);
+                FirstPageWarmUp.Attach(app.ApplicationServices, _logger, _fonts);
             };
         }
 
         internal async Task InvokeAsync(HttpContext context, Func<Task> nextMw)
         {
-            if (!IsIndexRequest(context.Request.Path.Value))
+            var fontSheet = _fonts.IsAsked(context.Request);
+            if (!fontSheet && !IsIndexRequest(context.Request.Path.Value))
             {
+                if (JellyfinEnhanced.Instance is { Configuration.DisableScriptInjectionMiddleware: false } plugin) WebFiles.Prepare(context, plugin.WebPath);
                 await nextMw().ConfigureAwait(false);
                 return;
             }
@@ -126,7 +142,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             // Only GET produces a body we can rewrite. HEAD/OPTIONS/etc. must pass
             // straight through so the host emits correct headers (buffering them would
             // compute a bogus Content-Length against an empty downstream body).
-            if (!HttpMethods.IsGet(context.Request.Method))
+            // For the sheet HEAD is asked as a GET: Jellyfin would answer for its own.
+            var head = fontSheet && HttpMethods.IsHead(context.Request.Method);
+            if (!head && !HttpMethods.IsGet(context.Request.Method))
             {
                 await nextMw().ConfigureAwait(false);
                 return;
@@ -139,11 +157,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 return;
             }
 
-            string scriptTag;
+            Change change;
             try
             {
                 // The config guard above implies the plugin instance is non-null.
-                scriptTag = JellyfinEnhanced.Instance!.BuildScriptTag();
+                change = fontSheet
+                    ? new Change("fonts", "text/css", context.Request.QueryString.Value == WebFontSheet.Query ? _fonts.Slim : WebFontSheet.SignsOf, WebFontSheet.CacheControl)
+                    : PageChange((_fonts.Name is { } name ? WebFontScript.For(name) : string.Empty) + JellyfinEnhanced.Instance!.BuildScriptTag());
             }
             catch (Exception ex)
             {
@@ -153,8 +173,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 return;
             }
 
-            var path = context.Request.Path.Value ?? string.Empty;
-            var cached = Lookup(path, scriptTag);
+            var path = context.Request.Path.Value + (fontSheet ? context.Request.QueryString.Value : string.Empty);
+            var cached = Lookup(path, change.Tag);
             var headers = context.Request.Headers;
             var saved = new SavedHeaders(headers);
 
@@ -175,12 +195,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             var originalBody = context.Response.Body;
             using var capture = new CaptureStream(originalBody, MaxCaptureBytes);
             context.Response.Body = capture;
+            if (head) context.Request.Method = HttpMethods.Get;
             try
             {
                 await nextMw().ConfigureAwait(false);
             }
             finally
             {
+                if (head) context.Request.Method = HttpMethods.Head;
                 // On a downstream failure the partially captured body is discarded (it
                 // never reached the real stream) and the exception propagates: the real
                 // response hasn't started, so the host's exception handler can still
@@ -194,7 +216,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 // Too large to rewrite: it already streamed through unchanged.
                 if (Interlocked.Exchange(ref _loggedOverflow, 1) == 0)
                 {
-                    _logger.Warning($"Script injection middleware: index.html is larger than {MaxCaptureBytes} bytes; served it without the script tag.");
+                    _logger.Warning($"Script injection middleware: {path} is larger than {MaxCaptureBytes} bytes; served it as it is.");
                 }
 
                 return;
@@ -210,46 +232,45 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             if (response.StatusCode == StatusCodes.Status304NotModified && cached != null)
             {
                 // The source is unchanged since the entry was built.
-                await ServeAsync(context, cached, saved, originalBody).ConfigureAwait(false);
-                return;
-            }
-
-            var isHtml = response.StatusCode == StatusCodes.Status200OK
-                && (response.ContentType?.Contains("text/html", StringComparison.OrdinalIgnoreCase) ?? false);
-
-            if (!isHtml)
-            {
-                // Redirects, errors, non-HTML: pass straight through unchanged.
-                await capture.CopyCapturedToAsync(originalBody, context.RequestAborted).ConfigureAwait(false);
+                await ServeAsync(context, change, cached, saved, originalBody).ConfigureAwait(false);
                 return;
             }
 
             var source = capture.Captured;
-            string html;
-            try
+            string? text = null;
+            if (response.StatusCode == StatusCodes.Status200OK && (response.ContentType?.Contains(change.MediaType, StringComparison.OrdinalIgnoreCase) ?? false))
             {
-                html = Inject(source, scriptTag);
+                try
+                {
+                    using var reader = new StreamReader(new MemoryStream(source, writable: false), Encoding.UTF8, true, 1024, leaveOpen: false);
+                    text = change.Rewrite(await reader.ReadToEndAsync(context.RequestAborted).ConfigureAwait(false));
+                }
+                catch (Exception ex)
+                {
+                    // Never break the web app: serve the original response as the host made it.
+                    _logger.Warning($"Script injection middleware error (serving the original of {path}): {ex.Message}");
+                }
             }
-            catch (Exception ex)
+
+            if (text == null)
             {
-                // Never break index.html: serve the original response as the host made it.
-                _logger.Warning($"Script injection middleware error (serving original HTML): {ex.Message}");
-                await capture.CopyCapturedToAsync(originalBody, context.RequestAborted).ConfigureAwait(false);
+                // Redirects, errors, another kind of file, one that stays as it is: pass straight through unchanged.
+                if (!head) await capture.CopyCapturedToAsync(originalBody, context.RequestAborted).ConfigureAwait(false);
                 return;
             }
 
-            var bytes = Encoding.UTF8.GetBytes(html);
+            var bytes = Encoding.UTF8.GetBytes(text);
             var entry = new Entry(
-                scriptTag,
+                change.Tag,
                 response.Headers.ETag.ToString(),
                 response.Headers.LastModified.ToString(),
                 response.Headers.CacheControl.ToString(),
                 new ServedFile(bytes, IndexLevels, upgradeBrotli: false, _logger));
 
-            // Cache only a complete page that can be revalidated: a source validator to
-            // ask the static handler with, the length it announced, and a closing body tag.
+            // Cache only a complete file that can be revalidated: a source validator to
+            // ask the static handler with, the length it announced, and a page's closing body tag.
             var complete = (response.ContentLength is not long announced || announced == source.Length)
-                && html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase) >= 0;
+                && (fontSheet || text.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase) >= 0);
             if (complete
                 && bytes.Length <= MaxCacheableBytes
                 && (entry.SourceETag.Length > 0 || entry.SourceLastModified.Length > 0))
@@ -257,21 +278,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 Store(path, entry);
             }
 
-            await ServeAsync(context, entry, saved, originalBody).ConfigureAwait(false);
+            await ServeAsync(context, change, entry, saved, originalBody).ConfigureAwait(false);
         }
+
+        private Change PageChange(string scriptTag) => new(scriptTag, "text/html", html => Inject(html, scriptTag));
 
         /// <summary>
         /// The rewrite itself, unchanged by K3a: the tag goes just before the last
         /// &lt;/body&gt; unless the page already loads the plugin's script.
         /// </summary>
-        private string Inject(byte[] source, string scriptTag)
+        private string Inject(string html, string scriptTag)
         {
-            string html;
-            using (var reader = new StreamReader(new MemoryStream(source, writable: false), Encoding.UTF8, true, 1024, leaveOpen: false))
-            {
-                html = reader.ReadToEnd();
-            }
-
             // Idempotency guard keyed on the controller endpoint, so we never
             // double-inject alongside a legacy on-disk tag.
             var alreadyInjected = html.IndexOf("/JellyfinEnhanced/script", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -291,15 +308,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         }
 
         /// <summary>
-        /// Writes the injected page in the client's preferred encoding, or a 304/412
-        /// when the client's own validators (for the injected page) say so.
+        /// Writes the rewritten file in the client's preferred encoding, or a 304/412
+        /// when the client's own validators (for the rewritten file) say so.
         /// </summary>
-        private static async Task ServeAsync(HttpContext context, Entry entry, SavedHeaders client, Stream body)
+        private static async Task ServeAsync(HttpContext context, Change change, Entry entry, SavedHeaders client, Stream body)
         {
             var response = context.Response;
             var representation = entry.Page.Select(client.AcceptEncoding);
 
-            response.ContentType = "text/html;charset=utf-8";
+            response.ContentType = change.MediaType + ";charset=utf-8";
             // Says what the content type says. A page's other rules (who it tells its address, who may frame it) are the server owner's.
             response.Headers.XContentTypeOptions = "nosniff";
             response.Headers.ETag = representation.ETag;
@@ -309,9 +326,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 response.Headers.Vary = vary.Length == 0 ? HeaderNames.AcceptEncoding : vary + ", " + HeaderNames.AcceptEncoding;
             }
 
-            if (entry.CacheControl.Length > 0)
+            var cacheControl = entry.CacheControl.Length > 0 ? entry.CacheControl : change.CacheControl;
+            if (cacheControl.Length > 0)
             {
-                response.Headers.CacheControl = entry.CacheControl;
+                response.Headers.CacheControl = cacheControl;
             }
 
             // The source file's timestamp does not describe the injected page (the script
@@ -348,7 +366,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
 
             response.ContentLength = representation.Bytes.Length;
-            await body.WriteAsync(representation.Bytes.AsMemory(), context.RequestAborted).ConfigureAwait(false);
+            if (!HttpMethods.IsHead(context.Request.Method)) await body.WriteAsync(representation.Bytes.AsMemory(), context.RequestAborted).ConfigureAwait(false);
         }
 
         /// <summary>If-Match uses the strong comparison (RFC 9110 13.1.1): "*" or the exact strong tag.</summary>

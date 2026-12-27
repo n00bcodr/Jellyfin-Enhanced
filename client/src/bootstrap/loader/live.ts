@@ -12,6 +12,7 @@ import { createKeptAnswers } from './kept-answers';
 import { keptFor } from './kept-note';
 import { isRecord } from './keys';
 import { createLiveUpdate, type WordsChange } from './live-update';
+import { readStamp } from './live-stamp';
 import { createLiveWatch } from './live-watch';
 import { after, browserPage, createPageUpdate, pageInUse, UNKNOWN_BUILD, visible } from './page-update';
 import { getScriptVersion, isDevMode, useOtherAddresses } from './script-tag';
@@ -44,6 +45,7 @@ export function createLiveLoader({ JE, contracts, config, groups, identity, upda
         startNew: groups.takeOver
     });
     const page = createPageUpdate(browserPage(leaving => saving > 0 || pageInUse(leaving), () => { listening.abort(); }));
+    const otherBuild = (build: string): void => { if (!isDevMode()) page.otherBuild(build); };
     const session = (): string => {
         const api = optionalClient();
         const user = api ? currentUserId(api) : null;
@@ -70,7 +72,7 @@ export function createLiveLoader({ JE, contracts, config, groups, identity, upda
         const again = await stamp();
         if (again === null) {
             useOtherAddresses();
-            if (!isDevMode()) page.otherBuild(UNKNOWN_BUILD);
+            otherBuild(UNKNOWN_BUILD);
         }
         return again;
     }
@@ -79,7 +81,7 @@ export function createLiveLoader({ JE, contracts, config, groups, identity, upda
         now: () => Date.now(), random: Math.random, after, visible, connected: socketOpen, session, look,
         relay: message => { channel?.send(message); }
     }, {
-        otherBuild: build => { if (!isDevMode()) page.otherBuild(build); },
+        otherBuild,
         async refresh() {
             for (;;) {
                 if (saving) await new Promise<void>(resolve => { settled.push(resolve); });
@@ -94,6 +96,9 @@ export function createLiveLoader({ JE, contracts, config, groups, identity, upda
                 // (What the start was answered in advance and nobody took yet is from before, too.)
                 contracts.clearPrefetched();
                 keptFor(JE.live!, answer.Live.Kept);
+                // Before anybody takes the answer over: a change heard of before an update can be fetched after it.
+                const build = readStamp(answer.Live.Stamp)?.build;
+                if (build && build !== String(getScriptVersion())) otherBuild(build);
                 await update.take(answer);
                 askAgain();
                 return answer.Live.Stamp;
@@ -124,6 +129,7 @@ export function createLiveLoader({ JE, contracts, config, groups, identity, upda
             watch.learn(said);
             return watch.shows(said);
         },
+        stamp: watch.shown,
         saved({ document, written, stamp, onlyHides }) {
             if (!watch.own(stamp)) return;
             contracts.clearPrefetched();
@@ -150,8 +156,9 @@ export function createLiveLoader({ JE, contracts, config, groups, identity, upda
             answeredFor = session();
             kept.started(answer);
         },
-        /** As soon as Jellyfin's client is there: what its socket says from now on counts. */
+        /** As soon as Jellyfin's client is there: what its socket and the other tabs say from now on counts. (Again with each try to start.) */
         listen(): void {
+            channel ??= liveChannel(watch.relayed);
             onSocket(message => { watch.learn(message); }, watch.reconnected);
         },
         /** The page has started with this answer (null: without one). Meanwhile another user can have come: then it is not theirs. */
@@ -160,7 +167,6 @@ export function createLiveLoader({ JE, contracts, config, groups, identity, upda
             started = true;
             const answer = answeredFor === session() ? first : null;
             update.remember(answer);
-            channel = liveChannel(watch.relayed);
             onHostLanguage(() => { void JE.live?.changed(new Set(['displayLanguage'])); });
             const save = JE.saveUserSettings;
             JE.saveUserSettings = (...args) => JE.live?.wrote(save.apply(JE, args)) ?? save.apply(JE, args);
@@ -179,6 +185,8 @@ export function createLiveLoader({ JE, contracts, config, groups, identity, upda
             watch.start(answer?.Live.Stamp ?? null, String(getScriptVersion()));
         },
         leaving: update.leaving,
+        /** Whether the server is known to run another build than this page: a script asked for now would have the page load itself again at once. */
+        outdated: page.due,
         async arrived(answer: BootstrapResponse | null): Promise<void> {
             watch.switched(answer?.Live.Stamp ?? null);
             await update.arrived(answer);

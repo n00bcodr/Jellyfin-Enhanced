@@ -4,13 +4,13 @@
     "layer": "frontend",
     "file": "client/src/features/media-tags/types/quality/quality-rules.ts",
     "before": "if (tag && (!detectedLayoutTag || rank(tag) > rank(detectedLayoutTag))) {",
-    "after": "if (tag && !detectedLayoutTag) {",
+    "after": "if (tag && !detectedLayoutTag && rank(tag) > 0) {",
     "test": "history issue 659 stereo first cannot hide richer audio badges",
     "test_file": "tests/frontend/regressions/history-recent-regressions.test.mjs",
     "assertion": "ERR_ASSERTION",
     "issue": 659,
     "url": "https://github.com/n00bcodr/Jellyfin-Enhanced/issues/659",
-    "evidence": "Representative restoration of the first-stream-wins choice of the 4fc376fb parent",
+    "evidence": "Representative restoration of the first-stream-wins choice of the 4fc376fb parent; a rank is always above 0 and only named because the build refuses what nothing uses",
     "sources": [
       "https://github.com/n00bcodr/Jellyfin-Enhanced/issues/659"
     ]
@@ -35,8 +35,8 @@
     "name": "history-658-repeated-dispatch",
     "layer": "frontend",
     "file": "client/src/features/downloads/render.ts",
-    "before": "if (!container.dataset.jeRequestsActionsBound) {",
-    "after": "if (container) {",
+    "before": "if (container.dataset.jeRequestsActionsBound) return;",
+    "after": "/* historical defect: every render binds the handlers once more */",
     "test": "history PR 658 rerendering requests dispatches one approval or navigation per click",
     "test_file": "tests/frontend/regressions/history-recent-regressions.test.mjs",
     "assertion": "ERR_ASSERTION",
@@ -52,13 +52,13 @@
     "layer": "frontend",
     "file": "client/src/features/bookmarks/state.ts",
     "before": "      if (isEpisode && bookmark.episodeNumber != null) {\n        const bookmarkIsSameEpisode = bookmark.episodeNumber === episodeNumber\n          && (bookmark.seasonNumber ?? null) === (seasonNumber ?? null);\n        if (!bookmarkIsSameEpisode) continue;\n      }\n",
-    "after": "",
+    "after": "      /* historical defect: every episode of the series matches */ void [isEpisode, seasonNumber];\n",
     "test": "episode provider fallback excludes other episodes and seasons but retains legacy records",
     "test_file": "tests/frontend/features/bookmarks/features-bookmarks.test.mjs",
     "assertion": "ERR_ASSERTION",
     "issue": 774,
     "url": "https://github.com/n00bcodr/Jellyfin-Enhanced/issues/774",
-    "evidence": "Exact removal of filtering hunk introduced by 9acc883b",
+    "evidence": "Exact removal of filtering hunk introduced by 9acc883b; what only the hunk used is still named, because the build refuses what nothing uses",
     "sources": [
       "https://github.com/n00bcodr/Jellyfin-Enhanced/issues/774"
     ]

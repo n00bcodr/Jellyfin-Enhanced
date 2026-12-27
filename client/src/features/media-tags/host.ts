@@ -63,7 +63,7 @@ export interface TagPreviewInteraction { dispose(): void }
 export interface TagRuntimeInternals {
     enhancedUi?: {
         /** There once the group "settings-media-tags" has run. */
-        bindTagPreviewInteraction?(cards: readonly (Element | null)[], view: Element | null, options: { change(active: boolean): void }): TagPreviewInteraction;
+        bindTagPreviewInteraction?(cards: readonly (Element | null)[], view: Element | null, options: { change(active: boolean): void; hides(): boolean }): TagPreviewInteraction;
     };
     peopleTags?: {
         prefetch(itemId: string, item: JsonRecord, view: Element, epoch: number): void;

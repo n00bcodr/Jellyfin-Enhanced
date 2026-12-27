@@ -30,6 +30,8 @@ public class ApiSeerrTests
         public Guid UserId { get; } = Guid.NewGuid();
         public Guid OtherUserId { get; } = Guid.NewGuid();
         public JellyseerrPermission Permissions { get; set; } = JellyseerrPermission.REQUEST;
+        // The API key every call to Seerr must carry.
+        public string Key { get; set; } = "test-secret";
         public ConcurrentQueue<(string Path, string Method, string? User, string? Body)> Calls { get; } = new();
         public Func<HttpRequestMessage, HttpResponseMessage> Reply { get; set; } = Shaped;
         // When set, answers instead of Reply, for upstream calls that have to stay open for a while.
@@ -41,6 +43,8 @@ public class ApiSeerrTests
         // The number UserId has in the Seerr at an address: 27 or 38. OtherUserId has the other one.
         public Func<Uri, int> Number { get; set; } = _ => 27;
         public IntegrationTransport Transport { get; }
+        /// <summary>JE knows which database Seerr has: the next request goes on at once instead of on another thread.</summary>
+        public Task KnowsDatabase() => SeerrDatabases.IsStillAsync(Transport, Plugin.Plugin.Configuration.JellyseerrUrls, Plugin.Plugin.Configuration.JellyseerrApiKey, forWrite: false);
         public JeSeerrController Controller { get; }
         private readonly object[] services;
         private readonly TimeSpan batchWindow = SeerrUserListDownloads.UserListBatchWindow;
@@ -52,7 +56,7 @@ public class ApiSeerrTests
             Plugin.Plugin.Configuration.JellyseerrEnabled = true;
             Plugin.Plugin.Configuration.JellyseerrAutoImportUsers = false;
             Plugin.Plugin.Configuration.JellyseerrUrls = "http://private-seerr.invalid";
-            Plugin.Plugin.Configuration.JellyseerrApiKey = "test-secret";
+            Plugin.Plugin.Configuration.JellyseerrApiKey = Key;
             Plugin.Plugin.Configuration.SpoilerAutoEnableOnSeerrRequest = false;
             Transport = new IntegrationTransport(async (request, ct) =>
             {
@@ -60,7 +64,7 @@ public class ApiSeerrTests
                 var body = request.Content == null ? null : await request.Content.ReadAsStringAsync();
                 var user = request.Headers.TryGetValues("X-Api-User", out var values) ? values.Single() : null;
                 Calls.Enqueue((path, request.Method.Method, user, body));
-                Assert.Equal("test-secret", Assert.Single(request.Headers.GetValues("X-Api-Key")));
+                Assert.Equal(Key, Assert.Single(request.Headers.GetValues("X-Api-Key")));
                 if (path.StartsWith("/api/v1/user?")) OnUserList();
                 if (path.StartsWith("/api/v1/user?")) return IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] {
                     new { id = Number(request.RequestUri), jellyfinUserId = UserId.ToString("N"), permissions = (int)Permissions },
@@ -78,6 +82,16 @@ public class ApiSeerrTests
             Controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), Plugin.Core, this.services);
             SetUser(UserId);
         }
+        /// <summary>Saves another Seerr: its address, or its API key.</summary>
+        public void SaveAnother(string what)
+        {
+            if (what == "key") Plugin.Plugin.Configuration.JellyseerrApiKey = Key = "another-secret";
+            else Plugin.Plugin.Configuration.JellyseerrUrls = "http://second-seerr.invalid";
+            SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+        }
+        /// <summary>Which Seerr this is, as the user status names it to a page; null when it does not.</summary>
+        public async Task<string?> Seerr()
+            => JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await Controller.GetJellyseerrUserStatus()).Value).TryGetProperty("seerr", out var seerr) ? seerr.GetString() : null;
         /// <summary>The least that has the shape of Seerr's answer at an address: JE hands nothing else on.</summary>
         internal static HttpResponseMessage Shaped(HttpRequestMessage request)
         {

@@ -54,6 +54,10 @@
       "category": "Configuration"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/DamagedDocument.cs",
+      "category": "Configuration"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/FileSwap.cs",
       "category": "Configuration"
     },
@@ -118,6 +122,10 @@
       "category": "Configuration"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/WhatFitsReader.cs",
+      "category": "Configuration"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/autosave.css",
       "category": "Configuration"
     },
@@ -147,6 +155,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/mediaTagsPage.html",
+      "category": "Configuration"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/whats-new-releases.json",
       "category": "Configuration"
     },
     {
@@ -335,6 +347,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Chrome/JeChromeController.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Chrome/PublicApi/ChromeApi.cs",
       "category": "Features"
     },
     {
@@ -986,6 +1002,18 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Services/WebFiles.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Services/WebFontScript.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Services/WebFontSheet.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Platform/Tasks/AnalyticsReportTask.cs",
       "category": "Features"
     },
@@ -1206,6 +1234,10 @@
       "category": "Infrastructure"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Hosting/JellyfinStart.cs",
+      "category": "Infrastructure"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Hosting/MvcFilterRegistration.cs",
       "category": "Infrastructure"
     },
@@ -1422,6 +1454,10 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/HiddenContent/DamagedHiddenContent.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/HiddenContent/HiddenContentDefaults.cs",
       "category": "Shared"
     },
@@ -1475,6 +1511,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/NumberedTitles.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/SavedMarks.cs",
       "category": "Shared"
     },
     {
@@ -1730,6 +1770,10 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/AutoMovieChoice.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/JellyseerrPermission.cs",
       "category": "Shared"
     },
@@ -1758,6 +1802,10 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrDatabases.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrHttpHelper.cs",
       "category": "Shared"
     },
@@ -1771,6 +1819,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrMainSettings.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Seerr/SeerrNumberSource.cs",
       "category": "Shared"
     },
     {
@@ -1851,6 +1903,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/ArrivingTitles.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/DamagedSpoilerGuard.cs",
       "category": "Shared"
     },
     {
@@ -8279,10 +8335,26 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "AutoMovieRequestCustomSeerr",
+      "type": "string",
+      "initializer": "string.Empty",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "AutoMovieRequestFallbackOn4k",
       "type": "bool",
       "initializer": null,
       "constructor_assignment": "true",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "AutoMovieRequestSkipIf4k",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
     },
     {
@@ -11447,6 +11519,14 @@
     },
     {
       "class": "UserSpoilerBlur",
+      "name": "StartAnew",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "UserSpoilerBlur",
       "name": "Series",
       "type": "Dictionary<string, SpoilerBlurSeriesEntry>",
       "initializer": null,
@@ -11655,6 +11735,14 @@
     },
     {
       "class": "RequestsSeen",
+      "name": "Database",
+      "type": "string?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "RequestsSeen",
       "name": "SeenUpTo",
       "type": "System.DateTime?",
       "initializer": null,
@@ -11666,6 +11754,14 @@
       "name": "States",
       "type": "Dictionary<string, string>",
       "initializer": "new Dictionary<string, string>()",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "RequestsSeen",
+      "name": "Former",
+      "type": "RequestsSeen?",
+      "initializer": null,
       "constructor_assignment": null,
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
     },
@@ -11967,6 +12063,14 @@
     },
     {
       "class": "UserHiddenContent",
+      "name": "StartAnew",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "UserHiddenContent",
       "name": "Items",
       "type": "Dictionary<string, HiddenContentItem>",
       "initializer": "new Dictionary<string, HiddenContentItem>()",
@@ -12122,6 +12226,10 @@
     {
       "literal": "watchlist-sync-state.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfigurationManager.cs"
+    },
+    {
+      "literal": "Jellyfin.Plugin.JellyfinEnhanced.Configuration.whats-new-releases.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Admin/Services/WhatsNewService.cs"
     },
     {
       "literal": "Jellyfin.Plugin.JellyfinEnhanced.Configuration.whats-new-seed.json",
@@ -12389,6 +12497,10 @@
     },
     {
       "literal": "hidden-content.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/HiddenContent/HiddenContentResponseFilter.cs"
+    },
+    {
+      "literal": "settings.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/HiddenContent/HiddenContentResponseFilter.cs"
     },
     {
@@ -12738,10 +12850,10 @@
   ],
   "counts": {
     "build_targets": 1,
-    "files": 769,
+    "files": 783,
     "routes": 256,
-    "configuration_properties": 828,
-    "storage_references": 111,
+    "configuration_properties": 834,
+    "storage_references": 113,
     "scheduled_tasks": 17,
     "locales": 33
   }

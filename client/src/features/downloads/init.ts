@@ -4,6 +4,7 @@ import type { LiveChange, Undo } from '../../core/live';
 import { runtime } from './runtime';
 import { activeContainer } from './active-container';
 import { liveFeature } from '../shared/live-feature';
+import { openItem } from '../shared/open-title';
 import { opensAtAddress, restoreView, shownView, viewBehind } from '../shared/standalone-page';
 import { downloadsStandalone } from './standalone';
 export function install(deps: Dependencies) {
@@ -270,7 +271,7 @@ export function install(deps: Dependencies) {
           e.stopImmediatePropagation();
           const mediaId = playBtn.getAttribute("data-media-id");
           if (mediaId && host.Emby?.Page?.showItem) {
-            host.Emby.Page.showItem(mediaId);
+            openItem(mediaId);
           }
           return;
         }
@@ -284,7 +285,7 @@ export function install(deps: Dependencies) {
             e.preventDefault();
             e.stopPropagation();
             e.stopImmediatePropagation();
-            host.Emby.Page.showItem(mediaId);
+            openItem(mediaId);
           }
           return;
         }

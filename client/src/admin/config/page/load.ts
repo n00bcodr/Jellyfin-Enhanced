@@ -4,6 +4,7 @@ import { sameWriteOrigin } from '../domain/write-scope';
 import { copiesSaving } from '../page-copy';
 import { settingDescriptions } from '../setting-descriptions';
 import type { PageModules } from './modules';
+import { SEERR } from './auto-movie';
 import { failureDescription } from '../domain/http';
 import { shortcutEntries } from '../domain/shortcuts';
 import { NOBODY_TICKED, maintenanceUserIds } from '../domain/config-values';
@@ -142,7 +143,7 @@ export function createLoad(m: LoadDeps) {
                 needInput(document.querySelector('#autoMovieRequestTriggerOnMinutesWatched')).checked = (triggerType === 'OnMinutesWatched' || triggerType === 'Both');
             }
             needControl(document.querySelector('#autoMovieRequestMinutesWatched')).value = shown(config.AutoMovieRequestMinutesWatched || 20);
-            if (redraw('AutoMovieRequestQualityMode', 'AutoMovieRequestCustomServerId', 'AutoMovieRequestCustomProfileId', 'AutoMovieRequestCustomRootFolder')) {
+            if (redraw('AutoMovieRequestQualityMode', 'AutoMovieRequestCustomServerId', 'AutoMovieRequestCustomProfileId', 'AutoMovieRequestCustomRootFolder', 'AutoMovieRequestCustomSeerr', ...SEERR)) {
                 const custom = config.AutoMovieRequestQualityMode === 'custom';
                 needHtml(document.querySelector('#autoMovieRequestCustomSettings')).style.display = custom ? 'block' : 'none';
                 if (custom) m.autoMovie.loadAutoMovieRadarrServers(config);

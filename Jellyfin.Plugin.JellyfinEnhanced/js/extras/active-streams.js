@@ -70,7 +70,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -165,6 +165,14 @@
     if (active !== dialog && dialog.contains(active) || active === dialog && !first) return;
     pressOnce();
     (first ?? dialog).focus({ preventScroll: true });
+  }
+
+  // client/src/features/shared/open-title.ts
+  function openItem(id) {
+    const host = window, router = host.Emby?.Page, at = router?.lastPath ?? "";
+    const still = at.startsWith("/details?") && new URLSearchParams(at.slice(9)).get("id") === id && at !== window.location.hash.slice(1);
+    if (still) window.location.hash = `#!${at}`;
+    else void router?.showItem?.(id);
   }
 
   // client/src/core/ui/keep-place.ts
@@ -371,7 +379,7 @@
     }
     function showItem(id) {
       try {
-        if (host.Emby?.Page?.showItem) host.Emby.Page.showItem(id);
+        if (host.Emby?.Page?.showItem) openItem(id);
         else window.location.hash = `#!/details?id=${id}`;
       } catch {
         window.location.hash = `#!/details?id=${id}`;

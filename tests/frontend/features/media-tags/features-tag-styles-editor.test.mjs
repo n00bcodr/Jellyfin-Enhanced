@@ -202,7 +202,6 @@ test('presets apply at once, tiles preview their palette and overrides survive a
   assert.equal(hevc.style.background, 'rgb(30, 136, 229)');
   assert.equal(hevc.style.color, 'rgb(17, 17, 17)');
   assert.equal(hevc.style.borderColor, 'rgba(255, 255, 255, 0.349)');
-  assert.equal(h.window.getComputedStyle(h.$('.je-ts-card-movie .je-ts-corner-tl .quality-overlay-label')).backgroundColor, 'rgb(30, 136, 229)', 'the preview follows');
 });
 
 test('opacity pills, Default buttons and the contrast badge follow the editing target', async t => {
@@ -306,51 +305,6 @@ test('an opacity-only edit is a change to save; redrawn pickers and a version 1 
   assert.equal(lateSnapshot(), before);
 });
 
-test('the preview is styled by the web stylesheet generator over production-shaped chips', async t => {
-  const h = await setup(t);
-  const preview = h.$('#tagStylePreview');
-  assert.equal(preview.dataset.styles, 'generated');
-  // Production shapes: container classes, data-quality, rating subclasses, data-je-status, the flag wrapper.
-  assert.ok(h.$('#tagStylePreview .quality-overlay-container .quality-overlay-label[data-quality="4K"]'));
-  assert.ok(h.$('#tagStylePreview .rating-overlay-container .rating-tag.rating-tag-tmdb .rating-star-icon'));
-  assert.ok(h.$('#tagStylePreview .rating-overlay-container .rating-tag.rating-tag-critic'));
-  assert.ok(h.$('#tagStylePreview .rating-overlay-container .rating-tag.rating-tag-userreview .je-userreview-icon'));
-  assert.ok(h.$('#tagStylePreview .age-rating-overlay-container .age-rating-tag[rating="PG-13"]'));
-  assert.ok(h.$('#tagStylePreview .status-overlay-container .status-tag[data-je-status="trending"] .status-tag-rank'));
-  assert.ok(h.$('#tagStylePreview .genre-overlay-container .genre-tag'));
-  assert.ok(h.$('#tagStylePreview .language-overlay-container img.language-flag'));
-  assert.equal(h.$$('#tagStylePreview .je-ts-chip').filter(n => n.getAttribute('style')).length, 0, 'no inline colours');
-
-  // A group override: a rule in the preview's stylesheet, limited to the preview, and the chip's computed colour.
-  h.click('.je-ts-tab[data-group="status"]');
-  h.$('.je-ts-field-row[data-field="text"] .je-ts-swatch[title="#2e7d32"]').click();
-  h.$('.je-ts-field-row[data-field="background"] .je-ts-swatch[title="#111111"]').click();
-  const sheet = h.$('#tagStylePreviewCss');
-  assert.match(sheet.textContent, /#tagStylePreview \.status-overlay-container \.status-tag\[data-je-status="trending"\] \{ background-color: rgba\(17, 17, 17, 1\) !important;color: rgba\(46, 125, 50, 1\) !important;/);
-  assert.ok([...sheet.textContent.split('\n')].every(rule => rule.startsWith('#tagStylePreview ')), 'every rule is scoped to the preview');
-  const trending = h.$('#tagStylePreview .status-tag[data-je-status="trending"]');
-  assert.equal(h.window.getComputedStyle(trending).color, 'rgb(46, 125, 50)');
-  assert.equal(h.window.getComputedStyle(trending).backgroundColor, 'rgb(17, 17, 17)');
-  assert.equal(h.window.getComputedStyle(h.$('#tagStylePreview .status-tag-rank')).color, 'rgb(46, 125, 50)');
-  assert.equal(h.window.getComputedStyle(h.$('#tagStylePreview .status-tag[data-je-status="newEpisode"]')).color, 'rgb(46, 125, 50)');
-
-  // A label override reaches only its chip; nothing outside the preview is styled.
-  h.click('.je-ts-tab[data-group="rating"]');
-  h.click('.je-ts-target[data-label="community"]');
-  h.$('.je-ts-field-row[data-field="text"] .je-ts-swatch[title="#ff6b6b"]').click();
-  assert.equal(h.window.getComputedStyle(h.$('#tagStylePreview .rating-tag-tmdb .rating-star-icon')).color, 'rgb(255, 107, 107)');
-  h.document.body.insertAdjacentHTML('beforeend', '<div class="rating-overlay-container"><div class="rating-tag rating-tag-tmdb" id="outside">8.1</div></div>');
-  assert.notEqual(h.window.getComputedStyle(h.$('#outside')).color, 'rgb(255, 107, 107)', 'unsaved colours stay in the preview');
-});
-
-test('without the web client on the page the preview paints the chips inline', async t => {
-  const h = await setup(t, JSON.stringify({ v: 2, preset: 'default', groups: { quality: { background: 'rgba(30, 136, 229, 1)' } } }), 'default', { generator: false });
-  assert.equal(h.$('#tagStylePreview').dataset.styles, 'inline');
-  assert.equal(h.$('#tagStylePreviewCss'), null);
-  assert.equal(h.$('#tagStylePreview .quality-overlay-label[data-quality="4K"]').style.background, 'rgb(30, 136, 229)');
-});
-
-
 test('all source labels use their own logo with the bundle and readable names without it', async t => {
   for (const bundled of [false, true]) {
     const h = await setup(t);
@@ -406,28 +360,28 @@ test('dragging the any-colour picker keeps its input; the rows are redrawn when 
 test('a dragged colour is painted once a frame, with the last step of it; the artwork\'s colours are worked out once', async t => {
   const cat = { ...catalog, presets: [...catalog.presets, 'poster'], poster: { worstContrast: 4.5 } };
   const h = await setup(t, '{"v":2,"preset":"poster"}', 'poster', { cat, poster: true });
-  const { tagStyles, tagPosterColours } = h.JE;
-  t.after(() => Object.assign(h.JE, { tagStyles, tagPosterColours }));
-  let painted = 0, worked = 0;
-  h.JE.tagStyles = { ...tagStyles, buildCss: (...args) => { painted++; return tagStyles.buildCss(...args); } };
+  const { tagPosterColours } = h.JE;
+  t.after(() => Object.assign(h.JE, { tagPosterColours }));
+  let worked = 0;
   h.JE.tagPosterColours = { ...tagPosterColours, normalise: (colour) => { worked++; return tagPosterColours.normalise(colour); } };
   h.click('.je-ts-target[data-label="HEVC"]');
   const frame = () => new Promise(resolve => h.window.requestAnimationFrame(() => setTimeout(resolve, 0)));
   const any = h.$('.je-ts-field-row[data-field="text"] .je-ts-any');
   const drag = (...steps) => steps.forEach((hex) => { any.value = hex; any.dispatchEvent(new h.window.Event('input', { bubbles: true })); });
   await frame();
-  painted = 0;
+  // Every colour the sample beside the controls is given.
+  const painted = [];
+  Object.defineProperty(h.$('#tagStyleSample .je-ts-chip').style, 'color', { set: (value) => { painted.push(value); } });
   drag('#ffffff', '#dddddd', '#999999', '#555555', '#111111');
   await frame();
-  assert.equal(painted, 1);
-  assert.match(h.$('#tagStylePreviewLive').textContent, /rgba\(17, 17, 17, 1\)/, 'where the hand stopped');
+  assert.deepEqual(painted, ['rgba(17, 17, 17, 1)'], 'where the hand stopped');
   assert.equal(h.$('.je-ts-contrast-badge').dataset.level, 'low');
   assert.ok(worked <= 180, `once for each of the artwork's colours: ${worked}`);
   await frame();
-  assert.equal(painted, 1, 'nothing more to paint');
+  assert.equal(painted.length, 1, 'nothing more to paint');
   drag('#222222', '#333333');
   await frame();
-  assert.equal(painted, 2, 'the next frame of the drag');
+  assert.deepEqual(painted.slice(1), ['rgba(51, 51, 51, 1)'], 'the next frame of the drag');
 });
 
 test('each colour property reads as its value, opens its palette on Change (one at a time) and is reached by arrow keys between groups', async t => {
@@ -474,9 +428,7 @@ test('the presets are always shown, and the edited tag is drawn beside its contr
   assert.equal(h.$('#tagStyleSample').querySelectorAll('.je-ts-chip').length, 1, 'one sample tag next to the colour rows');
   assert.equal(h.$('#tagStyleSample .je-ts-sample-note').textContent, 'Sample tag', 'a readable group is not called the lowest');
   assert.equal(h.$('#tagStyleSample').nextElementSibling.id, 'tagStyleContrast', 'the contrast line follows the sample');
-  assert.equal(h.$('#tagStylePreview').hidden, true, 'poster samples start closed');
-  h.$('#tagStylePreviewToggle').click();
-  assert.equal(h.$('#tagStylePreview').hidden, false);
+  assert.equal(h.$('.je-ts-card, #tagStylePreview, #tagStylePreviewToggle'), null, 'no poster samples of its own: the page\'s Live preview shows the tags');
 });
 
 test('no default Quality or Age Rating colour reads below 3:1 on a dark poster, the editor\'s Low contrast line', () => {

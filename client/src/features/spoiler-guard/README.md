@@ -30,6 +30,10 @@ administrator changed it count at once, without a reload. Jellyfin's own cards a
 `page-follow.ts` has the details page of a title concerned drawn again and asks for the pictures concerned under a new
 address.
 
+## A damaged list
+
+The server refuses a damaged file with `damaged: true` and guards everything meanwhile. `state.ts` says so once; the settings show it above the switches, which are off, with **Start anew** (`shared/damaged-list.ts`).
+
 ## How a press answers
 
 - **On** counts from the press: the button, the list in memory and the open page say so at once, and the save follows

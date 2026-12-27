@@ -38,6 +38,7 @@ public class ItemPageTests
     {
         public ApiPluginFixture Plugin { get; } = new();
         public User Viewer { get; } = new("viewer", "default", "default") { Id = Guid.NewGuid() };
+        public User Friend { get; } = new("friend", "default", "default") { Id = Guid.NewGuid() };
         public Movie Film { get; } = new LibraryFilm { Id = Guid.NewGuid(), Name = "Film", RunTimeTicks = 100, Size = 2048 };
         public Movie Hidden { get; } = new() { Id = Guid.NewGuid(), Name = "Hidden film" };
         public Series Show { get; } = new() { Id = Guid.NewGuid(), Name = "Show" };
@@ -79,6 +80,7 @@ public class ItemPageTests
 
             var users = new Mock<IUserManager>();
             users.Setup(u => u.GetUserById(Viewer.Id)).Returns(Viewer);
+            users.Setup(u => u.GetUserById(Friend.Id)).Returns(Friend);
             users.Setup(u => u.GetUserById(Guid.Empty)).Throws(new ArgumentException("Guid can't be empty"));
             var library = new Mock<ILibraryManager>();
             foreach (var item in new BaseItem[] { Film, Show, Season, Episode, Adult, Actor })
@@ -101,6 +103,8 @@ public class ItemPageTests
             transport = new IntegrationTransport((request, _) =>
             {
                 var address = request.RequestUri!;
+                if (address.Host == "graphql.anilist.co")
+                    return Task.FromResult(IntegrationTransport.Response("{\"data\":{\"Media\":{\"reviews\":{\"nodes\":[{\"body\":\"Secret of AniList\"}]}}}}"));
                 if (!address.AbsolutePath.Contains("/person/", StringComparison.Ordinal))
                     return Task.FromResult(IntegrationTransport.Response("{\"id\":1,\"results\":[{\"content\":\"Secret " + address.AbsolutePath + "\"}]}"));
                 PeopleAsked.Enqueue(address);
@@ -129,6 +133,20 @@ public class ItemPageTests
 
         /// <summary>Puts TMDB's answer for a path on record, as an earlier visit of anyone does.</summary>
         public async Task Know(string path, string query = "") => await Tmdb.GetAsync(path, query, TmdbKey, default);
+
+        /// <summary>Puts a review of the viewer and one of the friend on record for each of these review keys.</summary>
+        public void Review(string mediaType, params string[] keys)
+        {
+            var store = new AllReviewsStore();
+            foreach (var (author, content) in new[] { (Viewer, "My own words"), (Friend, "Secret of a friend") })
+            foreach (var key in keys)
+            {
+                var id = author.Id.ToString("N");
+                store.Reviews[$"{id}:{mediaType}:{key}"] = new UserReview { UserId = id, MediaType = mediaType, TmdbId = key, Content = content, Rating = 4, CreatedAt = "2026", UpdatedAt = "2026" };
+            }
+
+            File.WriteAllText(Path.Combine(Plugin.Core.ConfigRoot, "reviews.json"), Newtonsoft.Json.JsonConvert.SerializeObject(store));
+        }
 
         /// <summary>The addresses the last page asked for named as not known here.</summary>
         public string[] Missing { get; private set; } = [];
@@ -209,6 +227,15 @@ public class ItemPageTests
         Assert.IsType<ForbidResult>(await lab.Controller.GetItemPage(lab.Film.Id, true, true, default));
     }
 
+    // The page is what one person sees of an item, and an API key is no person.
+    [Fact]
+    public async Task AnApiKeyIsRefusedThePageOfAnItem()
+    {
+        using var lab = new Lab();
+        lab.Controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(Guid.Empty, true);
+        Assert.IsType<ForbidResult>(await lab.Controller.GetItemPage(lab.Film.Id, true, true, default));
+    }
+
     [Fact]
     public async Task AGuardedFilmsTmdbAnswersAreRedactedAsTheTmdbRouteDoes()
     {
@@ -223,6 +250,53 @@ public class ItemPageTests
         lab.Plugin.Core.Manager.SaveUserConfiguration(lab.Viewer.Id.ToString("N"), "spoilerblur.json", state);
         lab.Controller.HttpContext.Items.Clear();
         Assert.DoesNotContain("Secret", (await lab.Page(lab.Film))[Dates].GetRawText());
+    }
+
+    // docs/spoiler-guard: the guard hides the reviews of a title, of its seasons and of its episodes. The page shows none of
+    // them, so none is sent, whoever wrote it and whichever way it is asked for. One's own is no spoiler, and a save replaces it.
+    [Theory]
+    [InlineData("movie", "603", 21)]
+    [InlineData("tv", "1433", 31)]
+    public async Task AGuardedTitlesReviewsAreInNoAnswer(string mediaType, string tmdbId, int anilistId)
+    {
+        using var lab = new Lab();
+        var config = lab.Plugin.Plugin.Configuration;
+        (config.SpoilerBlurEnabled, config.ShowAnilistReviews, lab.Show.ProviderIds["AniList"]) = (true, true, "31");
+        var isFilm = mediaType == "movie";
+        BaseItem[] pages = isFilm ? [lab.Film] : [lab.Show, lab.Season, lab.Episode];
+        string[] keys = isFilm ? [tmdbId] : [tmdbId, tmdbId + ":s2", tmdbId + ":s2:e3"];
+        lab.Review(mediaType, keys);
+        await lab.Know($"{mediaType}/{tmdbId}/reviews", "?language=en-US&page=1");
+
+        async Task<int[]> Said(params string[] parts)
+        {
+            lab.Controller.HttpContext.Items.Clear();
+            var answers = new List<string>();
+            foreach (var page in pages) answers.AddRange((await lab.Page(page)).Values.Select(answer => answer.GetRawText()));
+            answers.AddRange(keys.Select(key => Json(lab.Controller.GetItemReviews(mediaType, key))));
+            answers.Add(Json(await lab.Controller.GetAnilistReviews(anilistId, default)));
+            return [.. parts.Select(part => answers.Count(answer => answer.Contains(part, StringComparison.Ordinal)))];
+        }
+
+        void Guard(BaseItem title, bool? hideReviews = null)
+        {
+            var state = new UserSpoilerBlur { Prefs = new SpoilerBlurUserPrefs { HideReviews = hideReviews } };
+            if (title is Movie) state.Movies[title.Id.ToString("N")] = new();
+            else state.Series[title.Id.ToString("N")] = new();
+            lab.Plugin.Core.Manager.SaveUserConfiguration(lab.Viewer.Id.ToString("N"), "spoilerblur.json", state);
+        }
+
+        string[] texts = ["Secret of a friend", $"Secret /3/{mediaType}/{tmdbId}/reviews", "Secret of AniList", "My own words"];
+        int each = keys.Length * 2;
+        Guard(isFilm ? lab.Show : lab.Film);
+        Assert.Equal([each, 1, 1, each], await Said(texts));
+
+        Guard(pages[0]);
+        Assert.Equal([0, 0, 0, each], await Said(texts));
+        Assert.Equal("no-store", lab.Controller.Response.Headers.CacheControl);
+
+        Guard(pages[0], hideReviews: false);
+        Assert.Equal([each, 1, 1, each], await Said(texts));
     }
 
     [Fact]

@@ -21,10 +21,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         private sealed record Field(byte[] Name, byte[] Begin, Type Type, bool IsTracks, Action<object, object?>? Set);
 
-        // Read before: written over by the next text that falls on its place. Never changed, so threads need no lock.
+        // Read before: forgotten when others have fallen on its places. Never changed, so threads need no lock.
         private sealed record Known(Type Type, byte[] Text, object? Value);
 
-        private readonly Known?[] _known = new Known?[1 << 14];
+        // Places side by side for the texts that fall together, the newest first. With one place, two texts that many titles share would push
+        // each other out at every title, and each title would get values of its own; which texts meet is different at every start.
+        // The hash saves a look at the text of another; whether it is the same text, the text says.
+        private const int Together = 4;
+        private readonly (int Hash, Known? Known)[] _known = new (int, Known?)[1 << 14];
         private readonly JsonSerializerOptions _options;
         private readonly Field[] _fields;
 
@@ -205,10 +209,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             if (type == typeof(SavedStreamData)) return text.SequenceEqual("null"u8) ? null : SavedStreamData.Unread(from, text.Length);
             // Dates: hardly two the same.
             if ((type == typeof(long) || type == typeof(long?)) && Utf8Parser.TryParse(text, out long number, out var used) && used == text.Length) return number;
-            ref var place = ref _known[(string.GetHashCode(MemoryMarshal.Cast<byte, char>(text)) ^ text[^1]) & (_known.Length - 1)];
-            if (Volatile.Read(ref place) is { } known && known.Type == type && text.SequenceEqual(known.Text)) return known.Value;
+            var hash = string.GetHashCode(MemoryMarshal.Cast<byte, char>(text)) ^ (text[^1] * Together);
+            var places = _known.AsSpan(hash & (_known.Length - Together), Together);
+            foreach (ref var place in places)
+            {
+                if (place.Hash == hash && place.Known is { } known && known.Type == type && text.SequenceEqual(known.Text)) return known.Value;
+            }
+
             var value = JsonSerializer.Deserialize(text, _options.GetTypeInfo(type));
-            Volatile.Write(ref place, new(type, text.ToArray(), value));
+            // Two threads at the same places may forget one more text or keep one twice: it is read again then, never mixed up.
+            places[..^1].CopyTo(places[1..]);
+            places[0] = (hash, new(type, text.ToArray(), value));
             return value;
         }
     }

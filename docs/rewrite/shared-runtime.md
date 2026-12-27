@@ -3,7 +3,7 @@
 The four production entries `js/enhanced/helpers.js`, `icons.js`, `translations.js`
 and `themer.js` are generated from strict TypeScript under
 `client/src/features/shared/`, owned by `client/entries/shared.json`. This is a
-feature slice of the unfinished Jellyfin 12 rewrite, not a product completion or
+feature slice of the Jellyfin 12 rewrite, not a product completion or
 real-host parity claim. Baseline: `2e0f9251bfe833cb58866e9e245ba62be69a69ad`.
 
 ## Ownership and integration

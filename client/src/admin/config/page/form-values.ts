@@ -1,10 +1,11 @@
-import { serviceOf, waitsForApply } from '../domain/setting-policy';
+import { AUTO_MOVIE_CHOICE, serviceOf, waitsForApply } from '../domain/setting-policy';
 import type { IncompleteInstance } from './arr';
 import type { PageModules } from './modules';
 import { NOBODY_TICKED, autoMovieTrigger, clampedInt, httpUrls, lines, maintenanceAction, maintenanceUserIds } from '../domain/config-values';
 import { text } from '../domain/config';
 import { shortcutsToJson } from '../domain/shortcuts';
 import { parseHttpUrl } from '../../../core/http-url';
+import { isPicked, ofAnotherSeerr } from './auto-movie';
 import { asControl, asInput, needControl, needHtml, needInput } from './dom';
 import type { AdminConfig } from '../domain/config';
 import type { AlertOptions } from './types';
@@ -70,7 +71,7 @@ export function createFormValues(m: FormValuesDeps) {
             if (!document.querySelector('#mdblistRatingsSourcesAdmin .je-mdblist-source-toggle')) return stored;
             const chosen = m.displayCards.computeMdblistRatingsSources();
             if (chosen) return chosen === m.displayCards.ALL_RATING_SOURCES ? '' : chosen;
-            if (needInput(document.querySelector('#mdblistRatingsEnabled')).checked) notes.refused.push({ setting: 'MdblistRatingsSources', reason: 'No MDBList rating sources are ticked. Tick at least one, or turn MDBList Ratings off.' });
+            if (!m.displayCards.ratingsRowLacks()) notes.refused.push({ setting: 'MdblistRatingsSources', reason: 'No MDBList rating sources are ticked. Tick at least one, or turn MDBList Ratings off.' });
             return stored;
         }
 
@@ -163,26 +164,31 @@ export function createFormValues(m: FormValuesDeps) {
             config.JellyseerrApiKey = (needControl(document.querySelector('#JellyseerrApiKey')).value || '').replace(/\s/g, '');
             config.JellyseerrUrlMappings = (needControl(document.querySelector('#jellyseerrUrlMappings')).value || '').split('\n').map(u => u.trim()).filter(Boolean).join('\n');
             config.TMDB_API_KEY = needControl(document.querySelector('#jellyseerr_TMDB_API_KEY')).value;
-            const onStart = needInput(document.querySelector('#autoMovieRequestTriggerOnStart')).checked;
+            const startSwitch = needInput(document.querySelector('#autoMovieRequestTriggerOnStart')), onStart = startSwitch.checked;
             const onMinutes = needInput(document.querySelector('#autoMovieRequestTriggerOnMinutesWatched')).checked;
-            // Neither of them is stored as the second: movies would still be requested with both switches off.
+            // Neither of them is stored as the second: movies would still be requested with both switches off. (While something
+            // else is missing, as the TMDB key, none is requested, and nobody can turn on the switches the sentence names.)
             if (onStart || onMinutes) config.AutoMovieRequestTriggerType = autoMovieTrigger(onStart, onMinutes);
-            else if (config.AutoMovieRequestEnabled === true) notes.refused.push({ setting: 'AutoMovieRequestTriggerType', reason: 'Automatic movie requests need a trigger: turn on "When movie starts" or "After X minutes watched". To stop them, turn off "Enable Auto Movie Requests".' });
+            else if (config.AutoMovieRequestEnabled === true && !startSwitch.disabled) notes.refused.push({ setting: 'AutoMovieRequestTriggerType', reason: 'Automatic movie requests need a trigger: turn on "When movie starts" or "After X minutes watched". To stop them, turn off "Enable Auto Movie Requests".' });
             config.AutoMovieRequestMinutesWatched = clampedInt(needControl(document.querySelector('#autoMovieRequestMinutesWatched')).value, 20, 1, 180);
             // These selects hold a placeholder until Seerr's list for them is in (Seerr down or slow, or the mode
             // not "Custom"): the stored values are then kept. The stored profile and folder
-            // belong to the stored server, so for another server the selects' values are saved.
+            // belong to the stored server, so for another server the selects' values are saved, and for one of another Seerr too.
             const serverSelect = needControl(document.querySelector('#autoMovieRequestServer'));
             const profileSelect = needControl(document.querySelector('#autoMovieRequestProfile'));
+            const folderSelect = needControl(document.querySelector('#autoMovieRequestRootFolder'));
             if (serverSelect.dataset.jeLoaded) {
                 const storedServerId = config.AutoMovieRequestCustomServerId;
+                const former = ofAnotherSeerr(config, serverSelect.dataset.jeSeerr);
                 var serverVal = parseInt(serverSelect.value);
                 config.AutoMovieRequestCustomServerId = (!isNaN(serverVal) && serverVal >= 0) ? serverVal : -1;
-                if (profileSelect.dataset.jeLoaded || config.AutoMovieRequestCustomServerId !== storedServerId) {
+                if (profileSelect.dataset.jeLoaded || former || config.AutoMovieRequestCustomServerId !== storedServerId) {
                     var profileVal = parseInt(profileSelect.value);
                     config.AutoMovieRequestCustomProfileId = (!isNaN(profileVal) && profileVal > 0) ? profileVal : 0;
-                    config.AutoMovieRequestCustomRootFolder = needControl(document.querySelector('#autoMovieRequestRootFolder')).value || '';
+                    config.AutoMovieRequestCustomRootFolder = folderSelect.value || '';
                 }
+                // The Seerr the lists came from, which another tab may have replaced since.
+                if ([serverSelect, profileSelect, folderSelect].some(isPicked)) config[AUTO_MOVIE_CHOICE.madeIn] = serverSelect.dataset.jeSeerr ?? '';
             }
             config.JellyseerrImportBlockedUsers = m.blockedUsers.value();
             config.TrustedUsers = m.trustedUsers.value();

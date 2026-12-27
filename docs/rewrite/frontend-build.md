@@ -86,7 +86,7 @@ the shared-modules mutation test); it never reports type errors here.
 run `npm install`, then `node scripts/typecheck-selftest.mjs` (the `tool` gate runs
 it too). Land the bump only when it passes: it applies 129 planted type errors to
 the tree they were recorded on (`tests/typecheck/planted.json`, recorded from
-TypeScript 6.0.3), checks a fixture per strictness option in `client/tsconfig.json`
+TypeScript 6.0.3, and that tree in `planted-tree.tar.br`), checks a fixture per strictness option in `client/tsconfig.json`
 (`tests/typecheck/fixtures/`) and the clean tree, and fails on any missed or extra
 diagnostic. A new strictness option in `client/tsconfig.json` gets a fixture there
 in the same change.

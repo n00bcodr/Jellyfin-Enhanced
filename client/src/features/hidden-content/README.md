@@ -45,11 +45,18 @@ The page draws only the cards near the screen (`shared/grow-list.ts`) and keeps 
 ## While the page starts
 
 The list of what is hidden is there a good while before these scripts. Until `hidden-content-init.ts` has gone over the page, the loader takes hidden titles off it
-(`bootstrap/loader/early-hiding.ts`): with the class `je-hidden`, by the same ids, rows and filters as `hidden-content-filter.ts`. A change to what the filter covers belongs in both.
+(`bootstrap/loader/early-hiding.ts`): with the class `je-hidden`, by the same ids, rows (also those of Home Screen Sections) and filters as `hidden-content-filter.ts`. A change to what the filter covers belongs in both.
+The highlight of a TV goes from a card that is taken off to the one beside it, as it does later (`hide-card.ts`).
 
 ## On an open page
 
 `hidden-content-init.ts` follows the administrator's switch and the user's list before anything is drawn. `hidden-content-page-admin.ts` follows the switch for the administrators' view: another user's list leaves the page at once. When Hidden Content itself is switched off, `hidden-content-page-init.ts` empties the page; the one with its own address goes to Home.
+
+## A damaged list
+
+The server leaves a damaged file where it is and answers `damaged: true`, with the entries that can still be read. Those go on hiding, nothing can be changed, and the page, the dialog and a message say so.
+**Start anew** (`shared/damaged-list.ts`) is the way out. The early hiding of the loader has no list in that case; the server's own filter covers Jellyfin's lists.
+A removal from a home row is refused too, also with Hidden Content off, where there is no page to go to. So `features-remove-home.ts` loads this group and asks there (`offerAnew`), once for all titles of one press, and after a yes the removal is sent again.
 
 ## Settings / admin UI
 

@@ -1,3 +1,4 @@
+import type { RefreshInfo } from './contract';
 import { errorStatus, isRecord, type JsonRecord, stringList, text } from './dto';
 import { logPrefix, type PipelineFns, type PipelineState } from './state';
 import type { TagRuntimeBridge } from './tag-pipeline';
@@ -168,9 +169,11 @@ export function createHeldEntries(s: PipelineState, JE: TagRuntimeBridge, deps: 
         const changed: string[] = [];
         let news = false;
         for (const id of ids) {
-            const before = s.held.get(id);
+            const known = s.held.get(id);
             // No answer says nothing about an entry that can still be drawn; the next look asks again.
-            if (!answer && before && !before.confirm) continue;
+            if (!answer && known && !known.confirm) continue;
+            // (Let go of since its card was drawn: the card still knows.)
+            const before = known ?? (answer ? deps.drawnFrom(id) : undefined);
             const found = items[id];
             const entry = isRecord(found) ? found : null;
             const same = !!before && sameEntry(before.entry, entry);
@@ -181,17 +184,18 @@ export function createHeldEntries(s: PipelineState, JE: TagRuntimeBridge, deps: 
             if (before) changed.push(id);
         }
         if (answer) deps.keepRecent(ids, news);
-        dropDerived([...changed, ...trimHeld()]);
+        dropDerived(changed);
+        dropDerived(trimHeld(), { letGo: true });
         if (forgotten) deps.scanPage();
         else deps.entriesArrived(changed);
     }
 
     /** Renderers keep facts made from entries (status, quality): tell them which are gone or different. */
-    function dropDerived(ids: readonly string[]): void {
+    function dropDerived(ids: readonly string[], info?: RefreshInfo): void {
         if (ids.length === 0) return;
         for (const id of ids) deps.forgetItemFacts(id);
         for (const renderer of s.renderers.values()) {
-            try { renderer.onServerCacheRefresh?.(ids); } catch (err) { console.warn(`${logPrefix} A renderer could not drop changed tag data:`, err); }
+            try { renderer.onServerCacheRefresh?.(ids, info); } catch (err) { console.warn(`${logPrefix} A renderer could not drop changed tag data:`, err); }
         }
     }
 

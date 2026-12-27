@@ -114,7 +114,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -164,9 +164,30 @@
   }
 
   // client/src/features/seerr/details/moreinfo/focus.ts
+  var FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
   function focusFirstAction(modal) {
     if (modal.querySelector(".je-phone, .je-tv-clip")) return;
     (modal.querySelector(".je-more-info-actions button:not([disabled])") ?? modal.querySelector(".modal-close"))?.focus();
+  }
+  function leaveFocus(modal) {
+    if (modal.querySelector(".je-phone, .je-tv-clip")) return;
+    const close2 = bridge().core?.ui?.isTvLayout?.() ? modal.querySelector(".modal-close") : null;
+    (close2 ?? modal).focus({ preventScroll: true });
+  }
+  var kindOf = (control) => `${control.classList[0] ?? ""} ${control.dataset.request4k ?? ""}`;
+  function holdFocus(modal) {
+    const held = document.activeElement;
+    if (!(held instanceof HTMLElement) || held === modal || !modal.contains(held)) return () => false;
+    const kind = kindOf(held);
+    const alike = () => Array.from(modal.querySelectorAll(FOCUSABLE)).filter((control) => kindOf(control) === kind);
+    const nth = alike().indexOf(held);
+    return () => {
+      if (document.activeElement === held) return true;
+      const again = alike()[nth];
+      if (again) again.focus({ preventScroll: true });
+      else leaveFocus(modal);
+      return true;
+    };
   }
 
   // client/src/core/ui/tv-back.ts
@@ -199,6 +220,7 @@
         onDismiss?.();
         panel.remove();
         if (overlay) overlay.style.display = display;
+        if (focus) pressOnce();
         if (focus?.isConnected) focus.focus({ preventScroll: focus === opener });
         else if (focus) focusFirstAction(modal);
       }
@@ -1364,14 +1386,28 @@
     show(index);
   }
 
+  // client/src/features/shared/open-title.ts
+  var pressed = null;
+  function followTitleButton(event, href) {
+    const host = window;
+    const second = event instanceof MouseEvent && event.detail > 1 && pressed === event.currentTarget;
+    pressed = event.currentTarget;
+    if (!second && host.Emby?.Page?.lastPath !== href.slice(2)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event instanceof MouseEvent && event.detail > 1) return;
+    window.location.hash = href;
+  }
+
   // client/src/features/seerr/details/moreinfo/init-entry.ts
   var JE = bridge();
   var internal = moreInfoRegistry(JE);
   var { state } = internal;
   var logPrefix = `${SEERR_LOG} Jellyseerr More Info:`;
   var moreInfoModal = JE.jellyseerrMoreInfo ?? (JE.jellyseerrMoreInfo = {});
-  var FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
   var DIALOG_OPEN_CLASS = "jellyseerr-modal-is-open";
+  var STUDIOS_TOGGLE = ".je-more-info-studios-toggle";
+  var SCROLLERS = [".modal-content", ".je-more-info-right-panel"];
   var EXIT_MS = 300;
   var sayFailed = (error) => sibling(internal, "showError")(JE.t?.("jellyseerr_modal_load_failed") ?? "", error);
   var openGeneration = 0;
@@ -1498,8 +1534,19 @@
       else openTrailer(JE, internal, modal, button2);
     });
     modal.addEventListener("click", (event) => {
+      const studios = event.target instanceof Element ? event.target.closest(STUDIOS_TOGGLE) : null;
+      if (!studios) return;
+      pressOnce();
+      sibling(internal, "toggleStudios")(studios);
+      if (JE.core?.ui?.isTvLayout?.()) studios.scrollIntoView?.({ block: "nearest" });
+    });
+    modal.addEventListener("click", (event) => {
       if (event.target === modal || event.target instanceof Element && event.target.classList.contains("modal-overlay")) dismissModal();
     });
+    modal.addEventListener("click", (event) => {
+      const link = event.target instanceof Element ? event.target.closest('a[href^="#!/details?"]') : null;
+      if (link && (event.detail > 1 || link.matches("[is]"))) followTitleButton(event, link.getAttribute("href") ?? "");
+    }, true);
     const silent = (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1531,10 +1578,15 @@
     const poster = modal.querySelector(".header-poster img");
     const newPoster = full.querySelector(".header-poster img");
     if (poster && newPoster && poster.src === newPoster.src) newPoster.replaceWith(poster);
+    const allStudios = modal.querySelector(`${STUDIOS_TOGGLE}[aria-expanded="true"]`) !== null;
+    const giveBack = holdFocus(modal), opening = modal.hasAttribute("aria-busy");
+    const places = SCROLLERS.map((part) => modal.querySelector(part)?.scrollTop ?? 0);
     for (const part of [".modal-backdrop", ".modal-content"]) {
       const next = full.querySelector(part);
       if (next) modal.querySelector(part)?.replaceWith(next);
     }
+    const studios = allStudios ? modal.querySelector(STUDIOS_TOGGLE) : null;
+    if (studios) sibling(internal, "toggleStudios")(studios);
     modal.removeAttribute("aria-busy");
     const refreshButton = modal.querySelector(".modal-refresh");
     if (refreshButton) refreshButton.disabled = false;
@@ -1543,17 +1595,22 @@
       if (words) modal.querySelector(button2)?.setAttribute(name, words);
     }
     nameModal(modal);
-    drawState(modal, data, mediaType);
-    if (JE.core?.ui?.isTvLayout?.() && (document.activeElement === modal || !modal.contains(document.activeElement))) focusFirstAction(modal);
-    else if (document.activeElement === document.body) modal.focus({ preventScroll: true });
+    drawState(modal, data, mediaType, giveBack);
+    SCROLLERS.forEach((part, index) => {
+      const box = places[index] ? modal.querySelector(part) : null;
+      if (box) box.scrollTop = places[index] ?? 0;
+    });
+    if (giveBack()) return modal;
+    if (opening && JE.core?.ui?.isTvLayout?.() && (document.activeElement === modal || !modal.contains(document.activeElement))) focusFirstAction(modal);
+    else if (document.activeElement === document.body) leaveFocus(modal);
     return modal;
   }
   function nameModal(modal) {
     const title = modal.querySelector(".title")?.textContent?.trim();
     if (title) modal.setAttribute("aria-label", title);
   }
-  function drawState(modal, data, mediaType) {
-    sibling(internal, "renderActions")(data, mediaType, modal);
+  function drawState(modal, data, mediaType, giveBack) {
+    sibling(internal, "renderActions")(data, mediaType, modal, giveBack);
     if (mediaType === "tv") void sibling(internal, "enrichSeasonCardsWithJellyfinLinks")(data, modal);
   }
   function showModal(data, mediaType, opening = false, opened = null) {
@@ -1601,7 +1658,7 @@
       const refreshButton = modal.querySelector(".modal-refresh");
       if (refreshButton) refreshButton.disabled = true;
       modal.setAttribute("aria-busy", "true");
-    } else drawState(modal, data, mediaType);
+    } else drawState(modal, data, mediaType, holdFocus(modal));
     const onRequested = refreshAfterRequest(data, mediaType, modal);
     listen(scope, mediaType === "tv" ? "jellyseerr-tv-requested" : "jellyseerr-media-requested", (event) => {
       void onRequested(event);
@@ -1661,12 +1718,8 @@
       drawState(modal, data, mediaType);
       return;
     }
-    const container = modal.querySelector(".modal-container");
-    const at = container?.scrollTop ?? 0, onSwitch = document.activeElement?.closest(".je-spoiler-pending-btn") != null;
     showModal(data, mediaType, false, modal);
     shown = { modal, data, mediaType, html, guarded };
-    if (container) container.scrollTop = at;
-    if (onSwitch) modal.querySelector(".je-spoiler-pending-btn")?.focus({ preventScroll: true });
     backfillSeasons(data, mediaType);
     if (!switched) return;
     const ratings = await sibling(internal, "fetchRatings")(tmdbIdOf(data), mediaType, data, modal._scope?.signal).catch(() => null);

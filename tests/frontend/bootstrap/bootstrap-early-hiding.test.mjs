@@ -11,10 +11,12 @@ const card = (id, type = 'Movie', { show, ...data } = {}) => `<div class="card" 
   + `<div class="cardText">${show ? `<a class="itemAction" data-id="${show}" data-type="Series">Show</a>` : 'Name'}</div></div>`;
 const row = (name, cards, monitor = '') => `<div class="verticalSection ${name}"><h2 class="sectionTitle">${name}</h2><div class="itemsContainer"${monitor && ` data-monitor="${monitor}"`}>${cards}</div></div>`;
 const PLAYED = 'videoplayback,markplayed';
+/** A row of the plugin Home Screen Sections: all of them follow what is played, and the class says what it shows. */
+const pluginRow = (section, cards) => row(`${section} section0`, cards, PLAYED).replace('<div', '<div data-page="1"');
 const entry = (ItemId, HideScope = 'global') => [ItemId, { ItemId, HideScope }];
 
 /** Home with these rows, a hidden list and JE's scripts on their way until `arrive()`. */
-async function home(t, { html = '', items = [], settings = {}, config = {}, address = '#/home' } = {}) {
+async function home(t, { html = '', items = [], settings = {}, config = {}, address = '#/home', highlight } = {}) {
   const manifest = manifestModules(), groups = rawGroups();
   const Settings = { Enabled: true, FilterLibrary: true, FilterNextUp: true, FilterContinueWatching: true, ...settings };
   const waiting = [], hidden = contractValue('UserHiddenContent', { Settings, Items: Object.fromEntries(items) });
@@ -22,7 +24,14 @@ async function home(t, { html = '', items = [], settings = {}, config = {}, addr
     url: `http://jellyfin.test/web/index.html${address}`, html: `<main>${html}</main>`,
     manifest, groups, real: resolveGroups(manifest, groups).filter(({ id }) => id === 'core' || id === 'hidden-content').flatMap(({ scripts }) => scripts),
     bundle: () => ({ hold: new Promise(resolve => { waiting.push(resolve); }) }),
-    beforeLoader: window => { window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }; },
+    beforeLoader: window => {
+      window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+      if (!highlight) return;
+      // A TV: each card is a control, and Jellyfin has given one the highlight before JE's first answer.
+      window.document.documentElement.classList.add('layout-tv');
+      for (const each of window.document.querySelectorAll('.card')) each.tabIndex = 0;
+      window.document.querySelector(highlight).focus();
+    },
     data: () => bootstrapFixture({ PublicConfig: { HiddenContentEnabled: true, ...config }, UserSettings: { Settings: {}, HiddenContent: hidden }, ComponentScripts: manifest,
       ComponentGroups: groups.map(({ id, after = [], modules }) => ({ id, after, modules })) })
   });
@@ -55,6 +64,29 @@ test('what is hidden in one row of Home stays everywhere else, before JE\'s scri
   assert.equal(page.shown(), 'b a a b c');
   await page.arrive();
   assert.equal(page.shown(), 'b a a b c');
+});
+
+for (const [what, settings, items, shown] of [
+  ['the filters of Continue Watching and Next Up are off', { FilterContinueWatching: false, FilterNextUp: false }, [entry('a')], 'a x a x a a x x'],
+  ['only the filter of Next Up is off', { FilterNextUp: false }, [entry('a')], 'x a x a x x'],
+  ['the filter of the libraries is off', { FilterLibrary: false }, [entry('a')], 'x x x a x'],
+  ['a title is hidden in Continue Watching alone', {}, [entry('a', 'continuewatching')], 'x a x a x a x']
+]) test(`the rows of Home Screen Sections, where ${what}: the same titles before JE's scripts are there and after`, async t => {
+  const page = await home(t, { settings, items, html: pluginRow('ContinueWatching', card('a') + card('x')) + pluginRow('NextUp', card('a') + card('x'))
+    + pluginRow('ContinueWatchingNextUp', card('a', 'Movie', { positionticks: 5 }) + card('a') + card('x')) + pluginRow('LatestMovies', card('a') + card('x')) });
+  assert.equal(page.shown(), shown);
+  await page.arrive();
+  assert.equal(page.shown(), shown);
+});
+
+for (const [what, rows, hidden, next] of [
+  ['the next one of its row', ['a b c', 'd'], 'b', 'c'], ['the one after a hidden one', ['a b c d'], 'b c', 'd'], ['the last one before it, at the end of a row', ['a b c', 'd'], 'b c', 'a'],
+  ['the next row, where all of its own are hidden', ['x', 'b c', 'd e'], 'b c', 'd'], ['the row above, where nothing comes after it', ['x y', 'b'], 'b', 'y']
+]) test(`on a TV the highlight is on a title that turns out to be hidden: it goes to ${what}`, async t => {
+  const page = await home(t, { html: rows.map(ids => row('list', ids.split(' ').map(id => card(id)).join(''))).join(''), items: hidden.split(' ').map(id => entry(id)), highlight: '[data-id="b"]' });
+  assert.equal(page.document.activeElement.dataset.id, next);
+  await page.arrive();
+  assert.equal(page.document.activeElement.dataset.id, next);
 });
 
 for (const [what, options, shown] of [

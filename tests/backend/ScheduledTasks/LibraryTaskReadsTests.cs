@@ -174,19 +174,114 @@ public class LibraryTaskReadsTests
     public async Task AFilmWatchedSinceItWasLookedUpStaysWatched(string task)
     {
         using var f = new ApiPluginFixture();
-        var viewer = new User("alice", "default", "default") { Id = Guid.NewGuid() };
-        var library = new StoredLibrary(viewer);
-        var removal = task == "watchlist removals";
-        var film = library.Add("1", liked: removal);
+        var (library, viewer, film) = OnTheWatchlist(task, f);
         library.Manager.Object.GetItemById(film);
         library.Watch(film);
-        if (removal) f.Core.Manager.SaveWatchlistSyncState(viewer.Id, new WatchlistSyncState { Synced = ["movie:1"] });
 
         await Run(task, library, f, viewer);
 
         var state = Assert.Single(library[film].UserData!);
         Assert.Equal((true, 1), (state.Played, state.PlayCount));
-        Assert.Equal(removal ? null : 10, state.Rating);
+        Assert.Equal(task == "watchlist removals" ? null : 10, state.Rating);
+    }
+
+    // Jellyfin writes the whole state at each save, and a save can wait a minute for the database. A film that ends in that minute is
+    // saved before the one that waits, which then writes "watched" away, or after it, without the place on the watchlist.
+    [Theory]
+    [InlineData("watchlist removals", true)][InlineData("watchlist from Seerr", true)][InlineData("a requested film is back", true)]
+    [InlineData("watchlist removals", false)][InlineData("watchlist from Seerr", false)][InlineData("a requested film is back", false)]
+    public async Task AFilmThatEndsWhileItsPlaceOnTheWatchlistIsSavedIsWatchedAndBothAreKept(string task, bool endsFirst)
+    {
+        using var f = new ApiPluginFixture();
+        var (library, viewer, film) = OnTheWatchlist(task, f);
+        var end = library.Ending(film);
+        if (endsFirst) library.WhileASaveWaits = _ => end();
+        else library.RightAfterASave = end;
+
+        await Run(task, library, f, viewer);
+
+        var (state, kept) = (Assert.Single(library[film].UserData!), library.Kept(film));
+        Assert.Equal((true, 1, StoredLibrary.Seen), (state.Played, state.PlayCount, state.LastPlayedDate));
+        Assert.Equal(task == "watchlist removals" ? null : 10, state.Rating);
+        Assert.Equal((state.Rating, state.Played, state.PlayCount), (kept.Rating, kept.Played, kept.PlayCount));
+    }
+
+    // The mark on a film's page and the place on the watchlist are one field. What the viewer chooses while JE saves is the later word.
+    [Theory]
+    [InlineData("watchlist removals", true, 8)][InlineData("watchlist from Seerr", true, 4)][InlineData("a requested film is back", true, 4)]
+    [InlineData("watchlist removals", false, 10)][InlineData("watchlist from Seerr", false, null)][InlineData("a requested film is back", false, null)]
+    public async Task WhatTheViewerChoosesWhileTheWatchlistIsSavedStays(string task, bool isFirst, int? chosen)
+    {
+        using var f = new ApiPluginFixture();
+        var (library, viewer, film) = OnTheWatchlist(task, f);
+        if (isFirst) library.WhileASaveWaits = _ => library.Rate(film, chosen);
+        else library.RightAfterASave = () => library.Rate(film, chosen);
+
+        await Run(task, library, f, viewer);
+
+        Assert.Equal(chosen, library[film].UserData!.SingleOrDefault()?.Rating);
+        Assert.Equal(chosen, library.Kept(film).Rating);
+        Assert.DoesNotContain(task == "watchlist removals" ? "Removed from Jellyfin watchlist" : "✓ Added", File.ReadAllText(f.Core.Logger.CurrentLogFilePath));
+    }
+
+    // The stars of a review are the viewer's word, what JE does to the watchlist by itself is not. Each has read the film's state from
+    // before, and still listens when the other one is saved: the two must not take each other's mark for the viewer's choice.
+    [Theory]
+    [InlineData("watchlist removals", true)][InlineData("watchlist from Seerr", true)][InlineData("a requested film is back", true)]
+    [InlineData("watchlist removals", false)][InlineData("watchlist from Seerr", false)][InlineData("a requested film is back", false)]
+    public async Task TheStarsOfAReviewStayWhenTheWatchlistIsSavedInTheSameMoment(string task, bool starsFirst)
+    {
+        using var f = new ApiPluginFixture();
+        var (library, viewer, film) = OnTheWatchlist(task, f);
+        var reviews = Features.DetailsProviders.ReviewRatingMirrorTests.ReviewsOf(viewer, f, library);
+        Func<Task> stars = () => Task.FromResult(reviews.UpsertReview("movie", "1", new() { Content = "Seen", Rating = 1.5 }));
+        Func<Task> watchlist = () => Run(task, library, f, viewer);
+        var (waits, overtakes) = starsFirst ? (watchlist, stars) : (stars, watchlist);
+        double? mark = starsFirst ? 3 : task == "watchlist removals" ? null : 10;
+        double? Stored() => library[film].UserData!.SingleOrDefault()?.Rating;
+        Task<bool>? overtaking = null;
+        Thread? thread = null;
+        using var bothSaved = new ManualResetEventSlim();
+        library.WhileASaveWaits = _ =>
+        {
+            library.RightAfterASave = () =>
+            {
+                if (Stored() != mark) return; // it takes its turn after the one that waits
+                library.RightAfterASave = () => { bothSaved.Set(); thread!.Join(Until.Hang); };
+                bothSaved.Wait(Until.Hang);
+            };
+            overtaking = Until.OnThread(() => { overtakes().GetAwaiter().GetResult(); return true; }, out thread);
+            Until.BlockedOrEnded(thread);
+        };
+
+        await waits();
+        await overtaking!.WaitAsync(Until.Hang);
+
+        Assert.Equal((3, 3), (Stored(), library.Kept(film).Rating));
+    }
+
+    [Fact]
+    public async Task AVersionThatIsWatchedWhileAnotherLeavesTheWatchlistStaysWatched()
+    {
+        using var f = new ApiPluginFixture();
+        var (library, viewer, film) = OnTheWatchlist("watchlist removals", f);
+        Guid[] versions = [film, library.Add("1", liked: true)];
+        library.WhileASaveWaits = saved => library.Watch(versions.Single(version => version != saved));
+
+        await Run("watchlist removals", library, f, viewer);
+
+        Assert.All(versions, version => Assert.NotEqual(true, library.Kept(version).Likes));
+        Assert.Single(versions, version => library[version].UserData!.SingleOrDefault()?.Played == true);
+    }
+
+    /// <summary>A film that the task will put on the viewer's watchlist, or take off it.</summary>
+    private static (StoredLibrary Library, User Viewer, Guid Film) OnTheWatchlist(string task, ApiPluginFixture f)
+    {
+        var viewer = new User("alice", "default", "default") { Id = Guid.NewGuid() };
+        var library = new StoredLibrary(viewer);
+        var film = library.Add("1", liked: task == "watchlist removals");
+        if (task == "watchlist removals") f.Core.Manager.SaveWatchlistSyncState(viewer.Id, new WatchlistSyncState { Synced = ["movie:1"] });
+        return (library, viewer, film);
     }
 
     // Jellyfin leaves a film's other versions out of its lists, but a collection can hold one: the guard of a collection

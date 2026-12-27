@@ -34,9 +34,12 @@ A failed write returns the existing failure envelope with one more property:
 | User blocked from Seerr / not linked | 403 `blocked` / 404 `unlinked` | `not_sent` |
 | JE permission gate (`no_request_permission`, `no_issue_permission`) | 403 (no `error` field, as before) | `not_sent` |
 | Parental rating block on the request body | 403 / `parental_block` | `not_sent` |
+| The number in a report, a comment, a status change or a request action is from another database than the one Seerr has now (below) | 409 / `seerr_changed` | `not_sent` |
+| The number came with a mark, and Seerr did not say which database it has | 502 / `unreachable` | `not_sent` |
 | The person an administrator requests for (`requestedFor`) is not known in the Seerr the request goes to | 409 / `request_as_unknown` | `not_sent` |
 | Seerr did not answer, or refused to say, who that is | 502 / `unreachable` | `not_sent` |
 | The server no longer has the folder a request names by its number (`#7`) | 409 / `folder_unknown` | `not_sent` |
+| The server, quality profile, folder or tags were chosen in another Seerr than the one that is set up now (`seerr`) | 409 / `folder_unknown` | `not_sent` |
 | Seerr did not say which folder that is | 502 / `unreachable` | `not_sent` |
 | DNS failure, a host name that leads to an address `ArrUrlGuard` blocks, refused / unroutable TCP connect, or a TCP connect that took over 5 s, on every URL | 502 / `unreachable` | `not_sent` |
 | Request could not be built for a URL (malformed configured URL) | 502 / `unreachable` | `not_sent` |
@@ -53,6 +56,16 @@ A failed write returns the existing failure envelope with one more property:
 A non-JSON 4xx (for example a reverse-proxy or WAF block page) is deliberately `unknown`, not `rejected`: it is not Seerr's validated answer. TLS handshake failures are also `unknown`: they are not distinguished from later transport faults.
 
 A Seerr JSON 4xx other than 401 carries Seerr's own `message` (trimmed, at most 200 characters) as the envelope's `message`, for administrators and everyone else, because it says why (quota used up, no 4K permission, already requested); without one the generic sentence stays. A 401 never forwards Seerr's text (upstream 616ed621).
+
+### Numbers of another database
+
+Seerr counts its requests, issues and titles from one. When it is set up anew, or another Seerr is put at the address, the number a page still shows is something else there. So a change that names something by such a number is only sent to the database the number was read from (`Shared/Seerr/SeerrNumberSource.cs`, on top of `SeerrDatabases`):
+
+- `GET arr/requests` and `GET jellyseerr/issue/{id}` answer with `seerrDatabase`, the database's mark. `GET jellyseerr/movie/{tmdbId}` and `jellyseerr/tv/{tmdbId}` have it in `mediaInfo`, only for a reader who sends the header `X-JE-Seerr` (any value). There is none (or `null`) when Seerr has not said which database it has.
+- The page sends the mark back as `X-JE-Seerr` with the change: a report, a comment, a status change, and approve, options, decline and remove. JE then asks Seerr first, unless it did in the last 5 s. Another database is 409 `seerr_changed`. No answer, an error or half an answer is not another database: 502 `unreachable`, and nothing JE knows of Seerr is thrown away. Right before the write it compares once more, without asking.
+- A change without a mark (another app) goes by the database JE knew when the change came in. It is refused when the change's own questions find another one, and is sent as before otherwise.
+- The page says that Seerr has changed and reads again what it shows. It never repeats the change.
+- A new request and an entry on the watchlist name their title by its TMDB number, so they carry no mark.
 
 ## Dispatch and failover
 

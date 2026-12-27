@@ -1,4 +1,5 @@
 /** Jellyfin's socket and the browser's other tabs, for client/src/bootstrap/loader/live.ts. */
+import { isRecord } from '../bootstrap/loader/keys';
 
 /**
  * jellyfin-web 12's client: `subscribe` hears the server's messages by type, over the one socket of its SDK, which connects
@@ -22,7 +23,7 @@ export function onSocket(message: (stamp: unknown) => void, connected: () => voi
     try {
         api.subscribe(['KeepAlive'], received => {
             const data = received?.Data;
-            if (data && typeof data === 'object' && 'JeLive' in data) message(data.JeLive);
+            if (isRecord(data) && 'JeLive' in data) message(data.JeLive);
         });
         api._sdk?.webSocket?.onStatusChange?.(status => { if (status === OPEN) connected(); });
     } catch (error) { console.warn('🪼 Jellyfin Enhanced: no messages from the server; changes are looked for now and then:', error); }
@@ -37,7 +38,7 @@ export function liveChannel(receive: (message: LiveChannelMessage) => void): Liv
         const channel = new BroadcastChannel('je-live');
         channel.onmessage = event => {
             const data: unknown = event.data;
-            if (data && typeof data === 'object' && 'session' in data && 'stamp' in data && typeof data.session === 'string' && typeof data.stamp === 'string')
+            if (isRecord(data) && typeof data.session === 'string' && typeof data.stamp === 'string')
                 receive({ session: data.session, stamp: data.stamp });
         };
         return { send(message) { channel.postMessage(message); } };

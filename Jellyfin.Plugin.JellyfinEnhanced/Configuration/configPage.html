@@ -501,7 +501,7 @@
                 </div>
 
                 <div class="je-apply-hint">
-                    Settings require a page refresh to take effect. Clear browser cache if changes persist.
+                    Saved changes reach open pages by themselves. A few settings say so where they need a reload or a restart.
                 </div>
 
             </form>
@@ -769,6 +769,9 @@
   var needControl = control.need;
   function setDisabled(control2, disabled) {
     if (control2.disabled !== disabled) control2.disabled = disabled;
+  }
+  function release(button) {
+    button.disabled = button.hasAttribute("data-dep-disabled");
   }
   function setClass(element, name, on) {
     if (element.classList.contains(name) !== on) element.classList.toggle(name, on);
@@ -1341,8 +1344,7 @@
   }
 
   // client/src/host/component-groups-host.ts
-  var bundleWindow = () => window;
-  var broughtIntoOldPage = () => bundleWindow().__JE_OTHER_BUILD ?? "";
+  var broughtIntoOldPage = () => window.__JE_OTHER_BUILD ?? "";
 
   // client/src/core/past-kept.ts
   async function fetchPastKept(addresses) {
@@ -2321,6 +2323,7 @@
     const taken = (entry) => {
       const key = keyOf(entry);
       if (entry.Name === "JumpToPercentage" && key !== "" && /^[0-9]$/.test(combo)) return true;
+      if (shortcut.Name === "JumpToPercentage" && /^[0-9]$/.test(key)) return true;
       return key === combo && !(entry.Key === combo && shortcut.Key === combo);
     };
     const other = all.find((entry) => entry.Name !== shortcut.Name && taken(entry));
@@ -2363,9 +2366,11 @@
         const title = document.createElement("h4");
         title.textContent = category;
         col.appendChild(title);
-        defaultShortcuts.filter((d) => d.Category === category && d.Name !== "JumpToPercentage").forEach((def) => {
+        defaultShortcuts.filter((d) => d.Category === category).forEach((def) => {
           const key = effectiveShortcutKey(def);
           const isDisabled = key === "";
+          const numberKeys = def.Name === "JumpToPercentage";
+          if (numberKeys && !isDisabled) return;
           const isModified = shortcutOverrides.some((x) => x.Name === def.Name);
           const row = document.createElement("div");
           row.className = "je-sc-row" + (isDisabled ? " je-sc-disabled" : "");
@@ -2378,7 +2383,8 @@
             if (def.Key) assignShortcut(def, def.Key, chip2);
             else setShortcutOverride(def, "");
           };
-          {
+          if (numberKeys) chip2.dataset.readonly = "1";
+          else {
             chip2.tabIndex = 0;
             chip2.setAttribute("data-je-key-recorder", "1");
             chip2.addEventListener("click", () => chip2.focus());
@@ -2483,7 +2489,7 @@
           lastError = m.arrTests.connectionErrorMessage(await requestFailureWithBody(e), "Seerr", url);
         }
       }
-      testJellyseerrBtn.disabled = false;
+      release(testJellyseerrBtn);
       jellyseerrStatusIndicator.classList.remove("status-check");
       if (validated) {
         jellyseerrStatusIndicator.textContent = "check_circle";
@@ -2953,8 +2959,16 @@
   }
 
   // client/src/admin/config/page/auto-movie.ts
+  var SEERR = ["JellyseerrUrls", "JellyseerrApiKey"];
+  function ofAnotherSeerr(config, list) {
+    const chosen = Number(config.AutoMovieRequestCustomServerId ?? -1) >= 0 || !!config.AutoMovieRequestCustomProfileId || !!config.AutoMovieRequestCustomRootFolder;
+    return chosen && !!list && !!config.AutoMovieRequestCustomSeerr && config.AutoMovieRequestCustomSeerr !== list;
+  }
+  function isPicked(list) {
+    return !!list.dataset.jeLoaded && list.value !== list.dataset.jeFilled;
+  }
   function createAutoMovie(m) {
-    const { ApiClient } = m.context;
+    const { ApiClient, lifecycle } = m.context;
     function clearSelectOptions(selectEl) {
       while (selectEl.options.length > 0) {
         selectEl.remove(0);
@@ -2978,6 +2992,10 @@
       addSelectOption(selectEl, value, message);
       delete selectEl.dataset.jeLoaded;
     }
+    function filled(selectEl, stored = selectEl.value) {
+      selectEl.dataset.jeLoaded = "true";
+      selectEl.dataset.jeFilled = stored;
+    }
     function initAutoMovieQualityMode() {
       const qualityModeSelect = asControl(document.querySelector("#autoMovieRequestQualityMode"));
       const customSettingsDiv = asHtml(document.querySelector("#autoMovieRequestCustomSettings"));
@@ -2996,7 +3014,13 @@
       const serverSelect = asSelect(document.querySelector("#autoMovieRequestServer"));
       var profileSelect = needSelect(document.querySelector("#autoMovieRequestProfile"));
       var folderSelect = needSelect(document.querySelector("#autoMovieRequestRootFolder"));
+      const chooseAgain = needHtml(document.querySelector("#autoMovieRequestCustomSettings [data-choose-again]"));
       if (!serverSelect) return;
+      const noServer = () => {
+        _serverDetailsRequest++;
+        resetSelectWithMessage(profileSelect, "0", "Select a server first...");
+        resetSelectWithMessage(folderSelect, "", "Select a server first...");
+      };
       const request = ++_serverListRequest;
       resetSelectWithMessage(serverSelect, "-1", "Loading...");
       ApiClient.ajax({
@@ -3004,39 +3028,55 @@
         url: ApiClient.getUrl("/JellyfinEnhanced/jellyseerr/radarr"),
         dataType: "json"
       }).then(function(servers) {
-        if (request !== _serverListRequest) return;
+        if (request !== _serverListRequest || lifecycle.disposed) return;
         resetSelectWithMessage(serverSelect, "-1", "Select Server...");
         var serverList = Array.isArray(servers) ? servers : [servers];
+        serverSelect.dataset.jeSeerr = shown(asObject(serverList[0]).seerrMark);
+        const former = !!savedConfig && ofAnotherSeerr(savedConfig, serverSelect.dataset.jeSeerr);
+        chooseAgain.hidden = !former;
         serverList.forEach(function(server) {
           if (server && typeof server.id === "number") {
             addSelectOption(serverSelect, shown(server.id), (shown(server.name) || "Server " + shown(server.id)) + (server.is4k ? " (4K)" : ""));
           }
         });
+        if (former) {
+          serverSelect.dataset.jeFilled = serverSelect.value;
+          noServer();
+          return;
+        }
         var savedServerId = savedConfig ? savedConfig.AutoMovieRequestCustomServerId : null;
         if (typeof savedServerId === "number" && savedServerId >= 0) {
           selectStoredValue(serverSelect, String(savedServerId), "Server " + savedServerId + " (not found)");
           loadAutoMovieServerDetails(String(savedServerId), savedConfig);
+        } else {
+          noServer();
         }
-        serverSelect.dataset.jeLoaded = "true";
+        const stored = m.autosave.stored, id = stored.AutoMovieRequestCustomServerId;
+        filled(serverSelect, typeof id === "number" && id >= 0 && !ofAnotherSeerr(stored, serverSelect.dataset.jeSeerr) ? String(id) : "-1");
       }).catch(function(err) {
         if (request !== _serverListRequest) return;
         resetSelectWithMessage(serverSelect, "-1", "Failed to load servers");
+        chooseAgain.hidden = true;
         console.warn("[Auto-Movie-Request] Failed to load Radarr servers:", err);
       });
       if (!_autoMovieServerListenerAdded) {
         _autoMovieServerListenerAdded = true;
         serverSelect.addEventListener("change", function() {
           var serverId = parseInt(serverSelect.value);
+          serverSelect.dataset.jeLoaded = "true";
+          chooseAgain.hidden = true;
           if (!isNaN(serverId) && serverId >= 0) {
             const stored = m.autosave.stored;
-            loadAutoMovieServerDetails(String(serverId), stored.AutoMovieRequestCustomServerId === serverId ? stored : void 0);
+            loadAutoMovieServerDetails(String(serverId), stored.AutoMovieRequestCustomServerId === serverId && !ofAnotherSeerr(stored, serverSelect.dataset.jeSeerr) ? stored : void 0);
           } else {
-            _serverDetailsRequest++;
-            resetSelectWithMessage(profileSelect, "0", "Select a server first...");
-            resetSelectWithMessage(folderSelect, "", "Select a server first...");
+            noServer();
           }
         });
       }
+    }
+    function settingsStored(names) {
+      const mode = asControl(document.querySelector("#autoMovieRequestQualityMode"));
+      if (mode?.value === "custom" && names.some((name) => SEERR.includes(name))) loadAutoMovieRadarrServers(m.autosave.stored);
     }
     function loadAutoMovieServerDetails(serverId, savedConfig) {
       const profileSelect = asSelect(document.querySelector("#autoMovieRequestProfile"));
@@ -3063,7 +3103,8 @@
         if (typeof savedProfileId === "number" && savedProfileId > 0) selectStoredValue(profileSelect, String(savedProfileId), "Profile " + savedProfileId + " (not found)");
         var savedRootFolder = savedConfig && savedConfig.AutoMovieRequestCustomRootFolder || "";
         if (savedRootFolder) selectStoredValue(folderSelect, shown(savedRootFolder), shown(savedRootFolder));
-        profileSelect.dataset.jeLoaded = folderSelect.dataset.jeLoaded = "true";
+        filled(profileSelect);
+        filled(folderSelect);
       }).catch(function(err) {
         if (request !== _serverDetailsRequest) return;
         resetSelectWithMessage(profileSelect, "0", "Failed to load");
@@ -3073,7 +3114,8 @@
     }
     return {
       initAutoMovieQualityMode,
-      loadAutoMovieRadarrServers
+      loadAutoMovieRadarrServers,
+      settingsStored
     };
   }
 
@@ -3636,22 +3678,44 @@
       _jeMediaTagsConfig = config;
       m.actions.updateClearTagCachesQuickBtnVisibility();
     }
+    function ratingsRowLacks() {
+      if (!needInput(document.querySelector("#mdblistRatingsEnabled")).checked) return "Enable MDBList Ratings";
+      return needInput(document.querySelector("#mdblistRatingsShowOnItemDetails")).checked ? void 0 : "Show Ratings Row on Item Details";
+    }
     function refreshQualityCatAdminArrows(container) {
+      const missing2 = ratingsRowLacks();
+      const held = !!missing2;
+      const scalesHeld = held && !needInput(document.querySelector("#mdblistRatingsScaleOnPosters")).checked;
+      const hint = container.querySelector(":scope > .dep-hint-text");
+      if (!held) hint?.remove();
+      else {
+        const wanted = (container.querySelector(".je-mdblist-source-toggle:checked") ? "" : "No MDBList rating sources are ticked. This is not saved. ") + 'Enable "' + missing2 + '" to configure';
+        const shown2 = hint ?? document.createElement("div");
+        if (shown2.textContent !== wanted) shown2.textContent = wanted;
+        if (!hint) {
+          shown2.className = "dep-hint-text";
+          container.prepend(shown2);
+        }
+      }
       var rows2 = container.querySelectorAll(".je-quality-cat-admin-row");
       rows2.forEach(function(row, idx) {
+        const tick = needInput(row.querySelector(".je-mdblist-source-toggle"));
+        setDisabled(tick, held);
+        setStyle(needHtml(tick.closest(".checkboxContainer")), "opacity", held ? "0.5" : "");
+        setDisabled(needControl(row.querySelector(".je-mdblist-source-scale")), scalesHeld);
         var up = asControl(row.querySelector(".je-cat-up"));
         var down = asControl(row.querySelector(".je-cat-down"));
-        var first = idx === 0;
-        var last = idx === rows2.length - 1;
+        var first = held || idx === 0;
+        var last = held || idx === rows2.length - 1;
         if (up) {
-          up.disabled = first;
-          up.style.opacity = first ? "0.4" : "1";
-          up.style.cursor = first ? "not-allowed" : "pointer";
+          setDisabled(up, first);
+          setStyle(up, "opacity", first ? "0.4" : "1");
+          setStyle(up, "cursor", first ? "not-allowed" : "pointer");
         }
         if (down) {
-          down.disabled = last;
-          down.style.opacity = last ? "0.4" : "1";
-          down.style.cursor = last ? "not-allowed" : "pointer";
+          setDisabled(down, last);
+          setStyle(down, "opacity", last ? "0.4" : "1");
+          setStyle(down, "cursor", last ? "not-allowed" : "pointer");
         }
       });
     }
@@ -3771,6 +3835,12 @@
         refreshQualityCatAdminArrows(to);
       });
     }
+    function holdMdblistSources() {
+      MDBLIST_SOURCES_LIST_IDS.forEach(function(id) {
+        const list = asHtml(document.getElementById(id));
+        if (list) refreshQualityCatAdminArrows(list);
+      });
+    }
     const ALL_RATING_SOURCES = MDBLIST_SOURCES.map(function(s) {
       return s.key;
     }).join(",");
@@ -3839,6 +3909,8 @@
       computeMdblistRatingsSources,
       computeMdblistRatingsSourceScales,
       renderMdblistSourcesAdmin,
+      holdMdblistSources,
+      ratingsRowLacks,
       noteMediaTagsConfig
     };
   }
@@ -3910,6 +3982,20 @@
   function serviceOf(name) {
     return /^(?:[A-Z][a-z]+|[A-Z]+)/.exec(name)?.[0] ?? name;
   }
+  var AUTO_MOVIE_CHOICE = {
+    choice: ["AutoMovieRequestCustomServerId", "AutoMovieRequestCustomProfileId", "AutoMovieRequestCustomRootFolder"],
+    madeIn: "AutoMovieRequestCustomSeerr"
+  };
+  var ofChoice = (name) => name === AUTO_MOVIE_CHOICE.madeIn || AUTO_MOVIE_CHOICE.choice.some((each) => each === name);
+  function withMadeIn(names) {
+    return names.some(ofChoice) && !names.includes(AUTO_MOVIE_CHOICE.madeIn) ? [...names, AUTO_MOVIE_CHOICE.madeIn] : names;
+  }
+  function withWhatBelongs(names) {
+    return names.includes("AutoMovieRequestCustomServerId") || names.includes(AUTO_MOVIE_CHOICE.madeIn) ? [...names, ...AUTO_MOVIE_CHOICE.choice] : names;
+  }
+  function keptTogether(kept, names) {
+    return kept.some(ofChoice) ? [.../* @__PURE__ */ new Set([...kept, ...names.filter(ofChoice)])] : kept;
+  }
 
   // client/src/admin/config/domain/config-values.ts
   function maintenanceAction(accounts, remote) {
@@ -3975,7 +4061,7 @@
       if (!document.querySelector("#mdblistRatingsSourcesAdmin .je-mdblist-source-toggle")) return stored;
       const chosen = m.displayCards.computeMdblistRatingsSources();
       if (chosen) return chosen === m.displayCards.ALL_RATING_SOURCES ? "" : chosen;
-      if (needInput(document.querySelector("#mdblistRatingsEnabled")).checked) notes.refused.push({ setting: "MdblistRatingsSources", reason: "No MDBList rating sources are ticked. Tick at least one, or turn MDBList Ratings off." });
+      if (!m.displayCards.ratingsRowLacks()) notes.refused.push({ setting: "MdblistRatingsSources", reason: "No MDBList rating sources are ticked. Tick at least one, or turn MDBList Ratings off." });
       return stored;
     }
     function typedSeerrUrls(stored, notes) {
@@ -4053,22 +4139,25 @@
       config.JellyseerrApiKey = (needControl(document.querySelector("#JellyseerrApiKey")).value || "").replace(/\s/g, "");
       config.JellyseerrUrlMappings = (needControl(document.querySelector("#jellyseerrUrlMappings")).value || "").split("\n").map((u) => u.trim()).filter(Boolean).join("\n");
       config.TMDB_API_KEY = needControl(document.querySelector("#jellyseerr_TMDB_API_KEY")).value;
-      const onStart = needInput(document.querySelector("#autoMovieRequestTriggerOnStart")).checked;
+      const startSwitch = needInput(document.querySelector("#autoMovieRequestTriggerOnStart")), onStart = startSwitch.checked;
       const onMinutes = needInput(document.querySelector("#autoMovieRequestTriggerOnMinutesWatched")).checked;
       if (onStart || onMinutes) config.AutoMovieRequestTriggerType = autoMovieTrigger(onStart, onMinutes);
-      else if (config.AutoMovieRequestEnabled === true) notes.refused.push({ setting: "AutoMovieRequestTriggerType", reason: 'Automatic movie requests need a trigger: turn on "When movie starts" or "After X minutes watched". To stop them, turn off "Enable Auto Movie Requests".' });
+      else if (config.AutoMovieRequestEnabled === true && !startSwitch.disabled) notes.refused.push({ setting: "AutoMovieRequestTriggerType", reason: 'Automatic movie requests need a trigger: turn on "When movie starts" or "After X minutes watched". To stop them, turn off "Enable Auto Movie Requests".' });
       config.AutoMovieRequestMinutesWatched = clampedInt(needControl(document.querySelector("#autoMovieRequestMinutesWatched")).value, 20, 1, 180);
       const serverSelect = needControl(document.querySelector("#autoMovieRequestServer"));
       const profileSelect = needControl(document.querySelector("#autoMovieRequestProfile"));
+      const folderSelect = needControl(document.querySelector("#autoMovieRequestRootFolder"));
       if (serverSelect.dataset.jeLoaded) {
         const storedServerId = config.AutoMovieRequestCustomServerId;
+        const former = ofAnotherSeerr(config, serverSelect.dataset.jeSeerr);
         var serverVal = parseInt(serverSelect.value);
         config.AutoMovieRequestCustomServerId = !isNaN(serverVal) && serverVal >= 0 ? serverVal : -1;
-        if (profileSelect.dataset.jeLoaded || config.AutoMovieRequestCustomServerId !== storedServerId) {
+        if (profileSelect.dataset.jeLoaded || former || config.AutoMovieRequestCustomServerId !== storedServerId) {
           var profileVal = parseInt(profileSelect.value);
           config.AutoMovieRequestCustomProfileId = !isNaN(profileVal) && profileVal > 0 ? profileVal : 0;
-          config.AutoMovieRequestCustomRootFolder = needControl(document.querySelector("#autoMovieRequestRootFolder")).value || "";
+          config.AutoMovieRequestCustomRootFolder = folderSelect.value || "";
         }
+        if ([serverSelect, profileSelect, folderSelect].some(isPicked)) config[AUTO_MOVIE_CHOICE.madeIn] = serverSelect.dataset.jeSeerr ?? "";
       }
       config.JellyseerrImportBlockedUsers = m.blockedUsers.value();
       config.TrustedUsers = m.trustedUsers.value();
@@ -4339,11 +4428,16 @@
 
   // client/src/admin/config/domain/settings-history.ts
   function changedFields(names, before, after) {
-    return Object.fromEntries(names.filter((name) => !isSecretSetting(name) && !sameSetting(before[name], after[name])).map((name) => [name, { from: settingValue(before[name]), to: settingValue(after[name]) }]));
+    const changed = names.filter((name) => !isSecretSetting(name) && !sameSetting(before[name], after[name]));
+    return Object.fromEntries(withMadeIn(withWhatBelongs(changed)).map((name) => [name, { from: settingValue(before[name]), to: settingValue(name in after ? after[name] : before[name]) }]));
   }
+  function addFields(before, more) {
+    return { ...before, ...Object.fromEntries(Object.entries(more).filter(([name, { from, to }]) => !(name in before) || !sameSetting(from, to))) };
+  }
+  var changedIn = (entry) => Object.entries(entry.fields).filter(([, { from, to }]) => !sameSetting(from, to)).map(([name]) => name);
   function canUndoAlone(entries, index) {
-    const names = Object.keys(entries[index]?.fields ?? {});
-    return !entries.slice(index + 1).some((later) => names.some((name) => name in later.fields));
+    const [names = [], ...later] = entries.slice(index).map((entry) => withWhatBelongs(changedIn(entry)));
+    return !later.flat().some((name) => names.includes(name));
   }
   function undoPlan(entries) {
     const plan = { changes: {}, expected: {} };
@@ -4356,7 +4450,7 @@
     return plan;
   }
   var LONGEST_VALUE = 30;
-  var IDS = /^[0-9a-f]{8}-?([0-9a-f]{4}-?){3}[0-9a-f]{12}(?![^\s,])/i;
+  var IDS = /^([0-9a-f]{8}-?([0-9a-f]{4}-?){3}[0-9a-f]{12}(?![^\s,])|[0-9A-F]{16}$)/i;
   function valueText(name, value) {
     if (isSecretSetting(name)) return null;
     if (value === true) return "On";
@@ -4376,7 +4470,7 @@
     return from === to ? null : [from, to];
   }
   function entryName(entry, labelOf) {
-    const names = Object.keys(entry.fields);
+    const names = changedIn(entry);
     const more = names.length > 1 ? " (and ".concat(names.length - 1, " more)") : "";
     return labelOf(names[0] ?? "") + more;
   }
@@ -4613,12 +4707,13 @@
       for (const name of names) agreed.add(name);
       return send(values, without(expected, agreed), server, agreed);
     }
-    async function commit(names, server, built, agreed) {
+    async function commit(changed, server, built, agreed) {
+      const names = withMadeIn(changed);
       const [first] = names;
       if (!first) return NOTHING_SAVED;
       const values = Object.fromEntries(names.map((name) => [name, settingValue(built[name])]));
       const answer = await send(values, without(changes.expected(names), agreed), server, agreed);
-      if (answer.kind === "declined") return { ...NOTHING_SAVED, declined: answer.names };
+      if (answer.kind === "declined") return { ...NOTHING_SAVED, declined: keptTogether(answer.names, names) };
       if (answer.kind === "refused") return { ...NOTHING_SAVED, refused: [{ name: first, reason: answer.reason }] };
       const stored = {};
       for (const name of names) {
@@ -4629,6 +4724,7 @@
       if (form.isConnected) {
         if (names.includes("MaintenanceModeEnabled")) m.formValues.maintenanceStored(stored.MaintenanceModeEnabled === true);
         m.serviceStatus.settingsStored(names);
+        m.autoMovie.settingsStored(names);
       }
       await m.customTabsSync.afterSave(names);
       return { ...NOTHING_SAVED, fields: changedFields(names, server, stored) };
@@ -4644,7 +4740,7 @@
       for (const name of [...names.filter((each) => built[each] === false), ...names.filter((each) => built[each] !== false)]) {
         try {
           const one = await commit([name], server, built, agreed);
-          all = { fields: { ...all.fields, ...one.fields }, refused: [...all.refused, ...one.refused], declined: [...all.declined, ...one.declined] };
+          all = { fields: addFields(all.fields, one.fields), refused: [...all.refused, ...one.refused], declined: [...all.declined, ...one.declined] };
         } catch (error) {
           return { ...all, failure: { error } };
         }
@@ -4899,7 +4995,7 @@
         const index = history.indexOf(entry);
         if (index < 0) return [];
         if (canUndoAlone(history, index)) return [entry];
-        Dashboard.alert({ title: "Changed again since", message: 'A later change touched the same setting. Use "Undo this and everything above" on it.' });
+        Dashboard.alert({ title: "Changed again since", message: 'A later change touched the same setting, or one that belongs to it. Use "Undo this and everything above" on it.' });
         return [];
       });
     }
@@ -5048,6 +5144,7 @@
           wrap.appendChild(label);
           host.appendChild(wrap);
         });
+        m.dependencies.holdDrawn(".spoilerAutoEnableLibrary");
         if (!eligible.length) {
           host.innerHTML = '<div class="fieldDescription">No movie or TV libraries found. Saving keeps the current selection.</div>';
           return;
@@ -5110,18 +5207,21 @@
         return text(failure.body?.message) || null;
       });
     }
-    function pollSpoilerApplyExisting(completedRunsBefore) {
+    function pollSpoilerApplyExisting(completedRunsBefore, goesOn) {
+      if (lifecycle.disposed) return;
       var statusEl = needHtml(document.getElementById("spoilerApplyExistingStatus"));
       var btn = needControl(document.getElementById("spoilerApplyExistingBtn"));
       var idleTicks = 0;
       var tick = function() {
+        if (!goesOn()) return;
         ApiClient.getJSON(ApiClient.getUrl("JellyfinEnhanced/spoiler-blur/apply-existing/status")).then(function(response) {
+          if (!goesOn()) return;
           const st = asObject(response);
           var finished = num(st.completedRuns) > completedRunsBefore && st.lastRun;
           if (!finished) {
             idleTicks = st.state === "Idle" ? idleTicks + 1 : 0;
             if (idleTicks > 10) {
-              btn.disabled = false;
+              release(btn);
               statusEl.textContent = "The run did not report back; check Dashboard > Scheduled Tasks and the server log.";
               return;
             }
@@ -5130,7 +5230,7 @@
             return;
           }
           var last = asObject(st.lastRun);
-          btn.disabled = false;
+          release(btn);
           if (last.Error) {
             statusEl.textContent = "Apply failed: " + last.Error;
           } else if (last.Cancelled) {
@@ -5139,7 +5239,8 @@
             statusEl.textContent = "Done in " + (num(last.ElapsedMs) / 1e3).toFixed(1) + " s. " + describeSpoilerApplyExistingRun(last);
           }
         }).catch(function() {
-          btn.disabled = false;
+          if (!goesOn()) return;
+          release(btn);
           statusEl.textContent = "Lost track of the run; check Dashboard > Scheduled Tasks and the server log.";
         });
       };
@@ -5151,11 +5252,18 @@
         const statusEl = asHtml(document.getElementById("spoilerApplyExistingStatus"));
         if (!btn || !statusEl) return;
         btn.addEventListener("click", async function() {
+          const asked = m.mediaTagsTab.jeWriteOrigin();
+          const goesOn = () => {
+            if (asked.isCurrent()) return true;
+            release(btn);
+            statusEl.textContent = "";
+            return false;
+          };
           btn.disabled = true;
           try {
             await m.autosave.saveNow();
           } catch (error) {
-            btn.disabled = false;
+            release(btn);
             if (!isAbortError(error)) Dashboard.alert({ title: "Not saved yet", message: "This uses the saved auto-enable settings. " + (notSavedReason(error) ?? "The settings could not be saved.") });
             return;
           }
@@ -5164,13 +5272,14 @@
           statusEl.textContent = "Counting titles\u2026";
           var previewUrl = ApiClient.getUrl("JellyfinEnhanced/spoiler-blur/apply-existing/preview", { skipStarted });
           ApiClient.getJSON(previewUrl).then(function(preview) {
+            if (lifecycle.disposed || !goesOn()) return;
             const p = asObject(preview);
             statusEl.textContent = "";
             var armed = num(p.SeriesArmed) + num(p.MoviesArmed);
             var scope = "In the saved scope: " + p.SeriesInScope + " series and " + p.MoviesInScope + " movies.";
             var skipped = "Skipped: " + (p.AlreadyArmed || 0) + " already guarded, " + (p.SkippedWatched || 0) + " fully watched" + (p.SkipStarted ? ", " + (p.SkippedStarted || 0) + " started" : "") + "." + (p.UsersFailed ? " " + p.UsersFailed + " user" + (p.UsersFailed === 1 ? "" : "s") + " could not be read (see the server log)." : "");
             if (armed === 0) {
-              btn.disabled = false;
+              release(btn);
               Dashboard.alert({ title: "Nothing to apply", message: spoilerApplyExistingLinesHtml([scope, "", "Every user who can see them already has them guarded or has watched them.", skipped]) });
               return;
             }
@@ -5188,32 +5297,36 @@
             lines2.push("Users can switch it off again per title. Running this again later re-arms titles they switched off, unless they have watched them.");
             Dashboard.confirm(spoilerApplyExistingLinesHtml(lines2), "Apply Spoiler Guard to existing titles?", function(confirmed) {
               if (!confirmed) {
-                btn.disabled = false;
+                release(btn);
                 return;
               }
+              if (!goesOn()) return;
               statusEl.textContent = "Starting\u2026";
               ApiClient.ajax({
                 type: "POST",
                 url: ApiClient.getUrl("JellyfinEnhanced/spoiler-blur/apply-existing", { skipStarted }),
                 dataType: "json"
               }).then(function(res) {
+                if (!goesOn()) return;
                 const started = asObject(res).completedRuns;
                 if (typeof started === "number") {
-                  pollSpoilerApplyExisting(started);
+                  pollSpoilerApplyExisting(started, goesOn);
                 } else {
-                  btn.disabled = false;
+                  release(btn);
                   statusEl.textContent = "Started. Follow it in Dashboard > Scheduled Tasks.";
                 }
               }).catch(function(err) {
                 spoilerApplyExistingErrorMessage(err).then(function(msg) {
-                  btn.disabled = false;
+                  if (!goesOn()) return;
+                  release(btn);
                   statusEl.textContent = "Could not start the run: " + (msg || "see Dashboard > Scheduled Tasks and the server log.");
                 });
               });
             });
           }).catch(function(err) {
             spoilerApplyExistingErrorMessage(err).then(function(msg) {
-              btn.disabled = false;
+              if (!goesOn()) return;
+              release(btn);
               statusEl.textContent = "Could not count titles: " + (msg || "check the server log.");
             });
           });
@@ -5342,7 +5455,7 @@
         needInput(document.querySelector("#autoMovieRequestTriggerOnMinutesWatched")).checked = triggerType === "OnMinutesWatched" || triggerType === "Both";
       }
       needControl(document.querySelector("#autoMovieRequestMinutesWatched")).value = shown(config.AutoMovieRequestMinutesWatched || 20);
-      if (redraw("AutoMovieRequestQualityMode", "AutoMovieRequestCustomServerId", "AutoMovieRequestCustomProfileId", "AutoMovieRequestCustomRootFolder")) {
+      if (redraw("AutoMovieRequestQualityMode", "AutoMovieRequestCustomServerId", "AutoMovieRequestCustomProfileId", "AutoMovieRequestCustomRootFolder", "AutoMovieRequestCustomSeerr", ...SEERR)) {
         const custom = config.AutoMovieRequestQualityMode === "custom";
         needHtml(document.querySelector("#autoMovieRequestCustomSettings")).style.display = custom ? "block" : "none";
         if (custom) m.autoMovie.loadAutoMovieRadarrServers(config);
@@ -5595,6 +5708,17 @@
   var SONARR = { label: "Sonarr instances", control: "#sonarrInstancesList" };
   var RADARR = { label: "Radarr instances", control: "#radarrInstancesList" };
   var LISTS = {
+    AutoMovieRequestTriggerType: { label: "When movie starts / After X minutes watched", control: "#autoMovieRequestTriggerOnStart" },
+    AutoMovieRequestCustomServerId: { label: "Radarr Server", control: "#autoMovieRequestServer" },
+    AutoMovieRequestCustomProfileId: { label: "Quality Profile", control: "#autoMovieRequestProfile" },
+    AutoMovieRequestCustomRootFolder: { label: "Root Folder", control: "#autoMovieRequestRootFolder" },
+    JellyseerrImportBlockedUsers: { label: "Blocked Users", control: "#jellyseerrImportBlockedUsers" },
+    SpoilerAutoEnableLibraryIds: { label: "Auto-enable applies to", control: "#spoilerAutoEnableLibraryList" },
+    MaintenanceModeAction: { label: "Maintenance Mode: Action", control: "#mmAction_accounts" },
+    MaintenanceModeAffectedUsers: { label: "Maintenance Mode: Affected users", control: "#mmUsers_all" },
+    MaintenanceScheduleAction: { label: "Maintenance Mode: Scheduled action", control: "#mmSchedAction_accounts" },
+    // Not on the page: it changes with the switch.
+    AnalyticsHasBeenConfigured: { label: "Share Anonymous Usage Statistics", control: "#analyticsEnabled" },
     // The first instance is also stored in the settings there were before the list.
     SonarrInstances: SONARR,
     SonarrUrl: SONARR,
@@ -5606,6 +5730,8 @@
     RadarrUrlMappings: RADARR,
     MdblistRatingsSources: { label: "MDBList rating sources", control: "#mdblistRatingsSourcesAdmin" },
     MdblistRatingsSourceScales: { label: "MDBList rating source scales", control: "#mdblistRatingsSourcesAdmin" },
+    // Saved with the server that is picked, and alone when that has the same number in another Seerr.
+    AutoMovieRequestCustomSeerr: { label: "Radarr Server", control: "#autoMovieRequestServer" },
     Shortcuts: { label: "Keyboard shortcuts", control: ".je-sc-key" }
   };
   function createSettingLabels(m) {
@@ -5628,7 +5754,7 @@
       return shown2.length <= LONGEST_LABEL ? shown2 : "";
     }
     function labelOf(name) {
-      const known = JEAdmin.labelOf(name) ?? LISTS[name]?.label ?? seen[name];
+      const known = JEAdmin.labelOf(name) ?? LISTS[name]?.label ?? seen[name] ?? mediaTagsSurface()?.adminTags?.settingLabel?.(name);
       if (known) return known;
       const control2 = controlOf(name);
       return control2 && drawnLabel(control2) || name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
@@ -5743,7 +5869,7 @@
     function row(entry, index) {
       const line = make("div", "je-changes-row");
       const what = make("div", "je-changes-what");
-      what.title = Object.keys(entry.fields).map(labelOf).join(", ");
+      what.title = m.settingLabels.labelsOf(changedIn(entry)).join(", ");
       what.append(make("b", "", entryName(entry, labelOf)));
       const where = make("small", "", entry.where ? entry.where + " \xB7 " : "");
       const when = make("time", "", agoText(entry.at, Date.now()));
@@ -6156,7 +6282,7 @@
         url: ApiClient.getUrl("/JellyfinEnhanced/MaintenanceMode/Users"),
         dataType: "json"
       }).then(function(users) {
-        if (request !== usersRequest) return;
+        if (request !== usersRequest || lifecycle.disposed) return;
         const inner = asHtml(document.getElementById("je-mm-users-inner"));
         if (!inner) return;
         inner.innerHTML = "";
@@ -6219,7 +6345,7 @@
         usersLoaded = true;
         if (needInput(document.getElementById("mmUsers_select")).checked && maintenanceUserIds(text(m.autosave.stored.MaintenanceModeAffectedUsers)).length) m.autosave.listArrived("MaintenanceModeAffectedUsers");
       }).catch(function() {
-        if (request !== usersRequest) return;
+        if (request !== usersRequest || lifecycle.disposed) return;
         usersLoaded = false;
         const inner = asHtml(document.getElementById("je-mm-users-inner"));
         if (!inner) return;
@@ -6241,6 +6367,7 @@
         url: ApiClient.getUrl("/JellyfinEnhanced/MaintenanceMode/Status"),
         dataType: "json"
       }).then(function(response) {
+        if (lifecycle.disposed) return;
         const status = asObject(response);
         const el = asHtml(document.getElementById("mmServerTimeHint"));
         if (!el || !status || !status.ServerLocalTime) return;
@@ -6299,7 +6426,7 @@
     }
   }
   function createBranding(m) {
-    const { ApiClient } = m.context;
+    const { ApiClient, lifecycle } = m.context;
     let elsewhereIconCheckSeq = 0;
     let elsewhereIconCheckTimer;
     let elsewhereIconLastChecked = null;
@@ -6325,6 +6452,7 @@
       } catch (err) {
         brandingStatus = null;
       }
+      if (lifecycle.disposed) return;
       uploadConfigs.forEach((config) => {
         const input2 = asInput(document.getElementById(config.inputId));
         const dropZone = asHtml(document.getElementById(config.dropZoneId));
@@ -6353,7 +6481,7 @@
           dropZone.style.borderColor = "color-mix(in srgb, var(--primary-accent-color, #00a4dc) 50%, transparent)";
           dropZone.style.backgroundColor = "var(--je-surface-2)";
           const dropped = e.dataTransfer?.files[0];
-          if (dropped) {
+          if (dropped && !input2.disabled) {
             uploadBrandingImage(dropped, config, statusDiv);
           }
         });
@@ -6591,7 +6719,7 @@
 
   // client/src/admin/config/page/locales.ts
   function createLocales(m) {
-    const { ApiClient } = m.context;
+    const { ApiClient, lifecycle } = m.context;
     const culturesPromise = ApiClient.ajax({ type: "GET", url: ApiClient.getUrl("/Localization/Cultures"), dataType: "json" });
     function showDefaultLanguage(code) {
       const select2 = asSelect(document.getElementById("DefaultLanguage"));
@@ -6616,6 +6744,7 @@
             ApiClient.ajax({ type: "GET", url: ApiClient.getUrl("/JellyfinEnhanced/locales"), dataType: "json" }),
             culturesPromise
           ]);
+          if (lifecycle.disposed) return;
           const localeCodes = stringList(localeList);
           const cultureMap = {};
           asObjects(cultures).forEach((c) => {
@@ -6813,6 +6942,7 @@
     function hasAnyArrService() {
       return anyArrInstance(true);
     }
+    const NEEDS_ARR = "Add a URL and API key to a Sonarr or Radarr instance to use these features.";
     var SECTION_DEPS = [
       {
         tabSelector: "#seerr",
@@ -6829,9 +6959,11 @@
         checkFn: hasAnyArrService,
         bannerIcon: "link_off",
         bannerTitle: "Enable a *arr service to configure",
-        bannerHint: "Add a URL and API key to a Sonarr or Radarr instance to use these features.",
+        bannerHint: NEEDS_ARR,
         lockHint: "Needs a *arr service",
-        bannerId: "dep-banner-arr"
+        bannerId: "dep-banner-arr",
+        // Tags of an earlier sync are still shown as links, and the next sync takes them away; a link to Bazarr needs only its address.
+        opens: (card) => !!card.querySelector("#arrTagsSyncEnabled") || !!card.querySelector("#arrLinksEnabled") && !!asControl(document.querySelector("#bazarrUrl"))?.value.trim()
       }
     ];
     var INDIVIDUAL_DEPS = [
@@ -6905,6 +7037,8 @@
       { id: "catchUpUseCustomTabs", checkFn: function() {
         return m.plugins.hasCustomTabs !== false;
       }, hint: "Install Custom Tabs plugin to enable", icon: "extension" },
+      { id: "arrLinksShowStatusSingle", checkFn: hasAnyArrService, hint: NEEDS_ARR, icon: "link" },
+      { id: "arrTagsSyncFilter", checkFn: hasAnyArrService, hint: NEEDS_ARR, icon: "link" },
       { id: "showLetterboxdLinkAsText", checkFn: function() {
         return !isMetadataIconsEnabled();
       }, hint: "Forced to icon mode while Metadata Icons (Druidblack) is enabled", icon: "block" },
@@ -7013,14 +7147,15 @@
       }
       if (dep.lockedList) updateLockedList(m.context.JEAdmin, dep.lockedList, tab, targets, isMet);
       targets.forEach(function(fieldset) {
-        setClass(fieldset, "jea-locked", !isMet);
+        const isOpen = isMet || !!dep.opens?.(fieldset);
+        setClass(fieldset, "jea-locked", !isOpen);
         var legend = asHtml(fieldset.querySelector(":scope > legend"));
         if (legend) {
           const lock = dep.lockHint || "Not set up";
-          if (isMet) legend.removeAttribute("data-lock");
+          if (isOpen) legend.removeAttribute("data-lock");
           else if (legend.getAttribute("data-lock") !== lock) legend.setAttribute("data-lock", lock);
         }
-        if (!isMet) {
+        if (!isOpen) {
           fieldset.querySelectorAll("input, select, textarea, button").forEach(function(el) {
             setDisabled(el, true);
             addDepTag(el, dep.bannerId);
@@ -7039,7 +7174,7 @@
     function updateIndividualDep(dep) {
       var checkbox = asControl(document.getElementById(dep.id));
       if (!checkbox) return;
-      var label = checkbox.closest("label");
+      var label = checkbox.closest("label") ?? checkbox.labels?.[0];
       if (!label) return;
       var isMet = dep.checkFn();
       var tag = "ind-" + dep.id;
@@ -7049,8 +7184,8 @@
         setDimmed(label, true);
         if (label.title !== dep.hint) label.title = dep.hint;
         addDepTag(label, tag);
-        var span = asHtml(label.querySelector("span"));
-        if (span && !asHtml(label.querySelector(".dep-required-icon"))) {
+        var span = asHtml(label.querySelector("span")) ?? label;
+        if (!asHtml(label.querySelector(".dep-required-icon"))) {
           var icon = document.createElement("i");
           icon.className = "material-icons dep-required-icon";
           icon.setAttribute("aria-hidden", "true");
@@ -7059,7 +7194,7 @@
           icon.title = dep.hint;
           span.appendChild(icon);
         }
-        if (span && !asHtml(label.querySelector(".dep-hint-text"))) {
+        if (!asHtml(label.querySelector(".dep-hint-text"))) {
           var hintEl = document.createElement("span");
           hintEl.className = "dep-hint-text";
           hintEl.textContent = dep.hint;
@@ -7080,44 +7215,57 @@
       }
     }
     var PARENT_DEPS = [
-      { parent: "elsewhereEnabled", label: "Enable Elsewhere", children: ["DEFAULT_PROVIDERS", "IGNORE_PROVIDERS", "ElsewhereUseSeerrRegion", "ElsewhereSeasonProviders", "ElsewhereCustomBrandingText", "ElsewhereCustomBrandingImageUrl", "showReviews"] },
+      { parent: "elsewhereEnabled", label: "Enable Elsewhere", children: ["ElsewhereSeasonProviders", "ElsewhereCustomBrandingText", "ElsewhereCustomBrandingImageUrl", "elsewhereIconInput", "elsewhereIconDelete"] },
+      { parent: "elsewhereEnabled", anyOf: ["elsewhereEnabled", "showElsewhereOnJellyseerr"], label: 'Enable Elsewhere" / "Show Streaming Providers on Posters', children: ["DEFAULT_PROVIDERS", "IGNORE_PROVIDERS"] },
       { parent: "doesTheDogDieEnabled", label: "Show Content Warnings", children: ["doesTheDogDieApiKey"] },
-      { parent: "mdblistRatingsEnabled", label: "Enable MDBList Ratings", children: ["mdblistApiKey", "mdblistRatingsShowOnItemDetails", "mdblistRatingsFetchEnabled", "mdblistFetchReserve", "mdblistRatingsAutoSyncEnabled", "mdblistCommunityRatingSource", "mdblistCommunityRatingFallbackSource", "mdblistCriticRatingSource", "mdblistCriticRatingFallbackSource", "mdblistRatingsOverwriteExisting", "mdblistRatingsShowPercentSymbol", "mdblistRatingsScale", "mdblistRatingsScaleOnPosters"] },
-      { parent: "mdblistRatingsFetchEnabled", label: "Fetch Ratings from MDBList", children: ["mdblistFetchReserve"] },
+      { parent: "mdblistRatingsEnabled", label: "Enable MDBList Ratings", children: ["mdblistRatingsShowOnItemDetails", "mdblistRatingsFetchEnabled", "mdblistRatingsAutoSyncEnabled"] },
+      { parent: "mdblistRatingsShowOnItemDetails", anyOf: ["mdblistRatingsShowOnItemDetails", "mdblistRatingsScaleOnPosters"], label: 'Show Ratings Row on Item Details" / "Use These Scales on Poster Tags', children: ["mdblistRatingsShowPercentSymbol", "mdblistRatingsScale"] },
       { parent: "mdblistRatingsAutoSyncEnabled", label: "Sync Ratings from MDBList to Jellyfin", children: ["mdblistCommunityRatingSource", "mdblistCommunityRatingFallbackSource", "mdblistCriticRatingSource", "mdblistCriticRatingFallbackSource", "mdblistRatingsOverwriteExisting"] },
       { parent: "showReviews", anyOf: ["showReviews", "showUserReviews", "showAnilistReviews"], label: 'Show TMDB Reviews" / "Enable User Written Reviews" / "Show AniList Reviews', children: ["reviewsExpandedByDefault"] },
       { parent: "reviewTranslationEnabled", label: "Enable Review Translation", children: ["reviewTranslationUrl", "reviewTranslationApiKey"] },
-      { parent: "showUserReviews", label: "Enable User Reviews", children: ["hideReviewsFromHiddenUsers", "hideReviewsFromDisabledUsers", "mirrorReviewRatingsToJellyfin", "showUserRatingDash", "showUserRatingOnPosters"] },
-      { parent: "randomButtonEnabled", label: "Enable Random Button", children: ["randomUnwatchedOnly", "randomIncludeMovies", "randomIncludeShows", "randomScopeCurrentContainer"] },
-      { parent: "showWatchProgress", label: "Show watch progress", children: ["watchProgressDefaultMode", "watchProgressTimeFormat"] },
+      { parent: "showUserReviews", label: "Enable User Reviews", children: ["mirrorReviewRatingsToJellyfin", "showUserRatingDash", "showUserRatingOnPosters"] },
+      { parent: "showUserReviews", anyOf: ["showUserReviews", "activityFeedEnabled"], label: 'Enable User Reviews" / "Enable Activity Feed', children: ["hideReviewsFromHiddenUsers", "hideReviewsFromDisabledUsers"] },
       { parent: "useIcons", label: "Use Icons", children: ["iconStyle"] },
       { parent: "letterboxdEnabled", label: "Enable Letterboxd", children: ["showLetterboxdLinkAsText"] },
       { parent: "enableCustomSplashScreen", label: "Enable Custom Splash Screen", children: ["splashScreenImageUrl"] },
       { parent: "jellyseerrShowSearchResults", label: "Show Seerr Results in Search", children: ["showCollectionsInSearch"] },
       { parent: "jellyseerrShowReportButton", label: "Show Report Issue button", children: ["jellyseerrShowIssueIndicator"] },
       { parent: "jellyseerrShowDetailPageLink", label: "Show Seerr link on item detail pages", children: ["jellyseerrShowDetailPageLinkAsText"] },
-      { parent: "downloadsPageEnabled", label: "Enable Requests Page", children: ["showDownloadsInRequests", "downloadsPageShowIssues", "downloadsShowHistory", "downloadsUsePluginPages", "downloadsUseNativeTab", "downloadsUseCustomTabs", "downloadsTabBadgeEnabled", "downloadsStatusBadgeEnabled", "downloadsPagePollingEnabled"] },
+      { parent: "downloadsPageEnabled", label: "Enable Requests Page", children: ["showDownloadsInRequests", "downloadsFilterByUserRequests", "downloadsPageShowIssues", "downloadsUsePluginPages", "downloadsUseNativeTab", "downloadsUseCustomTabs", "downloadsTabBadgeEnabled", "downloadsStatusBadgeEnabled", "downloadsPagePollingEnabled", "downloadsAutoCreateCustomTab"] },
+      { parent: "downloadsPageEnabled", anyOf: ["downloadsPageEnabled", "arrStatusArtworkProgressEnabled", "arrArrivalEnabled"], label: 'Enable Requests Page" / "Show download progress on artwork" / "Pick up Sonarr/Radarr imports right away and refresh open pages', children: ["downloadsPollIntervalSeconds"] },
       { parent: "downloadsTabBadgeEnabled", label: "Show Pending Count on the Requests Tab", children: ["downloadsTabBadgeAccent"] },
       { parent: "downloadsStatusBadgeEnabled", label: "Show Request Updates on the Requests Tab", children: ["downloadsStatusBadgeAccent"] },
-      { parent: "showDownloadsInRequests", label: "Show Downloads in Requests Page", children: ["downloadsFilterByUserRequests"] },
+      { parent: "showDownloadsInRequests", label: "Show Downloads in Requests Page", children: ["downloadsShowHistory"] },
       { parent: "downloadsShowHistory", label: "Show Download History Section", children: ["downloadsHistoryAdminOnly"] },
       { parent: "arrLinksEnabled", label: "Enable *arr Links", children: ["showArrLinksAsText", "arrLinksShowStatusSingle"] },
       { parent: "arrSearchEnabled", label: "Enable Search in the item menu", children: ["arrSearchManageEnabled", "arrStatusArtworkProgressEnabled", "arrArrivalEnabled"] },
-      { parent: "arrTagsSyncEnabled", label: "Enable *arr Tags Sync", children: ["arrTagsPrefix", "arrTagsClearOldTags", "arrTagsShowAsLinks", "arrTagsSyncFilter"] },
+      { parent: "arrArrivalEnabled", label: "Pick up Sonarr/Radarr imports right away and refresh open pages", children: ["arrBridgeStableSeconds", "arrBridgeMetadataWaitMinutes"] },
+      { parent: "LeavingSoonMaintainerrEnabled", label: "Use Maintainerr", children: ["LeavingSoonMaintainerrUrl", "LeavingSoonMaintainerrApiKey"] },
+      { parent: "ReclaimerrEnabled", label: "Use Reclaimerr", children: ["ReclaimerrUrl", "ReclaimerrApiKey", "ReclaimerrUserRequests"] },
+      { parent: "ReclaimerrUserRequests", label: "Let users request removals", children: ["ReclaimerrUserHeader"] },
+      { parent: "arrTagsSyncEnabled", label: "Enable *arr Tags Sync", children: ["arrTagsClearOldTags", "arrTagsSyncFilter"] },
+      { parent: "arrTagsSyncEnabled", anyOf: ["arrTagsSyncEnabled", "arrTagsShowAsLinks"], label: 'Enable *arr Tags Sync" / "Show synced tags as links', children: ["arrTagsPrefix"] },
       { parent: "arrTagsShowAsLinks", label: "Show synced tags as links", children: ["arrTagsLinksFilter", "arrTagsLinksHideFilter"] },
       { parent: "audioLanguageTagSyncEnabled", label: "Enable Audio Language Tags Sync", children: ["audioLanguageTagPrefix", "audioLanguageTagShowAsLinks"] },
-      { parent: "calendarPageEnabled", label: "Enable Calendar Page", children: ["calendarUsePluginPages", "calendarUseNativeTab", "calendarUseCustomTabs", "calendarFirstDayOfWeek", "calendarTimeFormat", "calendarHighlightFavorites", "calendarHighlightWatchedSeries", "calendarFilterByLibraryAccess", "calendarShowOnlyRequested", "calendarForceOnlyRequested"] },
+      { parent: "calendarPageEnabled", label: "Enable Calendar Page", children: ["calendarUsePluginPages", "calendarUseNativeTab", "calendarUseCustomTabs", "calendarFirstDayOfWeek", "calendarTimeFormat", "calendarHighlightFavorites", "calendarHighlightWatchedSeries", "calendarFilterByLibraryAccess", "calendarShowOnlyRequested", "calendarForceOnlyRequested", "calendarAutoCreateCustomTab"] },
       { parent: "recommendationsPageEnabled", label: "Enable Recommendations Page", children: ["recommendationsUseNativeTab", "recommendationsUsePluginPages", "recommendationsUseCustomTabs", "recommendationsAutoCreateCustomTab"] },
       { parent: "activityFeedEnabled", label: "Enable Activity Feed", children: ["activityFeedShowWatched", "activityFeedShowFavorited", "activityFeedShowReviewed", "activityFeedOwnOnlyForNonAdmins", "activityFeedShowActiveStreams", "activityFeedUseNativeTab", "activityFeedUsePluginPages", "activityFeedUseCustomTabs", "activityFeedAutoCreateCustomTab"] },
       { parent: "leavingSoonPageEnabled", label: "Enable the Leaving Soon page", children: ["leavingSoonPageUseNativeTab", "leavingSoonPageUsePluginPages", "leavingSoonPageUseCustomTabs", "leavingSoonPageAutoCreateCustomTab"] },
       { parent: "catchUpEnabled", label: "Enable Catch Up", children: ["catchUpLogEnabled", "catchUpUseNativeTab", "catchUpUsePluginPages", "catchUpUseCustomTabs", "catchUpAutoCreateCustomTab"] },
-      { parent: "autoMovieRequestEnabled", label: "Enable Automatic Movie Requests", children: ["autoMovieRequestTriggerOnStart", "autoMovieRequestTriggerOnMinutesWatched", "autoMovieRequestMinutesWatched", "autoMovieRequestCheckReleaseDate", "autoMovieRequestQualityMode", "autoMovieRequestFallbackOn4k"] },
+      { parent: "jellyseerrEnabled", label: "Enable Seerr integration", children: ["jellyseerrUrls", "JellyseerrApiKey", "testJellyseerrBtn", "jellyseerrUrlMappings", "validateSeerrMappingsBtn"] },
+      { parent: "autoMovieRequestEnabled", label: "Enable Automatic Movie Requests", children: ["autoMovieRequestTriggerOnStart", "autoMovieRequestTriggerOnMinutesWatched", "autoMovieRequestMinutesWatched", "autoMovieRequestCheckReleaseDate", "autoMovieRequestQualityMode", "autoMovieRequestFallbackOn4k", "autoMovieRequestSkipIf4k", "autoMovieRequestServer", "autoMovieRequestProfile", "autoMovieRequestRootFolder"] },
       { parent: "autoSeasonRequestEnabled", label: "Enable Automatic Season Requests", children: ["autoSeasonRequestRequireAllWatched", "autoSeasonRequestThresholdValue"] },
       { parent: "preventWatchlistReAddition", label: "Don't re-add items a user removed from Jellyfin", children: ["watchlistMemoryRetentionDays"] },
       { parent: "triggerSeerrScanOnItemAdded", label: "Trigger Seerr scan on item added", children: ["seerrScanDebounceSeconds"] },
-      { parent: "bookmarksEnabled", label: "Enable Bookmarks", children: ["bookmarksUsePluginPages", "bookmarksUseNativeTab", "bookmarksUseCustomTabs"] },
-      { parent: "hiddenContentEnabled", label: "Enable Hidden Content", children: ["hiddenContentUsePluginPages", "hiddenContentUseNativeTab", "hiddenContentUseCustomTabs"] },
-      { parent: "spoilerBlurEnabled", label: "Enable Spoiler Guard", children: ["spoilerBlurIntensity", "spoilerBlurArtwork", "spoilerStripSeriesOverview", "spoilerStripOverview", "spoilerOverviewPlaceholder", "spoilerStripTags", "spoilerStripChapters", "spoilerStripTaglines", "spoilerStripRatings", "spoilerStripPremiereDate", "spoilerReplaceTitle", "spoilerStripCast", "spoilerAutoEnableOnFirstPlay", "spoilerAutoEnableOnSeerrRequest", "spoilerAutoEnableOnLibraryAdd", "spoilerAutoEnableSeries", "spoilerAutoEnableMovies", "spoilerKeepMoviePosters", "spoilerKeepSeasonPosters", "spoilerKeepEpisodeThumbnails", "spoilerBlurTrickplay", "spoilerAdvancedMode"] },
+      { parent: "bookmarksEnabled", label: "Enable Bookmarks", children: ["bookmarksUsePluginPages", "bookmarksUseNativeTab", "bookmarksUseCustomTabs", "bookmarksAutoCreateCustomTab"] },
+      { parent: "hiddenContentEnabled", label: "Enable Hidden Content", children: ["hiddenContentUsePluginPages", "hiddenContentUseNativeTab", "hiddenContentUseCustomTabs", "hiddenContentAutoCreateCustomTab", "hiddenContentAdmin"] },
+      { parent: "hiddenContentEnabled", anyOf: ["hiddenContentEnabled", "removeContinueWatchingEnabled"], label: 'Enable Hidden Content" / "Remove from Continue Watching', children: ["hiddenContentDefaultEnabled", "hiddenContentDefaultFilterContinueWatching", "hiddenContentDefaultFilterNextUp", "hiddenContentDefaultShowHideButtons", "hiddenContentDefaultShowHideConfirmation", "hiddenContentDefaultShowButtonJellyseerr", "hiddenContentDefaultShowButtonDetails", "hiddenContentDefaultShowButtonLibrary", "hiddenContentDefaultShowButtonCast", "hiddenContentDefaultFilterLibrary", "hiddenContentDefaultFilterSearch", "hiddenContentDefaultFilterUpcoming", "hiddenContentDefaultFilterRecommendations", "hiddenContentDefaultFilterDiscovery", "hiddenContentDefaultFilterCalendar", "hiddenContentDefaultFilterRequests", "hiddenContentDefaultExperimentalHideCollections"] },
+      { parent: "activeStreamsEnabled", label: "Active Streams Header Widget", children: ["activeStreamsAllUsers"] },
+      { parent: "analyticsEnabled", label: "Share Anonymous Usage Statistics", children: ["analyticsReportIntervalDays"] },
+      { parent: "maintenanceModeEnabled", label: "Enable Maintenance Mode", children: ["maintenanceModeDurationMinutes", "maintenanceModeNotificationMessage", "mmAction_accounts", "mmAction_remote"] },
+      { parent: "maintenanceModeEnabled", anyOf: ["maintenanceModeEnabled", "maintenanceScheduleEnabled"], label: 'Enable Maintenance Mode" / "Enable daily maintenance window', children: ["maintenanceModeMessage", "maintenanceModeRemindOnPlayback"] },
+      { parent: "maintenanceScheduleEnabled", label: "Enable daily maintenance window", children: ["maintenanceScheduleStart", "maintenanceScheduleEnd", "maintenanceScheduleMessage", "maintenanceScheduleNotificationMessage", "mmSchedAction_accounts", "mmSchedAction_remote"] },
+      { parent: "spoilerBlurEnabled", label: "Enable Spoiler Guard", children: ["spoilerBlurMode", "spoilerBlurIntensity", "spoilerBlurArtwork", "spoilerStripSeriesOverview", "spoilerStripOverview", "spoilerOverviewPlaceholder", "spoilerStripTags", "spoilerStripChapters", "spoilerStripTaglines", "spoilerStripRatings", "spoilerStripPremiereDate", "spoilerReplaceTitle", "spoilerStripCast", "spoilerStripReviews", "spoilerAutoEnableOnFirstPlay", "spoilerAutoEnableOnSeerrRequest", "spoilerAutoEnableOnLibraryAdd", "spoilerAutoEnableSeries", "spoilerAutoEnableMovies", ".spoilerAutoEnableLibrary", "spoilerApplyExistingSkipStarted", "spoilerApplyExistingBtn", "spoilerKeepMoviePosters", "spoilerKeepSeasonPosters", "spoilerKeepEpisodeThumbnails", "spoilerBlurTrickplay", "spoilerAdvancedMode"] },
       { parent: "spoilerStripCast", label: "Hide cast on unwatched episodes", children: ["spoilerStripCastMode"] },
       { parent: "spoilerAdvancedMode", label: "Enable advanced per-category reveals", children: ["spoilerNextEpisodeStripTitle", "spoilerNextEpisodeStripOverview", "spoilerNextEpisodeStripRatings", "spoilerNextEpisodeStripImage", "spoilerCurrentSeasonStripTitle", "spoilerCurrentSeasonStripOverview", "spoilerCurrentSeasonStripRatings"] }
     ];
@@ -7140,36 +7288,53 @@
         jeaSetDepHidden(daysRow, descriptions.get("watchlistMemoryRetentionDays"), !showDays);
       }
     }
+    function lacks(id) {
+      const own2 = INDIVIDUAL_DEPS.find((rule) => rule.id === id);
+      if (own2 && !own2.checkFn()) return own2.hint;
+      const card = document.getElementById(id)?.closest(".jea-locked");
+      return card ? SECTION_DEPS.find((tab) => card.closest(tab.tabSelector))?.bannerHint : void 0;
+    }
+    function askedFor(dep) {
+      let above;
+      for (const id of dep.anyOf ?? [dep.parent]) {
+        if (!asInput(document.getElementById(id))?.checked) continue;
+        const asked = PARENT_DEPS.filter((rule) => rule.children.includes(id)).map(askedFor).find(Boolean) ?? lacks(id);
+        if (!asked) return void 0;
+        above ?? (above = asked);
+      }
+      return above ?? 'Enable "' + dep.label + '" to configure';
+    }
     function updateParentDep(dep, descriptions) {
       var parent = asHtml(document.getElementById(dep.parent));
       if (!parent) return;
-      var isEnabled = (dep.anyOf || [dep.parent]).some(function(id) {
-        var el = asInput(document.getElementById(id));
-        return !!(el && el.checked);
-      });
+      const wanted = askedFor(dep);
       var tag = "parent-" + dep.parent;
       var hintClass = "parent-hint-" + dep.parent;
-      dep.children.forEach(function(childId) {
-        var child = asControl(document.getElementById(childId));
+      const held = dep.children.flatMap((id) => (id.startsWith(".") ? Array.from(document.querySelectorAll(id)) : [document.getElementById(id)]).map((element) => [id, asControl(element)]));
+      held.forEach(function([childId, child]) {
         if (!child) return;
-        var container = asHtml(child.closest(".checkboxContainer, .inputContainer, .selectContainer")) || child.closest("label");
-        if (!isEnabled) {
+        var container = asHtml(child.closest(".checkboxContainer, .inputContainer, .selectContainer, .je-branding-card, .jea-actions")) || child.closest("label");
+        if (wanted) {
           setDisabled(child, true);
           addDepTag(child, tag);
           if (container) {
             setDimmed(container, true);
             addDepTag(container, tag);
             jeaSetDepHidden(container, descriptions.get(childId), true);
-            if (!dep.noHint && !asHtml(container.querySelector("." + hintClass))) {
-              var hint = document.createElement("div");
-              hint.className = "dep-hint-text " + hintClass;
-              hint.textContent = 'Enable "' + dep.label + '" to configure';
-              container.appendChild(hint);
+            if (!dep.noHint) {
+              var hint = asHtml(container.querySelector("." + hintClass));
+              if (!hint) {
+                hint = document.createElement("div");
+                hint.className = "dep-hint-text " + hintClass;
+                container.appendChild(hint);
+              }
+              if (hint.textContent !== wanted) hint.textContent = wanted;
             }
           }
         } else {
+          const wasHeld = child.hasAttribute("data-dep-disabled");
           var allClear = removeDepTag(child, tag);
-          if (allClear) setDisabled(child, false);
+          if (allClear && wasHeld) setDisabled(child, false);
           if (container) {
             var cc = removeDepTag(container, tag);
             if (cc) {
@@ -7181,6 +7346,10 @@
           }
         }
       });
+    }
+    function holdDrawn(list) {
+      const descriptions = settingDescriptions();
+      PARENT_DEPS.filter((dep) => dep.children.includes(list)).forEach((dep) => updateParentDep(dep, descriptions));
     }
     function updateRegionSourceNote() {
       var seerrMode = !hasTmdbKey() && hasJellyseerrConfigured();
@@ -7194,6 +7363,7 @@
       PARENT_DEPS,
       SECTION_DEPS,
       hasJellyseerrConfigured,
+      holdDrawn,
       updateCustomTabsV12Hint,
       updateIndividualDep,
       updateParentDep,
@@ -7376,6 +7546,14 @@
     }
     return places;
   }
+  function compareReleases(a, b) {
+    if (!a || !b) return a ? 1 : b ? -1 : 0;
+    return b.localeCompare(a, "en", { numeric: true });
+  }
+  function releaseDay(value) {
+    const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text(value) ?? "") ?? [];
+    return year && month && day ? new Date(Number(year), Number(month) - 1, Number(day)) : null;
+  }
   function humanizeSettingId(id) {
     var spaced = id.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
     return spaced.charAt(0).toUpperCase() + spaced.slice(1);
@@ -7441,7 +7619,6 @@
   }
   function rows(entries, open) {
     const list = document.createElement("div");
-    list.className = "je-whats-new-list";
     const chipsOf = /* @__PURE__ */ new Map();
     for (const entry of entries) {
       let chips = chipsOf.get(entry.tabLabel);
@@ -7461,11 +7638,48 @@
     }
     return list;
   }
-  function whatsNewList(entries, pluginVersion, open) {
-    const list = rows(entries, open);
+  function releaseNotesLink(version) {
+    const link = document.createElement("a");
+    link.href = "https://github.com/n00bcodr/Jellyfin-Enhanced/releases/tag/" + encodeURIComponent(version);
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.className = "je-whats-new-release-link";
+    link.append(materialIcon("open_in_new"), "Release notes");
+    return link;
+  }
+  function releaseDate(date) {
+    const when = document.createElement("span");
+    when.className = "je-whats-new-date";
+    when.textContent = date;
+    return when;
+  }
+  function dropdown(release2, open) {
+    const box = document.createElement("details");
+    box.className = "je-whats-new-release";
+    const summary = document.createElement("summary");
+    const name = document.createElement("strong");
+    name.textContent = release2.version ? "v" + release2.version : "Not released yet";
+    summary.append(name);
+    if (release2.date) summary.append(releaseDate(release2.date));
+    if (release2.version) summary.append(releaseNotesLink(release2.version));
+    box.append(summary, rows(release2.entries, open));
+    return box;
+  }
+  function whatsNewList(releases, pluginVersion, open) {
+    const [first] = releases;
+    const list = first && releases.length === 1 ? rows(first.entries, open) : document.createElement("div");
+    list.className = "je-whats-new-list";
+    if (releases.length > 1) {
+      list.append(...releases.map((release2, index) => {
+        const box = dropdown(release2, open);
+        box.open = index === 0;
+        return box;
+      }));
+    }
+    const areas = new Set(releases.flatMap((release2) => release2.entries.map((entry) => "".concat(entry.tabLabel, ":").concat(entry.title)))).size;
     const summary = document.createElement("span");
     summary.className = "je-whats-new-summary";
-    summary.textContent = entries.length === 1 ? "1 area has new settings" : "".concat(entries.length, " areas have new settings");
+    summary.textContent = areas === 1 ? "1 area has new settings" : "".concat(areas, " areas have new settings");
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "je-whats-new-toggle";
@@ -7544,15 +7758,20 @@
         var moved = Object.keys(newSettings).filter(function(id) {
           return !onMain.has(id) && mediaTags[id];
         });
-        var movedEntries = mediaTagsWhatsNewEntries(moved, mediaTags);
-        var versions = perSetting.map(function(f) {
-          return f.version;
-        }).concat(moved.map(function(id) {
-          return shown(newSettings[id]);
-        }));
-        var distinctVersions = new Set(versions);
-        var singleVersion = distinctVersions.size === 1 ? versions[0] ?? null : null;
-        renderWhatsNewBanner((perSetting.length ? groupWhatsNewByFieldset(perSetting) : []).concat(movedEntries), pluginVersion, singleVersion);
+        const versions = [.../* @__PURE__ */ new Set([...perSetting.map((f) => f.version), ...moved.map((id) => shown(newSettings[id]))])].sort(compareReleases);
+        const dates = asObject(data.releaseDates);
+        const releases = versions.map((version) => {
+          const day = releaseDay(dates[version]);
+          return {
+            version,
+            date: day ? m.misc.formatDateDMY(day) : "",
+            entries: [
+              ...groupWhatsNewByFieldset(perSetting.filter((f) => f.version === version)),
+              ...mediaTagsWhatsNewEntries(moved.filter((id) => shown(newSettings[id]) === version), mediaTags)
+            ]
+          };
+        });
+        renderWhatsNewBanner(releases, pluginVersion);
         renderWhatsNewBadges(perSetting);
         jeWatchMediaTagsBadges(new Map(Object.keys(newSettings).map(function(id) {
           return [id, shown(newSettings[id])];
@@ -7626,14 +7845,15 @@
       showNoNews();
     }
     function showNoNews() {
-      renderWhatsNewBanner([], "", null);
+      renderWhatsNewBanner([], "");
       _jeMtNewSettings = /* @__PURE__ */ new Map();
       renderWhatsNewBadges([]);
     }
     function dropRoom() {
       page.querySelector(ROOM)?.remove();
     }
-    function renderWhatsNewBanner(unseen, pluginVersion, singleVersion) {
+    function renderWhatsNewBanner(releases, pluginVersion) {
+      const single = releases.length === 1 ? releases[0] : void 0;
       var existing = asHtml(document.getElementById("je-whats-new-banner"));
       if (existing) existing.remove();
       dropRoom();
@@ -7661,20 +7881,14 @@
       var headingRow = document.createElement("div");
       headingRow.className = "je-whats-new-heading-row";
       var heading = document.createElement("strong");
-      heading.textContent = unseen.length === 0 ? "No new settings in v" + pluginVersion + "." : singleVersion ? "New in v" + singleVersion : "New since you last checked";
+      heading.textContent = !single ? releases.length ? "New since you last checked" : "No new settings in v" + pluginVersion + "." : single.version ? "New in v" + single.version : "New, not released yet";
       headingRow.appendChild(heading);
-      if (pluginVersion) {
-        var releaseLink = document.createElement("a");
-        releaseLink.href = unseen.length === 0 ? "https://github.com/n00bcodr/Jellyfin-Enhanced/releases/tag/" + encodeURIComponent(pluginVersion) : singleVersion ? "https://github.com/n00bcodr/Jellyfin-Enhanced/releases/tag/" + encodeURIComponent(singleVersion) : "https://github.com/n00bcodr/Jellyfin-Enhanced/releases";
-        releaseLink.target = "_blank";
-        releaseLink.rel = "noopener noreferrer";
-        releaseLink.className = "je-whats-new-release-link";
-        releaseLink.append(materialIcon("open_in_new"), "Release notes");
-        headingRow.appendChild(releaseLink);
-      }
+      if (single?.date) headingRow.appendChild(releaseDate(single.date));
+      const notes = single ? single.version : releases.length ? "" : pluginVersion;
+      if (notes) headingRow.appendChild(releaseNotesLink(notes));
       body.appendChild(headingRow);
-      if (unseen.length > 0) {
-        const { list, summary, toggle } = whatsNewList(unseen, pluginVersion, (entry) => {
+      if (releases.length) {
+        const { list, summary, toggle } = whatsNewList(releases, pluginVersion, (entry) => {
           if (entry.mediaTags) m.mediaTagsTab.jeOpenMediaTags(entry.mediaTags.section, entry.mediaTags.group, true);
           else m.tabs.jeJumpToTab(entry.tab, entry.selector, entry.flashSelectors);
         });
@@ -7726,7 +7940,7 @@
       var badge = document.createElement("span");
       badge.className = "je-new-badge";
       badge.appendChild(materialIcon("auto_awesome"));
-      badge.appendChild(document.createTextNode(version ? "New in v" + version : "New"));
+      badge.appendChild(document.createTextNode(version ? "New in v" + version : "New, not released yet"));
       container.appendChild(badge);
     }
     function renderWhatsNewBadges(perSetting) {
@@ -7734,9 +7948,6 @@
         b.remove();
       });
       jeBadgeMediaTags();
-      var newIdSet = new Set(perSetting.map(function(f) {
-        return f.id;
-      }));
       var versionById = new Map(perSetting.map(function(f) {
         return [f.id, f.version];
       }));
@@ -7759,26 +7970,26 @@
         if (host) jeAppendNewBadge(host, versionById.get(el.id) ?? "");
       });
       byFieldset.forEach(function(newEls, fieldset) {
-        if (jeAllControlsNew(fieldset, newIdSet)) {
+        if (jeAllControlsNew(fieldset, versionById)) {
           const legend = fieldset.querySelector(":scope > legend.sectionTitle");
           const first = newEls[0];
           if (legend && first) jeAppendNewBadge(legend, versionById.get(first.id) ?? "");
         } else {
           newEls.forEach(function(el) {
             var details = el.closest("details");
-            var host = details && jeAllControlsNew(details, newIdSet) ? asHtml(details.querySelector(":scope > summary")) : el.closest(".je-tag-row") ? asHtml(el.closest(".je-tag-row")?.querySelector("label") ?? null) : el.closest("label") || el.parentElement;
+            var host = details && jeAllControlsNew(details, versionById) ? asHtml(details.querySelector(":scope > summary")) : el.closest(".je-tag-row") ? asHtml(el.closest(".je-tag-row")?.querySelector("label") ?? null) : el.closest("label") || el.parentElement;
             if (!host || asHtml(host.querySelector(":scope > .je-new-badge"))) return;
             jeAppendNewBadge(host, versionById.get(el.id) ?? "");
           });
         }
       });
     }
-    function jeAllControlsNew(container, newIdSet) {
+    function jeAllControlsNew(container, versionById) {
       var ids = Array.from(container.querySelectorAll("input[id], select[id], textarea[id], button[id]")).map(function(el) {
         return el.id;
       });
       return ids.length > 0 && ids.every(function(id) {
-        return newIdSet.has(id);
+        return versionById.has(id) && versionById.get(id) === versionById.get(ids[0] ?? "");
       });
     }
     return {
@@ -8136,6 +8347,7 @@
     }
     var allEvaluated = false;
     function updateAllDependencies() {
+      if (m.context.lifecycle.disposed) return;
       enforceTabExclusivity();
       m.dependencies.SECTION_DEPS.forEach(m.dependencies.updateSectionDep);
       m.dependencies.INDIVIDUAL_DEPS.forEach(m.dependencies.updateIndividualDep);
@@ -8146,6 +8358,8 @@
       m.dependencies.PARENT_DEPS.forEach((dep) => m.dependencies.updateParentDep(dep, descriptions));
       m.dependencies.updateRegionSourceNote();
       m.dependencies.updateWatchlistMemoryVisibility(descriptions);
+      m.displayCards.holdMdblistSources();
+      m.context.JEAdmin.followHeld();
       m.actions.updateClearTagCachesQuickBtnVisibility();
       renderDashboards();
       allEvaluated = true;
@@ -8156,6 +8370,7 @@
         return;
       }
       m.dependencies.INDIVIDUAL_DEPS.forEach(m.dependencies.updateIndividualDep);
+      m.context.JEAdmin.followHeld();
       renderDashboards();
     }
     function renderDashboards() {
@@ -8346,7 +8561,7 @@
       if (row) row.textContent = s && s.Maintainerr === true && typeof s.HomeRow === "string" ? MAINTAINERR_ROW[s.HomeRow] ?? "" : "";
     }
     function loadMaintainerr(refresh) {
-      if (maintainerrBusy) return Promise.resolve();
+      if (maintainerrBusy || m.context.lifecycle.disposed) return Promise.resolve();
       maintainerrBusy = true;
       var pending = asHtml(document.getElementById("maintainerrStatusLine"));
       var reclaimerr = !!asInput(document.getElementById("ReclaimerrEnabled"))?.checked || maintainerrLast !== null && maintainerrLast.Provider === "reclaimerr";
@@ -8380,6 +8595,7 @@
       else void loadMaintainerr(false);
     }
     function renderServiceStatusDashboard() {
+      if (m.context.lifecycle.disposed) return;
       const root = asHtml(document.getElementById("je-service-dashboard"));
       if (!root) return;
       var cards = [];
@@ -8925,6 +9141,7 @@
       ["#jellyseerrUrls", "#JellyseerrApiKey"].forEach(function(sel) {
         needHtml(document.querySelector(sel)).addEventListener("input", debouncedUpdateDeps);
       });
+      document.querySelector("#bazarrUrl")?.addEventListener("input", debouncedUpdateDeps);
       _wireInvalidate("#TMDB_API_KEY", "tmdb");
       _wireInvalidate("#jellyseerr_TMDB_API_KEY", "tmdb");
       _wireInvalidate("#jellyseerrUrls", "seerr");
@@ -9093,13 +9310,13 @@
         formatIssues.forEach(function(i) {
           addIssue(resultDiv, i);
         });
-        btn.disabled = false;
+        release(btn);
         setBtnLabel("Validate Mappings");
         return;
       }
       if (pairs.length === 0 && formatIssues.length === 0) {
         resultDiv.style.display = "none";
-        btn.disabled = false;
+        release(btn);
         setBtnLabel("Validate Mappings");
         return;
       }
@@ -9143,7 +9360,7 @@
           addIssue(resultDiv, good + " other mapping" + (good !== 1 ? "s" : "") + " verified.");
         }
       }
-      btn.disabled = false;
+      release(btn);
       setBtnLabel("Validate Mappings");
     }
     function _jeValidateInstanceMappings(type, btnId, resultId, displayName) {
@@ -9182,7 +9399,7 @@
         console.error("[JE] mapping validation crashed:", err);
         var btn = asControl(document.getElementById(btnId));
         if (btn) {
-          btn.disabled = false;
+          release(btn);
           var span = asHtml(btn.querySelector("span"));
           if (span) span.textContent = "Validate Mappings";
           else btn.textContent = "Validate Mappings";
@@ -9205,7 +9422,7 @@
         console.error("[JE] mapping validation crashed:", err);
         var b = asControl(document.getElementById(btnId));
         if (b) {
-          b.disabled = false;
+          release(b);
           var span = asHtml(b.querySelector("span"));
           if (span) span.textContent = "Validate Mappings";
           else b.textContent = "Validate Mappings";

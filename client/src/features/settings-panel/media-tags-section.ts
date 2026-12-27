@@ -13,7 +13,8 @@ const MEDIA_TAGS_GROUP = 'settings-media-tags';
 /** The section's pane slug (data-pane, and the stored lastOpenedTab). */
 export const MEDIA_TAGS_PANE = 'media-tags';
 /** The panel stylesheet's phone layout, where the panel opens on its section list. */
-export const PHONE_QUERY = '(max-width: 760px)';
+export const PHONE_WIDTH = 760;
+export const PHONE_QUERY = `(max-width: ${PHONE_WIDTH}px)`;
 
 type Deps = Pick<PanelBridge, 'core' | 'loader' | 't' | 'currentSettings'>;
 

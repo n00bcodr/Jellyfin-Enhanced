@@ -5,6 +5,7 @@ import { switchHostLanguage } from '../../host/language-host';
 import { createBootstrapClient, type BootstrapClient } from './bootstrap-client';
 import { createConfigLoader, type ConfigLoader } from './config-loader';
 import { hideEarly } from './early-hiding';
+import { startFeature } from './features';
 import { showsPosters, watchFirstView, type FirstView } from './first-view';
 import { createGroupRules } from './group-rules';
 import { CORE_UNAVAILABLE } from './group-loader';
@@ -69,15 +70,15 @@ export function prepareComponents({ JE, contracts, identity, groups }: BootDepen
     const planned: LoaderNamespace = { ...JE, pluginConfig: { ...bootstrap.PublicConfig }, userConfig: buildUserConfigFromBootstrap(bootstrap.UserSettings, api) };
     const config = createConfigLoader(planned, contracts, identity);
     config.applyPrivateConfig(bootstrap.PrivateConfig);
-    config.applyDeliveryPluginFlags(bootstrap.HasCustomTabs === true, bootstrap.HasPluginPages === true);
+    config.applyDeliveryPluginFlags(bootstrap);
     return groups.prepare(api, bootstrap, createGroupRules(planned, config.pluginPagesInstalled), had || protectsTitles(bootstrap.PublicConfig, bootstrap.UserSettings.HiddenContent, bootstrap));
 }
 
 /**
- * Whether JE leaves the processor and the connection to the first posters of the page: where it has nothing to do on them (protectsTitles),
- * and where no splash screen of its own stands over them until it is ready.
+ * Whether JE leaves the processor to the first posters of the page (its scripts come meanwhile): where it has nothing to do on them
+ * (protectsTitles), and where no splash screen of its own stands over them until it is ready.
  */
-export const postersComeFirst = (answer: BootstrapResponse): boolean => showsPosters() && !answer.PublicConfig.EnableCustomSplashScreen
+const postersComeFirst = (answer: BootstrapResponse): boolean => showsPosters() && !answer.PublicConfig.EnableCustomSplashScreen
     && !protectsTitles(answer.PublicConfig, answer.UserSettings.HiddenContent, answer);
 
 /** Fallback config and version; a failed config is null (unknown), a failed version is 'unknown'. */
@@ -238,12 +239,12 @@ export function createInitializer(dependencies: BootDependencies): () => Promise
         const firstView = watchFirstView();
 
         try {
-            // Stage 1+2: one bootstrap request, in parallel with the translations module and locale unless posters come first.
+            // Stage 1+2: one bootstrap request, in parallel with the translations module and locale.
             // Per-endpoint fallback when the bootstrap fails, so nothing regresses.
             const bootIdentity = identity.key(api);
             const unchanged = () => bootIdentity === identity.key(client());
             let planned: string[] | null = null;
-            const early = showsPosters() ? null : words(JE);
+            const wording = words(JE);
             // Jellyfin is about to draw what it kept: Home once its rows stand there, any other page now. (An answer that was asked for in advance comes before.)
             const drawing = (): void => { if (userId && unchanged()) live.awaited(userId); };
             if (firstView && showsPosters()) void firstView.rowsDue.then(drawing); else setTimeout(drawing);
@@ -262,7 +263,7 @@ export function createInitializer(dependencies: BootDependencies): () => Promise
                 console.warn('🪼 Jellyfin Enhanced: Bootstrap request failed, falling back to individual requests.', error);
                 return null;
             });
-            const translations = await (early ?? words(JE));
+            const translations = await wording;
             if (!unchanged()) { retry(); return; }
             if (bootstrap) {
                 JE.pluginConfig = { ...bootstrap.PublicConfig };
@@ -284,7 +285,7 @@ export function createInitializer(dependencies: BootDependencies): () => Promise
             else await config.loadPrivateConfig();
 
             // Clear stale delivery flags; settings persist after the plugins are uninstalled.
-            if (bootstrap) config.applyDeliveryPluginFlags(bootstrap.HasCustomTabs === true, bootstrap.HasPluginPages === true);
+            if (bootstrap) config.applyDeliveryPluginFlags(bootstrap);
             else await config.loadDeliveryPluginFlags();
 
             await applyTranslationCacheClear(JE);
@@ -295,7 +296,7 @@ export function createInitializer(dependencies: BootDependencies): () => Promise
             const signInPage = (): void => { followSignInPage(JE, JE.pluginConfig); };
             signInPage();
             JE.live?.feature({ name: 'sign-in-page', config: ['EnableLoginImage', 'MaintenanceMode*'], apply: signInPage });
-            followPluginMenus(JE, config.pluginPagesInstalled);
+            followPluginMenus(JE, config.pluginPagesInstalled, live.outdated);
 
             // User-specific settings, from the bootstrap, else fetched per file.
             if (!unchanged()) { retry(); return; }
@@ -349,11 +350,12 @@ export function createInitializer(dependencies: BootDependencies): () => Promise
             groups.installLazyExports();
 
             // Stage 5: the theme system comes first.
-            JE.themer?.init?.();
+            startFeature(JE, 'themer.init');
             window.addEventListener('beforeunload', () => { JE._cacheManager.forceSave(); });
 
             // Stage 6: the feature modules of every group loaded so far, in FEATURE_INITIALIZERS order.
             await groups.startLoadedFeatures(view);
+            firstView?.over();
             // Only now ask the rules again. The first plan was made before enhanced/config.js had resolved the
             // personal settings, and the address or the user may have changed since (a sign-in redirect lands
             // on its page after boot began). Whatever that adds loads as its own batch, AFTER the features
@@ -371,6 +373,8 @@ export function createInitializer(dependencies: BootDependencies): () => Promise
         } catch (error) {
             console.error('🪼 Jellyfin Enhanced: CRITICAL INITIALIZATION FAILURE:', error);
             JE.hideSplashScreen?.();
+        } finally {
+            firstView?.over(); // Given up, too: the next attempt has a view of its own.
         }
     }
     return initialize;

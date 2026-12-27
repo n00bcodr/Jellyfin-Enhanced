@@ -33,3 +33,13 @@ export async function checkWindow(h, { opener, open, find }) {
   assert.equal(freed.defaultPrevented, false, 'let go, the key is free again');
   return { back: () => assert.equal(document.activeElement?.outerHTML.slice(0, 120), opener.outerHTML.slice(0, 120), 'the focus is back') };
 }
+
+/**
+ * Enter, or OK on a remote, on what has the focus, as a browser sends it: the press, and once more (`held`) for as long as
+ * the key stays down. A button it reaches is pressed, unless somebody took the key.
+ */
+export function pressEnter(h, held = false) {
+  const at = h.document.activeElement, event = new h.window.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', repeat: held, bubbles: true, cancelable: true });
+  at.dispatchEvent(event);
+  if (!event.defaultPrevented && at.matches('button')) at.click();
+}

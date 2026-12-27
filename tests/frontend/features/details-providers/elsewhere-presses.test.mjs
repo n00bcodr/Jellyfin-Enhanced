@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred, plain } from '../../helpers/harness.mjs';
 import { settle } from '../../helpers/runtime/clock.mjs';
+import { pressEnter } from '../../helpers/window-keys.mjs';
 
 const service = (id, name) => ({ provider_id: id, provider_name: name, logo_path: '/x.png' });
 const NETFLIX = service(8, 'Netflix'), HULU = service(15, 'Hulu'), DISNEY = service(337, 'Disney Plus');
@@ -174,7 +175,7 @@ test('a result that is closed leaves the focus on the next one, and the last one
   assert.equal(closes().length, 3);
   for (const [at, next] of [[1, 1], [1, 0], [0, null]]) {
     const button = closes()[at];
-    button.focus(); button.click();
+    button.focus(); pressEnter(h); pressEnter(h, true);
     assert.equal(button.isConnected, false);
     assert.equal(h.document.activeElement, next === null ? h.find('.elsewhere-search-button') : closes()[next]);
   }

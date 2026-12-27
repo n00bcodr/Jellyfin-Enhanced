@@ -1,6 +1,7 @@
 /** The small parts the Elsewhere panel and its form are made of. */
 import type { StreamingService } from './elsewhere-domain';
 import { tmdbImage } from '../../core/tmdb-image';
+import { pressOnce } from '../../core/ui/held-key';
 
 /** The colour Jellyfin's theme writes in: what lies on the title's page has it, dark or light. */
 export const INK = 'rgb(var(--jf-palette-text-primaryChannel, 255 255 255))';
@@ -116,7 +117,9 @@ export function closeButton(target: HTMLElement, label: string): HTMLButtonEleme
         const isHeld = target.contains(document.activeElement), next = target.nextElementSibling ?? target.previousElementSibling;
         const panel = target.closest('.streaming-lookup-container');
         target.remove();
-        if (isHeld) (next?.querySelector('button') ?? panel?.querySelector<HTMLElement>('.elsewhere-search-button'))?.focus({ preventScroll: true });
+        if (!isHeld) return;
+        pressOnce();
+        (next?.querySelector('button') ?? panel?.querySelector<HTMLElement>('.elsewhere-search-button'))?.focus({ preventScroll: true });
     };
     return button;
 }

@@ -1,6 +1,26 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   // client/src/features/shared/panel-host.ts
   function panelHost() {
     const host = window;
@@ -462,6 +482,7 @@
               openForm();
             }
             saveRules(all.filter((r) => r.id !== id));
+            pressOnce();
             focusOn(neighbour ? view.rows.get(neighbour.id)?.del : view.empty);
             view.announce(JE.t("tag_looks_rule_deleted", { rule: conditionText(removed.when, state) }));
           });
@@ -529,6 +550,7 @@
         text.append(el("strong", "", name), document.createTextNode(`${type}${outcomeText(lock)}`));
         const unlock = button(JE.t("tag_looks_unlock"), () => {
           touch();
+          pressOnce();
           const neighbour = ordered[index + 1]?.[0] || ordered[index - 1]?.[0] || null;
           view.settle(look.unlockItems([id]), "tag_look_unlocked_toast");
           renderAll();

@@ -1,6 +1,6 @@
 import { installOnce } from './host';
 import { lease, withTimeout } from './host';
-import { decodeLibraryItem, type HiddenItem, type LibraryItem } from './model';
+import { decodeLibraryItem, tmdbKinds, type HiddenItem, type LibraryItem } from './model';
 import { host, registry, type HiddenHost } from './host';
 import { answerFirst } from '../../core/answer-first';
 import { hidingKey } from './home-model';
@@ -90,18 +90,8 @@ import { hideCard } from './hide-card';
             btn.onclick = (e) => {
                 if (openedInstead(e)) return;
 
-                const cardName = card.querySelector('.cardText')?.textContent || '';
                 const surface = getCardSurface(card);
-
-                if (surface === 'nextup' || surface === 'continuewatching') {
-                    handleScopedCardHide(card, itemId, cardName, surface);
-                } else {
-                    const itemData: HiddenItem = { itemId, name: cardName };
-                    if (isPerson) itemData.type = 'Person';
-                    confirmAndHide(itemData, () => {
-                        hideCard(card);
-                    });
-                }
+                handleCardHide(card, itemId, isPerson, surface === 'nextup' || surface === 'continuewatching' ? surface : null);
             };
         }
 
@@ -123,22 +113,23 @@ import { hideCard } from './hide-card';
     }
 
     /** Reads an item for the hidden list. */
-    function readItem(itemId: string): Promise<LibraryItem> {
+    async function readItem(itemId: string): Promise<LibraryItem> {
         const api=lease(JE).api, userId = api.getCurrentUserId();
-        return withTimeout(JE.helpers?.getItemCached ? JE.helpers.getItemCached(itemId, { userId }) : api.getItem(userId, itemId)).then(decodeLibraryItem);
+        return decodeLibraryItem(await withTimeout(JE.helpers?.getItemCached ? JE.helpers.getItemCached(itemId, { userId }) : api.getItem(userId, itemId)));
     }
 
     /**
-     * Handles the hide flow for a card in a scoped surface (Next Up / Continue Watching). The card says whether it is an
-     * episode, so the question is there in the press, and the card goes with the answer. What the list keeps of the title is
-     * read behind both: the calendar goes by the names on the list and Discover by the numbers, so it waits for them.
+     * Handles the hide flow for a card. The card says whether it is an episode, so the question is there in the press, and
+     * the card goes with the answer. What the list keeps of the title is read behind both: the calendar goes by the names on
+     * the list, Discover by the numbers and the server by the types, so it waits for them.
      * @param {HTMLElement} card The card element to hide.
      * @param {string} itemId The Jellyfin item ID.
-     * @param {string} cardName Display name from the card text.
-     * @param {string} surface The detected surface ('nextup' or 'continuewatching').
+     * @param {boolean} isPerson Whether it is the card of a person.
+     * @param {string|null} surface The row it is in ('nextup' or 'continuewatching'), where one can hide it from that row alone.
      */
-    function handleScopedCardHide(card: HTMLElement, itemId: string, cardName: string, surface: string) {
-        const cardType = card.dataset.type || '', ofShow = cardType === 'Episode' || cardType === 'Season';
+    function handleCardHide(card: HTMLElement, itemId: string, isPerson: boolean, surface: string | null) {
+        const cardName = card.querySelector('.cardText')?.textContent || '', cardType = card.dataset.type || (isPerson ? 'Person' : '');
+        const ofShow = surface !== null && (cardType === 'Episode' || cardType === 'Season');
         const reading = readItem(itemId);
         void reading.catch(() => undefined);
         /** What the list keeps. Asked once more if it cannot be read. */
@@ -152,7 +143,8 @@ import { hideCard } from './hide-card';
             seriesName: read.SeriesName || '',
             seasonNumber: read.ParentIndexNumber ?? null,
             episodeNumber: read.IndexNumber ?? null,
-            tmdbId: read.ProviderIds?.Tmdb || ''
+            // (A number that could be a film's or a show's would hide both in Discover: a collection has one of its own.)
+            tmdbId: tmdbKinds(read.Type).length > 1 ? '' : read.ProviderIds?.Tmdb || ''
         }), (err: unknown): HiddenItem => {
             console.warn('🪼 Jellyfin Enhanced: Failed to fetch item data for a hide', err);
             const names = ofShow ? { seriesName: cardName, name: card.querySelectorAll('.cardText')[1]?.textContent || '' } : { name: cardName };
@@ -171,8 +163,9 @@ import { hideCard } from './hide-card';
             const token=lease(JE);
             answerFirst(JE).press({
                 // The filter keeps the card away meanwhile, also when the row is drawn anew.
-                key: hidingKey(surface, itemId),
+                key: hidingKey(surface ?? 'library', itemId),
                 state: choice,
+                own: true,
                 show() {
                     hideCard(card);
                     return () => { card.classList.remove('je-hidden'); internal.refreshNativeCardVisibility(); };
@@ -185,11 +178,13 @@ import { hideCard } from './hide-card';
             });
         };
         confirmAndHide({ itemId, name: cardName }, undefined, {
-            surface, showEpisodeChoice: ofShow,
             onChooseEverywhere() { hide('everywhere', title); },
-            // Bound to the row the user clicked.
-            onChooseScoped() { hide('row', async () => ({ ...await title(), hideScope: surface })); },
-            onChooseShow() { hide('show', show); }
+            ...(surface !== null && {
+                surface, showEpisodeChoice: ofShow,
+                // Bound to the row the user clicked.
+                onChooseScoped() { hide('row', async () => ({ ...await title(), hideScope: surface })); },
+                onChooseShow() { hide('show', show); }
+            })
         });
     }
 

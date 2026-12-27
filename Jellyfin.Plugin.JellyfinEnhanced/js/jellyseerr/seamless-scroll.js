@@ -17,6 +17,13 @@
     document.head.appendChild(style);
   }
 
+  // client/src/features/shared/scroller.ts
+  function measureAgain(inside) {
+    const row = inside?.closest(".emby-scroller");
+    if (row?.getScrollEventName?.() !== "scrollanimate" || document.documentElement.classList.contains("layout-tv")) return;
+    if (row.clientWidth > 0) row.scroller?.reload();
+  }
+
   // client/src/features/seerr/details/domain/json.ts
   function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -425,9 +432,20 @@
         listen(section, "focusin", onUserScroll, { passive: true });
         listen(section, "pointerdown", armPoll, { passive: true, capture: true });
         listen(window, "je-hidden-content-changed", armPoll);
-        const track = section.querySelector(trackSelector);
+        const track = section.querySelector(trackSelector), row = section.querySelector(scrollerSelector);
+        let frame = 0;
+        const measureRow = () => {
+          frame || (frame = requestAnimationFrame(() => {
+            frame = 0;
+            if (row) measureAgain(row);
+          }));
+        };
+        measureRow();
         if (track && typeof MutationObserver !== "undefined") {
-          const trackObserver = new MutationObserver(() => armPoll());
+          const trackObserver = new MutationObserver(() => {
+            armPoll();
+            measureRow();
+          });
           trackObserver.observe(track, { childList: true });
           listeners.push(() => trackObserver.disconnect());
         }

@@ -121,7 +121,10 @@ function install() {
   // ---- work outside this event loop: time keeps the real pace until it is done ----------------------------------
   let outstanding = 0;
   const handles = () => { let count = 0; for (const type of process.getActiveResourcesInfo()) if (type !== 'Immediate' && type !== 'Timeout') count++; return count; };
-  let ownHandles = handles();                         // the process's own pipes: never a test's work
+  // The process's own pipes: never a test's work. A request (Node 22 is still closing the file of the module it has just loaded) is over
+  // soon: counted here, it would hide one later piece of work, such as an answer of a server, for as long as the process lives.
+  const own = () => process.getActiveResourcesInfo().filter(type => !/^(Immediate|Timeout)$|Req|(Connect|Write|Shutdown)Wrap$/.test(type)).length;
+  let ownHandles = own();
   const busyOutside = () => outstanding > 0 || handles() > ownHandles;
   const track = (owner, names) => {
     for (const name of names) {
@@ -235,7 +238,7 @@ function install() {
       heap.length = 0; live = 0; unreferenced = 0; known.clear();
       for (const handle of pendingImmediates) real.clearImmediate(handle);
       pendingImmediates.clear(); immediates = 0; outstanding = 0;
-      ownHandles = handles();
+      ownHandles = own();
       elapsed = 0; startPerformance = real.now(); startDate = RealDate.now(); lastReal = 0; waitingSince = 0;
       wake(true);
     },

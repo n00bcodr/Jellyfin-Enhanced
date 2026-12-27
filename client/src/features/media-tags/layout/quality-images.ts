@@ -65,9 +65,12 @@ export function applyQualityImages(node: HTMLElement, images: TagImages | undefi
             // The <img> stays hidden in the chip: it loads the file once (the background reuses it) and
             // reports a failed load. Paint covers the border box, so a transparent border still counts.
             const ratio = Math.min(image.width / image.height, QUALITY_IMAGE_MAX_ASPECT);
+            // The box has the image's own shape, so filling it hides the pixel `contain` can leave open at an
+            // edge when the box is not a whole number of pixels. Only an image wider than the limit is fitted.
+            const size = image.width / image.height > QUALITY_IMAGE_MAX_ASPECT ? 'contain' : '100% 100%';
             chip.classList.add('je-quality-image-box');
             const url = `url("${String(image.src).replace(/["\\\n\r]/g, (c) => encodeURIComponent(c))}")`;
-            const paint: ReadonlyArray<readonly [string, string]> = [['background-color', 'transparent'], ['background-image', url], ['background-size', 'contain'],
+            const paint: ReadonlyArray<readonly [string, string]> = [['background-color', 'transparent'], ['background-image', url], ['background-size', size],
                 ['background-position', 'center'], ['background-repeat', 'no-repeat'], ['background-origin', 'border-box'],
                 ['background-clip', 'border-box'], ['border-color', 'transparent'], ['box-shadow', 'none'], ['outline', 'none'],
                 ['aspect-ratio', `${Math.round(ratio * 10000) / 10000} / 1`]];

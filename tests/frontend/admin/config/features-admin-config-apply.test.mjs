@@ -191,9 +191,18 @@ test('an address of Bazarr, Shoko or LibreTranslate without http:// is refused, 
     }
 });
 
+// What the two triggers of the automatic movie requests need before anybody can switch them.
+const requesting = { ...filled, JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test:5055', JellyseerrApiKey: 'key', TMDB_API_KEY: 'key', AutoMovieRequestEnabled: true, AutoMovieRequestTriggerType: 'OnMinutesWatched' };
 test('automatic movie requests without any trigger are not taken for switched off', async (t) => {
-    const page = await openPage(t, { ...filled, AutoMovieRequestEnabled: true, AutoMovieRequestTriggerType: 'OnMinutesWatched' });
+    const page = await openPage(t, requesting);
     const problem = () => page.document.getElementById('jeChangesText').textContent;
+    const typeKey = (key) => {
+        const field = page.document.getElementById('TMDB_API_KEY');
+        field.value = key;
+        field.dispatchEvent(new page.window.Event('input', { bubbles: true }));
+        typeInto(page, 'TMDB_API_KEY', key);
+        return saved(page);
+    };
     flip(page, 'autoMovieRequestTriggerOnMinutesWatched');
     await saved(page);
     assert.match(problem(), /need a trigger: turn on "When movie starts" or "After X minutes watched"/);
@@ -203,6 +212,13 @@ test('automatic movie requests without any trigger are not taken for switched of
     assert.doesNotMatch(problem(), /need a trigger/);
     assert.equal(page.server.config.AutoMovieRequestTriggerType, 'OnStart');
     flip(page, 'autoMovieRequestTriggerOnStart');
+    await saved(page);
+    assert.match(problem(), /need a trigger/);
+    await typeKey('');
+    assert.equal(page.document.getElementById('autoMovieRequestTriggerOnStart').disabled, true);
+    assert.doesNotMatch(problem(), /need a trigger/, 'nobody is sent to switches that wait for the key');
+    await typeKey('key');
+    assert.match(problem(), /need a trigger/);
     flip(page, 'autoMovieRequestEnabled');
     await saved(page);
     assert.doesNotMatch(problem(), /need a trigger/, 'switched off, they need none');
@@ -211,7 +227,7 @@ test('automatic movie requests without any trigger are not taken for switched of
 
 test('what cannot be saved holds back what belongs to it, and no change of another service', async (t) => {
     const instances = JSON.stringify([{ Name: 'TV', Url: 'http://sonarr.test:8989', ApiKey: 'tv-key', UrlMappings: '', Enabled: true }]);
-    const page = await openPage(t, { ...filled, SonarrInstances: instances, JellyseerrUrls: 'http://seerr.test:5055', AutoMovieRequestEnabled: true, AutoMovieRequestTriggerType: 'OnMinutesWatched' });
+    const page = await openPage(t, { ...requesting, SonarrInstances: instances });
     const { document, server } = page;
     const problem = () => document.getElementById('jeChangesText').textContent;
     const apply = async () => { await saved(page); await click(page, document.getElementById('jeApplyBtn')); };
@@ -227,7 +243,7 @@ test('what cannot be saved holds back what belongs to it, and no change of anoth
     typeInto(page, 'JellyseerrApiKey', 'new-key');
     typeInto(page, 'mdblistApiKey', 'list-2');
     await apply();
-    assert.deepEqual([server.config.MdblistApiKey, server.config.JellyseerrApiKey], ['list-2', filled.JellyseerrApiKey]);
+    assert.deepEqual([server.config.MdblistApiKey, server.config.JellyseerrApiKey], ['list-2', 'key']);
     assert.equal(document.getElementById('jeHeld').hidden, false, 'the key goes on waiting');
     assert.match(problem(), /Seerr URL\(s\) not saved/);
     // So does an instance without its address, and Seerr is applied beside it.

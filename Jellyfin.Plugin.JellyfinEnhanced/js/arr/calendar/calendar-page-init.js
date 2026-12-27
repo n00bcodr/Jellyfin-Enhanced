@@ -129,8 +129,7 @@
         "CalendarFilterByLibraryAccess",
         "CalendarShowOnlyRequested",
         "CalendarForceOnlyRequested",
-        "ShokoUrl",
-        "ShokoUrlMappings",
+        "Shoko*",
         ...REQUESTS
       ],
       settings: ["calendarDefaultViewMode", "calendarDisplayMode"],

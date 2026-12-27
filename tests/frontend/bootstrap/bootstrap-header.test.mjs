@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred } from '../helpers/harness.mjs';
+import { withoutIs } from '../helpers/old-selectors.mjs';
 
 async function until(fn) {
   const deadline = performance.now() + 3000;
@@ -28,12 +29,13 @@ function header(t, width = 170, loader = undefined) {
   }
   return { ...h, tray, resize(next) { width = next; h.window.dispatchEvent(new h.window.Event('resize')); }, logout() { signedIn = false; reset(); }, login() { signedIn = true; } };
 }
-function muiHeader(t, contents = '<div class="MuiBox-root" id="native"><button>SyncPlay</button><a>Search</a></div>') {
+function muiHeader(t, contents = '<div class="MuiBox-root" id="native"><button>SyncPlay</button><a>Search</a></div>', old = false) {
   let reset, userId = 'user';
   const h = createHarness({ html: `<div class="MuiAppBar-root"><div class="MuiToolbar-root"><button aria-label="Open Menu"></button>${contents}</div></div>`,
     JE: { t: key => key, session: { getUserId: () => userId, onUserChange: (name, callback) => { if (name === 'header-actions') reset = callback; } } },
     globals: { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } } });
   t.after(() => h.close());
+  if (old) withoutIs(t, h);
   Object.defineProperty(h.window.HTMLElement.prototype, 'offsetParent', { configurable: true, get() { return this.parentElement; } });
   for (const file of ['core/dom-observer.js', 'core/ui-kit.js', 'enhanced/helpers.js', 'enhanced/header-actions.js']) h.load(file);
   const tray = h.JE.headerActions.getTray();
@@ -236,6 +238,14 @@ test('MUI header never puts JE buttons inside another plugin\'s clickable box be
   assert.equal(strip.children.length, 0);
   assert.equal(h.tray.closest('.headerRight').nextElementSibling, h.document.getElementById('user-menu'));
   assert.equal(h.document.querySelectorAll('.headerRight').length, 1);
+});
+
+test('MUI header: JE\'s buttons are in Jellyfin\'s own box, and in nothing that can be pressed, in a browser before Chrome 88 too', t => {
+  const USER = '<div id="user-menu"><button aria-controls="app-user-menu"></button></div>';
+  assert.equal(muiHeader(t, `<div class="MuiBox-root" id="native"><button>SyncPlay</button></div>${USER}`, true).tray.parentElement.id, 'native');
+  for (const foreign of ['<button class="MuiBox-root" id="foreign"></button>', '<a class="MuiBox-root" id="foreign"></a>', '<div class="MuiBox-root" id="foreign" role="button"></div>']) {
+    assert.equal(muiHeader(t, foreign + USER, true).tray.parentElement.hasAttribute('data-je-header-fallback'), true, foreign);
+  }
 });
 
 test('MUI header keeps a stable fallback between a foreign button and the user menu', async t => {

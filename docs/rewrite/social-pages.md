@@ -1,7 +1,7 @@
 # Catch Up and Activity rewrite slice
 
 This slice replaces nine production entries from baseline
-`2e0f9251bfe833cb58866e9e245ba62be69a69ad`. It is part of the unfinished Jellyfin
+`2e0f9251bfe833cb58866e9e245ba62be69a69ad`. It is part of the Jellyfin
 12.x rewrite, not a release or whole-product parity certification.
 
 ## Ownership and runtime

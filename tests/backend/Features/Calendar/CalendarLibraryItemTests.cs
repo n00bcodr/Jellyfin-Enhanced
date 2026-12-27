@@ -27,8 +27,10 @@ public class CalendarLibraryItemTests
         public string SecondMovies { get; set; } = "[]";
         public string SecondEpisodes { get; set; } = "[]";
         public string Role { get; set; } = "User";
-        /// <summary>False: the caller has no user record, like an API key or a user removed meanwhile.</summary>
+        /// <summary>False: the caller has no user record, like a user removed meanwhile.</summary>
         public bool UserKnown { get; set; } = true;
+        /// <summary>The caller is a program with an API key: its id is empty, and Jellyfin throws when asked for that user.</summary>
+        public bool ApiKey { get; set; }
         private readonly IntegrationCalendarTests.CalendarDatabase database = new();
         private readonly Mock<ILibraryManager> library = new Mock<ILibraryManager>().ListsWhatItOpens();
         private readonly Mock<IUserDataManager> marks = new();
@@ -94,10 +96,11 @@ public class CalendarLibraryItemTests
         {
             var users = new Mock<IUserManager>();
             users.Setup(u => u.GetUserById(Viewer.Id)).Returns(UserKnown ? Viewer : null);
+            users.Setup(u => u.GetUserById(Guid.Empty)).Throws(new ArgumentException("Guid can't be empty"));
             var controller = (JeCalendarController)ApiAssetTests.Controller(typeof(JeCalendarController), F.Core, transport, database, users.Object, library.Object,
                 new Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental.SeerrParentalFilter(Mock.Of<IHttpClientFactory>(), users.Object,
                     Mock.Of<MediaBrowser.Model.Globalization.ILocalizationManager>(), Mock.Of<MediaBrowser.Controller.Configuration.IServerConfigurationManager>(), F.Core.Logger), marks.Object);
-            controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", Viewer.Id.ToString()), new Claim(ClaimTypes.Role, Role)], "test"));
+            controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", (ApiKey ? Guid.Empty : Viewer.Id).ToString()), new Claim(ClaimTypes.Role, Role)], "test"));
             controller.Request.QueryString = new Microsoft.AspNetCore.Http.QueryString("?start=2026-10-01&end=2026-11-01" + more);
             var root = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await controller.GetCalendarEvents()).Value);
             Assert.Equal(0, root.GetProperty("errors").GetArrayLength());
@@ -365,11 +368,12 @@ public class CalendarLibraryItemTests
     // Without a user there is nothing to check the library with: an administrator (an API key) sees everything, anyone
     // else nothing, whether the library knows the title or not.
     [Theory]
-    [InlineData("User", 0)]
-    [InlineData("Administrator", 3)]
-    public async Task WithoutAUserRecordOnlyAnAdministratorSeesTheCalendar(string role, int shown)
+    [InlineData("User", 0, false)]
+    [InlineData("Administrator", 3, false)]
+    [InlineData("Administrator", 3, true)]
+    public async Task WithoutAUserRecordOnlyAnAdministratorSeesTheCalendar(string role, int shown, bool apiKey)
     {
-        using var lab = new Lab { Movies = Releases("/movies", 1, 2), Episodes = Episode(seriesTvdb: 100, episodeTvdb: 200), Role = role, UserKnown = false };
+        using var lab = new Lab { Movies = Releases("/movies", 1, 2), Episodes = Episode(seriesTvdb: 100, episodeTvdb: 200), Role = role, UserKnown = false, ApiKey = apiKey };
         lab.Add<Movie>(open: true, ("Tmdb", "1"));
         lab.Add<Series>(open: true, ("Tvdb", "100"));
         lab.Add<Episode>(open: true, ("Tvdb", "200"));
@@ -428,5 +432,10 @@ public class CalendarLibraryItemTests
 
         Assert.Equal([("open", true, true), ("closed", false, false)], answer.EnumerateArray().Select(row =>
             (row.GetProperty("id").GetString()!, row.GetProperty("isWatched").GetBoolean(), row.GetProperty("isFavorite").GetBoolean())));
+
+        // An API key has no marks of its own, and nobody else's are for it.
+        users.Setup(u => u.GetUserById(Guid.Empty)).Throws(new ArgumentException("Guid can't be empty"));
+        controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(Guid.Empty, true);
+        Assert.IsType<UnauthorizedObjectResult>(controller.GetCalendarUserDataForEvents(new() { Events = [new() { Id = "open", Type = "Movie", ItemId = open.Id }] }));
     }
 }

@@ -44,6 +44,33 @@
   // client/src/features/shared/latin-combo.ts
   var isQuestionMark = (key) => /^[?\u061f\uff1f]$/.test(key);
 
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+  }
+
   // client/src/features/shared/dom.ts
   function targetElement(event) {
     return event.target instanceof Element ? event.target : null;
@@ -70,6 +97,19 @@
   }
   function queryElements(root, selector) {
     return Array.from(root.querySelectorAll(selector)).filter((node) => node instanceof HTMLElement);
+  }
+
+  // client/src/features/shared/modal-focus.ts
+  var CONTROLS = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]';
+  function controlsOf(root) {
+    const laidOut = document.body.getClientRects().length > 0;
+    return [...root.querySelectorAll(CONTROLS)].filter((control) => control.tabIndex >= 0 && (!laidOut || control.getClientRects().length > 0));
+  }
+  function focusWindow(JE, dialog) {
+    const active = document.activeElement, first = JE.core?.ui?.isTvLayout?.() ? controlsOf(dialog)[0] : void 0;
+    if (active !== dialog && dialog.contains(active) || active === dialog && !first) return;
+    pressOnce();
+    (first ?? dialog).focus({ preventScroll: true });
   }
 
   // client/src/features/shared/focus-keeper.ts
@@ -159,6 +199,78 @@
     };
   }
 
+  // client/src/features/settings-panel/back-step.ts
+  var MARK = "jeSettings";
+  var STEPS = ["popstate", "je:popstate"];
+  var OPENS = ["focusin", "input"];
+  var PLAYERS = [["#/video", () => !document.querySelector(".videoPlayerContainer, .youtubePlayerContainer")], ["#/queue", () => !!document.querySelector(".mediaPlayerAudio:not([src]):empty")]];
+  var isOver = () => PLAYERS.some(([page, over]) => window.location.hash.startsWith(page) && over());
+  var stateNow = () => {
+    const state = window.history.state;
+    return typeof state === "object" && state !== null ? state : {};
+  };
+  var depth = () => Number(Reflect.get(stateNow(), MARK)) || 0;
+  var leaveSteps = (more = 0) => {
+    if (depth() + more) window.history.go(-depth() - more);
+  };
+  function createBackStep() {
+    let back = null;
+    let levels = () => 1;
+    let address = "";
+    let at = 0;
+    let returning = false;
+    let timer;
+    const closeTop = (left) => {
+      back?.(left);
+    };
+    const grow = () => {
+      if (!back || returning || window.location.href !== address || depth() !== at) return;
+      while (at < levels()) window.history.pushState({ ...stateNow(), [MARK]: ++at }, "", address);
+    };
+    const settle = () => {
+      clearTimeout(timer);
+      if (back || returning) return;
+      if (depth()) {
+        returning = true;
+        leaveSteps();
+      } else {
+        for (const step of STEPS) window.removeEventListener(step, heard);
+        for (const type of OPENS) window.removeEventListener(type, grow, true);
+      }
+    };
+    function heard() {
+      if (returning) returning = false;
+      else if (back && window.location.href === address) {
+        if (depth() < at && isOver()) {
+          back = null;
+          leaveSteps(1);
+          return;
+        }
+        for (; at > depth(); at--) closeTop(at - 1);
+      }
+      at = depth();
+      settle();
+    }
+    return {
+      open(answer, count) {
+        for (const step of STEPS) window.addEventListener(step, heard);
+        for (const type of OPENS) window.addEventListener(type, grow, true);
+        back = answer;
+        levels = count;
+        address = window.location.href;
+        at = depth();
+        grow();
+      },
+      // Not at once: the press that closed them may open a page next, and must not be taken back from it.
+      close() {
+        if (!back) return;
+        back = null;
+        clearTimeout(timer);
+        timer = setTimeout(settle);
+      }
+    };
+  }
+
   // client/src/features/settings-panel/panel-refresh.ts
   function shouldApplyRefresh(startRevision, currentRevision, responseRevision) {
     return responseRevision !== (startRevision ?? null) && (currentRevision ?? null) === (startRevision ?? null);
@@ -189,7 +301,7 @@
     const hold = (e) => {
       if (e.target !== search() && (e.type === "pointerdown" || staysOpen(e.target))) held = e.target;
     };
-    const letGo = (e) => {
+    const letGo2 = (e) => {
       if (e.target === held && !(e.type === "focusout" && document.activeElement === held)) held = null;
     };
     const pressed = (e) => {
@@ -201,7 +313,7 @@
       if (!staysOpen(held)) held = null;
     };
     for (const type of ["pointerdown", "input"]) panel.addEventListener(type, hold, true);
-    for (const type of ["change", "focusout"]) panel.addEventListener(type, letGo, true);
+    for (const type of ["change", "focusout"]) panel.addEventListener(type, letGo2, true);
     panel.addEventListener("keydown", pressed, true);
     return {
       inUse: () => held instanceof Node && panel.contains(held) || keysCanBeSet && !!document.activeElement?.matches(".shortcut-key") || queryElements(panel, '[aria-modal="true"]').some((dialog) => dialog.getClientRects().length > 0),
@@ -218,7 +330,8 @@
   // client/src/features/settings-panel/media-tags-section.ts
   var MEDIA_TAGS_GROUP = "settings-media-tags";
   var MEDIA_TAGS_PANE = "media-tags";
-  var PHONE_QUERY = "(max-width: 760px)";
+  var PHONE_WIDTH = 760;
+  var PHONE_QUERY = `(max-width: ${PHONE_WIDTH}px)`;
   function focusQuietly(target) {
     if (!target) return;
     if (!target.matches("button")) target.tabIndex = -1;
@@ -363,6 +476,7 @@
   // client/src/features/settings-panel/section-nav.ts
   var MAX_RESULTS = 8;
   var QUIET_MS = 100;
+  var wordsOf = (title) => Array.from(title?.childNodes ?? []).filter((part) => part.nodeType === Node.TEXT_NODE).map((part) => part.nodeValue).join("").trim();
   function buildSectionNav({ ctx, providers, wanted, remember }) {
     const { help, resetAutoCloseTimer } = ctx;
     const navHost = queryElement(help, ".je-panel-nav-items");
@@ -397,6 +511,7 @@
         mainColumn.inert = false;
       }
     };
+    const coversList = () => phoneMedia.matches && body.classList.contains("je-pane-open");
     const handlePhoneMediaChange = () => syncLayerFocus(false);
     phoneMedia.addEventListener("change", handlePhoneMediaChange);
     const activate = (pane, chosen) => {
@@ -432,7 +547,7 @@
       if (sectionSelect) {
         const option = document.createElement("option");
         option.value = slug;
-        option.textContent = label;
+        option.textContent = pane.dataset.paneLabel || wordsOf(title);
         sectionSelect.appendChild(option);
       }
     });
@@ -454,11 +569,12 @@
         heading.focus();
       }
     });
-    help.querySelector("#jePanelBack")?.addEventListener("click", () => {
+    const showList = () => {
       body.classList.remove("je-pane-open");
       syncLayerFocus(true);
       resetAutoCloseTimer();
-    });
+    };
+    help.querySelector("#jePanelBack")?.addEventListener("click", showList);
     let texts = null;
     const readTexts = () => {
       providers.forEach((provider) => provider.begin?.());
@@ -582,6 +698,20 @@
         search.value = "";
         applySearch();
       },
+      leaveSearch() {
+        if (!search?.value) return false;
+        const listed = results?.contains(document.activeElement);
+        search.value = "";
+        applySearch();
+        if (listed) (items.find((b) => b.classList.contains("active")) ?? search).focus();
+        return true;
+      },
+      leaveSection() {
+        if (!coversList()) return false;
+        showList();
+        return true;
+      },
+      levels: () => Number(!!search?.value) + Number(coversList() || body.classList.contains("je-pane-open") && document.documentElement.classList.contains("layout-mobile") && Math.min(window.screen.width, window.screen.height) <= PHONE_WIDTH),
       // The panel goes by removal, so the media listener has to be dropped with it or it outlives every one.
       dispose() {
         forgetTexts();
@@ -691,6 +821,7 @@
     const internal = registry(JE);
     const mediaTags = createMediaTagsSection(JE, internal);
     const refreshSettings = createSettingsRefresh(JE);
+    const backStep = createBackStep();
     let closeOpenPanel = null;
     let cancelOpening = null;
     let shown = null;
@@ -873,7 +1004,11 @@
       help.setAttribute("role", "dialog");
       help.setAttribute("aria-modal", "true");
       help.setAttribute("aria-labelledby", "jePanelTitle");
+      help.className = "focuscontainer";
       help.tabIndex = -1;
+      help.addEventListener("focusin", (e) => {
+        if (e.target === help) focusWindow(JE, help);
+      });
       Object.assign(help.style, {
         position: "fixed",
         top: "50%",
@@ -946,9 +1081,13 @@
         for (const fn of hiding) fn();
         if (keepIt) saveNow();
         stopNavigation?.();
+        backStep.close();
         help.remove();
         page.release();
-        if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+        if (opener && opener.isConnected) {
+          pressOnce();
+          opener.focus({ preventScroll: true });
+        }
         document.removeEventListener("keydown", closeHelp);
         document.removeEventListener("mousemove", handleMouseMove);
         document.removeEventListener("mouseup", handleMouseUp);
@@ -1079,7 +1218,7 @@
       };
       const tabbables = () => {
         const checkedGroups = new Set(queryElements(help, 'input[type="radio"]:checked').map((r) => r instanceof HTMLInputElement ? r.name : ""));
-        return queryElements(help, 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])').filter((el) => !el.closest("[inert], [hidden]") && el.getClientRects().length > 0 && !(el instanceof HTMLInputElement && el.type === "radio" && !el.checked && checkedGroups.has(el.name)));
+        return queryElements(help, 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])').filter((el) => el.tabIndex >= 0 && !el.closest("[inert], [hidden]") && el.getClientRects().length > 0 && !(el instanceof HTMLInputElement && el.type === "radio" && !el.checked && checkedGroups.has(el.name)));
       };
       help.addEventListener("keydown", (e) => {
         if (e.key !== "Tab") return;
@@ -1109,13 +1248,39 @@
         }
       });
       if (nav) panelMediaCleanups.push(nav.dispose);
+      const sendBack = (to) => {
+        to.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      };
+      const windowOver = () => queryElements(help, '[aria-modal="true"]').pop();
       const closeHelp = (ev) => {
-        const keyboardClose = ev instanceof KeyboardEvent && ev.type === "keydown" && (ev.key === "Escape" || isQuestionMark(ev.key) && !isEditableKeyboardTarget(ev.target));
-        if (keyboardClose || ev.type === "click" && ev.target instanceof Element && ev.target.id === "closeSettingsPanel") {
+        const isBack = ev.type === "keydown" && isTvBackKey(ev);
+        const isQuestion = ev instanceof KeyboardEvent && ev.type === "keydown" && isQuestionMark(ev.key) && !isEditableKeyboardTarget(ev.target);
+        if (isBack) ev.preventDefault();
+        const over = isBack && windowOver();
+        if (over && !(ev.target instanceof Node && over.contains(ev.target))) {
+          ev.stopPropagation();
+          sendBack(over);
+          return;
+        }
+        if (isBack) JE.core?.ui?.swallowTvBack?.();
+        if (isBack && (nav?.leaveSearch() || stepping && nav?.leaveSection())) {
+          ev.stopPropagation();
+          return;
+        }
+        if (isBack || isQuestion || ev.type === "click" && ev.target instanceof Element && ev.target.id === "closeSettingsPanel") {
           ev.stopPropagation();
           closePanel();
         }
       };
+      let stepping = false;
+      const stepBack = (left) => {
+        const active = document.activeElement;
+        stepping = true;
+        sendBack(help.contains(active) && active || help);
+        stepping = false;
+        if (!left) closePanel();
+      };
+      const levels = () => 1 + (nav?.levels() ?? 0) + Number(!!windowOver() || !!queryElement(help, ".shortcut-key:focus"));
       help.addEventListener("keydown", (ev) => {
         if (ev.key.length !== 1) return;
         if (isQuestionMark(ev.key) && !isEditableKeyboardTarget(ev.target)) return;
@@ -1174,6 +1339,7 @@
           if (shownBefore) for (const fn of showingAgain) fn();
           shownBefore = true;
           nav?.start(at?.pane ?? JE.currentSettings.lastOpenedTab, !!at?.paneOpen);
+          if (/\blayout-(?:tv|mobile)\b/.test(document.documentElement.className)) backStep.open(stepBack, levels);
           resetAutoCloseTimer();
           const column = main();
           if (column?.scrollTop) column.scrollTop = 0;

@@ -35,7 +35,7 @@ import { calendarStandalone } from './standalone';
   const initialize = liveFeature(JE, {
     name: 'calendar-page', answers: true, words: true,
     config: ['CalendarPageEnabled', 'CalendarFirstDayOfWeek', 'CalendarTimeFormat', 'CalendarHighlightFavorites', 'CalendarHighlightWatchedSeries',
-      'CalendarFilterByLibraryAccess', 'CalendarShowOnlyRequested', 'CalendarForceOnlyRequested', 'ShokoUrl', 'ShokoUrlMappings', ...REQUESTS],
+      'CalendarFilterByLibraryAccess', 'CalendarShowOnlyRequested', 'CalendarForceOnlyRequested', 'Shoko*', ...REQUESTS],
     settings: ['calendarDefaultViewMode', 'calendarDisplayMode'],
     enabled: page.enabled,
     start(undo) {

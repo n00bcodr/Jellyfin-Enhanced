@@ -127,7 +127,7 @@
         },
         {
             "id": "subtitles",
-            "note": "How subtitles look: the styles, sizes and fonts to choose from, and what puts the chosen ones on. Loaded with the player, and with the settings panel, which shows them.",
+            "note": "How subtitles look: the styles, sizes and fonts to choose from, and what puts the chosen ones on. Loaded with the player, and with the settings panel, which shows them. The file also carries what puts JE's styles into words a browser without :is() knows (Chromium 80 to 87, older TVs): there, and only there, the core asks for this group as it starts.",
             "modules": [
                 "enhanced/player/subtitles.js"
             ]

@@ -1,8 +1,7 @@
 import { broughtIntoOldPage } from '../../host/component-groups-host';
 import { installReplaceChildren } from './polyfills';
-import { createBootDependencies, createInitializer, postersComeFirst, prepareComponents } from './boot';
+import { createBootDependencies, createInitializer, prepareComponents } from './boot';
 import { letLaterTabsWait, loadLoginImageEarly, prefetchTranslations, registerWholePixelProperties } from './early';
-import { showsPosters } from './first-view';
 import { createNamespace } from './namespace';
 import { renewPage } from './page-update';
 import { cameLate, scriptWasCached } from './script-tag';
@@ -23,12 +22,9 @@ function start(): void {
     if (!cameLate()) loadSplashScreenEarly(dependencies.JE);
     loadLoginImageEarly(dependencies, early);
     if (stored && early) {
-        // Where posters come first, JE's strings and its code are asked for after them (first-view.ts `posters`), unless it has to be there with them.
-        const words = (): void => { prefetchTranslations(dependencies.JE, stored); }, posters = showsPosters();
-        if (!posters) words();
+        // Also where Jellyfin's posters come first (first-view.ts `posters`): these scripts only define functions, and run after them.
+        prefetchTranslations(dependencies.JE, stored);
         early.then(bootstrap => {
-            if (postersComeFirst(bootstrap)) return;
-            if (posters) words();
             prepareComponents(dependencies, stored, bootstrap, scriptWasCached());
         }).catch(() => { /* The boot asks for everything itself. */ });
     }

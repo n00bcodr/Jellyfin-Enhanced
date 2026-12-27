@@ -198,9 +198,8 @@ export function createPeopleTags(ctx: MediaTagsContext) {
                 overflow: visible !important;
                 aspect-ratio: 1 / 1;
             }
-            .je-people-round .cardPadder {
-                display: none !important;
-            }
+            .je-people-round .cardPadder { padding-bottom: 100% !important; }
+            @supports (aspect-ratio: 1) { .je-people-round .cardPadder { display: none !important; } }
             .je-people-round .cardImageContainer,
             .je-people-round .cardOverlayContainer {
                 bottom: auto !important;

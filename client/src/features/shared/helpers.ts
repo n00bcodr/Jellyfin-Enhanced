@@ -405,7 +405,7 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
         // Other plugins put a button (Moonfin) or a box with a click handler of its own (the badge strip of
         // Achievement Badges) here. Only Jellyfin's tray hosts JE's buttons: inside anything else a press on
         // one of them would press that too.
-        if (buttonsTray?.matches('.MuiBox-root:not(button, a, [role="button"])')) {
+        if (buttonsTray?.matches('.MuiBox-root:not(button):not(a):not([role="button"])')) {
             attachDrawerAutoClose(buttonsTray);
             return buttonsTray;
         }

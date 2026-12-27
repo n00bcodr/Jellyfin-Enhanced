@@ -26,6 +26,8 @@ export interface Press<T = unknown> {
      * sent. Left out, each one is (a comment).
      */
     readonly state?: State;
+    /** It is saved with what this user has chosen: signing out waits for it, and says so when it did not happen. */
+    readonly own?: boolean;
     /**
      * Shows the result, now, and returns what takes it back. The page can have been drawn anew by then: change what the page is
      * drawn from and draw it, or look the element up again. `unconfirmed` says the new state in here already.
@@ -37,7 +39,8 @@ export interface Press<T = unknown> {
     done?(answer: T): void;
     /**
      * It did not happen, and the screen says so already. Returns one plain sentence for the person (plain text), or null when it
-     * was said another way. When nobody knows whether it happened, the sentence says that, and the truth is read again from here.
+     * was said another way; an empty one when nothing is lost, as a later press brings it along. When nobody knows whether it
+     * happened, the sentence says that, and the truth is read again from here.
      */
     failed(error: unknown): string | null;
 }
@@ -53,8 +56,16 @@ export interface AnswerFirst {
     busy(): boolean;
 }
 
+/**
+ * `JE.stillSaving`: something of the user's own is being saved from now on, until what this returns is called, with the error if
+ * it was given up. Signing out waits for all of it together, 5 seconds at most (features/settings/save.ts). `callOff` is called
+ * when it waits no longer: what was not sent by then must not be sent any more. A press says it with `own`.
+ */
+export type StillSaving = (callOff?: () => void) => (error?: object) => void;
+
 /** What this needs of `window.JellyfinEnhanced`. */
 export interface AnswerFirstHost {
+    stillSaving?: StillSaving | undefined;
     core?: object | undefined;
     session?: { checkNow?(reason: string): void; onUserChange?(name: string, callback: () => void): unknown } | undefined;
     toast?(html: string, duration?: number, options?: { failed?: boolean }): unknown;
@@ -65,7 +76,9 @@ const FAILURE_MS = 6000;
 
 interface Entry { readonly press: Press; takeBack: () => void }
 
-export function createAnswerFirst(say: (text: string) => void, report: (error: unknown) => void) {
+export function createAnswerFirst(
+    say: (text: string) => void, report: (error: unknown) => void, stillSaving: (callOff: () => void) => ReturnType<StillSaving> | undefined = () => undefined
+) {
     /** The presses on each thing, the first of which is being sent. */
     const lines = new Map<string, Entry[]>();
     /** Until when the last failure is read. */
@@ -82,29 +95,35 @@ export function createAnswerFirst(say: (text: string) => void, report: (error: u
         return () => { attempt(later); attempt(earlier); };
     }
 
+    /** Another user, or none: nothing of the one before is sent, shown or said any more. */
+    function forget(): void { lines.clear(); told = 0; }
+
     async function send(key: string, line: Entry[]): Promise<void> {
         // The line is no longer the key's once somebody else is signed in: what is left of it is not their business.
         while (lines.get(key) === line) {
             const [entry] = line;
             if (!entry) { lines.delete(key); return; }
-            const { press } = entry;
+            const { press } = entry, saved = press.own ? stillSaving(forget) : undefined;
             try {
                 const answer = await press.send();
                 if (lines.get(key) !== line) return;
                 line.shift();
                 attempt(() => { press.done?.(answer); });
+                saved?.();
             } catch (error) {
                 if (lines.get(key) !== line) return;
                 line.shift();
                 const next = givesState(entry) && line.find(givesState);
                 // The person wants something else by now. Should that fail too, the state before both comes back.
-                if (next) { next.takeBack = both(next, entry); continue; }
+                if (next) { next.takeBack = both(next, entry); saved?.(); continue; }
                 told = Date.now() + FAILURE_MS;
                 attempt(entry.takeBack);
                 attempt(() => {
                     const text = press.failed(error);
+                    if (text !== '') saved?.(Object(error));
                     if (text) say(text);
                 });
+                saved?.();
             }
         }
     }
@@ -137,8 +156,7 @@ export function createAnswerFirst(say: (text: string) => void, report: (error: u
         },
         unconfirmed: (key: string): State | undefined => lines.get(key)?.filter(givesState).pop()?.press.state,
         busy: (): boolean => lines.size > 0 || Date.now() < told,
-        /** Another user: nothing of the one before is sent, shown or said any more. */
-        forget(): void { lines.clear(); told = 0; }
+        forget
     };
 }
 
@@ -148,7 +166,8 @@ export function answerFirst(JE: AnswerFirstHost): AnswerFirst {
     if (core.answerFirst) return core.answerFirst;
     const { press, forget, ...rest } = createAnswerFirst(
         text => { JE.toast?.(escapeHtml(text), FAILURE_MS, { failed: true }); },
-        error => { console.error('🪼 Jellyfin Enhanced: after a press:', error); }
+        error => { console.error('🪼 Jellyfin Enhanced: after a press:', error); },
+        callOff => JE.stillSaving?.(callOff)
     );
     JE.session?.onUserChange?.('answer-first', forget);
     return core.answerFirst = {

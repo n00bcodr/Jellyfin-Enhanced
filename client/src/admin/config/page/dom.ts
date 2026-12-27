@@ -44,6 +44,11 @@ export function setDisabled(control: FormControl, disabled: boolean): void {
     if (control.disabled !== disabled) control.disabled = disabled;
 }
 
+/** Gives a button back after its work, unless a switch holds it by now (data-dep-disabled, page/dependencies.ts). */
+export function release(button: FormControl): void {
+    button.disabled = button.hasAttribute('data-dep-disabled');
+}
+
 export function setClass(element: Element, name: string, on: boolean): void {
     if (element.classList.contains(name) !== on) element.classList.toggle(name, on);
 }

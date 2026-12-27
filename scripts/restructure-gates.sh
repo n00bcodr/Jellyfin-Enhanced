@@ -366,6 +366,16 @@ run_lanes() (
     for other in "${!lane_pid[@]}"; do if [ -z "${lane_rc[$other]:-}" ]; then running+=("${lane_pid[$other]}"); fi; done
     if [ ${#running[@]} -gt 0 ]; then stop_tree "${running[@]}"; fi
   }
+  # What ended next (a lane, else the watcher), in done_pid; its exit code is the result. Bash before 5.3 (Ubuntu 24.04) never
+  # names in `wait -n` what ended while it waited for another program, such as the tail of a lane's log, so that is asked first.
+  next_end() {
+    local pid
+    for pid in "${lane_pid[@]}" "$watcher"; do
+      case " $ended " in *" $pid "*) continue ;; esac
+      kill -0 "$pid" 2>/dev/null || { done_pid=$pid; wait "$pid"; return; }
+    done
+    wait -n -p done_pid
+  }
   dir=$(mktemp -d)
   t0=$(date +%s)
   # Lanes that start their own processes' logs (T's test hosts) put them here, so the watcher below sees them too.
@@ -395,10 +405,11 @@ run_lanes() (
     done
   ) &
   local watcher=$!
-  local remaining=$#
+  local remaining=$# ended=
   while [ "$remaining" -gt 0 ]; do
-    wait -n -p done_pid
+    next_end
     rc=$?
+    ended+=" $done_pid"
     if [ "$done_pid" = "$watcher" ]; then
       echo "TIMEOUT: no end after ${JE_GATE_LIMIT:-1800} s, stopping what still runs" >&2
       name_lanes

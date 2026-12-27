@@ -543,6 +543,103 @@ function presetHarness(t, settings) {
   return { ...h, applied, click: selector => h.document.querySelector(selector).click() };
 }
 
+/** The panel's own markup and wiring, as somebody without a mouse meets the subtitle section. */
+function subtitleSection(t, { tv = false, settings = {} } = {}) {
+  const writes = [];
+  const h = createHarness({
+    JE: { pluginConfig: { HelpPanelAutocloseDelay: 60000 }, userConfig: { settings: {}, shortcuts: { Shortcuts: [] } }, currentSettings: {}, state: { activeShortcuts: {} }, pauseScreenInstance: {}, t: key => key, toast() {} },
+    apiClient: { ajax: async request => { if (request.type === 'POST') writes.push(JSON.parse(request.data).Settings); } },
+  });
+  t.after(() => h.close());
+  for (const file of ['core/ui-kit.js', 'tags/rating-sources.js', 'enhanced/config.js', 'enhanced/icons.js', 'enhanced/helpers.js', 'enhanced/player/subtitles.js']) h.load(file);
+  h.JE.currentSettings = Object.assign(h.JE.loadSettings(), settings);
+  Object.assign(h.JE, { themer: { getThemeVariables: () => ({}) }, applySubtitleStyles() {}, applySavedStylesWhenReady() {} });
+  if (tv) h.document.documentElement.classList.add('layout-tv');
+  for (const file of ['ui-panel-settings.js', 'ui-panel-template.js']) h.load(`enhanced/settingspanel/${file}`);
+  const ui = h.JE.internals.enhancedUi, panel = h.document.createElement('div');
+  panel.innerHTML = ui.buildPanelHtml({});
+  h.document.body.append(panel);
+  let later = 0; const passed = [];
+  ui.wireSettingsListeners({ help: panel, mediaTagsPending: true, resetAutoCloseTimer() {}, saveLater() { later++; } });
+  ui.wireMiscSettingsControls({ primaryAccentColor: '#0af', resetAutoCloseTimer() {}, closePanel() {} });
+  // What the section leaves alone reaches the page: there an arrow of the remote leads on to the next control.
+  h.document.addEventListener('keydown', event => { passed.push(event.key); });
+  const grid = h.document.getElementById('subtitlePositionGrid');
+  const press = (key, keyCode, more = {}) => {
+    for (const type of ['keydown', 'keyup']) grid.dispatchEvent(new h.window.KeyboardEvent(type, { key, keyCode, bubbles: true, cancelable: true, ...more }));
+  };
+  const at = () => [h.JE.currentSettings.subtitleHorizontalPosition, h.JE.currentSettings.subtitleVerticalPosition];
+  return { ...h, writes, passed, grid, press, at, later: () => later, settle: async () => { for (let turn = 0; turn < 10; turn++) await new Promise(resolve => setImmediate(resolve)); } };
+}
+
+test('the looks of the subtitles are buttons in named groups, and the chosen one is said', async t => {
+  const h = subtitleSection(t);
+  const boxes = [...h.document.querySelectorAll('.preset-box')];
+  assert.deepEqual([...new Set(boxes.map(box => box.tagName))], ['BUTTON'], 'Tab and the remote stop at each one');
+  assert.deepEqual(boxes.filter(box => box.getAttribute('aria-label') !== box.title), [], 'said by its name, not by its "Aa"');
+  assert.deepEqual([...new Set(boxes.map(box => box.parentElement))].map(group => [group.getAttribute('role'), group.getAttribute('aria-label')]),
+    ['style', 'size', 'font', 'text_effect'].map(name => ['group', `panel_settings_subtitles_${name}`]));
+  const chosen = () => boxes.filter(box => box.getAttribute('aria-pressed') === 'true').map(box => `${box.parentElement.id.replace('-presets-container', '')} ${box.dataset.presetIndex}`);
+  assert.deepEqual(chosen(), ['subtitle-style 0', 'font-size 2', 'font-family 0', 'text-effect 0']);
+  boxes.find(box => box.matches('.font-size-preset[data-preset-index="4"]')).click();
+  await h.settle();
+  assert.equal(h.writes.at(-1).selectedFontSizePresetIndex, 4);
+  assert.deepEqual(chosen(), ['subtitle-style 0', 'font-size 4', 'font-family 0', 'text-effect 0']);
+  // A colour of one's own is none of the styles.
+  const colour = h.document.getElementById('customSubtitleTextColorPicker');
+  colour.value = '#ff0000'; colour.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  assert.deepEqual(chosen(), ['font-size 4', 'font-family 0', 'text-effect 0']);
+});
+
+test('the arrow keys move the subtitle position, which says where it is and is saved as the key is let go', async t => {
+  const h = subtitleSection(t, { settings: { subtitleHorizontalPosition: 50, subtitleVerticalPosition: 96 } });
+  const said = () => h.grid.getAttribute('aria-valuetext');
+  assert.deepEqual([h.grid.tabIndex, h.grid.getAttribute('role'), h.grid.getAttribute('aria-label'), said()], [0, 'slider', 'panel_settings_subtitles_position', '50%, 96%']);
+  h.press('ArrowRight', 39);
+  await h.settle();
+  h.press('ArrowUp', 38);
+  await h.settle();
+  assert.deepEqual([h.at(), said(), h.document.getElementById('subtitlePositionPreview').style.left], [[51, 95], '51%, 95%', '51%']);
+  assert.deepEqual([h.writes.length, h.writes.at(-1).subtitleHorizontalPosition, h.writes.at(-1).subtitleVerticalPosition], [2, 51, 95]);
+  assert.equal(h.later(), 2, 'a panel that closes before the key is let go saves it');
+  h.press('ArrowDown', 40, { shiftKey: true });
+  assert.deepEqual(h.at(), [51, 98], 'it stops at the edge, as it does for the mouse');
+  assert.deepEqual(h.passed, [], 'the page does not scroll with it');
+  h.press('Tab', 9); h.press('Escape', 27); h.press('ArrowLeft', 37, { altKey: true });
+  assert.deepEqual([h.passed, h.at()], [['Tab', 'Escape', 'ArrowLeft'], [51, 98]], 'every other key does what it did');
+  h.document.getElementById('subtitlePositionReset').click();
+  assert.equal(said(), '50%, 95%');
+});
+
+test('with a remote the arrows pass by the subtitle position until OK takes hold of it', async t => {
+  const h = subtitleSection(t, { tv: true, settings: { subtitleHorizontalPosition: 50, subtitleVerticalPosition: 90 } });
+  assert.ok(h.grid.matches('.focusable'), 'Jellyfin leads the remote to it');
+  h.press('ArrowDown', 40);
+  assert.deepEqual([h.passed, h.at()], [['ArrowDown'], [50, 90]]);
+  h.press('Enter', 13); h.press('ArrowDown', 40); h.press('GamepadDPadLeft', 37);
+  assert.deepEqual([h.passed.filter(key => key !== 'Enter'), h.at()], [['ArrowDown'], [49, 91]]);
+  h.press('Enter', 13); h.press('ArrowUp', 38);
+  assert.deepEqual([h.passed.filter(key => key !== 'Enter'), h.at()], [['ArrowDown', 'ArrowUp'], [49, 91]], 'OK again lets go of it');
+  h.press('Enter', 13); h.grid.dispatchEvent(new h.window.FocusEvent('blur')); h.press('ArrowUp', 38);
+  assert.deepEqual(h.at(), [49, 91], 'and so does leaving it');
+  await h.settle();
+  assert.deepEqual([h.writes.at(-1).subtitleHorizontalPosition, h.writes.at(-1).subtitleVerticalPosition], [49, 91]);
+});
+
+// jellyfin-web sends events of its own for a gamepad (gamepadtokey.js), which clicks as A is let go unless its keydown was
+// answered; in the Xbox app the browser sends them, and only their numbers are known (keyboardNavigation.js).
+for (const [where, ok, up, left] of [['a browser', ['GamepadA', 13], ['GamepadDPadUp', 38], ['GamepadLeftThumbStickLeft', 37]], ['the Xbox app, with the cross', ['', 195], ['', 203], ['', 205]], ['the Xbox app, with the stick', ['', 195], ['', 211], ['', 214]]]) test(`with a gamepad in ${where} A takes hold of the subtitle position and lets go of it`, async t => {
+  const h = subtitleSection(t, { tv: true, settings: { subtitleHorizontalPosition: 50, subtitleVerticalPosition: 90 } });
+  const press = ([key, keyCode]) => ['keydown', 'keyup'].map(type => h.grid.dispatchEvent(Object.assign(new h.window.Event(type, { bubbles: true, cancelable: true }), { key, keyCode })))[0];
+  assert.equal(press(ok), false, 'answered: it is not clicked as well');
+  press(up); press(left);
+  assert.deepEqual(h.at(), [49, 89]);
+  press(ok); press(up);
+  assert.deepEqual(h.at(), [49, 89], 'A again lets go of it');
+  await h.settle();
+  assert.deepEqual([h.writes.at(-1).subtitleHorizontalPosition, h.writes.at(-1).subtitleVerticalPosition], [49, 89]);
+});
+
 for (const stored of [99, -1, 'large']) test(`SETTINGS-PANEL-03: a style preset applies and saves with a stored size index ${JSON.stringify(stored)} the presets lack`, async t => {
   const h = presetHarness(t, { selectedFontSizePresetIndex: stored, selectedFontFamilyPresetIndex: 7 });
   h.click('.style-preset');
@@ -599,6 +696,7 @@ test('the release notes panel and its failure are translated, with the date in t
   assert.match(panel.textContent, new RegExp(`v12\\.1 - ${new Date('2026-11-01T12:00:00Z').toLocaleDateString('de').replace(/\./g, '\\.')}`));
   assert.equal(panel.querySelector('a[target="_blank"]').textContent, 'release_notes_view_full');
   assert.equal([...panel.querySelectorAll('button')].at(-1).textContent, 'release_notes_close');
+  assert.equal(panel.querySelector('button').getAttribute('aria-label'), 'release_notes_close', 'the × in the corner is not read as "times"');
   panel.remove();
   fail = true;
   h.expectConsoleError(/Failed to fetch release notes/);

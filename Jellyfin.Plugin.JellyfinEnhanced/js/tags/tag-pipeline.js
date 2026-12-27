@@ -40,7 +40,7 @@
   var isMediaType = (type) => typeof type === "string" && MEDIA_TYPES.has(type);
   var logPrefix = "🪼 Jellyfin Enhanced [TagPipeline]:";
   var SERVER_BATCH_LIMIT = 200;
-  var CARD_IMAGE_SELECTOR = ".cardImageContainer:not(.cardOverlayContainer > *), div.listItemImage";
+  var CARD_IMAGE_SELECTOR = ":not(.cardOverlayContainer) > .cardImageContainer, div.listItemImage";
   var OVERLAYS = ["quality", "rating", "genre", "language", "age-rating", "status", "awards", "logo", "custom"];
   var TAGGED_ATTRIBUTES = OVERLAYS.map((name) => `data-je-${name}-tagged`);
   function createPipelineState(JE) {
@@ -189,8 +189,9 @@
       const changed = [];
       let news = false;
       for (const id of ids) {
-        const before = s.held.get(id);
-        if (!answer && before && !before.confirm) continue;
+        const known = s.held.get(id);
+        if (!answer && known && !known.confirm) continue;
+        const before = known ?? (answer ? deps.drawnFrom(id) : void 0);
         const found = items[id];
         const entry = export52(found) ? found : null;
         const same = !!before && sameEntry(before.entry, entry);
@@ -201,16 +202,17 @@
         if (before) changed.push(id);
       }
       if (answer) deps.keepRecent(ids, news);
-      dropDerived([...changed, ...trimHeld()]);
+      dropDerived(changed);
+      dropDerived(trimHeld(), { letGo: true });
       if (forgotten) deps.scanPage();
       else deps.entriesArrived(changed);
     }
-    function dropDerived(ids) {
+    function dropDerived(ids, info) {
       if (ids.length === 0) return;
       for (const id of ids) deps.forgetItemFacts(id);
       for (const renderer of s.renderers.values()) {
         try {
-          renderer.onServerCacheRefresh?.(ids);
+          renderer.onServerCacheRefresh?.(ids, info);
         } catch (err) {
           console.warn(`${logPrefix} A renderer could not drop changed tag data:`, err);
         }
@@ -652,13 +654,15 @@
     function needsLibraryFacts() {
       return !!JE.core.tagLook?.read().rules.some((rule) => rule.enabled && rule.when.some((cond) => cond.field === "library"));
     }
-    async function itemLookFacts(itemId) {
+    async function itemLookFacts(itemId, whole = false) {
       const epoch = JE.session?.getEpoch?.();
-      if (deps.entryDue(itemId)) await deps.askEntries([itemId]);
+      const held = deps.drawableEntry(itemId);
+      if (held === void 0 ? deps.entriesServed() : !held && deps.entryDue(itemId)) await deps.askEntries([itemId]);
       if (epoch !== JE.session?.getEpoch?.()) return null;
       const entry = deps.drawableEntry(itemId);
       if (entry) return entry;
-      const known = lookFactsMap().get(itemId);
+      const generation = s.entryGeneration;
+      const known = whole ? void 0 : lookFactsMap().get(itemId);
       if (known && enrichedLookFacts(known)) return known;
       const userId = deps.apiClient().getCurrentUserId();
       const response = export11(await deps.apiClient().ajax({
@@ -669,7 +673,8 @@
         contentType: "application/json",
         dataType: "json"
       }));
-      if (userId !== deps.apiClient().getCurrentUserId() || epoch !== JE.session?.getEpoch?.()) return null;
+      if (userId !== deps.apiClient().getCurrentUserId() || epoch !== JE.session?.getEpoch?.() || generation !== s.entryGeneration) return null;
+      if (deps.noteStripRevision(export14(response.StripRevision))) deps.scanPage();
       const item = export122(response.Items).find((i) => export9(i.Id ?? "") === itemId) || null;
       if (item) rememberLookFacts(itemId, item);
       return item;
@@ -1247,6 +1252,7 @@
     const foundAt = /* @__PURE__ */ new WeakMap();
     let pageAt = 0;
     const cardOnPage = /* @__PURE__ */ new Map();
+    let shows = /* @__PURE__ */ new WeakMap();
     let sliceScheduled = false, belowScheduled = false;
     let drawingHeld = false;
     let scanScheduled = false;
@@ -1342,6 +1348,8 @@
       const before = cardOnPage.get(itemId);
       if (before && before !== el && !before.isConnected && performance.now() - pageAt >= OPENING_MS) deps.itemReadAgain(itemId);
       cardOnPage.set(itemId, el);
+      const shared3 = before && shows.get(before);
+      shows.set(el, shared3?.itemId === itemId ? shared3 : { itemId });
     }
     function taggedItemId(el) {
       const itemType = getItemType(el);
@@ -1465,6 +1473,10 @@
       const cards = nearObserver ? near : document.querySelectorAll(CARD_IMAGE_SELECTOR);
       return [...new Set([...cards].flatMap((el) => taggedItemId(el) ?? []))];
     }
+    function drawnFrom(itemId) {
+      const el = cardOnPage.get(itemId), was = el && shows.get(el);
+      return was?.itemId === itemId && was.entry ? { entry: was.entry } : void 0;
+    }
     function entriesArrived(changed = []) {
       for (const [el, visible] of waiting) {
         const itemId = getItemId(el);
@@ -1564,6 +1576,8 @@
         if (deps.entryDue(card.itemId)) void deps.askEntries([card.itemId]);
         return;
       }
+      const note = shows.get(el);
+      if (entry && note?.itemId === card.itemId) note.entry = entry;
       if (deps.putBack(el, card.itemId)) {
         markProcessed(el);
         return;
@@ -1641,6 +1655,7 @@
     }
     function resetCards() {
       s.processedCards = /* @__PURE__ */ new WeakSet();
+      shows = /* @__PURE__ */ new WeakMap();
       deps.dropKept();
       for (const cards of [unplaced, near, far, waiting, onScreen, below, soon]) cards.clear();
       forgetRechecks();
@@ -1693,7 +1708,7 @@
       }
       if (released.size > 0) scan(released);
     }
-    return { idleYield, scheduleScan, scanIfDue, scanPage, holdDrawing, onPageAdditions, pageLeft, entriesArrived, redraw, outdateAll, idsNearScreen, resolveRenderTarget, stillShows, releaseReusedCards, resetCards, adoptIdentityObserver };
+    return { idleYield, scheduleScan, scanIfDue, scanPage, holdDrawing, onPageAdditions, pageLeft, drawnFrom, entriesArrived, redraw, outdateAll, idsNearScreen, resolveRenderTarget, stillShows, releaseReusedCards, resetCards, adoptIdentityObserver };
   }
 
   // client/src/features/media-tags/pipeline/series-lookup.ts
@@ -1777,7 +1792,19 @@
     async function getParentSeries(userId, seriesId) {
       return s.parentSeriesCache.get(seriesId) ?? keep(s.parentSeriesCache, seriesId, () => nativeSeries(userId, seriesId));
     }
-    return { getFirstEpisode, warmFirstEpisodes, getParentSeries, warmParentSeries };
+    async function itemExtras(item) {
+      const userId = deps.apiClient().getCurrentUserId() ?? "", stripRevision = s.tagStripRevision;
+      const enabled = [...s.renderers.values()].filter((renderer) => renderer.isEnabled());
+      const first = export52(item.FirstEpisode) ? item.FirstEpisode : null;
+      const seriesId = neededSeriesId(item, enabled);
+      if (seriesId) warmParentSeries(userId, [seriesId]);
+      const [firstEpisode, parentSeries] = await Promise.all([
+        first?.NeedsStreamFetch && enabled.some((renderer) => renderer.needsFirstEpisode) ? getFirstEpisode(userId, String(item.Id), export4(first.Id)) : first,
+        seriesId ? getParentSeries(userId, seriesId) : null
+      ]);
+      return { firstEpisode, parentSeries, ratingParentSeries: item.CommunityRating || item.CriticRating ? null : parentSeries, stripRevision };
+    }
+    return { getFirstEpisode, warmFirstEpisodes, getParentSeries, warmParentSeries, itemExtras };
   }
 
   // client/src/features/media-tags/pipeline/tag-pipeline.ts
@@ -1984,8 +2011,11 @@
       getRenderer(name) {
         return s.renderers.get(name);
       },
+      rendererNames: () => [...s.renderers.keys()],
       /** The item data an item's cards are matched on by tag look rules (server entry, remembered, else fetched). */
       itemLookFacts: deps.itemLookFacts,
+      /** What a /tag-data item's tags are drawn with besides itself: its first episode, its series. */
+      itemExtras: deps.itemExtras,
       /** Every tag entry in memory: those of the cards seen last. */
       serverEntries: deps.heldEntries,
       waitForServerCache: deps.waitForServerCache,

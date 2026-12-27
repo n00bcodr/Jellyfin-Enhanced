@@ -125,11 +125,23 @@ export function readFacts(src: JsonRecord): EpisodeFacts {
 }
 
 /**
- * Whether the viewer has watched everything in a card's item: Jellyfin shows that as the card's played check.
- * @param el - The card, or an element inside it.
+ * The played button beside the title, for the poster on that title's own page: Jellyfin draws no check on this one, and
+ * fills the button in with it. Null for any other card, and where the button is another title's.
  */
-export function watchedAll(el: Element | null | undefined): boolean {
-    return !!(el?.closest('.card') || el)?.querySelector('.playedIndicator');
+export function ownPlayedButton(el: Element | null | undefined, itemId: string | null): HTMLElement | null {
+    const page = itemId ? el?.closest('.detailImageContainer')?.closest('#itemDetailPage') : null;
+    return [...page?.querySelectorAll<HTMLElement>('.btnPlaystate') ?? []].find(button => normId(button.dataset.id) === itemId) ?? null;
+}
+
+/**
+ * Whether the viewer has watched everything in a card's item: Jellyfin shows that as the card's played check, or beside the
+ * title on its own page, and the item editor's sample, which has neither, says so itself.
+ * @param el - The card, or an element inside it.
+ * @param itemId - Its item (normalised).
+ */
+export function watchedAll(el: Element | null | undefined, itemId: string | null): boolean {
+    return !!(el?.closest('.card') || el)?.querySelector('.playedIndicator') || !!el?.closest('[data-je-watched]')
+        || ownPlayedButton(el, itemId)?.dataset.played === 'true';
 }
 /** A show released in one drop: its premiere and its final episode aired at most this many days apart. */
 const BINGE_DROP_DAYS = 3;

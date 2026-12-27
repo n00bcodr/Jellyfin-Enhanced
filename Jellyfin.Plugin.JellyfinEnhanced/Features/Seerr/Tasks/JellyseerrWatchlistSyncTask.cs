@@ -583,7 +583,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 }
 
                 // Add to watchlist
-                _userDataManager.SaveLikes(user, item, userData, true, _logger);
+                var outcome = _userDataManager.SaveLikes(_libraryManager, user, item, userData, true, _logger);
+                if (outcome == MarkOutcome.LeftOut) return Task.FromResult(WatchlistItemResult.Skipped); // the next run tries again
                 TakeHiddenCopiesOff(user, listed, visible, states);
 
                 // Mark as processed if prevention is enabled
@@ -592,6 +593,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     _userConfigurationManager.MarkWatchlistItemProcessed(user.Id, watchlistItem.TmdbId, watchlistItem.MediaType, "sync");
                 }
 
+                if (outcome == MarkOutcome.ChosenOtherwise) return Task.FromResult(WatchlistItemResult.AlreadyProcessed);
                 _logger.Info($"[Seerr→Jellyfin Watchlist Sync] ✓ Added to watchlist: {item.Name} for user {user.Username}");
                 return Task.FromResult(WatchlistItemResult.Added);
             }
@@ -609,7 +611,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             if (visible.Count == 0) return;
             foreach (var hidden in listed.Except(visible))
             {
-                _userDataManager.SaveLikes(user, hidden, states[hidden.Id], null, _logger);
+                _userDataManager.SaveLikes(_libraryManager, user, hidden, states[hidden.Id], null, _logger);
             }
         }
 

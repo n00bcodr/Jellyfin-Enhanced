@@ -1,0 +1,312 @@
+[
+  {
+    "Version": "12.20.0.0",
+    "Date": "2026-12-26",
+    "Settings": [
+      "autoMovieRequestSkipIf4k",
+      "downloadsStatusBadgeAccent",
+      "downloadsStatusBadgeEnabled",
+      "downloadsTabBadgeAccent",
+      "downloadsTabBadgeEnabled",
+      "jeApplyBtn",
+      "jeChangesToggle",
+      "jeDiscardBtn",
+      "jePanelClose",
+      "jeUndoAllBtn",
+      "jeUndoBtn",
+      "jellyseerrAllowedTagExclusionPatterns"
+    ]
+  },
+  {
+    "Version": "12.19.0.0",
+    "Date": "2026-12-06",
+    "Settings": [
+      "arrArrivalEnabled",
+      "arrSearchEnabled",
+      "arrSearchManageEnabled",
+      "arrStatusArtworkProgressEnabled",
+      "downloadsPollIntervalSeconds--mirror",
+      "jumpBackButtonEnabled",
+      "mdblistRatingsScaleOnPosters",
+      "pipButtonEnabled",
+      "showBitrateTag",
+      "showItemBitrate",
+      "spoilerKeepEpisodeThumbnails"
+    ]
+  },
+  {
+    "Version": "12.18.0.0",
+    "Date": "2026-11-28",
+    "Settings": [
+      "autoSkipCommercial",
+      "autoSkipPreview",
+      "autoSkipRecap",
+      "mdblistRatingsScale",
+      "spoilerKeepSeasonPosters"
+    ]
+  },
+  {
+    "Version": "12.17.0.0",
+    "Date": "2026-11-21",
+    "Settings": [
+      "LeavingSoonHideWatched",
+      "LeavingSoonMaintainerrEnabled",
+      "ReclaimerrApiKey",
+      "ReclaimerrEnabled",
+      "ReclaimerrUrl",
+      "ReclaimerrUserHeader",
+      "ReclaimerrUserRequests",
+      "leavingSoonPageEnabled"
+    ]
+  },
+  {
+    "Version": "12.16.0.0",
+    "Date": "2026-11-15",
+    "Settings": [
+      "ElsewhereUseSeerrRegion",
+      "LeavingSoonHomeRow",
+      "LeavingSoonMaintainerrActions",
+      "autoRequestRemovalEnabled",
+      "jellyseerrFilterContentRating",
+      "jellyseerrFilterGenres",
+      "jellyseerrFilterKeywords",
+      "jellyseerrFilterLanguage",
+      "jellyseerrFilterRole",
+      "jellyseerrFilterRuntime",
+      "jellyseerrFilterScore",
+      "jellyseerrFilterStreaming",
+      "jellyseerrFilterVotes",
+      "jellyseerrFilterYear",
+      "statusTagsOnCollections",
+      "subtitleSyncButtonEnabled",
+      "watchlistRemovalSync"
+    ]
+  },
+  {
+    "Version": "12.15.0.0",
+    "Date": "2026-11-07",
+    "Settings": [
+      "LeavingSoonMaintainerrApiKey",
+      "LeavingSoonMaintainerrUrl",
+      "LeavingSoonRefreshHours",
+      "awardsTagsCertifiedFresh",
+      "awardsTagsEmmy",
+      "awardsTagsEnabled",
+      "awardsTagsImdb",
+      "awardsTagsImdbList",
+      "awardsTagsLetterboxd",
+      "awardsTagsLetterboxdList",
+      "awardsTagsOscar",
+      "awardsTagsPosition",
+      "awardsTagsRefreshHours",
+      "customTagRules",
+      "customTagsEnabled",
+      "customTagsPosition",
+      "leavingSoonCollections",
+      "logoTagsEnabled",
+      "logoTagsMaxLogos",
+      "logoTagsMovieMode",
+      "logoTagsPosition",
+      "logoTagsRegion",
+      "logoTagsSeriesMode",
+      "qualityAudioDisplayMode",
+      "qualityHdrDisplayMode",
+      "qualityHideSdr",
+      "qualityMinimumResolution",
+      "qualityVideoCodecDisplayMode",
+      "ratingTagsColorByScore",
+      "ratingTagsMinScore",
+      "ratingTagsSources",
+      "seriesQualityAggregation",
+      "showAspectRatioTag",
+      "showEditionTag",
+      "showFrameRateTag",
+      "showLowQualitySourceTag",
+      "showRuntimeTag",
+      "showVersionsTag",
+      "statusTagsDirectPlay",
+      "statusTagsEnabled",
+      "statusTagsJustAdded",
+      "statusTagsJustAddedDays",
+      "statusTagsLeaving",
+      "statusTagsMilestones",
+      "statusTagsNewRelease",
+      "statusTagsNewReleaseDays",
+      "statusTagsPosition",
+      "statusTagsScenes",
+      "statusTagsSchedule",
+      "statusTagsSeriesStatus",
+      "statusTagsTrending",
+      "tagEdgeSpacing",
+      "tagGap",
+      "tagLabelDensity",
+      "tagLayout",
+      "tagLookRulesJson",
+      "tagOfferedPresets",
+      "tagScale",
+      "tagShapeLandscapeDefault",
+      "tagShapeListDefault",
+      "tagStylesAllowUserPreset"
+    ]
+  },
+  {
+    "Version": "12.14.0.0",
+    "Date": "2026-10-26",
+    "Settings": [
+      "reviewTranslationApiKey",
+      "reviewTranslationEnabled",
+      "reviewTranslationUrl"
+    ]
+  },
+  {
+    "Version": "12.13.0.0",
+    "Date": "2026-10-20",
+    "Settings": [
+      "activityFeedOwnOnlyForNonAdmins",
+      "doesTheDogDieApiKey",
+      "doesTheDogDieEnabled",
+      "jellyseerrSingleSeasonRequestOnly",
+      "languageTagsMergeRegions",
+      "showAnilistReviews",
+      "spoilerBlurTrickplay"
+    ]
+  },
+  {
+    "Version": "12.12.0.0",
+    "Date": "2026-10-11",
+    "Settings": [
+      "ElsewhereSeasonProviders",
+      "catchUpEnabled",
+      "catchUpLogEnabled",
+      "mdblistCommunityRatingFallbackSource",
+      "mdblistCommunityRatingSource",
+      "mdblistCriticRatingFallbackSource",
+      "mdblistCriticRatingSource",
+      "tagCacheExcludeLibraries",
+      "tagStyleTarget",
+      "tagStylesEnabled"
+    ]
+  },
+  {
+    "Version": "12.11.0.0",
+    "Date": "2026-10-04",
+    "Settings": [
+      "audioLanguageTagPrefix",
+      "audioLanguageTagShowAsLinks",
+      "audioLanguageTagSyncEnabled"
+    ]
+  },
+  {
+    "Version": "12.10.0.0",
+    "Date": "2026-10-03",
+    "Settings": [
+      "DefaultSubtitleTextEffect",
+      "ageRatingTagsEnabled",
+      "ageRatingTagsPosition",
+      "maintenanceModeDurationMinutes",
+      "maintenanceModeRemindOnPlayback",
+      "maintenanceScheduleEnabled",
+      "maintenanceScheduleMessage",
+      "maintenanceScheduleNotificationMessage",
+      "mirrorReviewRatingsToJellyfin",
+      "mmSchedAction_accounts",
+      "mmSchedAction_remote",
+      "nativePosterTagsEnabled",
+      "nativePosterTagsWebClientNames",
+      "qualityTagsAudioLanguageFromUser",
+      "qualityTagsPreferredAudioLanguage",
+      "randomScopeCurrentContainer",
+      "ratingTagsOnContinueWatching",
+      "ratingTagsOnEpisodes",
+      "ratingTagsOnMovies",
+      "ratingTagsOnNextUp",
+      "ratingTagsOnSeasons",
+      "ratingTagsOnSeries",
+      "spoilerAutoEnableOnLibraryAdd"
+    ]
+  },
+  {
+    "Version": "12.9.0.0",
+    "Date": "2026-09-26",
+    "Settings": [
+      "jellyseerrSearchExcludeLibraryItems",
+      "showPlaybackRatingBadge"
+    ]
+  },
+  {
+    "Version": "12.8.0.0",
+    "Date": "2026-09-19",
+    "Settings": [
+      "spoilerNextEpisodeStripImage"
+    ]
+  },
+  {
+    "Version": "12.7.0.0",
+    "Date": "2026-09-11",
+    "Settings": []
+  },
+  {
+    "Version": "12.6.0.0",
+    "Date": "2026-09-08",
+    "Settings": []
+  },
+  {
+    "Version": "12.5.0.0",
+    "Date": "2026-08-30",
+    "Settings": [
+      "analyticsEnabled",
+      "analyticsReportIntervalDays",
+      "analyticsShareDataSizes",
+      "analyticsShareFeatureFlags",
+      "analyticsShareUsageCounts",
+      "shokoApiKey",
+      "shokoShowCredits",
+      "shokoShowEpisodes",
+      "shokoShowOther",
+      "shokoShowParodies",
+      "shokoShowSpecials",
+      "shokoShowTrailers",
+      "shokoUrl",
+      "shokoUrlMappings"
+    ]
+  },
+  {
+    "Version": "12.4.1.0",
+    "Date": "2026-08-23",
+    "Settings": []
+  },
+  {
+    "Version": "12.4.0.0",
+    "Date": "2026-08-22",
+    "Settings": [
+      "jellyseerrAvailablePosterLinksToJellyfin"
+    ]
+  },
+  {
+    "Version": "12.3.0.0",
+    "Date": "2026-08-19",
+    "Settings": [
+      "activityFeedEnabled",
+      "activityFeedShowActiveStreams",
+      "activityFeedShowFavorited",
+      "activityFeedShowReviewed",
+      "activityFeedShowWatched",
+      "languageTagsPriority",
+      "languageTagsPriorityStrict",
+      "mdblistFetchReserve",
+      "mdblistRatingsAutoSyncEnabled",
+      "mdblistRatingsEnabled",
+      "mdblistRatingsFetchEnabled",
+      "mdblistRatingsOverwriteExisting",
+      "mdblistRatingsShowOnItemDetails",
+      "mdblistRatingsShowPercentSymbol",
+      "spoilerAdvancedMode",
+      "spoilerCurrentSeasonStripOverview",
+      "spoilerCurrentSeasonStripRatings",
+      "spoilerCurrentSeasonStripTitle",
+      "spoilerNextEpisodeStripOverview",
+      "spoilerNextEpisodeStripRatings",
+      "spoilerNextEpisodeStripTitle"
+    ]
+  }
+]

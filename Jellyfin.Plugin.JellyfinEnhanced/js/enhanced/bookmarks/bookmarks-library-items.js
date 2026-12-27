@@ -234,6 +234,26 @@
     return live && ((_a = live.kept).known ?? (_a.known = createKnown(live, live.kept)));
   }
 
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   // client/src/features/shared/seerr-failure.ts
   function property(value, key) {
     if (typeof value !== "object" || value === null) return void 0;
@@ -531,8 +551,8 @@
     <div class="je-bookmarks-list">${group.bookmarks.map((bm) => rowHtml(JE, bm, orphaned)).join("")}</div>
   </div>`;
   }
-  function rowHtml({ escapeHtml: escapeHtml2 }, bm, orphaned) {
-    const button = (className, icon) => `<button class="${escapeHtml2(className)}" data-bookmark-id="${escapeHtml2(bm.id)}"><span class="material-icons" aria-hidden="true">${escapeHtml2(icon)}</span></button>`;
+  function rowHtml({ escapeHtml: escapeHtml2, t }, bm, orphaned) {
+    const button = (className, words, icon) => `<button class="${escapeHtml2(className)}" title="${escapeHtml2(t(words))}" aria-label="${escapeHtml2(t(words))}" data-bookmark-id="${escapeHtml2(bm.id)}"><span class="material-icons" aria-hidden="true">${escapeHtml2(icon)}</span></button>`;
     return `<div class="je-bookmark-row" data-row="${escapeHtml2(bm.id)}">
     <div class="je-bookmark-main">
       <div class="je-bookmark-bar"></div>
@@ -541,8 +561,8 @@
         <div class="je-bm-time"><span>${bm.progress ? `${Number(bm.progress)}% • ` : ""}${escapeHtml2(formatTimestamp(bm.timestamp))}</span></div>
       </div>
       <div class="je-bookmark-actions">
-        ${orphaned ? "" : button("btnPlayBookmark je-btn", "play_arrow") + button("btnEditBookmark je-btn", "edit")}
-        ${button("btnDeleteBookmark je-btn je-btn-delete", "delete")}
+        ${orphaned ? "" : button("btnPlayBookmark je-btn", "tv_clip_play", "play_arrow") + button("btnEditBookmark je-btn", "bookmark_edit_title", "edit")}
+        ${button("btnDeleteBookmark je-btn je-btn-delete", "reviews_delete", "delete")}
       </div>
     </div>
   </div>`;
@@ -891,6 +911,7 @@
     async function remove(id) {
       const isCurrent = lifetime.current();
       if (!isOwnPress()) return;
+      pressOnce();
       if (await ctx.own.bookmarks.delete(id) && isCurrent()) JE.toast(JE.t("toast_bookmark_deleted"), 2e3);
     }
     function openForm(row, bookmark, typed = { time: formatTimestamp(bookmark.timestamp), label: bookmark.label || "" }) {

@@ -246,7 +246,7 @@ Read TMDB community reviews on movie and series pages. See [TMDB Reviews](elsewh
 
 ### How to use
 
-1. Configure and test **TMDB API Key**. Keep **Enable Elsewhere** on to edit the review controls.
+1. Configure and test **TMDB API Key**. **Enable Elsewhere** can stay off.
 2. Turn on **Show TMDB Reviews** and, optionally, **Expand reviews by default**.
 
 | Setting | Default | What it does |
@@ -258,7 +258,7 @@ Opening or closing **Reviews ({count})** saves your expansion choice, including 
 
 ??? info "Control dependencies and loading limits"
 
-    The admin UI disables both controls when **Enable Elsewhere** is off. It also disables expansion when **Show TMDB Reviews** is off. This dependency applies to the admin UI: loading TMDB reviews does not require **Enable Elsewhere**. Local reviews are independent of both toggles.
+    TMDB reviews and both controls work without **Enable Elsewhere**. The admin UI disables **Show TMDB Reviews** until a TMDB key is set, and **Expand reviews by default** only while TMDB, user written and AniList reviews are all off.
 
     Your expansion choice is stored in `settings.json`. TMDB requests use `en-US`, page 1, and show at most ten TMDB cards. The count includes all fetched TMDB reviews plus visible local reviews and can exceed the cards shown. Failed or empty lookups can leave **Reviews (0)**.
 
@@ -345,7 +345,7 @@ See [User Reviews](elsewhere-features.md#user-reviews) for writing, editing, del
 
 ??? note "Admin control dependency"
 
-    The admin UI disables the five subordinate local-review controls when **Enable User Written Reviews** is off.
+    The admin UI disables the controls below **Enable User Written Reviews** while it is off. The two **Hide reviews** switches stay usable while the Activity Feed is on: the feed leaves out entries of deleted accounts when either of them is on.
 
 ### Author visibility and moderation
 

@@ -186,7 +186,7 @@ export function install(deps: Dependencies) {
       : `<div class="je-request-title">${titleContent}</div>`;
 
     return `
-            <div class="je-request-card${item.isOrphaned ? ' je-request-card-orphaned' : ''}" ${itemKey(item)}>
+            <div class="je-request-card${item.isOrphaned ? ' je-request-card-orphaned' : ''}" ${itemKey(item)}${state.requestsDatabase ? ` data-seerr="${escapeHtml(state.requestsDatabase)}"` : ''}>
                 <div class="je-request-poster-col">
                     ${posterHtml}
                     ${externalLinksHtml}

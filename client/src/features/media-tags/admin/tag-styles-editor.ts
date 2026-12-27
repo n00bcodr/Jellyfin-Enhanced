@@ -1,8 +1,8 @@
 /**
  * @file The Tag Styles editor of the Media Tags admin tab (Colours tab):
  * preset tiles, group tabs, editing targets, Background/Border/Text rows,
- * the contrast badge and a live preview. It builds over EDITOR_HTML inside the
- * page and looks its elements up there. Apply to (TagStyleTarget) is a field of
+ * and the contrast badge (the page's Live preview shows the result). It builds
+ * over EDITOR_HTML inside the page and looks its elements up there. Apply to (TagStyleTarget) is a field of
  * the Colours section (sections/colours.js), which also owns the switches
  * around the editor, Reset all colours and saving.
  *
@@ -20,7 +20,6 @@ import { createHiddenTags } from './tag-hidden-editor';
 import { contrastLevel, contrastRatio, compositeOver, luminance, rgbaOf, worstOverPosters, type Rgba } from './tag-style-contrast';
 import { decodeCatalog, emptyState, ownOf, type Catalog, type ColourField, type Colours, type Label, type StyleState } from './tag-styles-model';
 import { ALL, el, GROUPS, LOGO_SAMPLES, NOTES, POSTER_NOTE, PRESET_TITLES, RATING_IDS, RATING_SAMPLES, STATUS_SAMPLES } from './tag-styles-parts';
-import { createStylePreview } from './tag-styles-preview';
 import type { CreateTagStylesEditor, TagStylesEditor } from './types';
 
 const T = fmt;
@@ -50,8 +49,6 @@ const EDITOR_HTML = `
                 <div id="tagStyleGroupNote" class="je-ts-note"></div>
                 <div id="tagStyleRows" class="je-ts-rows"></div>
             </div>
-            <button type="button" class="je-ts-preview-toggle" id="tagStylePreviewToggle" aria-expanded="false" aria-controls="tagStylePreview" data-je-info><span class="je-ts-section-label" id="tagStylePreviewLabel"></span><span class="je-ts-preview-toggle-name"></span><span class="material-icons" aria-hidden="true">expand_more</span></button>
-            <div id="tagStylePreview" class="je-ts-preview" aria-hidden="true" hidden></div>
         </div>`;
 
 const FIELDS: ReadonlyArray<readonly [ColourField, string]> = [['background', T('Background')], ['border', T('Border')], ['text', T('Text')]];
@@ -88,7 +85,6 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
     let openField: ColourField | null = null;
     /** Whether the tag list (pick one tag of the group) is open. */
     let targetsOpen = false;
-    let previewOpen = false;
     let canvas: CanvasRenderingContext2D | null = null;
     // A version 1 document waiting for the catalog (its built-in colours) to be migrated.
     let legacy: { json: string; doc: Record<string, unknown> } | null = null;
@@ -145,7 +141,7 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
     };
     const labelKey = (g: string, l: string): string => g + ':' + l;
     const hidden = createHiddenTags({
-        root, store: hiddenStore, texts: textStore, customLabels, labelsOf, rebuildKeepingFocus, renderTabs, renderTargets, renderGroup, renderSample, renderPreview,
+        root, store: hiddenStore, texts: textStore, customLabels, labelsOf, rebuildKeepingFocus, renderTabs, renderTargets, renderGroup, renderSample,
         ages: () => cat?.age || [],
         current: () => current,
         target: () => target,
@@ -217,7 +213,6 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
             if (!root.isConnected) return;
             repaint();
             renderContrast();
-            preview.restyle(current);
         });
     }
 
@@ -233,7 +228,6 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
         if (live) { showLive(); return; }
         dragged = false;
         renderGroup();
-        renderPreview();
     }
 
     /**
@@ -357,17 +351,6 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
         rove(bar, '.je-ts-preset', 'aria-checked');
         const now = need('#tagStylePresetNow');
         if (now) now.textContent = ownOf(PRESET_TITLES, state.preset) || state.preset || '';
-        const previewToggle = need('#tagStylePreviewToggle');
-        if (previewToggle && !previewToggle.onclick) {
-            const name = previewToggle.querySelector('.je-ts-preview-toggle-name');
-            if (name) name.textContent = T('Movie and episode samples');
-            previewToggle.onclick = () => {
-                previewOpen = !previewOpen;
-                previewToggle.setAttribute('aria-expanded', String(previewOpen));
-                const box = need('#tagStylePreview');
-                if (box) box.hidden = !previewOpen;
-            };
-        }
     }
 
     /**
@@ -818,82 +801,11 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
         renderSample();
     }
 
-    /**
-     * A chip as the tag modules draw it (their element, classes and attributes), plus the
-     * editor's look classes. Its colours come from the preview stylesheet, or with `inline`
-     * (no generator on this page) from inline styles.
-     */
-    function productionChip(g: string, label: Label, inline: boolean): HTMLElement {
-        let n: HTMLElement;
-        if (g === 'quality') {
-            n = el('div', 'quality-overlay-label je-ts-chip je-ts-q', label.name);
-            n.dataset.quality = label.key;
-        } else if (g === 'ageRating') {
-            n = el('div', 'age-rating-tag je-ts-chip je-ts-age', label.name);
-            n.setAttribute('rating', label.name);
-        } else if (g === 'rating' && !['community', 'critic', 'userReview'].includes(label.key)) {
-            n = sourceRatingChip(label);
-        } else if (g === 'rating') {
-            const [icon, sample] = ownOf(RATING_SAMPLES, label.key) || ['star', '8.1'];
-            const kind = ownOf<string>({ community: 'rating-tag-tmdb', critic: 'rating-tag-critic', userReview: 'rating-tag-userreview je-userreview-tag' }, label.key) || 'rating-tag--source';
-            n = el('div', 'rating-tag ' + kind + ' je-ts-chip je-ts-rate');
-            if (label.key === 'community') n.appendChild(el('i', 'material-icons rating-star-icon je-ts-rate-icon', icon ?? undefined));
-            else if (label.key === 'userReview') {
-                // The glyph sits inside: the review module's own icon rules set a font this page may not have.
-                const wrap = el('span', 'je-userreview-icon je-ts-rate-icon');
-                wrap.appendChild(el('i', 'material-icons je-ts-rate-icon', icon ?? undefined));
-                n.appendChild(wrap);
-            } else if (label.key === 'critic') n.appendChild(el('i', 'rating-tomato-icon fresh je-ts-tomato'));
-            else { n.dataset.jeRatingSource = label.key; n.appendChild(el('span', 'je-rating-source-logo', label.name)); }
-            n.appendChild(el('span', 'rating-text', sample));
-        } else if (g === 'awards') {
-            n = el('div', 'awards-tag je-ts-chip je-ts-rate', label.name.includes('250') ? T('Top 250') : label.name);
-            n.dataset.jeAward = label.key;
-        } else if (g === 'genre') {
-            n = el('div', 'genre-tag je-ts-chip je-ts-genre');
-            n.dataset.jeGenre = label.key;
-            n.title = label.name;
-            n.appendChild(genreGlyph(label.key));
-        } else if (g === 'status') {
-            n = el('div', 'status-tag status-tag--' + label.key + ' je-ts-chip je-ts-status');
-            n.dataset.jeStatus = label.key;
-            if (label.key === 'trending') {
-                // "#{rank} Today" with the rank in its own span, as the status module draws it.
-                const [before = '', after = ''] = T('#{rank} Today', { rank: '\u0001' }).split('\u0001');
-                const hash = before.endsWith('#') ? '#' : '';
-                n.append(before.slice(0, before.length - hash.length), el('span', 'status-tag-rank', hash + '3'), after);
-            } else n.textContent = ownOf(STATUS_SAMPLES, label.key) || label.name;
-        } else if (g === 'logos') {
-            n = el('span', 'je-logo-chip je-ts-chip je-ts-status', ownOf(LOGO_SAMPLES, label.key) || label.name);
-            n.dataset.jeLogoStyle = label.key;
-        } else if (g === 'custom') {
-            n = el('div', 'custom-tag je-ts-chip je-ts-custom');
-            n.dataset.jeCustom = label.key;
-            n.appendChild(el('span', 'custom-tag-text', label.name));
-        } else if (g === 'language' && label.key !== 'flag') {
-            n = languageSample(label);
-        } else {
-            n = flagChip('language-flag je-ts-chip je-ts-flag');
-            n.dataset.lang = 'gb';
-        }
-        return inline ? paint(n, g, effective(g, label.key)) : n;
-    }
-
-    const preview = createStylePreview({
-        box: () => need('#tagStylePreview'),
-        buildCss: () => JE.tagStyles?.buildCss,
-        ages: () => cat?.age || [],
-        ownColours: (g, l) => labelColours(labelKey(g, l)),
-        labelsOf, effective, hidden, productionChip,
-    });
-    function renderPreview(): void { preview.draw(); }
-
     function render(): void {
         if (!cat) return;
         renderPresets();
         renderTabs();
         renderGroup();
-        renderPreview();
     }
 
     /** Reads a stored colour object into {background, border, text}, normalised ('text' in version 2, 'color' in version 1). */

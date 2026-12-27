@@ -282,6 +282,18 @@ test('active streams: the panel takes the keyboard as it opens, and Escape or a 
   assert.ok(!isOpen(), 'a click beside it closes it'); assert.equal(h.document.activeElement, other, 'and keeps the focus where it went');
 });
 
+test('active streams: a title is loaded anew over a page of JE\'s that Jellyfin\'s router does not know, and left alone on its own page', async t => {
+  const h = streams(t, { api: async () => [playing()] }), opened = [], at = '/details?id=movie&serverId=s';
+  h.window.Emby = { Page: { showItem: id => opened.push(id), lastPath: at } };
+  h.JE.activeStreams.initialize(); await settle(); h.open(); await settle();
+  const press = () => { h.$('.je-as-card-title-link').click(); return [opened.splice(0), h.window.location.hash]; };
+  // Firefox: Requests or the Calendar kept the step back to its address from the router, which is still at the film and would load nothing.
+  h.window.location.hash = '#/calendar';
+  assert.deepEqual(press(), [[], `#!${at}`], 'Jellyfin sends this address on and loads the page');
+  h.window.location.hash = `#${at}`;
+  assert.deepEqual(press(), [['movie'], `#${at}`]);
+});
+
 test('active streams: Escape closes the panel from the page too, gives way to dialogs and text fields, and leaves no listener behind', async t => {
   const h = streams(t, { api: async () => [playing()] });
   const live = new Set();

@@ -1,10 +1,12 @@
 import { askPage, type SeerrCoreHost } from '../../host-core';
-import { askAtOnce, isAsked, isWaiting } from '../ask';
+import { liveFeature } from '../../../shared/live-feature';
+import { MEDIA_ASKED, askAtOnce, isAsked, isWaiting, type AskedDetail } from '../ask';
 import type { ChosenAdvancedOptions, SeerrUiFacade } from '../contract';
+import type { AdvancedPreset } from '../types';
 import { decodeCollectionParts, isRecord, isString, type CollectionPart } from '../decode';
 import { DISPLAY, MEDIA, getButtonConfig, isRequestable, resolveDisplayStatus, type DisplayStatus } from '../status';
 import { LOG_UI, RequestNotSentError, captureOrigin, classifyFailure, dialogTurn, errorBody, firstInstall, groupInternals, requestErrorText, translated } from '../runtime';
-import { autoApproveNotice, readAdvancedOptions } from '../advanced-options';
+import { autoApproveNotice, chosenServer, readAdvancedOptions } from '../advanced-options';
 import { escapeHtml } from '../../../../core/ui/escape-html';
 import { tmdbImage } from '../../../../core/tmdb-image';
 
@@ -26,8 +28,7 @@ export function installRequestModals(host: SeerrCoreHost): void {
     const ui: Partial<SeerrUiFacade> = JE.jellyseerrUI ||= {};
     const internals = groupInternals(JE);
     const posterNotFound = () => JE.cdn?.url?.('ibb', 'fdbkXQdP/jellyseerr-poster-not-found.png') ?? '';
-    // "Request as" is offered to administrators, who alone may list Seerr's users.
-    const showUser = () => !!JE.helpers?.isAdmin?.();
+    const showUser = () => !!JE.jellyseerrAPI?.canSetRequestUser?.();
 
     function addQuotaChip(modalElement: HTMLElement, mediaType: 'movie' | 'tv'): void {
         const body = modalElement.querySelector('.jellyseerr-modal-body');
@@ -36,9 +37,25 @@ export function installRequestModals(host: SeerrCoreHost): void {
 
     // The movie dialog on the page: a second press lands before the first one covers the button.
     let openMovie: string | null = null;
-    /** What was chosen for a movie that Seerr then did not take: its dialog opens with that again. */
-    const refused = new Map<string, ChosenAdvancedOptions>();
+    /** What was chosen for a movie, or a collection, that Seerr then did not take: its dialog opens with that again. */
+    const refused = new Map<string, AdvancedPreset & { films?: readonly number[] }>();
     JE.session?.onUserChange?.('seerr-refused-movie', () => { refused.clear(); });
+    /** Where no options are offered a press asks for a movie at once, without a window that would show whose request it is. */
+    function onAsked(event: Event): void {
+        const { mediaType, tmdbId, is4k, step } = (event as CustomEvent<AskedDetail>).detail, movie = `${tmdbId}:${is4k}`;
+        const former = refused.get(movie)?.requestedFor;
+        if (step !== 'asked' || mediaType !== 'movie' || !former || JE.jellyseerrAPI?.shouldShowAdvanced() !== false) return;
+        refused.delete(movie);
+        JE.jellyseerrModal?.sayOwnRequest?.(former.name);
+    }
+    liveFeature(JE, {
+        name: 'seerr-refused-movies', config: ['JellyseerrEnabled'],
+        enabled: () => JE.pluginConfig?.JellyseerrEnabled !== false,
+        start(undo) {
+            document.addEventListener(MEDIA_ASKED, onAsked);
+            undo(() => { document.removeEventListener(MEDIA_ASKED, onAsked); });
+        }
+    })();
 
     async function showMovieRequestModal(tmdbId: number | string, title: string, searchResultItem: unknown, is4k = false): Promise<void> {
         const modal = JE.jellyseerrModal;
@@ -50,8 +67,6 @@ export function installRequestModals(host: SeerrCoreHost): void {
         const origin = captureOrigin(host);
         const backdropPath = isRecord(searchResultItem) && isString(searchResultItem.backdropPath) ? searchResultItem.backdropPath : null;
         dialogTurn(JE); // A dialog still loading does not open above this one.
-        // Server options that failed to load: the request goes without them, to Seerr's default server.
-        let optionsFailed = false;
         const { modalElement, show } = modal.create({
             title: JE.t('jellyseerr_modal_title_movie'),
             subtitle: title,
@@ -59,32 +74,31 @@ export function installRequestModals(host: SeerrCoreHost): void {
             backdropPath,
             onClose: () => { if (openMovie === movie) openMovie = null; },
             onSave: (modalEl, _button, closeFn) => {
-                const settings = optionsFailed ? null : readAdvancedOptions(modalEl, 'movie');
-                if (!settings && !optionsFailed) {
+                const settings = readAdvancedOptions(modalEl, 'movie');
+                if (!settings) {
                     JE.toast?.(JE.t('jellyseerr_modal_toast_options_missing'), 3000);
                     return;
                 }
+                const former = { ...settings, server: chosenServer(modalEl, 'movie') };
                 closeFn();
                 if (!origin.current()) return;
                 refused.delete(movie);
                 askAtOnce(askPage(host), {
                     mediaType: 'movie', tmdbId, is4k, title,
-                    send: () => api.requestMedia(tmdbId, 'movie', settings ?? {}, is4k, searchResultItem),
-                    settled(made) { if (settings && !made) refused.set(movie, settings); }
+                    send: () => api.requestMedia(tmdbId, 'movie', settings, is4k, searchResultItem),
+                    settled(made) { if (!made) refused.set(movie, former); }
                 });
             }
         });
         openMovie = movie;
         show();
         addQuotaChip(modalElement, 'movie');
-        try {
-            const data = await api.fetchAdvancedRequestData('movie');
-            if (origin.current()) modal.populateAdvancedOptions(modalElement, data, 'movie', is4k, refused.get(movie) ?? null);
-        } catch (error) {
-            optionsFailed = true;
+        const data = await api.fetchAdvancedRequestData('movie').catch((error: unknown) => {
             console.error(`${LOG_UI} Failed to load advanced options:`, error);
             if (origin.current()) JE.toast?.(JE.t('jellyseerr_err_load_server_options'), 3000, { failed: true });
-        }
+            return null;
+        });
+        if (origin.current()) modal.populateAdvancedOptions(modalElement, data, 'movie', is4k, refused.get(movie) ?? null);
     }
 
     /**
@@ -93,7 +107,7 @@ export function installRequestModals(host: SeerrCoreHost): void {
      * closed takes with it what was not sent. (A browser asks before that, a phone does not.) What is left when the quota is
      * used up is taken back; one toast tells of all.
      */
-    function askForCollection(parts: readonly CollectionPart[], selected: readonly number[], settings: object): void {
+    function askForCollection(parts: readonly CollectionPart[], selected: readonly number[], settings: ChosenAdvancedOptions, notTaken: () => void): void {
         const origin = captureOrigin(host), page = askPage(host), api = JE.jellyseerrAPI;
         if (!api) return;
         // Override rules judge each movie by its own genres and language.
@@ -104,7 +118,7 @@ export function installRequestModals(host: SeerrCoreHost): void {
         const stay = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
         window.addEventListener('beforeunload', stay);
         const tellAll = async () => {
-            let text = `${JE.t('jellyseerr_toast_collection_requested') || 'Requested'} ${made} of ${selected.length} ${JE.t('jellyseerr_toast_movies') || 'movies'}`;
+            let text = JE.t('jellyseerr_toast_collection_requested_count', { count: made, total: selected.length });
             if (failures > 0) text += ' ' + JE.t('jellyseerr_toast_collection_failed_count', { count: failures });
             if (reason) text += ' ' + escapeHtml(reason);
             if (uncertain > 0) {
@@ -113,8 +127,11 @@ export function installRequestModals(host: SeerrCoreHost): void {
             JE.toast?.(text, 4000, { failed: failures + uncertain > 0 });
             if (quotaHit) await ui.showQuotaErrorDialog?.(quotaHit, 'movie');
         };
-        if (selected.length > 1) JE.toast?.(`${JE.t('jellyseerr_btn_requesting') || 'Requesting'} ${selected.length} ${JE.t('jellyseerr_toast_movies') || 'movies'}`, 4000);
+        if (selected.length > 1) JE.toast?.(JE.t('jellyseerr_toast_collection_requesting', { count: selected.length }), 4000);
         for (const id of selected) {
+            // (For who was chosen here: the choice of its own window is over, unless this one is not taken either.)
+            const film = `${id}:false`, former = settings.requestedFor && refused.get(film);
+            if (former) refused.delete(film);
             const part = partById.get(id), turn = last.catch(() => undefined);
             const answer = last = turn.then(() => {
                 if (--unsent === 0) window.removeEventListener('beforeunload', stay);
@@ -124,7 +141,9 @@ export function installRequestModals(host: SeerrCoreHost): void {
             });
             // (Its film can be on its way from a card already: this one is counted all the same.)
             answer.then(() => { made++; }, error => {
+                if (former && origin.current()) refused.set(film, former);
                 if (quotaHit || !origin.current()) return;
+                notTaken();
                 // Once the quota is hit every remaining request fails too.
                 if (ui.isQuotaError?.(error)) { quotaHit = error; return; }
                 if (classifyFailure(error, true) === 'uncertain') uncertain++;
@@ -141,6 +160,7 @@ export function installRequestModals(host: SeerrCoreHost): void {
         const modal = JE.jellyseerrModal;
         const api = JE.jellyseerrAPI;
         if (!modal || !api) return;
+        const collection = `collection:${collectionId}`;
         const origin = captureOrigin(host);
         const myTurn = dialogTurn(JE);
         const label = (key: string, fallback: string) => JE.t(key) || fallback;
@@ -176,11 +196,17 @@ export function installRequestModals(host: SeerrCoreHost): void {
             JE.toast?.(JE.t('jellyseerr_toast_no_movies_in_collection'), 4000);
             return;
         }
-        const rows = parts.map(movie => {
+        const { own } = askPage(host);
+        const stateOf = (movie: CollectionPart) => {
             const hasActiveDownloads = (movie.mediaInfo?.downloadStatus?.length ?? 0) > 0;
             // (One that was just asked for from its card is not asked for twice.)
-            const { own } = askPage(host), status = isAsked(own, 'movie', movie.id, false) ? MEDIA.PROCESSING : movie.mediaInfo?.status;
-            const requestable = isRequestable(status, hasActiveDownloads);
+            const status = isAsked(own, 'movie', movie.id, false) ? MEDIA.PROCESSING : movie.mediaInfo?.status;
+            return { status, hasActiveDownloads, requestable: isRequestable(status, hasActiveDownloads) };
+        };
+        // (Once none of them can be requested any more, the window opens as if it were the first time, and not with nothing ticked.)
+        const before = refused.get(collection)?.films, films = parts.some(movie => before?.includes(movie.id) && stateOf(movie).requestable) ? before : undefined;
+        const rows = parts.map(movie => {
+            const { status, hasActiveDownloads, requestable } = stateOf(movie);
             const display = resolveDisplayStatus(status, hasActiveDownloads);
             const statusClass = requestable ? 'not-requested' : ROW_CLASSES[display] ?? 'not-requested';
             const statusText = requestable ? label('jellyseerr_season_status_not_requested', 'Not Requested')
@@ -194,12 +220,12 @@ export function installRequestModals(host: SeerrCoreHost): void {
                            class="jellyseerr-collection-checkbox"
                            id="movie-${escapeHtml(movie.id)}"
                            data-tmdb-id="${escapeHtml(movie.id)}"
-                           ${requestable ? 'checked' : 'disabled'}>
+                           ${!requestable ? 'disabled' : !films || films.includes(movie.id) ? 'checked' : ''}>
                     <img referrerpolicy="no-referrer" src="${escapeHtml(poster)}" alt="${escapeHtml(movie.title ?? '')}" class="jellyseerr-collection-movie-poster">
-                    <div class="jellyseerr-collection-movie-details">
-                        <div class="title">${escapeHtml(movie.title ?? '')}</div>
-                        <div class="year">${escapeHtml(Number.isNaN(year) ? '' : year)}</div>
-                    </div>
+                    <label class="jellyseerr-collection-movie-details" for="movie-${escapeHtml(movie.id)}">
+                        <span class="title">${escapeHtml(movie.title ?? '')}</span>
+                        <span class="year">${escapeHtml(Number.isNaN(year) ? '' : year)}</span>
+                    </label>
                     <div class="jellyseerr-season-status jellyseerr-season-status-${escapeHtml(statusClass)}">${escapeHtml(statusText)}</div>
                 </div>
             `;
@@ -217,8 +243,6 @@ export function installRequestModals(host: SeerrCoreHost): void {
             </div>
             ${showAdvanced ? modal.createAdvancedOptionsHTML('movie', { showUser: showUser() }) : ''}
         `;
-        // Server options that failed to load: the requests go without them, to Seerr's default server.
-        let optionsFailed = false;
         const backdrop = isString(details.backdrop_path) && details.backdrop_path ? details.backdrop_path
             : isString(details.backdropPath) ? details.backdropPath : null;
         const instance = modal.create({
@@ -230,7 +254,7 @@ export function installRequestModals(host: SeerrCoreHost): void {
             onClose: () => { closed = true; },
             onSave: (modalEl, _button, closeFn) => {
                 if (!origin.current()) { closeFn(); return; }
-                const chosen = showAdvanced && !optionsFailed ? readAdvancedOptions(modalEl, 'movie') : {};
+                const chosen = readAdvancedOptions(modalEl, 'movie');
                 if (!chosen) {
                     JE.toast?.(label('jellyseerr_modal_toast_options_missing', 'Please select all options'), 3000);
                     return;
@@ -242,18 +266,22 @@ export function installRequestModals(host: SeerrCoreHost): void {
                     JE.toast?.(label('jellyseerr_modal_toast_select_movie', 'Please select at least one movie'), 3000);
                     return;
                 }
+                const former = { ...chosen, server: chosenServer(modalEl, 'movie'), films: selected };
                 closeFn();
-                askForCollection(parts, selected, chosen);
+                refused.delete(collection);
+                askForCollection(parts, selected, chosen, () => { refused.set(collection, former); });
             }
         });
         instance.show(standIn);
+        const former = refused.get(collection)?.requestedFor;
+        if (!showAdvanced && former) modal.sayOwnRequest?.(former.name);
         // The movies can be chosen while the server options load.
-        const options = advancedData?.then(data => {
-            if (origin.current()) modal.populateAdvancedOptions(instance.modalElement, data, 'movie', false);
-        }).catch(error => {
-            optionsFailed = true;
+        const options = advancedData?.catch((error: unknown) => {
             console.error('Failed to load advanced options:', error);
             if (!closed && origin.current()) JE.toast?.(JE.t('jellyseerr_err_load_server_options'), 3000, { failed: true });
+            return null;
+        }).then(data => {
+            if (origin.current()) modal.populateAdvancedOptions(instance.modalElement, data, 'movie', false, refused.get(collection) ?? null);
         });
         const selectAll = instance.modalElement.querySelector('#jellyseerr-select-all-movies');
         const list = instance.modalElement.querySelector('.jellyseerr-collection-list');

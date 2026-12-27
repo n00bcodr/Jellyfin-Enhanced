@@ -143,6 +143,8 @@ export interface LoaderNamespace extends Partial<Record<FeatureInitializer, Hook
     discoveryEntry?: { isSectionPage?(): boolean };
     helpers?: LoaderHelpers;
     nativeTabs?: { register?(id: string, title: string, render: (panel: HTMLElement) => void, icon?: string, prepare?: (opened: boolean) => void): void; unregister?(id: string): void };
+    /** features/chrome/plugin-menus.ts, of the `dashboard` group. */
+    redrawPluginMenus?: (tabs: { placed: boolean; leave(): void } | null, links: boolean) => void;
     /** How the page follows a change (docs/rewrite/live.md). */
     live?: Live;
     /** features/settings/inheritance.ts: settings that follow the administrator until the user sets them. */
@@ -157,16 +159,15 @@ interface LoaderWindow extends Window {
     ApiClient?: LoaderClient;
     __JE_BOOTSTRAP_CONTRACT__?: Partial<BootstrapValidator>;
 }
-const loaderWindow = (): LoaderWindow => window;
 
 /** Publish the namespace; everything else receives it as an explicit dependency. */
 export function installNamespace(namespace: LoaderNamespace): LoaderNamespace {
-    loaderWindow().JellyfinEnhanced = namespace;
+    (window as LoaderWindow).JellyfinEnhanced = namespace;
     return namespace;
 }
 /** The live global, because the translator must follow a replaced namespace. */
-export const liveNamespace = (): LoaderNamespace | undefined => loaderWindow().JellyfinEnhanced;
-export const optionalClient = (): LoaderClient | undefined => loaderWindow().ApiClient;
+export const liveNamespace = (): LoaderNamespace | undefined => (window as LoaderWindow).JellyfinEnhanced;
+export const optionalClient = (): LoaderClient | undefined => (window as LoaderWindow).ApiClient;
 export function client(): LoaderClient {
     const api = optionalClient();
     if (!api) throw new Error('Jellyfin ApiClient is not available');
@@ -178,7 +179,7 @@ export const read = (path: string, api: LoaderClient = client(), dataType: 'json
 
 /** The validator global is untrusted until all three parsers are present. */
 export function readBootstrapValidator(): BootstrapValidator | null {
-    const contract = loaderWindow().__JE_BOOTSTRAP_CONTRACT__;
+    const contract = (window as LoaderWindow).__JE_BOOTSTRAP_CONTRACT__;
     const { parseBootstrap, parseSettingsDocument, parseBookmarkDocument } = contract ?? {};
     if (typeof parseBootstrap !== 'function' || typeof parseSettingsDocument !== 'function'
         || typeof parseBookmarkDocument !== 'function') return null;

@@ -68,6 +68,28 @@ test('a group whose rule turns true on a navigation loads alone, initializes onc
   assert.equal(only(boot.log, 'init:initializeQualityTags').length, 1, 'a group loaded later does not re-run the boot groups\' initializers');
 });
 
+/** A module whose features `paths` throw as they start; the rest of `module` is as it was. */
+const broken = (module, ...paths) => (JE, boot) => {
+  module?.(JE, boot);
+  for (const path of paths) {
+    const at = path.split('.'), name = at.pop(), owner = at.reduce((from, part) => from[part] ??= {}, JE);
+    owner[name] = () => { boot.log.push(`threw:${path}`); throw new Error(`${path} is broken`); };
+  }
+};
+
+test('a feature that throws as it starts takes no other with it, at the start of the page or on a later one, and the console names it', async t => {
+  const boot = basic(t, { manifest: [...BASIC_MANIFEST, 'fake/elsewhere-1.js'], groups: [...BASIC_GROUPS, { id: 'elsewhere', modules: ['fake/elsewhere-1.js'] }],
+    publicConfig: { HiddenContentEnabled: true, ShowReviews: true, ElsewhereEnabled: true },
+    modules: { ...BASIC_MODULES, 'fake/core-1.js': broken(null, 'themer.init', 'initializeEnhancedScript'), 'fake/tags-1.js': broken(BASIC_MODULES['fake/tags-1.js'], 'initializeQualityTags'),
+      'fake/elsewhere-1.js': broken(null, 'initializeElsewhereScript') },
+    expectedConsoleErrors: [/themer\.init.*is broken/, /initializeEnhancedScript.*is broken/, /initializeQualityTags.*is broken/, /initializeElsewhereScript.*is broken/] });
+  await boot.booted();
+  const starts = () => boot.log.filter(entry => /^(init|threw):/.test(entry));
+  assert.deepEqual(starts(), ['threw:themer.init', 'threw:initializeEnhancedScript', 'threw:initializeQualityTags', 'init:tagPipeline.initialize', 'init:initializeHiddenContent']);
+  await boot.navigate('#/details?id=1');
+  assert.deepEqual(starts().slice(5), ['threw:initializeElsewhereScript', 'init:initializeReviewsScript']);
+});
+
 // The Seerr chain (after), and the settings panel's companion (with).
 const CHAIN_GROUPS = [
   { id: 'tags', modules: ['fake/tags-1.js'] },
@@ -722,6 +744,17 @@ test('a user switch with the tags group already loaded restarts the incoming use
   // Nothing new to load; the re-initialization list restarts the renderer with user B's settings, as it always has.
   assert.deepEqual(boot.asked, ['core,tags']);
   assert.deepEqual(boot.log.slice(before), [...starts.filter(start => start !== 'initializeGenreTags').map(start => `init:${start}`), 'user-data-loaded:user-b']);
+});
+
+test('a feature that throws as a switched-in user\'s starts takes neither the next nor the user\'s data with it', async t => {
+  const boot = switching(t, { userSettings: () => ({ QualityTagsEnabled: true, GenreTagsEnabled: true }),
+    modules: { ...BASIC_MODULES, 'fake/tags-1.js': broken(BASIC_MODULES['fake/tags-1.js'], 'initializeQualityTags', 'initializePauseScreen') },
+    expectedConsoleErrors: [/initializeQualityTags.*is broken/, /initializePauseScreen.*is broken/] });
+  await boot.booted();
+  const before = boot.log.length, loaded = dataLoaded(boot);
+  boot.switchUser('user-b');
+  assert.equal(await loaded, 'user-b');
+  assert.deepEqual(boot.log.slice(before), ['threw:initializeQualityTags', 'init:initializeGenreTags', 'threw:initializePauseScreen', 'user-data-loaded:user-b']);
 });
 
 test('a user switch starts the pause screen again with the incoming user\'s settings, once', async t => {

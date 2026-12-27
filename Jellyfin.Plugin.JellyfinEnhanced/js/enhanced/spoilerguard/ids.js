@@ -91,6 +91,18 @@
       set isLoadOk(value) {
         registry.isLoadOk = value;
       },
+      get isDamaged() {
+        return required("isDamaged");
+      },
+      set isDamaged(value) {
+        registry.isDamaged = value;
+      },
+      get startAnew() {
+        return required("startAnew");
+      },
+      set startAnew(value) {
+        registry.startAnew = value;
+      },
       get isLoaded() {
         return required("isLoaded");
       },

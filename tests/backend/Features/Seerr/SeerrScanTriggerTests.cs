@@ -8,19 +8,21 @@ namespace JE.Tests.Features.Seerr;
 [Collection("Plugin singleton")]
 public class SeerrScanTriggerTests
 {
-    // New library items are counted for a while before Seerr is told; by then the integration may be switched off.
+    // New library items are counted for a while before Seerr is told; by then the integration, or this alone, may be switched off.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AScanWaitingToBeStartedIsNotStartedOnceSeerrIsSwitchedOff(bool enabled)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task AScanWaitingToBeStartedIsNotStartedOnceItIsSwitchedOff(bool seerr, bool trigger)
     {
         using var f = new ApiPluginFixture();
-        f.Plugin.Configuration.JellyseerrEnabled = enabled;
+        f.Plugin.Configuration.JellyseerrEnabled = seerr;
+        f.Plugin.Configuration.TriggerSeerrScanOnItemAdded = trigger;
         f.Plugin.Configuration.JellyseerrUrls = "http://seerr.test";
         f.Plugin.Configuration.JellyseerrApiKey = "test";
         using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(Started)));
         await Scan(f, transport);
-        Assert.Equal(enabled ? 1 : 0, transport.Calls);
+        Assert.Equal(seerr && trigger ? 1 : 0, transport.Calls);
     }
 
     // The log is all an administrator has to see why new titles do not turn up in Seerr.
@@ -31,6 +33,7 @@ public class SeerrScanTriggerTests
     {
         using var f = new ApiPluginFixture();
         f.Plugin.Configuration.JellyseerrEnabled = true;
+        f.Plugin.Configuration.TriggerSeerrScanOnItemAdded = true;
         f.Plugin.Configuration.JellyseerrUrls = "http://seerr.test";
         f.Plugin.Configuration.JellyseerrApiKey = "test";
         using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(answer)));

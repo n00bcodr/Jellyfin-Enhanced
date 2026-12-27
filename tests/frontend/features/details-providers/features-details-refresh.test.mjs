@@ -5,12 +5,13 @@ import assert from 'node:assert/strict';
 import { createHarness, deferred, englishT, jsonResponse } from '../../helpers/harness.mjs';
 import { everyPageCore } from '../../helpers/every-page-core.mjs';
 import { advance, settle } from '../../helpers/runtime/clock.mjs';
+import { tabsOfOneBrowser } from '../../helpers/tabs.mjs';
 
 // ── Watch progress ────────────────────────────────────────────────────────
-function progressPage(t, { socket = true, answer } = {}) {
+function progressPage(t, { socket = true, answer, globals } = {}) {
   let progress = 20, epoch = 0, requests = 0;
   const messages = new Set(), navigations = [], userChanges = [];
-  const h = createHarness({ url: 'http://jellyfin.test/web/index.html#/details?id=film',
+  const h = createHarness({ url: 'http://jellyfin.test/web/index.html#/details?id=film', globals,
     html: '<div id="itemDetailPage"><div id="row"></div></div>',
     apiClient: socket ? { subscribe: (types, callback) => {
       const entry = { types: [...types], callback }; messages.add(entry); return () => messages.delete(entry); } } : {},
@@ -40,6 +41,15 @@ test('watch progress: the chip on the open page follows a change of the watched 
   assert.match(h.chip().textContent, /100%/);
   assert.equal(h.row.querySelectorAll('.mediaInfoItem-watchProgress').length, 1);
   assert.match(h.row.querySelector('.mediaInfoItem-fileSize').textContent, /1.*GB/, 'the file size is left alone');
+});
+test('watch progress: the chip follows in every tab of the browser, though Jellyfin tells one', async t => {
+  const globals = { BroadcastChannel: tabsOfOneBrowser() }, told = progressPage(t, { globals }), other = progressPage(t, { globals });
+  await told.show(); await other.show();
+  told.progress = other.progress = 100; await told.userDataChanged();
+  assert.match(told.chip().textContent, /100%/); assert.match(other.chip().textContent, /100%/);
+  assert.deepEqual([told.requests, other.requests], [2, 2]);
+  told.switchUser(); other.switchUser();
+  assert.equal(globals.BroadcastChannel.open, 0);
 });
 test('watch progress: a page restored after playback, and a new visit, show the new progress', async t => {
   const h = progressPage(t); await h.show();
@@ -342,18 +352,36 @@ test('release dates: a failing TMDB proxy is asked once per page, not after ever
 });
 
 // ── Random ────────────────────────────────────────────────────────────────
-function random(t, settings) {
+function random(t, settings, titles = []) {
   const paths = [];
   const h = createHarness({ html: '<div id="tray"></div>',
     apiClient: { getItem: async () => ({ Id: 'list', Type: 'Playlist', Name: 'List' }),
-      ajax: async ({ url }) => { paths.push(new URL(url)); return { Items: [] }; } },
+      ajax: async ({ url }) => { paths.push(new URL(url)); return { Items: titles }; } },
     JE: { core: everyPageCore(), currentSettings: { randomButtonEnabled: true, randomIncludeMovies: true, randomSourceId: 'list', ...settings }, t: key => key, toast() {}, icon: () => '', IconName: { ERROR: 'error' }, escapeHtml: text => text,
       helpers: { getHeaderButtonTray: () => h.document.getElementById('tray') } } });
   t.after(() => h.close());
-  h.expectConsoleError(/Error fetching random item/);
+  if (!titles.length) h.expectConsoleError(/Error fetching random item/);
   h.load('enhanced/features-random-button.js'); h.JE.addRandomButton();
-  return { async filters() { h.document.getElementById('randomItemButton').click(); await advance(1000); return paths.map(url => url.searchParams.get('Filters')); } };
+  const press = async () => { h.document.getElementById('randomItemButton').click(); await advance(1000); };
+  return { h, press, async filters() { await press(); return paths.map(url => url.searchParams.get('Filters')); } };
 }
+test('random: the same title drawn again over a page of JE\'s is loaded anew, also when Jellyfin\'s router still stands at it', async t => {
+  const { h, press } = random(t, {}, [{ Id: 'film', Type: 'Movie' }]), opened = [];
+  // Firefox: Requests kept the step back to its address from the router, which is still at the film and would load nothing.
+  h.window.Emby = { Page: { show: path => { opened.push(path.replace('#', '')); }, lastPath: '/details?id=film&serverId=server-a' } };
+  h.window.location.hash = '#/downloads'; await press();
+  assert.deepEqual([opened, h.window.location.hash], [[], '#!/details?id=film&serverId=server-a'], 'Jellyfin sends this address on and loads the page');
+  h.window.location.hash = `#${h.window.Emby.Page.lastPath = '/home'}`; await press();
+  assert.deepEqual(opened, ['/details?id=film&serverId=server-a']);
+});
+// Random's own address, that of a card on Home, and that of a Seerr card.
+for (const at of ['/details?id=film&serverId=server-a', '/details?id=film&serverId=server-a&context=home', '/details?id=film'])
+test(`random: a title drawn while its page is open (${at}) is loaded anew in its own place, so one press of Back leaves it`, async t => {
+  const { h, press } = random(t, {}, [{ Id: 'film', Type: 'Movie' }]);
+  h.window.Emby = { Page: { show() {}, lastPath: at } }; h.window.location.hash = `#${at}`;
+  const entries = h.window.history.length; await press();
+  assert.deepEqual([h.window.location.hash, h.window.history.length - entries], [`#!${at}`, 0]);
+});
 test('random: with "unwatched only" the server picks among unwatched titles, in the source and in the library', async t => {
   assert.deepEqual(await random(t, { randomUnwatchedOnly: true }).filters(), ['IsUnplayed', 'IsUnplayed']);
   assert.deepEqual(await random(t, {}).filters(), [null, null]);

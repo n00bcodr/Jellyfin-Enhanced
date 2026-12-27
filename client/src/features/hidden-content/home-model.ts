@@ -1,6 +1,8 @@
 import { normalizeId } from './model';
 export type HomeSurface='continuewatching'|'nextup';
 export interface RemoveTarget {itemId:string;surface:HomeSurface;card:HTMLElement;name:string}
+/** Several removed together share it. `failure`: the person knows that not all worked. `anew`: they were asked to start the damaged list anew; undefined when that could not be asked. */
+export interface Told {failure:boolean;anew?:Promise<boolean|undefined>}
 export interface SurfaceConfig {path:string;labelKey:string;nameKey:string;successKey:string}
 export interface HomeSurfaceApi {
  showNotification(message:string,type?:string):void;
@@ -8,8 +10,8 @@ export interface HomeSurfaceApi {
  buildNativeActionSheetItem(scroller:HTMLElement,options:{dataId:string;icon:string;text:string}):HTMLButtonElement;
  fitRemoveItemToMenu(button:HTMLElement,scroller:HTMLElement):void;
  /** Several removed together share `told`: when they fail, one sentence says so. */
- removeFromHomeSurface(itemId:string,surface:string,card?:HTMLElement|null,told?:{failure:boolean}):Promise<boolean>;
- closeOpenActionSheet():boolean;getActiveActionSheetScroller():HTMLElement|null;
+ removeFromHomeSurface(itemId:string,surface:string,card?:HTMLElement|null,told?:Told):Promise<boolean>;
+ getActiveActionSheetScroller():HTMLElement|null;
 }
 export function isHomeSurface(value:unknown):value is HomeSurface {return value==='continuewatching'||value==='nextup';}
 /**

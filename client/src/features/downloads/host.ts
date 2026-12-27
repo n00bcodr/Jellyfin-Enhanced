@@ -19,14 +19,14 @@ export interface DownloadsHost {
  cdn:{selfhst(path:string):string};themer?:{getThemeVariables():{primaryAccent?:string}};
  helpers:{clearAvatarObjectUrlCache(force?:boolean):void;hydrateAvatarImages(container:Element):void;isAdmin():boolean;isActiveTabContainer(element:HTMLElement):boolean;onSidebarRebuilt(name:string,selector:string,callback:()=>void):unknown;onNavigate?(callback:()=>void):()=>void;observeTabContainers:ObserveTabContainers<unknown>};
  nativeTabs:{register(name:string,title:string,callback:(panel:HTMLElement)=>void,icon:string):void};
- core:{api:{manager?:{clearCacheMatching?(pattern:string):void};plugin(path:string,options?:{method?:string;body?:unknown;skipRetry?:boolean;skipCache?:boolean;timeoutMs?:number;signal?:AbortSignal;priority?:string;givesWay?:boolean}):Promise<unknown>};ui:{isTvLayout():boolean;skeletonGrid(count:number):HTMLElement;injectCss(id:string,css:string):void};navigation:{onNavigate(callback:()=>void):()=>void};lifecycle:{register(name:string):{track<T extends number|AbortController|(()=>void)>(resource:T):T;untrack(resource:number|AbortController|(()=>void)):void}}};
+ core:{api:{manager?:{clearCacheMatching?(pattern:string):void};plugin(path:string,options?:{method?:string;headers?:Record<string,string>;body?:unknown;skipRetry?:boolean;skipCache?:boolean;timeoutMs?:number;signal?:AbortSignal;priority?:string;givesWay?:boolean}):Promise<unknown>};ui:{isTvLayout():boolean;skeletonGrid(count:number):HTMLElement;injectCss(id:string,css:string):void};navigation:{onNavigate(callback:()=>void):()=>void};lifecycle:{register(name:string):{track<T extends number|AbortController|(()=>void)>(resource:T):T;untrack(resource:number|AbortController|(()=>void)):void}}};
 }
 export interface DownloadsWindow extends Window {JellyfinEnhanced?:DownloadsHost;ApiClient?:DownloadsApi;Emby?:{Page?:{showItem(id:string):void}};Dashboard?:{confirm?(text:string,title:string,callback:(ok:boolean)=>void):void}}
 /** downloads' own slots (frontend.md §2.3): the facades it publishes on JE and its JE.internals slot. */
 export type DownloadsOwn = Pick<DownloadsHost,'downloadsPage'|'initializeDownloadsPage'|'requestsTabBadge'> & DownloadsHost['internals'];
 /** Other features' facades downloads reads, read at call time (their owners may load later or not at all). */
 export interface DownloadsPeers {
- jellyseerrAPI:{resolveJellyseerrBaseUrl?():string;fetchAdvancedRequestData?(mediaType:string):Promise<unknown>;fetchTvShowDetails?(tmdbId:number):Promise<unknown>};
+ jellyseerrAPI:{resolveJellyseerrBaseUrl?():string;fetchAdvancedRequestData?(mediaType:string):Promise<unknown>;fetchTvShowDetails?(tmdbId:number):Promise<unknown>;checkUserStatus?(options?:{again?:boolean}):Promise<unknown>;canSetRequestUser?():boolean};
  /** The Seerr request dialog, for "Approve with options": a stand-in until its group loads, which ensureLoaded loads. */
  jellyseerrModal:SeerrRequestDialog;
  hiddenContent:{filterRequestItems<T>(items:T[]):T[]};
@@ -38,7 +38,7 @@ export interface SeerrRequestDialog {
  /** `loading`: placeholders until another dialog takes its place (`show(standIn)`). */
  create?(options:{title:string;subtitle:string;bodyHtml:string;buttonText?:string;loading?:boolean;onSave(modal:HTMLElement,button:HTMLButtonElement,close:()=>void):unknown;onClose?():void}):RequestDialog;
  createAdvancedOptionsHTML?(prefix:string,options?:{showUser?:boolean;isAnime?:boolean}):string;
- populateAdvancedOptions?(modal:HTMLElement,data:unknown,prefix:string,is4k?:boolean,preset?:{serverId?:number|undefined;profileId?:number|undefined;rootFolder?:string|undefined;tags?:readonly number[]|undefined;userId?:number|undefined},options?:{isAnime?:boolean}):void;
+ populateAdvancedOptions?(modal:HTMLElement,data:unknown,prefix:string,is4k?:boolean,preset?:{serverId?:number|undefined;profileId?:number|undefined;rootFolder?:string|undefined;tags?:readonly number[]|undefined;userId?:number|undefined;requestedFor?:{jellyfinUserId:string|null;name:string}|undefined},options?:{isAnime?:boolean}):void;
  isAnimeMedia?(details:unknown):boolean;
  readAdvancedOptions?(root:ParentNode,prefix:string):object|null;
 }

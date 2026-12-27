@@ -8,6 +8,7 @@ import { firstInstall, isAbortError } from './runtime';
 import { installRequestClicks } from './request-clicks';
 import type { LiveChange, Undo } from '../../../core/live';
 import { liveFeature } from '../../shared/live-feature';
+import { measureAgain } from '../../shared/scroller';
 import { escapeHtml } from '../../../core/ui/escape-html';
 
 const LOG = '🪼 Jellyfin Enhanced: Seerr:';
@@ -187,6 +188,7 @@ export function installSearch(host: SeerrCoreHost): void {
                     if (built) container.appendChild(built);
                 }
             });
+            measureAgain(container);
         }
         function renderWhenQuiet(query: string, apply: () => void): void {
             pendingRender = { query, apply };
@@ -494,6 +496,7 @@ export function installSearch(host: SeerrCoreHost): void {
                     if (card) itemsContainer.appendChild(card);
                 }
                 ui.updateJellyseerrResults?.(results, isJellyseerrActive, jellyseerrUserFound, itemsContainer);
+                measureAgain(itemsContainer);
                 if (searchHasMore) setupSearchInfiniteScroll(query);
                 else if (results.length === 0) ui.clearInjectedSearchResults?.(); // no row, as for a search that finds nothing
             } catch (error) {

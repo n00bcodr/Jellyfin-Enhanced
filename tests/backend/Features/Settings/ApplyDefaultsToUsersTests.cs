@@ -86,8 +86,23 @@ public class ApplyDefaultsToUsersTests
         Assert.Equal((1, false), (kept.Items.Count, kept.Settings.Enabled));
     }
 
+    // One value that does not fit costs only its own field, so this user is no longer passed over.
+    [Fact]
+    public void ApplyingOneSettingReachesAUserWithOneWrongValueAndKeepsTheRest()
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.ShowFileSizes = true;
+        const string Stored = "{\"PauseScreenDelaySeconds\":\"abc\",\"DisplayLanguage\":\"de\"}";
+        Write(f, Good, "settings.json", Stored);
+        Assert.Empty(Ids(Body(Controller(f).ApplyUserSettings(new() { Properties = ["ShowFileSizes"] })), "skippedUserIds"));
+        var settings = f.Core.Manager.GetUserConfiguration<JellyfinEnhancedUserSettings>(Good, "settings.json");
+        Assert.Equal((true, "de", 5), (settings.ShowFileSizes, settings.DisplayLanguage, settings.PauseScreenDelaySeconds));
+        Assert.Equal(Stored, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.Combine(f.Core.ConfigRoot, Good), "*.corrupt-*"))));
+    }
+
+    // An empty file stays, too: at the next page load its owner gets all the administrator's defaults, not this one beside JE's own.
     [Theory]
-    [InlineData("settings.json", "ShowFileSizes", "{\"PauseScreenDelaySeconds\":\"abc\",\"DisplayLanguage\":\"de\"}")]
+    [InlineData("settings.json", "ShowFileSizes", "")]
     [InlineData("settings.json", "ShowFileSizes", "{broken")]
     [InlineData("hidden-content.json", "HiddenContentDefaultEnabled", "{broken")]
     public void ApplyingOneSettingLeavesAnUnreadableFileInPlaceAndSkipsThatUser(string file, string property, string broken)

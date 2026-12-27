@@ -1027,7 +1027,7 @@ public class TagCacheIdleTests
         using var server = new Server();
         var cache = server.Start();
         using var monitor = new TagCacheMonitor(server.Library.Mock.Object, cache, server.Fixture.Core.Logger);
-        var task = new BuildTagCacheTask(cache, monitor, server.Fixture.Core.Logger);
+        var task = new BuildTagCacheTask(cache, monitor, server.Fixture.Core.Logger, null!);
         var progress = new Progress<double>();
 
         await task.ExecuteAsync(progress, CancellationToken.None);

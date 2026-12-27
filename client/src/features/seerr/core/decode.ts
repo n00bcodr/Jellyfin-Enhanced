@@ -59,7 +59,7 @@ const mediaInfoChecks: Checks<SeerrMediaInfo> = {
     downloadStatus4k: nullable(listOf(isDownload)),
     requests: nullable(listOf(value => matches<SeerrRequestSummary>(value, requestSummaryChecks)))
 };
-const isMediaInfo = (value: unknown): value is SeerrMediaInfo => matches<SeerrMediaInfo>(value, mediaInfoChecks);
+export const isMediaInfo = (value: unknown): value is SeerrMediaInfo => matches<SeerrMediaInfo>(value, mediaInfoChecks);
 const collectionChecks: Checks<SeerrCollectionRef> = {
     id: nullable(isNumber), name: nullable(isString), posterPath: nullable(isString), backdropPath: nullable(isString)
 };
@@ -118,8 +118,8 @@ const autoApproveChecks: Checks<AutoApprove> = {
 };
 const userStatusChecks: Checks<UserStatus> = {
     active: isBoolean, userFound: isBoolean, reason: optional(isString), message: optional(isString),
-    jellyseerrUserId: optional(either(isString, isNumber)), canRequestAdvanced: optional(isBoolean), canViewIssues: nullable(isBoolean),
-    autoApprove: nullable(value => matches<AutoApprove>(value, autoApproveChecks))
+    jellyseerrUserId: optional(either(isString, isNumber)), canRequestAdvanced: optional(isBoolean), canSetRequestUser: nullable(isBoolean), canViewIssues: nullable(isBoolean),
+    autoApprove: nullable(value => matches<AutoApprove>(value, autoApproveChecks)), seerr: optional(isString)
 };
 export const isUserStatus = (value: unknown): value is UserStatus => matches<UserStatus>(value, userStatusChecks);
 
@@ -167,7 +167,7 @@ const requestableUserChecks: Checks<RequestableUser> = {
     id: isNumber, displayName: nullable(isString), username: nullable(isString), jellyfinUserId: nullable(isString)
 };
 /** "Request as" users, keeping only the fields the list shows (Seerr's user list carries emails and permissions). */
-function decodeRequestableUsers(value: unknown): RequestableUser[] {
+export function decodeRequestableUsers(value: unknown): RequestableUser[] {
     if (!Array.isArray(value)) return [];
     return value.filter((entry): entry is RequestableUser => matches<RequestableUser>(entry, requestableUserChecks))
         .map(({ id, displayName, username, jellyfinUserId }) => ({ id, displayName: displayName ?? null, username: username ?? null, jellyfinUserId: jellyfinUserId ?? null }));
@@ -216,7 +216,8 @@ export function decodeAdvancedData(value: unknown): AdvancedRequestData {
     }
     return {
         servers, tags: Array.isArray(value.tags) ? value.tags.filter(isNumber) : [], users: decodeRequestableUsers(value.users),
-        currentUserId: isNumber(value.currentUserId) ? value.currentUserId : null
+        ...(value.moreUsers === true ? { moreUsers: true } : {}),
+        currentUserId: isNumber(value.currentUserId) ? value.currentUserId : null, ...(isString(value.seerr) ? { seerr: value.seerr } : {})
     };
 }
 

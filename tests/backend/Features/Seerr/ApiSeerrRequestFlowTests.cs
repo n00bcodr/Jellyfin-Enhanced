@@ -113,6 +113,45 @@ public class ApiSeerrRequestFlowTests
         Task<IActionResult> Send() => seasonsRoute ? f.Controller.RequestTvSeasons(1399, body) : f.Controller.JellyseerrRequest(body);
     }
 
+    // "Request as": the title comes for the person chosen, so theirs is the guard. Seerr's answer says whose request it is.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARequestForSomebodyGuardsTheTitleForThemAndNotForWhoeverPressed(bool seasonsRoute)
+    {
+        IUserManager? users = null;
+        using var f = new ApiSeerrTests.SeerrFixture((_, u) => { users = u; return [Mock.Of<ILibraryManager>()]; });
+        foreach (var id in new[] { f.UserId, f.OtherUserId })
+            Mock.Get(users!).Setup(u => u.GetUserById(id)).Returns(new Jellyfin.Database.Implementations.Entities.User("viewer", "default", "default") { Id = id });
+        var config = f.Plugin.Plugin.Configuration;
+        config.SpoilerBlurEnabled = true;
+        config.SpoilerAutoEnableOnSeerrRequest = true;
+        var bob = $"\"id\":38,\"displayName\":\"Bob\",\"jellyfinUserId\":\"{f.OtherUserId:N}\"";
+        const string Local = "\"id\":5,\"displayName\":\"Local\",\"jellyfinUserId\":null";
+
+        // Without the right to choose somebody nothing is written into another person's file, whatever Seerr made of it.
+        await Send(1, bob, new { mediaType = "tv", mediaId = 1, seasons = new[] { 1 }, userId = 38 });
+        f.SetUser(f.UserId, admin: true);
+        // Somebody who is only in Seerr has nothing to guard, and an answer that does not say whose request it is names nobody.
+        await Send(2, Local, new { mediaType = "tv", mediaId = 2, seasons = new[] { 1 }, userId = 5, requestedFor = new { jellyfinUserId = (string?)null, name = "Local" } });
+        await Send(3, null, new { mediaType = "tv", mediaId = 3, seasons = new[] { 1 }, userId = 38, requestedFor = new { jellyfinUserId = (string?)f.OtherUserId.ToString("D"), name = "Bob" } });
+        await Send(1399, bob, new { mediaType = "tv", mediaId = 1399, seasons = new[] { 1 }, userId = 38, requestedFor = new { jellyfinUserId = (string?)f.OtherUserId.ToString("D"), name = "Bob" } });
+
+        await Until.True(() => Guards(f.OtherUserId).Length + Guards(f.UserId).Length > 0, "somebody has the title guarded");
+        Assert.Empty(Guards(f.UserId));
+        Assert.Equal(["tv:1399"], Guards(f.OtherUserId));
+
+        string[] Guards(Guid person) => f.Plugin.Core.Manager.GetUserConfiguration<UserSpoilerBlur>(person.ToString("N"), "spoilerblur.json").PendingTmdb.Keys.ToArray();
+        async Task Send(int tmdbId, string? requestedBy, object request)
+        {
+            f.Reply = sent => sent.Method == HttpMethod.Post
+                ? IntegrationTransport.Response(requestedBy == null ? "{\"id\":9}" : $"{{\"id\":9,\"requestedBy\":{{{requestedBy}}}}}", 201)
+                : IntegrationTransport.Response($"{{{requestedBy ?? bob}}}");
+            var body = Body(JsonSerializer.Serialize(request));
+            Assert.IsType<ContentResult>(seasonsRoute ? await f.Controller.RequestTvSeasons(tmdbId, body) : await f.Controller.JellyseerrRequest(body));
+        }
+    }
+
     // "Request as": the number is the one of the Seerr the page had its list from. With another Seerr saved meanwhile it is
     // somebody else's, so the server goes by the account that was meant (#5152).
     [Theory]
@@ -139,6 +178,46 @@ public class ApiSeerrRequestFlowTests
             var body = Body(JsonSerializer.Serialize(new { mediaType = "tv", mediaId = 1399, seasons = new[] { 1 }, userId = number, requestedFor = new { jellyfinUserId = account, name = "Bob" } }));
             Assert.IsType<ContentResult>(seasonsRoute ? await f.Controller.RequestTvSeasons(1399, body) : await f.Controller.JellyseerrRequest(body));
         }
+    }
+
+    // The server, quality, folder and tags are numbers of the Seerr they were chosen in. A page that has not heard yet that
+    // another one was saved still sends them, and so do the later films of a collection (#5413).
+    [Theory]
+    [InlineData(false, "address")]
+    [InlineData(true, "address")]
+    [InlineData(false, "key")]
+    public async Task WhatWasChosenInTheFormerSeerrIsNotRequestedInAnother(bool seasonsRoute, string saved)
+    {
+        using var f = new ApiSeerrTests.SeerrFixture { Permissions = JellyseerrPermission.REQUEST | JellyseerrPermission.REQUEST_ADVANCED };
+        var chosen = new { mediaType = "tv", mediaId = 1399, seasons = new[] { 1 }, serverId = 1, profileId = 4, rootFolder = "/tv", tags = new[] { 2 }, seerr = await f.Seerr() };
+        Assert.IsType<ContentResult>(await Send(chosen));
+        f.SaveAnother(saved);
+        var late = await Send(chosen);
+
+        var sent = Body(Assert.Single(f.Calls, c => c.Method == "POST").Body!);
+        Assert.Equal([1, 4], new[] { "serverId", "profileId" }.Select(field => sent.GetProperty(field).GetInt32()));
+        Assert.False(sent.TryGetProperty("seerr", out _), "Seerr is sent nothing it does not know");
+        var refused = Assert.IsType<ObjectResult>(late);
+        Assert.Equal(409, refused.StatusCode);
+        var said = JsonSerializer.SerializeToElement(refused.Value, Jellyfin.Extensions.Json.JsonDefaults.Options);
+        Assert.Equal(["folder_unknown", "not_sent"], new[] { "code", "requestOutcome" }.Select(key => said.GetProperty(key).GetString()));
+
+        // Chosen in the Seerr of now, it goes out.
+        Assert.IsType<ContentResult>(await Send(chosen with { seerr = await f.Seerr() }));
+        Assert.Equal(2, f.Calls.Count(c => c.Method == "POST"));
+
+        Task<IActionResult> Send(object body) => seasonsRoute ? f.Controller.RequestTvSeasons(1399, Body(JsonSerializer.Serialize(body))) : f.Controller.JellyseerrRequest(Body(JsonSerializer.Serialize(body)));
+    }
+
+    // Without the right to choose, nothing of the choice is sent: the request itself is as good in any Seerr.
+    [Theory]
+    [InlineData(JellyseerrPermission.REQUEST, ",\"serverId\":1,\"profileId\":4")]
+    [InlineData(JellyseerrPermission.REQUEST | JellyseerrPermission.REQUEST_ADVANCED, "")]
+    public async Task ARequestWithoutAChoiceGoesToAnySeerr(JellyseerrPermission permissions, string choice)
+    {
+        using var f = new ApiSeerrTests.SeerrFixture { Permissions = permissions };
+        Assert.IsType<ContentResult>(await f.Controller.JellyseerrRequest(Body($$"""{"mediaType":"movie","mediaId":7{{choice}},"seerr":"the former"}""")));
+        Assert.Equal("""{"mediaType":"movie","mediaId":7}""", Assert.Single(f.Calls, c => c.Method == "POST").Body);
     }
 
     [Theory]

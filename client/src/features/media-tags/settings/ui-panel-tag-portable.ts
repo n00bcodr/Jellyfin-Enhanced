@@ -17,6 +17,8 @@
 import type { JsonValue } from '../../../contracts/generated';
 import { apiClient, optionalApiClient, panelHost, registry, type PanelBridge, type PanelApiClient } from './host';
 import type { PanelContext } from '../../settings-panel/public-api';
+import { pressOnce } from '../../../core/ui/held-key';
+import { isTvBackKey } from '../../../core/ui/tv-back';
 import { closestTarget, focusElement, queryButton, queryElement, queryElements, setDisabled } from '../../shared/dom';
 import { flashLabel, whileDisabled } from './button-feedback';
 import { decodePresets, decodePreview, exportedParts, isPresetSource, refusal, savedPreset, statusOf, withinLimit, type PortableChange, type Preset, type PresetList, type PresetSource } from './portable-model';
@@ -63,7 +65,7 @@ export interface ButtonOptions { primary?: boolean; icon?: string; params?: Reco
 /** The dialogs, file and clipboard helpers the Media Tags admin tab reuses (internal.tagPortable). */
 export interface TagPortableTools {
     openDialog(options: { host: HTMLElement; title: string; className?: string; onClose?: () => void }): PortableDialog;
-    previewHtml(preview: unknown, opts?: { summary?: boolean }): string;
+    previewHtml(preview: unknown, opts?: { summary?: boolean; nameOf?(field: string): string | undefined }): string;
     valueText(value: unknown, field?: string): string;
     fieldName(field: unknown): string;
     errorText(code: string, params?: Record<string, string | number>): string;
@@ -154,12 +156,12 @@ function installUiPanelTagPortable(JE: Deps): void {
         return text.length > MAX_VALUE_TEXT ? `${text.slice(0, MAX_VALUE_TEXT - 1)}…` : text;
     }
 
-    /** The change list and the skipped list of a preview (summary: false leaves out the "N changes" line). */
-    function previewHtml(preview: unknown, opts: { summary?: boolean } = {}): string {
-        const { changes, skipped } = decodePreview(preview);
-        const rows = changes.map((c) => `<li class="je-pt-change"><span class="je-pt-field" data-je-field="${esc(c.field)}">${esc(fieldName(c.field))}</span>`
+    /** The change list and the skipped list of a preview (summary: false leaves out the "N changes" line; nameOf: the words of the page around it for a field). */
+    function previewHtml(preview: unknown, opts: NonNullable<Parameters<TagPortableTools['previewHtml']>[1]> = {}): string {
+        const { changes, skipped } = decodePreview(preview), nameOf = (field: string) => opts.nameOf?.(field) ?? fieldName(field);
+        const rows = changes.map((c) => `<li class="je-pt-change"><span class="je-pt-field" data-je-field="${esc(c.field)}">${esc(nameOf(String(c.field)))}</span>`
             + `<span class="je-pt-values"><span class="je-pt-sr">${tx('tag_portable_was')} </span><span class="je-pt-from">${esc(valueText(c.from, String(c.field)))}</span><span class="je-pt-arrow" aria-hidden="true">→</span><span class="je-pt-sr"> ${tx('tag_portable_becomes')} </span><span class="je-pt-to">${esc(valueText(c.to, String(c.field)))}</span></span></li>`).join('');
-        const skips = skipped.map((s) => `<li class="je-pt-skip"><span class="je-pt-field" data-je-field="${esc(s.field)}">${esc(fieldName(s.field))}</span>`
+        const skips = skipped.map((s) => `<li class="je-pt-skip"><span class="je-pt-field" data-je-field="${esc(s.field)}">${esc(nameOf(String(s.field)))}</span>`
             + `<span class="je-pt-reason">${tx(`tag_portable_skip_${typeof s.reason === 'string' && SKIP_REASONS.includes(s.reason) ? s.reason : 'unknown'}`)}${s.detail ? ` <span class="je-pt-detail">(${esc(s.detail)})</span>` : ''}</span></li>`).join('');
         return (opts.summary === false ? '' : `<p class="je-pt-summary" data-je-summary>${tx(changes.length ? 'tag_portable_changes_count' : 'tag_portable_no_changes', { count: changes.length })}</p>`)
             + (changes.length ? `<ul class="je-pt-changes" aria-label="${tx('tag_portable_changes')}">${rows}</ul>` : '')
@@ -197,12 +199,12 @@ function installUiPanelTagPortable(JE: Deps): void {
      * so it never closes the settings panel behind it.
      */
     function openDialog({ host, title, className = '', onClose }: { host: HTMLElement; title: string; className?: string; onClose?: () => void }): PortableDialog {
-        const active = window.document.activeElement;
-        const opener = active instanceof HTMLElement ? active : null;
+        const active = window.document.activeElement, opener = active instanceof HTMLElement ? active : null;
+        pressOnce(); // The press that opens it, and each one in it, counts once: what comes next gets the focus, some of it later.
         const id = `jePt${Math.random().toString(36).slice(2, 8)}`;
         const backdrop = window.document.createElement('div');
         backdrop.className = `je-pt-backdrop ${className}`.trim();
-        backdrop.innerHTML = `<div class="je-pt-dialog" role="dialog" aria-modal="true" aria-labelledby="${id}Title" tabindex="-1">`
+        backdrop.innerHTML = `<div class="je-pt-dialog focuscontainer" role="dialog" aria-modal="true" aria-labelledby="${id}Title" tabindex="-1">`
             + `<div class="je-pt-head"><h3 class="je-pt-title" id="${id}Title">${esc(title)}</h3><button type="button" class="je-pt-close" data-pt-close aria-label="${tx('awards_close')}"><span class="material-icons" aria-hidden="true">close</span></button></div>`
             + '<div class="je-pt-body"></div><p class="je-pt-status" role="status" aria-live="polite"></p><div class="je-pt-foot"></div></div>';
         host.appendChild(backdrop);
@@ -225,16 +227,13 @@ function installUiPanelTagPortable(JE: Deps): void {
             if (opener?.isConnected) opener.focus({ preventScroll: true });
         };
         dialog.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                e.stopPropagation();
-                close();
+            if (isTvBackKey(e)) {
+                e.preventDefault(); e.stopPropagation();
+                close(); JE.core?.ui?.swallowTvBack?.();
                 return;
             }
             if (e.key !== 'Tab') return;
-            const items = focusables();
-            const first = items[0];
-            const last = items[items.length - 1];
+            const items = focusables(), first = items[0], last = items[items.length - 1];
             if (!first || !last) return;
             e.stopPropagation();
             const at = items.findIndex((el) => el === window.document.activeElement);
@@ -242,6 +241,7 @@ function installUiPanelTagPortable(JE: Deps): void {
             else if (!e.shiftKey && at === items.length - 1) { e.preventDefault(); first.focus(); }
         });
         backdrop.addEventListener('click', (e) => {
+            pressOnce();
             if (closestTarget(e, '[data-pt-close]')) close();
         });
         const focusFirst = () => {
@@ -1086,7 +1086,7 @@ function installUiPanelTagPortable(JE: Deps): void {
             // A panel left from another session starts nothing.
             if (!button || (button instanceof HTMLButtonElement && button.disabled) || !live()) return;
             const action = button.dataset.tp;
-            touch();
+            touch(); pressOnce(); // Undo gives the focus to Import, for example: held too long it does not press that.
             if (action === 'export') openExport();
             else if (action === 'import') openSource({ titleKey: 'tag_portable_import_title', hintKey: 'tag_portable_import_desc', onDocument: (d, doc, back) => showPreview(d, doc, back) });
             else if (action === 'undo') undo();

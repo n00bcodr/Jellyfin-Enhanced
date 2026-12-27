@@ -153,8 +153,8 @@ export function createGroupRules(JE: LoaderNamespace, pluginPagesInstalled: () =
                 && (config().DownloadsUseNativeTab === true || config().DownloadsUseCustomTabs === true)
         },
         // No flag: plugin revision lists always start, and the configuration page's "Test custom links"
-        // uses the plugin-icons module either way.
-        'dashboard': { needed: isDashboardRoute },
+        // uses the plugin-icons module either way. The menus of other plugins are drawn anew by it on any page (plugin-menus.ts).
+        'dashboard': { needed: isDashboardRoute, exports: ['redrawPluginMenus'] },
         'theme-selector': { needed: () => !!config().ThemeSelectorEnabled },
         'active-streams': { needed: () => !!config().ActiveStreamsEnabled }
     };

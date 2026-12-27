@@ -41,7 +41,27 @@
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
   var export1 = /* @__PURE__ */ sharedExport(shared, "decodeAdvancedData");
-  var export21 = /* @__PURE__ */ sharedExport(shared, "isRecord");
+  var export23 = /* @__PURE__ */ sharedExport(shared, "isRecord");
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
 
   // client/src/core/ui/tv-back.ts
   function isTvBackKey(event) {
@@ -61,8 +81,8 @@
     const chosen = root.querySelector(`#${idPrefix}-user option:checked`);
     const userId = chosen && !chosen.dataset[YOURSELF] ? parseInt(chosen.value, 10) : NaN;
     if (!chosen || !Number.isInteger(userId)) return {};
-    const { account } = chosen.dataset;
-    return account === void 0 ? { userId } : { userId, requestedFor: { jellyfinUserId: account || null, name: chosen.textContent ?? "" } };
+    const { account, seerr } = chosen.dataset;
+    return account === void 0 ? { userId } : { userId, requestedFor: { jellyfinUserId: account || null, name: chosen.textContent ?? "", ...seerr ? { seerr } : {} } };
   }
   function byAccount(jellyfinUserId, users) {
     const plain = (id) => typeof id === "string" ? id.replace(/-/g, "").toLowerCase() : "";
@@ -72,16 +92,24 @@
   function samePerson({ jellyfinUserId, name }, userId, users) {
     return jellyfinUserId ? byAccount(jellyfinUserId, users) : users.find((user) => user.id === userId && !user.jellyfinUserId && userLabel(user) === name);
   }
+  function whichServer({ servers, seerr }, serverId) {
+    const server = servers.find(({ id }) => id === serverId), name = server?.key ?? server?.name;
+    return name ? JSON.stringify([seerr, serverId, name]) : void 0;
+  }
+  var chosenServer = (root, idPrefix) => serverOption(root, idPrefix)?.dataset.which;
+  var serverOption = (root, idPrefix) => root.querySelector(`#${idPrefix}-server option:checked`);
   function readAdvancedOptions(root, idPrefix) {
     if (!/^[A-Za-z0-9_-]+$/.test(idPrefix)) return null;
+    if (!root.querySelector(`#${idPrefix}-server`)) return {};
     const server = field(root, `${idPrefix}-server`);
     const quality = field(root, `${idPrefix}-quality`);
     const folder = field(root, `${idPrefix}-folder`);
-    const person = requester(root, idPrefix);
-    if (server && root.querySelector(`#${idPrefix}-server option:checked`)?.dataset[UNREAD_SERVER]) return { serverId: parseInt(server, 10), ...person };
+    const { seerr, [UNREAD_SERVER]: unread } = serverOption(root, idPrefix)?.dataset ?? {};
+    const rest = { ...requester(root, idPrefix), ...seerr ? { seerr } : {} };
+    if (unread) return { ...server ? { serverId: parseInt(server, 10) } : {}, ...rest };
     if (!server || !quality || !folder) return null;
     const tags = Array.from(root.querySelectorAll(`#${idPrefix}-tags .jellyseerr-tag-chip.selected`)).map((chip) => parseInt(chip.dataset.tagId || "", 10)).filter((id) => Number.isInteger(id));
-    return { serverId: parseInt(server, 10), profileId: parseInt(quality, 10), rootFolder: folder, tags, ...person };
+    return { serverId: parseInt(server, 10), profileId: parseInt(quality, 10), rootFolder: folder, tags, ...rest };
   }
   function autoApproveNotice(JE, escapeHtml2, mediaType, is4k) {
     if (!JE.jellyseerrAPI?.willAutoApprove?.(mediaType, !!is4k)) return "";
@@ -223,15 +251,18 @@
     if (id && /^[0-9a-f]{32}$|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) && apiClient) {
       const image = document2.createElement("img");
       image.alt = "";
+      image.loading = "lazy";
+      image.addEventListener("error", () => image.remove(), { once: true });
       image.addEventListener("load", () => {
         wrap.textContent = "";
         wrap.appendChild(image);
       }, { once: true });
       image.src = apiClient.getUrl("UserImage", { userId: id });
+      wrap.appendChild(image);
     }
     return wrap;
   }
-  function buildUserPicker(document2, JE, apiClient, select, users) {
+  function buildUserPicker(document2, JE, apiClient, select) {
     select.style.display = "none";
     const former = select.parentElement?.querySelector(".jellyseerr-user-picker");
     const focused = !!former?.contains(document2.activeElement);
@@ -249,43 +280,47 @@
     list.className = "jellyseerr-user-list";
     list.setAttribute("role", "listbox");
     list.hidden = true;
-    const byId = new Map(users.map((user) => [String(user.id), user]));
+    const note = document2.createElement("p");
+    note.className = "jellyseerr-user-note";
+    note.setAttribute("role", "status");
+    const drawn = [];
     const close = () => {
       list.hidden = true;
       toggle.setAttribute("aria-expanded", "false");
     };
-    const renderToggle = () => {
-      toggle.textContent = "";
-      const user = byId.get(select.value);
-      if (!user) return;
+    const pictureAndName = (user) => {
       const name = document2.createElement("span");
       name.textContent = userLabel(user);
-      toggle.append(userAvatar(document2, apiClient, user), name);
+      return [userAvatar(document2, apiClient, user), name];
     };
-    for (const user of users) {
+    const renderToggle = () => {
+      toggle.textContent = "";
+      const user = drawn[select.selectedIndex];
+      if (user) toggle.append(...pictureAndName(user));
+    };
+    const addRow = (at) => {
       const item = document2.createElement("button");
       item.type = "button";
       item.className = "jellyseerr-user-item";
       item.setAttribute("role", "option");
-      const name = document2.createElement("span");
-      name.textContent = userLabel(user);
-      item.append(userAvatar(document2, apiClient, user), name);
       item.addEventListener("click", () => {
-        select.value = String(user.id);
+        select.selectedIndex = at;
         select.dispatchEvent(new Event("change", { bubbles: true }));
         renderToggle();
         close();
+        pressOnce();
         toggle.focus();
       });
-      list.appendChild(item);
-    }
+      return list.appendChild(item);
+    };
     toggle.addEventListener("click", () => {
       list.hidden = !list.hidden;
       toggle.setAttribute("aria-expanded", String(!list.hidden));
       if (list.hidden) return;
       const current = list.children[select.selectedIndex];
+      pressOnce();
       (current instanceof HTMLElement ? current : list.firstElementChild instanceof HTMLElement ? list.firstElementChild : null)?.focus();
-      list.scrollIntoView?.({ block: "nearest" });
+      (note.textContent ? note : list).scrollIntoView?.({ block: "nearest" });
     });
     picker.addEventListener("keydown", (event) => {
       if (isTvBackKey(event) && !list.hidden) {
@@ -294,18 +329,27 @@
         toggle.focus();
       }
     });
-    renderToggle();
-    picker.append(toggle, list);
+    picker.append(toggle, list, note);
     select.after(picker);
     if (focused) toggle.focus();
+    return (people, text) => {
+      people.forEach((user, at) => {
+        if (user === drawn[at]) return;
+        const row = drawn[at] && list.children[at] || addRow(at);
+        row.replaceChildren(...pictureAndName(user));
+        drawn[at] = user;
+      });
+      renderToggle();
+      note.textContent = text;
+    };
   }
 
   // client/src/features/seerr/core/anime-defaults.ts
   var ANIME_KEYWORD_ID = 210024;
   function isAnimeMedia(details) {
-    if (!export21(details)) return false;
+    if (!export23(details)) return false;
     const keywords = Array.isArray(details.jeRuleKeywords) ? details.jeRuleKeywords : details.keywords;
-    return Array.isArray(keywords) && keywords.some((keyword) => export21(keyword) && Number(keyword.id) === ANIME_KEYWORD_ID);
+    return Array.isArray(keywords) && keywords.some((keyword) => export23(keyword) && Number(keyword.id) === ANIME_KEYWORD_ID);
   }
   function serverDefaults(server, isAnime) {
     const regular = { profileId: server.activeProfileId ?? null, rootFolder: server.activeDirectory ?? null, tags: server.activeTags ?? [] };
@@ -329,26 +373,6 @@
     if (installed.has(name)) return false;
     installed.add(name);
     return true;
-  }
-
-  // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
-  function pressOnce() {
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("keyup", letGo, true);
-  }
-  function letGo() {
-    window.removeEventListener("keydown", onKey, true);
-    window.removeEventListener("keyup", letGo, true);
-  }
-  function onKey(event) {
-    if (!event.repeat) {
-      letGo();
-      return;
-    }
-    if (!isPressKey(event)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
   }
 
   // client/src/core/ui/escape-html.ts
@@ -388,7 +412,7 @@
     const retiredEntries = /* @__PURE__ */ new Map();
     const historyToken = () => {
       const state = window2.history.state;
-      return export21(state) && typeof state[historyKey] === "string" ? state[historyKey] : null;
+      return export23(state) && typeof state[historyKey] === "string" ? state[historyKey] : null;
     };
     for (const step of STEPS) window2.addEventListener(step, () => {
       const token = historyToken();
@@ -406,32 +430,37 @@
     let saves = 0;
     const askedFor = /* @__PURE__ */ new WeakMap();
     const lookups = /* @__PURE__ */ new WeakMap();
-    const sayYourself = (name) => {
-      JE.toast?.(JE.t("jellyseerr_request_as_yourself", { name: escapeHtml(name) }), 8e3, { failed: true });
+    const sayYourself = (name, key = "jellyseerr_request_as_not_allowed") => {
+      JE.toast?.(JE.t(key, { name: escapeHtml(name) }), 8e3, { failed: true });
     };
+    const NOT_FOUND = "jellyseerr_request_as_yourself";
+    function dropForbidden(modalElement, kind) {
+      const api = JE.jellyseerrAPI, options = modalElement.querySelector(".jellyseerr-advanced-options");
+      const gone = JE.pluginConfig?.JellyseerrShowAdvanced && api?.shouldShowAdvanced() === false ? options : api?.canSetRequestUser?.() === false ? modalElement.querySelector(`#${kind}-user`)?.closest(".jellyseerr-form-row") : null;
+      if (!gone) return;
+      const { requestedFor } = requester(modalElement, kind), focused = gone.contains(document2.activeElement);
+      gone.remove();
+      if (focused) modalElement.querySelector(gone === options ? ".jellyseerr-modal-button-secondary" : `#${kind}-server`)?.focus();
+      if (requestedFor) sayYourself(requestedFor.name);
+    }
     async function refill(modalElement, kind) {
       const lookup = {};
       lookups.set(modalElement, lookup);
       const answer = await JE.jellyseerrAPI?.fetchAdvancedRequestData(kind).catch(() => null);
       const from = filled.get(modalElement);
       if (lookups.get(modalElement) !== lookup || !from || !openDialogs.has(modalElement)) return;
-      const person = requester(modalElement, kind);
+      dropForbidden(modalElement, kind);
+      const { requestedFor } = requester(modalElement, kind);
       if (!answer) {
-        const select = modalElement.querySelector(`#${kind}-user`);
-        if (!person.requestedFor || !select) return;
-        select.selectedIndex = Array.from(select.options).findIndex((option) => option.dataset[YOURSELF]);
-        buildUserPicker(document2, JE, host.apiClient(), select, from.data.users);
-        sayYourself(person.requestedFor.name);
+        if (!requestedFor) return;
+        from.yourself?.();
+        sayYourself(requestedFor.name, NOT_FOUND);
         return;
       }
       const data = { ...answer, currentUserId: answer.currentUserId ?? byAccount(host.apiClient()?.getCurrentUserId?.(), answer.users)?.id ?? null };
       if (JSON.stringify(data) === JSON.stringify(from.data)) return;
       const chosen = readAdvancedOptions(modalElement, kind);
-      const whichIn = ({ servers }) => {
-        const server = servers.find(({ id }) => id === chosen?.serverId);
-        return server?.key ?? server?.name;
-      };
-      const kept = chosen && whichIn(data) !== void 0 && whichIn(data) === whichIn(from.data) ? chosen : person;
+      const kept = chosen ? { ...chosen, server: chosenServer(modalElement, kind) } : requester(modalElement, kind);
       populateAdvancedOptions(modalElement, data, kind, from.is4k, kept, { isAnime: from.isAnime });
     }
     JE.live?.feature({
@@ -459,7 +488,10 @@
         document2.removeEventListener("keydown", onPickerKey, true);
         picker.remove();
         picker = null;
-        if (restoreFocus) owner?.focus();
+        if (restoreFocus) {
+          pressOnce();
+          owner?.focus();
+        }
         owner = null;
       };
       function onPickerKey(event) {
@@ -493,6 +525,7 @@
         select.insertAdjacentElement("afterend", list);
         document2.addEventListener("keydown", onPickerKey, true);
         const selected = list.querySelector('[aria-selected="true"]') || list.firstElementChild;
+        pressOnce();
         if (selected instanceof HTMLElement) selected.focus();
       };
       const intercept = (event) => {
@@ -622,7 +655,7 @@
       };
       const onHistoryChange = (event) => {
         const state = "state" in event ? event.state : null;
-        if (!export21(state) || state[historyKey] !== token || !ownsHistory()) dismiss(false);
+        if (!export23(state) || state[historyKey] !== token || !ownsHistory()) dismiss(false);
       };
       const handOver = () => {
         if (!shown || isClosing) return null;
@@ -663,7 +696,7 @@
         document2.body.appendChild(modalElement);
         document2.body.classList.add("jellyseerr-modal-is-open");
         const previous = window2.history.state;
-        window2.history.pushState({ ...export21(previous) ? previous : {}, [historyKey]: token }, "", openedUrl);
+        window2.history.pushState({ ...export23(previous) ? previous : {}, [historyKey]: token }, "", openedUrl);
         for (const step of STEPS) window2.addEventListener(step, onHistoryChange);
         document2.addEventListener("keydown", handleKeydown);
         window2.setTimeout(() => {
@@ -718,15 +751,22 @@
             </div>
         `;
     }
-    function populateAdvancedOptions(modalElement, value, idPrefix, is4k, preset, { isAnime = false } = {}) {
-      const data = export1(value);
+    function populateAdvancedOptions(modalElement, value, idPrefix, is4k, former, { isAnime = false } = {}) {
+      const data = value === null ? { ...export1(value), moreUsers: true } : export1(value);
+      const there = !former || !("server" in former) || !!former.server && former.server === whichServer(data, former.serverId);
+      const preset = there ? former : { userId: former.userId, requestedFor: former.requestedFor };
       if (!/^[A-Za-z0-9_-]+$/.test(idPrefix)) return;
       filled.get(modalElement)?.stop.abort();
       const stop = new AbortController();
       if (idPrefix === "movie" || idPrefix === "tv") {
         const first = !filled.has(modalElement);
         filled.set(modalElement, { kind: idPrefix, is4k, isAnime, data, stop });
+        dropForbidden(modalElement, idPrefix);
         if (first && askedFor.get(modalElement) !== saves) void refill(modalElement, idPrefix);
+        if (!modalElement.querySelector(".jellyseerr-advanced-options")) {
+          if (preset?.requestedFor && openDialogs.has(modalElement)) sayYourself(preset.requestedFor.name);
+          return;
+        }
       }
       let attempts = 0;
       const maxAttempts = 50;
@@ -747,7 +787,7 @@
           return;
         }
         window2.clearInterval(interval);
-        serverSelect.innerHTML = `<option value="">${JE.t("jellyseerr_server_placeholder")}</option>`;
+        serverSelect.innerHTML = `<option value=""${value === null ? ` data-${UNREAD_SERVER}="true"` : ""}>${JE.t("jellyseerr_server_placeholder")}</option>`;
         qualitySelect.innerHTML = `<option value="">${JE.t("jellyseerr_quality_placeholder")}</option>`;
         folderSelect.innerHTML = `<option value="">${JE.t("jellyseerr_folder_placeholder")}</option>`;
         const modeServers = is4k === void 0 ? data.servers : data.servers.filter((server) => !!server.is4k === !!is4k);
@@ -755,6 +795,8 @@
         for (const server of sorted) {
           const option = document2.createElement("option");
           option.value = String(server.id);
+          option.dataset.which = whichServer(data, server.id) ?? "";
+          option.dataset.seerr = data.seerr ?? "";
           option.textContent = server.name || `${JE.t("common_server")} ${server.id}`;
           const chosen = preset?.serverId !== void 0 ? server.id === preset.serverId : !!server.isDefault && (is4k === void 0 || !!server.is4k === !!is4k);
           if (chosen) option.selected = true;
@@ -764,24 +806,52 @@
         }
         const userSelect = find("user");
         if (userSelect) {
-          userSelect.textContent = "";
-          const meant = preset?.requestedFor;
-          const known = meant ? samePerson(meant, preset?.userId, data.users)?.id : preset?.userId;
-          const you = byAccount(host.apiClient()?.getCurrentUserId?.(), data.users) ?? data.users.find((user) => user.id === data.currentUserId && !user.jellyfinUserId);
-          const wanted = known ?? you?.id;
-          for (const user of data.users) {
-            const option = document2.createElement("option");
-            option.value = String(user.id);
-            option.textContent = userLabel(user);
-            if (user.id === wanted) option.selected = true;
-            if (filled.has(modalElement)) option.dataset.account = user.jellyfinUserId ?? "";
-            if (user === you && filled.has(modalElement)) option.dataset[YOURSELF] = "true";
-            userSelect.appendChild(option);
-          }
-          if (!data.users.some((user) => user.id === wanted)) userSelect.selectedIndex = -1;
-          buildUserPicker(document2, JE, host.apiClient(), userSelect, data.users);
-          if (meant && known === void 0 && openDialogs.has(modalElement)) sayYourself(meant.name);
-        }
+          const from = filled.get(modalElement);
+          let meant = preset;
+          let people = [], awaited, showPeople, said = "";
+          const list = (users, whole, text = said) => {
+            const before = people[userSelect.selectedIndex], former2 = awaited, { userId, requestedFor } = meant ?? {};
+            const there2 = people.filter((user) => user !== former2), ids = new Set(there2.map((user) => user.id));
+            const all = [...there2, ...users.filter((user) => !ids.has(user.id))];
+            const known = from && requestedFor ? samePerson(requestedFor, userId, all) : all.find((user) => user.id === userId);
+            const you = byAccount(host.apiClient()?.getCurrentUserId?.(), all) ?? all.find((user) => user.id === data.currentUserId && !user.jellyfinUserId);
+            const gone = from && requestedFor && !requestedFor.jellyfinUserId && all.some((user) => user.id === userId || !user.jellyfinUserId && userLabel(user) === requestedFor.name);
+            awaited = known || whole || gone || !requestedFor || userId === void 0 ? void 0 : former2 ?? { id: userId, displayName: requestedFor.name, jellyfinUserId: requestedFor.jellyfinUserId };
+            const first = awaited ?? (former2 && known), next = first ? [first, ...all.filter((user) => user !== first)] : all;
+            if (!showPeople || former2 && !first) {
+              userSelect.textContent = "";
+              people = [];
+              showPeople = buildUserPicker(document2, JE, host.apiClient(), userSelect);
+            }
+            next.forEach((user, at) => {
+              if (user === people[at]) return;
+              const option = people[at] && userSelect.options[at] || userSelect.appendChild(document2.createElement("option"));
+              option.value = String(user.id);
+              option.textContent = userLabel(user);
+              if (from) option.dataset.account = user.jellyfinUserId ?? "";
+              if (from) option.dataset.seerr = (user === awaited ? requestedFor?.seerr : data.seerr) ?? "";
+              if (user === you && from) option.dataset[YOURSELF] = "true";
+            });
+            people = next;
+            const chosen = before && before !== former2 ? before : first ?? known ?? (from || userId === void 0 ? you : void 0);
+            userSelect.selectedIndex = chosen ? people.indexOf(chosen) : -1;
+            showPeople(people, said = text);
+            if (!requestedFor || known || awaited || before !== former2 || !openDialogs.has(modalElement)) return;
+            if (from) {
+              meant = null;
+              sayYourself(requestedFor.name, NOT_FOUND);
+            } else JE.toast?.(JE.t("jellyseerr_err_request_as_unknown"), 8e3, { failed: true });
+          };
+          if (from) from.yourself = () => {
+            meant = null;
+            userSelect.selectedIndex = -1;
+            list([], false);
+          };
+          list(data.users, !data.moreUsers, data.moreUsers ? JE.t("discovery_filter_loading") : "");
+          if (data.moreUsers) void JE.jellyseerrAPI?.fetchRequestableUsers?.().then(({ users, whole }) => {
+            if (!stop.signal.aborted && userSelect.isConnected && openDialogs.has(modalElement)) list(users, whole, whole ? "" : JE.t("jellyseerr_request_as_incomplete"));
+          }, () => void 0);
+        } else if (preset?.requestedFor && filled.has(modalElement) && openDialogs.has(modalElement)) sayYourself(preset.requestedFor.name);
         const tagsGroup = modalElement.querySelector(`#${idPrefix}-tags-group`);
         const tagsBox = modalElement.querySelector(`#${idPrefix}-tags`);
         const renderTags = (server, selected) => {
@@ -831,6 +901,9 @@
       populateAdvancedOptions,
       readAdvancedOptions,
       isAnimeMedia,
+      sayOwnRequest: (name) => {
+        sayYourself(name, JE.pluginConfig?.JellyseerrShowAdvanced ? "jellyseerr_request_as_not_allowed" : "jellyseerr_request_as_off");
+      },
       autoApproveNoticeHTML: (mediaType, is4k) => autoApproveNotice(JE, escapeHtml, mediaType, is4k),
       ensureLoaded: () => Promise.resolve()
     };

@@ -25,7 +25,7 @@ async function setup(page) {
       core: { ui: { injectCss: (id, text) => { css(id).textContent = text; }, isTvLayout: () => false }, api: { plugin: async () => ({ results: [] }), fetch: async () => ({ Items: [] }) } },
       helpers: { hydrateAvatarImages() {} },
       requestManager: { fetchWithRetry: async () => ({ json: async () => ({ rt: { criticsScore: 91, criticsRating: 'Fresh', url: 'https://www.rottentomatoes.com/m/matrix' } }) }) },
-      jellyseerrAPI: { fetchMovieDetails: async id => ({ id: Number(id), title: `Movie ${id}`, overview: 'Plot', releaseDate: '1999-03-31', backdropPath: '/b.jpg', mediaInfo: window.mediaInfo }),
+      jellyseerrAPI: { fetchMovieDetails: async id => ({ id: Number(id), title: `Movie ${id}`, overview: 'Plot', releaseDate: '1999-03-31', backdropPath: '/b.jpg', mediaInfo: window.mediaInfo, ...window.moreOfMovie }),
         followUpOptions: () => undefined, shouldShowAdvanced: () => false, resolveJellyseerrBaseUrl: () => 'https://seerr.test/base', fetchUserQuota: async () => null,
         requestMedia: async (...args) => { window.requests.push(args.slice(0, 4)); return { media: { status: 2, status4k: 3 } }; },
         fetchIssuesForMedia: async () => ({ results: [] }), reportIssue: async () => ({ id: 1 }) },
@@ -58,6 +58,51 @@ test('a discover card opens the styled modal, ratings fill in, and Back closes i
   await page.goBack();
   await gone(page);
   expect(page.url()).toBe(url);
+});
+
+for (const dir of ['ltr', 'rtl']) test(`the icon of a release date stands apart from its date on a page written ${dir}`, async ({ page }) => {
+  await setup(page);
+  await page.addStyleTag({ content: '.je-msym-rounded { width: 1em; overflow: hidden; }' }); // as core's settings-panel/ui-styles.ts has it
+  await page.evaluate(dir => {
+    document.documentElement.dir = dir;
+    window.moreOfMovie = { releases: { results: [{ iso_3166_1: 'US', release_dates: [{ type: 3, release_date: '2026-07-17T00:00:00.000Z' }] }] } };
+  }, dir);
+  await page.locator('.discover-card').click();
+  const icon = modal(page).locator('.je-more-info-release-icon');
+  await expect(icon).toHaveCount(1);
+  expect(await icon.evaluate(element => {
+    const date = document.createRange();
+    date.selectNodeContents(element.nextSibling);
+    const [a, b] = [element.getBoundingClientRect(), date.getClientRects()[0]]; // (its first line)
+    return document.documentElement.dir === 'rtl' ? a.left - b.right : b.left - a.right;
+  })).toBeCloseTo(6, 0);
+});
+
+// A television is no phone; its size is set here. A long overview makes the left side the longer one, a short one the facts.
+for (const [width, height, count, side, sentences] of [[1280, 720, 40, 'short', 1], [1280, 720, 12, 'long', 150], [1920, 1080, 40, 'long', 150]]) test(`Read More pressed with the remote stays in the picture at ${width}x${height}, with ${count} studios beside a ${side} overview`, { tag: '@desktop-only' }, async ({ page }) => {
+  await page.setViewportSize({ width, height });
+  await setup(page);
+  await page.evaluate(([count, sentences]) => {
+    document.documentElement.classList.add('layout-tv');
+    window.JellyfinEnhanced.core.ui.isTvLayout = () => true;
+    window.moreOfMovie = { overview: 'Somebody goes on a journey and meets everybody there is to meet. '.repeat(sentences), productionCompanies: Array.from({ length: count }, (_, index) => ({ name: `Studio ${index + 1}` })) };
+  }, [count, sentences]);
+  await page.locator('.discover-card').click();
+  const button = modal(page).locator('.je-more-info-studios-toggle');
+  await expect(button).toHaveCount(1);
+  // The window gives the remote its first action in a moment.
+  await fastForward(page, 100);
+  await expect(modal(page).locator('.jellyseerr-request-button').first()).toBeFocused();
+  await button.focus();
+  for (const open of ['true', 'false']) {
+    await page.keyboard.press('Enter');
+    await expect(button).toHaveAttribute('aria-expanded', open);
+    await expect(button).toBeFocused();
+    expect(await button.evaluate(element => {
+      const { left, top, width, height, bottom } = element.getBoundingClientRect(), box = document.querySelector('.je-more-info-modal .modal-content').getBoundingClientRect(), on = document.elementFromPoint(left + width / 2, top + height / 2) === element;
+      return on ? 'in the picture' : `from ${Math.round(top)} to ${Math.round(bottom)} px, where the picture goes from ${Math.round(box.top)} to ${Math.round(box.bottom)}`;
+    })).toBe('in the picture');
+  }
 });
 
 // The phone scrolls this engine in discovery-recommendations-rewrite.

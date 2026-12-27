@@ -19,7 +19,7 @@ export const serverLists = {
 const get = (url) => {
     const path = new URL(url).pathname;
     if (path.endsWith('/MaintenanceMode/Users')) return [{ Id: serverLists.userId, Username: 'Pat' }];
-    if (path.endsWith('/jellyseerr/radarr')) return [{ id: 2, name: 'Radarr' }];
+    if (path.endsWith('/jellyseerr/radarr')) return [{ id: 2, name: 'Radarr', seerrMark: 'SEERR' }];
     if (path.endsWith('/jellyseerr/radarr/2')) return { profiles: [{ id: 7, name: 'HD' }], rootFolders: [{ path: '/movies' }] };
     if (path.endsWith('/Library/VirtualFolders')) return [{ ItemId: serverLists.libraryId, Name: 'Movies', CollectionType: 'movies' }];
     if (path.endsWith('/Localization/Cultures')) return [{ TwoLetterISOLanguageName: 'de', DisplayName: 'German' }];

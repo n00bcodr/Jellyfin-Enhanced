@@ -193,6 +193,16 @@ test('an open category: titles in the library go and come where they are, withou
   assert.deepEqual(page.asked, []);
 });
 
+test('an open category: its arrow says that it leads back, in the language of now', async t => {
+  const page = await open(t, { answers: { [TRENDING]: feed(film(1)) } });
+  await page.category('trending');
+  const arrow = page.document.querySelector('#je-recommendations-category-back');
+  assert.equal(arrow.getAttribute('aria-label'), 'Back');
+  page.words.arr_search_back = 'Zurück';
+  await page.tell({ words: true });
+  assert.equal(arrow.getAttribute('aria-label'), 'Zurück');
+});
+
 test('an open category: another Seerr answers for the pages that were read, titles that stay keep their place', async t => {
   const page = await open(t, { answers: { [`${MOVIES}?page=1`]: { results: [film(1), film(2)], totalPages: 3 }, [`${MOVIES}?page=2`]: { results: [film(3)], totalPages: 3 } } });
   await page.category('movies');

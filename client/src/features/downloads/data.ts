@@ -2,6 +2,7 @@ import type { Dependencies, Issue, Media, State, List, Page, Section } from "./t
 import { keptPages } from '../../core/kept-pages';
 import type { LiveChange } from '../../core/live';
 import { record, readItems, readIssues, readMedia, response, pages } from "./validation";
+import { activeContainer } from './active-container';
 import { runtime, type Lease } from './runtime';
 import { createAnswers, KEEP_MS, type Question } from './answers';
 import { createRequestActions } from './request-actions';
@@ -354,6 +355,7 @@ export function install(deps: Dependencies) {
     state.requests = readItems(data.requests);state.requestsError=state.requestsNoAccount=false;
     state.requestsTotalPages = pages(data.totalPages);
     state.canApproveRequests = data.canApproveRequests === true;
+    state.requestsDatabase = typeof data.seerrDatabase === 'string' ? data.seerrDatabase : undefined;
     // Somebody may have decided on a request since an older list was read: nobody acts on it before the current one is there.
     state.requestsOlder = data.older === true;
     state.requestsPartial = data.partial === true;
@@ -608,7 +610,11 @@ export function install(deps: Dependencies) {
   /** The page is about to be shown: with this account's filters, and without lists that are too old. */
   function beginVisit(): void {
     restoreView();
-    if (!outdated && !isOld()) return;
+    if (!outdated && !isOld()) {
+      // One that could not be read again since then is as old as it is, however lately the others were read.
+      for (const section of state.notUpdated ?? []) if (Date.now() - givenAt[section] > KEEP_MS) { state[section] = []; markUnread(section); }
+      return;
+    }
     readAt = 0;
     outdated = false;
     resetLists();
@@ -711,8 +717,9 @@ export function install(deps: Dependencies) {
     if (outdated) beginVisit();
     else restoreView();
     state.isLoading = true;
-    // An emptied list of requests (another account, or it may name what is now hidden) has nothing to hold still for.
-    if (state.unread?.has('requests')) renderPage();
+    // An emptied list of requests (another account, or it may name what is now hidden) has nothing to hold still for. Nor has a
+    // page with nothing in it yet: with its layout (the dashboard, an address with `#!`) Jellyfin takes the one before away.
+    if (state.unread?.has('requests') || !activeContainer(state)?.hasChildNodes()) renderPage();
     else if (state.unread?.size) show(life.capture());
 
     const read: Record<Section, (done: (drawn: Lease) => void) => Promise<unknown>> = {

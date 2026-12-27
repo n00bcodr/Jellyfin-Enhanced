@@ -8,7 +8,7 @@ import { attachFourKPopup, silent, splitButton } from './four-k-popup';
 import { avatarSource } from '../../../shared/url-domain';
 import { ASK_AGAIN, isAway } from '../../../shared/last-shown';
 import { createModalScope, detachedContext, isLive } from './scope';
-import { focusFirstAction } from './focus';
+import { focusFirstAction, holdFocus, leaveFocus } from './focus';
 import { escapeHtml } from '../../../../core/ui/escape-html';
 
 const JE = bridge();
@@ -55,7 +55,9 @@ function movieRequestButton(details: JsonRecord, label: string, is4k: boolean, c
 }
 
 function buildSingle4kButton(rawDetails: unknown, context: ActionContext = detachedContext()): HTMLElement {
-    return movieRequestButton(record(rawDetails) ?? {}, t('jellyseerr_btn_request_4k', FOUR_K_LABEL), true, context);
+    const button = movieRequestButton(record(rawDetails) ?? {}, t('jellyseerr_btn_request_4k', FOUR_K_LABEL), true, context);
+    button.dataset.request4k = 'true';
+    return button;
 }
 
 function fillMovie4kOption(option: HTMLButtonElement, details: JsonRecord, context: ActionContext, close: () => void): void {
@@ -235,11 +237,6 @@ function renderTvActions(details: JsonRecord, media: MediaState, mount: HTMLElem
         append(sibling(internal, 'buildTvActions')(details, false, context));
         return;
     }
-    const deleted = seerrStatus.MEDIA.DELETED;
-    if ((effective === deleted || effective4k === deleted) && mount) {
-        append(sibling(internal, 'buildTvRequestMoreButton')(details, show4k, canRequest4k, context));
-        return;
-    }
     if (!mount) return;
     const target = mount;
     let timer: number | undefined;
@@ -276,16 +273,15 @@ function renderTvActions(details: JsonRecord, media: MediaState, mount: HTMLElem
 }
 
 /**
- * Draws a modal's status chips, downloads and actions from its own title's data. On the TV layout, focus lost
- * with a redrawn button moves to the first action (or Close): older TV engines drop focus to <body> as soon as
- * the pressed Request button is disabled, before this redraw.
+ * Draws a modal's status chips, downloads and actions from its own title's data. The control that had the focus has it again
+ * (`giveBack`: of a caller that draws more than this, and sees to the rest itself). On the TV layout it may be nowhere by now:
+ * older TV engines drop focus to <body> as soon as the pressed Request button is disabled, before this redraw.
  */
-function renderActions(rawDetails: unknown, mediaType: MediaType, modal: MoreInfoModalElement | null = state.currentModal): void {
+function renderActions(rawDetails: unknown, mediaType: MediaType, modal: MoreInfoModalElement | null = state.currentModal, giveBack?: () => boolean): void {
     if (!isLive(state, modal) || !modal || !isRecord(rawDetails)) return;
-    const active = document.activeElement;
-    const ours = active === document.body || modal.contains(active);
+    const nowhere = !giveBack && document.activeElement === document.body, back = giveBack ?? holdFocus(modal);
     drawActions(rawDetails, mediaType, modal);
-    if (ours && JE.core?.ui?.isTvLayout?.() && !modal.contains(document.activeElement)) focusFirstAction(modal);
+    if (!back() && nowhere && JE.core?.ui?.isTvLayout?.()) leaveFocus(modal);
 }
 
 /** A show whose seasons were just asked for: it says so, and its buttons wait. (Which seasons are left only Seerr knows: renderActions asks.) */
@@ -331,10 +327,10 @@ function drawActions(own: JsonRecord, mediaType: MediaType, modal: MoreInfoModal
  */
 function renderOpening(details: JsonRecord, modal: MoreInfoModalElement): void {
     renderChips(modal.querySelector('[data-mount="je-status-chip"]'), mediaState(details));
-    const poster = modal.querySelector<HTMLElement>('.header-poster img');
+    const poster = modal.querySelector<HTMLImageElement>('.header-poster img');
     if (poster) {
-        // The card's own copy, until the larger one has loaded.
-        poster.style.aspectRatio = '2 / 3';
+        // The card's own copy, until the larger one has loaded. (Not `aspectRatio`, which came with Chrome 88.)
+        [poster.width, poster.height, poster.style.height] = [2, 3, 'auto'];
         poster.style.backgroundSize = 'cover';
         poster.style.backgroundImage = `url("${tmdbImage('w400', details.posterPath)}")`;
     }

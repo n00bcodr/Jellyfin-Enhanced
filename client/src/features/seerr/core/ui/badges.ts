@@ -1,7 +1,7 @@
 import type { SeerrCoreHost } from '../../host-core';
 import type { SeasonAnalysis } from '../contract';
 import { isRecord, isString } from '../decode';
-import { analyzeSeasonStatuses, hasDownloads } from '../display';
+import { analyzeSeasonStatuses, hasDownloads, showStatus } from '../display';
 import { DISPLAY, getBadgeConfig, getChipConfig, resolveDisplayStatus } from '../status';
 import type { SeerrMediaItem } from '../types';
 import { LOG_UI, firstInstall, groupInternals, isAbortError } from '../runtime';
@@ -58,13 +58,7 @@ export function installBadges(host: SeerrCoreHost): void {
             if (badge) badge.style.display = 'none';
             return;
         }
-        let status: number | null | undefined;
-        if (item.mediaType === 'tv' && info.seasons) {
-            const analysis = seasonAnalysis || analyzeSeasonStatuses(info.seasons, JE.t);
-            status = analysis ? analysis.overallStatus : info.status;
-        } else {
-            status = info.status || 1;
-        }
+        const status = showStatus(info, item.mediaType === 'tv' ? seasonAnalysis || analyzeSeasonStatuses(info.seasons, JE.t) : null);
         const downloads = hasDownloads(item);
         const displayStatus = resolveDisplayStatus(status, downloads);
         const config = getBadgeConfig(displayStatus);

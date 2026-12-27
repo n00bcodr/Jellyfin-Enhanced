@@ -6,7 +6,7 @@ namespace JE.Tests.Architecture;
 /// A query for a library's titles with Jellyfin's default options is one joined read of every image, provider id, locked
 /// field and watch state of each: a million rows for a library of ten thousand films. A read of the library names what it
 /// needs (<c>LibraryReads.StoredColumns</c> or <c>WithProviderIds</c>, and pages through <c>LibraryReads.ReadInPages</c>), and
-/// a collection's members are asked for with <c>LibraryReads.MemberIds</c>.
+/// a collection's members are asked for with <c>LibraryReads.MemberIds</c>. A person's state of a title is saved in one place.
 /// </summary>
 public partial class LibraryReadTests
 {
@@ -46,6 +46,17 @@ public partial class LibraryReadTests
         }
 
         Assert.True(found.Count == 0, "These read titles with everything Jellyfin knows of each. Say what they need (Shared/Library/LibraryReads.cs):\n" + string.Join("\n", found));
+    }
+
+    // Jellyfin writes the whole state at each save. Who does it alone takes "watched" back when the film ends in that moment.
+    [Fact]
+    public void AStateOfAPersonIsSavedByNobodyButSavedMarks()
+    {
+        var found = Directory.EnumerateFiles(Arch.PluginSource, "*.cs", SearchOption.AllDirectories)
+            .Select(file => Path.GetRelativePath(Arch.PluginSource, file).Replace('\\', '/'))
+            .Where(name => !name.StartsWith("obj/", StringComparison.Ordinal) && !name.StartsWith("bin/", StringComparison.Ordinal))
+            .Where(name => Comments().Replace(File.ReadAllText(Path.Combine(Arch.PluginSource, name)), string.Empty).Contains(".SaveUserData(", StringComparison.Ordinal));
+        Assert.Equal(["Shared/Library/SavedMarks.cs"], found);
     }
 
     [GeneratedRegex(@"(?<=^|\s)//[^\n]*", RegexOptions.Multiline)]

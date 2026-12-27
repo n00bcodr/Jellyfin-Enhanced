@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { shareConfigPage, change, serverLists } from '../../helpers/config-page.mjs';
 import { filled } from '../../helpers/config-page-filled.mjs';
+import { click, flip, rows, saved } from '../../helpers/config-page-autosave.mjs';
 
 const openPage = shareConfigPage();
 
@@ -163,6 +164,182 @@ test('of two reads of the server list only the latest is shown', async (t) => {
     assert.equal(server.selectedOptions[0].textContent, 'Radarr');
 });
 
+// A server, a profile and a folder are only numbers and names, and every Seerr has the same ones. The list of servers says
+// which Seerr it is of, and that is stored with what is chosen from it.
+const autoMovieChoice = ({ config }) => ['ServerId', 'ProfileId', 'RootFolder', 'Seerr'].map((part) => config[`AutoMovieRequestCustom${part}`]);
+const nothingChosen = { AutoMovieRequestCustomServerId: -1, AutoMovieRequestCustomProfileId: 0, AutoMovieRequestCustomRootFolder: '' };
+const picked = ({ document }) => ['Server', 'Profile', 'RootFolder'].map((part) => document.getElementById(`autoMovieRequest${part}`).selectedOptions[0].textContent);
+const chooseAgain = ({ document }) => /chosen with another API key of Seerr/.test([...document.querySelectorAll('#autoMovieRequestCustomSettings .jea-note:not([hidden])')].map((note) => note.textContent).join());
+const pick = async (page, list, value) => { change(page.window, page.document.getElementById(`autoMovieRequest${list}`), value); await saved(page); };
+const pickServer = (page, id) => pick(page, 'Server', id);
+/** Seerr's servers, with the mark there is when they are asked for. */
+const seerr = (mark) => {
+    const at = { mark };
+    return Object.assign(at, { respond: (url) => (url.endsWith('/jellyseerr/radarr') ? Promise.resolve([{ id: 2, name: 'Radarr', seerrMark: at.mark }, { id: 3, name: 'Radarr 4K', seerrMark: at.mark }]) : undefined) });
+};
+
+test('an auto-request choice made in another Seerr has to be made again, and until then stays stored', async (t) => {
+    const page = await openPage(t, { ...filled, AutoMovieRequestCustomSeerr: 'FORMER' }, seerr('NOW'));
+    const { window, document, server } = page;
+    assert.deepEqual(picked(page), ['Select Server...', 'Select a server first...', 'Select a server first...']);
+    assert.equal(chooseAgain(page), true);
+    flip(page, 'showFileSizes');
+    await saved(page);
+    assert.deepEqual(autoMovieChoice(server), [2, 7, '/movies', 'FORMER']);
+    // The same number is another server now, so nothing of the former one stays with it.
+    await pickServer(page, '2');
+    assert.equal(chooseAgain(page), false);
+    assert.deepEqual(autoMovieChoice(server), [2, 0, '', 'NOW']);
+    change(window, document.getElementById('autoMovieRequestProfile'), '7');
+    await saved(page);
+    assert.deepEqual(autoMovieChoice(server), [2, 7, '', 'NOW']);
+    assert.equal(chooseAgain(page), false);
+    // Undo brings the former choice back as what it was.
+    for (let i = 0; i < 2; i++) await click(page, document.getElementById('jeUndoBtn'));
+    assert.deepEqual(autoMovieChoice(server), [2, 7, '/movies', 'FORMER']);
+    assert.equal(chooseAgain(page), true);
+});
+
+// Nothing tells these pages what is stored: they only have what they read before.
+const applyKey = async (page, of, key) => { of.mark = `OF ${key}`; change(page.window, page.document.getElementById('JellyseerrApiKey'), key); await page.save(); };
+
+test('an auto-request choice made right after a Seerr was applied is one of that Seerr', async (t) => {
+    const of = seerr('');
+    const page = await openPage(t, { ...filled, ...nothingChosen, AutoMovieRequestQualityMode: 'default', JellyseerrApiKey: '', AutoMovieRequestCustomSeerr: 'LONG AGO' }, of);
+    await applyKey(page, of, 'FIRST');
+    change(page.window, page.document.getElementById('autoMovieRequestQualityMode'), 'custom');
+    await saved(page);
+    assert.equal(chooseAgain(page), false, 'nothing was chosen yet');
+    await pickServer(page, '2');
+    assert.deepEqual(autoMovieChoice(page.server), [2, 0, '', 'OF FIRST']);
+    await applyKey(page, of, 'SECOND');
+    assert.deepEqual([picked(page)[0], chooseAgain(page)], ['Select Server...', true]);
+    await pickServer(page, '2');
+    assert.deepEqual(autoMovieChoice(page.server), [2, 0, '', 'OF SECOND']);
+});
+
+test('an auto-request choice cleared in one Seerr and undone in another has to be made again', async (t) => {
+    const of = seerr('OF FIRST');
+    const page = await openPage(t, { ...filled, AutoMovieRequestCustomSeerr: 'OF FIRST' }, of);
+    await pickServer(page, '-1');
+    await applyKey(page, of, 'SECOND');
+    assert.equal(chooseAgain(page), false, 'there is no choice');
+    await click(page, page.document.getElementById('jeUndoBtn'));
+    await saved(page);
+    assert.deepEqual([autoMovieChoice(page.server), picked(page)[0], chooseAgain(page)], [[2, 7, '/movies', 'OF FIRST'], 'Select Server...', true]);
+});
+
+for (const [then, made] of [
+    ['picked', (page) => pickServer(page, '3')],
+    ['undone', (page) => click(page, page.document.getElementById('jeUndoBtn'))],
+]) {
+    test(`an auto-request server ${then} before the page heard of another Seerr is not stored as one of that Seerr`, async (t) => {
+        const page = await openPage(t, { ...filled, AutoMovieRequestCustomSeerr: 'FORMER' }, seerr('FORMER'));
+        if (then === 'undone') await pickServer(page, '3');
+        const shown = autoMovieChoice(page.server);
+        // In a second tab another one was set, and the same numbers were chosen there.
+        page.server.config.AutoMovieRequestCustomSeerr = 'NOW';
+        const asked = [];
+        page.window.JEAdmin.confirm = async (text) => { asked.push(text); return false; };
+        await made(page);
+        assert.deepEqual([asked.length, autoMovieChoice(page.server)], [1, [...shown.slice(0, 3), 'NOW']]);
+        assert.match(asked[0], /Changed elsewhere since this page read it:\s+.*Radarr Server/);
+        page.window.JEAdmin.confirm = async () => true;
+        await made(page);
+        assert.deepEqual(autoMovieChoice(page.server), then === 'undone' ? [2, 7, '/movies', 'FORMER'] : [3, 0, '', 'FORMER']);
+    });
+}
+
+for (const [before, stored, id] of [
+    ['was made in another Seerr', {}, '2'],
+    ['was cleared in another Seerr', nothingChosen, '3'],
+]) {
+    test(`an auto-request server that could not be saved at once is saved as one of the Seerr it was picked in; the choice before it ${before}`, async (t) => {
+        const page = await openPage(t, { ...filled, ...stored, AutoMovieRequestCustomSeerr: 'FORMER' }, seerr('NOW'));
+        const { window, document } = page, { ajax } = window.ApiClient;
+        window.ApiClient.ajax = async (request) => { if (request.type === 'POST') throw { status: 503 }; return ajax(request); };
+        change(window, document.getElementById('TMDB_API_KEY'), 'typed by mistake');
+        await pickServer(page, id);
+        assert.match(document.getElementById('jeChangesText').textContent, /Not saved: the server could not be reached/);
+        window.ApiClient.ajax = ajax;
+        // Discard gives up the key that waits for Apply. It reads the settings again and keeps the server that is not saved yet.
+        await click(page, document.getElementById('jeDiscardBtn'));
+        await saved(page);
+        assert.deepEqual(autoMovieChoice(page.server), [Number(id), 0, '', 'NOW']);
+        assert.equal(chooseAgain(page), false);
+    });
+}
+
+for (const [what, stored, picks] of [
+    ['a server goes together with the profile and folder chosen from it', nothingChosen, [['Server', '2'], ['Profile', '7'], ['RootFolder', '/movies']]],
+    ['a profile does not come back to another server', {}, [['Profile', '0'], ['Server', '3']]],
+]) {
+    test(`undoing an earlier part of an auto-request choice: ${what}`, async (t) => {
+        const page = await openPage(t, { ...filled, ...stored, AutoMovieRequestCustomSeerr: 'SEERR' }, seerr('SEERR'));
+        const before = autoMovieChoice(page.server), shownBefore = picked(page);
+        for (const [list, value] of picks) await pick(page, list, value);
+        await click(page, page.document.getElementById('jeChangesToggle'));
+        const buttons = rows(page.document).map((row) => [...row.querySelectorAll('button')]);
+        const undoes = (each) => each.map((button) => button.textContent);
+        assert.deepEqual(undoes(buttons.at(-1)), ['Undo this and everything above']);
+        if (picks.length > 2) assert.deepEqual(undoes(buttons[1]), ['Undo', 'Undo this and everything above'], 'a profile is no part of the folder chosen after it');
+        await click(page, buttons.at(-1)[0]);
+        await saved(page);
+        assert.deepEqual(autoMovieChoice(page.server), before);
+        assert.deepEqual(picked(page), shownBefore);
+    });
+}
+
+test('undoing an auto-request server asks first when its profile and folder were picked in another tab', async (t) => {
+    const page = await openPage(t, { ...filled, ...nothingChosen, AutoMovieRequestCustomSeerr: 'SEERR' }, seerr('SEERR'));
+    await pickServer(page, '2');
+    Object.assign(page.server.config, { AutoMovieRequestCustomProfileId: 7, AutoMovieRequestCustomRootFolder: '/movies' });
+    const asked = [];
+    let overwrite = false;
+    page.window.JEAdmin.confirm = async (text) => { asked.push(text); return overwrite; };
+    const undo = async () => { await click(page, page.document.getElementById('jeUndoBtn')); await saved(page); };
+    await undo();
+    assert.deepEqual(autoMovieChoice(page.server), [2, 7, '/movies', 'SEERR']);
+    assert.match(asked.join(), /Changed elsewhere since this page read it:\s+.*Quality Profile\s+.*Root Folder/);
+    overwrite = true;
+    await undo();
+    assert.deepEqual(autoMovieChoice(page.server), [-1, 0, '', 'SEERR']);
+});
+
+test('an auto-request server saved beside a setting that the server refuses is undone without a question', async (t) => {
+    const page = await openPage(t, { ...filled, ...nothingChosen, AutoMovieRequestCustomSeerr: 'FORMER' }, seerr('NOW'));
+    const { window, document } = page, { ajax } = window.ApiClient, asked = [];
+    window.JEAdmin.confirm = async (text) => { asked.push(text); return false; };
+    window.ApiClient.ajax = async (request) => {
+        if (request.type === 'POST' && 'ShowFileSizes' in (JSON.parse(request.data).Changes ?? {})) throw { status: 400, json: async () => ({ error: 'not now' }) };
+        return ajax(request);
+    };
+    flip(page, 'showFileSizes');
+    await saved(page);
+    await pickServer(page, '2');
+    assert.deepEqual(autoMovieChoice(page.server), [2, 0, '', 'NOW']);
+    await click(page, document.getElementById('jeChangesToggle'));
+    assert.equal(rows(document)[0].querySelector('.je-changes-what').title, 'Radarr Server');
+    await click(page, document.getElementById('jeUndoBtn'));
+    await saved(page);
+    assert.deepEqual([asked, autoMovieChoice(page.server)], [[], [-1, 0, '', 'FORMER']]);
+});
+
+test('an auto-request server is not undone alone when the profile picked after it is only saved by that press, and the reason is true', async (t) => {
+    const page = await openPage(t, { ...filled, ...nothingChosen, AutoMovieRequestCustomSeerr: 'SEERR' }, seerr('SEERR'));
+    const { window, document } = page, { ajax } = window.ApiClient, told = [];
+    window.JEAdmin.alert = async ({ message }) => { told.push(message); };
+    await pickServer(page, '2');
+    await click(page, document.getElementById('jeChangesToggle'));
+    window.ApiClient.ajax = async (request) => { if (request.type === 'POST') throw { status: 503 }; return ajax(request); };
+    await pick(page, 'Profile', '7');
+    window.ApiClient.ajax = ajax;
+    await click(page, [...rows(document).at(-1).querySelectorAll('button')].find((button) => button.textContent === 'Undo'));
+    await saved(page);
+    assert.deepEqual(autoMovieChoice(page.server), [2, 7, '', 'SEERR']);
+    assert.match(told.join(), /touched the same setting, or one that belongs to it/);
+});
+
 test('switching between All users and Selected users keeps the ticks', async (t) => {
     const users = [{ Id: serverLists.userId, Username: 'Pat' }, { Id: 'b'.repeat(32), Username: 'Sam' }];
     let reads = 0;
@@ -198,7 +375,7 @@ test('choosing Selected users asks for the list again when it did not load', asy
 });
 
 test('a Spoiler Guard selection of deleted libraries is not turned into every library', async (t) => {
-    const stored = { ...filled, SpoilerAutoEnableLibraryIds: '99999999999999999999999999999999' };
+    const stored = { ...filled, SpoilerBlurEnabled: true, SpoilerAutoEnableLibraryIds: '99999999999999999999999999999999' };
     const page = await openPage(t, stored);
     assert.equal((await page.save()).SpoilerAutoEnableLibraryIds, stored.SpoilerAutoEnableLibraryIds);
     page.document.querySelector('input.spoilerAutoEnableLibrary').click();

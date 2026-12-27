@@ -5,6 +5,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 using MediaBrowser.Controller;
+using MediaBrowser.Model.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
@@ -80,7 +81,8 @@ public class StartAheadTests
             throw new InvalidOperationException("nothing more is needed of it here");
         });
         var parts = typeof(StartupService).GetConstructors().Single().GetParameters().Select(part =>
-            part.ParameterType == typeof(Logger) ? core.Logger : part.ParameterType == typeof(HostCompatibilityService) ? new HostCompatibilityService(host.Object) : (object?)null).ToArray();
+            part.ParameterType == typeof(Logger) ? core.Logger : part.ParameterType == typeof(HostCompatibilityService) ? new HostCompatibilityService(host.Object)
+            : part.ParameterType == typeof(ITaskManager) ? Mock.Of<ITaskManager>() : (object?)null).ToArray();
         var startup = (StartupService)Activator.CreateInstance(typeof(StartupService), parts)!;
         await Assert.ThrowsAsync<InvalidOperationException>(() => startup.ExecuteAsync(new Progress<double>(), CancellationToken.None));
         Assert.False(onPoolThread);

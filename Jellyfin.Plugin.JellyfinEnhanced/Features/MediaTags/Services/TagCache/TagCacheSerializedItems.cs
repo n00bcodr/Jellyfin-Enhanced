@@ -120,8 +120,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             timestamp = generation.Timestamp;
             if (!live || !generation.Quiescent) return false;
 
-            accessRevision = ResolveAccessDigest(access, generation) + CollectionAccessSuffix(access.Ids) + LeavingAccessSuffix(access.Ids);
-            if (!IsUnchangedSince(generation)) return false;
+            var signs = SignsFor(user, access);
+            accessRevision = ResolveAccessDigest(access, generation) + CollectionAccessSuffix(access.Ids) + LeavingAccessSuffix(access.Ids, signs, generation.Cache);
+            // Until the entries are stamped with what leaves now, an answer is for whoever asked.
+            if (signs.Unstamped.Length > 0 || !IsUnchangedSince(generation)) return false;
 
             shareable = true;
             lock (_serializedItemsLock)

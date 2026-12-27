@@ -36,7 +36,7 @@
   var notUpdatedHtml = (text, again = "") => text === null ? `<p ${LINE} hidden></p>` : `<p ${LINE}>${escapeHtml(text)} ${again}</p>`;
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -649,13 +649,13 @@
           <span>${label}</span>
         </button>`;
       const filter = (type, color, icon, label) => {
+        if (!P.offersFilter(type)) return "";
         const on = state.activeFilters.has(type);
         return toggle(on ? "active" : hasActiveFilters ? "inactive" : "", on, `toggleFilter('${type}')`, color, icon, label);
       };
-      const showRequestsFilter = !!JE.pluginConfig?.JellyseerrEnabled && !state.settings.forceOnlyRequested;
-      const requestsLegend = showRequestsFilter ? filter("Requests", "#6f63f2", "download", JE.t?.("requests_requests") || "Requests") : "";
-      const watchlistLegend = state.settings.highlightFavorites ? filter("Watchlist", "#ffd700; font-variation-settings: 'FILL' 1", "bookmark", JE.t("calendar_watchlist")) : "";
-      const watchedLegend = state.settings.highlightWatchedSeries ? filter("Watched", "#64b5f6", "visibility", JE.t("calendar_watched")) : "";
+      const requestsLegend = filter("Requests", "#6f63f2", "download", JE.t?.("requests_requests") || "Requests");
+      const watchlistLegend = filter("Watchlist", "#ffd700; font-variation-settings: 'FILL' 1", "bookmark", JE.t("calendar_watchlist"));
+      const watchedLegend = filter("Watched", "#64b5f6", "visibility", JE.t("calendar_watched"));
       const hasTwoFilters = state.activeFilters.size >= 2;
       const { showUnmonitored, collapseEpisodes: collapseEpisodes2 } = state.settings;
       const unmonitoredLegend = toggle(
@@ -690,7 +690,7 @@
         ${filter("DigitalRelease", STATUS_COLORS.DigitalRelease, "ondemand_video", JE.t("calendar_digital_release"))}
         ${filter("PhysicalRelease", STATUS_COLORS.PhysicalRelease, "album", JE.t("calendar_physical_release"))}
         ${filter("Episode", STATUS_COLORS.Episode, "tv_guide", JE.t("calendar_episode"))}
-        ${JE.pluginConfig?.ShokoConfigured ? filter("Anime", STATUS_COLORS.Anime, "animation", JE.t("calendar_anime")) : ""}
+        ${filter("Anime", STATUS_COLORS.Anime, "animation", JE.t("calendar_anime"))}
         ${filter("Available", "#4caf50", "check_circle", JE.t?.("jellyseerr_btn_available") || "Available")}
         ${requestsLegend}
         ${watchlistLegend}

@@ -6,7 +6,7 @@ import { loadExistingIssues } from './issue-list';
 import { INDICATOR_STYLE, markOpenIssues, openIssueCount, readOpenIssues, titleKey } from './open-issues';
 import { buildTvControls, selectedNumber } from './report-form';
 import { answerFirst } from '../../../../core/answer-first';
-import { mayHaveGoneThrough } from '../../../shared/seerr-failure';
+import { mayHaveGoneThrough, seerrHasChanged } from '../../../shared/seerr-failure';
 import { isDrawn, onDetailsDrawn, visibleDetailPage } from '../../../shared/details-drawn';
 import { createCustomElement } from '../../../shared/dom';
 import { liveFeature } from '../../../shared/live-feature';
@@ -21,7 +21,7 @@ const toast = (message: string, duration: number, failed = false): void => JE.to
 /** Whoever sent a report has gone on, and is not looking at this any more. */
 const FAILURE_MS = 6000;
 const BUTTON_CONTAINERS = ['.detailButtons', '.itemActionsBottom', '[class*="ActionButtons"]', '.mainDetailButtons', '.detailButtonsContainer', '[class*="primaryActions"]', '.topBarSecondaryMenus + *'];
-const BUTTONS = ':is(.jellyseerr-report-issue-icon, .jellyseerr-report-unavailable-icon)';
+const BUTTONS = '.jellyseerr-report-issue-icon, .jellyseerr-report-unavailable-icon';
 /** Why a title cannot be reported, by the text that says so. */
 const UNAVAILABLE_REASONS: Readonly<Record<string, string>> = {
     'no-tmdb': 'jellyseerr_report_unavailable_toast',
@@ -131,6 +131,7 @@ function reportFailed(error: unknown): boolean {
     const text = (filled(failure?.message) ?? String(error ?? '')).toLowerCase();
     const sure = failure?.name === 'SeerrRequestNotSent' || !mayHaveGoneThrough(error);
     if (!sure) toast(t('requests_action_outcome_unknown'), FAILURE_MS, true);
+    else if (seerrHasChanged(error)) toast(t('seerr_changed'), FAILURE_MS, true);
     else if (status === 403) toast(t('jellyseerr_err_no_issue_permission'), FAILURE_MS, true);
     else if (text.includes('jellyseerr') || text.includes('unavailable') || status === 503 || status === 0) toast(t('jellyseerr_not_available', 'Seerr is not available'), FAILURE_MS, true);
     else toast(t('jellyseerr_report_issue_error'), FAILURE_MS, true);
@@ -498,7 +499,7 @@ async function tryAddButton(renew = false): Promise<boolean> {
 /** The buttons as the settings, and Seerr, are now. The one on the page stays until the new one is known. */
 async function renewButtons(): Promise<void> {
     const mine = ++generation;
-    document.querySelectorAll(`#itemDetailPage.hide ${BUTTONS}`).forEach(button => { button.remove(); });
+    document.querySelectorAll(BUTTONS).forEach(button => { if (button.closest('#itemDetailPage.hide')) button.remove(); });
     if (!JE.pluginConfig?.JellyseerrShowIssueIndicator) document.getElementById(INDICATOR_STYLE)?.remove();
     const page = visibleDetailPage();
     if (!page || !isDrawn(page)) return;
