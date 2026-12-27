@@ -712,6 +712,7 @@
     "jellyseerr_season_specials": "Specials",
     "jellyseerr_season_name": "Season {number}",
     "jellyseerr_season_status_not_requested": "Not Requested",
+    "jellyseerr_movie_status_not_requested": "Not Requested",
     "jellyseerr_season_status_requested": "Requested",
     "jellyseerr_season_status_processing": "Processing",
     "jellyseerr_season_status_partial": "Partial",

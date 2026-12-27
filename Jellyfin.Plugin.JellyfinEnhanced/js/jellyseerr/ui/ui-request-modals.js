@@ -110,7 +110,7 @@
             const isDisabled = isAvailable || isRequested;
 
             let statusClass = 'not-requested';
-            let statusText = JE.t('jellyseerr_season_status_not_requested') || 'Not Requested';
+            let statusText = JE.t('jellyseerr_movie_status_not_requested') || 'Not Requested';
 
             if (status === MediaStatus.AVAILABLE) {
                 statusClass = 'available';
