@@ -6922,7 +6922,7 @@ filter's shape, or not offered on that page.</p>
 <td>GET</td>
 <td><code>whats-new</code></td>
 <td>Administrator</td>
-<td><code>{pluginVersion,newSettings,mediaTags}</code>. <code>mediaTags</code> maps each new setting that lives on the configuration page's Media Tags tab to <code>{page,tab,group}</code> (<code>page</code> the older page's name, now forwarded to the tab; <code>tab</code> its section of that tab, and its group on Groups, else <code>null</code>).</td>
+<td><code>{pluginVersion,newSettings,releaseDates,mediaTags}</code>. <code>releaseDates</code> maps each release named in <code>newSettings</code> to its date (<code>yyyy-MM-dd</code>). <code>mediaTags</code> maps each new setting that lives on the configuration page's Media Tags tab to <code>{page,tab,group}</code> (<code>page</code> the older page's name, now forwarded to the tab; <code>tab</code> its section of that tab, and its group on Groups, else <code>null</code>).</td>
 </tr>
 <tr>
 <td>POST</td>
@@ -6940,7 +6940,7 @@ filter's shape, or not offered on that page.</p>
 <p>Results are newest first and respect viewer library access and configured author visibility, including admin/self exceptions. Missing items and filtered authors are skipped; review keys resolve to the parent title for cards.</p>
 <p>On Jellyfin 12, an entry stored against an alternate version that Jellyfin hides behind its primary title returns that title in <code>Item</code>, when the viewer may open both. A user's rows that resolve to the same item then merge into one <code>Watched</code> and one <code>Favorited</code> row: the newest <code>Timestamp</code>, the highest <code>Progress</code>, and <code>Completed</code> if any was. Favorited by-name <code>Person</code>, <code>Genre</code>, <code>Studio</code>, <code>MusicGenre</code> and <code>MusicArtist</code> items (artists that are not folders in a library) are returned under Jellyfin's own access rule for them: users with content restrictions only see those behind an item they can reach, and users limited to allowed tags only get <code>Person</code> items, as Jellyfin's item pages allow. <code>activity.json</code> keeps the id that was played or favorited.</p>
 <p>Watched records can represent partial playback; <code>Completed</code> distinguishes completion and <code>Progress</code> retains the highest observed fraction.</p>
-<p>What's New <code>newSettings</code> maps setting-control IDs to the plugin version in which each was first detected; absent state returns null <code>pluginVersion</code> and <code>{}</code>.</p>
+<p>What's New <code>newSettings</code> maps setting-control IDs to the release that added each one, or an empty string when no release has it yet (a development build); absent state returns null <code>pluginVersion</code> and <code>{}</code>.</p>
 <h2 id="catch-up-api">Catch Up API<a class="headerlink" href="#catch-up-api" title="Permanent link">&para;</a></h2>
 <p>Log Catch Up swipes and retrieve an administrator feed/summary. Ingestion records events; it does not mark an item watched, dismiss it, or mutate watchlists.</p>
 <table>
