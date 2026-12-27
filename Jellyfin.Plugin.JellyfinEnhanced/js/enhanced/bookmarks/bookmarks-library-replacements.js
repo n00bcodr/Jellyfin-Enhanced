@@ -261,7 +261,7 @@
         // in the same save, before the re-render it triggers, and come back if it fails.
         const synced = await JE.bookmarks.syncBookmarks(oldGroup.bookmarks, newDetails, 0, { replaceOriginals: true });
 
-        JE.toast(JE.t('bookmark_migrated').replace('{count}', synced.length).replace('{name}', details.name), 4000);
+        JE.toast(JE.t('bookmark_migrated', { count: synced.length, name: details.name }), 4000);
 
         closeDialog();
 

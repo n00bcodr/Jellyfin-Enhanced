@@ -111,7 +111,7 @@
         if (updatedCount > 0) {
           const message = offset === 0
             ? JE.t('bookmark_offset_cleared').replace('{count}', updatedCount)
-            : JE.t('bookmark_offset_applied').replace('{count}', updatedCount).replace('{offset}', `${offset > 0 ? '+' : ''}${offset}s`);
+            : JE.t('bookmark_offset_applied', { count: updatedCount, offset: `${offset > 0 ? '+' : ''}${offset}s` });
           JE.toast(message, 3000);
           closeDialog();
 
@@ -325,7 +325,7 @@
 
           // Sync old bookmarks to primary
           const synced = await JE.bookmarks.syncBookmarks(oldBookmarks, primaryDetails, 0);
-          JE.toast(JE.t('bookmark_merge_success').replace('{count}', synced.length), 3000);
+          JE.toast(JE.t('bookmark_merge_success', { count: synced.length }), 3000);
 
           closeDialog();
 
