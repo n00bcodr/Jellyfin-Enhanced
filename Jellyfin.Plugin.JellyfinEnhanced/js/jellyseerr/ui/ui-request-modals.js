@@ -218,10 +218,7 @@
                         }
                     }
 
-                    const requestedLabel = JE.t('jellyseerr_toast_collection_requested') || 'Requested';
-                    const moviesLabel = JE.t('jellyseerr_toast_movies') || 'movies';
-                    const total = selectedMovies.length;
-                    let toastText = `${requestedLabel} ${successCount} of ${total} ${moviesLabel}`;
+                    let toastText = JE.t('jellyseerr_toast_collection_requested_count', { success: successCount, count: selectedMovies.length });
                     if (otherFailures > 0) {
                         toastText += ' ' + JE.t('jellyseerr_toast_collection_failed_count', { count: otherFailures });
                     }

@@ -705,6 +705,8 @@
     "jellyseerr_modal_toast_select_movie": "{{icon:warning}} Please select at least one movie",
     "jellyseerr_toast_collection_requested": "Requested",
     "jellyseerr_toast_movies": "movies",
+    "jellyseerr_toast_collection_requested_count": "Requested {success} of {count} movies",
+    "jellyseerr_toast_collection_requested_count_one": "Requested {success} of {count} movie",
     "jellyseerr_toast_collection_fetch_failed": "{{icon:error}} Failed to load collection details",
     "jellyseerr_toast_no_movies_in_collection": "{{icon:warning}} No movies found in collection",
     "jellyseerr_select_all_seasons": "Select All Seasons",
