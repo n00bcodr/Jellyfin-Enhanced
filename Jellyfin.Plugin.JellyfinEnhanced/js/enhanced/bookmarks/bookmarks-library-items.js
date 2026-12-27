@@ -112,7 +112,7 @@
           <div class="je-bookmark-item-info">
             <a href="/web/#/details?id=${group.details.itemId || ''}" class="je-bookmark-item-title">${titleDisplay}</a>
             <div class="je-bookmark-item-meta">
-              ${JE.t('bookmark_count').replace('{count}', group.bookmarks.length)}
+              ${JE.t('bookmark_count', { count: group.bookmarks.length })}
               ${orphaned ? ` • <span style="color: #ff9800;">${JE.t('bookmark_orphaned')}</span>` : ''}
             </div>
           </div>

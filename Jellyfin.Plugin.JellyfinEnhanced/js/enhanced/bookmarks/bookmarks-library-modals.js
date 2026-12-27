@@ -35,7 +35,7 @@
             <span class="material-icons" aria-hidden="true" style="font-size: 48px; color: #2196f3; flex-shrink: 0;">schedule</span>
             <div style="flex: 1;">
               <h2 class="je-modal-title">${JE.t('bookmark_adjust_offset')}</h2>
-              <p class="je-modal-subtitle">${JE.t('bookmark_synced_count').replace('{count}', syncedBookmarks.length)} ${JE.t('bookmark_for_item').replace('{name}', escapeHtml(group.details.name))}</p>
+              <p class="je-modal-subtitle">${JE.t('bookmark_synced_count', { count: syncedBookmarks.length })} ${JE.t('bookmark_for_item').replace('{name}', escapeHtml(group.details.name))}</p>
             </div>
           </div>
 
@@ -110,7 +110,7 @@
 
         if (updatedCount > 0) {
           const message = offset === 0
-            ? JE.t('bookmark_offset_cleared').replace('{count}', updatedCount)
+            ? JE.t('bookmark_offset_cleared', { count: updatedCount })
             : JE.t('bookmark_offset_applied', { count: updatedCount, offset: `${offset > 0 ? '+' : ''}${offset}s` });
           JE.toast(message, 3000);
           closeDialog();
@@ -201,7 +201,7 @@
             <span class="material-icons" aria-hidden="true" style="font-size: 48px; color: #ff9800; flex-shrink: 0;">merge</span>
             <div style="flex: 1;">
               <h2 style="margin: 0 0 8px 0; font-size: 24px; font-weight: 700; color: #fff;">${JE.t('bookmark_duplicate_title')}</h2>
-              <p style="margin: 0; font-size: 13px; color: #aaa;">${JE.t('bookmark_duplicate_subtitle').replace('{count}', duplicates.length)}</p>
+              <p style="margin: 0; font-size: 13px; color: #aaa;">${JE.t('bookmark_duplicate_subtitle', { count: duplicates.length })}</p>
             </div>
           </div>
           <div style="margin-top: 20px;">
@@ -226,7 +226,7 @@
                           ${JE.t('bookmark_item_id')}: <code style="background: rgba(0,0,0,0.3); padding: 2px 6px; border-radius: 3px; font-size: 11px;">${itemId.substring(0, 16)}...</code>
                         </div>
                         <div style="font-size: 12px; color: #aaa; margin-bottom: 8px;">
-                          ${JE.t('bookmark_bookmark_count').replace('{count}', bms.length)} ${bms.map(b => formatTimestamp(b.timestamp)).join(', ')}
+                          ${JE.t('bookmark_bookmark_count', { count: bms.length })} ${bms.map(b => formatTimestamp(b.timestamp)).join(', ')}
                         </div>
                         <button class="je-btn" data-sync-from="${versionIdx}" data-dup-index="${idx}" style="background: rgba(33, 150, 243, 0.15); border-color: #2196f3; color: #2196f3; font-size: 11px;">
                           <span class="material-icons" aria-hidden="true" style="font-size: 14px;">schedule</span>
@@ -304,7 +304,7 @@
         const primaryBookmarks = dup.itemGroups[primaryItemId];
         const oldBookmarks = oldItemIds.flatMap(id => dup.itemGroups[id]);
 
-        if (!confirm(JE.t('bookmark_merge_confirm').replace('{count}', oldBookmarks.length))) {
+        if (!confirm(JE.t('bookmark_merge_confirm', { count: oldBookmarks.length }))) {
           return;
         }
 
