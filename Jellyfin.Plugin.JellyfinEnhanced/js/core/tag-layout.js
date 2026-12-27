@@ -1497,9 +1497,12 @@
                 // The <img> stays hidden in the chip: it loads the file once (the background reuses it) and
                 // reports a failed load. Paint covers the border box, so a transparent border still counts.
                 const ratio = Math.min(image.width / image.height, QUALITY_IMAGE_MAX_ASPECT);
+                // The box has the image's own shape, so filling it hides the pixel `contain` can leave open at an
+                // edge when the box is not a whole number of pixels. Only an image wider than the limit is fitted.
+                const size = image.width / image.height > QUALITY_IMAGE_MAX_ASPECT ? 'contain' : '100% 100%';
                 chip.classList.add('je-quality-image-box');
                 const url = `url("${String(image.src).replace(/["\\\n\r]/g, (c) => encodeURIComponent(c))}")`;
-                for (const [prop, value] of [['background-color', 'transparent'], ['background-image', url], ['background-size', 'contain'],
+                for (const [prop, value] of [['background-color', 'transparent'], ['background-image', url], ['background-size', size],
                     ['background-position', 'center'], ['background-repeat', 'no-repeat'], ['background-origin', 'border-box'],
                     ['background-clip', 'border-box'], ['border-color', 'transparent'], ['box-shadow', 'none'], ['outline', 'none'],
                     ['aspect-ratio', `${Math.round(ratio * 10000) / 10000} / 1`]]) {
@@ -3386,6 +3389,27 @@
         return Math.floor(units / 64 + 0.5) * 64 - units;
     }
 
+    /**
+     * snapUnits for a container of a Flush card. Moving its left or top to a
+     * whole pixel can leave its right or bottom a pixel short of the card's
+     * edge, which then shows as a line of artwork beside the chips. A
+     * container that ends at the edge is moved on to the pixel that reaches
+     * it; the host clips what passes the edge.
+     * @param {number} start - Its left or top, CSS px from the grid's corner.
+     * @param {number} size - Its width or height.
+     * @param {number} edge - The host's right or bottom.
+     * @returns {number} Layout units to move by.
+     */
+    function flushSnapUnits(start, size, edge) {
+        const units = snapUnits(start);
+        const end = toUnits(start + size);
+        const wall = toUnits(edge);
+        if (Math.abs(wall - end) > 32) return units;
+        /** @param {number} value */
+        const pixel = (value) => Math.floor(value / 64 + 0.5);
+        return units + Math.max(0, pixel(wall) - pixel(end + units)) * 64;
+    }
+
     /** @param {number} units - Layout units. @returns {number} CSS px. */
     const unitsToPx = (units) => units / 64 / layoutScale;
 
@@ -3509,6 +3533,7 @@
             if (!(hostRect.width > 0 && hostRect.height > 0)) { noteSnapSize(host, 0, 0); continue; }
             if (scaled(host, hostRect)) { snapLater(ctrl); continue; }
             snapCounters.cards++;
+            const flush = ctrl.layout === 'corners' && host.dataset.jeEdge === 'flush';
             let any = false;
             let loading = false;
             for (const slot of host.children) {
@@ -3536,7 +3561,9 @@
                     // Where it would be without the nudge it has.
                     const ux = rect.left - origin.x - (was ? was.x : 0);
                     const uy = rect.top - origin.y - (was ? was.y : 0);
-                    items.push({ node, rect, ux, uy, dx: snapped ? unitsToPx(snapUnits(ux)) : 0, dy: snapped ? unitsToPx(snapUnits(uy)) : 0, group: !!group });
+                    const across = flush ? flushSnapUnits(ux, rect.width, hostRect.right - origin.x) : snapUnits(ux);
+                    const down = flush ? flushSnapUnits(uy, rect.height, hostRect.bottom - origin.y) : snapUnits(uy);
+                    items.push({ node, rect, ux, uy, dx: snapped ? unitsToPx(across) : 0, dy: snapped ? unitsToPx(down) : 0, group: !!group });
                 }
                 // An image still loading gives its container another size when it arrives: measured again then.
                 if (!loading && imagesLoading(slot)) loading = true;
